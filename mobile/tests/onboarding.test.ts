@@ -15,8 +15,8 @@ test("QR pairing helper lists three numbered plain-English steps", () => {
     QR_HELP_STEPS.map((s) => [s.step, s.text]),
     [
       [1, "Open Botkins on your computer."],
-      [2, "Go to Settings, then Phone."],
-      [3, "Turn on phone access: the code shows there."],
+      [2, "Open Settings, then Devices › Phone."],
+      [3, "Choose Pair a phone: the code shows there."],
     ],
   );
   for (const step of QR_HELP_STEPS) {

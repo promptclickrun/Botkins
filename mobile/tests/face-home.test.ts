@@ -59,7 +59,7 @@ test("Face Home shows the team in order, in each bot's band, with still faces an
   const tree = screen.root.root;
   const taps = tree.findAllByType("Tap" as never);
   const working = faceStatus("working", 0, undefined, 0).label;
-  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Glory, Asleep", "Orbit, 2 new answers", "Clover, " + working]);
+  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Glory, Free", "Orbit, 2 new answers", "Clover, " + working]);
   assert.equal(taps[0].props.style.backgroundColor, faceColors({ head: "mallow", palette: "original" }, "#888888").fill);
   assert.notEqual(taps[0].props.style.backgroundColor, taps[1].props.style.backgroundColor);
   const avatars = tree.findAllByType("BotAvatar" as never);
@@ -129,4 +129,21 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   t.after(limited.unmount);
   const labels = limited.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem").map((row) => row.props.accessibilityLabel);
   assert.deepEqual(labels, ["Channels", "Settings"], "a member without those places sees only what they can open; Settings is always there");
+});
+
+test("setup ends on Face Home with the new bot, without opening its chat over it", async () => {
+  for (const mainChat of ["face", "carousel"]) {
+    const calls: string[] = [];
+    const { openFirstChat } = phoneModule("../src/features/firstRun/finish", {
+      "expo-router": { router: { replace: (path: string) => calls.push("home " + path) } },
+      "@/features/chat/open": { openBotChat: async (id: string) => { calls.push("chat " + id); } },
+      "@/state/firstRun": { finishFirstRun: async () => { calls.push("done"); } },
+      "./LearningQuestion": { endSetupUnanswered: async () => {} },
+      "@/features/bots/upkeep": { learningHost: () => null },
+      "@/state/prefs": { startPath: (prefs: { mainChat: string }) => (prefs.mainChat === "face" ? "/face" : "/conversation"), usePrefs: { getState: () => ({ mainChat }) } },
+      "@/state/store": { showToast: () => {}, useApp: { getState: () => ({}) } },
+    });
+    await openFirstChat("nova");
+    assert.deepEqual(calls, mainChat === "face" ? ["done", "home /face"] : ["done", "home /conversation", "chat nova"]);
+  }
 });

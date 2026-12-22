@@ -10,8 +10,8 @@ export const QR_HELP_TITLE = "Where is the QR code?";
 
 export const QR_HELP_STEPS: readonly QrHelpStep[] = [
   { step: 1, text: "Open Botkins on your computer." },
-  { step: 2, text: "Go to Settings, then Phone." },
-  { step: 3, text: "Turn on phone access: the code shows there." },
+  { step: 2, text: "Open Settings, then Devices › Phone." },
+  { step: 3, text: "Choose Pair a phone: the code shows there." },
 ];
 
 export const SETUP_WELCOME_SUBTITLE = "On your Mac, Windows or Linux computer";

@@ -11,12 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, goHome, setUpHere } from "./welcome-helper.mjs";
+import { freePort } from "./free-port.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
 const shots = process.env.WELCOME_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 // GitHub Copilot and Claude only, whatever else this computer has; the provider list itself is stubbed below.
-const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude" };
+// The phone link gets a port of this smoke's own, never the installed app's.
+const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "copilot,claude", BOTKINS_LINK_PORT: String(await freePort()) };
 // Start with no bots. A bot plus a connected model means another device already finished setup.
 delete env.ELECTRON_RUN_AS_NODE;
 const launch = () =>
@@ -302,11 +304,18 @@ try {
   await expect(page.getByText("Connected", { exact: true })).toHaveCount(3);
   await expect(button("Continue")).toBeFocused();
   await shootBoth("welcome-signed-in");
+  // With Face, the last step is Home itself (Face spec: onboarding creates one primary, then reveals Home).
+  await expect(page.locator(".firstrun-step-name")).toContainText(["Provider", "First bot", "Home"]);
   await button("Continue").click();
   await page.getByRole("heading", { name: "Create your first bot" }).waitFor();
-  await page.getByRole("group", { name: "Starters" }).getByRole("button").first().click();
+  // A starter that needs nothing set up (Chief of Staff asks who to look out for first, then its page).
+  await page.getByRole("group", { name: "Starters" }).getByRole("button", { name: /Writing Partner/ }).click();
   await button("Create bot").click();
-  await goHome(page);
+  // Home with the new bot on the full stage: one band, which opens its Main.
+  await page.locator(".face-home").waitFor();
+  await expect(page.locator(".face-home .face-band")).toHaveCount(1);
+  await expect(page.locator(".chathead")).toHaveCount(0);
+  await shootBoth("welcome-face-home");
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.onboarded, true);
   // This seeded fixture stays local. Leave the saved onboarding flag untouched for relaunch.
   await page.evaluate(async () => {
@@ -401,6 +410,16 @@ try {
       }
     }
   await size(1190, 830);
+  // Pairing a phone is one button, with phone access still off: it comes on and the code shows.
+  await dialog.getByRole("tab", { name: "Devices", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Phone\b/ }).click();
+  await expect(dialog.getByRole("switch", { name: "Let a phone connect" })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Pair a phone", exact: true }).click();
+  await dialog.getByRole("img", { name: "Pairing QR code" }).waitFor();
+  await expect(dialog.getByRole("switch", { name: "Let a phone connect" })).toBeChecked();
+  await shoot("welcome-pair-phone");
+  await dialog.getByRole("switch", { name: "Let a phone connect" }).click();
+  await expect(dialog.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
   // Old tab names still land in the right place: Bot settings now opens the bot's own page.
   await button("Close dialog").click();
   await expect(dialog).toHaveCount(0);

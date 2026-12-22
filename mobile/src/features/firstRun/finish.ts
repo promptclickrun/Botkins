@@ -1,4 +1,5 @@
-// The end of guided setup on the phone: the person's home under the new bot's first chat, once.
+// The end of guided setup on the phone: the person's home under the new bot's first chat, once,
+// or with Face, Home itself.
 // Loaded only when a bot is made or imported from setup, so New bot carries none of this otherwise.
 // If the chat can't open (the bot isn't visible yet, a lost connection), home stays and says so.
 import { type Href, router } from "expo-router";
@@ -18,7 +19,11 @@ export async function openFirstChat(botId: string) {
   await endSetupUnanswered(learningHost({ id: botId }, useApp.getState().pairing?.serverId ?? null)).catch(() => {});
   // The bot exists, so setup counts as over at once; a failed save is offered again from Home.
   await finishFirstRun({ shown: true });
-  router.replace(startPath(usePrefs.getState()) as Href);
+  const home = startPath(usePrefs.getState());
+  router.replace(home as Href);
+  // Face: setup ends by revealing Home, the new bot on the full stage; a tap opens its Main
+  // (Face spec, Person → primary bot).
+  if (home === "/face") return;
   try {
     await openBotChat(botId);
   } catch {

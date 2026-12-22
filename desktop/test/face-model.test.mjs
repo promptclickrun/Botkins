@@ -32,7 +32,9 @@ test("status words: a decision outranks work, work outranks an answer", () => {
   assert.deepEqual(faceStatus("idle", 4, now, now), { label: "4 new answers", tone: "answer" });
   assert.deepEqual(faceStatus("idle", 0, now - 60_000, now), { label: "Free", tone: "free" });
   assert.deepEqual(faceStatus("idle", 0, now - ASLEEP_AFTER_MS, now), { label: "Asleep", tone: "asleep" });
-  assert.equal(homePose("idle", faceStatus("idle", 0, undefined, now)), "sleeping");
+  assert.equal(homePose("idle", faceStatus("idle", 0, now - ASLEEP_AFTER_MS, now)), "sleeping");
+  // A new bot, never talked to, is awake for its first hello.
+  assert.deepEqual(faceStatus("idle", 0, undefined, now), { label: "Free", tone: "free" });
   assert.equal(homePose("thinking", faceStatus("thinking", 0, undefined, now)), "thinking");
 });
 

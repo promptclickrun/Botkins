@@ -71,11 +71,11 @@ export function SetupPhone({ back, state }: { back: () => void; state: State }) 
         <h1 id="setup-phone-title" ref={title} tabIndex={-1}>
           Pair my phone
         </h1>
-        <p className="welcome-lede">Turn on phone access to see the QR code and the pairing code. You can finish setup from your phone.</p>
+        <p className="welcome-lede">Scan the code with Botkins on your phone. You can finish setup there.</p>
         <div className="setup-step">
-          <PhoneSettings state={state} />
+          <PhoneSettings state={state} pairNow />
         </div>
-        <p className="welcome-foot">You can change this later in Settings › Phone.</p>
+        <p className="welcome-foot">You can change this later in Settings › Devices › Phone.</p>
       </div>
     </WelcomeFrame>
   );

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { setUpHere, signedInAs, stubModels } from "./welcome-helper.mjs";
+import { freePort } from "./free-port.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-first-run-"));
 const shots = process.env.FIRSTRUN_SHOTS;
@@ -19,7 +20,8 @@ const errors = [];
 let app, page;
 async function start(data, home) {
   // Only GitHub Copilot, whose agents this smoke imports, whatever other providers this computer has.
-  const env = { ...process.env, BOTKINS_DATA_DIR: join(root, data), COPILOT_HOME: join(root, home), BOTKINS_PROVIDERS: "copilot" };
+  // Pair my phone turns phone access on: on a port of this smoke's own, never the installed app's.
+  const env = { ...process.env, BOTKINS_DATA_DIR: join(root, data), COPILOT_HOME: join(root, home), BOTKINS_PROVIDERS: "copilot", BOTKINS_LINK_PORT: String(await freePort()) };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
   page = await app.firstWindow();
@@ -86,6 +88,9 @@ try {
   // Pair my phone before any provider: phone access and its code, then back.
   await button("Pair my phone").click();
   await heading("Pair my phone").waitFor();
+  // The code shows at once, phone access switched on for it: the phone only has to scan.
+  await page.getByRole("img", { name: "Pairing QR code" }).waitFor();
+  await expect(page.getByRole("switch", { name: "Let a phone connect" })).toBeChecked();
   await shoot("pair-phone");
   await button("Back").click();
   await heading("Connect a model provider").waitFor();

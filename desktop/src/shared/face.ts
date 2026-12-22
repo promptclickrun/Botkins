@@ -153,7 +153,8 @@ export type FaceStatus = { label: string; tone: "needs" | "busy" | "answer" | "f
 
 /**
  * One short state under a bot's name. A decision outranks work, work outranks an unread answer,
- * and a bot with nothing going on is Free, or Asleep once it has been quiet for half a day.
+ * and a bot with nothing going on is Free, or Asleep once it has been quiet for half a day since
+ * its last chat.
  */
 export function faceStatus(activity: FaceActivity, unread: number, lastActive: number | undefined, now: number): FaceStatus {
   if (activity === "waiting" || activity === "needs-input") return { label: "Needs you", tone: "needs" };
@@ -161,7 +162,8 @@ export function faceStatus(activity: FaceActivity, unread: number, lastActive: n
   if (busy) return { label: busy, tone: "busy" };
   if (unread > 0) return { label: unread === 1 ? "Has an answer" : unread + " new answers", tone: "answer" };
   if (activity === "error") return { label: "Something went wrong", tone: "needs" };
-  if (!lastActive || now - lastActive >= ASLEEP_AFTER_MS) return { label: "Asleep", tone: "asleep" };
+  // A bot nobody has talked to yet is new, not asleep: it greets the person at the end of setup.
+  if (lastActive !== undefined && now - lastActive >= ASLEEP_AFTER_MS) return { label: "Asleep", tone: "asleep" };
   return { label: "Free", tone: "free" };
 }
 

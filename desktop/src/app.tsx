@@ -1541,6 +1541,9 @@ function App() {
           const next = await api.snapshot();
           receiveSnapshot(next);
           if (id && after?.setUp && proactiveTeam) return botPage(id, true);
+          // Face: setup ends by revealing Home, the new bot on the full stage; a tap opens its Main
+          // (Face spec, Person → primary bot).
+          if (startScreen === "face") return nav("Home");
           // The third step: the new bot's chat, or the first of the agents brought in.
           const first = id ?? next.bots[0]?.id;
           if (first) await mainChat(first);
