@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
 import * as work from "../src/features/chat/childWork";
+import * as feedModel from "../src/features/chat/feedModel";
 import { mount, phoneModule } from "./render-phone";
 import { liveStatus } from "./live-status";
 
@@ -23,8 +24,9 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     ],
   };
   const sent: string[][] = [];
+  const keyboard = { isVisible: false, height: 0 };
   const prefs = { markdown: true, work: "lines", showThinking: true, tools: true };
-  const theme = { useTheme: () => ({ colors: {}, type: {} }), space: {}, radius: {} };
+  const theme = { useTheme: () => ({ colors: {}, type: {} }), space: { md: 12 }, radius: {} };
   const rows = phoneModule("../src/features/chat/WorkerChatRows", {
     "./MessageEditor": { MessageEditor: "Input" },
     "@/ui/chatMotion": { ChatMotion: "Motion" },
@@ -61,12 +63,12 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   await preview.unmount();
   prefs.work = "lines";
   const { default: WorkerThread } = phoneModule("../src/features/chat/WorkerThread", {
-    "@legendapp/list/react-native": { LegendList: ({ data, renderItem, ListHeaderComponent }: { data: { key: string }[]; renderItem: (info: { item: unknown }) => ReactNode; ListHeaderComponent: ReactNode }) => el("List", null, ListHeaderComponent, ...data.map((item) => el("Entry", { key: item.key }, renderItem({ item })))) },
+    "@legendapp/list/react-native": { LegendList: ({ data, renderItem, ListHeaderComponent, ...events }: { data: { key: string }[]; renderItem: (info: { item: unknown }) => ReactNode; ListHeaderComponent: ReactNode }) => el("List", events, ListHeaderComponent, ...data.map((item) => el("Entry", { key: item.key }, renderItem({ item })))) },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "expo-router": { router: {}, useLocalSearchParams: () => ({ chatId: "chat", id: "sub-1" }) },
     "lucide-react-native": { ChevronDown: "Down", ChevronLeft: "Back", CircleDashed: "Circle", Wrench: "Wrench" },
     "react-native": { Platform: { select: () => "monospace" }, StyleSheet: { hairlineWidth: 1 }, View: "View" },
-    "react-native-keyboard-controller": { KeyboardStickyView: "Sticky" },
+    "react-native-keyboard-controller": { KeyboardStickyView: "Sticky", useKeyboardState: (pick: (state: typeof keyboard) => number) => pick(keyboard) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
     "@/state/link": { api: { childWorkDetail: async () => detail, messageWorker: async (...args: string[]) => (sent.push(args), { delivery: "steer" }) }, hostView: () => ({}) },
     "@/state/hooks": { useBots: () => [{ id: "bot", name: "Glory" }], useCan: () => true, useChat: () => ({ id: "chat", title: "Fix relay" }), useHostCapability: () => true, useWatchedChat() {} },
@@ -75,7 +77,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     "@/state/useAppActive": { useAppActive: () => true },
     "@/ui": { ...theme, useOnShow: () => true, Badge: "Badge", Button: "Button", EmptyState: "Empty", IconButton: "IconButton", T: "Text", Tap: "Tap",
       Page: ({ title, actions, footer, children }: { title: ReactNode; actions: ReactNode; footer: ReactNode; children: ReactNode }) => el("Page", null, title, actions, children, footer) },
-    "./childWork": work, "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": { StepRow: "Step" },
+    "./childWork": work, "./CrewCard": {}, "./feedModel": feedModel, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": { StepRow: "Step" },
     "./useElapsedClock": { useElapsedClock: () => T0 + 70_000 },
     "./WorkerChatRows": rows,
     "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [row], useChildWork: () => [row] },
@@ -92,6 +94,26 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
     assert.equal(screen.root.root.findByType("Motion").props.active, true);
     assert.equal(screen.root.root.findByType("Shimmer").props.on, true);
+    // The dots are at the list's end: they move only while it is in view.
+    const list = screen.root.root.findByType("List");
+    const moving = () => screen.root.root.findByType("Motion").props.inView.getState();
+    list.props.onLayout({ nativeEvent: { layout: { height: 600 } } });
+    list.props.onContentSizeChange(390, 2000);
+    assert.equal(moving(), false, "a long chat opens at its top");
+    const scroll = (y: number) => list.props.onScroll({ nativeEvent: { contentOffset: { y }, contentSize: { height: 2000 }, layoutMeasurement: { height: 600 } } });
+    scroll(1400);
+    assert.equal(moving(), true);
+    scroll(1200);
+    assert.equal(moving(), false, "scrolled out of view");
+    scroll(1400);
+    Object.assign(keyboard, { isVisible: true, height: 300 });
+    await act(async () => screen.root.update(el(WorkerThread)));
+    assert.equal(moving(), false, "behind the keyboard");
+    list.props.onContentSizeChange(390, 200);
+    list.props.onScroll({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 200 }, layoutMeasurement: { height: 600 } } });
+    assert.equal(moving(), true, "a short chat's dots stay above the keyboard");
+    Object.assign(keyboard, { isVisible: false, height: 0 });
+    await act(async () => screen.root.update(el(WorkerThread)));
     // The message box steers while it works, and clears once the message went.
     const input = () => screen.root.root.findByType("Input");
     assert.equal(input().props.placeholder, "Steer Test runner…");
