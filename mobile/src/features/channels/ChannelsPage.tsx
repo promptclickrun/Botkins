@@ -84,7 +84,7 @@ export default function ChannelsPage() {
         ListHeaderComponent={<LinkBanner />}
         ListFooterComponent={ready && archived.length ? (
           <View style={{ paddingTop: space.lg }}>
-            <Row title={"Archived (" + archived.length + ")"} accessibilityLabel={"Archived, " + archived.length + (archivedOpen ? ", open" : ", closed")} onPress={() => setArchivedOpen(!archivedOpen)} />
+            <Row title={"Archived (" + archived.length + ")"} value={archivedOpen ? "Hide" : "Show"} onPress={() => setArchivedOpen(!archivedOpen)} />
             {archivedOpen && archived.map((chat) => <Row key={chat.id} title={chat.title || "Channel"} subtitle={chat.topicChannel?.purpose || undefined} chevron onPress={() => open(chat.id)} />)}
           </View>
         ) : undefined}
