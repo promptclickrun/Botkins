@@ -200,7 +200,7 @@ function answerPart(api, event) {
   return { text: part?.delta?.content, finished: part?.finish_reason === "stop" };
 }
 
-export function recordComputerUsage(ws, parent, { choice, entry, api }, usage, { botId, chatId, time, status }) {
+export function recordComputerUsage(ws, parent, { choice, entry, api }, usage, { botId, chatId, time, status, asReply = false }) {
   const data = usageData({
     model: choice.model, resolvedModel: entry.resolvedModel,
     input: usage.input_tokens ?? usage.prompt_tokens, output: usage.output_tokens ?? usage.completion_tokens,
@@ -211,8 +211,8 @@ export function recordComputerUsage(ws, parent, { choice, entry, api }, usage, {
     duration: Date.now() - time,
   });
   if (parent) {
-    if (parent.model?.provider !== choice.provider) data.workerProvider = choice.provider;
-    recordCanvas(parent, null, null, { type: "assistant.usage", agentId: "computer-use", data });
+    if (!asReply && parent.model?.provider !== choice.provider) data.workerProvider = choice.provider;
+    recordCanvas(parent, null, null, { type: "assistant.usage", ...(!asReply && { agentId: "computer-use" }), data });
     ws.saveSoon(parent);
   } else {
     const run = { id: randomUUID(), botId, chatId, time, finished: Date.now(), status, title: "Computer use", trigger: "computer-use", model: choice };
@@ -222,8 +222,8 @@ export function recordComputerUsage(ws, parent, { choice, entry, api }, usage, {
   }
 }
 
-/** Yields only newly generated answer text. Omit selection to use the computer-use default, then the current chat. */
-export async function* streamComputerModel(ws, selection, { system, prompt, images = [], signal, botId, chatId }) {
+/** Yields only newly generated answer text. `asReply`: the request is the turn's own answer (desktop/guests.mjs), not a worker's.  Omit selection to use the computer-use default, then the current chat. */
+export async function* streamComputerModel(ws, selection, { system, prompt, images = [], signal, botId, chatId, asReply = false }) {
   const parent = ws.active?.get(chatId)?.run;
   const time = Date.now();
   let target, usage;
@@ -258,6 +258,6 @@ export async function* streamComputerModel(ws, selection, { system, prompt, imag
     status = "Failed";
     throw error instanceof ComputerModelError ? error : new ComputerModelError("The computer-use model stream failed.");
   } finally {
-    if (usage) recordComputerUsage(ws, parent, target, usage, { botId, chatId, time, status });
+    if (usage) recordComputerUsage(ws, parent, target, usage, { botId, chatId, time, status, asReply });
   }
 }

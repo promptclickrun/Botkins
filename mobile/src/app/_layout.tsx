@@ -294,6 +294,8 @@ export default function RootLayout() {
               </Stack.Protected>
               <Stack.Screen name="chat/new" options={tall} />
               <Stack.Screen name="topic-channel" options={tall} />
+              {/* A channel's guest links (src/features/face/guests). */}
+              <Stack.Screen name="channel-guests" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* Search, and "@bot" to start a thread (src/features/home/Search.tsx). */}
               <Stack.Screen name="search" options={tall} />
               {/* The first tab's drawer: places, Needs you, threads, New, Search, Settings and the computer (src/features/home/Drawer.tsx). */}

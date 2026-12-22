@@ -556,6 +556,7 @@ function ChatViewBody({
   const { people: chatPeopleList, directory: mentions } = useMentionDirectory(chatPersons(state, chat), group ? members : [bot], mentionBotFace);
   const personOfMessage = (m: Message): ChatPerson => {
     const id = authorOf(m);
+    if (m.from?.kind === "guest") return { id, name: m.from.name + " (guest)" };
     return chatPeopleList.find((person) => person.id === id) ?? { id, name: m.author ? authorName(state, m.author) : "Owner" };
   };
   const messageClass = (message: Message, list: readonly Message[], index: number) =>
@@ -2695,13 +2696,13 @@ function ChatViewBody({
           {canControl && queued.length > 0 && (
             <section className="queued" aria-label="Queued messages">
               {queued.map((q) => (
-                <div className={q.from || q.handoffFrom ? "queued-row queued-handoff" : "queued-row"} key={q.id}>
+                <div className={(q.from && q.from.kind !== "guest") || q.handoffFrom ? "queued-row queued-handoff" : "queued-row"} key={q.id}>
                   <Clock size={14} />
-                  {q.from || q.handoffFrom ? <>
+                  {(q.from && q.from.kind !== "guest") || q.handoffFrom ? <>
                     <small>Queued</small>
                     <IncomingAgentMessage id={`queued-${q.id}`} message={{ ...q, role: "user" }} bots={state.bots} calledBotId={chat.botId} files={files} onToggle={disclosed} />
                   </> : <span className="queued-text">
-                    <small>Queued</small>
+                    <small>{q.from?.kind === "guest" ? "Queued from " + q.from.name + " (guest)" : "Queued"}</small>
                     {isAnswerReceipt({ role: "user", text: q.text }) ? answerReceiptLabel(q) : q.text}
                     {!!q.attachments?.length && (
                       <small>

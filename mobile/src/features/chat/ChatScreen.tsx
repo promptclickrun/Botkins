@@ -332,7 +332,9 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
   const { colors } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const { height } = useWindowDimensions();
-  const cards = items.some(item => item.from || item.handoffFrom);
+  // A guest of the channel writes like any person; only a bot's delivery is a card.
+  const handed = (item: QueuedMessage) => (!!item.from && item.from.kind !== "guest") || !!item.handoffFrom;
+  const cards = items.some(handed);
   return (
     <ScrollView horizontal={!cards} style={cards ? { maxHeight: height * 0.4 } : undefined} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
@@ -341,7 +343,7 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
         const inner = (
           <>
             <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + label}>
-              {item.from || item.handoffFrom ? "Queued" : label}
+              {handed(item) ? "Queued" : item.from?.kind === "guest" ? item.from.name + " (guest): " + label : label}
             </T>
             <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={actionLabel} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
               <T variant="footnote" weight="700" color="accentText">
@@ -360,7 +362,7 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
             </Tap>
           </>
         );
-        if (item.from || item.handoffFrom) return <View key={item.id}>
+        if (handed(item)) return <View key={item.id}>
           <QueuedHandoff item={item} chatId={chatId} bots={bots} calledBotId={calledBotId} />
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>{inner}</View>
         </View>;
