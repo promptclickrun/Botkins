@@ -27,6 +27,7 @@
 :root .shell.face-shell > main,
 :root[data-backdrop]:not([data-backdrop="clean"]) .shell.face-shell > main {
   margin: 0;
+  border: 0;
   border-radius: 0;
   box-shadow: none;
   background: var(--canvas);
