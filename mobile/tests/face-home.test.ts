@@ -13,14 +13,20 @@ const bots = [
   { id: "c", name: "Clover", look: { head: "clover", palette: "original" } },
 ];
 
-function load(options: { motion?: boolean; bots?: typeof bots } = {}) {
+function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } = {}) {
   const calls: string[] = [];
+  const bar: string[] = [];
+  const blur: (() => void)[] = [];
   const passthrough = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
   const chain = { delay: () => chain, duration: () => chain, easing: () => chain };
   const { default: FaceHome } = phoneModule("../src/features/face/FaceHome", {
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
-    "expo-font": { useFonts: () => [true] },
-    "expo-router": { router: { push: (path: string) => calls.push("push " + path) } },
+    "expo-font": { useFonts: () => [options.font ?? true] },
+    "expo-router": {
+      router: { push: (path: string) => calls.push("push " + path) },
+      useFocusEffect: (run: () => () => void) => { const off = run(); if (off) blur.push(off); },
+    },
+    "expo-status-bar": { setStatusBarStyle: (style: string) => bar.push(style) },
     "lucide-react-native": { Menu: "MenuIcon" },
     "react-native": {
       ScrollView: passthrough("ScrollView"), View: passthrough("View"),
@@ -49,7 +55,7 @@ function load(options: { motion?: boolean; bots?: typeof bots } = {}) {
     },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
   });
-  return { FaceHome, calls };
+  return { FaceHome, calls, bar, blur };
 }
 
 test("Face Home shows the team in order, in each bot's band, with still faces and one state each", async (t) => {
@@ -146,4 +152,21 @@ test("setup ends on Face Home with the new bot, without opening its chat over it
     await openFirstChat("nova");
     assert.deepEqual(calls, mainChat === "face" ? ["done", "home /face"] : ["done", "home /conversation", "chat nova"]);
   }
+});
+
+test("names wait for Gabarito without keeping the system font, and the status bar takes the first band's ink", async (t) => {
+  const loading = load({ font: false });
+  const before = await mount(el(loading.FaceHome));
+  t.after(before.unmount);
+  const name = (tree: typeof before.root.root) => tree.findAll((node) => node.type === ("T" as never) && node.props.children === "Glory")[0].props.style;
+  assert.equal(name(before.root.root).fontFamily, undefined, "until the font loads, the system's heavy weight");
+  assert.equal(name(before.root.root).fontWeight, "800");
+  const ready = load({ font: true });
+  const after = await mount(el(ready.FaceHome));
+  t.after(after.unmount);
+  assert.equal(name(after.root.root).fontFamily, "Gabarito-ExtraBold");
+  // The kit's inks are dark, so dark clock and battery over the bands, in light and dark mode alike.
+  assert.equal(ready.bar.at(-1), "dark");
+  for (const off of ready.blur) off();
+  assert.equal(ready.bar.at(-1), "auto", "a chat or place over Home gets the app's own style back");
 });

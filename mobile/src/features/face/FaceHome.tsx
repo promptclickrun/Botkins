@@ -7,9 +7,10 @@
 // Faces hold their still pose, as lists do everywhere (DEVELOPMENT.md design rule 10). The band you
 // pressed grows to fill the screen while its chat opens, unless Reduce Motion or Animations is off.
 import { useFonts } from "expo-font";
-import { type Href, router } from "expo-router";
+import { type Href, router, useFocusEffect } from "expo-router";
+import { setStatusBarStyle } from "expo-status-bar";
 import { Menu } from "lucide-react-native";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { ScrollView, View, type ViewInstance, useWindowDimensions } from "react-native";
 import Animated, { FadeInDown, runOnJS, useAnimatedStyle, useSharedValue, withTiming, Easing } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,7 +24,7 @@ import { browseHome, homeSelection } from "@/state/homeTarget";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { BotAvatar, IconButton, T, Tap, useMotion } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
-import { faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
+import { contrast, faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
 
 const BAND_FONT = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
@@ -38,7 +39,8 @@ export function openFace(id: string) {
 }
 
 export default function FaceHome() {
-  useFonts(BAND_FONT);
+  // The bands are memoized, so they hear when the font arrives through this (Android loads it after the first draw).
+  const [fontReady] = useFonts(BAND_FONT);
   const all = useBots();
   const access = useWorkAccess();
   const bots = useMemo(() => homeBots(all, access), [all, access]);
@@ -97,7 +99,7 @@ export default function FaceHome() {
         {group.ids.map((id) => {
           const bot = byId.get(id)!;
           const hero = id === bots[0]!.id;
-          return <FaceBand key={id} bot={bot} hero={hero} index={bots.indexOf(bot)} name={nameSize(short, hero)} short={short}
+          return <FaceBand key={id} bot={bot} hero={hero} index={bots.indexOf(bot)} name={nameSize(short, hero)} short={short} font={fontReady ? FACE_FONT : undefined}
             top={gi === 0 ? insets.top : 0} motion={motion} open={open} />;
         })}
       </View>
@@ -105,6 +107,8 @@ export default function FaceHome() {
   });
   const hero = faceColors(lookOf(bots[0]!), colorOf(bots[0]!));
   return (
+    <>
+    <StatusInk ink={hero.ink} />
     <View style={{ flex: 1, backgroundColor: hero.fill }}>
       {plan.scrolls ? (
         <ScrollView horizontal={plan.axis === "columns"} contentContainerStyle={{ flexDirection: plan.axis === "rows" ? "column" : "row" }}
@@ -118,16 +122,32 @@ export default function FaceHome() {
       {grow && <Animated.View pointerEvents="none" style={grown} />}
       <FaceMenu visible={menu} close={() => setMenu(false)} />
     </View>
+    </>
   );
 }
 
+/**
+ * The bands keep their colors in dark mode, so the clock and battery take the first band's ink
+ * while Home is in front, and the app's own style again when a chat or place covers it.
+ */
+function StatusInk({ ink }: { ink: string }) {
+  const style = contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light";
+  useFocusEffect(useCallback(() => {
+    setStatusBarStyle(style, true);
+    return () => setStatusBarStyle("auto", true);
+  }, [style]));
+  return null;
+}
+
 /** One bot's band. Its activity hook keeps a working bot's state current without re-rendering the rest. */
-const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, top, motion, open }: {
+const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, font, top, motion, open }: {
   bot: Bot;
   hero: boolean;
   index: number;
   name: number;
   short: number;
+  /** Gabarito once it has loaded; the system's heavy weight until then. */
+  font?: string;
   /** Room for the status bar on the first row. */
   top: number;
   motion: boolean;
@@ -160,7 +180,7 @@ const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, top, mo
             </View>
             <View pointerEvents="none" style={{ position: "absolute", left: 20, right: art * 0.55, bottom: Math.max(12, short * 0.08) }}>
               <T numberOfLines={2} maxFontSizeMultiplier={1.4}
-                style={{ color: colors.ink, fontFamily: FACE_FONT, fontSize: name, lineHeight: name * 1.02, letterSpacing: -name * 0.045 }}>{bot.name}</T>
+                style={{ color: colors.ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: name, lineHeight: name * 1.02, letterSpacing: -name * 0.045 }}>{bot.name}</T>
               <T variant="footnote" numberOfLines={1} style={{ color: colors.ink, opacity: 0.86, marginTop: 2 }}>
                 {status.tone === "needs" ? "● " : ""}{status.label}
               </T>
