@@ -444,6 +444,7 @@ function ChatViewBody({
   row,
   paneAsDrawer,
   backToInbox,
+  backToChannels,
   onPaneBeside,
   workspaceNavigation,
   studioRequest,
@@ -505,6 +506,8 @@ function ChatViewBody({
   /** An embedded thread in the project workspace or Inbox has its own header and visibility. */
   paneAsDrawer?: boolean;
   backToInbox?: boolean;
+  /** Back goes to Face's Channels page (src/face/ChannelsPage.tsx), and says so. */
+  backToChannels?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -2295,7 +2298,7 @@ function ChatViewBody({
       <div className={"chathead" + (row ? " with-row" : "") + (faceHead ? " face-head" : "")}>
         {faceHead?.menu}
         {(backToInbox || (!chat.main && !paneAsDrawer)) && (
-          <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : "Back to threads"} title={backToInbox ? "Back to Inbox" : "Back to threads"} onClick={back}>
+          <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : backToChannels ? "Back to channels" : "Back to threads"} title={backToInbox ? "Back to Inbox" : backToChannels ? "Back to channels" : "Back to threads"} onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}

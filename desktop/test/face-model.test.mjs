@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, modelFamily, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
+import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, mix, modelFamily, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
 
 const ids = ["gordie", "glory", "alfie", "proof", "chirp", "warren"];
 const order = (plan) => plan.groups.flatMap((g) => g.ids);
@@ -22,6 +22,17 @@ test("every other look gets a readable band from its own color", () => {
   const gray = faceColors({ head: "sprig", palette: "slate" }, "#808080");
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(gray.ink.slice(i, i + 2), 16));
   assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 2, gray.ink);
+});
+
+test("your own bubble reads at 4.5:1 or better in light and dark", () => {
+  const looks = [...Object.keys(FACE_BANDS).map((head) => [{ head, palette: "original" }, "#888888"]),
+    ...["#ff0000", "#00ff00", "#0000ff", "#777777", "#ffff00", "#101010", "#f0f0f0", "#8a2be2"].map((shell) => [{ head: "sprig", palette: "dusk" }, shell])];
+  for (const [look, shell] of looks) {
+    const c = faceColors(look, shell);
+    // The two pairs in face.css, "Your own bubbles".
+    assert.ok(contrast(c.soft, c.ink) >= 4.5, "light " + look.head + " " + shell);
+    assert.ok(contrast(mix(c.washDark, c.fill, 0.3), "#ffffff") >= 4.5, "dark " + look.head + " " + shell);
+  }
 });
 
 test("status words: a decision outranks work, work outranks an answer", () => {

@@ -398,15 +398,16 @@
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
   mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
 }
-.face-chat .user-msg .bubble,
-.face-chat .msg.user .bubble {
-  background: color-mix(in srgb, var(--band) 55%, var(--canvas));
-  color: var(--band-ink);
+/* Your own bubbles, sent and sending, take the bot's accent; another person's keep theirs. The article
+   is the bubble, and its links, names and tags read these variables. */
+.face-chat article.user:not(.from-person) {
+  --bubble-color: var(--band-soft);
+  --bubble-ink: var(--band-ink);
+  --tag-ink: currentColor;
 }
-:root[data-mode="dark"] .face-chat .user-msg .bubble,
-:root[data-mode="dark"] .face-chat .msg.user .bubble {
-  background: color-mix(in srgb, var(--band) 30%, var(--canvas));
-  color: var(--ink);
+:root[data-mode="dark"] .face-chat article.user:not(.from-person) {
+  --bubble-color: color-mix(in srgb, var(--band) 30%, var(--band-wash-dark));
+  --bubble-ink: #fff;
 }
 .face-chat .conversation {
   animation: face-settle 420ms var(--face-ease) 160ms backwards;
@@ -596,6 +597,21 @@
 }
 .face-menu-home:hover {
   background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+
+/* ---- Channels ------------------------------------------------------------------------------ */
+.face-channels-empty {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-block: 64px;
+  text-align: center;
+}
+.face-channel-bots {
+  max-height: 34vh;
+}
+.face-channel-bots .bot-avatar {
+  flex: none;
 }
 
 /* ---- Profile ------------------------------------------------------------------------------- */

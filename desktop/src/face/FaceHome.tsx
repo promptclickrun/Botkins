@@ -10,7 +10,7 @@
 // and glances toward the pointer, and only while visible.
 
 import { Menu } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
 import { FACE_MOTION, nameSize, rosterPlan, type FaceColors, type FaceStatus, type RosterPlan } from "../shared/face";
@@ -156,14 +156,16 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
   const { bot, colors, status, pose } = entry;
   const band = useRef<HTMLButtonElement>(null);
   const face = useRef<HTMLSpanElement>(null);
-  const hold = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
   const [alive, setAlive] = useState(false);
-  // A press that wandered past the slop is a drag, not a tap: its release opens nothing.
-  const dragged = useRef(false);
+  // The pointer whose press was a hold or a drag, not a tap: the click that ends it opens nothing.
+  // That click may never come (the release can land on the profile), so it is told by its pointer,
+  // and a click from the keyboard, which has none, always opens the chat.
+  const spent = useRef<number | null>(null);
 
   const cancelHold = () => {
     if (hold.current) window.clearTimeout(hold.current.timer);
-    if (hold.current && !hold.current.fired) hold.current = null;
+    hold.current = null;
     band.current?.removeAttribute("data-holding");
   };
   useEffect(() => cancelHold, []);
@@ -174,16 +176,15 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
   const start = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     cancelHold();
-    dragged.current = false;
+    spent.current = null;
+    const pointer = event.pointerId;
     band.current?.setAttribute("data-holding", "");
     hold.current = {
       x: event.clientX,
       y: event.clientY,
-      fired: false,
       timer: window.setTimeout(() => {
-        if (!hold.current) return;
-        hold.current.fired = true;
-        band.current?.removeAttribute("data-holding");
+        cancelHold();
+        spent.current = pointer;
         navigator.vibrate?.(8);
         showProfile();
       }, FACE_MOTION.hold),
@@ -191,22 +192,16 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
   };
   const track = (event: PointerEvent<HTMLButtonElement>) => {
     const h = hold.current;
-    if (h && !h.fired && Math.hypot(event.clientX - h.x, event.clientY - h.y) > FACE_MOTION.slop) {
-      dragged.current = true;
+    if (h && Math.hypot(event.clientX - h.x, event.clientY - h.y) > FACE_MOTION.slop) {
+      spent.current = event.pointerId;
       cancelHold();
     }
   };
-  const click = () => {
-    // A hold that opened the profile consumes the tap that ends it.
-    if (hold.current?.fired) {
-      hold.current = null;
-      return;
-    }
+  const click = (event: MouseEvent<HTMLButtonElement>) => {
+    const ended = spent.current;
+    spent.current = null;
     cancelHold();
-    if (dragged.current) {
-      dragged.current = false;
-      return;
-    }
+    if (ended !== null && (event.nativeEvent as globalThis.PointerEvent).pointerId === ended) return;
     if (band.current && face.current) open(bot, band.current, face.current);
   };
   const key = (event: KeyboardEvent<HTMLButtonElement>) => {
