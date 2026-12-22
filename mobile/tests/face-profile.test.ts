@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { act, createElement as el } from "react";
+import { requestViews } from "./decision-kit";
 import { mount, phoneModule } from "./render-phone";
+import { layoutBoxes } from "./yoga-layout";
 
 const HOUR = 3_600_000;
 const glory = { id: "a", name: "Glory", role: "Coder", hostId: "one", look: { head: "mallow", palette: "original" } };
@@ -16,7 +18,7 @@ const quiet = { streams: {}, intents: {}, speakers: {}, requests: [] };
 type Options = {
   bot?: string; from?: string; bots?: object[]; chats?: object[]; context?: object; view?: object; running?: object;
   workers?: object[]; usage?: object[]; can?: string[]; places?: string[]; member?: boolean; arrange?: boolean; viewer?: object | null; ready?: boolean;
-  live?: object; runs?: object[]; model?: object; waiting?: string[]; props?: object;
+  live?: object; runs?: object[]; model?: object; hostModels?: Record<string, object>; waiting?: string[]; props?: object;
 };
 
 async function open(t: TestContext, options: Options = {}) {
@@ -43,11 +45,12 @@ async function open(t: TestContext, options: Options = {}) {
       openWorker: (row: { id: string }) => calls.push("worker " + row.id), useChildWork: () => options.workers, WorkerMark: "WorkerMark",
     },
     "@/features/chat/useElapsedClock": { useElapsedClock: () => Date.now() },
+    "@/features/models/ModelPickerHost": { usePickerHost: (id?: string) => ({ settings: { model: id ? options.hostModels?.[id] : options.model } }) },
     "@/features/home/useWorkAccess": { useWorkAccess: () => () => options.viewer === null ? undefined : { live: true, view: true, chat: true, createChat: true, viewChats: true, personId: "owner", ...options.viewer } },
     "@/state/hooks": {
       useBot: (id: string) => bots.find((bot) => (bot as { id: string }).id === id), useBots: () => bots, useChats: () => state.parts.chats,
       useCan: (_: string, action: string) => can.includes(action), useCanArrange: () => options.arrange ?? true, useMember: () => !!options.member,
-      useReady: () => options.ready ?? true, useWatchedChat: () => options.view, usePart: (key: string) => state.parts[key], useSettings: () => ({ model: options.model }),
+      useReady: () => options.ready ?? true, useWatchedChat: () => options.view, usePart: (key: string) => state.parts[key],
     },
     "@/state/link": {
       api: new Proxy({}, { get: (_, name) => async (...args: unknown[]) => { calls.push(String(name) + " " + JSON.stringify(args)); } }),
@@ -60,7 +63,7 @@ async function open(t: TestContext, options: Options = {}) {
       radius: {}, Row: "Row", Sheet: box("Sheet"), space: {}, T: "T", Tap: box("Tap"), TurningRing: "TurningRing", useTheme: () => ({ colors: {} }),
     },
     "./FaceHome": {
-      openFace: (id: string) => calls.push("main " + id),
+      openFace: (id: string) => calls.push("main " + id), HomeInk: "HomeInk",
       useFaceState: () => ({ status: { label: "Free", tone: "free" }, pose: "idle", colors: { fill: "#fff", ink: "#000" } }),
     },
     "./tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }), useFaceRoles: () => ({ accent: "#b0305a" }) },
@@ -95,6 +98,8 @@ test("from Home it offers Main chat; from the chat it doesn't", async (t) => {
   const chat = await open(t, { from: "chat" });
   assert.equal(chat.row("Main chat"), undefined);
   assert.ok(chat.row("Orbit’s space"));
+  // The clock is over Home's bands only when Home is behind the sheet.
+  assert.deepEqual([home.all("HomeInk").length, chat.all("HomeInk").length], [1, 0]);
 });
 
 test("in a chat's pane it uses the bot, chat and way out it is given, not the route", async (t) => {
@@ -104,6 +109,7 @@ test("in a chat's pane it uses the bot, chat and way out it is given, not the ro
   const page = await open(t, pane("main-b"));
   assert.ok(page.texts.includes("Orbit"), "the bot it was given, not the route's");
   assert.equal(page.row("Main chat"), undefined, "Main chat is already beside it");
+  assert.equal(page.all("HomeInk").length, 0, "a pane never changes its chat's status bar");
   await act(async () => page.all("Sheet")[0].props.onClose());
   assert.equal(closed.splice(0).length, 1);
   assert.deepEqual(await page.press("Orbit’s space"), ['push {"pathname":"/bot/[id]","params":{"id":"b"}}'], "no router.back: that would leave the chat");
@@ -183,6 +189,9 @@ test("the bot's own provider comes first, with each window, and says when it gav
   const silent = await open(t, { usage: [claude, { provider: "copilot", name: "Copilot", limits: [] }], model: { model: "m", provider: "copilot" } });
   assert.ok(silent.texts.indexOf("Copilot") < silent.texts.indexOf("Max · Weekly"));
   assert.ok(silent.texts.includes("Unknown"));
+  // Glory runs on another computer than the one Settings shows: that computer's default counts.
+  const away = await open(t, { bot: "a", usage: [claude, codex], model: { model: "m", provider: "claude" }, hostModels: { one: { model: "m", provider: "codex" } } });
+  assert.equal(titles(away)[0], "Pro · Session");
 });
 
 test("helpers at work say who, what, how it stands and the latest result, and open their history", async (t) => {
@@ -234,6 +243,18 @@ test("the primary bot keeps the person's own to-dos", async (t) => {
   const page = await open(t, { bot: "a" });
   assert.deepEqual(await page.press("My to-dos"), ["back", "push /face-todos"]);
   assert.equal((await open(t)).row("My to-dos"), undefined);
+});
+
+test("a long question keeps its Respond button in view", async (t) => {
+  const { RequestPanel } = requestViews(async () => {});
+  const questions = Array.from({ length: 10 }, (_, i) => ({ id: "q" + i, prompt: "Which option suits part " + i + " of the trip best?", options: [{ label: "The first one" }, { label: "The second one" }] }));
+  const request = { id: "long", chatId: "main-b", botId: "b", kind: "question", title: "Trip plans", summary: "Some background. ".repeat(80), questions };
+  const screen = await mount(el(RequestPanel, { request, maxHeight: 464 }));
+  t.after(screen.unmount);
+  const boxes = await layoutBoxes(screen.root.toJSON() as never, 358, undefined as never);
+  const respond = boxes.find((box) => box.label.includes('T("Respond")'))!;
+  assert.ok(respond.y + respond.height <= boxes[0].y + boxes[0].height, `Respond ends at ${respond.y + respond.height}, its card at ${boxes[0].height}`);
+  assert.ok(boxes[0].height > 464, "long enough to need more than the review's room");
 });
 
 test("pin, primary, duplicate and hide go to the computer; delete asks first", async (t) => {

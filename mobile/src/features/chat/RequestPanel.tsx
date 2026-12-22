@@ -746,8 +746,10 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const privateDraft = secure || (kind === "question" && looksSecret(request.title, request.label)) ||
     (kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([key, field]) => isSecretField(key, field)));
   if (folded && privateDraft) return null;
+  // Drawn in a page that scrolls, the request is as tall as it needs: a limit would cut off its Respond button.
+  const inline = !onFold && !close && !privateDraft;
   const body = (
-      <View style={{ flexShrink: 1, maxHeight, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}>
+      <View style={{ flexShrink: 1, maxHeight: inline ? undefined : maxHeight, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}>
         {!!onFold && <FrostLayer hidden={folded} source={source} />}
         <View ref={head} collapsable={false} onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}>
         {!!onFold && <View style={{ width: 46, height: 4, borderRadius: radius.pill, alignSelf: "center", backgroundColor: colors.lineStrong, marginTop: space.sm }} />}

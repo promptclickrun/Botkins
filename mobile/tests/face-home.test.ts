@@ -20,8 +20,6 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
   /** The bots so far, the ones scrolled out of the window, and whether a band is flying into its chat. */
   const now = create(() => ({ bots: options.bots ?? bots, gone: [] as string[], opening: false }));
   const reader = !!options.left;
-  const bar: string[] = [];
-  const blur: (() => void)[] = [];
   const passthrough = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
   const focus: unknown[] = [];
   const chain = { delay: () => chain, duration: () => chain, easing: () => chain };
@@ -29,10 +27,10 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "expo-font": { useFonts: () => [options.font ?? true] },
     "expo-router": {
+      Stack: { Screen: "Stack.Screen" },
       router: { push: (path: string | object) => calls.push("push " + (typeof path === "string" ? path : JSON.stringify(path))) },
-      useFocusEffect: (run: () => () => void) => { const off = run(); if (off) blur.push(off); },
+      useFocusEffect: (run: () => () => void) => { run(); },
     },
-    "expo-status-bar": { setStatusBarStyle: (style: string) => bar.push(style) },
     "lucide-react-native": { Menu: "MenuIcon" },
     "react-native": {
       View: "View", I18nManager: { isRTL: options.rtl ?? false },
@@ -71,7 +69,7 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     },
     "./tokens": { useMoreContrast: () => options.more ?? false },
   });
-  return { now, FaceHome, calls, bar, blur, focus, fitName, rosterCells };
+  return { now, FaceHome, calls, focus, fitName, rosterCells };
 }
 
 test("Face Home shows the team in order, in each bot's band, with one face and one state each", async (t) => {
@@ -277,7 +275,6 @@ test("names wait for Gabarito without keeping the system font, and the status ba
   t.after(after.unmount);
   assert.equal(name(after.root.root).fontFamily, "Gabarito-ExtraBold");
   // The kit's inks are dark, so dark clock and battery over the bands, in light and dark mode alike.
-  assert.equal(ready.bar.at(-1), "dark");
-  for (const off of ready.blur) off();
-  assert.equal(ready.bar.at(-1), "auto", "a chat or place over Home gets the app's own style back");
+  // As the screen's own option: the navigator sets one on every screen, which wins over any other call.
+  assert.deepEqual(after.root.root.findAllByType("Stack.Screen" as never).map((node) => node.props.options), [{ statusBarStyle: "dark" }]);
 });

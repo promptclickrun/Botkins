@@ -23,8 +23,9 @@ import { useElapsedClock } from "@/features/chat/useElapsedClock";
 import { canUseChat } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { agoWords, limitTone, percentWords, resetWords } from "@/features/models/limits";
+import { usePickerHost } from "@/features/models/ModelPickerHost";
 import type { Bot, ProviderLimit, ProviderUsage } from "@/link/types";
-import { useBot, useBots, useCan, useCanArrange, useChats, useMember, usePart, useReady, useSettings, useWatchedChat } from "@/state/hooks";
+import { useBot, useBots, useCan, useCanArrange, useChats, useMember, usePart, useReady, useWatchedChat } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useProviderUsage } from "@/state/providerUsage";
 import { chatContext, useApp } from "@/state/store";
@@ -32,7 +33,7 @@ import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import { BotAvatar, EmptyState, Group, IconButton, IconTile, Label, Loading, radius, Row, Sheet, space, T, Tap, TurningRing, useTheme } from "@/ui";
 import { sessionTodos } from "../../../link-host/session-todos";
 import { FaceAttention } from "./FaceAttention";
-import { openFace, useFaceState } from "./FaceHome";
+import { HomeInk, openFace, useFaceState } from "./FaceHome";
 import { FACE_TOUCH, useFaceRoles, useFaceType } from "./tokens";
 import { useFaceAttention } from "./useFaceAttention";
 
@@ -67,6 +68,7 @@ export default function FaceProfile({ botId, chatId, close }: FaceProfileProps) 
   const back = close ?? (() => router.back());
   return (
     <Close.Provider value={back}>
+      {!botId && params.from === "home" && <HomeInk />}
       <Sheet title="Bot profile" onClose={close}>
         {bot ? <Profile key={bot.id} bot={bot} chatId={chatId} fromChat={!botId && params.from === "chat"} />
           : ready ? <EmptyState title="This bot is gone" action="Close" onAction={back} /> : <Loading />}
@@ -261,7 +263,8 @@ const hasReading = (limit: ProviderLimit) => limit.unlimited || limit.percentRem
  */
 function Plans({ bot, accent }: { bot: Bot; accent: string }) {
   const { items } = useProviderUsage(bot.hostId);
-  const settings = useSettings();
+  // Without a model of its own it runs on its computer's default, which can differ from the Settings computer's.
+  const { settings } = usePickerHost(bot.hostId);
   const own = (bot.model ?? settings?.model)?.provider;
   const plans = (items ?? [])
     .filter((plan) => plan.account !== "api-key" && (plan.provider === own || plan.limits.some((limit) => limit.primary || hasReading(limit))))
