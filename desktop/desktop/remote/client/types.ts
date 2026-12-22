@@ -1498,9 +1498,7 @@ export type PluginMarketplace = {
  * An agent template in a marketplace ("agent-templates-v1", docs/agent-templates.md). `id` is
  * opaque (`name@marketplace`): never read anything out of it. `name` is the bot's name and the title.
  */
-export type PiPackageListing = { name: string; description: string; types: string[] };
-export type PiPackageVersion = { name: string; version: string };
-export type InstalledPiPackage = PiPackageVersion & { enabled: boolean };
+export type InstalledPiPackage = { name: string; version: string; enabled: boolean };
 
 export type MarketAgent = {
   id: string;
@@ -2184,10 +2182,7 @@ export type Calls = {
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */
   "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string }): McpCatalogAdded;
-  "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
-  "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];
-  "piPackages.install"(name: string, version: string): InstalledPiPackage;
   "piPackages.setEnabled"(name: string, version: string, enabled: boolean): InstalledPiPackage;
   "agents.browse"(query?: { query?: string; category?: string; marketplace?: string }): { agents: MarketAgent[]; categories: MarketAgentCategory[] };
   /** Refused with a sentence when the template is gone. */

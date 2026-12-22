@@ -1615,17 +1615,14 @@ For an installation for one user, the folders are `~/.local/share/botkins-termin
 
 ### Pi packages
 
-Use `botkins pi browse [<search>]` to search the Pi marketplace. Use
-`botkins pi show <package>` to see its exact version, then
-`botkins pi install <package>` to install it and turn it on. A noninteractive
-install takes `--yes --revision <version>`. The package can run code on this
-computer. Botkins keeps it in its own Pi profile and loads it on the next
-turn in every chat using the Pi harness.
+The Marketplace no longer offers Pi packages. Packages you installed earlier stay
+and load on the next turn in every chat using the Pi harness.
 
 `botkins pi list` shows installed versions and whether they are on.
-`botkins pi disable <package>` turns one off and `botkins pi enable <package>`
-turns it back on. Desktop and paired phones offer the same controls in
-**Marketplace › Pi**.
+`botkins pi disable <package>` turns one off, `botkins pi enable <package>`
+turns it back on and `botkins pi remove <package>` deletes it. Desktop and paired
+phones show the same controls under **Marketplace › Plugins › Installed** when a
+package is installed.
 
 ## Merchant checkout
 

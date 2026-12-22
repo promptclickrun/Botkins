@@ -35,7 +35,7 @@
     {
      "id": "what-are-the-main-parts-of-the-app",
      "question": "What are the main parts of the app?",
-     "answer": "- Main and Threads: switch between bots' Main chats or browse separate threads, including group chats with up to six bots.\n- Today: panels your bots keep up to date, plus Feed, Ideas and Goals.\n- Work: routines, projects, the task board and an Activity log.\n- Wiki: shared notes on goals, projects, people, meetings and playbooks.\n- Marketplace: bot templates, skills, plugins and connected apps.\n- All: find the rest of the app and pin places you use to the desktop side menu.",
+     "answer": "- Main and Threads: switch between bots' Main chats or browse separate threads, including group chats with up to six bots.\n- Today: panels your bots keep up to date, plus Feed, Ideas and Goals.\n- Work: routines, projects, the task board and an Activity log.\n- Wiki: shared notes on goals, projects, people, meetings and playbooks.\n- Marketplace: bot templates, plugins and connected apps.\n- All: find the rest of the app and pin places you use to the desktop side menu.",
      "url": "https://botkins.app/faq#what-are-the-main-parts-of-the-app"
     },
     {
@@ -425,7 +425,7 @@
     {
      "id": "what-are-plugins-and-the-marketplace",
      "question": "What are plugins and the Marketplace?",
-     "answer": "Plugins bundle skills, hooks and MCP servers. The built-in marketplaces are Botkins', github/awesome-copilot and github/copilot-plugins, and you can add more. Before you install, Botkins shows every command the plugin will start. It warns about risky plugins but leaves the decision to you.\nApproved hooks and plugin MCP servers can run on Botkins (both engines), Copilot SDK and Pi. Other harnesses use the plugin's skills only. On Botkins and Pi, a plugin hook can ask for approval or refuse a tool call. It can't approve a call on your behalf. These harnesses can renew a plugin's OAuth sign-in for a direct Streamable HTTP MCP server during the same chat. The bot must have access to the plugin, and Botkins doesn't resend a rejected call.\nWhen Botkins starts a subagent, an approved plugin hook can add instructions before the child starts or change the reply its parent receives.",
+     "answer": "Plugins bundle skills, hooks and MCP servers. The built-in marketplaces are Botkins', github/awesome-copilot, github/copilot-plugins, anthropics/claude-plugins-official and openai/plugins, and you can add more. Some plugins rely on a feature only Claude Code or Codex has. The review says when Botkins finds nothing in a plugin that a bot can use. Manage installed skills in Settings › Skills. Before you install, Botkins shows every command the plugin will start. It warns about risky plugins but leaves the decision to you.\nApproved hooks and plugin MCP servers can run on Botkins (both engines), Copilot SDK and Pi. Other harnesses use the plugin's skills only. On Botkins and Pi, a plugin hook can ask for approval or refuse a tool call. It can't approve a call on your behalf. These harnesses can renew a plugin's OAuth sign-in for a direct Streamable HTTP MCP server during the same chat. The bot must have access to the plugin, and Botkins doesn't resend a rejected call.\nWhen Botkins starts a subagent, an approved plugin hook can add instructions before the child starts or change the reply its parent receives.",
      "url": "https://botkins.app/faq#what-are-plugins-and-the-marketplace"
     },
     {
