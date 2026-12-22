@@ -261,11 +261,6 @@
 .bot-profile.page {
   gap: 22px;
 }
-.profile-back {
-  align-self: flex-start;
-  margin-left: -8px;
-  color: var(--muted);
-}
 .profile-hero {
   display: flex;
   align-items: center;

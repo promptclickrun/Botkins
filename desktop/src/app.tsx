@@ -1693,7 +1693,6 @@ function App() {
               state={state}
               bot={deferredProfileBot}
               actions={actions}
-              back={goBack}
               proactiveSetup={setupId === deferredProfileBot.id}
               target={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
               routines={routines}
