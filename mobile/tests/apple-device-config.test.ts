@@ -113,7 +113,8 @@ test("Apple Home shows the legacy selection separately and requires a tap to ena
     "lucide-react-native": {}, "@/features/bots/proactive": {}, "@/features/tools/shared": {}, "@/state/link": {}, "@/state/time": {},
     "@/device/home": { homeAccess: allowed, homeV2Available: () => true }, "@/device/reminders": { remindersAvailable: () => false },
     "@/device/tools": { ...tools, SOURCES: ["homekit"], HOME_V2: "device-homekit-v2", levelsOf: () => ["off", "read", "interact"] },
-    "./AgentLimits": { AgentLimits: "AgentLimits" },
+    "./AgentLimits": { AgentLimits: "AgentLimits" }, "expo-router": { router: { push() {} } },
+    "@/state/aiChoice": { useAIChoice: (pick: (s: object) => unknown) => pick({ status: "allow" }) },
     "./sources": { SOURCE_UI: { homekit: { says: {}, ask: allowed, check: allowed } } },
     "@/state/devicePrefs": { useDevicePrefs: prefs, setSourceLevel: async (...args) => events.push(args) },
     "@/state/hooks": { useHostCapability: cap => caps.has(cap), useHostMember: () => false, useMember: () => false,
@@ -141,7 +142,7 @@ test("a Home read limit applies to the chosen computer's bot, not a same-ID bot 
   const prefs = create(() => ({ sources: { homekit: "interact" }, homekitV2: true, limits: [] }));
   const state = create(() => ({ pairing: { serverId: "one" }, unified: true, settingsHostId: "two" }));
   const { AgentLimits } = phoneModule("../src/features/device/AgentLimits", {
-    "react-native": { Platform: { OS: "ios" } }, "@/state/aiChoice": { appChoice: async () => "allow" },
+    "react-native": { Platform: { OS: "ios" } }, 
     "@/state/hooks": { useHostCapability: () => true, usePart: () => [{ id: "a", name: "Primary" }, { id: "two:a", name: "Secondary" }] },
     "@/state/store": { useApp: state },
     "@/state/unified": { parseScopedId: id => id.includes(":") ? { hostId: "two", rawId: "a" } : null, unscopeId: id => id.split(":").at(-1) },

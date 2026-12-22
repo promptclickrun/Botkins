@@ -171,6 +171,7 @@ test("only the live owner pairing can answer an alarm ask, even when the title l
   let grant = "granted";
   const prefs = create(() => ({ sources: { alarms: "read" } }));
   replaceModule("react-native", { AppState: { currentState: "active", addEventListener(_: string, fn: typeof foreground) { foreground = fn; } } });
+  replaceModule("../src/state/aiChoice", { appChoice: async () => "allow", onWithdrawal: () => () => {} });
   replaceModule("../src/state/store", { useApp });
   replaceModule("../src/features/alarms/phoneAlarms", { alarmAccess: async () => ({ state: grant }) });
   replaceModule("../src/state/link", {

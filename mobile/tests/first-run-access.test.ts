@@ -18,7 +18,7 @@ async function render(options: { grant?: (source: string, level: string, opts?: 
   const opened: string[] = [];
   const levels = options.levels ?? {};
   const rn = {
-    View: host("View"), ScrollView: host("ScrollView"), Platform: { OS: "ios" },
+    View: host("View"), ScrollView: host("ScrollView"), ActivityIndicator: host("ActivityIndicator"), StyleSheet: { hairlineWidth: 1 }, Platform: { OS: "ios" },
     AppState: { addEventListener: (_: string, fn: (s: string) => void) => { foreground.push(fn); return { remove() {} }; } },
     Linking: { openSettings: async () => { opened.push("settings"); } },
     ActionSheetIOS: { showActionSheetWithOptions: (o: { options: string[] }, pick: (i: number) => void) => { sheets.push(o.options); pick(options.choice ?? 0); } },
@@ -27,7 +27,7 @@ async function render(options: { grant?: (source: string, level: string, opts?: 
   const icon = () => null;
   const ui = {
     Button: (props: Record<string, unknown>) => el("Button", props),
-    IconTile: () => null, MascotPair: () => null, T: host("T"), Tap: host("Tap"),
+    IconTile: () => null, BotAvatar: () => null, T: host("T"), Tap: host("Tap"),
     radius: { lg: 20, pill: 999 }, space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, huge: 32 },
     tint: (c: string) => c, useTheme: () => ({ colors: { success: "green", line: "grey", canvas: "white", surface: "s", ink: "k", danger: "r" } }),
   };
@@ -44,6 +44,7 @@ async function render(options: { grant?: (source: string, level: string, opts?: 
     "@/device/tools": { SOURCE_NAMES: new Proxy({}, { get: (_, s: string) => s[0].toUpperCase() + s.slice(1) }), levelsOf: (s: string) => (s === "calendar" ? ["off", "read", "interact"] : ["off", "read"]) },
     "@/state/devicePrefs": { useDevicePrefs: Object.assign((pick: (s: unknown) => unknown) => pick({ sources: levels, homekitV2: options.homeV2 ?? false }), { getState: () => ({ sources: levels }) }) },
     "@/ui": ui,
+    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceRoles: () => ({}), useFaceType: () => ({ title: {}, label: {} }) },
     "../device/grant": grant,
     "../device/sources": { SOURCE_UI: sourceUi },
   }).AccessList;
@@ -71,13 +72,13 @@ test("design B groups, in order, and viewing the list asks for nothing", async (
 test("Done sits in a safe-area footer outside the scrolling list", async () => {
   const { root, unmount } = await render({ bottom: 34 });
   const scroll = root.root.findByType("ScrollView" as never);
-  const done = root.root.findByType("Button" as never);
-  assert.equal(done.props.title, "Done");
+  const isDone = (n: { type: unknown; props: Record<string, unknown> }) => n.type === "Tap" && String(n.props.accessibilityLabel).startsWith("Done");
+  assert.equal(root.root.findAll(isDone).length, 1);
   // Not inside the list.
-  assert.throws(() => scroll.findByType("Button" as never));
+  assert.equal(scroll.findAll(isDone).length, 0);
   const footerOf = (r: typeof root) => r.root.findAll((n) => (n.type as unknown) === "View" && n.props.accessibilityLabel === "Done footer")[0];
   const footer = footerOf(root);
-  assert.ok(footer.findByType("Button" as never), "Done is in the footer");
+  assert.equal(footer.findAll(isDone).length, 1, "Done is in the footer");
   const style = footer.props.style;
   assert.equal(style.position, "absolute");
   assert.equal(style.bottom, 0);
@@ -142,11 +143,11 @@ test("Apple Home uses Device access's levels and saves with the computer's polic
   await legacy.unmount();
 });
 
-test("Reminders and Apple Home show pending AI sharing once allowed", async () => {
+test("every source that is on says it waits while AI sharing is off", async () => {
   const view = await render({ sources: ["reminders", "calendar"], levels: { reminders: "read", calendar: "read" }, aiAllowed: false });
   const shown = texts(view.root.root);
   assert.ok(shown.includes("Waiting for AI sharing"));
-  assert.equal(shown.filter((t) => t === "Waiting for AI sharing").length, 1, "only the sources that need it");
+  assert.equal(shown.filter((t) => t === "Waiting for AI sharing").length, 2, "no source reaches a bot without it");
   await view.unmount();
 });
 
