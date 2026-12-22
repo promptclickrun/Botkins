@@ -1,0 +1,111 @@
+[package]
+name = "bk-host"
+description = "The Botkins host: its processes, put together from their features."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "botkins-host"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait = "0.1"
+bk-a2ui = { path = "../bk-a2ui" }
+bk-base = { path = "../bk-base" }
+bk-browser = { path = "../bk-browser" }
+bk-cards = { path = "../bk-cards" }
+bk-care = { path = "../bk-care" }
+bk-channels = { path = "../bk-channels" }
+bk-claude = { path = "../bk-claude" }
+bk-claude-artifacts = { path = "../bk-claude-artifacts" }
+bk-compute = { path = "../bk-compute" }
+bk-computer = { path = "../bk-computer" }
+bk-connects = { path = "../bk-connects" }
+bk-control = { path = "../bk-control" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-edge = { path = "../bk-edge" }
+bk-engine = { path = "../bk-engine" }
+bk-fleet = { path = "../bk-fleet" }
+bk-following = { path = "../bk-following" }
+bk-gate = { path = "../bk-gate" }
+bk-gateway = { path = "../bk-gateway" }
+bk-guests = { path = "../bk-guests" }
+bk-github = { path = "../bk-github" }
+bk-images = { path = "../bk-images" }
+bk-inbox = { path = "../bk-inbox" }
+bk-integration = { path = "../bk-integration", features = ["plans", "workspace"] }
+bk-ipc = { path = "../bk-ipc" }
+bk-learning = { path = "../bk-learning" }
+bk-link = { path = "../bk-link" }
+bk-linkclient = { path = "../bk-linkclient" }
+bk-linkextras = { path = "../bk-linkextras" }
+bk-linkhost = { path = "../bk-linkhost" }
+bk-linksync = { path = "../bk-linksync" }
+bk-mac = { path = "../bk-mac" }
+bk-mcp = { path = "../bk-mcp" }
+bk-mcpapps = { path = "../bk-mcpapps" }
+bk-memory = { path = "../bk-memory" }
+bk-memory-import = { path = "../bk-memory-import" }
+bk-methods = { path = "../bk-methods" }
+bk-models = { path = "../bk-models" }
+bk-next = { path = "../bk-next", features = ["gateway"] }
+bk-node = { path = "../bk-node" }
+bk-bundles = { path = "../bk-bundles" }
+bk-payments = { path = "../bk-payments" }
+bk-plans = { path = "../bk-plans" }
+bk-plugins = { path = "../bk-plugins" }
+bk-prefs = { path = "../bk-prefs" }
+bk-proactive = { path = "../bk-proactive" }
+bk-profile = { path = "../bk-profile" }
+bk-projects = { path = "../bk-projects" }
+bk-proto = { path = "../bk-proto" }
+bk-recipes = { path = "../bk-recipes" }
+bk-relay = { path = "../bk-relay" }
+bk-router = { path = "../bk-router" }
+bk-routines = { path = "../bk-routines" }
+bk-rt = { path = "../bk-rt" }
+bk-screen = { path = "../bk-screen" }
+bk-secure = { path = "../bk-secure" }
+bk-service = { path = "../bk-service" }
+bk-spaces = { path = "../bk-spaces" }
+bk-state = { path = "../bk-state" }
+bk-tasks = { path = "../bk-tasks" }
+bk-team = { path = "../bk-team" }
+bk-teamwork = { path = "../bk-teamwork" }
+bk-tools = { path = "../bk-tools" }
+bk-upkeep = { path = "../bk-upkeep" }
+bk-voice = { path = "../bk-voice" }
+bk-wiki = { path = "../bk-wiki" }
+bk-window = { path = "../bk-window" }
+bk-workflows = { path = "../bk-workflows" }
+bytes.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3.31", default-features = false, features = ["std", "async-await"] }
+libc = "0.2"
+parking_lot = "0.12"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
+
+[dev-dependencies]
+async-trait = "0.1"
+axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

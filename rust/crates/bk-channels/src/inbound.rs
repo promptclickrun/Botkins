@@ -1,0 +1,885 @@
+//! What arrives from a channel and what goes back: the checks on every message (who may write, how
+//! much, how often), the chat each conversation gets, typing signals, and the reply of a turn.
+//!
+//! Follows desktop/desktop/channels/index.mjs (`handleInbound`, `findOrCreateChat`, `startTyping`,
+//! `chainSend`, `handleInterim`, `handleTurnFinished`, `sendReply`, `dispatchRemoteTurn`).
+//!
+//! A stranger's message never reaches a model before the pairing the policy asks for: the checks
+//! come first, and the only thing the pairing branch does is to tell the sender the code to give.
+
+use std::{sync::Arc, time::Duration};
+
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, json::number, now_ms};
+use bk_core::{Turn, Workspace};
+use bk_state::{Chat, Message};
+use tokio::{sync::oneshot, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    adapter::{Adapter, Event, Outgoing, Place},
+    audit::Record,
+    manager::{ChannelManager, Reply, Typing, today_key},
+    security::{frame_channel_message, save_channel_attachment},
+    types::{MAX_PENDING_PAIRINGS, PAIRING_TTL_MS, interim_sends_live, normalize_inbound_event, policy_of},
+};
+
+const RATE_WINDOW_MS: i64 = 60_000;
+const TYPING_INTERVAL: Duration = Duration::from_secs(4);
+const PAIRING_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+/// The most messages of a chat looked at to find what one turn wrote.
+const MAX_SCAN: usize = 5000;
+
+/// What the manager decided about one message.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub decision: String,
+    pub reason: Option<String>,
+    /// The pairing code that was given to the sender.
+    pub code: Option<String>,
+    pub chat_id: Option<String>,
+    pub remote_host_id: Option<String>,
+    /// For a message given to an agent on another computer: ends when its reply went out.
+    pub pending: Option<JoinHandle<()>>,
+}
+
+impl Outcome {
+    fn of(decision: &str) -> Self {
+        Self { decision: decision.to_owned(), ..Self::default() }
+    }
+
+    fn because(decision: &str, reason: &str) -> Self {
+        Self { decision: decision.to_owned(), reason: Some(reason.to_owned()), ..Self::default() }
+    }
+}
+
+fn pairing_code() -> String {
+    bk_base::random_bytes::<6>().iter().map(|byte| char::from(PAIRING_ALPHABET[usize::from(*byte) % PAIRING_ALPHABET.len()])).collect()
+}
+
+/// One assistant message of a run, with its place in the chat.
+struct Said {
+    index: usize,
+    text: String,
+    interim: bool,
+}
+
+/// What a finished turn left in its chat, copied out so the state isn't held while it is used.
+#[derive(Default)]
+struct Finished {
+    channel: Value,
+    status: String,
+    error: String,
+    detail: String,
+    silent: bool,
+    no_output: bool,
+    said: Vec<Said>,
+    /// The user messages of the run: their `clientMessageId` and their text.
+    users: Vec<(String, String)>,
+    run_known: bool,
+}
+
+/// The messages of one run, oldest first, as far back as its first user message.
+fn run_messages<'a>(chat: &'a Chat, run: &str) -> Vec<(usize, &'a Message)> {
+    let mut found = Vec::new();
+    let mut at = chat.messages.len();
+    let floor = at.saturating_sub(MAX_SCAN);
+    while at > floor {
+        at -= 1;
+        let Some(message) = chat.messages.get(at) else { continue };
+        let own = message.run_id.as_deref() == Some(run);
+        let steered = message.extra.at("steeredRunId").as_str() == Some(run);
+        if own || steered {
+            found.push((at, message));
+            if own && !steered && message.role == "user" {
+                break;
+            }
+        }
+    }
+    found.reverse();
+    found
+}
+
+impl ChannelManager {
+    fn record(&self, conn: &Value, event: &crate::types::Inbound, decision: &str, reason: &str) {
+        self.audit.record(Record {
+            connection_id: conn.text("id").unwrap_or_default(),
+            kind: conn.text("kind").unwrap_or_default(),
+            sender_id: &event.sender.id,
+            conversation_id: &event.conversation_id,
+            thread_id: event.thread_id.as_deref().unwrap_or_default(),
+            decision,
+            reason,
+            ..Record::default()
+        });
+    }
+
+    /// Checks the sliding one-minute limits of the sender and of the connection.
+    fn check_rate_limit(&self, conn: &Value, sender: &str) -> std::result::Result<(), &'static str> {
+        let now = now_ms();
+        let cutoff = now - RATE_WINDOW_MS;
+        let limits = policy_of(conn.at("policy")).at("limits").clone();
+        let id = js::string(conn.at("id"));
+        let mut rates = self.rates.lock();
+        let key = format!("{id}:{sender}");
+        let mut mine: Vec<i64> = rates.sender.get(&key).map(|list| list.iter().copied().filter(|at| *at > cutoff).collect()).unwrap_or_default();
+        if mine.len() as f64 >= js::to_number(limits.at("senderPerMinute")) {
+            rates.sender.insert(key, mine);
+            return Err("sender_rate_limit");
+        }
+        let mut all: Vec<i64> = rates.connection.get(&id).map(|list| list.iter().copied().filter(|at| *at > cutoff).collect()).unwrap_or_default();
+        if all.len() as f64 >= js::to_number(limits.at("connectionPerMinute")) {
+            rates.connection.insert(id, all);
+            return Err("connection_rate_limit");
+        }
+        mine.push(now);
+        all.push(now);
+        rates.sender.insert(key, mine);
+        rates.connection.insert(id, all);
+        Ok(())
+    }
+
+    /// Checks the cap of turns for today. The owner is told once a day when it is hit.
+    fn check_daily_cap(&self, ws: &Arc<Workspace>, conn: &Value) -> bool {
+        let (now, id) = (now_ms(), js::string(conn.at("id")));
+        let today = today_key(now);
+        let cap = js::to_number(policy_of(conn.at("policy")).at("limits").at("dailyTurnCap"));
+        let verdict = self.change(ws, &id, |conn| {
+            let usage = conn.at("dailyUsage");
+            if !usage.is_object() || usage.text("date") != Some(today.as_str()) {
+                conn.put("dailyUsage", json!({"date": today, "turns": 0, "capNotified": false}));
+            }
+            let usage = conn.at("dailyUsage");
+            if js::to_number(usage.at("turns")) >= cap {
+                let first = !usage.yes("capNotified");
+                if first {
+                    conn.object_mut("dailyUsage").put("capNotified", true);
+                }
+                return (false, first);
+            }
+            (true, false)
+        });
+        let (ok, first) = verdict.unwrap_or((true, false));
+        if first {
+            self.notify_daily_cap_hit(ws, conn, cap);
+        }
+        ok
+    }
+
+    fn notify_daily_cap_hit(&self, ws: &Arc<Workspace>, conn: &Value, cap: f64) {
+        let (label, kind) = (js::string(conn.at("label")), js::string(conn.at("kind")));
+        let cap = js::number(cap);
+        let hit = crate::manager::CapHit {
+            title: format!("Channel \"{label}\" hit its daily turn cap ({cap})"),
+            body: format!(
+                "Inbound messages on {kind} (\"{label}\") are paused for the rest of today after reaching {cap} turns. Raise the daily cap or review activity in Settings › Channels."
+            ),
+            connection_id: js::string(conn.at("id")),
+            kind,
+            bot_id: if json::truthy(conn.at("botId")) {
+                js::string(conn.at("botId"))
+            } else {
+                ws.read().bots().first().map(|bot| bot.id.clone()).unwrap_or_default()
+            },
+        };
+        if let Some(alerts) = &self.ports.alerts {
+            alerts.daily_cap_hit(ws, &hit);
+        }
+    }
+
+    /// Keeps the conversation an allowlisted sender writes from, so a notification to them knows where to go.
+    fn remember_dm_conversation(&self, ws: &Arc<Workspace>, conn_id: &str, sender: &str, conversation: &str) {
+        if conversation.is_empty() {
+            return;
+        }
+        self.change(ws, conn_id, |conn| {
+            let Some(list) = conn.get_mut("policy").and_then(|policy| policy.get_mut("allowlist")).and_then(Value::as_array_mut) else { return };
+            if let Some(entry) = list.iter_mut().find(|entry| entry.text("senderId") == Some(sender))
+                && entry.text("conversationId") != Some(conversation)
+            {
+                entry.put("conversationId", conversation);
+            }
+        });
+    }
+
+    /// The chat of this conversation (and thread) on this connection: the one there is, or a new one.
+    fn find_or_create_chat(&self, ws: &Arc<Workspace>, conn: &Value, event: &crate::types::Inbound) -> Result<String> {
+        let thread = event.thread_id.clone().unwrap_or_default();
+        let conn_id = js::string(conn.at("id"));
+        let bound = js::string(conn.at("botId"));
+        let mut state = ws.write();
+        let existing = state
+            .chats()
+            .iter()
+            .find(|chat| {
+                let channel = chat.extra.at("channel");
+                channel.text("connectionId") == Some(conn_id.as_str())
+                    && channel.text("conversationId") == Some(event.conversation_id.as_str())
+                    && crate::types::text_or_empty(channel.at("threadId")) == thread
+            })
+            .map(|chat| (chat.id.clone(), chat.bot_id.clone()));
+        if let Some((id, bot)) = existing {
+            // The bound bot follows the owner's choice.
+            if !bound.is_empty()
+                && bot != bound
+                && let Some(chat) = state.chat_mut(&id)
+            {
+                chat.bot_id = bound;
+                chat.extra.put("restartSession", true);
+            }
+            return Ok(id);
+        }
+        let bot = if bound.is_empty() { state.bots().first().map(|bot| bot.id.clone()).unwrap_or_default() } else { bound };
+        if bot.is_empty() {
+            return Err(Error::new(format!("Channel \"{}\" has no bot bound.", js::string(conn.at("label")))));
+        }
+        if state.bot(&bot).is_none() {
+            return Err(Error::new("Unknown bot"));
+        }
+        let title = js::head(
+            &format!("{}: {}", js::string(conn.at("label")), if event.sender.display.is_empty() { &event.conversation_id } else { &event.sender.display }),
+            80,
+        )
+        .to_owned();
+        let now = now_ms();
+        let mut chat =
+            Chat { id: bk_base::uuid(), bot_id: bot, title: Some(title), time: now, created_at: Some(now), established: Some(false), ..Chat::default() };
+        let mut channel = Map::new();
+        channel.put("connectionId", conn_id);
+        channel.put("kind", conn.at("kind").clone());
+        channel.put("label", conn.at("label").clone());
+        channel.put("conversationId", event.conversation_id.clone());
+        if let Some(thread) = &event.thread_id {
+            channel.put("threadId", thread.clone());
+        }
+        chat.extra.put("channel", Value::Object(channel));
+        let id = chat.id.clone();
+        state.add_chat(chat);
+        Ok(id)
+    }
+
+    // ── typing and read receipts ────────────────────────────────────────────────────────────────
+
+    /// Shows that the bot is working: a typing signal now and every few seconds until `stop_typing`.
+    pub(crate) fn start_typing(&self, key: &str, connection: &str, conversation: &str, thread: Option<&str>) {
+        self.stop_typing(key);
+        let Some(adapter) = self.live(connection).filter(|adapter| adapter.can_type()) else { return };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let place = Place { conversation_id: conversation.to_owned(), thread_id: thread.map(str::to_owned) };
+        let (me, id) = (self.me.clone(), connection.to_owned());
+        let task = runtime.spawn(async move {
+            let mut adapter = adapter;
+            loop {
+                let _ = adapter.typing(&place).await;
+                tokio::time::sleep(TYPING_INTERVAL).await;
+                // A connection that was stopped or restarted has another adapter, or none.
+                match me.upgrade().and_then(|manager| manager.live(&id)) {
+                    Some(current) => adapter = current,
+                    None => return,
+                }
+            }
+        });
+        self.typing.lock().insert(
+            key.to_owned(),
+            Typing { task, connection_id: connection.to_owned(), conversation_id: conversation.to_owned(), thread_id: thread.map(str::to_owned) },
+        );
+    }
+
+    pub(crate) fn stop_typing(&self, key: &str) {
+        let Some(typing) = self.typing.lock().remove(key) else { return };
+        typing.task.abort();
+        // An adapter whose bubble outlives a ping (iMessage) takes it down at once.
+        if let (Some(adapter), Ok(runtime)) = (self.live(&typing.connection_id), tokio::runtime::Handle::try_current()) {
+            let place = Place { conversation_id: typing.conversation_id, thread_id: typing.thread_id };
+            runtime.spawn(async move { adapter.stop_typing(&place).await });
+        }
+    }
+
+    /// Marks an accepted message read on the channel (a read receipt), where the adapter can.
+    fn mark_read(&self, connection: &str, event: &crate::types::Inbound) {
+        let Some(adapter) = self.live(connection).filter(|adapter| adapter.can_mark_read()) else { return };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let place = Place { conversation_id: event.conversation_id.clone(), thread_id: event.thread_id.clone() };
+            runtime.spawn(async move { adapter.mark_read(&place).await });
+        }
+    }
+
+    /// Runs one send of a chat after the ones before it: an interim is out before the reply after it.
+    pub(crate) async fn chain_send<F: std::future::Future<Output = ()>>(&self, chat: &str, work: F) {
+        let (done, wait) = oneshot::channel::<()>();
+        let number = self.next_number();
+        let before = {
+            let mut chains = self.chains.lock();
+            chains.insert(chat.to_owned(), (number, futures_util::FutureExt::shared(wait))).map(|(_, before)| before)
+        };
+        if let Some(before) = before {
+            let _ = before.await;
+        }
+        work.await;
+        drop(done);
+        let mut chains = self.chains.lock();
+        if chains.get(chat).is_some_and(|(held, _)| *held == number) {
+            chains.remove(chat);
+        }
+    }
+
+    // ── a message arrives ───────────────────────────────────────────────────────────────────────
+
+    /// The pipeline every adapter's messages go through.
+    pub async fn handle_inbound(&self, connection_id: &str, incoming: Event) -> Result<Outcome> {
+        let ws = self.workspace()?;
+        let Some(conn) = self.by_id(&ws.read(), connection_id) else { return Ok(Outcome::because("denied", "inactive")) };
+        if !conn.yes("enabled") || conn.yes("paused") {
+            return Ok(Outcome::because("denied", "inactive"));
+        }
+        let mut raw = incoming.raw.clone();
+        if !json::truthy(raw.at("channel")) {
+            raw.put("channel", conn.at("kind").clone());
+        }
+        let event = normalize_inbound_event(&raw, &incoming.sources);
+        if event.conversation_id.is_empty() || event.sender.id.is_empty() {
+            return Ok(Outcome::because("denied", "invalid_event"));
+        }
+        self.set_status(connection_id, None, Some(""), Some(now_ms()));
+        // `set_status` of an event alone keeps the state; the detail is emptied, as the JavaScript does.
+        let policy = policy_of(conn.at("policy"));
+        let adapter = self.live(connection_id);
+
+        // 1. The bot's own messages and other bots' messages are ignored by default.
+        if policy.yes("ignoreBots") && (event.is_self || event.sender.is_bot) {
+            self.record(&conn, &event, "ignored_bot", if event.is_self { "self_message" } else { "bot_sender" });
+            return Ok(Outcome::of("ignored_bot"));
+        }
+
+        // 2. The DM or group policy, before any quota is spent or a turn starts.
+        if event.is_direct {
+            if policy.text("dm") == Some("off") {
+                self.record(&conn, &event, "denied", "dm_off");
+                return Ok(Outcome::because("denied", "dm_off"));
+            }
+            let allowlisted = policy.list("allowlist").iter().any(|entry| entry.text("senderId") == Some(event.sender.id.as_str()));
+            if allowlisted {
+                self.remember_dm_conversation(&ws, connection_id, &event.sender.id, &event.conversation_id);
+            }
+            if policy.text("dm") == Some("allowlist") && !allowlisted {
+                self.record(&conn, &event, "denied", "not_allowlisted");
+                return Ok(Outcome::because("denied", "not_allowlisted"));
+            }
+            if policy.text("dm") == Some("pairing") && !allowlisted {
+                let code = self.issue_pairing(&ws, connection_id, &event);
+                self.record(&conn, &event, "paired", "pairing_code_issued");
+                if let Some(adapter) = adapter {
+                    let text = format!("Pairing required. Ask the owner to approve code {code} in Botkins (or run `botkins channels pair approve {code}`).");
+                    let _ = adapter.send(&Outgoing { conversation_id: event.conversation_id.clone(), thread_id: event.thread_id.clone(), text }).await;
+                }
+                return Ok(Outcome { decision: "paired".into(), code: Some(code), ..Outcome::default() });
+            }
+        } else {
+            let groups = policy.at("groups");
+            if !groups.yes("enabled") {
+                self.record(&conn, &event, "denied", "groups_off");
+                return Ok(Outcome::because("denied", "groups_off"));
+            }
+            if !groups.list("channels").iter().any(|channel| channel.as_str() == Some(event.conversation_id.as_str())) {
+                self.record(&conn, &event, "denied", "channel_not_listed");
+                return Ok(Outcome::because("denied", "channel_not_listed"));
+            }
+            if groups.text("mode") == Some("mention") && !event.mentions_bot {
+                self.record(&conn, &event, "denied", "mention_required");
+                return Ok(Outcome::because("denied", "mention_required"));
+            }
+        }
+
+        // 3. The longest message.
+        if js::len(&event.text) as f64 > js::to_number(policy.at("limits").at("maxInboundLength")) {
+            self.record(&conn, &event, "denied", "max_inbound_length");
+            return Ok(Outcome::because("denied", "max_inbound_length"));
+        }
+
+        // 4. How often the sender and the connection write.
+        if let Err(reason) = self.check_rate_limit(&conn, &event.sender.id) {
+            self.record(&conn, &event, "rate_limited", reason);
+            return Ok(Outcome::because("rate_limited", reason));
+        }
+
+        // 5. The cap of turns for today.
+        if !self.check_daily_cap(&ws, &conn) {
+            self.record(&conn, &event, "rate_limited", "daily_turn_cap");
+            return Ok(Outcome::because("rate_limited", "daily_turn_cap"));
+        }
+
+        // 6. Files: their type and size, saved in a folder of their own.
+        let limits = policy.at("limits");
+        let allowed: Vec<String> = limits.list("allowedAttachmentTypes").iter().map(js::string).collect();
+        let mut saved: Vec<Value> = Vec::new();
+        for attachment in &event.attachments {
+            match save_channel_attachment(&self.sandbox, connection_id, attachment, js::to_number(limits.at("maxAttachmentBytes")), &allowed).await {
+                Ok(Some(file)) => saved.push(file),
+                Ok(None) => {}
+                Err(error) => {
+                    self.record(&conn, &event, "denied", if error.message().is_empty() { "attachment_rejected" } else { error.message() });
+                    return Ok(Outcome::because("denied", "attachment_rejected"));
+                }
+            }
+        }
+
+        // 7. The workflows that wait for a channel message.
+        if let Some(workflows) = &self.ports.workflows {
+            workflows.on_channel_message(&json!({
+                "channel": conn.at("kind"),
+                "connection": conn.at("id"),
+                "conversation": event.conversation_id,
+                "sender": event.sender.id,
+                "text": event.text,
+                "isDirect": event.is_direct,
+                "mentionsBot": event.mentions_bot,
+            }));
+        }
+
+        // 8. An agent on another computer answers, or the chat of this one.
+        if json::truthy(conn.at("botHostId")) {
+            return Ok(self.dispatch_remote_turn(&ws, &conn, &event, &policy));
+        }
+        let chat_id = self.find_or_create_chat(&ws, &conn, &event)?;
+        let mut safe = event.clone();
+        safe.text = self.scrub_text(&event.text);
+        let framed = frame_channel_message(&safe.to_json(), &conn);
+        self.change(&ws, connection_id, |conn| {
+            let turns = js::to_number(conn.at("dailyUsage").at("turns"));
+            conn.object_mut("dailyUsage").put("turns", number(turns + 1.0));
+        });
+        self.record(&conn, &event, "allowed", "");
+        self.pending.lock().insert(
+            chat_id.clone(),
+            Reply { conversation_id: event.conversation_id.clone(), thread_id: event.thread_id.clone(), sender_id: event.sender.id.clone() },
+        );
+        self.mark_read(connection_id, &event);
+        self.start_typing(&chat_id, connection_id, &event.conversation_id, event.thread_id.as_deref());
+
+        let mut options = Map::new();
+        options.put("attachments", Value::Array(saved));
+        options.put("title", js::head(&format!("{}: {}", js::string(conn.at("label")), event.sender.display), 100));
+        match ws.engine().submit(&ws, &chat_id, &framed, options) {
+            Ok(sent) => {
+                if let Some(manager) = self.me() {
+                    let (conn, event, chat) = (conn.clone(), event.clone(), chat_id.clone());
+                    tokio::spawn(async move {
+                        if let Err(error) = sent.finished().await {
+                            manager.turn_failed(&conn, &event, &chat, error.message());
+                        }
+                    });
+                }
+            }
+            Err(error) => self.turn_failed(&conn, &event, &chat_id, error.message()),
+        }
+        Ok(Outcome { decision: "allowed".into(), chat_id: Some(chat_id), ..Outcome::default() })
+    }
+
+    fn turn_failed(&self, conn: &Value, event: &crate::types::Inbound, chat: &str, message: &str) {
+        self.stop_typing(chat);
+        self.record(conn, event, "error", &self.scrub_text(if message.is_empty() { "turn_failed" } else { message }));
+    }
+
+    /// Gives an unpaired sender a code (the one they already have, while it lasts).
+    fn issue_pairing(&self, ws: &Arc<Workspace>, connection_id: &str, event: &crate::types::Inbound) -> String {
+        let now = now_ms();
+        self.change(ws, connection_id, |conn| {
+            let mut pending: Vec<Value> = conn
+                .list("pendingPairings")
+                .iter()
+                .filter(|pairing| !json::truthy(pairing.at("expiresAt")) || js::to_number(pairing.at("expiresAt")) > now as f64)
+                .cloned()
+                .collect();
+            let code = match pending.iter().find(|pairing| pairing.text("senderId") == Some(event.sender.id.as_str())) {
+                Some(held) => js::string(held.at("code")),
+                None => {
+                    let mut code = pairing_code();
+                    while pending.iter().any(|pairing| pairing.text("code") == Some(code.as_str())) {
+                        code = pairing_code();
+                    }
+                    pending.push(json!({
+                        "code": code,
+                        "senderId": event.sender.id,
+                        "display": event.sender.display,
+                        "conversationId": event.conversation_id,
+                        "createdAt": now,
+                        "expiresAt": now + PAIRING_TTL_MS,
+                    }));
+                    if pending.len() > MAX_PENDING_PAIRINGS {
+                        pending.remove(0);
+                    }
+                    code
+                }
+            };
+            conn.put("pendingPairings", Value::Array(pending));
+            code
+        })
+        .unwrap_or_default()
+    }
+
+    // ── an agent on another computer answers ────────────────────────────────────────────────────
+
+    fn dispatch_remote_turn(&self, ws: &Arc<Workspace>, conn: &Value, event: &crate::types::Inbound, policy: &Value) -> Outcome {
+        let Some(remote) = self.ports.remote.clone() else {
+            self.record(conn, event, "error", "remote_bridge_unavailable");
+            return Outcome::because("error", "remote_bridge_unavailable");
+        };
+        let id = js::string(conn.at("id"));
+        self.change(ws, &id, |conn| {
+            let turns = js::to_number(conn.at("dailyUsage").at("turns"));
+            conn.object_mut("dailyUsage").put("turns", number(turns + 1.0));
+        });
+        self.record(conn, event, "allowed", "");
+        let key = format!("remote:{id}:{}:{}", event.conversation_id, event.thread_id.as_deref().unwrap_or_default());
+        self.mark_read(&id, event);
+        self.start_typing(&key, &id, &event.conversation_id, event.thread_id.as_deref());
+
+        let cancel = CancellationToken::new();
+        let number = self.next_number();
+        self.remote.lock().outbound.entry(id.clone()).or_default().push((number, cancel.clone()));
+
+        let mut payload = json!({
+            "connectionId": conn.at("id"),
+            "kind": conn.at("kind"),
+            "label": conn.at("label"),
+            "botId": conn.at("botId"),
+            "conversationId": event.conversation_id,
+        });
+        if let Some(thread) = &event.thread_id {
+            payload["threadId"] = json!(thread);
+        }
+        payload["sender"] = json!({"id": event.sender.id, "display": event.sender.display});
+        payload["text"] = json!(self.scrub_text(&event.text));
+        payload["isDirect"] = json!(event.is_direct);
+        payload["mentionsBot"] = json!(event.mentions_bot);
+        payload["toolProfile"] = json!(if policy.text("toolProfile") == Some("standard") { "standard" } else { "restricted" });
+        payload["notifyPhone"] = json!(policy.at("notifyPhone") == &Value::Bool(true));
+
+        let host = js::string(conn.at("botHostId"));
+        let host_for_outcome = host.clone();
+        let (me, ws, conn, event) = (self.me.clone(), ws.clone(), conn.clone(), event.clone());
+        let pending = tokio::spawn(async move {
+            let Some(manager) = me.upgrade() else { return };
+            let answer = remote.run_turn(&host, payload, &cancel).await;
+            let current = manager.by_id(&ws.read(), conn.text("id").unwrap_or_default());
+            let live = manager.live(conn.text("id").unwrap_or_default());
+            match answer {
+                Ok(answer) => {
+                    if !answer.silent && !js::trim(&answer.reply).is_empty() && current.is_some_and(|current| current.yes("enabled") && !current.yes("paused"))
+                    {
+                        manager.send_remote_reply(&conn, &event, live, &answer.reply, &answer.turn_id).await;
+                    }
+                }
+                Err(error) => {
+                    if !(crate::remote_bridge::is_aborted(&error) && cancel.is_cancelled()) {
+                        manager.record(
+                            &conn,
+                            &event,
+                            "error",
+                            &manager.scrub_text(if error.message().is_empty() { "remote_turn_failed" } else { error.message() }),
+                        );
+                    }
+                }
+            }
+            manager.stop_typing(&key);
+            let mut remote = manager.remote.lock();
+            if let Some(turns) = remote.outbound.get_mut(conn.text("id").unwrap_or_default()) {
+                turns.retain(|(held, _)| *held != number);
+                if turns.is_empty() {
+                    remote.outbound.remove(conn.text("id").unwrap_or_default());
+                }
+            }
+        });
+        Outcome { decision: "allowed".into(), remote_host_id: Some(host_for_outcome), pending: Some(pending), ..Outcome::default() }
+    }
+
+    /// Sends the reply of an agent on another computer back through the local adapter.
+    async fn send_remote_reply(&self, conn: &Value, event: &crate::types::Inbound, live: Option<Arc<dyn Adapter>>, reply: &str, turn_id: &str) {
+        let Some(adapter) = live else { return };
+        let safe = self.scrub_text(js::trim(reply));
+        let chunks = adapter.capabilities().prepare(&safe);
+        if chunks.is_empty() {
+            return;
+        }
+        let sent = async {
+            for chunk in &chunks {
+                adapter.send(&Outgoing { conversation_id: event.conversation_id.clone(), thread_id: event.thread_id.clone(), text: chunk.clone() }).await?;
+            }
+            Ok::<(), Error>(())
+        };
+        match sent.await {
+            Ok(()) => {
+                self.audit.record(Record {
+                    connection_id: conn.text("id").unwrap_or_default(),
+                    kind: conn.text("kind").unwrap_or_default(),
+                    sender_id: &event.sender.id,
+                    conversation_id: &event.conversation_id,
+                    thread_id: event.thread_id.as_deref().unwrap_or_default(),
+                    decision: "reply_sent",
+                    turn_id,
+                    reply_parts: Some(chunks.len() as f64),
+                    ..Record::default()
+                });
+            }
+            Err(error) => self.record(conn, event, "error", &self.scrub_text(if error.message().is_empty() { "remote_turn_failed" } else { error.message() })),
+        }
+    }
+
+    // ── what a turn left behind ─────────────────────────────────────────────────────────────────
+
+    /// Reads what a run wrote, with the state held for a moment.
+    fn read_finished(&self, ws: &Workspace, chat_id: &str, run_id: &str) -> Option<Finished> {
+        let state = ws.read();
+        let chat = state.chat(chat_id)?;
+        let channel = chat.extra.at("channel").clone();
+        if !json::truthy(channel.at("connectionId")) {
+            return None;
+        }
+        let run = state.run(run_id);
+        let mut out = Finished { channel, run_known: run.is_some(), ..Finished::default() };
+        if let Some(run) = run {
+            out.status = run.status.clone();
+            out.detail = run.detail.clone().unwrap_or_default();
+            out.error = if json::truthy(run.extra.at("error")) { js::string(run.extra.at("error")) } else { String::new() };
+            out.silent = json::truthy(run.extra.at("silent"));
+            out.no_output = json::truthy(run.extra.at("noOutput"));
+        }
+        for (index, message) in run_messages(chat, run_id) {
+            match message.role.as_str() {
+                "assistant" if message.run_id.as_deref() == Some(run_id) => {
+                    if let Some(text) = message.text.as_deref().filter(|text| !js::trim(text).is_empty()) {
+                        out.said.push(Said { index, text: text.to_owned(), interim: message.interim == Some(true) });
+                    }
+                }
+                "user" => out.users.push((message.client_message_id.clone().unwrap_or_default(), message.text.clone().unwrap_or_default())),
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// Called when a turn commits text before a tool call. With interim messages on for the
+    /// connection, each goes out as its own message right away.
+    pub(crate) fn handle_interim(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>) {
+        if turn.own_run.is_some() {
+            return;
+        }
+        let Some(finished) = self.read_finished(ws, &turn.chat_id, &turn.run_id) else { return };
+        if json::truthy(finished.channel.at("remoteHostId")) || finished.no_output {
+            return;
+        }
+        let conn_id = js::string(finished.channel.at("connectionId"));
+        let Some(conn) = self.by_id(&ws.read(), &conn_id) else { return };
+        if !conn.yes("enabled") || conn.yes("paused") || !interim_sends_live(&conn) {
+            return;
+        }
+        let Some(adapter) = self.live(&conn_id) else { return };
+        let fresh: Vec<&Said> = {
+            let mut sent = self.sent_interims.lock();
+            finished.said.iter().filter(|said| said.interim && sent.insert((turn.chat_id.clone(), turn.run_id.clone(), said.index))).collect()
+        };
+        if fresh.is_empty() {
+            return;
+        }
+        let meta = self.pending.lock().get(&turn.chat_id).cloned().unwrap_or_else(|| Reply {
+            conversation_id: js::string(finished.channel.at("conversationId")),
+            thread_id: finished.channel.text("threadId").map(str::to_owned),
+            sender_id: String::new(),
+        });
+        let joined = fresh.iter().map(|said| js::trim(&said.text)).collect::<Vec<_>>().join("\n\n");
+        let Some(manager) = self.me() else { return };
+        let (chat, run) = (turn.chat_id.clone(), turn.run_id.clone());
+        let text = self.scrub_text(&joined);
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        runtime.spawn(async move {
+            let work = async {
+                let chunks = adapter.capabilities().prepare(&text);
+                let record = |decision: &str, reason: &str, parts: Option<f64>| {
+                    manager.audit.record(Record {
+                        connection_id: &conn_id,
+                        kind: conn.text("kind").unwrap_or_default(),
+                        sender_id: &meta.sender_id,
+                        conversation_id: &meta.conversation_id,
+                        thread_id: meta.thread_id.as_deref().unwrap_or_default(),
+                        decision,
+                        reason,
+                        turn_id: &run,
+                        reply_parts: parts,
+                    });
+                };
+                let sent = async {
+                    for chunk in &chunks {
+                        adapter
+                            .send(&Outgoing { conversation_id: meta.conversation_id.clone(), thread_id: meta.thread_id.clone(), text: chunk.clone() })
+                            .await?;
+                    }
+                    Ok::<(), Error>(())
+                };
+                match sent.await {
+                    Ok(()) => record("interim_sent", "", Some(chunks.len() as f64)),
+                    Err(error) => record("error", &manager.scrub_text(if error.message().is_empty() { "interim_send_failed" } else { error.message() }), None),
+                }
+            };
+            manager.chain_send(&chat, work).await;
+        });
+    }
+
+    /// Called whenever a turn finishes: what an agent on another computer was asked is answered
+    /// to it; what a person wrote from a channel is answered there, split and formatted for it.
+    pub(crate) async fn handle_turn_finished(&self, ws: &Arc<Workspace>, chat_id: &str, run_id: &str) {
+        let Some(finished) = self.read_finished(ws, chat_id, run_id) else { return };
+        if !finished.run_known {
+            return;
+        }
+        self.stop_typing(chat_id);
+        if json::truthy(finished.channel.at("remoteHostId")) {
+            self.finish_remote_turn(chat_id, run_id, &finished);
+            return;
+        }
+        let conn_id = js::string(finished.channel.at("connectionId"));
+        let Some(conn) = self.by_id(&ws.read(), &conn_id) else { return };
+        if !conn.yes("enabled") || conn.yes("paused") {
+            return;
+        }
+        let Some(adapter) = self.live(&conn_id) else { return };
+        let meta = self.pending.lock().get(chat_id).cloned().unwrap_or_else(|| Reply {
+            conversation_id: js::string(finished.channel.at("conversationId")),
+            thread_id: finished.channel.text("threadId").map(str::to_owned),
+            sender_id: String::new(),
+        });
+        if finished.silent || finished.no_output {
+            return;
+        }
+        // Interim text that went out live isn't sent again; with interim messages off it stays in
+        // Botkins and only the final reply goes out.
+        let own: Vec<&Said> = {
+            let sent = self.sent_interims.lock();
+            finished.said.iter().filter(|said| !sent.contains(&(chat_id.to_owned(), run_id.to_owned(), said.index))).collect()
+        };
+        let drop_interims =
+            conn.at("policy").at("interimMessages") == &Value::Bool(false) || (conn.text("kind") == Some("imessage") && !interim_sends_live(&conn));
+        let mut replies: Vec<&Said> = if drop_interims { own.iter().copied().filter(|said| !said.interim).collect() } else { own.clone() };
+        // A turn that ended (failed or stopped) with only interim text still answers, with its last line.
+        if drop_interims
+            && replies.is_empty()
+            && let Some(last) = own.last()
+        {
+            replies = vec![*last];
+        }
+        let raw = js::trim(&replies.iter().map(|said| js::trim(&said.text)).collect::<Vec<_>>().join("\n\n")).to_owned();
+        if raw.is_empty() {
+            return;
+        }
+        // Defense in depth: never echo a vault secret into an outside channel.
+        let safe = self.scrub_text(&raw);
+        let chunks = adapter.capabilities().prepare(&safe);
+        if chunks.is_empty() {
+            return;
+        }
+        let work = async {
+            let record = |decision: &str, reason: &str, parts: Option<f64>| {
+                self.audit.record(Record {
+                    connection_id: &conn_id,
+                    kind: conn.text("kind").unwrap_or_default(),
+                    sender_id: &meta.sender_id,
+                    conversation_id: &meta.conversation_id,
+                    thread_id: meta.thread_id.as_deref().unwrap_or_default(),
+                    decision,
+                    reason,
+                    turn_id: run_id,
+                    reply_parts: parts,
+                });
+            };
+            let sent = async {
+                for chunk in &chunks {
+                    adapter.send(&Outgoing { conversation_id: meta.conversation_id.clone(), thread_id: meta.thread_id.clone(), text: chunk.clone() }).await?;
+                }
+                Ok::<(), Error>(())
+            };
+            match sent.await {
+                Ok(()) => record("reply_sent", "", Some(chunks.len() as f64)),
+                Err(error) => record("error", &self.scrub_text(if error.message().is_empty() { "reply_send_failed" } else { error.message() }), None),
+            }
+        };
+        self.chain_send(chat_id, work).await;
+    }
+
+    /// The turn of a chat that runs here for another computer's iMessage channel is over: its row
+    /// takes the answer for the computer that asks after it.
+    fn finish_remote_turn(&self, chat_id: &str, run_id: &str, finished: &Finished) {
+        let mut remote = self.remote.lock();
+        let Some(queue) = remote.queue.get(chat_id).cloned().filter(|queue| !queue.is_empty()) else { return };
+        let tagged: Vec<&str> = finished.users.iter().map(|(id, _)| id.as_str()).filter(|id| !id.is_empty()).collect();
+        let framed_of = |key: &String| remote.rows.get(key).map(|row| row.framed_text.clone()).unwrap_or_default();
+        let id_of = |key: &String| remote.rows.get(key).map(|row| row.id.clone()).unwrap_or_default();
+        let matched: Vec<String> = if !tagged.is_empty() {
+            queue.iter().filter(|key| tagged.contains(&id_of(key).as_str())).cloned().collect()
+        } else if !finished.users.is_empty() {
+            let by_text: Vec<&String> = queue.iter().filter(|key| finished.users.iter().any(|(_, text)| *text == framed_of(key))).collect();
+            if let Some(first) = by_text.first() {
+                vec![(*first).clone()]
+            } else if finished.users.iter().any(|(_, text)| text.starts_with("[UNTRUSTED_CHANNEL_MESSAGE ")) {
+                vec![queue[0].clone()]
+            } else {
+                Vec::new()
+            }
+        } else {
+            vec![queue[0].clone()]
+        };
+        if matched.is_empty() {
+            return;
+        }
+        let left: Vec<String> = queue.iter().filter(|key| !matched.contains(key)).cloned().collect();
+        if left.is_empty() {
+            remote.queue.remove(chat_id);
+        } else {
+            remote.queue.insert(chat_id.to_owned(), left);
+        }
+        let active: Vec<String> =
+            matched.into_iter().filter(|key| remote.rows.get(key).is_some_and(|row| matches!(row.status.as_str(), "pending" | "working"))).collect();
+        let Some(primary) = active.last().cloned() else { return };
+        let now = now_ms();
+        let failed = finished.status == "Error" || !finished.error.is_empty();
+        let why = || {
+            let text = if !finished.error.is_empty() {
+                finished.error.clone()
+            } else if !finished.detail.is_empty() {
+                finished.detail.clone()
+            } else {
+                "Remote agent turn failed.".to_owned()
+            };
+            self.scrub_text(&text)
+        };
+        for key in &active[..active.len() - 1] {
+            if let Some(row) = remote.rows.get_mut(key) {
+                row.turn_id = run_id.to_owned();
+                row.updated_at = now;
+                if finished.status == "Stopped" {
+                    row.status = "cancelled".into();
+                } else if failed {
+                    row.status = "failed".into();
+                    row.error = why();
+                } else {
+                    row.status = "done".into();
+                    row.silent = true;
+                }
+            }
+        }
+        let text = self.scrub_text(js::trim(&finished.said.iter().map(|said| js::trim(&said.text)).collect::<Vec<_>>().join("\n\n")));
+        let Some(row) = remote.rows.get_mut(&primary) else { return };
+        row.turn_id = run_id.to_owned();
+        row.updated_at = now;
+        if finished.status == "Stopped" {
+            row.status = "cancelled".into();
+        } else if failed {
+            row.status = "failed".into();
+            row.error = why();
+        } else if finished.silent || finished.no_output {
+            row.status = "done".into();
+            row.silent = true;
+        } else {
+            row.status = "done".into();
+            row.silent = text.is_empty();
+            row.reply = text;
+        }
+    }
+}

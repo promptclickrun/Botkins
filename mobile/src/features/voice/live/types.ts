@@ -80,6 +80,8 @@ export interface LiveTransport {
   end(): void;
   on<K extends keyof Events>(event: K, listener: (value: Events[K]) => void): () => void;
   readonly status: LiveStatus;
+  /** What the microphone or the speaker here failed with, when that is the problem. Any other `error` is the provider's or the connection's. */
+  readonly soundError?: unknown;
 }
 
 export const OPEN = 1;
@@ -245,6 +247,15 @@ export abstract class LiveBase implements LiveTransport {
     if (this.ended) return;
     this.emit("error", message);
     this.end();
+  }
+
+  soundError: unknown = null;
+  /** The microphone or the speaker here couldn't start, or was taken away for good. */
+  protected soundFailed(error: unknown) {
+    if (this.ended) return;
+    const failed = error instanceof Error ? error : new Error("The microphone could not start.");
+    this.soundError = failed;
+    this.fail(failed.message);
   }
 
   /** Runs a tool and answers with a string, never throwing. */

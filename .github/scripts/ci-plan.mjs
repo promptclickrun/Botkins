@@ -26,8 +26,10 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
     touches(/^desktop\/desktop\/(service|startup|headless|terminal\/(serve|paths|host-watchdog|managed-desktop|desktop-provision))/);
   const mac = workflow || terminal || touches(/^desktop\/(desktop\/(mactools|terminal\/)|scripts\/package|test\/(mac|terminal-|startup|updates))/);
   const docker = touches(/^(desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|test\/display-e2e\/|desktop\/headless\/)|\.github\/scripts\/check-image\.sh$)/);
+  // The published image holds the Rust host and what scripts/package-terminal.mjs puts beside it.
+  const image = docker || touches(/^(rust\/|desktop\/(docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs))/);
   const runtime = touches(/^desktop\/(desktop\/(providers\/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|test\/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)/);
-  return { packages, desktop, relay, mac, terminal, update, docker, runtime, full };
+  return { packages, desktop, relay, mac, terminal, update, docker, image, runtime, full };
 }
 
 if (import.meta.main) {

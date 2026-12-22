@@ -1,8 +1,12 @@
-// electron-builder afterPack hook: stages the checksum-verified pinned MIT cua-driver binary
-// into the packaged app's resources/cua-driver folder, the pinned Phonon runtime (ptts) into
-// resources/ptts and the pinned speech to text runtime (sherpa-onnx) into resources/sherpa, before
-// signing & notarization (all sit outside the ASAR).
+// electron-builder afterPack hook: copies the stage's own resources (scripts/stage-app.mjs), and
+// stages the checksum-verified pinned MIT cua-driver binary into the packaged app's
+// resources/cua-driver folder, the pinned Phonon runtime (ptts) into resources/ptts, the pinned
+// speech to text runtime (sherpa-onnx) into resources/sherpa and the Botkins host program
+// (scripts/build-host.mjs) into resources/host, before signing & notarization (all sit outside the
+// ASAR).
+import { cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { stageHost } from "./build-host.mjs";
 import { stageCuaDriver } from "./cua-driver.mjs";
 import { stagePtts } from "./ptts.mjs";
 import { stageSherpa } from "./sherpa.mjs";
@@ -34,6 +38,11 @@ export default async function afterPack(context) {
   const platform = context.electronPlatformName;
   const arch = archName(context.arch);
   const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
+  const staged = context.packager?.projectDir && join(context.packager.projectDir, "resources");
+  if (staged && existsSync(staged)) cpSync(staged, resourcesDirFor(context), { recursive: true });
+  // The host program is what the app starts (desktop/shell/host-process.mjs). A Mac signs it with the app.
+  if (process.env.BOTKINS_SKIP_HOST_BUNDLE === "1") console.log("Skipping the Botkins host (BOTKINS_SKIP_HOST_BUNDLE=1).");
+  else stageHost({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "host"), log: console.log });
   if (platform === "darwin" && targetArch === "arm64") await stageSimulatorTouch(join(resourcesDirFor(context), "simulator-touch"));
   if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD === "1") console.log("Skipping ptts bundling (BOTKINS_SKIP_PTTS_DOWNLOAD=1).");
   else await stagePtts({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "ptts"), log: console.log });

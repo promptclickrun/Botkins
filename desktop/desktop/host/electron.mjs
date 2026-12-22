@@ -28,14 +28,14 @@ import { pathToFileURL } from "node:url";
 import { env } from "../home.mjs";
 import { hasEarlierKeychain, keyStore, lockedKeys, openWithEarlierKeychain } from "../keychain.mjs";
 import { desktopUpdates } from "../mac-update.mjs";
-import { readClipboardFilePaths } from "../pasted-files.mjs";
+import { readClipboardFilePaths } from "../copied-files.mjs";
 import { screenAdapter } from "../screenshare.mjs";
 import { releasePage } from "../updates.mjs";
 import { checkHost } from "./index.mjs";
 import { electronVideoRecorder } from "./electron-video.mjs";
 
 /** Prints a document to PDF in a hidden window that runs no scripts and loads nothing from anywhere. */
-async function pdfOf(html) {
+export async function pdfOf(html) {
   const ses = session.fromPartition("botkins-wiki-export");
   const file = join(app.getPath("temp"), "botkins-export-" + randomUUID() + ".html");
   // The hidden window loads the document being printed and inline data, and nothing else.
@@ -61,7 +61,7 @@ async function pdfOf(html) {
  * A PNG of a self-contained page at a CSS width, its full height, at twice the pixels. The page is
  * loaded in a hidden, sandboxed window with scripts off that may load nothing but the page itself.
  */
-async function snapshotOf(html, { width = 1120, scale = 2 } = {}) {
+export async function snapshotOf(html, { width = 1120, scale = 2 } = {}) {
   const ses = session.fromPartition("botkins-usage-export");
   const file = join(app.getPath("temp"), "botkins-snapshot-" + randomUUID() + ".html");
   const own = pathToFileURL(file).href;

@@ -61,7 +61,7 @@ export function packageRelease({ root, version, commit, resume, run }) {
   if (!process.env.npm_execpath) throw Error("Start the release with npm run release.");
   rmSync(join(root, "dist"), { recursive: true, force: true });
   run("npm", ["run", "build"]);
-  run(process.execPath, [join(root, "node_modules/electron-builder/cli.js"), "--mac", "zip", "--arm64", "--publish", "never"]);
+  run(process.execPath, [join(root, "scripts/package-mac.mjs")]);
   run(process.execPath, [join(root, "scripts/package-windows.mjs")]);
   run(process.execPath, [join(root, "scripts/package-linux.mjs")]);
   writeFileSync(receipt, commit);
@@ -83,7 +83,13 @@ function verifyDesktopSignatures(files, version) {
       throw Error("Unexpected upstream embedded.provisionprofile inside bundled CuaDriver.app.");
     }
     run("codesign", ["--verify", "--deep", "--strict", cuaApp]);
-    // The Phonon runtime for local reading voices: signed with the app, like every Mach-O in Resources.
+    // The host and the programs beside it are signed with the app, like every Mach-O in Resources.
+    for (const name of ["botkins-host", "bk-exec", "botkins"]) {
+      const file = join(app, "Contents", "Resources", "host", name);
+      if (!existsSync(file)) throw Error("Missing host/" + name + " inside Botkins.app.");
+      run("codesign", ["--verify", "--strict", file]);
+    }
+    // The Phonon runtime for local reading voices.
     const ptts = join(app, "Contents", "Resources", "ptts", "ptts");
     if (!existsSync(ptts)) throw Error("Missing bundled ptts inside Botkins.app.");
     run("codesign", ["--verify", "--strict", ptts]);
@@ -93,10 +99,11 @@ function verifyDesktopSignatures(files, version) {
       if (!existsSync(file)) throw Error("Missing bundled sherpa/" + name + " inside Botkins.app.");
       run("codesign", ["--verify", "--strict", file]);
     }
-    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "resources/ptts/ptts.exe", "resources/sherpa/sherpa-onnx-offline.exe", "-d", temp]);
+    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "resources/ptts/ptts.exe", "resources/sherpa/sherpa-onnx-offline.exe", "resources/host/botkins-host.exe", "-d", temp]);
     if (!existsSync(join(temp, "resources", "cua-driver", "cua-driver.exe"))) {
       throw Error("Missing bundled cua-driver.exe in Windows zip.");
     }
+    if (!existsSync(join(temp, "resources", "host", "botkins-host.exe"))) throw Error("Missing host/botkins-host.exe in Windows zip.");
     if (!existsSync(join(temp, "resources", "ptts", "ptts.exe"))) throw Error("Missing bundled ptts.exe in Windows zip.");
     if (!existsSync(join(temp, "resources", "sherpa", "sherpa-onnx-offline.exe"))) throw Error("Missing bundled sherpa-onnx-offline.exe in Windows zip.");
     const ca = process.env.BOTKINS_WINDOWS_CA_FILE;

@@ -34,6 +34,7 @@ jobs:
       update: ${{ steps.plan.outputs.update }}
       relay: ${{ steps.plan.outputs.relay }}
       docker: ${{ steps.plan.outputs.docker }}
+      image: ${{ steps.plan.outputs.image }}
       runtime: ${{ steps.plan.outputs.runtime }}
       full: ${{ steps.plan.outputs.full }}
     steps:
@@ -187,16 +188,19 @@ jobs:
   image:
     name: Docker image
     needs: changes
-    if: needs.changes.outputs.docker == 'true'
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The host is compiled in the image here, as `docker compose up --build` compiles it.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      # The image a release publishes (.github/workflows/release.yml), built for this machine only.
+      # The image a release publishes (.github/workflows/release.yml), built for this machine only,
+      # with the programs built from this checkout.
       - uses: docker/build-push-action@v7
         with:
           context: desktop
+          build-contexts: botkins-rust=rust
           target: terminal
           load: true
           tags: botkins:check

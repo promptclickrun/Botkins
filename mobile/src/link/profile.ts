@@ -18,6 +18,8 @@ export class ProfileError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
 }
 
+const UNAVAILABLE = "The profile service is unavailable.";
+
 async function request<T>(path: string, body: object, token?: string): Promise<T> {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 15000);
@@ -27,8 +29,10 @@ async function request<T>(path: string, body: object, token?: string): Promise<T
       headers: { "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) },
       body: JSON.stringify(body),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new ProfileError(response.status, typeof data?.error === "string" ? data.error : "The profile service is unavailable.");
+    // An answer that breaks off on the way can't be read. It is no answer, and never an empty one.
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new ProfileError(response.status, typeof data?.error === "string" ? data.error : UNAVAILABLE);
+    if (!data || typeof data !== "object") throw new ProfileError(response.status, UNAVAILABLE);
     return data as T;
   } finally { clearTimeout(timeout); }
 }
@@ -45,7 +49,13 @@ export const profileApi = {
     const { session } = await request<{session: ProfileSession | null}>("enroll/finish", { id: attempt.id, verifier: attempt.verifier });
     return session;
   },
-  home: (token: string) => request<ProfileHome>("home", {}, token),
+  /** Whole, or an error: every screen reads its name, picture and computers. */
+  async home(token: string): Promise<ProfileHome> {
+    const home = await request<Partial<ProfileHome>>("home", {}, token);
+    if (!home.profile || typeof home.profile !== "object") throw new ProfileError(502, UNAVAILABLE);
+    const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+    return { ...home, profile: home.profile, hosts: list(home.hosts), devices: list(home.devices), pending: list(home.pending) };
+  },
   update: (token: string, name: string, avatar?: string) => request("profile/update", { name, avatar }, token),
   deleteAccount: (token: string, confirmationEmail: string) => request("profile/delete", { confirmationEmail }, token),
   approve: (token: string, id: string, code: string) => request("devices/approve", { id, code }, token),

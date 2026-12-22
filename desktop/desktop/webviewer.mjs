@@ -10,7 +10,7 @@
 //     permission of any kind (camera, microphone, location, notifications, clipboard, devices).
 //
 // Nothing else in the app may be a guest: an attach that isn't the viewer's is refused.
-import { localNetworkLiteral } from "./sidepane.mjs";
+import { localNetworkLiteral } from "./linkpreview.mjs";
 import { SECURE_WORLD_NAME, secureFillIsolatedFn } from "./browser/secure-fill-dom.mjs";
 
 /** The viewer's storage. No "persist:" in the name, so Electron keeps it in memory only. */

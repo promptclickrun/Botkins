@@ -1,6 +1,7 @@
 // Slide-over Task Drawer for Desktop: full editable Actor roles (assignee, orchestrator, reviewers + rule),
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
 import { useEffect, useMemo, useState } from "react";
+import { usePanelRows } from "./windowHistory";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
@@ -55,6 +56,7 @@ import {
   taskShortKey,
   type PersonOption,
 } from "./shared/taskViews";
+import { hasOtherHarnesses } from "./shared/harness";
 import { canOfferEnableBypassAndRetry, draftReviewers, findPipeline, pipelineIdOf } from "./shared/taskPipelines";
 import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
@@ -271,6 +273,7 @@ export function TaskDrawer({
     return cid ? state.chats.find((c) => c.id === cid) : undefined;
   }, [current, state.chats]);
 
+  const recentMessages = usePanelRows(linkedChat, "recent");
   const prUrl = useMemo(() => (current ? extractPrUrl(current) : null), [current]);
   const parentEpic = current?.parentId ? epicMap.get(current.parentId) : undefined;
   const revState = useMemo(() => (current ? reviewProgress(current, parentEpic) : null), [current, parentEpic]);
@@ -413,7 +416,6 @@ export function TaskDrawer({
     }
   }
 
-  const recentMessages = linkedChat?.messages?.filter((m) => m.text?.trim()).slice(-4) ?? [];
 
   return (
     <div className="task-drawer-backdrop" onClick={onClose}>
@@ -577,7 +579,7 @@ export function TaskDrawer({
                 />
                 <div className="task-update-compose-foot">
                   <small className="task-update-hint">
-                    {updateFeedback ?? (currentRunning ? "Steers live on Botkins, Copilot, and ChatGPT; queues on other harnesses." : "Included at the top of the next turn or stage prompt.")}
+                    {updateFeedback ?? (!currentRunning ? "Included at the top of the next turn or stage prompt." : hasOtherHarnesses(state.settings) ? "Steers live on Botkins, Copilot, and ChatGPT; queues on other harnesses." : "Reaches the agent while it works.")}
                   </small>
                   <button
                     type="button"

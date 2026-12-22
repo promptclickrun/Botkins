@@ -8,7 +8,8 @@
 #   update   installs the release before this one on a clean Linux machine with the real
 #            installer, runs `botkins update`, and fails unless the service then runs on this
 #            release. It runs on x64 and on arm64.
-#   image    publishes the terminal host's Docker image for this version.
+#   image    publishes the terminal host's Docker image for this version, made of the release's
+#            own signed programs.
 #
 # `update` and `image` run only when `check` passed.
 name: Release
@@ -128,12 +129,26 @@ jobs:
           path: source
       - name: The tag's source is this version
         run: test "$(jq -r .version source/desktop/package.json)" = "$VERSION"
+      # The image takes the programs that were built and signed for this release, and compiles
+      # nothing (desktop/Dockerfile, the stage botkins-release). The signature and the checksums are
+      # checked before anything is unpacked. A tag from before that stage builds as it did.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Take the release's own signed programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir signed \
+            --pattern "botkins-terminal-$VERSION-linux-*.tar.gz" --pattern 'SHA256SUMS*' --pattern botkins-release.asc
+          node desktop/scripts/image-release.mjs "$VERSION" --from signed --out release
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Build the image for this machine
         uses: docker/build-push-action@v7
         with:
           context: source/desktop
+          build-contexts: botkins-release=release
           target: terminal
           load: true
           tags: botkins:check
@@ -169,6 +184,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: source/desktop
+          build-contexts: botkins-release=release
           target: terminal
           platforms: linux/amd64,linux/arm64
           push: true

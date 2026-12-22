@@ -1,0 +1,383 @@
+//! The harness as a process role: it serves the contract of `bk_proto::session` on a `bk_ipc::Peer`.
+//!
+//! [`dispatch`] answers one call on a [`Host`], so tests and other hosts drive the harness without
+//! a process. [`run`] connects to the workspace's hub, starts the host with a [`PeerWorkspace`] and
+//! serves until the workspace goes away.
+
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use bk_ipc::{BoxFuture, Handler, Incoming, RpcError, reply};
+use bk_proto::{
+    role::{HOST_STOPPING, Role},
+    session::{Settings, Spec, call},
+};
+use bk_rt::RoleContext;
+use serde::Deserialize;
+use serde_json::{Map, Value, json, value::RawValue};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    api::CALL,
+    failure::{Failure, Outcome},
+    gateway::GatewayPort,
+    host::{Host, Options},
+    install::{EngineInstall, VERSION},
+    keys::Keys,
+    session::{Message, session_path},
+    wording::{BRAND, botkins_wording},
+    workspace::{Billing, PeerWorkspace},
+};
+
+/// How a run of the role is set.
+#[derive(Clone, Debug)]
+pub struct RunOptions {
+    /// How long the role waits for the workspace's hub to be there.
+    pub connect_patience: Duration,
+    /// Whether the engine is downloaded when it isn't on this computer.
+    pub download_engine: bool,
+    /// The keys the workspace tells (`harness.keys`). Give the same to the gateway's setup.
+    pub keys: Keys,
+    /// Where the gateway's billing notices go. Give the same to the gateway's setup.
+    pub billing: Billing,
+    /// Open the workspace's lease ledger for command admission in an assembled harness.
+    pub supervise_commands: bool,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self { connect_patience: Duration::from_secs(30), download_engine: true, keys: Keys::default(), billing: Billing::default(), supervise_commands: false }
+    }
+}
+
+/// Runs the harness role until the workspace goes away or `stop` is cancelled. The engine and the
+/// gateway are stopped first. A workspace that said the host is stopping, or a `stop`, is a clean
+/// end; one that just went away is an error, and the supervisor starts this role again.
+pub async fn run(ctx: RoleContext, options: RunOptions, gateway: Arc<dyn GatewayPort>, stop: CancellationToken) -> Outcome<()> {
+    run_with_launcher(ctx, options, gateway, stop, None).await
+}
+
+/// The same hub protocol and lifecycle with an optional already-running engine.
+pub async fn run_with_launcher(
+    ctx: RoleContext,
+    options: RunOptions,
+    gateway: Arc<dyn GatewayPort>,
+    stop: CancellationToken,
+    launcher: Option<Arc<dyn crate::host::Launcher>>,
+) -> Outcome<()> {
+    ctx.paths.ensure().map_err(|error| Failure::new(format!("Could not prepare the Botkins harness folders: {error}")))?;
+    let stopping = Arc::new(AtomicBool::new(false));
+    let host: Arc<OnceLock<Arc<Host>>> = Arc::new(OnceLock::new());
+    let handler = Served { host: host.clone(), stopping: stopping.clone(), keys: options.keys.clone() };
+    let socket = bk_rt::hub::address(&ctx.paths, &ctx.boot);
+    let (peer, _) = tokio::select! {
+        biased;
+        _ = stop.cancelled() => return Ok(()),
+        result = bk_rt::hub::connect_with_patience(&socket, Role::Harness, &ctx.boot, handler, options.connect_patience) =>
+            result.map_err(|error| Failure::new(error.message))?,
+    };
+    bk_rt::look::while_waiting(&peer);
+    // Also close on an installation/startup error. The handler holds the host, whose workspace
+    // in turn holds a peer. Dropping this local handle alone cannot end that connection.
+    struct Connected(bk_ipc::Peer);
+    impl Drop for Connected {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+    let _connected = Connected(peer.clone());
+    let data_dir = ctx.paths.engine_dir();
+    let base = crate::config::engine_data_dir(&data_dir);
+    let install = EngineInstall::new(crate::config::EngineDirs::new(&base).bin())?.downloading(options.download_engine);
+    let mut host_options = Options::new(data_dir, PeerWorkspace::new(peer.clone()), gateway, install);
+    host_options.launcher = launcher;
+    host_options.billing = options.billing.clone();
+    let compute = options
+        .supervise_commands
+        .then(|| bk_compute::Compute::open(ctx.paths.data_dir(), Default::default()))
+        .transpose()
+        .map_err(|error| Failure::new(error.to_string()))?;
+    host_options.compute = compute.clone();
+    host_options.native_admission = cfg!(windows);
+    let started = Host::new(host_options).await?;
+    let _ = host.set(started.clone());
+    let stopped = tokio::select! {
+        _ = peer.closed() => stopping.load(Ordering::SeqCst),
+        _ = stop.cancelled() => true,
+    };
+    peer.close();
+    started.shutdown().await;
+    if let Some(compute) = compute {
+        compute.close();
+    }
+    if stopped {
+        return Ok(());
+    }
+    Err(Failure::new("The Botkins workspace connection ended."))
+}
+
+/// The handler of the contract for a host that is made later, for a connection that is made first.
+/// `keys` holds what the workspace tells (`harness.keys`), also before the host is there.
+pub fn served(host: Arc<OnceLock<Arc<Host>>>, keys: Keys) -> impl Handler {
+    Served { host, stopping: Arc::new(AtomicBool::new(false)), keys }
+}
+
+#[derive(Clone)]
+struct Served {
+    host: Arc<OnceLock<Arc<Host>>>,
+    /// The workspace said that the host is stopping: the end of its connection is no crash.
+    stopping: Arc<AtomicBool>,
+    keys: Keys,
+}
+
+impl Handler for Served {
+    fn request(&self, call: Incoming, cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
+        if call.method == HOST_STOPPING {
+            self.stopping.store(true, Ordering::SeqCst);
+            return Box::pin(async { reply(&true) });
+        }
+        let host = self.host.get().cloned();
+        Box::pin(async move {
+            let Some(host) = host else { return Err(RpcError::new(format!("{BRAND} is starting."))) };
+            let params: Value = serde_json::from_str(call.params.get()).unwrap_or(Value::Null);
+            match dispatch(&host, &call.method, params, cancel.clone()).await {
+                Ok(value) => reply(&value),
+                Err(_) if cancel.is_cancelled() => Err(RpcError::cancelled()),
+                Err(failure) => Err(failure.into()),
+            }
+        })
+    }
+
+    fn event(&self, event: Incoming) -> BoxFuture<()> {
+        let host = self.host.get().cloned();
+        let keys = self.keys.clone();
+        Box::pin(async move {
+            let params: Value = serde_json::from_str(event.params.get()).unwrap_or(Value::Null);
+            if event.method == call::KEYS {
+                // Kept before the host is there, so a key told early is not lost. The plans and their
+                // models are asked for anew: a key may have turned a provider on or off.
+                keys.replace(&params);
+                if let Some(host) = host {
+                    host.workspace.changed("plans");
+                }
+                return;
+            }
+            let Some(host) = host else { return };
+            match event.method.as_str() {
+                call::SETTINGS => {
+                    if let Ok(settings) = serde_json::from_value::<Settings>(params) {
+                        host.set_settings(settings).await;
+                    }
+                }
+                call::SECRETS => host.set_secrets(strings(params.get("texts"))),
+                call::PLANS_CHANGED => host.gateway.forget_models(&strings(params.get("providers"))),
+                _ => {}
+            }
+        })
+    }
+}
+
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Ids {
+    session_id: String,
+    discard: bool,
+    busy: bool,
+    to_event_id: Option<String>,
+    ids: Vec<String>,
+    id: String,
+    reason: String,
+    question: String,
+    mode: String,
+    message: Map<String, Value>,
+    model: Map<String, Value>,
+    computer_use: bool,
+    refresh: bool,
+}
+
+/// Answers one call of the contract on a host. A call that ends a step of a turn (`session.send`, the
+/// compaction, a side question, a model switch, a steer) is answered only after every tell made before
+/// its answer has gone to the connection, so its answer never overtakes a tool result or the usage.
+pub async fn dispatch(host: &Arc<Host>, method: &str, params: Value, cancel: CancellationToken) -> Outcome<Value> {
+    let answer = answer(host, method, params, cancel).await;
+    if matches!(method, call::SEND | call::COMPACT | call::SIDE_QUESTION | call::SWITCH_MODEL | call::STEER) {
+        host.workspace.fence().await;
+    }
+    answer
+}
+
+async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: CancellationToken) -> Outcome<Value> {
+    let ids: Ids = serde_json::from_value(params.clone()).unwrap_or_default();
+    let known = |id: &str| host.session(id).ok_or_else(|| Failure::new("This conversation isn't open."));
+    match method {
+        call::WARM => {
+            let (host, get) = (host.clone(), params["get"] == json!(true));
+            // A failure is in the status, and a chat that needs the engine tries again.
+            tokio::spawn(async move {
+                let _ = host.warm(get).await;
+            });
+            Ok(json!(true))
+        }
+        call::STATUS => Ok(serde_json::to_value(host.status().await).unwrap_or(Value::Null)),
+        call::SETTINGS => {
+            host.set_settings(serde_json::from_value(params).unwrap_or_default()).await;
+            Ok(Value::Null)
+        }
+        call::SECRETS => {
+            host.set_secrets(strings(params.get("texts")));
+            Ok(Value::Null)
+        }
+        call::VERSION => Ok(json!(format!("Botkins harness {VERSION}"))),
+        call::MODELS => host.gateway.models(ids.computer_use, ids.refresh).await,
+        call::PLANS => host.gateway.plans(ids.refresh).await,
+        call::INFERENCE_OPEN => host.inferences.open(&*host.gateway, &params, cancel).await,
+        call::INFERENCE_READ => host.inferences.read(&ids.id, cancel).await,
+        call::INFERENCE_CLOSE => {
+            host.inferences.close(&ids.id);
+            Ok(Value::Null)
+        }
+        call::INFERENCE_API => Ok(json!({"api": host.gateway.copilot_api(params["model"].as_str().unwrap_or_default()).await?})),
+        call::OPEN => {
+            let spec: Spec = serde_json::from_value(params.get("spec").cloned().unwrap_or(Value::Null))
+                .map_err(|error| Failure::new(format!("Invalid session: {error}")))?;
+            let session = host.open(spec).await?;
+            Ok(serde_json::to_value(session.opened()).unwrap_or(Value::Null))
+        }
+        call::GET_READY => {
+            known(&ids.session_id)?.warm().await?;
+            Ok(Value::Null)
+        }
+        call::SEND => {
+            let send: bk_proto::session::Send = serde_json::from_value(params).map_err(|error| Failure::new(format!("Invalid message: {error}")))?;
+            let session = known(&send.session_id)?;
+            let sent = session.send(send, cancel).await?;
+            Ok(serde_json::to_value(sent).unwrap_or(Value::Null))
+        }
+        call::STEER => {
+            let Some(session) = host.session(&ids.session_id) else { return Ok(json!(false)) };
+            Ok(json!(session.steer(Message::from_map(&ids.message)).await?))
+        }
+        call::ABORT => {
+            if let Some(session) = host.session(&ids.session_id) {
+                session.abort();
+            }
+            Ok(Value::Null)
+        }
+        call::CLOSE => {
+            if let Some(session) = host.session(&ids.session_id) {
+                session.close(ids.discard).await;
+            }
+            Ok(Value::Null)
+        }
+        call::DELETE => {
+            host.delete_session(&ids.session_id).await;
+            Ok(Value::Null)
+        }
+        call::RELEASE => {
+            host.release((!ids.session_id.is_empty()).then_some(ids.session_id.as_str()), ids.busy).await;
+            Ok(Value::Null)
+        }
+        call::FORK => Ok(host.fork_session(&ids.session_id, ids.to_event_id.as_deref()).await?.map_or(Value::Null, Value::String)),
+        call::COMPACT => {
+            known(&ids.session_id)?.compact().await?;
+            Ok(Value::Null)
+        }
+        call::SWITCH_MODEL => {
+            known(&ids.session_id)?.switch_model(ids.model).await?;
+            Ok(Value::Null)
+        }
+        call::SET_MODE => Ok(json!(known(&ids.session_id)?.set_mode(&ids.mode).await?)),
+        call::SIDE_QUESTION => Ok(json!(known(&ids.session_id)?.side_question(&ids.question).await?)),
+        call::INVENTORY => known(&ids.session_id)?.inventory(params.get("tools").cloned()).await,
+        call::TODOS => Ok(host.session(&ids.session_id).map_or(Value::Null, |session| session.todos())),
+        call::CURRENT_MODEL => Ok(host.session(&ids.session_id).map_or(Value::Null, |session| session.current_model())),
+        call::CAN_STOP => {
+            let session = host.session(&ids.session_id);
+            Ok(json!(ids.ids.iter().filter(|id| session.as_ref().is_some_and(|session| session.can_stop(id))).collect::<Vec<_>>()))
+        }
+        call::STOP_HELPER => {
+            known(&ids.session_id)?.stop_helper(&ids.id).await?;
+            Ok(Value::Null)
+        }
+        call::CANCEL_TOOL => match host.session(&ids.session_id) {
+            Some(session) => Ok(json!(session.cancel_tool(&ids.id, &ids.reason).await)),
+            None => Ok(json!(false)),
+        },
+        call::CLEAR_GOAL => {
+            host.clear_goal(&ids.session_id).await?;
+            Ok(Value::Null)
+        }
+        other => Err(Failure::new(botkins_wording(&format!("Unknown harness method: {other}")))),
+    }
+}
+
+impl Host {
+    /// Starts what the first turn would start: the engine. One that isn't on this computer yet is downloaded only to `get` it.
+    pub async fn warm(self: &Arc<Self>, get: bool) -> Outcome<()> {
+        if get || self.running().is_some() || self.engine_is_installed().await {
+            self.server().await?;
+        }
+        Ok(())
+    }
+
+    /// Forgets a session and its data. A session that isn't known is fine.
+    pub async fn delete_session(self: &Arc<Self>, id: &str) {
+        if let Some(session) = self.session(id) {
+            session.delete().await;
+        }
+        let Some(reference) = self.store.reference(id) else { return };
+        self.bridge.forget(id);
+        self.store.delete(id);
+        if let Ok(server) = self.server().await {
+            self.gateway.delete_context(&crate::session::Session::bridge_name(id));
+            let _ = server.api.delete(&session_path(&reference), None).await;
+        }
+    }
+
+    /// Copies a conversation into a new session. `to_event` is the message the copy stops before.
+    pub async fn fork_session(self: &Arc<Self>, id: &str, to_event: Option<&str>) -> Outcome<Option<String>> {
+        let Some(record) = self.store.get(id) else { return Ok(None) };
+        let Some(reference) = record.get("ref").and_then(Value::as_str).filter(|reference| !reference.is_empty()) else { return Ok(None) };
+        let server = self.server().await?;
+        let mut body = json!({});
+        if let Some(event) = to_event.filter(|event| !event.is_empty()) {
+            body["before"] = json!(event);
+        }
+        let answer = server.api.post(&format!("{}/fork", session_path(reference)), Some(&body), None, CALL).await?;
+        let copy = bk_base::uuid();
+        let mut forked = json!({"ref": crate::api::data(answer).get("id")});
+        if record.get("memberHome").and_then(Value::as_bool) == Some(true) {
+            forked["memberHome"] = json!(true);
+        }
+        self.store.set(&copy, forked);
+        Ok(Some(copy))
+    }
+
+    /// Forgets the goal of a session.
+    pub async fn clear_goal(self: &Arc<Self>, id: &str) -> Outcome<()> {
+        let Some(reference) = self.store.reference(id) else { return Ok(()) };
+        let server = self.server().await?;
+        match server.api.get(&session_path(&reference), None, CALL).await {
+            Ok(answer) => {
+                let folder = crate::api::data(answer).pointer("/location/directory").and_then(Value::as_str).map(str::to_owned);
+                let goal = server.api.post("/api/rpc/opencode.goal/get", Some(&json!({"input": {"sessionID": reference}})), folder.as_deref(), CALL).await?;
+                if goal.get("output").is_none_or(Value::is_null) {
+                    return Ok(());
+                }
+                server.api.post(&format!("{}/command", session_path(&reference)), Some(&json!({"name": "goal", "text": "clear"})), None, CALL).await?;
+                Ok(())
+            }
+            Err(error) if error.is_missing() => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}

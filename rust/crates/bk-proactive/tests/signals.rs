@@ -1,0 +1,51 @@
+//! Replays what the signals of Botkins answered to a state of runs, tasks and requests.
+
+mod common;
+
+use std::collections::HashSet;
+
+use bk_base::{Json, Value, json};
+use bk_proactive::signals::*;
+use common::{arg, replay, whole};
+
+#[test]
+fn signals_do_what_javascript_did() {
+    let sets = common::cases("signals").into_iter().find(|case| case.f == "sets").and_then(|case| case.a.first().cloned()).unwrap_or(Value::Null);
+    replay("signals", |case| {
+        let a = &case.a;
+        match case.f.as_str() {
+            "signals" => {
+                let (runs, tasks) = (sets.list("runs"), sets.list("tasks"));
+                let watch: Vec<&str> = arg(a, 2).as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let scope = arg(a, 4).as_str().unwrap_or_default().to_owned();
+                let run = |run: &Value| match scope.as_str() {
+                    "all" => true,
+                    "some" => !matches!(run.text("chatId"), Some("c2" | "c7")),
+                    _ => false,
+                };
+                let task = |task: &Value| match scope.as_str() {
+                    "all" => true,
+                    "some" => task.text("id") != Some("k3"),
+                    _ => false,
+                };
+                let request = |request: &Value| match scope.as_str() {
+                    "all" => true,
+                    "some" => request.text("chatId") != Some("c2"),
+                    _ => false,
+                };
+                let keep: HashSet<String> = arg(a, 5).as_array().into_iter().flatten().filter_map(|key| key.as_str().map(str::to_owned)).collect();
+                let revisiting: Vec<String> = arg(a, 6).as_array().into_iter().flatten().filter_map(|key| key.as_str().map(str::to_owned)).collect();
+                let scope = Scope { run: &run, task: &task, request: &request };
+                Some(Ok(Value::Array(signals(runs, tasks, sets.list("requests"), &watch, whole(a, 3), &scope, &keep, &revisiting))))
+            }
+            "sets" => Some(Ok(Value::Null)),
+            "runFailed" => Some(Ok(run_failed(arg(a, 0)).into())),
+            "openSteps" => Some(Ok(open_steps(arg(a, 0)).into())),
+            "latestRuns" => {
+                let runs = if arg(a, 0).is_null() { &[][..] } else { sets.list("runs") };
+                Some(Ok(Value::Array(latest_runs(runs).into_iter().map(|(chat, at)| json!([chat, runs[at].at("id")])).collect())))
+            }
+            _ => None,
+        }
+    });
+}

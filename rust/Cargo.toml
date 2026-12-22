@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.23"
+bytes = "1"
+chacha20poly1305 = "0.11"
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+getrandom = "0.4"
+hkdf = "0.13"
+serde = { version = "1", features = ["derive"] }
+# preserve_order: a model request is forwarded with its fields in the order the engine wrote them.
+serde_json = { version = "1", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "signal", "fs"] }
+tracing = "0.1"
+x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+# The command line only prints and asks: it is built small.
+[profile.release.package.bk-cli]
+opt-level = "s"

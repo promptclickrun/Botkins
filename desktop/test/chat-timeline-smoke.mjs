@@ -98,7 +98,7 @@ try {
   const current = await page.evaluate(() => window.botkins.snapshot());
   // The window keeps the newest whole state it was sent (src/hotState.ts): the test's states stay newer
   // than any the app sends while the test clicks around.
-  let seq = 1e9;
+  let seq = (current.seq ?? 0) + 1e9;
   const publish = () => app.evaluate(({ BrowserWindow }, snapshot) => BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot), { ...current, seq: ++seq });
   await display("lines");
   // A finished turn is one quiet line above its reply: no chip, no card.

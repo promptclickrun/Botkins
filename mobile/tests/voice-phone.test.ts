@@ -15,6 +15,7 @@ import { type AudioFrame, type DuplexLike, LEVEL_EVERY_MS, type Line, type LiveS
 import { CallOutput } from "../src/features/voice/live/routing";
 import { WebRTCTransport } from "../src/features/voice/live/webrtc";
 import { CLIP_SPEECH_LEVEL, hasSpeech, MIN_CLIP_MS } from "../src/features/voice/clip";
+import { phoneCallProblem } from "../src/features/voice/phase";
 import { FIRST_PART, LATER_PART_MAX, nextPhrase, speakable, splitForSpeech } from "../src/features/voice/speakable";
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -311,6 +312,44 @@ test("a Watch microphone startup failure reaches the call before the socket ends
   refuse(new Error(reason));
   await assert.rejects(started, { message: reason });
   assert.deepEqual(events, [reason, "ended"]);
+  assert.equal((transport.soundError as Error).message, reason, "the call knows it was the sound here");
+});
+
+test("a provider that ends the call is not taken for this phone's sound, and sound that stops is", async () => {
+  const session = { url: "wss://x", setup: {}, input: { sampleRate: 16000 }, output: { sampleRate: 24000 } };
+  for (const end of ["provider", "phone"] as const) {
+    const h = harness();
+    const heard = new Map<string, (event: never) => void>();
+    const listen = h.audio.addListener.bind(h.audio);
+    h.audio.addListener = ((name: string, listener: (event: never) => void) => {
+      heard.set(name, listener);
+      return (listen as (name: string, listener: (event: never) => void) => { remove(): void })(name, listener);
+    }) as typeof h.audio.addListener;
+    const transport = new GeminiTransport(session, h.audio, h.connect, h.tools);
+    const said: string[] = [];
+    transport.on("error", (message) => said.push(message));
+    const started = transport.start();
+    h.sockets[0]!.open();
+    h.sockets[0]!.receive({ setupComplete: {} });
+    await started;
+    if (end === "provider") h.sockets[0]!.onclose?.({ code: 1008, reason: "Permission denied." });
+    else heard.get("interrupted")!({ began: true, failed: true } as never);
+    assert.equal(transport.status, "ended");
+    assert.deepEqual(said, [end === "provider" ? "Gemini ended the call: Permission denied." : "The phone's sound stopped. End the call and try again."]);
+    assert.equal(!!transport.soundError, end === "phone", end);
+  }
+});
+
+test("over WebRTC only a refused microphone is blamed on the phone's Settings", async () => {
+  for (const [thrown, line] of [
+    [{ name: "SecurityError", message: "Permission denied." }, "Microphone is blocked. Allow it in the phone's Settings."],
+    [{ name: "AbortError", message: "AbortError" }, "Microphone isn't available right now."],
+  ] as const) {
+    const webrtc = { RTCPeerConnection: class {}, mediaDevices: { getUserMedia: async () => { throw thrown; } } };
+    const transport = new WebRTCTransport(webrtc as never, async () => { throw new Error("no offer was made"); }, async () => "", async () => {});
+    const failure = await transport.start().then(() => null, (error: unknown) => error);
+    assert.equal(phoneCallProblem(failure, transport.soundError), line);
+  }
 });
 
 test("OpenAI socket: the bot thinks while the tool runs", async () => {

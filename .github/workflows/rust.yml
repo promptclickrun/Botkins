@@ -1,0 +1,107 @@
+# The Rust host (rust/) builds and tests on its own. The Node suites do not run for it
+# (.github/scripts/ci-plan.mjs has no rule for rust/), and this workflow does not run for them.
+name: Rust host
+
+on:
+  pull_request:
+    paths:
+      - "rust/**"
+      - "desktop/desktop/shell/**"
+      - "mobile/src/link/**"
+      - ".github/workflows/rust.yml"
+  push:
+    branches: [rust-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  lints:
+    name: Formatting and lints
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy && rustup default stable
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Lints
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      # The golden files are compared byte for byte, so Windows must not change their line endings.
+      - name: Keep line endings as they are
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Tests
+        run: cargo test --workspace --locked --no-fail-fast
+
+  # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
+  # steps on both, and the same answers. A model on the runner itself says what the bots say.
+  hosts:
+    name: The Rust host beside the JavaScript host
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install the Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build
+        working-directory: rust
+        run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
+      - name: Install the desktop app's packages
+        working-directory: desktop
+        run: npm ci --ignore-scripts
+      - name: Install the phone app's packages
+        working-directory: mobile
+        run: npm ci --ignore-scripts
+      - name: Bring the engine that the harness is pinned to
+        working-directory: rust
+        run: echo "BOTKINS_TEST_ENGINE=$(node tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"
+      - name: The desktop app's side, the phone app's client, and phones through the relay
+        working-directory: rust
+        run: node --test --test-concurrency=1 tests/shell/shell.test.mjs tests/link/phone-app.test.mjs tests/link/away.test.mjs
+      - name: The desktop app itself
+        run: |
+          (cd desktop && node node_modules/electron/install.js && npm run build)
+          cd rust && xvfb-run -a node --test tests/shell/app.test.mjs
+      - name: The same answers on both hosts
+        working-directory: rust
+        run: |
+          for area in base settings team-devices knowledge tools; do
+            node tests/parity/run.mjs --bin-ready --serial --area "$area"
+          done

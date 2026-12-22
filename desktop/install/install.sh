@@ -199,9 +199,15 @@ fi
 
 # ── Node.js ────────────────────────────────────────────────────────────────────────────────────
 
+# A release whose host is a program of its own needs none.
+native=0
+if tar -tzf "$work/$archive" | awk -v host="$name/bin/botkins-host" '$1 == host { found = 1 } END { exit found ? 0 : 1 }'; then native=1; fi
+
 node_ok() { command -v node >/dev/null 2>&1 && [ "$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)" -ge "$NODE_MAJOR" ]; }
 mkdir -p "$prefix"
-if [ "$bundle_node" -eq 0 ] && node_ok; then
+if [ "$native" -eq 1 ] && [ "$bundle_node" -eq 0 ]; then
+  :
+elif [ "$bundle_node" -eq 0 ] && node_ok; then
   say "Using this computer's Node.js $(node -p process.versions.node)."
 elif [ "$bundle_node" -eq 0 ] && [ -x "$prefix/node/bin/node" ] && [ "$("$prefix/node/bin/node" -p 'Number(process.versions.node.split(".")[0])')" -ge "$NODE_MAJOR" ]; then
   say "Using the Node.js already installed for Botkins ($("$prefix/node/bin/node" -p process.versions.node))."

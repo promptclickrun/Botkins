@@ -11,7 +11,7 @@ import { markOf, missing, OTHER, providerName, providerState, type Typing, withT
 import { ProviderSheet } from "../ProviderSheet";
 import { type SheetProvider, setupFor } from "./summary";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, WORKING_SOUND_CAPABILITY, type WorkingLevel } from "../workingSound";
-import { useVoiceCapability } from "../state";
+import { useVoiceCapability, type VoiceHostTarget } from "../state";
 import type { PhoneUse } from "../phone/catalog";
 import { useLocalPicks } from "../phone/hooks";
 import { router } from "expo-router";
@@ -148,7 +148,7 @@ export function useSpeed(value: number, commit: (value: number) => void) {
 
 export const speedLabel = (speed: number) => (Math.round(speed * 100) / 100).toString() + "×";
 
-export const useWorkingSoundSupported = () => useVoiceCapability(WORKING_SOUND_CAPABILITY);
+export const useWorkingSoundSupported = (target?: VoiceHostTarget) => useVoiceCapability(WORKING_SOUND_CAPABILITY, target);
 
 /** The working sound's level in Settings › Voice, shared by the computer and every phone. Nothing on a computer that doesn't keep one. */
 export function WorkingChoice({ voice }: { voice: VoiceSettings | undefined }) {

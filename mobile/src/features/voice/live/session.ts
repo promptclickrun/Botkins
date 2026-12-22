@@ -16,7 +16,7 @@ import { boundedLiveContext } from "./context";
 import { chatTools, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
-import { phoneProblemOf, type VoiceCaption } from "../phase";
+import { phoneCallProblem, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
@@ -183,7 +183,7 @@ export class LiveSessionController {
       next.on("botSound", (botSound) => this.update({ botSound })),
       next.on("inputItem", history.inputItem),
       next.on("error", (problem) => {
-        this.update({ problem: phoneProblemOf(problem) });
+        this.update({ problem: phoneCallProblem(problem, next.soundError) });
         if (this.errorTimer) clearTimeout(this.errorTimer);
         this.errorTimer = setTimeout(() => {
           if (!this.ended && next.status !== "ended") this.update({ problem: null });
@@ -369,7 +369,7 @@ export class LiveSessionController {
       if (this.ended) held.end();
     } catch (error) {
       if (this.ended) return;
-      this.end(phoneProblemOf(error));
+      this.end(phoneCallProblem(error, held?.soundError));
     }
   }
 

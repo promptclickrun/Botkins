@@ -1331,7 +1331,8 @@ docker compose exec botkins botkins pair
 Compose uses the release image `ghcr.io/promptclickrun/botkins`. The terminal host starts its own virtual Linux desktop inside the container. The workspace, pairings and desktop files live in the `botkins-data` volume. Set `BOTKINS_DESKTOP=off` in `.env` to run the service without starting its desktop.
 
 - To use one release, set `BOTKINS_VERSION` in `.env`, for example `BOTKINS_VERSION=0.17.0`. Without it, Compose uses the latest release.
-- To build the image from this checkout, run `docker compose up -d --build`.
+- To build the image from this checkout, run `docker compose up -d --build`. It needs Docker only. It compiles the host from `rust/`, which takes some minutes and a few GB of memory, so build on a computer that is larger than a small server, or use the release image.
+- The image keeps Node.js, so that bots can run tools that start with `npx` or `node`.
 - To update, run `docker compose pull`, then `docker compose up -d`. A container does not update itself. `botkins update` in a container tells you this, and so does a paired phone.
 
 A phone cannot reach the address of a container. Before you start Compose, put the address of the server in `.env`:

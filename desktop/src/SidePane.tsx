@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { createPortal } from "react-dom";
 import { Activity, AppWindow, ArrowLeft, ArrowRight, AtSign, ChevronDown, Ellipsis, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, GitFork, GitPullRequest, Globe, Info, Layers, ListChecks, Maximize2, Monitor, MonitorUp, Pin, PinOff, Pencil, RotateCw, Smartphone, Table2, Trash2, TriangleAlert, Users, WrapText, X, type LucideIcon } from "lucide-react";
 import { useMenu } from "./Pages";
+import { usePanelRows, useRunDetail } from "./windowHistory";
 import A2uiSurface from "./A2uiSurface";
 import { panelSurface } from "./shared/legacyCard";
 import { BotAvatar } from "./Avatar";
@@ -308,7 +309,7 @@ export default function WorkPane({
   const runOf = (id?: string) => (id ? state.runs.find((r) => r.id === id && r.chatId === chat.id) : undefined);
   const latestRun = runOf(latestRunId);
   const awaitingRun = targets.activity?.runId === "" && Object.hasOwn(state.streams, chat.id);
-  const activityRun = awaitingRun && latestRun?.status !== "Working" ? undefined : runOf(targets.activity?.runId) ?? latestRun;
+  const activityRun = useRunDetail(awaitingRun && latestRun?.status !== "Working" ? undefined : runOf(targets.activity?.runId) ?? latestRun);
   useEffect(() => {
     if (!awaitingRun || !activityRun) return;
     setTargets(old => old.activity?.runId === "" ? { ...old, activity: { ...old.activity, runId: activityRun.id } } : old);
@@ -323,12 +324,15 @@ export default function WorkPane({
   const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
   const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(crewRun, chatWorkerIds) : undefined), [crewRun, chatWorkerIds]);
   const crew = useMemo(() => (filteredCrewRun ? crewOf(filteredCrewRun) : null), [filteredCrewRun]);
-  // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them.
+  // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them. The window holds
+  // the end of a long chat only, so an older turn's are read when its Activity is in front.
+  const interim = usePanelRows(chat, "updates", front === "activity" ? activityRun?.id : undefined);
   const updates = useMemo<StoryUpdate[]>(
-    () => (activityRun ? chat.messages.flatMap((m, i) => (m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && m.text.trim() ? [{ key: "interim-" + i, at: m.time ?? activityRun.time, text: m.text }] : [])) : []),
-    [chat.messages, activityRun?.id],
+    () => (activityRun ? interim.filter((m) => !isVoiceTranscriptInterim(m)).map((m) => ({ key: "interim-" + m.at, at: m.time ?? activityRun.time, text: m.text })) : []),
+    [interim, activityRun?.time],
   );
-  const hasActivity = !!filteredActivityRun && (filteredActivityRun.status === "Working" || storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || updates.length > 0 || hasDispatches(filteredActivityRun));
+  const wrote = useMemo(() => !!activityRun && chat.messages.some((m) => m.interim && !isVoiceTranscriptInterim(m) && m.runId === activityRun.id && !!m.text.trim()), [chat.messages, activityRun?.id]);
+  const hasActivity = !!filteredActivityRun && (filteredActivityRun.status === "Working" || storySteps(filteredActivityRun.steps, filteredActivityRun).length > 0 || !!filteredActivityRun.reasoning?.some((t) => t.text.trim()) || wrote || updates.length > 0 || hasDispatches(filteredActivityRun));
 
   // ---- The other views.
   const live = useLive();

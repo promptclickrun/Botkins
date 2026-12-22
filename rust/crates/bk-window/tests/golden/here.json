@@ -1,0 +1,2224 @@
+[
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "local",
+      "prompt": "a fox"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "prompt": "a fox"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.list",
+     {
+      "hostId": "h1"
+     }
+    ]
+   }
+  ],
+  "name": "avatar: this computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "avatars.generate"
+    },
+    "log": [
+     [
+      "local",
+      "avatars.generate",
+      [
+       {
+        "prompt": "a fox"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen Bot Studio.",
+    "log": []
+   },
+   {
+    "error": "The computer changed. Reopen Bot Studio.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "h1",
+      "prompt": "a fox"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "h1",
+      "refine": "darker"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "local",
+      "prompt": "x"
+     }
+    ]
+   }
+  ],
+  "name": "avatar: another computer in use",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "avatars.generate"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "avatars.generate",
+      [
+       {
+        "prompt": "a fox"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "avatars.generate"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "avatars.generate",
+      [
+       {
+        "refine": "darker"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen Bot Studio.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h2",
+   "name": "Laptop",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "h2",
+      "prompt": "a fox"
+     }
+    ]
+   }
+  ],
+  "name": "avatar: computer without it",
+  "results": [
+   {
+    "error": "Update Laptop to do this from here.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": true,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "h1",
+      "prompt": "a fox"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "local",
+      "prompt": "a fox"
+     }
+    ]
+   },
+   {
+    "call": [
+     "avatars.generate",
+     {
+      "hostId": "h2",
+      "prompt": "a fox"
+     }
+    ]
+   }
+  ],
+  "name": "avatar: unified",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "avatars.generate"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "avatars.generate",
+      [
+       {
+        "prompt": "a fox"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "avatars.generate"
+    },
+    "log": [
+     [
+      "local",
+      "avatars.generate",
+      [
+       {
+        "prompt": "a fox"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "Update Laptop to do this from here.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "plan_read"
+     },
+     {
+      "selection": 1,
+      "unified": false,
+      "hostId": "h1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "plan_save"
+     },
+     {
+      "selection": 2,
+      "unified": false,
+      "hostId": "h1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "plan_save"
+     },
+     {
+      "selection": 1,
+      "unified": false,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "plan_accept"
+     }
+    ]
+   },
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "other"
+     },
+     {}
+    ]
+   },
+   {
+    "call": [
+     "chat.a2uiAction",
+     "c1",
+     {
+      "name": "plan_change"
+     },
+     {
+      "selection": 1,
+      "unified": false,
+      "hostId": "h1"
+     }
+    ],
+    "set": {
+     "still": {
+      "h1": false
+     }
+    }
+   }
+  ],
+  "name": "plan: guard",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "chat.a2uiAction"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "chat.a2uiAction",
+      [
+       "c1",
+       {
+        "name": "plan_read"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen the plan.",
+    "log": []
+   },
+   {
+    "error": "The computer changed. Reopen the plan.",
+    "log": []
+   },
+   {
+    "error": "The computer changed. Reopen the plan.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   },
+   {
+    "error": "The computer changed. Reopen the plan.",
+    "log": [
+     [
+      "bound",
+      "h1",
+      "chat.a2uiAction",
+      [
+       "c1",
+       {
+        "name": "plan_change"
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "artifacts.saveMarkdown",
+     "a1",
+     {
+      "text": "x"
+     },
+     {
+      "selection": 1,
+      "unified": false,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "artifacts.read",
+     "a1",
+     {
+      "offset": 0
+     },
+     {
+      "selection": 1,
+      "unified": false,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "artifacts.read",
+     "a1",
+     {
+      "offset": 0
+     },
+     {
+      "selection": 1,
+      "unified": true,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "artifacts.read",
+     "a1",
+     {
+      "offset": 0
+     }
+    ]
+   }
+  ],
+  "name": "plan: this computer and changing selection mid-call",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "artifacts.saveMarkdown"
+    },
+    "log": [
+     [
+      "local",
+      "artifacts.saveMarkdown",
+      [
+       "a1",
+       {
+        "text": "x"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "artifacts.read"
+    },
+    "log": [
+     [
+      "local",
+      "artifacts.read",
+      [
+       "a1",
+       {
+        "offset": 0
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen the file.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": true,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "artifacts.read",
+     "~h1~a9",
+     {
+      "offset": 0
+     },
+     {
+      "selection": 1,
+      "unified": true,
+      "hostId": "h1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "artifacts.read",
+     "~h1~a9",
+     {
+      "offset": 0
+     },
+     {
+      "selection": 1,
+      "unified": true,
+      "hostId": "local"
+     }
+    ]
+   }
+  ],
+  "name": "file: unified scoped id",
+  "results": [
+   {
+    "error": "The computer changed. Reopen the file.",
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "artifacts.read"
+    },
+    "log": [
+     [
+      "local",
+      "artifacts.read",
+      [
+       "~h1~a9",
+       {
+        "offset": 0
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "inboxTodos",
+     {
+      "x": 1
+     },
+     {
+      "selection": 1,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "inboxTodos",
+     {
+      "x": 1
+     },
+     {
+      "selection": 3,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "inboxTodos",
+     {
+      "x": 1
+     }
+    ]
+   },
+   {
+    "call": [
+     "goalCreate",
+     {
+      "title": "g"
+     },
+     {
+      "selection": 1,
+      "hostId": "local"
+     }
+    ]
+   },
+   {
+    "call": [
+     "goalCreate",
+     {
+      "title": "g"
+     }
+    ]
+   },
+   {
+    "call": [
+     "goalCreate",
+     {
+      "title": "g"
+     },
+     "extra",
+     "more"
+    ]
+   }
+  ],
+  "name": "todos and goals",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "inboxTodos"
+    },
+    "log": [
+     [
+      "local",
+      "inboxTodos",
+      [
+       {
+        "x": 1
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen My to-dos.",
+    "log": []
+   },
+   {
+    "error": "The computer changed. Reopen My to-dos.",
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "goalCreate"
+    },
+    "log": [
+     [
+      "local",
+      "goalCreate",
+      [
+       {
+        "title": "g"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "inboxTodos",
+     {
+      "x": 1
+     },
+     {
+      "selection": 1,
+      "hostId": "h1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "goalCreate",
+     {
+      "title": "g"
+     },
+     {
+      "selection": 1,
+      "hostId": "h1"
+     }
+    ]
+   }
+  ],
+  "name": "todos: another computer and unified",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "inboxTodos"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "inboxTodos",
+      [
+       {
+        "x": 1
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "goalCreate"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "goalCreate",
+      [
+       {
+        "title": "g"
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": true,
+  "selection": 1,
+  "settingsHost": "h1",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "inboxTodos",
+     {
+      "x": 1
+     },
+     {
+      "selection": 1,
+      "hostId": "h1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "goalCreate",
+     {
+      "title": "g"
+     },
+     {
+      "selection": 1,
+      "hostId": "h1"
+     }
+    ]
+   }
+  ],
+  "name": "todos: unified settings host",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "inboxTodos"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "inboxTodos",
+      [
+       {
+        "x": 1
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "The computer changed. Reopen Following up.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "speak",
+     "hi",
+     {
+      "hostId": "local",
+      "voice": "a"
+     }
+    ]
+   },
+   {
+    "call": [
+     "speak",
+     "hi",
+     {
+      "hostId": "h1",
+      "voice": "a"
+     }
+    ]
+   },
+   {
+    "call": [
+     "speak",
+     "hi",
+     {
+      "voice": "a"
+     }
+    ]
+   }
+  ],
+  "name": "speak",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "speak"
+    },
+    "log": [
+     [
+      "local",
+      "speak",
+      [
+       "hi",
+       {
+        "voice": "a"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers. Play the voice sample again.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "speak",
+     "hi",
+     {
+      "hostId": "h1",
+      "voice": "a"
+     }
+    ]
+   },
+   {
+    "call": [
+     "speak",
+     "hi",
+     {
+      "hostId": "local"
+     }
+    ]
+   }
+  ],
+  "name": "speak: another computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "speak"
+    },
+    "log": [
+     [
+      "using",
+      "h1",
+      "speak",
+      [
+       "hi",
+       {
+        "voice": "a"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers. Play the voice sample again.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {
+   "beginDictation": {
+    "handle": "L1",
+    "destination": {
+     "provider": "openai",
+     "url": "u"
+    }
+   },
+   "transcribe": {
+    "text": "hello"
+   }
+  },
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "openai",
+      "selection": 1
+     }
+    ]
+   },
+   {
+    "call": [
+     "transcribe",
+     "AAAA",
+     "webm",
+     "en",
+     {
+      "handle": "L1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "transcribe",
+     "AAAA",
+     "webm",
+     "en",
+     {
+      "handle": "L1"
+     }
+    ]
+   },
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "azure",
+      "selection": 1
+     }
+    ]
+   },
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "openai",
+      "selection": 9
+     }
+    ]
+   },
+   {
+    "call": [
+     "transcribe",
+     "AAAA",
+     "webm",
+     "en"
+    ]
+   },
+   {
+    "call": [
+     "endDictation",
+     "L1"
+    ]
+   }
+  ],
+  "name": "dictation: this computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "handle": "L1"
+    },
+    "log": [
+     [
+      "local",
+      "beginDictation",
+      []
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "text": "hello"
+    },
+    "log": [
+     [
+      "local",
+      "transcribe",
+      [
+       "AAAA",
+       "webm",
+       "en",
+       {
+        "expect": {
+         "provider": "openai",
+         "url": "u"
+        }
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": []
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": [
+     [
+      "local",
+      "beginDictation",
+      []
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {
+   "link.voice.sttDestination": {
+    "provider": "openai",
+    "url": "u"
+   },
+   "link.voice.transcribe": {
+    "text": "remote hello"
+   }
+  },
+  "steps": [
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "openai",
+      "selection": 1
+     }
+    ]
+   },
+   {
+    "call": [
+     "transcribe",
+     "AAAA",
+     "webm",
+     "en",
+     {
+      "handle": "NOPE"
+     }
+    ]
+   },
+   {
+    "call": [
+     "transcribe",
+     "AAAA",
+     "webm",
+     "en"
+    ]
+   },
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "gemini",
+      "selection": 1
+     }
+    ]
+   }
+  ],
+  "name": "dictation: another computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "handle": "remote:767de000-5070-4e65-91ec-69671c5c9984"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "link.voice.sttDestination",
+      []
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": []
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": []
+   },
+   {
+    "error": "You switched computers, so the recording wasn't sent. Try again.",
+    "log": [
+     [
+      "bound",
+      "h1",
+      "link.voice.sttDestination",
+      []
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h2",
+   "name": "Laptop",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "beginDictation",
+     {
+      "provider": "openai",
+      "selection": 1
+     }
+    ]
+   }
+  ],
+  "name": "dictation: computer too old",
+  "results": [
+   {
+    "error": "Update Laptop to do this from here.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "beginLiveVoice",
+     "c1",
+     {
+      "provider": "openai",
+      "selection": 1
+     }
+    ]
+   },
+   {
+    "call": [
+     "beginLiveVoice",
+     "c1",
+     {
+      "provider": "openai",
+      "selection": 5
+     }
+    ]
+   },
+   {
+    "call": [
+     "startLiveVoice",
+     "c1",
+     {
+      "prepare": true
+     }
+    ]
+   },
+   {
+    "call": [
+     "startLiveVoice",
+     "c1",
+     {
+      "handle": "nope"
+     }
+    ]
+   },
+   {
+    "call": [
+     "endLiveVoice",
+     "nothing"
+    ]
+   }
+  ],
+  "name": "live voice: begun here",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "handle": "local:1ad64630-3f34-4ad4-90d5-792b06d15223"
+    },
+    "log": []
+   },
+   {
+    "error": "You switched computers, so the voice call ended.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   },
+   {
+    "error": "That voice call was ended before it started. Try again.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "h1",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "local",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "pickSkillUpload"
+    ],
+    "note": "dialog of the computer in use"
+   }
+  ],
+  "name": "skills: picked for a computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "skills.upload"
+    },
+    "log": [
+     [
+      "using",
+      "h1",
+      "skills.upload",
+      [
+       {
+        "filename": "a.md",
+        "data": "x"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {
+   "pickSkillUpload": {
+    "filename": "a.md",
+    "data": "x"
+   },
+   "pickMemoryImportZip": {
+    "path": "z"
+   }
+  },
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "local",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "h1",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "pickSkillUpload"
+    ]
+   },
+   {
+    "call": [
+     "pickMemoryImportZip",
+     "bot1"
+    ]
+   }
+  ],
+  "name": "skills: this computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "skills.upload"
+    },
+    "log": [
+     [
+      "local",
+      "skills.upload",
+      [
+       {
+        "filename": "a.md",
+        "data": "x"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": {
+     "filename": "a.md",
+     "data": "x",
+     "hostId": "local"
+    },
+    "log": [
+     [
+      "local",
+      "pickSkillUpload",
+      []
+     ]
+    ]
+   },
+   {
+    "handled": true,
+    "value": {
+     "path": "z",
+     "hostId": "local"
+    },
+    "log": [
+     [
+      "local",
+      "pickMemoryImportZip",
+      [
+       "bot1"
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": true,
+  "selection": 1,
+  "settingsHost": "h1",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "h1",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "h2",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   },
+   {
+    "call": [
+     "skills.upload",
+     {
+      "hostId": "local",
+      "filename": "a.md",
+      "data": "x"
+     }
+    ]
+   }
+  ],
+  "name": "skills: unified",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "skills.upload"
+    },
+    "log": [
+     [
+      "bound",
+      "h1",
+      "skills.upload",
+      [
+       {
+        "filename": "a.md",
+        "data": "x"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": true,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "botMemoryImportParse",
+     "~h1~bot",
+     {
+      "hostId": "h1",
+      "text": "t"
+     }
+    ]
+   },
+   {
+    "call": [
+     "botMemoryImportParse",
+     "~h1~bot",
+     {
+      "hostId": "h2",
+      "text": "t"
+     }
+    ]
+   },
+   {
+    "call": [
+     "botMemoryImportParse",
+     "bot",
+     {
+      "hostId": "local",
+      "text": "t"
+     }
+    ]
+   },
+   {
+    "call": [
+     "botMemoryImportParse",
+     "bot",
+     {
+      "hostId": "h1",
+      "text": "t"
+     }
+    ]
+   },
+   {
+    "call": [
+     "botMemoryImportParse",
+     "bot",
+     "plain"
+    ]
+   }
+  ],
+  "name": "memory import",
+  "results": [
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "handled": true,
+    "value": {
+     "ok": "botMemoryImportParse"
+    },
+    "log": [
+     [
+      "local",
+      "botMemoryImportParse",
+      [
+       "bot",
+       {
+        "text": "t"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": {
+   "id": "h1",
+   "name": "Studio",
+   "state": "online"
+  },
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "botMemoryImportParse",
+     "bot",
+     {
+      "hostId": "h1",
+      "text": "t"
+     }
+    ]
+   },
+   {
+    "call": [
+     "botMemoryImportParse",
+     "bot",
+     {
+      "hostId": "local",
+      "text": "t"
+     }
+    ]
+   }
+  ],
+  "name": "memory import: another computer",
+  "results": [
+   {
+    "handled": true,
+    "value": {
+     "ok": "botMemoryImportParse"
+    },
+    "log": [
+     [
+      "using",
+      "h1",
+      "botMemoryImportParse",
+      [
+       "bot",
+       {
+        "text": "t"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "You switched computers, so nothing was sent. Choose the file again.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "using": null,
+  "unified": false,
+  "selection": 1,
+  "settingsHost": "local",
+  "hosts": {
+   "h1": {
+    "name": "Studio",
+    "caps": [
+     "generated-avatars-v1",
+     "avatar-generation-v2",
+     "chat-plan-v1",
+     "markdown-files-v1",
+     "artifacts-v1",
+     "inbox-todos-v1",
+     "continuous-improvement-v1",
+     "stt-destination-v1"
+    ],
+    "still": true
+   },
+   "h2": {
+    "name": "Laptop",
+    "caps": [],
+    "still": true
+   }
+  },
+  "local": {},
+  "remote": {},
+  "steps": [
+   {
+    "call": [
+     "chooseFiles"
+    ]
+   },
+   {
+    "call": [
+     "getBots"
+    ]
+   }
+  ],
+  "name": "a call that is none of its business",
+  "results": [
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   },
+   {
+    "handled": false,
+    "value": null,
+    "log": []
+   }
+  ]
+ }
+]

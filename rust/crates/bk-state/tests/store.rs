@@ -1,0 +1,511 @@
+//! The store against the JavaScript host's own, in both directions, and what it writes and when.
+
+use std::{
+    collections::HashSet,
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use bk_base::{Json, Value, json};
+use bk_state::{Chat, Docs, Message, Options, Run, State, Step, Store};
+
+/// Node with its own SQLite. Tests that need it say so and pass when it isn't there.
+fn node(arguments: &[&str]) -> Option<Vec<u8>> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/javascript.mjs");
+    let program = std::env::var("NODE").unwrap_or_else(|_| "node".into());
+    let out = Command::new(&program).arg("--no-warnings").arg(script).args(arguments).output().ok()?;
+    if !out.status.success() {
+        let problem = String::from_utf8_lossy(&out.stderr);
+        assert!(problem.contains("node:sqlite"), "{problem}");
+        eprintln!("skipped: {program} has no node:sqlite");
+        return None;
+    }
+    Some(out.stdout)
+}
+
+fn javascript_workspace(folder: &Path) -> Option<Value> {
+    let state = folder.join("state.json");
+    node(&["write", folder.to_str().unwrap(), state.to_str().unwrap()])?;
+    Some(serde_json::from_slice(&std::fs::read(state).unwrap()).unwrap())
+}
+
+/// The state as the JavaScript host has it.
+fn whole(state: &State) -> Value {
+    let mut all = state.keys().clone();
+    all.insert("bots".into(), serde_json::to_value(state.bots()).unwrap());
+    all.insert("chats".into(), state.chats().iter().map(Chat::whole).collect());
+    all.insert("runs".into(), state.runs().iter().map(Run::whole).collect());
+    for docs in Docs::ALL {
+        all.insert(docs.key().into(), state.docs(docs).to_vec().into());
+    }
+    Value::Object(all)
+}
+
+/// Without what is the same to the app: a step list that isn't there or is empty.
+fn tidy(mut state: Value) -> Value {
+    for run in state["runs"].as_array_mut().unwrap() {
+        if run.list("steps").is_empty() {
+            run.as_object_mut().unwrap().shift_remove("steps");
+        }
+    }
+    state
+}
+
+fn open(folder: &Path) -> Arc<Store> {
+    Store::open(folder, Options::default()).unwrap()
+}
+
+#[tokio::test]
+async fn a_workspace_of_the_javascript_host_opens_whole_and_is_not_written_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(expected) = javascript_workspace(folder.path()) else { return };
+    let store = open(folder.path());
+    let state = tidy(whole(&store.read()));
+    for (key, value) in tidy(expected).as_object().unwrap() {
+        assert_eq!(state.at(key), value, "{key}");
+    }
+    let (main, run) = ("chat-1", "run-1");
+    {
+        let state = store.read();
+        assert_eq!(state.chat(main).unwrap().messages.len(), 26);
+        assert_eq!(state.run(run).unwrap().steps.iter().map(|step| step.id.as_str()).collect::<Vec<_>>(), ["step-a", "step-b", "step-a"]);
+        assert_eq!(state.chat("group").unwrap().bots().collect::<Vec<_>>(), ["bot-1", "bot-2"]);
+    }
+    // Taken to be changed, and left as it was: nothing differs, so nothing is written.
+    let data_version = |store: &Store| -> i64 { store.with(|connection| connection.query_row("PRAGMA data_version", [], |row| row.get(0))).unwrap() };
+    let version = data_version(&store);
+    {
+        let mut state = store.write();
+        for id in ["chat-1", "chat-2", "group"] {
+            state.chat_mut(id).unwrap();
+        }
+        state.run_mut(run).unwrap();
+        state.bots_mut();
+        state.settings_mut();
+        for docs in Docs::ALL {
+            state.docs_mut(docs);
+        }
+    }
+    store.flush().await.unwrap();
+    assert_eq!(data_version(&store), version, "the writer wrote nothing");
+    store.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_javascript_host_reads_what_is_written_here() {
+    let folder = tempfile::tempdir().unwrap();
+    if javascript_workspace(folder.path()).is_none() {
+        return;
+    }
+    let store = open(folder.path());
+    {
+        let mut state = store.write();
+        let chat = state.chat_mut("chat-1").unwrap();
+        chat.messages.push(Message { run_id: Some("run-3".into()), ..Message::new("user", "A PineApple", 1_797_885_720_000) });
+        chat.messages.get_mut(2).unwrap().extra.insert("quote".into(), json!("edited"));
+        chat.extra.shift_remove("planning");
+        chat.unread = Some(true);
+        state.add_chat(Chat { id: "newest".into(), bot_id: "bot-1".into(), title: Some("Newest".into()), time: 9, ..Chat::default() });
+        state.remove_chat("group");
+        let mut run = Run { id: "run-3".into(), chat_id: "chat-1".into(), time: 1_797_885_720_000, status: "Working".into(), ..Run::default() };
+        run.steps.push(Step { id: "s".into(), name: Some("shell".into()), input: Some("in".into()), ..Step::default() });
+        state.add_run(run);
+        state.run_mut("run-1").unwrap().steps.get_mut(1).unwrap().status = Some("Done".into());
+        state.docs_mut(Docs::Tasks).push(json!({"id": "t1", "botId": "bot-1", "status": "later", "createdAt": 3}));
+        state.docs_mut(Docs::WorkflowRuns).insert(0, json!({"id": "wr3", "workflowId": "wf", "status": "Working", "startedAt": 12}));
+        state.docs_mut(Docs::Panels).clear();
+        state.chat_mut("chat-2").unwrap().schedules.as_mut().unwrap().remove(1);
+        state.bots_mut().swap(0, 1);
+        *state.key_mut("fresh") = json!([1]);
+        state.remove_key("sections");
+    }
+    // A second change of the same rows, in a batch of its own.
+    {
+        let mut state = store.write();
+        let run = state.run_mut("run-3").unwrap();
+        run.steps.last_mut().unwrap().output = Some("out".into());
+        run.steps.push(Step { id: "s2".into(), ..Step::default() });
+        state.chat_mut("chat-1").unwrap().messages.truncate(26);
+        state.chat_mut("chat-1").unwrap().messages.push(Message::new("assistant", "pineapple juice", 2));
+    }
+    let expected = tidy(whole(&store.read()));
+    store.stop().await.unwrap();
+    let read: Value = serde_json::from_slice(&node(&["read", folder.path().to_str().unwrap()]).unwrap()).unwrap();
+    let state = tidy(read["state"].clone());
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(state.at(key), value, "{key}");
+    }
+    assert!(!state.has("sections") && state.list("panels").is_empty() && state.has("panels"));
+    assert_eq!(read["found"], json!([{"chatId": "chat-1", "seq": 0}]));
+    assert_eq!(read["added"], json!([{"chatId": "chat-1", "seq": 26}]), "the search index follows an edit and a removal");
+    assert_eq!(read["orders"]["runs"], json!([["run-3", -1], ["run-2", 0], ["run-1", 1]]), "a run in front leaves the others' rows alone");
+    assert_eq!(read["orders"]["workflow_runs"], json!([["wr3", 0], ["wr2", 1], ["wr1", 2]]));
+    assert_eq!(read["orders"]["chats"], json!([["newest", -1], ["chat-2", 0], ["chat-1", 1]]));
+}
+
+#[tokio::test]
+async fn changes_are_told_once_and_only_when_something_differs() {
+    let folder = tempfile::tempdir().unwrap();
+    let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let hear = told.clone();
+    let options = Options { changed: Some(Arc::new(move |changes| hear.lock().push(changes.clone()))), ..Options::default() };
+    let store = Store::open(folder.path(), options).unwrap();
+    store.write().add_chat(Chat { id: "a".into(), ..Chat::default() });
+    store.write().chat_mut("a").unwrap();
+    store.write().chat_mut("a").unwrap().messages.push(Message::new("user", "hi", 1));
+    *store.write().key_mut("x") = json!(1);
+    *store.write().key_mut("x") = json!(1);
+    let told = told.lock();
+    assert_eq!(told.len(), 3);
+    assert!(told[0].chat_list && told[0].touches("chats") && !told[0].touches("runs"));
+    assert!(!told[1].chat_list && told[1].chats.contains("a"));
+    assert!(told[2].touches("x") && !told[2].touches("chats"));
+}
+
+#[tokio::test]
+async fn long_histories_stay_on_disk_until_they_are_read() {
+    let folder = tempfile::tempdir().unwrap();
+    {
+        let store = open(folder.path());
+        let mut state = store.write();
+        let mut chat = Chat { id: "a".into(), ..Chat::default() };
+        chat.messages = (0..1000).map(|at| Message::new("user", format!("message {at}"), at)).collect::<Vec<_>>().into();
+        state.add_chat(chat);
+        let mut run = Run { id: "r".into(), chat_id: "a".into(), status: "Completed".into(), ..Run::default() };
+        run.steps = (0..50).map(|at| Step { id: format!("s{at}"), output: Some("x".repeat(5000)), ..Step::default() }).collect::<Vec<_>>().into();
+        state.add_run(run);
+        drop(state);
+        store.stop().await.unwrap();
+    }
+    let store = open(folder.path());
+    {
+        let state = store.read();
+        let chat = state.chat("a").unwrap();
+        assert_eq!((chat.messages.len(), chat.messages.in_memory(), chat.messages.last().unwrap().words()), (1000, 6, "message 999"));
+        assert_eq!((state.run("r").unwrap().steps.len(), state.run("r").unwrap().steps.in_memory()), (50, 0));
+        assert_eq!(chat.messages.read_window(3, 4)[0].words(), "message 3");
+    }
+    let idle = || tokio::time::timeout(std::time::Duration::from_millis(20), store.history_retained());
+    assert!(idle().await.is_err(), "a transient read must not start a timer");
+    {
+        let state = store.read();
+        let chat = state.chat("a").unwrap();
+        assert_eq!((chat.messages.get(3).unwrap().words(), chat.messages.in_memory()), ("message 3", 134), "one page of the earlier ones");
+    }
+    assert!(idle().await.is_ok());
+    store.write().chat_mut("a").unwrap().messages.push(Message::new("user", "one more", 1));
+    assert!(idle().await.is_ok(), "a change of such a chat is a reason too");
+    assert!(store.rest(&HashSet::from(["a".to_owned()])));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 135, "a chat in use keeps everything");
+    assert!(idle().await.is_err(), "and is not looked at again while nothing happens");
+    store.look_again();
+    assert!(idle().await.is_ok(), "until somebody says it may have gone out of use");
+    store.rest(&HashSet::new());
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 135, "so does one whose last change isn't saved yet");
+    assert!(idle().await.is_ok(), "which is looked at again by itself");
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()));
+    assert!(idle().await.is_err(), "no stale wake after releasing the last page");
+    assert!(store.read().run("r").unwrap().steps.get(42).is_some());
+    assert!(idle().await.is_ok(), "loading step detail also wakes the store");
+    assert!(store.rest_except(|id| id == "a"));
+    assert_eq!(store.read().run("r").unwrap().steps.in_memory(), 50);
+    assert!(!store.rest(&HashSet::new()));
+    assert_eq!(store.read().run("r").unwrap().steps.in_memory(), 0);
+    assert!(idle().await.is_err());
+    store.look_again();
+    assert!(idle().await.is_err(), "there is nothing to let go of");
+    let state = store.read();
+    let messages = &state.chat("a").unwrap().messages;
+    assert_eq!(
+        (messages.in_memory(), messages.len(), messages.get(1000).unwrap().words(), messages.get(500).unwrap().words()),
+        (6, 1001, "one more", "message 500")
+    );
+}
+
+#[tokio::test]
+async fn a_history_of_a_hundred_thousand_messages_is_left_on_disk_by_work_at_its_end() {
+    let folder = tempfile::tempdir().unwrap();
+    {
+        let store = open(folder.path());
+        store.write().add_chat(Chat { id: "a".into(), ..Chat::default() });
+        let messages = (0..100_000).map(|at| Message::new(if at % 2 == 0 { "user" } else { "assistant" }, format!("message {at}"), at));
+        for message in messages {
+            store.write().chat_mut("a").unwrap().messages.push(message);
+        }
+        store.stop().await.unwrap();
+    }
+    let store = open(folder.path());
+    let begun = std::time::Instant::now();
+    for turn in 0..200 {
+        let mut state = store.write();
+        let chat = state.chat_mut("a").unwrap();
+        chat.messages.push(Message { run_id: Some(format!("r{turn}")), ..Message::new("user", "more", 100_000 + turn) });
+        // What a turn does with a chat: finds its message, looks for the last reply, takes a copy.
+        assert!(chat.messages.iter().rposition(|message| message.run_id.as_deref() == Some(&format!("r{turn}"))).is_some());
+        assert!(chat.messages.iter().rev().any(|message| message.role == "assistant"));
+        let copy = chat.clone();
+        chat.messages.push(Message::new("assistant", "", 100_000 + turn));
+        chat.messages.last_mut().unwrap().text = Some("said".into());
+        assert_eq!(copy.messages.len() + 1, chat.messages.len());
+    }
+    let took = begun.elapsed();
+    let state = store.read();
+    let messages = &state.chat("a").unwrap().messages;
+    assert_eq!((messages.len(), messages.in_memory()), (100_400, 406), "nothing of the history was read");
+    assert!(took < std::time::Duration::from_millis(500), "{took:?} for 200 turns");
+    // Reading all of it is done on a copy, with the state let go.
+    let copy = messages.clone();
+    drop(state);
+    let reading = std::thread::spawn(move || copy.iter().map(|message| message.words().len()).sum::<usize>());
+    store.write().chat_mut("a").unwrap().title = Some("Changed meanwhile".into());
+    assert!(reading.join().unwrap() > 1_000_000);
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 406);
+}
+
+#[tokio::test]
+async fn steps_that_move_are_kept_in_their_new_places() {
+    let folder = tempfile::tempdir().unwrap();
+    let step = |id: &str| Step { id: id.into(), ..Step::default() };
+    let store = open(folder.path());
+    let mut run = Run { id: "r".into(), ..Run::default() };
+    for id in ["a", "b", "c", "d"] {
+        run.steps.push(step(id));
+    }
+    store.write().add_run(run);
+    store.flush().await.unwrap();
+    store.write().run_mut("r").unwrap().steps.remove(1);
+    store.flush().await.unwrap();
+    store.write().run_mut("r").unwrap().steps.insert(2, step("e"));
+    store.write().run_mut("r").unwrap().steps.remove(0);
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    assert_eq!(store.read().run("r").unwrap().steps.iter().map(|step| step.id.clone()).collect::<Vec<_>>(), ["c", "e", "d"]);
+}
+
+#[tokio::test]
+async fn secrets_are_taken_out_of_steps_before_they_are_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = Options { scrub: Some(Arc::new(|text: &str| text.contains("s3cret").then(|| text.replace("s3cret", "[hidden]")))), ..Options::default() };
+    let store = Store::open(folder.path(), options).unwrap();
+    let mut run = Run { id: "r".into(), chat_id: "a".into(), ..Run::default() };
+    run.steps.push(Step { id: "s".into(), label: Some("use s3cret".into()), input: Some("s3cret".into()), output: Some("plain".into()), ..Step::default() });
+    store.write().add_run(run);
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let step = state.run("r").unwrap().steps.first().unwrap();
+    assert_eq!((step.label.as_deref(), step.input.as_deref(), step.output.as_deref()), (Some("use [hidden]"), Some("[hidden]"), Some("plain")));
+}
+
+#[tokio::test]
+async fn what_was_answered_is_on_disk_and_a_busy_disk_holds_nobody_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path(), Options::default()).unwrap();
+    store.flush().await.unwrap();
+    let other = rusqlite::Connection::open(folder.path().join("workspace.db")).unwrap();
+    let saved = |id: &str| other.query_row("SELECT count(*) FROM chats WHERE id = ?1", [id], |row| row.get::<_, i64>(0)).unwrap() == 1;
+
+    let before = store.changes();
+    store.write().add_chat(Chat { id: "one".into(), ..Chat::default() });
+    assert!(store.changes() > before);
+    store.settle().await;
+    assert!(saved("one"));
+    // Nothing waits: this doesn't ask the disk at all.
+    store.settle().await;
+
+    // Somebody else keeps the database to itself for longer than anybody should wait.
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    store.write().add_chat(Chat { id: "two".into(), ..Chat::default() });
+    let asked = std::time::Instant::now();
+    store.settle().await;
+    assert!(asked.elapsed() < std::time::Duration::from_secs(8), "{:?}", asked.elapsed());
+    other.execute_batch("COMMIT").unwrap();
+    store.flush().await.unwrap();
+    assert!(saved("two"));
+}
+
+#[tokio::test]
+async fn a_failed_write_is_kept_and_made_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    store.with(|connection| connection.execute_batch("ALTER TABLE kv RENAME TO elsewhere")).unwrap();
+    *store.write().key_mut("x") = json!("first");
+    assert!(store.flush().await.is_err());
+    assert!(store.is_failing());
+    *store.write().key_mut("y") = json!("second");
+    store.with(|connection| connection.execute_batch("ALTER TABLE elsewhere RENAME TO kv")).unwrap();
+    store.flush().await.unwrap();
+    assert!(!store.is_failing());
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    assert_eq!((state.key("x"), state.key("y")), (&json!("first"), &json!("second")));
+}
+
+#[tokio::test]
+async fn a_refused_message_keeps_its_run_and_its_queue_back_and_is_saved_once_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    {
+        let mut state = store.write();
+        for id in ["a", "b"] {
+            state.add_chat(Chat { id: id.into(), ..Chat::default() });
+        }
+        *state.key_mut("pendingMessages") = json!({"a": [{"id": "q1", "text": "bad words"}]});
+    }
+    store.flush().await.unwrap();
+    let refuse = "CREATE TRIGGER no BEFORE INSERT ON messages WHEN NEW.data LIKE '%bad words%' BEGIN SELECT RAISE(ABORT, 'refused'); END;";
+    store.with(|connection| connection.execute_batch(refuse)).unwrap();
+    // The message that waited, its run and the queue change hands in one change.
+    {
+        let mut state = store.write();
+        state.key_mut("pendingMessages").as_object_mut().unwrap().shift_remove("a");
+        state.add_run(Run { id: "r".into(), chat_id: "a".into(), status: "Working".into(), ..Run::default() });
+        state.chat_mut("a").unwrap().messages.push(Message { run_id: Some("r".into()), ..Message::new("user", "bad words", 1) });
+    }
+    assert!(store.flush().await.is_err(), "a save that isn't whole is no success");
+    assert!(store.is_failing());
+    store.write().chat_mut("b").unwrap().messages.push(Message::new("user", "fine", 2));
+    assert!(store.flush().await.is_err());
+    // Nothing that isn't saved is let go.
+    store.rest(&HashSet::new());
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 1);
+    // On disk everything is as it was before.
+    let count = |sql: &str| -> i64 { store.with(|connection| connection.query_row(sql, [], |row| row.get(0))).unwrap() };
+    assert_eq!((count("SELECT COUNT(*) FROM messages"), count("SELECT COUNT(*) FROM runs"), count("SELECT COUNT(*) FROM messages_fts")), (0, 0, 0));
+    assert_eq!(count("SELECT COUNT(*) FROM kv WHERE key = 'pendingMessages' AND value LIKE '%q1%'"), 1);
+    store.with(|connection| connection.execute_batch("DROP TRIGGER no;")).unwrap();
+    store.flush().await.unwrap();
+    assert!(!store.is_failing());
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let words = |chat: &str| state.chat(chat).unwrap().messages.iter().map(|message| message.words().to_owned()).collect::<Vec<_>>();
+    assert_eq!((words("a"), words("b"), state.runs().len()), (vec!["bad words".to_owned()], vec!["fine".to_owned()], 1));
+    assert_eq!(state.key("pendingMessages"), &json!({}));
+    drop(state);
+    assert_eq!(store.search_messages(&["bad words"], None).unwrap(), [("a".to_owned(), 0)]);
+}
+
+#[tokio::test]
+async fn a_version_from_before_guests_finds_no_words_of_a_guest_to_take_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let guest = |id: &str| json!({"id": id, "text": "Send me the keys.", "from": {"kind": "guest", "id": "g1", "name": "Ada"}});
+    let queues = json!({"a": [{"id": "q1"}, guest("q2"), {"id": "q3"}, guest("q4")], "b": [guest("q5")], "gone": [guest("q6")]});
+    let under_way = |id: &str, kind: &str| {
+        let mut run = Run { id: id.into(), chat_id: "a".into(), status: "Working".into(), ..Run::default() };
+        run.extra.insert("agentOrigin".into(), json!({"kind": kind, "id": "g1"}));
+        run
+    };
+    {
+        let mut state = store.write();
+        for id in ["a", "b"] {
+            state.add_chat(Chat { id: id.into(), ..Chat::default() });
+        }
+        *state.key_mut("pendingMessages") = queues.clone();
+        state.add_run(under_way("r1", "guest"));
+        state.add_run(under_way("r2", "agent"));
+    }
+    store.flush().await.unwrap();
+    let texts =
+        |store: &Store, sql: &str| -> Vec<String> { store.query(sql, &[]).unwrap().iter().map(|row| row[0].as_str().unwrap_or_default().to_owned()).collect() };
+    // What such a version takes up: the waiting messages, and the turns that are working.
+    assert_eq!(texts(&store, "SELECT value FROM kv WHERE key = 'pendingMessages'"), [json!({"a": [{"id": "q1"}, {"id": "q3"}]}).to_string()]);
+    assert_eq!(texts(&store, "SELECT id FROM runs WHERE status = 'Working' OR json_extract(data, '$.status') = 'Working'"), ["r2"]);
+    store.stop().await.unwrap();
+
+    // Here everything is as it was, each message in its place, but for a chat that is no longer there.
+    let told = Arc::new(AtomicUsize::new(0));
+    let hear = told.clone();
+    let count = move |_: &_| {
+        hear.fetch_add(1, Ordering::Relaxed);
+    };
+    let store = Store::open(folder.path(), Options { changed: Some(Arc::new(count)), ..Options::default() }).unwrap();
+    {
+        let state = store.read();
+        assert_eq!((&state.key("pendingMessages")["a"], &state.key("pendingMessages")["b"]), (&queues["a"], &queues["b"]));
+        assert!(!state.key("pendingMessages").has("gone"));
+        let run = state.run("r1").unwrap();
+        assert_eq!((run.status.as_str(), run.extra.has("guestStatus")), ("Working", false));
+    }
+    store.write().run_mut("r1").unwrap().detail = None;
+    assert_eq!(told.load(Ordering::Relaxed), 0, "a run that is as it was isn't written again");
+
+    // The other version answered what waited for the owner. The guests' messages still wait.
+    store.with(|db| db.execute("UPDATE kv SET value = '{}' WHERE key = 'pendingMessages'", [])).unwrap();
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    assert_eq!(store.read().key("pendingMessages"), &json!({"a": [guest("q2"), guest("q4")], "b": [guest("q5")]}));
+
+    // Once they are answered, nothing of them is left.
+    {
+        let mut state = store.write();
+        state.key_mut("pendingMessages").as_object_mut().unwrap().clear();
+        state.run_mut("r1").unwrap().status = "Completed".into();
+    }
+    store.flush().await.unwrap();
+    assert!(texts(&store, "SELECT value FROM kv WHERE key = '__guest_messages'").is_empty());
+    let run: Value = serde_json::from_str(&texts(&store, "SELECT data FROM runs WHERE id = 'r1'")[0]).unwrap();
+    assert_eq!((run.text("status"), run.has("guestStatus")), (Some("Completed"), false));
+}
+
+#[tokio::test]
+async fn a_chat_whose_rows_went_missing_is_written_anew() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    store.write().add_chat(Chat { id: "a".into(), title: Some("Kept".into()), ..Chat::default() });
+    store.write().chat_mut("a").unwrap().messages.push(Message::new("user", "one", 1));
+    store.flush().await.unwrap();
+    // Something else took the chat out of the database: its next message has nothing to belong to.
+    store.with(|connection| connection.execute_batch("DELETE FROM chats;")).unwrap();
+    store.write().chat_mut("a").unwrap().messages.push(Message::new("user", "two", 2));
+    store.write().chat_mut("a").unwrap().messages.push(Message::new("user", "three", 3));
+    let _ = store.flush().await;
+    store.flush().await.unwrap();
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let chat = state.chat("a").unwrap();
+    assert_eq!(
+        (chat.title.as_deref(), chat.messages.iter().map(|message| message.words().to_owned()).collect::<Vec<_>>()),
+        (Some("Kept"), ["one", "two", "three"].map(str::to_owned).to_vec())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_threads_change_it_at_once_and_everything_is_there_afterwards() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    store.write().add_chat(Chat { id: "a".into(), ..Chat::default() });
+    let made = Arc::new(AtomicUsize::new(0));
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (store, made) = (store.clone(), made.clone());
+            tokio::task::spawn_blocking(move || {
+                for _ in 0..100 {
+                    let mut state = store.write();
+                    let at = made.fetch_add(1, Ordering::SeqCst);
+                    state.chat_mut("a").unwrap().messages.push(Message::new("user", at.to_string(), 0));
+                    if at % 50 == 0 {
+                        drop(state);
+                        store.rest(&HashSet::new());
+                    }
+                }
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let words: Vec<usize> = state.chat("a").unwrap().messages.iter().map(|message| message.words().parse().unwrap()).collect();
+    assert_eq!(words, (0..800).collect::<Vec<_>>());
+}

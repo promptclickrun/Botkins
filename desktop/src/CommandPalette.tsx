@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search, Settings2, type LucideIcon } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { KIND_TITLES, paletteResults, quickThread, type PaletteItem, type PaletteKind, type PaletteSource } from "./shared/commandPalette";
-import type { Bot } from "./types";
+import type { Bot, Chat } from "./types";
+import { useHistorySearch } from "./windowHistory";
 import "./palette.css";
 
 const ICONS: Record<PaletteKind, LucideIcon> = {
@@ -22,6 +23,7 @@ export default function CommandPalette({
   open,
   close,
   source,
+  chats,
   bots,
   pick,
   startThread,
@@ -29,6 +31,7 @@ export default function CommandPalette({
   open: boolean;
   close: () => void;
   source: PaletteSource;
+  chats: Chat[];
   bots: Bot[];
   /** Opens what was picked; the palette closes first. */
   pick: (item: PaletteItem) => void;
@@ -53,7 +56,8 @@ export default function CommandPalette({
 
   const canStart = !!startThread;
   const quick = useMemo(() => quickThread(query, source.bots, canStart), [query, source.bots, canStart]);
-  const items = useMemo(() => paletteResults(query, source, canStart), [query, source, canStart]);
+  const hits = useHistorySearch(chats, open && !query.trim().startsWith("@") ? query : "", true);
+  const items = useMemo(() => paletteResults(query, source, canStart, hits), [query, source, canStart, hits]);
   // The quick thread is the first row while it is typed; Enter runs it.
   const rows = quick ? 1 + items.length : items.length;
   const at = Math.min(active, Math.max(0, rows - 1));

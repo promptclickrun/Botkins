@@ -3,6 +3,9 @@
 //
 //   node units-versions.mjs --tarball <built tarball> --out <folder> --mirror <url> --key <public key file> --fingerprint <its fingerprint>
 //
+// With --as <version> it makes only A, under that version, for move.sh, whose next version is
+// the Rust host's release.
+//
 //   A   the tarball as it was built, from this checkout
 //   B   A with a higher version and changed service files: one more line in the service's unit,
 //       a changed watch and a changed update job (Linux), a changed job (macOS)
@@ -25,7 +28,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { tarball: { type: "string" }, out: { type: "string" }, mirror: { type: "string" }, key: { type: "string" }, fingerprint: { type: "string" } } });
+const { values } = parseArgs({ options: { tarball: { type: "string" }, out: { type: "string" }, mirror: { type: "string" }, key: { type: "string" }, fingerprint: { type: "string" }, as: { type: "string" } } });
 for (const name of ["tarball", "out", "mirror", "key", "fingerprint"]) if (!values[name]) throw new Error("--" + name + " is needed.");
 const [, from, system] = /^botkins-terminal-(\d+\.\d+\.\d+)-(.+)\.tar\.gz$/.exec(basename(values.tarball));
 const [major, minor, patch] = from.split(".").map(Number);
@@ -71,6 +74,12 @@ edit(a.folder, "desktop/updates.mjs", [
 edit(a.folder, "desktop/terminal/update-install.mjs", [['const RELEASES = "https://github.com/promptclickrun/Botkins/releases/download/";', 'const RELEASES = "' + values.mirror + '/releases/download/";']]);
 edit(a.folder, "desktop/linux-service/botkins-update-helper.mjs", [[/const fingerprint = "[0-9A-F]{40}";/.exec(readFileSync(join(a.folder, "desktop/linux-service/botkins-update-helper.mjs"), "utf8"))[0], 'const fingerprint = "' + values.fingerprint + '";']]);
 writeFileSync(join(a.folder, "desktop/linux-service/botkins-release.asc"), readFileSync(values.key));
+if (values.as) {
+  next(a, values.as, {});
+  rmSync(work, { recursive: true, force: true });
+  console.log("A " + values.as);
+  process.exit(0);
+}
 pack(a.folder, from);
 
 // B and C change what the service's files say. A line that a version stops writing, or writes

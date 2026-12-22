@@ -1,0 +1,81 @@
+{
+ "counts": {
+  "bots": 2,
+  "chats": 0,
+  "messages": 0,
+  "routines": 0,
+  "runs": 0,
+  "runSteps": 0,
+  "tasks": 0,
+  "notes": 0,
+  "projects": 3,
+  "spaces": 0,
+  "panels": 0,
+  "workflows": 0,
+  "workflowRuns": 0,
+  "kvKeys": 1
+ },
+ "rows": {
+  "kv": [
+   [
+    "__schema_version",
+    "2"
+   ],
+   [
+    "settings",
+    "{}"
+   ]
+  ],
+  "bots": [
+   [
+    "bot-1",
+    0,
+    "Milo",
+    "{\"id\":\"bot-1\",\"name\":\"Milo\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\",\"access\":{\"all\":false,\"projects\":[\"p3\",\"p1\"]}}"
+   ],
+   [
+    "bot-2",
+    1,
+    "Ada",
+    "{\"id\":\"bot-2\",\"name\":\"Ada\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\",\"access\":{\"all\":false,\"projects\":[]}}"
+   ]
+  ],
+  "chats": [],
+  "messages": [],
+  "routines": [],
+  "runs": [],
+  "run_steps": [],
+  "tasks": [],
+  "notes": [],
+  "projects": [
+   [
+    "p1",
+    0,
+    "One",
+    null,
+    "{\"id\":\"p1\",\"name\":\"One\"}"
+   ],
+   [
+    "p2",
+    1,
+    "Two",
+    null,
+    "{\"id\":\"p2\",\"name\":\"Two\"}"
+   ],
+   [
+    "p3",
+    2,
+    "Three",
+    null,
+    "{\"id\":\"p3\",\"name\":\"Three\"}"
+   ]
+  ],
+  "spaces": [],
+  "panels": [],
+  "workflows": [],
+  "workflow_runs": [],
+  "bot_tool_policy": [],
+  "scope_tool_policy": [],
+  "tool_usage": []
+ }
+}

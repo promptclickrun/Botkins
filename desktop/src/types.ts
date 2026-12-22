@@ -650,7 +650,7 @@ export type Chat = {
   fastMode?: FastMode;
   /** Latest message count advertised by a paired computer, even before its chat page arrives. */
   count?: number;
-  loaded?: { from: number; total: number } | null;
+  loaded?: { from: number; total: number; local?: boolean; open?: boolean; revision?: number } | null;
   id: string;
   /** Set on a group chat: its 2 to 6 members, in answer order. `botId` is the first. */
   botIds?: string[];
@@ -808,6 +808,7 @@ export type SimulatorInputAction =
   | { kind: "text"; text: string }
   | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 export type Run = {
+  windowDetail?: boolean;
   lastProgressAt?: number;
   liveCheck?: { at: number; status: "connected" | "unknown" };
   forkId?: string;
@@ -2383,7 +2384,10 @@ declare global {
       "artifacts.resolve": (input: { chatId: string; paths: string[] }) => Promise<{ items: (Artifact | null)[] }>;
       inspectChatPaths(paths: string[]): Promise<(Pick<Artifact, "path" | "kind" | "name" | "mime" | "size" | "version"> | null)[]>;
       openChatPath(path: string, action: "open" | "reveal"): Promise<void>;
-      artifactMessagePage(chatId: string, index: number): Promise<{ from: number; messages: Message[] } | null>;
+      artifactMessagePage(chatId: string, index: number, options: { runs: string[]; fork?: string }): Promise<{ runs: Run[] }>;
+      artifactMessagePage(chatId: string, index: number, options: { select: "cards" | "recent" | "reply" | "updates"; run?: string; before: number; fork: string }): Promise<{ from: number; messages: (Message & { at: number })[] }>;
+      artifactMessagePage(chatId: string, index: number, options: { search: string; palette: boolean; before: number; fork: string }): Promise<{ from: number; index?: number; text?: string }>;
+      artifactMessagePage(chatId: string, index: number, options?: { before: number; fork: string; projection?: "rail" | "find" }): Promise<{ from: number; messages: Message[] } | null>;
       thumbnailChatPath(path: string, size?: number): Promise<{ data: string; mime: string } | null>;
       artifactMedia(id: string, localPath?: string): Promise<string>;
       closeArtifactMedia(url: string): Promise<void>;
@@ -4526,6 +4530,8 @@ export type Preferences = {
   linkPreviews?: boolean;
   /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
   modelMeter?: "auto" | "on" | "off";
+  /** The harnesses this computer can run bots on. Missing where all of them are there. */
+  harnessOptions?: string[];
   /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard (read through harnessEngineOf). Absent from an older computer. */
   harnessEngine?: import("./shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;

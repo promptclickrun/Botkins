@@ -139,8 +139,11 @@ export class WebRTCTransport extends LiveBase {
     let stream: Stream;
     try {
       stream = await mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      throw new Error("Allow the microphone for Botkins in the phone's Settings.");
+    } catch (error) {
+      // Only a refusal is about the phone's Settings. A microphone another call or app still holds isn't blocked.
+      const refused = (error as { name?: unknown } | null)?.name === "SecurityError";
+      this.soundError = refused ? new Error("Microphone access is off.") : new Error("The microphone could not be started.");
+      throw this.soundError;
     }
     if (this.ended) {
       stream.getTracks().forEach((track) => track.stop());

@@ -1,0 +1,22 @@
+[package]
+name = "bk-team"
+description = "Who may do and see what on a Botkins computer: roles, members, spaces, task roles, device policy and the cuts of what a person is sent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+flate2 = "1"
+regex = "1"
+ring = "0.17"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }

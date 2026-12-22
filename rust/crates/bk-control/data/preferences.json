@@ -1,0 +1,599 @@
+{
+ "preferences": {
+  "appearance.theme": {
+   "type": "choice",
+   "values": [
+    "system",
+    "light",
+    "dark"
+   ],
+   "about": "Light, dark, or the computer's own"
+  },
+  "appearance.colorTheme": {
+   "type": "choice",
+   "values": [
+    "botkins",
+    "honey",
+    "fern",
+    "tidepool",
+    "bluebell",
+    "fig",
+    "paper",
+    "ink"
+   ],
+   "about": "The color theme"
+  },
+  "appearance.backdrop": {
+   "type": "choice",
+   "values": [
+    "clean",
+    "mesh",
+    "botkins",
+    "grid"
+   ],
+   "about": "The backdrop behind the glass"
+  },
+  "appearance.thinkingStyle": {
+   "type": "choice",
+   "values": [
+    "coast",
+    "current",
+    "orbit"
+   ],
+   "about": "The scene on the thinking slider"
+  },
+  "appearance.textSize": {
+   "type": "choice",
+   "values": [
+    "small",
+    "default",
+    "large",
+    "larger"
+   ],
+   "about": "The size of the text"
+  },
+  "appearance.font": {
+   "type": "choice",
+   "values": [
+    "system",
+    "botkins",
+    "rounded",
+    "avenir",
+    "georgia",
+    "lora",
+    "mono"
+   ],
+   "about": "The font"
+  },
+  "appearance.bubble": {
+   "type": "color",
+   "about": "The color of your messages: theme, or a color such as #3366cc"
+  },
+  "appearance.agentMessages": {
+   "type": "choice",
+   "values": [
+    "canvas",
+    "bubbles"
+   ],
+   "about": "How agent messages are shown: canvas or bubbles"
+  },
+  "appearance.agentBubble": {
+   "type": "color",
+   "about": "The default color of agent message bubbles: theme, or a color such as #3366cc"
+  },
+  "appearance.avatarAnimations": {
+   "type": "boolean",
+   "about": "Animate bot avatars while they work"
+  },
+  "foldTools": {
+   "type": "boolean",
+   "about": "For older apps: fold the steps of a finished reply into one line (each window's Steps setting is in Settings › Chat)"
+  },
+  "showThinking": {
+   "type": "boolean",
+   "about": "Show the bot's thinking; off hides it in each window where nobody picked Thinking in Settings › Chat"
+  },
+  "onboarded": {
+   "type": "boolean",
+   "about": "The welcome is done"
+  },
+  "linkPreviews": {
+   "type": "boolean",
+   "about": "Show a preview of a linked page (this computer fetches the page)"
+  },
+  "readAloud": {
+   "type": "boolean",
+   "about": "Read replies aloud"
+  },
+  "showRoutineChats": {
+   "type": "boolean",
+   "about": "Show routine-owned chats in the chat list"
+  },
+  "teamwork": {
+   "type": "boolean",
+   "about": "Bots may ask each other for help from a chat"
+  },
+  "selfImprovement": {
+   "type": "boolean",
+   "about": "Bots learn from your corrections and their own failures (each bot's own switch is `botkins bots learning`)"
+  },
+  "upkeep": {
+   "type": "boolean",
+   "about": "Run background learning and memory upkeep passes when chats go quiet and overnight (each bot's own switch is `botkins bots learning`)"
+  },
+  "continuityShare": {
+   "type": "choice",
+   "values": [
+    "off",
+    "people",
+    "all"
+   ],
+   "about": "Whether owner-scoped continuity is shared across bots: off (per bot, the default), people (people and group pages), or all (non-sensitive bank entries too)"
+  },
+  "continuityParts": {
+   "type": "choice",
+   "values": [
+    "on",
+    "off"
+   ],
+   "about": "Include personal continuity context parts (tools, preferences, people, domains, synthesis, repairs, memory) in owner-only prompts: on (the default) or off"
+  },
+  "computerUse": {
+   "type": "boolean",
+   "about": "Allow bots in owner chats to use native desktop apps on this computer"
+  },
+  "realtimeComputerUse": {
+   "type": "boolean",
+   "about": "Use live computer use on this computer (requires Computer use and a Decision model)"
+  },
+  "nativeBrowser": {
+   "type": "boolean",
+   "about": "Allow interactive owner chats to use the built-in isolated Chromium browser"
+  },
+  "nativeBrowserDisplay": {
+   "type": "choice",
+   "values": [
+    "auto",
+    "visible",
+    "headless"
+   ],
+   "about": "How the built-in Chromium browser displays: auto (visible on Linux X11 Screen, headless elsewhere), visible, or headless"
+  },
+  "nativeBrowserArgs": {
+   "type": "text",
+   "max": 2000,
+   "about": "Extra Chromium flags for the built-in browser, separated by spaces (used from its next start; flags that weaken its isolation are refused)"
+  },
+  "nativeBrowserPersist": {
+   "type": "boolean",
+   "about": "Keep cookies, logins, and site data in Botkins' built-in Chromium profile across restarts"
+  },
+  "deviceSimulators": {
+   "type": "boolean",
+   "about": "Allow running, viewing, and controlling local and paired Node Host iOS Simulators and Android Emulators"
+  },
+  "deviceSimulatorAgentControl": {
+   "type": "boolean",
+   "about": "Allow attended owner-chat bots to inspect, screenshot, and send input to running device simulators"
+  },
+  "selfImprovementMaxChanges": {
+   "type": "count",
+   "min": 1,
+   "max": 10,
+   "about": "Changes one self-improvement review may make, for bots without their own number (`botkins bots learning <bot> --max-changes`): 1 to 10, or default (3)"
+  },
+  "codeMode": {
+   "type": "boolean",
+   "about": "Let bots use the execute tool to combine allowed tool calls in a JavaScript program (off by default)"
+  },
+  "cacheWarming": {
+   "type": "boolean",
+   "about": "Keep chats warm with a model request every 5 minutes for up to an hour (uses tokens)"
+  },
+  "longPromptCache": {
+   "type": "boolean",
+   "about": "Keep a chat's prompt cache for about an hour where the provider supports it"
+  },
+  "toolCallTimeoutMinutes": {
+   "type": "minutes",
+   "min": 1,
+   "max": 240,
+   "about": "Stop a tool that runs longer than this many minutes without progress: off, or 1 to 240"
+  },
+  "compactOnResumeMinutes": {
+   "type": "minutes",
+   "min": 5,
+   "max": 1440,
+   "about": "Compact a large chat on resume after being idle this many minutes (uses the Default compaction model): off, or 5 to 1440"
+  },
+  "autoCompactPercent": {
+   "type": "int",
+   "min": 25,
+   "max": 95,
+   "about": "Context window percentage that triggers auto-compaction (25 to 95, default 50)"
+  },
+  "compactKeepPercent": {
+   "type": "int",
+   "min": 5,
+   "max": 50,
+   "about": "Context window percentage kept verbatim as the compaction retention floor (5 to 50, default 20; at least 10% below autoCompactPercent)"
+  },
+  "autoSummarize": {
+   "type": "turns",
+   "about": "Turns between a chat's summaries into a new title, on the Default routines model: off, or 5 to 30"
+  },
+  "tasksMax": {
+   "type": "limit",
+   "min": 1,
+   "max": 9999,
+   "about": "Task Board tasks that run at once on this computer: a number, unlimited, or default ($BOTKINS_TASKS_MAX, else unlimited)"
+  },
+  "tasksPerBot": {
+   "type": "limit",
+   "min": 1,
+   "max": 9999,
+   "about": "Task Board tasks that one bot runs at once, each in its own chat: a number, unlimited, or default ($BOTKINS_TASKS_PER_BOT, else unlimited)"
+  },
+  "repliesMax": {
+   "type": "limit",
+   "min": 2,
+   "max": 9999,
+   "about": "Replies that run at once on this computer, all chats together: a number, unlimited, or default ($BOTKINS_REPLIES_MAX, else unlimited)"
+  },
+  "tasksCreatorReviewExisting": {
+   "type": "boolean",
+   "about": "Hand existing bot-created tasks currently in Review to their creator bot"
+  },
+  "approval": {
+   "type": "choice",
+   "values": [
+    "ask",
+    "read",
+    "assisted",
+    "all"
+   ],
+   "about": "How tool requests are approved: ask for each, read-only tools without asking, the provider decides, or all without asking"
+  },
+  "clarify": {
+   "type": "list",
+   "values": [
+    "missing",
+    "choices",
+    "changes"
+   ],
+   "about": "When a bot asks a clarifying question: any of missing, choices, changes, or none"
+  },
+  "clarificationInstructions": {
+   "type": "text",
+   "max": 4000,
+   "about": "Your own words for when a bot asks a clarifying question"
+  },
+  "notifications.replies": {
+   "type": "boolean",
+   "about": "Tell me when a bot replies"
+  },
+  "notifications.routines": {
+   "type": "boolean",
+   "about": "Tell me when a routine finishes"
+  },
+  "notifications.requests": {
+   "type": "boolean",
+   "about": "Tell me when a bot asks for something"
+  },
+  "notifications.reminders": {
+   "type": "boolean",
+   "about": "Remind me once when something is left waiting on me"
+  },
+  "notifications.quietHours.enabled": {
+   "type": "boolean",
+   "about": "Keep quiet during the quiet hours"
+  },
+  "notifications.quietHours.from": {
+   "type": "clock",
+   "about": "The quiet hours start, as HH:MM"
+  },
+  "notifications.quietHours.to": {
+   "type": "clock",
+   "about": "The quiet hours end, as HH:MM"
+  },
+  "notifications.bots.mode": {
+   "type": "choice",
+   "values": [
+    "all",
+    "only"
+   ],
+   "about": "Notify for all bots or only selected bots"
+  },
+  "notifications.bots.ids": {
+   "type": "ids",
+   "about": "Bot IDs to notify for when notifications.bots.mode is only, comma-separated or none"
+  },
+  "notifications.mutedBots": {
+   "type": "ids",
+   "about": "Bot IDs muted from reply/routine notifications, comma-separated or none"
+  },
+  "access.allBots": {
+   "type": "boolean",
+   "about": "Every bot can use every project"
+  },
+  "background.keepRunning": {
+   "type": "boolean",
+   "about": "The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"
+  },
+  "background.runAtStartup": {
+   "type": "boolean",
+   "about": "The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"
+  },
+  "sidebar.order": {
+   "type": "list",
+   "values": [
+    "Home",
+    "Today",
+    "Chats",
+    "Work",
+    "Projects",
+    "Tasks",
+    "Routines",
+    "Spaces",
+    "Wiki",
+    "Market",
+    "Activity",
+    "Usage"
+   ],
+   "about": "The order of the places on the side menu: Home, Today, Chats, Work, Projects, Tasks, Routines, Spaces, Wiki, Market, Activity, Usage"
+  },
+  "sidebar.hidden": {
+   "type": "list",
+   "values": [
+    "Home",
+    "Today",
+    "Chats",
+    "Work",
+    "Projects",
+    "Tasks",
+    "Routines",
+    "Spaces",
+    "Wiki",
+    "Market",
+    "Activity",
+    "Usage"
+   ],
+   "about": "The places kept off the side menu, as tiles on the All page: any of Home, Today, Chats, Work, Projects, Tasks, Routines, Spaces, Wiki, Market, Activity, Usage, or none"
+  },
+  "sidebar.collapsed": {
+   "type": "boolean",
+   "about": "The side menu shows icons only"
+  },
+  "chatDisplay.work": {
+   "type": "choice",
+   "values": [
+    "off",
+    "lines",
+    "full"
+   ],
+   "about": "Work in chat: off (no line under a reply), lines (one quiet line a click opens), or full (that line open). It sets steps and thinking for an older device"
+  },
+  "chatDisplay.steps": {
+   "type": "choice",
+   "values": [
+    "open",
+    "folded",
+    "failed"
+   ],
+   "about": "The older pair, which Work in chat replaced: how tool steps show in chat on an older device: open, folded, or failed"
+  },
+  "chatDisplay.thinking": {
+   "type": "choice",
+   "values": [
+    "open",
+    "folded",
+    "hidden"
+   ],
+   "about": "The older pair, which Work in chat replaced: how thinking shows in chat on an older device: open, folded, or hidden"
+  },
+  "chatDisplay.updates": {
+   "type": "boolean",
+   "about": "Show interim messages and status updates in chat"
+  },
+  "chatDisplay.showThinking": {
+   "type": "boolean",
+   "about": "Show chain of thought and reasoning in chat"
+  },
+  "chatDisplay.tools": {
+   "type": "boolean",
+   "about": "Show tool calls and code steps in chat"
+  },
+  "chatDisplay.foldFinishedSteps": {
+   "type": "boolean",
+   "about": "Collapse finished work into one expandable line"
+  },
+  "chatDisplay.completionPosition": {
+   "type": "choice",
+   "values": [
+    "latest",
+    "beginning"
+   ],
+   "about": "Where a chat scrolls once a reply finishes: latest or beginning"
+  },
+  "chatDisplay.botTap": {
+   "type": "choice",
+   "values": [
+    "main",
+    "latest",
+    "new"
+   ],
+   "about": "What selecting a bot opens: main, latest, or new"
+  },
+  "chatDisplay.busyDelivery": {
+   "type": "choice",
+   "values": [
+    "steer",
+    "queue",
+    "interrupt"
+   ],
+   "about": "What sending during an active reply does by default: steer, queue, or interrupt"
+  },
+  "chatDisplay.richCards": {
+   "type": "boolean",
+   "about": "Show rich cards, charts, tables and suggested replies"
+  },
+  "chatDisplay.markdown": {
+   "type": "boolean",
+   "about": "Render replies as Markdown"
+  },
+  "chatDisplay.highlight": {
+   "type": "boolean",
+   "about": "Syntax highlight code blocks"
+  },
+  "chatDisplay.wrapCode": {
+   "type": "boolean",
+   "about": "Wrap long lines in code blocks"
+  },
+  "chatDisplay.timestamps": {
+   "type": "boolean",
+   "about": "Show timestamps under messages"
+  },
+  "chatDisplay.realtimeReactions": {
+   "type": "boolean",
+   "about": "Deliver emoji reactions immediately instead of with the next message"
+  },
+  "chatDisplay.usageLine": {
+   "type": "boolean",
+   "about": "Show a faint line of tokens and cost under each finished reply"
+  },
+  "chatDisplay.usageLineShows": {
+   "type": "choice",
+   "values": [
+    "tokens",
+    "cost"
+   ],
+   "about": "What the usage line under a reply shows: tokens, or cost (tokens and cost)"
+  },
+  "carouselOrder": {
+   "type": "ids",
+   "about": "Synced agent carousel order (bot IDs or hostId::botId refs), comma-separated or none"
+  },
+  "chatChipOrder": {
+   "type": "ids",
+   "about": "Synced Threads view order, the first is the default view (all, unread, running, archived, section:<id>), comma-separated or none"
+  },
+  "proactive.chatMode": {
+   "type": "choice",
+   "values": [
+    "main",
+    "new"
+   ],
+   "about": "Where your proactive chat alerts land: Main chat or New chat every time"
+  },
+  "proactive.enabled": {
+   "type": "boolean",
+   "about": "Experimental: the computer's switch for the Proactive agent (each bot's own is `botkins bots proactive`)"
+  },
+  "workspacePrune.auto": {
+   "type": "boolean",
+   "about": "Automatically prune old workspace runs at startup and once a day"
+  },
+  "workspacePrune.keepDays": {
+   "type": "int",
+   "min": 1,
+   "max": 3650,
+   "about": "Days of run history to keep before auto-pruning (1 to 3650)"
+  },
+  "workspacePrune.mode": {
+   "type": "choice",
+   "values": [
+    "trim",
+    "delete"
+   ],
+   "about": "How auto-pruning compacts old runs: trim (drop tool inputs/outputs) or delete (remove old runs)"
+  },
+  "modelMeter": {
+   "type": "choice",
+   "values": [
+    "auto",
+    "on",
+    "off"
+   ],
+   "about": "The model meter, a line about context, tokens and API price after each tool round: auto (on for frontier models, the default), on or off"
+  },
+  "toolLoading": {
+   "type": "choice",
+   "values": [
+    "auto",
+    "always",
+    "deferred"
+   ],
+   "about": "How tools load on a turn: auto (the default: on demand behind tool_search), always (all allowed tools up front) or deferred (on-demand tools behind tool_search)"
+  },
+  "timezones.home": {
+   "type": "timezone",
+   "about": "Owner home IANA time zone (for example America/Chicago, or clear)"
+  },
+  "timezones.work": {
+   "type": "timezone",
+   "about": "Optional owner work IANA time zone (for example America/New_York, or clear)"
+  }
+ },
+ "defaults": {
+  "notifications": {
+   "replies": true,
+   "routines": true,
+   "requests": true,
+   "reminders": true,
+   "goalLetters": false,
+   "quietHours": {
+    "enabled": false,
+    "from": "22:00",
+    "to": "07:00"
+   },
+   "bots": {
+    "mode": "all",
+    "ids": []
+   },
+   "mutedBots": []
+  },
+  "access": {
+   "allBots": true
+  }
+ },
+ "harness": {
+  "id": "botkins",
+  "name": "Botkins",
+  "about": "Botkins runs the chats itself, with every model and plan"
+ },
+ "macTools": [
+  "imessage",
+  "mail"
+ ],
+ "macToolNames": {
+  "imessage": "iMessage",
+  "mail": "Mail"
+ },
+ "macLevels": [
+  "off",
+  "read",
+  "interact"
+ ],
+ "usageDays": [
+  1,
+  7,
+  30,
+  90
+ ],
+ "billingKinds": [
+  "plan",
+  "api",
+  "credits",
+  "local",
+  "unknown"
+ ],
+ "usageGroups": [
+  "day",
+  "week",
+  "month"
+ ],
+ "autoSummarize": {
+  "min": 5,
+  "max": 30
+ }
+}

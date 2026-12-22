@@ -1,0 +1,167 @@
+//! The parts are made again as far as something changed. Whatever happens, they are what they would
+//! be if all of them were made from nothing.
+
+mod common;
+
+use std::sync::Arc;
+
+use bk_base::{Value, json};
+use bk_core::Following;
+use bk_linksync::{inbox::Inbox, parts::Parts};
+use common::{
+    Desk, build, fresh,
+    host::{Host, says, start},
+};
+use tokio::sync::Semaphore;
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % limit
+    }
+}
+
+/// The text of each part, without what only tells one build from another.
+fn shown(parts: &Parts) -> Vec<(String, Value)> {
+    let mut all: Vec<(String, Value)> = parts.held.iter().map(|(name, part)| (name.clone(), serde_json::from_str(&part.json).unwrap())).collect();
+    for (chat, text) in &parts.texts {
+        all.push((format!("text:{chat}"), json!([text.stream, text.thinking, text.boundary, text.run])));
+    }
+    for (chat, reasoning) in &parts.reasoning {
+        all.push((format!("reasoning:{chat}"), (*reasoning.snapshot).clone()));
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
+async fn compare(kept: &mut Parts, following: &mut Following, host: &Host, desk: &Desk, watching: &[&str], after: &str) {
+    // Turns go on meanwhile. What came between the two builds is told with the next marks, and
+    // nothing else may make them the same.
+    for attempt in 0.. {
+        let marks = host.ws.notices.take_all(following);
+        build(kept, host, desk, marks, watching);
+        let (one, other) = (shown(kept), shown(&fresh(host, desk, watching)));
+        if one == other {
+            return;
+        }
+        if attempt < 25 {
+            tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+            continue;
+        }
+        for (one, other) in one.iter().zip(&other) {
+            assert_eq!(one, other, "after {after}");
+        }
+        assert_eq!(one.len(), other.len(), "after {after}");
+    }
+}
+
+fn delta(message: &str, text: &str) -> (&'static str, Value) {
+    ("assistant.message_delta", json!({"messageId": message, "deltaContent": text}))
+}
+
+fn card(id: &str) -> Value {
+    json!({"surfaceId": id, "createdAt": 5, "surface": {"components": [
+        {"id": "root", "component": "Column", "children": ["ok"]},
+        {"id": "ok", "component": "Button", "child": "label", "action": {"event": {"name": "approve"}}},
+        {"id": "label", "component": "Text", "text": "Approve"},
+    ]}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
+    const CHATS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
+    for seed in 1..=8 {
+        let folder = tempfile::tempdir().unwrap();
+        let gate = Arc::new(Semaphore::new(0));
+        let held = gate.clone();
+        let host = start(folder.path(), &CHATS, move |_, prompt| {
+            let mut events = vec![
+                ("assistant.reasoning_delta", json!({"reasoningId": "r1", "deltaContent": "I should look. "})),
+                ("assistant.reasoning_delta", json!({"reasoningId": "r1", "deltaContent": "Then answer."})),
+                delta("1", "Let me look."),
+                ("tool.execution_start", json!({"toolCallId": "t1", "toolName": "shell", "arguments": {"command": "ls"}})),
+                ("tool.execution_complete", json!({"toolCallId": "t1", "success": true, "result": {"content": "a.txt"}})),
+                delta("2", "There is one"),
+                ("session.usage_info", json!({"currentTokens": 100, "tokenLimit": 1000})),
+            ];
+            if prompt.contains("quick") {
+                events.truncate(3);
+                return says("Let me look.").after(events);
+            }
+            says("There is one file.").after(events).when(&held)
+        });
+        let desk = Desk::default();
+        let mut following = host.ws.notices.follow();
+        let mut kept = Parts::new("e".into(), Inbox::load(host.ws.store()).unwrap());
+        let mut random = Random(seed);
+        compare(&mut kept, &mut following, &host, &desk, &["a"], "the start").await;
+        for step in 0..90 {
+            let id = CHATS[random.below(CHATS.len())];
+            let what = random.below(14);
+            let there = host.ws.read().chat(id).is_some();
+            let watching: Vec<&str> = CHATS.iter().copied().filter(|_| random.below(2) == 0).collect();
+            match what {
+                0..=2 if there => drop(host.send_with(id, &format!("work {step}"), json!({"delivery": "queue"}))),
+                3 if there => drop(host.send_with(id, &format!("quick {step}"), json!({"delivery": "queue"}))),
+                4 | 5 => gate.add_permits(1),
+                6 if there => drop(host.ws.engine().stop(&host.ws, id, bk_base::Map::new()).await),
+                7 if there => {
+                    let mut state = host.ws.write();
+                    let chat = state.chat_mut(id).unwrap();
+                    chat.title = Some(format!("Title {step}"));
+                    chat.pinned = Some(random.below(2) == 0);
+                }
+                8 if there => {
+                    // A card in a message, or one that is answered.
+                    let mut state = host.ws.write();
+                    let chat = state.chat_mut(id).unwrap();
+                    let at = chat.messages.len().saturating_sub(1);
+                    if let Some(message) = chat.messages.get_mut(at) {
+                        if message.extra.contains_key("a2uiSurfaces") {
+                            message.extra.shift_remove("a2uiSurfaces");
+                        } else {
+                            message.extra.insert("a2uiSurfaces".into(), json!([card(&format!("s{step}"))]));
+                        }
+                    }
+                }
+                9 => {
+                    // A card of a turn's own.
+                    let mut state = host.ws.write();
+                    let runs = state.runs().len();
+                    if runs > 0 {
+                        let run = state.runs()[random.below(runs)].id.clone();
+                        let run = state.run_mut(&run).unwrap();
+                        run.extra.insert("a2uiSurfaces".into(), json!([card(&format!("r{step}"))]));
+                    }
+                }
+                10 => {
+                    let mut state = host.ws.write();
+                    state.settings_mut()["chatDisplay"] = json!({"step": step});
+                }
+                11 => {
+                    let mut state = host.ws.write();
+                    state.bot_mut("ada").unwrap().name = format!("Ada {step}");
+                }
+                12 if there && random.below(3) == 0 => drop(host.engine.delete_chat(&host.ws, id).await),
+                13 => desk.change(json!({"members": [], "groups": [], "roles": [], "chats": {id: ["m1"]}})),
+                _ => tokio::time::sleep(std::time::Duration::from_millis(3)).await,
+            }
+            compare(&mut kept, &mut following, &host, &desk, &watching, &format!("step {step} ({what} on {id}) of seed {seed}")).await;
+        }
+        gate.add_permits(1000);
+        host.quiet().await;
+        compare(&mut kept, &mut following, &host, &desk, &CHATS, "the end").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_link_is_told_of_the_spaces_the_parts_are_made_of() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a"], |_, _| says("Hello."));
+    host.ws.write().docs_mut(bk_state::Docs::Spaces).push(json!({"id": "s1", "rev": 3}));
+    let desk = Desk::default();
+    fresh(&host, &desk, &[]);
+    assert_eq!(desk.spaces.lock().first().map(|space| space["rev"].clone()), Some(json!(3)), "a space shared by link would keep its old copy");
+}

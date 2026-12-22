@@ -22,7 +22,7 @@ test("only affected packages run, including shared source and cross-package move
     ["extension/dom-driver.js", ["desktop"]],
     ["profiles/src/browser.mjs", ["desktop"]],
     ["desktop/desktop/providers/example.mjs", ["desktop", "runtime"]],
-    ["desktop/Dockerfile", ["desktop", "docker"]],
+    ["desktop/Dockerfile", ["desktop", "docker", "image"]],
     [".github/scripts/ci-plan.mjs", ["desktop", "mobile", "relay", "mac"]],
     [".github/workflows/tests.yml", ["desktop", "mobile", "relay", "mac"]],
     ["desktop/docs/SIDE_PANE.md", []],
@@ -35,8 +35,20 @@ test("Mac command coverage is separate from installation and update coverage", (
   assert.deepEqual(checks(["desktop/desktop/terminal/serve.mjs"]), ["desktop", "mac", "terminal"]);
   assert.deepEqual(checks(["desktop/cli/commands/service.mjs"]), ["desktop", "mac", "terminal"]);
   for (const path of ["desktop/cli/commands/install.mjs", "desktop/desktop/terminal/units.mjs", "desktop/desktop/terminal/update-install.mjs", "desktop/scripts/package-terminal.mjs", "desktop/test/terminal-e2e/macos-update.sh"]) {
-    assert.deepEqual(checks([path]), ["desktop", "mac", "terminal", "update"], path);
+    const image = path === "desktop/scripts/package-terminal.mjs" ? ["image"] : [];
+    assert.deepEqual(checks([path]), ["desktop", "mac", "terminal", "update", ...image], path);
   }
+});
+
+test("what the published image is made of checks the image, and not the two-container setup", () => {
+  for (const [path, jobs] of [
+    ["rust/crates/bk-host/src/main.rs", ["image"]],
+    ["rust/Cargo.lock", ["image"]],
+    ["desktop/docker/desktop/botkins-desktop", ["desktop", "image"]],
+    ["desktop/scripts/stage-app.mjs", ["desktop", "image"]],
+    ["desktop/Dockerfile", ["desktop", "docker", "image"]],
+    ["rust/README.md", []],
+  ]) assert.deepEqual(checks([path]), jobs, path);
 });
 
 test("a release title only skips version manifests", () => {
@@ -50,5 +62,5 @@ test("a release title only skips version manifests", () => {
 test("quick dispatch runs core suites, full dispatch and nightly include all integrations", () => {
   assert.deepEqual(checks([], { manual: true }), ["desktop", "mobile", "relay"]);
   for (const manual of [true, false]) assert.deepEqual(checks([], { manual, full: true }),
-    ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "runtime", "full"]);
+    ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "image", "runtime", "full"]);
 });

@@ -1,0 +1,185 @@
+// What no other scenario leaves behind, for takeover.mjs: work that was under way when the app was
+// quit or killed, a long history, and a database whose last changes are still in its -wal file.
+// `kill` ends the filling host as a crash would; `after` changes the folder while no host has it.
+import assert from "node:assert/strict";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { exportWorkspaceToJson } from "../../../../desktop/desktop/workspace-sqlite.mjs";
+
+const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
+const nameOf = (tool) => tool.function.name.replace(/^botkins(?:-[0-9a-f]{16})?_/, "");
+/** One word of the reply, and then nothing more for as long as the test runs. */
+const hangs = { text: "Thinking it over, slowly.", pace: 600000 };
+const answers = (text) => (title(text) ? "A long wait" : text.includes("Take your time") ? hangs : "Done.");
+
+const setup = async (h, name) => {
+  await h.raw("addBot", { name: "Robin", role: "Assistant", instructions: "Answer the person directly.", color: "blue" });
+  const bot = await h.until(() => h.parts.bots?.find((one) => one.name === "Robin"), "the new bot");
+  const made = await h.raw("createChat", bot.id);
+  const id = made?.id ?? made;
+  await h.until(() => h.chat(id), "the new chat");
+  if (name) await h.raw("renameChat", id, name);
+  return { bot, id };
+};
+const underWay = async (h, id, text = "Take your time.") => {
+  await h.raw("send", id, text);
+  await h.until(() => h.model.asked.some((one) => one.last.includes("Take your time")), "the model to be asked", 30000);
+  await h.until(() => h.parts.live?.streams?.[id], "the reply to begin", 30000);
+};
+
+const cutOff = (how, kill) => ({
+  name: "a turn under way when the app was " + how,
+  kill,
+  strict: true,
+  model: answers,
+  async run(h) {
+    const { id } = await setup(h, "Cut off");
+    await h.turn(id, "Hello.");
+    await underWay(h, id);
+    await h.sleep(500);
+  },
+});
+
+export default [
+  cutOff("killed", true),
+  cutOff("quit", false),
+  {
+    name: "messages waiting behind a turn",
+    kill: true,
+    strict: true,
+    model: answers,
+    async run(h) {
+      const { id } = await setup(h, "Queue");
+      await underWay(h, id);
+      await h.raw("send", id, "And then this.", { delivery: "queue" });
+      await h.raw("send", id, "And this after it.", { delivery: "queue" });
+      await h.until(() => h.parts.live?.queued?.[id]?.length === 2, "two waiting messages", 30000);
+      await h.sleep(500);
+    },
+  },
+  {
+    name: "a question waiting for the person",
+    kill: true,
+    strict: true,
+    model: (text, body) => {
+      if (title(text)) return "A route";
+      const ask = body.tools?.find((one) => nameOf(one) === "ask_person")?.function;
+      return { tools: [{ name: ask.name, arguments: { question: "Pick a route", options: [{ label: "Hill" }, { label: "Lake" }], allowCustom: false } }] };
+    },
+    async run(h) {
+      const { id } = await setup(h, "Question");
+      await h.raw("send", id, "Ask which route to take.");
+      await h.until(() => h.parts.live?.requests?.find((one) => one.chatId === id), "the question", 30000);
+      await h.sleep(500);
+    },
+  },
+  {
+    name: "a routine that runs, one that is paused and one at work",
+    kill: true,
+    strict: true,
+    model: answers,
+    async run(h) {
+      const { bot } = await setup(h);
+      const routine = async (name, prompt, time) => {
+        const made = await h.raw("createRoutine", { botId: bot.id, name, prompt, cadence: { kind: "daily", time }, timezone: "UTC", deliver: { to: "none" } });
+        return made?.id ?? made?.chatId ?? made;
+      };
+      const ran = await routine("Morning", "Say good morning.", "07:30");
+      await h.raw("runRoutine", ran);
+      await h.until(async () => (await h.raw("routineRuns", ran))?.runs?.[0]?.status === "Completed", "the routine run", 60000);
+      const paused = await routine("Evening", "Say good evening.", "19:00");
+      await h.raw("setRoutineEnabled", paused, false);
+      const working = await routine("Slow", "Take your time.", "12:00");
+      await h.raw("runRoutine", working);
+      await h.until(() => h.model.asked.some((one) => one.last.includes("Take your time")), "the slow routine", 30000);
+      await h.sleep(1000);
+    },
+  },
+  {
+    name: "a chat of 5,000 messages",
+    strict: true,
+    model: answers,
+    async run(h) {
+      const { id } = await setup(h, "Long");
+      await h.turn(id, "Hello.");
+    },
+    // The history is written straight into the database: 2,499 turns would take an hour.
+    after(root) {
+      const db = new DatabaseSync(join(root, "data", "workspace.db"));
+      const chat = db.prepare("SELECT id FROM chats WHERE json_extract(data, '$.main') IS NULL").get().id;
+      const rows = db.prepare("SELECT seq, run_id, role, created_at, data FROM messages WHERE chat_id = ? ORDER BY seq").all(chat);
+      const [asked, said] = ["user", "assistant"].map((role) => rows.findLast((row) => row.role === role));
+      const add = db.prepare("INSERT INTO messages (chat_id, seq, run_id, role, created_at, data) VALUES (?, ?, ?, ?, ?, ?)");
+      db.exec("BEGIN");
+      for (let seq = rows.length; seq < 5000; seq++) {
+        const like = seq % 2 ? said : asked;
+        const data = { ...JSON.parse(like.data), text: `Message ${seq}: the quick brown fox jumps over the lazy dog.`, time: like.created_at + seq };
+        if (data.clientMessageId) data.clientMessageId += "-" + seq;
+        add.run(chat, seq, like.run_id, like.role, data.time, JSON.stringify(data));
+      }
+      // The words are indexed anew by whoever opens it next.
+      db.exec("DELETE FROM kv WHERE key = '__messages_fts_v1'; COMMIT");
+      db.close();
+    },
+    reads: async (client, parts) => {
+      const chat = parts.chats.find((one) => !one.main);
+      return {
+        "an early page": (await client.call("link.messages", chat.id, 100, 60)).messages,
+        "a middle page": (await client.call("link.messages", chat.id, 2500, 60)).messages,
+      };
+    },
+  },
+  {
+    name: "a folder as an earlier version left it, one workspace.json",
+    strict: true,
+    model: answers,
+    async run(h) {
+      const { id, bot } = await setup(h, "Old");
+      await h.turn(id, "Hello.");
+      await h.turn(id, "And again.");
+      await h.raw("createRoutine", { botId: bot.id, name: "Morning", prompt: "Say good morning.", cadence: { kind: "daily", time: "07:30" }, timezone: "UTC", deliver: { to: "none" } });
+      await h.sleep(500);
+    },
+    // The workspace goes back into the one file, without what later versions added: no turn named on
+    // a side chat's messages, no dates on chats, and MCP secrets in the file as they were typed.
+    after(root) {
+      const data = join(root, "data");
+      exportWorkspaceToJson(data);
+      for (const suffix of ["", "-wal", "-shm"]) rmSync(join(data, "workspace.db" + suffix), { force: true });
+      const file = join(data, "workspace.json");
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      for (const chat of state.chats) {
+        delete chat.createdAt;
+        delete chat.completedAt;
+        if (!chat.main) for (const message of chat.messages) delete message.runId;
+        if (chat.schedules?.length) chat.unread = true;
+      }
+      state.mcpServers = [
+        { name: "old-command", type: "stdio", command: "/usr/bin/true", args: [], env: { API_KEY: "old-secret-one", COUNT: 3 }, enabled: false, bots: "all" },
+        { name: "old-web", type: "http", url: "http://127.0.0.1:9/mcp", headers: { "X-Api-Key": "old-secret-two" }, enabled: false, bots: "all" },
+      ];
+      // A field and a section no version since knows: both are put aside, not lost.
+      state.formerThing = { kept: true };
+      state.bots[0].access = { all: false, projects: [], rooms: ["r1"] };
+      writeFileSync(file, JSON.stringify(state));
+    },
+  },
+  {
+    name: "changes still in the -wal file when the app was killed",
+    kill: true,
+    strict: true,
+    model: answers,
+    async run(h) {
+      const { id, bot } = await setup(h, "Kept");
+      await h.turn(id, "Hello.");
+      await h.raw("setChatFlags", id, { pinned: true });
+      await h.raw("updateBot", bot.id, { instructions: "Changed just before the end." });
+      await h.sleep(1500);
+    },
+    after(root) {
+      assert.ok(statSync(join(root, "data", "workspace.db-wal")).size > 0, "there are changes in the -wal file");
+    },
+  },
+];

@@ -24,6 +24,7 @@ import {
   harnessEngineForHost,
   harnessEngineOf,
   hasHarnessMigrationNotice,
+  hasOtherHarnesses,
   isKnownHarness,
   OMP_MIGRATED_NOTICE,
   programAction,
@@ -104,6 +105,8 @@ export default function HarnessSettings() {
   const shownPrograms = visibleHarnessPrograms(programs);
   const currentHarness = isKnownHarness(settings.harness) ? settings.harness : FEATURED_HARNESS;
   const engine = harnessEngineOf(settings.harnessEngine);
+  // A computer that runs every bot on Botkins' own harness has nothing to choose.
+  const choosable = hasOtherHarnesses(settings);
   const programOf = (id: string) => shownPrograms.find((program) => program.id === id);
   const selectedProgram = programOf(currentHarness);
   const choices = harnessChoices(currentHarness, shownPrograms);
@@ -152,23 +155,25 @@ export default function HarnessSettings() {
           </View>
         </Group>
       )}
-      <View>
-        <Label>What runs your bots</Label>
-        <Group>{featured.map(choiceRow)}</Group>
-        <Group style={{ marginTop: 12 }}>
-          <Row
-            title="Other harnesses"
-            value={!open && otherInUse ? otherInUse.title + " in use" : undefined}
-            trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={open ? { transform: [{ rotate: "180deg" }] } : undefined} />}
-            onPress={() => setOthersOpen(!open)}
-          />
-          {open && others.map(choiceRow)}
-        </Group>
-        <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          A chat keeps its conversation when you switch. Its next reply starts on the other harness.
-        </T>
-      </View>
-      {currentHarness === "botkins" && engine !== undefined && (
+      {choosable && (
+        <View>
+          <Label>What runs your bots</Label>
+          <Group>{featured.map(choiceRow)}</Group>
+          <Group style={{ marginTop: 12 }}>
+            <Row
+              title="Other harnesses"
+              value={!open && otherInUse ? otherInUse.title + " in use" : undefined}
+              trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={open ? { transform: [{ rotate: "180deg" }] } : undefined} />}
+              onPress={() => setOthersOpen(!open)}
+            />
+            {open && others.map(choiceRow)}
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
+            A chat keeps its conversation when you switch. Its next reply starts on the other harness.
+          </T>
+        </View>
+      )}
+      {choosable && currentHarness === "botkins" && engine !== undefined && (
         <View>
           <Group>
             <ChoiceMenu title="Harness engine" value={engine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: harnessEngineForHost(value, settings.harnessEngine) }))} />
@@ -217,9 +222,9 @@ export default function HarnessSettings() {
             />
           </Group>
           <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {settings.toolLoading === "auto"
+            {settings.toolLoading === "auto" && choosable
               ? "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front."
-              : settings.toolLoading === "deferred"
+              : settings.toolLoading !== "always"
               ? "Loads extra tools only when a bot searches for them."
               : "Loads every allowed tool up front. Tools you turned off stay off."}
           </T>
@@ -244,7 +249,7 @@ export default function HarnessSettings() {
           />
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
+          {choosable ? "With Botkins or Pi, keeps" : "Keeps"} a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
         </T>
       </View>
       {settings.toolCallTimeoutMinutes !== undefined && (

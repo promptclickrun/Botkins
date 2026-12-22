@@ -66,7 +66,8 @@ try {
   // The window's own snapshot, held here: the test sends the turn's states and answers Send itself.
   const fixture = await page.evaluate(() => window.botkins.snapshot());
   await app.evaluate(({ ipcMain }, snapshot) => {
-    globalThis.fixture = { ...snapshot, seq: 1e9 };
+    // A restarted workspace may already number snapshots from the wall clock.
+    globalThis.fixture = { ...snapshot, seq: (snapshot.seq ?? 0) + 1e9 };
     ipcMain.removeHandler("snapshot");
     ipcMain.handle("snapshot", () => globalThis.fixture);
     ipcMain.removeHandler("send");

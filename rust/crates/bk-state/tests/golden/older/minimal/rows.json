@@ -1,0 +1,66 @@
+{
+ "counts": {
+  "bots": 0,
+  "chats": 0,
+  "messages": 0,
+  "routines": 0,
+  "runs": 0,
+  "runSteps": 0,
+  "tasks": 0,
+  "notes": 0,
+  "projects": 0,
+  "spaces": 0,
+  "panels": 0,
+  "workflows": 0,
+  "workflowRuns": 0,
+  "kvKeys": 0
+ },
+ "rows": {
+  "kv": [
+   [
+    "__schema_version",
+    "2"
+   ],
+   [
+    "__empty_projects",
+    "1"
+   ],
+   [
+    "__empty_spaces",
+    "1"
+   ],
+   [
+    "__empty_panels",
+    "1"
+   ],
+   [
+    "__empty_tasks",
+    "1"
+   ],
+   [
+    "__empty_workflows",
+    "1"
+   ],
+   [
+    "__empty_workflowRuns",
+    "1"
+   ]
+  ],
+  "bots": [],
+  "chats": [],
+  "messages": [],
+  "routines": [],
+  "runs": [],
+  "run_steps": [],
+  "tasks": [],
+  "notes": [],
+  "projects": [],
+  "spaces": [],
+  "panels": [],
+  "workflows": [],
+  "workflow_runs": [],
+  "bot_tool_policy": [],
+  "scope_tool_policy": [],
+  "tool_usage": []
+ }
+}

@@ -16,7 +16,7 @@ import {
   type HarnessEngineValue,
   type HarnessMigrationNotice,
 } from "../../../../desktop/src/shared/harnessEngine";
-import { isKnownHarness, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../../../../desktop/src/shared/harness";
+import { hasOtherHarnesses, isKnownHarness, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../../../../desktop/src/shared/harness";
 
 export {
   CACHE_WARMING_HELP,
@@ -30,6 +30,7 @@ export {
   harnessEngineOf,
   harnessMigrationNoticeText,
   hasHarnessMigrationNotice,
+  hasOtherHarnesses,
   isKnownHarness,
   OMP_MIGRATED_NOTICE,
   visibleHarnessPrograms,
