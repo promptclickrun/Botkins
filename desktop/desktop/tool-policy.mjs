@@ -409,6 +409,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["simulator_close", "simulators"],
   // composio
   ["request_app_connection", "composio"],
+  ["withdraw_app_connection", "composio"],
   // secureInputs
   ["request_secure_input", "secureInputs"],
   ["use_secure_input", "secureInputs"],

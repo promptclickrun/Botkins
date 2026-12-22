@@ -39,7 +39,7 @@ test("only the target selects a computer; an answer, form value or review note s
   const phone = { primaryId: "one", poolIds: ["one", "two"], settingsHostId: "two" };
   const desktop = { availableHostIds: phone.poolIds, settingsHost: "two" };
   const text = scopeId("two", "word");
-  for (const method of ["respond", "chat.a2uiAction", "chat.a2uiPatchData", "chat.cardAction", "composio.cardOpen", "composio.cardCheck", "workflowRespondApproval", "taskStageGate", "reviewTask", "moveTask"]) {
+  for (const method of ["respond", "chat.a2uiAction", "chat.a2uiPatchData", "chat.cardAction", "composio.cardOpen", "composio.cardCheck", "composio.cardDismiss", "workflowRespondApproval", "taskStageGate", "reviewTask", "moveTask"]) {
     const args = ["item", { value: text }];
     assert.deepEqual(routeUnifiedCall(method, args, desktop), { kind: "local", args });
     assert.deepEqual(routeMobileCall(method, args, phone), { kind: "single", hostId: "one", args });

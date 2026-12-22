@@ -131,6 +131,7 @@ for (const name of [
   "composio.removeAccount",
   "composio.cardOpen",
   "composio.cardCheck",
+  "composio.cardDismiss",
   "mcpApps.view",
   "mcpApps.callTool",
   "mcpApps.readResource",

@@ -125,6 +125,8 @@ button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
 :root dialog.frost-sheet .inbox-entry { border: none; }
 :root dialog.frost-sheet > :is(.chat-card, .a2ui-surface:not(:has(.decision-sheet))) { padding-top: 38px; }
 .frost-sheet > .inbox-subject { padding-right: 42px; }
+/* The sheet is the card's frame. Cards also carry a drawn outline from desk/surfaces.css. */
+:root dialog.frost-sheet > .connect-card { border: 0; box-shadow: none; }
 /* These forms portal outside the drawer, so they cannot inherit its label layout. */
 .frost-sheet :is(.task-gate-box, .task-review-summary, .wf-approval-card) > .a2ui-surface:first-child { padding-top: 38px; }
 .frost-sheet .task-change-box label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

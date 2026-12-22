@@ -7853,6 +7853,8 @@ export class Workspace {
     if (!note && !task.recovering && bot.id === chat.botId && !agentOriginOf(task)) {
       prompt += this.hillClimber.recall(chat, run, task.message?.text ?? input.prompt);
     }
+    // Dismissing a Connect card starts no turn, so the bot hears of it with the next one.
+    if (!note && !task.recovering && !run.panelId && !agentOriginOf(task)) prompt += this.connects.dismissals(bot, chat);
     // Keep changing activity out of both the cached roster and the tool definitions.
     const teamHint = !note && this.teamwork.work.hint(bot, chat, run, task);
     if (teamHint) prompt += "\n\n" + teamHint;

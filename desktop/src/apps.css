@@ -31,15 +31,41 @@
 }
 
 /* A chat's Connect card for a Composio app (ConnectCard.tsx): the app-card row with the app's logo. */
-.connect-card .connect-done {
-  display: inline-flex;
+.connect-card { flex-wrap: wrap; }
+.connect-card .app-card-text { flex-basis: 180px; }
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.connect-actions button { min-height: var(--face-target, 44px); border-radius: 99px; }
+/* A card the person dismissed, or its bot took back: one quiet line in the transcript. */
+.connect-closed {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  color: var(--success);
+  gap: 0 12px;
+  min-height: var(--face-target, 44px);
+  font: 500 calc(14px * var(--text-scale))/1.4 var(--font-body);
+  color: var(--face-muted, var(--muted));
+  overflow-wrap: anywhere;
 }
-.connect-card .connect-error {
-  color: var(--danger);
+.connect-closed strong { display: inline; font-weight: 600; margin-inline-end: 4px; }
+.connect-closed button {
+  min-height: var(--face-target, 44px);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--face-accent-text, var(--accent-text));
 }
+.connect-closed button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.connect-closed button:focus-visible { outline: 2px solid var(--face-focus, var(--accent-text)); outline-offset: -2px; border-radius: 12px; }
+.connect-closed button:disabled { opacity: .6; }
+.connect-closed [role="alert"] { flex-basis: 100%; color: var(--danger); }
 .claude-artifact-card button {
   display: inline-flex;
   align-items: center;
