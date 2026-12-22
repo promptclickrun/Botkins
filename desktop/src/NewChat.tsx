@@ -23,7 +23,7 @@ export default function NewChat({
   state: State;
   /** A project the chat is made in, chosen before the dialog opened (a project's Chats). Only bots that may use it are offered. */
   project?: string;
-  /** Inbox's Group chat entry must not start a one-bot thread on a row click. */
+  /** Search's New group chat must not start a one-bot thread on a row click. */
   groupOnly?: boolean;
   /** Shows the new chat. */
   open: (id: string) => Promise<void>;

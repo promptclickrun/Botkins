@@ -20,7 +20,6 @@ import { createRoot } from "react-dom/client";
 import { Menu, UserPlus, X } from "lucide-react";
 import { useHasDetailHost, WorkDetail } from "./desk/WorkDetail";
 import CommandPalette from "./CommandPalette";
-import Inbox from "./InboxPage";
 import ChannelsPage from "./face/ChannelsPage";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
@@ -120,7 +119,7 @@ const SETUP_KEY = "botkins.setupPath";
 // Home is the roster. The menu's five places are Bots, Channels, Flows ("Routines" here), Marketplace
 // ("Market") and Settings (over the window). The rest open from what owns them, a link or search. A
 // chat shows on Home, on Channels for a channel, or in its project's workspace.
-type Page = "Home" | "Inbox" | "Bots" | "Channels" | Place;
+type Page = "Home" | "Bots" | "Channels" | Place;
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
 type ChatPlace = "Home" | "Channels" | "Projects";
 /** What a chat, a bot's page or a linked place was opened from, innermost first. Back and Escape go there. */
@@ -593,7 +592,7 @@ function App() {
       setError("");
     });
   }
-  const PAGE_NAMES: Partial<Record<Page, string>> = { Home: "Home", Inbox: "Inbox", Bots: "Bots", Channels: "Channels" };
+  const PAGE_NAMES: Partial<Record<Page, string>> = { Home: "Home", Bots: "Bots", Channels: "Channels" };
   /** Where the person is now, to come back to. Home itself needs no entry: every trail ends there. */
   function here(): Trail | undefined {
     const at = chatId ? state?.chats.find((c) => c.id === chatId) : undefined;
@@ -770,7 +769,8 @@ function App() {
   async function wikiChat(text: string, wikiPage?: { path: string; title: string }) {
     const id = await newThread(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
-    setDrafts((prev) => ({ ...prev, [id]: text }));
+    // The message box keeps a mention only while its tag is in the text.
+    setDrafts((prev) => ({ ...prev, [id]: mention ? "#" + mention.label + " " + text : text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
@@ -787,7 +787,7 @@ function App() {
   openAlertItem.current = (item) => {
     if (item.kind === "todos") return setTodoSheet(true);
     const held = item.kind === "workflow" ? attention?.all.find((entry) => entry.workflow?.id === item.id) : undefined;
-    if (held) openAttention(held);
+    if (held?.botId) openAttention(held);
     else if (item.kind === "workflow") routines();
     else openToday();
   };
@@ -1307,8 +1307,8 @@ function App() {
     );
   const stream = state.streams[chatId];
   const chatIds = chatIdsOf(state.chats);
-  // Most requests without a chat here are listed with the bot that carries them; the bar is for the rest.
-  const hostRequests = uncarried(state.requests.filter((r) => r.nodeJob || !chatIds.has(r.chatId)), attention?.all ?? []);
+  // A request is answered with the bot that carries it. The bar asks the ones no bot here carries.
+  const hostRequests = uncarried(state.requests, attention?.all ?? [], (id) => chatIds.has(id), chatId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
   const messagePlaceholder = deferredChat?.topicChannel
@@ -1416,7 +1416,6 @@ function App() {
     if (place === "Wiki") return teamCan(state, "wiki");
     return false;
   };
-  const canInbox = canViewAgents || canCreateBot || canChat || placeAllowed("Projects") || placeAllowed("Routines");
   // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
   const paletteSource: PaletteSource | null = palette
     ? {
@@ -1428,7 +1427,8 @@ function App() {
           ...(placeAllowed("Channels") ? [{ id: "Channels", title: "Channels" }] : []),
           ...PLACES.filter(placeAllowed).map((p) => ({ id: p, title: placeLabel(p) })),
           { id: "Settings", title: "Settings" },
-          ...(canInbox ? [{ id: "Inbox", title: "Inbox" }] : []),
+          // They belong to no bot, and Home may show none to open them from.
+          ...(canViewAgents ? [{ id: "todos", title: "My to-dos" }] : []),
           ...(canStart ? SEARCH_ACTIONS : []),
         ],
         // The sections a team member may not open are left to Settings itself, which says so there.
@@ -1458,6 +1458,7 @@ function App() {
   /** The menu's and search's places. Each starts over from Home, so Back leads there. */
   const goPlace = (id: string) => {
     if (id === "Settings") return settings("Overview");
+    if (id === "todos") return setTodoSheet(true);
     if (id === "new-chat") return setModal("chat");
     if (id === "new-group") return setModal("group");
     leave(() => {
@@ -1712,25 +1713,7 @@ function App() {
         />
       </FacePage>
     );
-    if (deferredPage === "Tasks") return <FacePage title="Tasks" wide><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} work={work} fail={fail} /></FacePage>;
-    return (
-      <FacePage title="Inbox" fill quiet>
-        {canInbox && <Inbox
-          state={state}
-          openChat={(id, at) => open(id, at)}
-          openTask={(task) => openTask(task.id, task.projectId)}
-          openProject={(id) => projects({ projectId: id })}
-          openActivity={() => follow("Activity")}
-          openMain={(b) => botChat(b)}
-          search={() => setPalette(true)}
-          allBots={canViewAgents && state.bots.length ? () => follow("Bots") : undefined}
-          newBot={canCreateBot ? actions.addBot : undefined}
-          newChat={canStart ? () => setModal("chat") : undefined}
-          newGroup={canStart && state.bots.length > 1 ? () => setModal("group") : undefined}
-          fail={fail}
-        />}
-      </FacePage>
-    );
+    return <FacePage title="Tasks" wide><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} work={work} fail={fail} /></FacePage>;
   };
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
@@ -1741,13 +1724,13 @@ function App() {
     <div data-page={deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className="shell" inert={modal === "settings"}>
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
-        {hostRequests.length > 0 && deferredPage !== "Inbox" && (
+        {hostRequests.length > 0 && (
           <div className="shell-request">
             <RequestPanel
               key={hostRequests[0].id}
               req={hostRequests[0]}
               count={hostRequests.length}
-              bot={hostRequests[0].sourceBotName || state.nodeHost?.name || "Node host"}
+              bot={hostRequests[0].sourceBotName || state.bots.find((b) => b.id === hostRequests[0].botId)?.name || state.nodeHost?.name || "Node host"}
             />
           </div>
         )}

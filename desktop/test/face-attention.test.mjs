@@ -44,8 +44,20 @@ test("every kind has its bot, its original id and its place", () => {
 
 test("a computer that shows no bots still asks for its own requests in the window", () => {
   const requests = [ask("node", "permission", { nodeJob: true, botId: undefined, chatId: "node-job-1" })];
-  assert.deepEqual(uncarried(requests, of({ requests }, []).all), requests, "no bot carries it");
-  assert.deepEqual(uncarried(requests, of({ requests }).all), [], "with a bot, it is in that bot's Main");
+  const known = () => false;
+  assert.deepEqual(uncarried(requests, of({ requests }, []).all, known), requests, "no bot carries it");
+  assert.deepEqual(uncarried(requests, of({ requests }).all, known), [], "with a bot, it is in that bot's Main");
+});
+
+test("with every bot hidden, a chat's request is asked in the window, unless its chat is open", () => {
+  const requests = [ask("hidden", "question"), ask("gone", "question", { chatId: "deleted", botId: "deleted" })];
+  const known = (id) => base.chats.some((chat) => chat.id === id);
+  const ids = (list, open) => uncarried(requests, of({ requests }, list).all, known, open).map((request) => request.id);
+  assert.deepEqual(ids([]), ["hidden", "gone"]);
+  assert.deepEqual(ids([], "t1"), ["gone"], "the open chat shows its own");
+  assert.deepEqual(ids(bots), [], "a bot on Home carries both");
+  const team = { me: { memberId: "m", role: { perms: { agents: ["view"], chats: ["view"] } } } };
+  assert.deepEqual(uncarried(requests.slice(0, 1), of({ requests, team }, []).all, known), [], "one this person can't answer stays in its chat");
 });
 
 test("several at once: what expires first, then what waited longest; one answered goes and the rest stay", () => {

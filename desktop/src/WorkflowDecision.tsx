@@ -4,6 +4,7 @@ import { useState } from "react";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
 import type { WorkflowRun } from "./types";
+import "./decision.css";
 
 export function WorkflowDecision({ run, fail, told }: { run: WorkflowRun; fail: (error: unknown) => void; /** Its place already names the step and the flow. */ told?: boolean }) {
   const [note, setNote] = useState("");

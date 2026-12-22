@@ -188,10 +188,20 @@ export function attentionStatus(activity: FaceActivity, count: AttentionCount, l
 export const elsewhere = <I extends { chatId?: string; task?: unknown }>(items: readonly I[], mainId: string | undefined) =>
   items.filter((item) => !!item.task || !item.chatId || item.chatId !== mainId);
 
-/** The requests no bot on Home carries, such as a Node host's own when it shows no bots: the window asks these itself. */
-export function uncarried<R extends { id: string }>(requests: readonly R[], items: readonly Pick<AttentionItem, "requestId" | "botId">[]): R[] {
-  const carried = new Set(items.map((item) => item.botId && item.requestId));
-  return requests.filter((request) => !carried.has(request.id));
+/**
+ * The requests no bot on Home carries, such as a Node host's own when it shows no bots: the window asks these itself.
+ * With every bot hidden that includes a chat's request, unless its chat is open and shows it.
+ */
+export function uncarried<R extends { id: string; chatId: string; nodeJob?: unknown }>(
+  requests: readonly R[], items: readonly Pick<AttentionItem, "requestId" | "botId">[], known: (chatId: string) => boolean, open?: string,
+): R[] {
+  const owners = new Map(items.map((item) => [item.requestId, item.botId]));
+  return requests.filter((request) => {
+    if (owners.get(request.id)) return false;
+    if (request.nodeJob || !known(request.chatId)) return true;
+    // One this person can't answer has no item, and stays in its chat.
+    return owners.has(request.id) && request.chatId !== open;
+  });
 }
 
 /** For the primary's Main: the other bots that need the person, in roster order. Each points at that bot, and copies nothing. */

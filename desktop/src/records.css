@@ -310,7 +310,7 @@
   flex-direction: column;
   display: flex;
 }
-/* The Inbox sheet can be much shorter than the window. Leave space for the floating composer. */
+/* A chat beside open work can be much shorter than the window. Leave space for the floating composer. */
 .messages-wrap:has(.proactive-card) { container-type: size; }
 .messages-wrap .proactive-card { scroll-margin-bottom: calc(var(--compose-room, 130px) + 12px); }
 .messages-wrap .proactive-scroll {
