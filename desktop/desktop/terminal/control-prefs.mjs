@@ -203,6 +203,8 @@ function wholeSettings(settings = {}, replies) {
     modelMeter: MODEL_METER_VALUES.includes(settings.modelMeter) ? settings.modelMeter : "auto",
     continuityShare: ["off", "people", "all"].includes(settings.continuityShare) ? settings.continuityShare : "off",
     continuityParts: CONTINUITY_PARTS_VALUES.includes(settings.continuityParts) ? settings.continuityParts : "on",
+    // Never asked in this computer's window: listed, with no value.
+    aiSharing: settings.aiSharing ?? null,
     // A saved old id (next, standard) reads as its canonical engine (botkins, legacy); anything else is the default.
     harnessEngine: normalizeHarnessEngine(settings.harnessEngine) ?? DEFAULT_HARNESS_ENGINE,
     // The limits in force: the person's setting, else the environment's, else unlimited (0).

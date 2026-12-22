@@ -10,6 +10,7 @@ import { setup, signup, passkey } from "./support.mjs";
 import { ORIGIN, random } from "../src/common.mjs";
 import { LinkHost } from "../../desktop/desktop/link/index.mjs";
 import { seedApp } from "../../desktop/test/starter.mjs";
+import { passAccess, signedInAs } from "../../desktop/test/welcome-helper.mjs";
 
 const { _electron, expect } = createRequire(new URL("../../desktop/package.json", import.meta.url))(
   "@playwright/test",
@@ -31,6 +32,19 @@ async function launch(dir) {
   }
 }
 
+const consent = (page) => page.getByRole("heading", { name: "Allow AI sharing in Botkins?" });
+const settings = (page) => page.evaluate(async () => (await window.botkins.snapshot()).settings);
+
+/** A first start asks about AI sharing before the profile, a provider or anything else. */
+async function allow(page) {
+  await consent(page).waitFor();
+  assert.equal((await settings(page)).aiSharing, undefined, "nothing was chosen for the person");
+  assert.equal(await page.getByRole("heading").count(), 1, "the question is alone on the screen");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await consent(page).waitFor({ state: "detached" });
+  assert.equal((await settings(page)).aiSharing, "allow");
+}
+
 test("fresh and upgraded desktops can opt out once and reopen their local workspace", async (t) => {
   const scratch = mkdtempSync(join(tmpdir(), "botkins-desktop-profile-"));
   t.after(() => rmSync(scratch, { force: true, recursive: true }));
@@ -41,6 +55,7 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
     try {
       const before = await page.evaluate(() => window.botkins.profileStatus());
       assert.equal(before.migration.needed, upgraded);
+      await allow(page);
       const optOut = page.getByRole("button", {
         name: /keep (this|using).*local.only|continue without (a )?profile|use without (a )?profile/i,
       });
@@ -49,6 +64,21 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
         .poll(() => page.evaluate(async () => (await window.botkins.profileStatus()).optedOut))
         .toBe(true);
       assert.equal((await page.evaluate(() => window.botkins.profileStatus())).signedIn, false);
+      const access = page.getByRole("heading", { name: "What can Botkins use here?" });
+      if (upgraded) {
+        // Its setup was finished before the update, so it goes back to its bots, not through setup again.
+        await page.getByText("Pip", { exact: true }).first().waitFor();
+        assert.equal(await access.count(), 0);
+      } else {
+        // Then a provider (a stand-in sign-in), this computer's access, and the first bot.
+        await signedInAs(app);
+        await page.reload();
+        await page.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 30000 });
+        const rows = await page.evaluate(() => window.botkins.computerAccess());
+        assert.equal(await passAccess(page), rows.length > 0, "the access step shows when something applies here");
+        await page.getByRole("heading", { name: /Create your first bot|Bring in your agents/ }).first().waitFor();
+        assert.equal((await settings(page)).onboarded, true);
+      }
     } finally {
       await app.close();
     }
@@ -58,6 +88,10 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
       assert.equal(after.optedOut, true);
       assert.equal(after.migration.needed, false);
       assert.equal(after.pending, null);
+      // Which page it opens on depends on the providers signed in here. None of them asks again.
+      await reopened.page.getByRole("heading", { name: /Welcome back|Create your first bot|Bring in your agents/ }).or(reopened.page.getByText("Pip", { exact: true })).first().waitFor();
+      assert.equal(await consent(reopened.page).count(), 0);
+      assert.equal((await settings(reopened.page)).aiSharing, "allow");
     } finally {
       await reopened.app.close();
     }
@@ -129,6 +163,7 @@ test("a new desktop opens a linked host directly from profile onboarding", async
       },
       { origin: ORIGIN, proxyUrl: "http://127.0.0.1:" + proxy.address().port },
     );
+    await allow(page);
     await page
       .getByRole("button", {
         name: /^set up(?: a)? profile$|^set up$/i,
