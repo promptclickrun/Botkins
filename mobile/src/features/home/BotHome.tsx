@@ -4,45 +4,37 @@ import { useIsFocused } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { ChatPane } from "@/features/chat/ChatScreen";
-import { BotChatHeader } from "@/features/chat/BotChatHeader";
 import { openChat } from "@/features/chat/navigate";
+import { FaceChatHeader, FaceChatPage } from "@/features/face/FaceChatHeader";
 import type { Bot } from "@/link/types";
-import { useBots, useCan, useCanArrange, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
+import { useBots, useCan, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
-import { setPrefs, usePrefs } from "@/state/prefs";
-import { browseHome } from "@/state/homeTarget";
 import { useWorkAccess } from "./useWorkAccess";
-import { SYNC_SETTINGS_CAP } from "../../../link-host/settings-sync.mjs";
-import { BackdropLayer, BotAvatar, EmptyState, LinkBanner, Loading, openDrawer, space, useEdgePaneRegistration, useShape, useTheme } from "@/ui";
+import { BotAvatar, EmptyState, LinkBanner, Loading, openDrawer, space, useEdgePaneRegistration, useShape } from "@/ui";
 import Home from "./Home";
-import { movedOrder, rememberCarousel, homeChat } from "./homeBot";
-import { applyPlan } from "./drag";
-import { rowPlan } from "./rowDrag";
+import { homeChat } from "./homeBot";
 import { rowTop } from "./strip";
 import { useCarousel } from "./useCarousel";
 
 const stay = () => {};
 
-/** The tab's frame while there is no chat to show yet: beside the side rail, under the status bar, with the row of bots on top. */
-function Waiting({ strip, children }: { strip?: ReactNode; children: ReactNode }) {
-  const { colors } = useTheme();
-  const backdrop = usePrefs((prefs) => prefs.backdrop);
-  const hasBackdrop = backdrop !== "clean";
+/** The page while there is no chat to show yet: the bot's color and the header a chat has. */
+function Waiting({ bot, children }: { bot?: Bot; children: ReactNode }) {
   const shape = useShape();
   return (
-    <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(shape.top) }}>
-      {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {strip}
+    <FaceChatPage bot={bot}>
+    <View style={{ flex: 1, ...shape.margins, paddingLeft: shape.left, paddingRight: shape.right, paddingTop: rowTop(shape.top) }}>
+      <FaceChatHeader bot={bot} />
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>
         <LinkBanner />
       </View>
       <View style={{ flex: 1, justifyContent: "center", paddingBottom: shape.tabRoom }}>{children}</View>
     </View>
+    </FaceChatPage>
   );
 }
 
-export default function BotHome({ page }: { /** Opened as a page from the list of bots: the row's first button goes back to it. */ page?: boolean } = {}) {
-  const { colors } = useTheme();
+export default function BotHome({ page }: { /** Opened over Home, as a page: a back swipe or Android's Back returns there. */ page?: boolean } = {}) {
   const shape = useShape();
   const focused = useIsFocused();
   const synced = useReady();
@@ -52,9 +44,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   const access = useWorkAccess();
   const online = useOnline();
   const main = useCapability("main-chat-v1");
-  const { bot, selection, held, hostCarouselOrder, person, refs, scope, shown, unified, waitHome } = useCarousel(bots, access);
-  const canSyncCarousel = useCapability(SYNC_SETTINGS_CAP);
-  const canArrange = useCanArrange();
+  const { bot, person, unified, waitHome } = useCarousel(bots, access);
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
@@ -91,59 +81,21 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
   // No bots yet, or a role that may not chat: Home has the first steps and the bots' pages.
   if (!bot || !canChat) return <Home back={page} />;
 
-  const pushCarousel = (orderedBots: Bot[]) => {
-    if (!canSyncCarousel || !online || !api.setPreferences) return;
-    const merged = rememberCarousel(hostCarouselOrder ?? [], orderedBots.map(entry => refs(entry)[0] || entry.id));
-    if (unified) {
-      // Fan out to all online hosts in unified mode so whichever computer desktop connects to has the same carousel order.
-      void api.setPreferences({ carouselOrder: merged }).catch(() => {});
-      return;
-    }
-    void api.setPreferences({ carouselOrder: merged }).catch(() => {});
-  };
-  const move = (id: string, to: number) => {
-    if (unified) {
-      const ids = movedOrder(shown.map(entry => entry.id), id, to);
-      if (!ids) return false;
-      const byId = new Map(shown.map(entry => [entry.id, entry]));
-      const nextBots = ids.map(entryId => byId.get(entryId)).filter((entry): entry is Bot => !!entry);
-      const orders = usePrefs.getState().carouselOrders ?? {};
-      setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
-      pushCarousel(nextBots);
-      return true;
-    }
-    const plan = rowPlan(held.shown, id, to);
-    if (plan) {
-      const orders = usePrefs.getState().carouselOrders ?? {};
-      const nextBots = applyPlan(held.shown, id, plan);
-      const ids = nextBots.map(entry => entry.id);
-      setPrefs({ carouselOrders: { ...orders, [scope]: rememberCarousel(orders[scope] ?? [], ids) } });
-      pushCarousel(nextBots);
-      held.carry(id, plan);
-    }
-    return !!plan;
-  };
-  const row = {
-    bots: shown, chosen: bot.id, free: unified, back: page,
-    onPick: (id: string) => browseHome(id, selection, setPrefs),
-    onMove: canArrange && online ? move : undefined,
-  };
-  const strip = <BotChatHeader {...row} home />;
   if (chatId)
     return (
-      <View style={{ flex: 1, paddingLeft: shape.left, paddingRight: shape.right, backgroundColor: colors.canvas }}>
-        <ChatPane id={chatId} onLeave={stay} bar={row} onOpen={openChat} />
+      <View style={{ flex: 1, paddingLeft: shape.left, paddingRight: shape.right }}>
+        <ChatPane id={chatId} onLeave={stay} home onOpen={openChat} />
       </View>
     );
   if (make === "ask")
     return (
-      <Waiting strip={strip}>
+      <Waiting bot={bot}>
         <EmptyState art={<BotAvatar bot={bot} size={96} />} title={bot.name} text="No chat yet." action="Start a chat" onAction={() => void attempt(startBotThread(bot.id)).then(id => id && openChat(id))} />
       </Waiting>
     );
   if (failed === bot.id)
     return (
-      <Waiting strip={strip}>
+      <Waiting bot={bot}>
         <EmptyState
           art={<BotAvatar bot={bot} size={96} />}
           title={bot.name}
@@ -158,7 +110,7 @@ export default function BotHome({ page }: { /** Opened as a page from the list o
       </Waiting>
     );
   return (
-    <Waiting strip={strip}>
+    <Waiting bot={bot}>
       <Loading />
     </Waiting>
   );

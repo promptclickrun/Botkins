@@ -748,155 +748,39 @@ test("the drawer and Chat fall back to the first accessible bot in synced carous
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
 });
 
-test("the first tab shows the bot's chat under the row of bots, and Home while there is no bot", async (t) => {
+test("the Main chat page follows the bot on show, and Home stands in while there is no bot", async (t) => {
   const asked: string[] = [];
-  const pages: unknown[] = [];
-  const carried: unknown[] = [];
-  const select = t.mock.method(ui.haptic, "select");
-  const nativeScroll = t.mock.fn((_ref: unknown, _x: number, _y: number, _animated: boolean) => {});
-  // The small pill draws an icon itself: each icon stands in as its own name.
-  const icons = new Proxy({}, { get: (_, name) => (typeof name === "string" && /^[A-Z]/.test(name) ? name : undefined) });
-  const rail = phoneModule("../src/features/home/BotRail", {
-    "react-native": native, "react-native-gesture-handler": gestures,
-    "expo-router": { router: { push: (to: unknown) => pages.push(to) } },
-    "@/state/hooks": hooks, "@/ui": { ...ui, useMotion: () => true },
-    "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
-    "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
-  });
   const BotHome = phoneModule("../src/features/home/BotHome", {
-    "@/features/chat/BotChatHeader": { BotChatHeader: "BotHeader" },
+    "@/features/face/FaceChatHeader": { FaceChatHeader: "FaceHeader", FaceChatPage: "FacePage" },
     "./useWorkAccess": { useWorkAccess: () => (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted", main: true, live: true }) },
-    "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "VoiceAvatarAnchor" },
-    "lucide-react-native": icons, "react-native": native, "react-native-safe-area-context": safeArea,
-    "react-native-reanimated": { ...animated, scrollTo: nativeScroll, useAnimatedScrollHandler: (handler: unknown) => handler },
-    "react-native-gesture-handler": gestures,
-    "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args), scheduleOnUI: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
-    "./useCarousel": carousel(carried),
-    "expo-router": { router: { push: (to: unknown) => pages.push(to), back: () => opened.push("back") }, useIsFocused: () => true },
-    "@/features/all/open": { openOtherMain: (now: string) => opened.push("other than " + now) }, "@/features/chat/ChatScreen": { ChatPane: "ChatPane" },
-    "@/features/chat/navigate": { openChat() {} }, "@/state/hooks": hooks, "@/state/prefs": prefs, "@/ui": { ...ui, useEdgePaneRegistration: () => {}, openDrawer: () => opened.push("drawer") },
-    "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id), createChat: async () => "x" }, attempt: (call: Promise<unknown>) => call },
+    "react-native": native, "./useCarousel": carousel([]), "expo-router": { useIsFocused: () => true },
+    "@/features/chat/ChatScreen": { ChatPane: "ChatPane" }, "@/features/chat/navigate": { openChat() {} },
+    "@/state/hooks": hooks, "@/ui": { ...ui, useEdgePaneRegistration: () => {}, openDrawer() {} },
+    "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id) }, attempt: (call: Promise<unknown>) => call },
     "./Home": { __esModule: true, default: "HomeBoard" },
   }).default;
   usePrefs.setState({ ...START });
   const meta = { capabilities: ["main-chat-v1"] };
   useApp.setState({ synced: true, link: "online", parts: { meta, bots: [] } } as never);
-  const screen = await mount(el(BotHome));
+  const screen = await mount(el(BotHome, { page: true }));
   t.after(screen.unmount);
   const has = (type: string) => screen.root.root.findAllByType(type).length;
   assert.equal(has("HomeBoard"), 1, "no bots yet: Home, with its first steps");
   const bots = [{ id: "a", name: "Pip", role: "Chief of staff" }, { id: "b", name: "Patch", role: "" }];
   await act(async () => useApp.setState({ parts: { meta, bots, chats: [{ id: "main-a", botId: "a", main: true, time: 1, count: 0 }] } } as never));
   assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a");
+  assert.equal(screen.root.root.findByType("ChatPane").props.home, true);
   assert.deepEqual(asked, [], "a Main chat that is there is not asked for");
 
-  const bar = async () => {
-    const props = screen.root.root.findByType("ChatPane").props.bar;
-    const drawn = await mount(el("View", null, el(rail.BotRail, { ...props, unread: new Set(), onPreview() {}, onBusy() {}, width: 312 })));
-    t.after(drawn.unmount);
-    return drawn.root.root;
-  };
-  let row = await bar();
-  const scroller = row.findByType("ScrollView");
-  assert.equal(scroller.props.snapToInterval, STRIP.slot, "the row rests on a bot");
-  assert.deepEqual(scroller.props.contentOffset, { x: 0, y: 0 }, "the bot on show starts in the middle");
-  assert.equal(scroller.props.contentContainerStyle.width, 312 - STRIP.slot + 2 * STRIP.slot, "room at both ends, so the first and last bot can reach the middle too");
-  assert.equal(scroller.props.scrollEnabled, true);
-  const faces = () => row.findAllByType("Tap").filter((tap) => tap.props.accessibilityState);
-  assert.deepEqual(faces().map((face) => [face.props.accessibilityLabel, face.props.accessibilityState.selected]), [["Pip", true], ["Patch", false]]);
-  // Only the bot on show is drawn as the moving face; every face is the large size, scaled where it stands.
-  assert.deepEqual(row.findAllByType("Avatar").map((face) => [face.props.size, face.props.animated]), [[STRIP.face, true], [STRIP.face, false]]);
-  // So is a hold on any face in the row, the bot on show or another: the name tag can be switched off.
-  faces()[0].props.onLongPress();
-  faces()[1].props.onLongPress();
-  assert.deepEqual(pages.splice(0), [{ pathname: "/bot/[id]", params: { id: "a" } }, { pathname: "/bot/[id]", params: { id: "b" } }]);
-  assert.equal(usePrefs.getState().homeBot, null, "and a hold opens a page without changing the bot on show");
-  // Two bots: the primary stays first, so there is nowhere to move the other, and no face can be carried.
-  assert.equal(row.findAllByType("Detector").length, 0);
-
-  // A swipe that comes to rest on Patch: its name shows at once, and its chat opens.
-  select.mock.resetCalls();
-  const scroll = (slots: number) => act(async () => scroller.props.onScroll.onScroll({ contentOffset: { x: slots * STRIP.slot } }));
-  scroller.props.onScroll.onBeginDrag({ contentOffset: { x: 0 } });
-  await scroll(-0.2);
-  await scroll(0.4);
-  assert.equal(select.mock.callCount(), 0, "staying on Pip is quiet");
-  await scroll(0.6);
-  await scroll(0.9);
-  assert.equal(select.mock.callCount(), 1, "one selection tick as Patch becomes centered");
-  await scroll(0.3);
-  assert.equal(select.mock.callCount(), 2, "swiping back across the boundary ticks for Pip");
-  scroller.props.onScroll.onEndDrag({ velocity: { x: 1 }, contentOffset: { x: 0.3 * STRIP.slot } });
-  await scroll(1);
-  await scroll(1.2);
-  await act(async () => scroller.props.onScroll.onMomentumEnd({ contentOffset: { x: STRIP.slot } }));
-  assert.equal(select.mock.callCount(), 3, "momentum ticks once for Patch, including overscroll and settling");
-  assert.equal(usePrefs.getState().homeBot, "b");
+  // A sideways swipe in the chat puts another bot on show (ChatScreen's BotTurn).
+  await act(async () => usePrefs.setState({ homeBot: "b" }));
   assert.equal(has("ChatPane"), 0, "Patch has no Main chat yet");
+  assert.equal(screen.root.root.findByType("FacePage").findByType("FaceHeader").props.bot.name, "Patch", "the same header while its chat is made");
   assert.equal(has("Loading"), 1);
   assert.deepEqual(asked, ["b"], "so the computer is asked for it, once");
-  await act(async () => useApp.setState({ parts: { meta, bots, chats: [{ id: "main-a", botId: "a", main: true, time: 1, count: 0 }, { id: "main-b", botId: "b", main: true, time: 2, count: 0 }] } } as never));
+  await act(async () => useApp.setState({ parts: { meta, bots, chats: [{ id: "main-b", botId: "b", main: true, time: 2, count: 0 }] } } as never));
   assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-b");
   assert.deepEqual(asked, ["b"]);
-  row = await bar();
-  assert.deepEqual(row.findByType("ScrollView").props.contentOffset, { x: STRIP.slot, y: 0 }, "Patch's bar starts with Patch in the middle");
-  const patchRow = row.findByType("ScrollView").props;
-  nativeScroll.mock.resetCalls();
-  patchRow.onContentSizeChange(patchRow.contentContainerStyle.width, STRIP.face);
-  assert.deepEqual(nativeScroll.mock.calls.map(call => call.arguments.slice(1)), [[STRIP.slot, 0, false]], "a remounted chat restores the actual scroll offset once the native content has a size");
-
-  // iOS can deliver the first drag event already across the boundary from the centered bot.
-  const returning = row.findByType("ScrollView").props.onScroll;
-  returning.onBeginDrag({ contentOffset: { x: 0.4 * STRIP.slot } });
-  patchRow.onContentSizeChange(patchRow.contentContainerStyle.width, STRIP.face);
-  assert.equal(nativeScroll.mock.callCount(), 1, "a layout callback cannot pull the row out from under a swipe");
-  await act(async () => returning.onScroll({ contentOffset: { x: 0.3 * STRIP.slot } }));
-  assert.equal(select.mock.callCount(), 4, "the first crossing counts even when the drag began reporting late");
-  await act(async () => returning.onEndDrag({ velocity: { x: 0 }, contentOffset: { x: STRIP.slot } }));
-  assert.equal(select.mock.callCount(), 5, "a final crossing on release counts once");
-
-  // A tap on the other bot: it takes the middle, and its chat opens when the row has stopped there.
-  await act(async () => faces()[0].props.onPress());
-  assert.equal(usePrefs.getState().homeBot, "b", "not before the row stops");
-  await act(async () => row.findByType("ScrollView").props.onScroll.onScroll({ contentOffset: { x: 0 } }));
-  await act(async () => row.findByType("ScrollView").props.onScroll.onMomentumEnd({ contentOffset: { x: 0 } }));
-  assert.equal(select.mock.callCount(), 5, "scrolling to a tapped face adds no swipe haptic");
-  assert.equal(usePrefs.getState().homeBot, "a");
-  assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a");
-
-  // Three bots or more: every face but the primary bot's can be carried to a new place (hold, then slide),
-  // and VoiceOver has the same moves as actions. The computer is asked for the new order.
-  const trio = [...bots, { id: "c", name: "Dot", role: "" }];
-  await act(async () => useApp.setState({ parts: { meta, bots: trio, chats: [{ id: "main-a", botId: "a", main: true, time: 1, count: 0 }] } } as never));
-  row = await bar();
-  assert.deepEqual(faces().map((face) => face.props.accessibilityActions.map((action: { name: string }) => action.name)), [["longpress"], ["longpress", "left", "right"], ["longpress", "left", "right"]]);
-  assert.equal(row.findAllByType("Detector").length, 2, "the primary bot's face is not one to carry");
-  await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "right" } }));
-  assert.deepEqual(carried.splice(0), [["b", { order: ["a", "c", "b"] }]]);
-  assert.deepEqual(Object.values(usePrefs.getState().carouselOrders), [["a", "c", "b"]], "the phone saves the move before the host answers");
-  await act(async () => faces()[2].props.onAccessibilityAction({ nativeEvent: { actionName: "right" } }));
-  await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
-  assert.deepEqual(carried, [], "nothing past the end, and nothing before the primary bot");
-  row = await bar();
-  assert.deepEqual(faces().map((face) => face.props.accessibilityLabel), ["Pip", "Dot", "Patch"], "a fresh chat bar restores the saved order");
-  // Unified view: the whole row is the phone's own order. The first face moves too, and a move
-  // asks no computer for anything.
-  const previous = useApp.getState().parts;
-  await act(async () => useApp.setState({ unified: true, parts: { ...previous, bots: [{ id: "restricted", name: "Read only" }, ...previous.bots!] } } as never));
-  row = await bar();
-  assert.ok(!faces().some(face => face.props.accessibilityLabel === "Read only"));
-  assert.equal(row.findAllByType("Detector").length, 3, "every face can be carried, the first too");
-  await act(async () => faces()[2].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
-  await act(async () => faces()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
-  assert.deepEqual(carried, [], "no computer is asked to reorder its bots");
-  row = await bar();
-  assert.equal(faces()[0].props.accessibilityLabel, "Patch", "a bot can take the first place");
-  await act(async () => useApp.setState({ unified: false } as never));
-  // A role that may not arrange the bots, or no link to the computer: nothing to carry.
-  await act(async () => useApp.setState({ link: "offline" } as never));
-  row = await bar();
-  assert.equal(row.findAllByType("Detector").length, 0);
-  await act(async () => useApp.setState({ link: "online" } as never));
 
   await act(async () => useApp.setState({ parts: { meta: { capabilities: [] }, bots, chats: [] } } as never));
   assert.equal(screen.root.root.findByType("Empty").props.action, "Start a chat", "without Main chats, a first chat waits for a tap");

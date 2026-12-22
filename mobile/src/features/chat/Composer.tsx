@@ -3,12 +3,11 @@
 // ComposerAttachmentButton.tsx. See THIRD-PARTY-NOTICES.txt.
 //
 // Where a person writes: cards above one glass pill. Compact, the pill is one row: Attach,
-// the field, the model's mark and the main button (Send with text or a file, Stop while the bot
+// the field and the main button (Send with text or a file, Stop while the bot
 // works, else Live voice). Once the text wraps it expands: the text on top, and the controls in a
-// row under it with the model's name. "/", "@" and "#" at the caret open a list of suggestions above it.
+// row under it. The model is in the chat's header. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
-import { router } from "expo-router";
-import { ArrowUp, AtSign, AudioLines, Check, ChevronDown, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Sparkles, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AtSign, AudioLines, Check, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +17,6 @@ import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, use
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
-import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { chatMentionPeople, myPlace, myself } from "./people";
 import { acceptDraftAttachment, drafts, keepDraft } from "./split";
 import { draftStore } from "./continuity";
@@ -29,7 +27,7 @@ import { SketchSheet } from "./SketchSheet";
 import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
-import { brand, Glass, haptic, HoldMenu, ProviderIcon, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import { brand, Glass, haptic, HoldMenu, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { endTalk, startChatVoice, useDictation, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, findSlashParent, insertSlashTag, joinDictation, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
 import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
@@ -84,7 +82,6 @@ export const SEND_SLOT = ROW;
 export const SEND_VISUAL_SIZE = composerChrome(false).circle;
 export const SEND_HIT_BOX = sendHitBox(SEND_SLOT);
 export const SEND_HIT_SLOP = { top: 8, right: 10, bottom: 12, left: 2 } as const;
-export const MODEL_HIT_SLOP = { top: 8, right: 0, bottom: 8, left: 6 } as const;
 export const COMPOSER_EDGE_SLOP = { top: 8, right: 12, bottom: 12, left: 0 } as const;
 
 type Chrome = ReturnType<typeof composerChrome>;
@@ -169,49 +166,6 @@ function SendButton({
         </View>
       </Animated.View>
     </Touchable>
-  );
-}
-
-const LABEL_ENTERING = FadeIn.duration(160);
-
-/**
- * The model (T3 Code's ComposerInlineControl): the provider's mark, the model's name, its thinking
- * level and a chevron. While the composer is compact it is only the mark and the chevron, beside Send.
- */
-function ModelChip({ chrome, model, iconOnly, onPress, disabled, hint }: { chrome: Chrome; model: ModelPill; iconOnly: boolean; onPress?: () => void; disabled: boolean; hint: string }) {
-  const { colors } = useTheme();
-  const reducedMotion = useReducedMotion();
-  return (
-    <View style={{ maxWidth: iconOnly ? 190 : "100%", overflow: "hidden" }}>
-      <Tap
-        onPress={onPress}
-        disabled={disabled}
-        feel="select"
-        sink={1}
-        hitSlop={MODEL_HIT_SLOP}
-        testID="composer-model"
-        accessibilityLabel={"Model, " + model.name + (model.effort ? ", " + model.effort : "")}
-        accessibilityHint={hint}
-        style={{ height: ROW, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm, borderRadius: 12 }}
-      >
-        <View style={{ width: chrome.modelIcon, height: chrome.modelIcon, alignItems: "center", justifyContent: "center" }}>
-          {model.provider ? <ProviderIcon provider={model.provider} size={chrome.modelIcon} /> : <Sparkles size={chrome.modelIcon} color={colors.ink2} strokeWidth={2.2} />}
-        </View>
-        {!iconOnly && (
-          <Animated.View entering={reducedMotion ? undefined : LABEL_ENTERING} style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: space.xs }}>
-            <T variant={chrome.large ? "callout" : "subhead"} weight="500" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {model.name}
-            </T>
-            {!!model.effort && (
-              <T variant={chrome.large ? "subhead" : "footnote"} color="muted" numberOfLines={1}>
-                {model.effort}
-              </T>
-            )}
-          </Animated.View>
-        )}
-        <ChevronDown size={chrome.chevron} color={colors.ink2} strokeWidth={2.6} />
-      </Tap>
-    </View>
   );
 }
 
@@ -357,7 +311,6 @@ function ComposerSurface({ chrome, children }: { chrome: Chrome; children: React
   );
 }
 
-export type ModelPill = { provider?: string; name: string; effort?: string };
 export type SendOptions = { mentions?: MentionInput[]; promptTags?: string[]; refs?: RailRef[]; attachments?: { name: string; path: string }[]; /** A message being replied to (the chat screen adds it). */ quote?: string; /** How to deliver when a reply is already running: steer, queue, or interrupt. */ delivery?: "steer" | "queue" | "interrupt" };
 
 const BOARD_ICON = { feed: Newspaper, idea: Lightbulb, goal: Target } as const;
@@ -516,7 +469,6 @@ export function Composer({
   working,
   pendingStop,
   placeholder,
-  model,
   agent,
   dock,
   onModel,
@@ -551,12 +503,11 @@ export function Composer({
   working: boolean;
   pendingStop?: string;
   placeholder: string;
-  model: ModelPill;
-  /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
+  /** In a project chat: who the next message goes to, drawn beside Send ("project-chat-v1"). */
   agent?: ReactNode;
   /** Optional in-bounds dock rendered in real layout space directly above the composer pill (e.g. active workers dock). */
   dock?: ReactNode;
-  /** In a project chat: the model is picked for the next message, not saved on the chat. */
+  /** What "/model" opens, the same as the mark in the chat's header. Left out for someone who may not change it. */
   onModel?: () => void;
   /** Allows attaching files even when `group` is true (a project's own chat). */
   allowFiles?: boolean;
@@ -583,8 +534,6 @@ export function Composer({
   const team = usePart("team");
   const capabilities = meta?.capabilities;
   const here = useChat(chatId);
-  const picker = usePickerHost(here?.hostId);
-  const canPick = !!here && picker.live && picker.access.manage && !here.projectChat && (!picker.access.member || here.createdBy === picker.access.memberId);
   const me = myself(meta);
   const mine = !here || myPlace(here, me) === "manages";
   const chatPeople = chatMentionPeople(team?.people, here, me);
@@ -714,7 +663,7 @@ export function Composer({
   const slashAtStart = (typedSub ?? trigger)?.start === 0;
   if (sigil === "/" && !typedSub && !argument) {
     // "/model" and "/compact" change the chat itself: its starter's (and the owner's), not someone's who was invited.
-    options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel || canPick : mine || !option.action);
+    options = slashOptions(query, catalog.items, colors.muted, slashAtStart).filter((option) => option.action === "model" ? !!onModel : mine || !option.action);
     loading = catalog.loading;
     note = catalog.error || undefined;
   } else if (sigil === "@") {
@@ -830,8 +779,7 @@ export function Composer({
       const next = stripSlashRange(value, trigger.start, trigger.end);
       replace(next.text, next.caret);
       if (option.action === "model") {
-        if (onModel) onModel();
-        else if (canPick) router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } });
+        onModel?.();
       } else if (!compacting) {
         void triggerCompaction(chatId, () => api.compact(chatId), { busy: working });
       }
@@ -1088,8 +1036,7 @@ export function Composer({
   const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.paused || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
-  // At rest, put dictation next to voice. Focusing the field reveals the model
-  // in the same slot.
+  // At rest, put dictation next to voice. Focusing the field hides it.
   const showMic = canDictate && !focused && !value && !files.length;
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: ROW, height: ROW, borderRadius: ROW / 2, alignItems: "center", justifyContent: "center" }}>
@@ -1337,14 +1284,7 @@ export function Composer({
                         onPress={dictate} hitSlop={0} style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
                         <Mic size={chrome.large ? 24 : 21} color={colors.ink2} strokeWidth={2} />
                       </Tap>
-                    ) : <ModelChip
-                      chrome={chrome}
-                      model={model}
-                      iconOnly={!expanded}
-                      onPress={onModel ?? (canPick ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined)}
-                      disabled={!onModel && !canPick}
-                      hint={onModel ? "Changes the model for this message" : "Changes the model"}
-                    />}
+                    ) : null}
                   </View>
                 </Animated.View>
                 {offersDelivery ? (

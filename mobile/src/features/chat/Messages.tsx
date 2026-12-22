@@ -346,13 +346,13 @@ function Reactions({ message }: { message: Message }) {
  * timestamps on, the time is already there, so only the reply swipe is left; with no reply either,
  * the bubble is drawn as it is.
  */
-function SwipeRow({ id, message, actions, timestamps, children }: { /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
+function SwipeRow({ id, message, actions, timestamps, turn, children }: { /** A bot's words, not a bubble or a card. */ turn?: boolean; /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
   const format = useContext(MessageTimestamp);
   const onReply = actions?.onReply && message.text?.trim() ? () => actions.onReply?.(message.text) : undefined;
   const time = timestamps ? undefined : message.time;
-  if (!onReply && !time) return <>{children}</>;
+  if (!onReply && !time && !turn) return <>{children}</>;
   return (
-    <SwipeTarget id={id} onReply={onReply} time={time} format={format}>
+    <SwipeTarget id={id} onReply={onReply} time={time} format={format} turn={turn}>
       {children}
     </SwipeTarget>
   );
@@ -849,7 +849,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
-        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
+        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard} turn={!taskCard}>
           <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}

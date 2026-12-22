@@ -1,0 +1,259 @@
+// The one header of every chat (src/features/face/FaceChatHeader.tsx): the menu, the live face that
+// opens the profile and the model's mark, in the bot's own colors, and the sideways swipe between
+// bots (BotSwipe.tsx, chat/FeedTouch.tsx).
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { act, createContext, createElement as el, type ReactNode } from "react";
+import { FACE_BANDS, faceColors, mix } from "../../desktop/src/shared/face";
+import { canPickModel, faceChatColors, GLOW, neighbor } from "../src/features/face/faceChat";
+import { turnRelease } from "../src/features/chat/messageSwipe";
+import { contrast, THEMES } from "../src/ui/themes";
+import { screenSwipeOptions } from "../src/ui/edgeSwipe";
+import * as touchTargets from "../src/ui/touchTargets";
+import { mount, phoneModule } from "./render-phone";
+import { findSpills, layoutBoxes } from "./yoga-layout";
+
+const bot = { id: "rh~mini~a", name: "Glory", look: { head: "mallow", palette: "original" } };
+const source = (path: string) => readFileSync(resolve(__dirname, "../src", path), "utf8");
+
+function load({ height = 844, touch = 44, motion = true, state = {} as Record<string, unknown> } = {}) {
+  const pushed: string[] = [];
+  const module = phoneModule("../src/features/face/FaceChatHeader", {
+    "expo-linear-gradient": { LinearGradient: "Gradient" },
+    "expo-router": { router: { push: (to: string) => pushed.push(to) } },
+    "lucide-react-native": { ListChecks: "ListChecks", Menu: "MenuIcon", Sparkles: "Sparkles", Users: "Users" },
+    "react-native": { View: "View", Pressable: "Pressable", Keyboard: { dismiss() {} } },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useReducedMotion: () => !motion, useAnimatedStyle: (style: () => object) => style() },
+    "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "Anchor" },
+    "@/data/botLook": { lookOf: (b: typeof bot) => b.look, colorOf: () => "#888888" },
+    "@/state/prefs": { usePrefs: () => "clean" },
+    "@/state/hooks": {
+      useBot: (id?: string) => id && { ...bot, id }, useChat: () => state.chat, usePart: () => state.projects, useCapability: () => true,
+    },
+    "@/ui": { BackdropLayer: "Backdrop", BotAvatar: "Avatar", Glass: "Glass", IconButton: "IconButton", ProviderIcon: "ProviderIcon", Tap: "Tap", T: "T",
+      radius: { pill: 999 }, space: { xs: 4, sm: 8, md: 12 }, tint: (color: string) => color, useShape: () => ({ viewport: { height } }), useTheme: () => ({ dark: false, colors: { ink: "ink" } }),
+      useFaceMotion: (_ref: unknown, on: boolean) => motion && on },
+    "@/ui/theme": { ChatAccent: createContext(null) },
+    "@/ui/touchTargets": touchTargets,
+    "./BotSwipe": { BotSwipe: "BotSwipe" },
+    "./FaceMenu": { FaceMenu: "FaceMenu" },
+    "./tokens": { FACE_TOUCH: touch, useFaceType: () => ({ label: { fontSize: 14 } }) },
+  });
+  return { ...module, pushed };
+}
+const model = { family: "claude", name: "Opus", effort: "High" };
+const resize = (tree: { findAll: (match: (node: never) => boolean) => { props: Record<string, never> }[] }, width: number) => act(async () => {
+  const row = tree.findAll((node: { type: unknown; props: Record<string, unknown> }) => node.type === "View" && !!node.props.onLayout)[0];
+  (row.props.onLayout as (event: unknown) => void)({ nativeEvent: { layout: { width, height: 60 } } });
+});
+
+test("the header is a menu, the bot's face and the model's mark, each a full touch target", async t => {
+  const { FaceChatHeader, pushed } = load();
+  const picks: string[] = [];
+  const screen = await mount(el(FaceChatHeader, { bot, model, onModel: () => picks.push("model") }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  for (const view of tree.findAllByType("View")) assert.equal([view.props.style].flat().some((style) => style?.backgroundColor), false, "no fill behind the header: the frost fades the text");
+  assert.equal(tree.findByProps({ label: "Menu" }).props.size, 44);
+  assert.equal(tree.findByType("Avatar").props.size, 60);
+  assert.equal(tree.findAllByType("T").length, 0, "one bot: its face says who");
+  const mark = tree.findByProps({ testID: "face-model" });
+  assert.equal(mark.props.accessibilityLabel, "Model, Opus, High");
+  assert.equal(mark.findByType("Glass").props.style.width, 44);
+  assert.equal(mark.findByType("ProviderIcon").props.provider, "claude");
+  await act(async () => mark.props.onPress());
+  assert.deepEqual(picks, ["model"]);
+  await act(async () => tree.findByProps({ testID: "face-avatar" }).props.onPress());
+  assert.deepEqual(pushed, ["/face-profile?bot=rh~mini~a&from=chat"]);
+
+  const small = await mount(el(load({ height: 390, touch: 48 }).FaceChatHeader, { bot }));
+  t.after(small.unmount);
+  assert.equal(small.root.root.findByType("Avatar").props.size, 48, "smaller on a phone on its side");
+  assert.equal(small.root.root.findByProps({ label: "Menu" }).props.size, 48, "Android's own least target");
+  assert.equal(small.root.root.findAllByProps({ testID: "face-model" }).length, 0, "no mark until the chat is there");
+});
+
+test("a channel shows its Lead and its name, and the name edits the channel", async t => {
+  const { FaceChatHeader, pushed } = load();
+  const did: string[] = [];
+  const options = (_: unknown, face: (open: () => void) => ReactNode) => face(() => did.push("options"));
+  const screen = await mount(el(FaceChatHeader, { bot, title: "Fieldnotes", onTitle: () => did.push("edit"), options }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.equal(tree.findByType("T").props.children, "Fieldnotes");
+  assert.equal(tree.findByType("Avatar").props.size, 44);
+  assert.equal(tree.findByProps({ testID: "face-avatar" }).props.accessibilityLabel, "Glory, Lead of Fieldnotes, profile");
+  await act(async () => tree.findByProps({ testID: "face-title" }).props.onPress());
+  await act(async () => tree.findByProps({ testID: "face-title" }).props.onLongPress());
+  await act(async () => tree.findByProps({ testID: "face-avatar" }).props.onPress());
+  assert.deepEqual([did, pushed.length], [["edit", "options"], 1]);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, title: "Trip", options })));
+  await act(async () => tree.findByProps({ testID: "face-title" }).props.onPress());
+  assert.deepEqual(did, ["edit", "options", "options"], "without the right to edit, the name opens the options");
+});
+
+test("a channel wears its Lead's face and color, a project's chat its coordinator's", async t => {
+  const lead = async (state: Record<string, unknown>) => {
+    const { useFaceLead } = load({ state });
+    let id: string | undefined;
+    const Probe = () => { id = useFaceLead("c")?.id; return null; };
+    const screen = await mount(el(Probe));
+    t.after(screen.unmount);
+    return id;
+  };
+  assert.equal(await lead({ chat: { botId: "lead", botIds: ["x", "lead"], topicChannel: {} } }), "lead");
+  const projects = [{ id: "p", coordinator: { botId: "boss" } }];
+  assert.equal(await lead({ chat: { botId: "a", projectId: "p", projectChat: true }, projects }), "boss");
+  assert.equal(await lead({ chat: { botId: "a", projectId: "p" }, projects }), "a", "a thread in a project keeps its own bot");
+});
+
+test("someone who may not change the model sees it, with nothing to press", async t => {
+  const { FaceChatHeader } = load();
+  const screen = await mount(el(FaceChatHeader, { bot, model }));
+  t.after(screen.unmount);
+  const mark = screen.root.root.findByProps({ testID: "face-model" });
+  assert.equal(mark.type, "View");
+  assert.equal(mark.props.accessibilityRole, "image");
+  assert.equal(mark.props.accessibilityLabel, "Model, Opus, High");
+});
+
+test("a chat's model can be changed by whoever manages bots there, on their own chat, while the computer is on", () => {
+  const picker = (live = true, access = {}) => ({ live, access: { manage: true, member: false, ...access } });
+  assert.equal(canPickModel({}, picker()), true);
+  assert.equal(canPickModel(undefined, picker()), false);
+  assert.equal(canPickModel({}, picker(false)), false, "offline");
+  assert.equal(canPickModel({}, picker(true, { manage: false })), false);
+  assert.equal(canPickModel({ projectChat: true }, picker()), false);
+  const member = picker(true, { member: true, memberId: "m1" });
+  assert.equal(canPickModel({ createdBy: "m1" }, member), true);
+  assert.equal(canPickModel({ createdBy: "owner" }, member), false);
+});
+
+test("the face moves only while the chat is in front with nothing over it", async t => {
+  const { FaceChatHeader, pushed } = load();
+  const screen = await mount(el(FaceChatHeader, { bot, state: "thinking" }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const moves = () => { const { animated, still } = tree.findByType("Avatar").props; assert.equal(still, !animated); return animated; };
+  assert.equal(moves(), true);
+  await act(async () => tree.findByProps({ label: "Menu" }).props.onPress());
+  assert.equal(tree.findByType("FaceMenu").props.visible, true);
+  assert.equal(moves(), false, "covered by the menu");
+  await act(async () => tree.findByType("FaceMenu").props.close());
+  assert.equal(moves(), true);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, docked: true })));
+  assert.equal(moves(), false, "the voice dock has it");
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, active: false })));
+  assert.equal(moves(), false);
+  await act(async () => tree.findByProps({ testID: "face-avatar" }).props.onPress());
+  assert.deepEqual(pushed, [], "a second tap while the profile opens does nothing");
+  const still = await mount(el(load({ motion: false }).FaceChatHeader, { bot }));
+  t.after(still.unmount);
+  assert.equal(still.root.root.findByType("Avatar").props.animated, false, "Reduce Motion");
+});
+
+test("the chat's work sits beside the model while there is room, and otherwise in the options", async t => {
+  const { FaceChatHeader } = load();
+  const progress = { fraction: "2/5", spoken: "Todos, 2 of 5" };
+  let overflow: { todos: boolean; agents: boolean } | undefined;
+  const screen = await mount(el(FaceChatHeader, { bot, model, todos: { progress, onPress() {} }, agents: { onPress() {} },
+    options: (next: typeof overflow, face: (open: () => void) => ReactNode) => { overflow = next; return face(() => {}); } }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const buttons = () => tree.findAllByType("Pressable").map((node) => node.props.accessibilityLabel);
+  await resize(tree as never, 402);
+  assert.deepEqual([buttons(), overflow], [["Todos, 2 of 5", "Agents"], { todos: false, agents: false }]);
+  await resize(tree as never, 240);
+  assert.deepEqual([buttons(), overflow], [[], { todos: true, agents: true }]);
+});
+
+test("holding the face opens the chat's options, and a screen reader has them and the other bots as actions", async t => {
+  const { FaceChatHeader } = load();
+  let opened = 0;
+  const steps: number[] = [];
+  const header = el(FaceChatHeader, { bot, options: (_: unknown, face: (open: () => void) => ReactNode) => face(() => { opened++; }) });
+  const screen = await mount(el(touchTargets.BotTurn.Provider, { value: { step: (by) => steps.push(by), x: { value: 0 } as never } }, header));
+  t.after(screen.unmount);
+  const face = screen.root.root.findByProps({ testID: "face-avatar" }).props;
+  face.onLongPress();
+  assert.deepEqual(face.accessibilityActions.map((action: { name: string }) => action.name), ["options", "next", "previous"]);
+  for (const actionName of ["options", "next", "previous"]) face.onAccessibilityAction({ nativeEvent: { actionName } });
+  assert.deepEqual([opened, steps], [2, [1, -1]]);
+});
+
+test("nothing spills and the face stays centered, from the narrowest phone to a tablet, with a long name", async t => {
+  const { FaceChatHeader } = load();
+  const progress = { fraction: "12/15", spoken: "Todos" };
+  for (const title of [undefined, "Fieldnotes, issue 08: ferries and lighthouses of the outer islands"]) {
+    const screen = await mount(el(FaceChatHeader, { bot, title, model, onModel() {}, todos: { progress, onPress() {} }, agents: { onPress() {} } }));
+    t.after(screen.unmount);
+    for (const width of [320, 375, 393, 430, 744]) {
+      await resize(screen.root.root as never, width);
+      const tree = screen.root.toJSON() as never;
+      assert.deepEqual(await findSpills(tree, width), [], `${title ? "channel" : "bot"} at ${width}`);
+      const boxes = await layoutBoxes(tree, width, 100);
+      const face = boxes.find((box) => box.label.includes("Avatar") || (box.width === 60 && box.height === 60))!;
+      if (!title) assert.ok(Math.abs(face.x + face.width / 2 - width / 2) <= 1, `centered at ${width}: ${face.x + face.width / 2}`);
+    }
+  }
+});
+
+test("a chat in a sheet has the sheet's controls in the menu's place", async t => {
+  const { FaceChatHeader } = load();
+  const screen = await mount(el(FaceChatHeader, { bot, leading: el("Close") }));
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findAllByType("Close").length, 1);
+  assert.equal(screen.root.root.findAllByProps({ label: "Menu" }).length + screen.root.root.findAllByType("FaceMenu").length, 0);
+});
+
+test("a swipe goes along the roster and stops at its ends", () => {
+  const roster = ["a", "b", "c"];
+  assert.deepEqual([neighbor(roster, "a", 1), neighbor(roster, "c", 1), neighbor(roster, "a", -1), neighbor(roster, "gone", 1)], ["b", undefined, undefined, undefined]);
+  assert.deepEqual([turnRelease(-70, 0), turnRelease(70, 0), turnRelease(-40, 0)], [1, -1, 0]);
+  assert.deepEqual([turnRelease(-30, -900), turnRelease(-30, 900), turnRelease(-10, -2000)], [1, 0, 0], "a flick counts, but not one that turned back or barely moved");
+  for (const reduceMotion of [false, true]) assert.equal(screenSwipeOptions("main", { reduceMotion }).gestureEnabled, true, "the system's edge swipe still goes back Home");
+});
+
+test("the bot's color stays readable in every theme, light and dark, for the kit's bots and custom ones", () => {
+  const kit = Object.keys(FACE_BANDS).map((head) => faceColors({ head, palette: "original" }, "#888888"));
+  const custom = ["#000000", "#ffffff", "#808080", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#b45432"].map((shell) => faceColors({ head: "x", palette: "custom" }, shell));
+  for (const face of [...kit, ...custom]) for (const theme of THEMES) for (const dark of [false, true]) {
+    const chat = faceChatColors(face, dark);
+    const colors = dark ? theme.dark : theme.light;
+    const said = `${face.fill} ${theme.id} ${dark ? "dark" : "light"}`;
+    assert.ok(contrast(chat.onBubble, chat.bubble) >= 4.5, "bubble " + said);
+    assert.ok(contrast(colors.ink, chat.top) >= 7, "ink at the top " + said);
+    const under = mix(chat.canvas, face.fill, (dark ? GLOW.dark : GLOW.light)[1]);
+    for (const bg of [chat.canvas, under]) assert.ok(contrast(colors.muted, bg) >= 4.4, "quiet text " + said);
+  }
+});
+
+test("a chat's colors reach everything drawn in it, one theme object at a time", async t => {
+  const seen: { colors: Record<string, string> }[] = [];
+  const prefs = { mode: "light", textSize: 17, controlSize: "regular", font: "system" };
+  const theme = phoneModule("../src/ui/theme", {
+    "react-native": { Platform: { OS: "ios", select: (all: Record<string, unknown>) => all.ios }, useColorScheme: () => "light" },
+    "@/state/prefs": { usePrefs: (pick: (p: object) => unknown) => pick(prefs) },
+  });
+  const Probe = () => { seen.push(theme.useTheme()); return null; };
+  const chat = faceChatColors(faceColors(bot.look, "#888888"), false);
+  const screen = await mount(el("Screen", null, el(Probe), el(theme.ChatAccent.Provider, { value: chat }, el(Probe), el(Probe))));
+  t.after(screen.unmount);
+  const [plain, first, second] = seen;
+  assert.notEqual(plain.colors.bubble, chat.bubble, "outside the chat nothing changes");
+  assert.deepEqual([first.colors.canvas, first.colors.bubble, first.colors.onBubble], [chat.canvas, chat.bubble, chat.onBubble]);
+  assert.equal(first.colors.ink, plain.colors.ink);
+  assert.equal(first, second);
+});
+
+test("no chat has another header: not a page, a pane, a sheet or one that is still loading", () => {
+  const screen = source("features/chat/ChatScreen.tsx");
+  assert.equal(screen.match(/<FaceChatHeader\b/g)?.length, 3, "the loading page, the loading sheet and the chat");
+  assert.doesNotMatch(screen, /headerShown: true|headerTitle|headerRight|<PhoneMenu|<Ellipsis/);
+  assert.match(screen, /onModel=\{pickModel\}[\s\S]*onModel=\{pickModel\}/, "the mark and /model open the same sheet");
+  for (const gone of ["features/chat/BotChatHeader.tsx", "features/home/BotRail.tsx"]) assert.equal(existsSync(resolve(__dirname, "../src", gone)), false);
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]);
+  for (const file of files(resolve(__dirname, "../src"))) if (/\.tsx?$/.test(file)) assert.doesNotMatch(readFileSync(file, "utf8"), /BotChatHeader|BotRail|composer-model/, file);
+});

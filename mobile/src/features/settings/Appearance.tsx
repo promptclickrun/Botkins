@@ -2,7 +2,7 @@
 // Start screen has its own preview. Other choices apply at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Tag, Vibrate } from "lucide-react-native";
+import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Vibrate } from "lucide-react-native";
 import { useContext, useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { WrapRows } from "@/ui/List";
@@ -450,7 +450,6 @@ export default function Appearance() {
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const haptics = usePrefs((prefs) => prefs.haptics);
-  const nameTag = usePrefs((prefs) => prefs.nameTag);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
   const paired = !!useSettings();
@@ -639,14 +638,6 @@ export default function Appearance() {
         />
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
         <StartScreenSetting />
-        <Row
-          leading={<IconTile icon={Tag} color={brand.rose} />}
-          title="Name tag"
-          subtitle={nameTag ? "Show the bot’s name in the Chat tab" : "Show the name only while switching bots"}
-          subtitleLines={2}
-          toggled={nameTag}
-          onToggle={(next) => setPrefs({ nameTag: next })}
-        />
         <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" subtitle="Their order in the bar" chevron onPress={() => router.push("/settings/tabs" as Href)} />
       </Group>
 

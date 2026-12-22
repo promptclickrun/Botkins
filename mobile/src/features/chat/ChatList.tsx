@@ -556,8 +556,8 @@ function ChatListScreen({ ready }: { ready: boolean }) {
         <View style={{ flex: 1, paddingLeft: list === "beside" ? 0 : shape.left, paddingRight: shape.right }}
           pointerEvents={over ? "none" : "auto"} accessibilityElementsHidden={over} importantForAccessibility={over ? "no-hide-descendants" : "auto"}>
           <ChatPane id={paneId} panePin={panePin} onLeave={leaveSplitPane} onOpen={openFromList}
-            onList={toggled ? visible ? collapse : reveal : undefined} listShown={visible}
-            beside={beside} covered={over} compact={duo && !room} onWork={canSwap ? setWorkFor : undefined} />
+            onList={toggled ? visible ? collapse : reveal : undefined}
+            beside={beside} covered={over} onWork={canSwap ? setWorkFor : undefined} />
           {beside && !flat && <Tap accessibilityLabel="Close threads menu" onPress={collapse} sink={1} feel="none" hitSlop={0} style={StyleSheet.absoluteFill} />}
         </View>
       ) : room ? (

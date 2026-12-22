@@ -233,48 +233,6 @@ test("chat options group reversible actions above reset and wait for confirmatio
 
 const regen = { id: "regen", title: "Regenerate title", image: "sparkles" };
 
-test("the native chat header guards the bot name and right-hand controls from scrolling to the top", () => {
-  // UIKit recognizes this gesture outside React. Guard the controls, not the whole navigation bar.
-  const screen = readFileSync(resolve(__dirname, "../src/features/chat/ChatScreen.tsx"), "utf8");
-  const barEnd = screen.match(/const barEnd = \(\s*<View[^>]*>(.*?)<\/View>\s*\);/s)?.[1];
-  assert.ok(barEnd);
-  assert.match(barEnd, /\{meter\}.*<TodoButton .*?!collapseViews && headerAction\}.*\{menu\}/s);
-  assert.match(screen, /headerRight:\s*\(\) => <ScrollToTopGuard>\{barEnd\}<\/ScrollToTopGuard>/);
-  const headerTitle = screen.match(/headerTitle:(.*?)headerRight:/s)?.[1];
-  assert.ok(headerTitle);
-  // The native title must leave space on both sides before live usage arrives.
-  assert.match(headerTitle, /<ChatTitleSlot style=\{nativeChatTitleStyle\}>\{title\}<\/ChatTitleSlot>/);
-  const slot = screen.match(/const nativeChatTitleStyle = \{(.*?)\} as const/s)?.[1];
-  assert.ok(slot);
-  assert.match(slot, /flexShrink: 1/);
-  assert.match(slot, /paddingStart: Platform.OS === "ios" \? space.md : 0/);
-  assert.match(slot, /paddingEnd: Platform.OS === "ios" \? space.xxl : space.sm/);
-  assert.match(screen, /const title = <ChatTitle\b/);
-  // The entire slot, including its padding, is protected for groups and single bots alike.
-  assert.match(screen, /const ChatTitleSlot = Platform.OS === "ios" \? ScrollToTopGuard : View/);
-  assert.doesNotMatch(headerTitle, /bot && !group/);
-});
-
-test("the header countdown leaves room for the title and names the cache for screen readers", async (t) => {
-  const { ContextMeter } = phoneModule("../src/features/chat/ContextMeter", {
-    "./useCacheClock": { useCacheClock: () => 0, useCacheVisible: () => true },
-    "expo-router": {}, "react-native": { View: "View" },
-    "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle" },
-    "@/ui": { Tap: "Tap", T: "T", useTheme: () => ({ colors: {} }) },
-  });
-  const context = { current: 100, limit: 100, cache: { status: "warm", ttlObserved: "1h", expiresAt: 52 * 60_000 } };
-  const screen = await mount(el(ContextMeter, { chatId: "c", context }));
-  t.after(screen.unmount);
-  assert.equal(screen.root.root.findByType("Tap").props.accessibilityLabel, "Context 100% used, cache: 52m left");
-  assert.equal(screen.root.root.findAllByType("T")[1].children.join(""), "52m left");
-  // On a 375 pt phone the controls start at 187 pt or later to leave 107 pt for the title and 8 pt clear.
-  assert.deepEqual(await findSpills(screen.root.toJSON(), 375 - 187 - 20 - 2 * 44), []);
-  await act(async () => screen.root.update(el(ContextMeter, { chatId: "c", context, compact: true })));
-  assert.equal(screen.root.root.findByType("Tap").props.accessibilityLabel, "Context 100% used, cache: 52m left");
-  assert.equal(screen.root.root.findAllByType("T").length, 0);
-  assert.deepEqual(await findSpills(screen.root.toJSON(), 44), []);
-});
-
 test("in-chat menu offers Archive/Restore and never Delete for Main Chats and regular chats", () => {
   const ownerMain = makeChat({ id: "m1", botId: "b1", title: "Main chat", main: true });
   const mainActions = inChatManageActions({ chat: ownerMain, person: "owner", canChat: true, canRegenerate: true, regenerateAction: regen });
