@@ -38,7 +38,7 @@ const config: ExpoConfig = {
       // App Store Connect reads this encryption declaration for each build.
       ITSAppUsesNonExemptEncryption: false,
       NSLocalNetworkUsageDescription: "Botkins finds and connects to your computer on your local network.",
-      NSAlarmKitUsageDescription: "Botkins sets alarms you ask for and shows upcoming Botkins alarms in Inbox.",
+      NSAlarmKitUsageDescription: "Botkins sets alarms you ask for and shows upcoming Botkins alarms in My to-dos.",
       NSAppleMusicUsageDescription: "Botkins lets your bots search, play, and change Apple Music only when you turn on Music under Device access.",
       // Supports phone-owned background live voice + Picture-in-Picture and Watch-owned voice sessions.
       UIBackgroundModes: ["audio"],
@@ -166,7 +166,7 @@ const config: ExpoConfig = {
     ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
-      locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",
+      locationWhenInUsePermission: "Botkins uses your location when you pick a place or share it with your bots through Device access.",
       locationAlwaysPermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       locationAlwaysAndWhenInUsePermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       isIosBackgroundLocationEnabled: true,

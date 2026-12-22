@@ -797,7 +797,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
   if (close) return <DecisionModal framed title={headingText} close={close}
     actions={(skip || dismissFromInbox) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-      {dismissFromInbox && <Button title="Dismiss from Inbox" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={dismissFromInbox} />}
+      {dismissFromInbox && <Button title="Dismiss from this list" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={dismissFromInbox} />}
       {skip && <Button title="Skip for now" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={skip} />}
     </View>}>{body}</DecisionModal>;
   if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;

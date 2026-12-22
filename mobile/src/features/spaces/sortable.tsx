@@ -1,7 +1,6 @@
 // Putting a list in order by hand, such as the sections of Threads (rows, top to bottom). Hold one, then move, and it lifts and follows the finger;
-// the others make room, and the page scrolls near an edge. A list can also run side by side
-// (`across`, chips), as in the Inbox row of bots. Hold still and whatever a hold did
-// before still happens. The hold-then-move rule, its numbers and the slot math are Home's
+// the others make room, and the page scrolls near an edge. Hold still and whatever a hold did before
+// still happens. The hold-then-move rule, its numbers and the slot math are Home's
 // (src/features/home/BotBoard.tsx has why; DRAG, pickSlot, shiftOf and restingTop are in drag.ts).
 import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, type StyleProp, View, type ViewStyle } from "react-native";
@@ -26,7 +25,6 @@ const indexOf = (items: readonly SortItem[], key: string) => {
 
 type Sorter = {
   /** Side by side (a row of chips) and not top to bottom. */
-  across: boolean;
   model: SharedValue<Model>;
   /** The dragged item's key, "" when nothing is dragged. */
   active: SharedValue<string>;
@@ -58,7 +56,6 @@ export function SortCell({ item, look = "row", style, children }: { item: SortIt
   const sorter = use(SorterContext)!;
   const key = item.key;
   const zone = item.kind === "fixed" ? "" : item.zone;
-  const across = sorter.across;
   const card = look === "row";
   const shift = useSharedValue(0);
   // How far this item moves to make room, as the dragged one hovers. Back to 0 at once when the drag is over.
@@ -82,7 +79,7 @@ export function SortCell({ item, look = "row", style, children }: { item: SortIt
       const lifted = sorter.lifted.value;
       const by = sorter.place.value - (m.at[indexOf(m.items, key)] ?? 0);
       return {
-        transform: [{ translateX: across ? by : 0 }, { translateY: across ? 0 : by }, { scale: 1 + (DRAG.LIFT_SCALE - 1) * lifted }],
+        transform: [{ translateX: 0 }, { translateY: by }, { scale: 1 + (DRAG.LIFT_SCALE - 1) * lifted }],
         zIndex: 10,
         borderRadius: card ? radius.md * lifted : radius.pill,
         backgroundColor: card ? colors.raised : "transparent",
@@ -90,7 +87,7 @@ export function SortCell({ item, look = "row", style, children }: { item: SortIt
       };
     }
     return {
-      transform: [{ translateX: across ? shift.value : 0 }, { translateY: across ? 0 : shift.value }, { scale: 1 }],
+      transform: [{ translateX: 0 }, { translateY: shift.value }, { scale: 1 }],
       zIndex: 0,
       borderRadius: card ? 0 : radius.pill,
       backgroundColor: card && active && zone && sorter.zone.value === zone ? colors.surface : "transparent",
@@ -107,7 +104,6 @@ export function SortCell({ item, look = "row", style, children }: { item: SortIt
 /** What can be dragged: the pan that waits for a rest and then a move (see the top of BotBoard.tsx). */
 export function SortHandle({ itemKey, disabled, inset, children }: { itemKey: string; disabled?: boolean; inset?: boolean; children: ReactNode }) {
   const sorter = use(SorterContext)!;
-  const across = sorter.across;
   const down = useSharedValue({ t: 0, x: 0, y: 0 });
   const pan = usePanGesture({
     manualActivation: true,
@@ -131,11 +127,11 @@ export function SortHandle({ itemKey, disabled, inset, children }: { itemKey: st
     },
     onActivate: (event) => {
       "worklet";
-      sorter.begin(itemKey, across ? event.absoluteX : event.absoluteY);
+      sorter.begin(itemKey, event.absoluteY);
     },
     onUpdate: (event) => {
       "worklet";
-      sorter.move(across ? event.absoluteX : event.absoluteY);
+      sorter.move(event.absoluteY);
     },
     onFinalize: () => {
       "worklet";
@@ -153,11 +149,11 @@ export function SortHandle({ itemKey, disabled, inset, children }: { itemKey: st
 /**
  * The drag of one list. `build` makes the list's items, and is told when one is being dragged so
  * it can show a group that is empty. `scroll` is what scrolls along the list (its `edges` are the
- * screen's two ends a finger can reach, as `top` and `bottom` also for a row that runs across).
+ * screen's two ends a finger can reach).
  * `onDrop` gets the dragged item's key, the group it landed in, and its place among that group's
  * other rows.
  */
-export function useSorter<I extends SortItem>({ build, across = false, scroll, onDrop, onDragging }: { build: (dragging: boolean) => I[]; across?: boolean; scroll: BoardScroll; onDrop: (key: string, zone: string, index: number) => void; onDragging?: (on: boolean) => void }) {
+export function useSorter<I extends SortItem>({ build, scroll, onDrop, onDragging }: { build: (dragging: boolean) => I[]; scroll: BoardScroll; onDrop: (key: string, zone: string, index: number) => void; onDragging?: (on: boolean) => void }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const items = build(!!dragging);
 
@@ -179,8 +175,8 @@ export function useSorter<I extends SortItem>({ build, across = false, scroll, o
   };
   useLayoutEffect(() => sync(items));
   const measure = (key: string, event: LayoutChangeEvent) => {
-    const { x, y, width, height } = event.nativeEvent.layout;
-    frames.current.set(key, across ? { at: x, size: width } : { at: y, size: height });
+    const { y, height } = event.nativeEvent.layout;
+    frames.current.set(key, { at: y, size: height });
     sync(items);
   };
 
@@ -281,11 +277,11 @@ export function useSorter<I extends SortItem>({ build, across = false, scroll, o
     const next = Math.max(0, Math.min(scroll.max.value, scroll.offset.value + speed));
     if (next === scroll.offset.value) return;
     scroll.offset.value = next;
-    scrollTo(scroll.ref, across ? next : 0, across ? 0 : next, false);
+    scrollTo(scroll.ref, 0, next, false);
     track();
   }, false);
   useEffect(() => () => autoScroll.setActive(false), [autoScroll]);
 
-  const sorter: Sorter = { across, model, active, after, zone, place, lifted, begin, move, end, measure };
+  const sorter: Sorter = { model, active, after, zone, place, lifted, begin, move, end, measure };
   return { sorter, items, dragging: !!dragging };
 }

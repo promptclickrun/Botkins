@@ -74,6 +74,31 @@ test("every request type: the first is answered in Main, and each other one open
   assert.equal(calls.length, list("b").length - 2, "each item once, but for the one answered here and Main's own");
 });
 
+test("everything else Inbox held opens its exact original too: cards, apps to reconnect, failures, reviews, flows and updates", async (t) => {
+  const action = (key: string, kind: string, extra = {}) => ({ inboxActions: [{ key, kind, time: now, at: 2, ...extra }] });
+  const { calls, FaceAttention } = load({
+    requests: [ask("first", "permission", { time: now - 9000 })],
+    workflowRuns: [{ ...run, hostId: "one" }],
+    chats: [chat("main-a", { main: true, botId: "a" }), chat("app", { botId: "a", ...action("gmail", "connection") }), chat("form", { botId: "a", ...action("form", "form") }),
+      chat("optional", { botId: "a", ...action("pick", "question", { optional: true }) }), chat("broke", { botId: "a", unread: true })],
+    runs: [{ id: "r", chatId: "broke", time: now, status: "Failed", detail: "No network" }],
+    tasks: [{ id: "stuck", title: "Blocked job", status: "blocked", botId: "a", updatedAt: now },
+      { id: "shared", title: "Shared review", status: "review", sharedReview: true, projectId: "p", botId: "a", updatedAt: now }],
+    board: [{ id: "gone-bot", kind: "feed", status: "open", read: false, botId: "deleted", title: "News", createdAt: now }],
+  });
+  const { root, unmount } = await mount(el(FaceAttention, { bot: bots[0], mainId: "main-a" }));
+  t.after(unmount);
+  const more = find(root.root, "Button").find((button) => /^Show \d+ more$/.test(button.props.title));
+  await act(async () => more!.props.onPress());
+  // The flow is decided here, and its own link opens the run.
+  find(root.root, "Tap").find((tap) => tap.props.accessibilityLabel === "Open Invoices")!.props.onPress();
+  for (const row of rows(root.root)) row.props.onPress();
+  const opened = calls.join("\n");
+  for (const want of ["chat app@2", "chat form@2", "chat optional@2", "chat broke", '"/task/[id]","params":{"id":"stuck"}',
+    '"/work/tasks","params":{"projectId":"p","taskId":"shared"}', '"/inbox-update","params":{"id":"gone-bot"}']) assert.ok(opened.includes(want), want + " in\n" + opened);
+  assert.match(opened, /"\/workflow\/\[id\]","params":\{"id":"flow","runId":"run"\}/);
+});
+
 test("a flow is approved or rejected by its own run and step", async (t) => {
   const { calls, FaceAttention } = load({ workflowRuns: [run] });
   const { root, unmount } = await mount(el(FaceAttention, { bot: bots[0], mainId: "main-a", openBot: () => {} }));

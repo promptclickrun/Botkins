@@ -250,15 +250,15 @@ export default function RootLayout() {
             <Stack.Protected guard={paired} redirectTo="/welcome">
               <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="first-run" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
-              {["chats", "channels", "bots", "spaces", "market/index", "work/index", "brief"].map(name => <Stack.Screen key={name} name={name} options={destination} />)}
+              {["chats", "channels", "bots", "spaces", "market/index", "work/index"].map(name => <Stack.Screen key={name} name={name} options={destination} />)}
               {/* Addresses from before Face: each hands over to the page that has its place now. */}
-              {["conversation", "studio", "all", "place/[id]"].map(name => <Stack.Screen key={name} name={name} options={{ headerShown: false, animation: "none" }} />)}
+              {["brief", "conversation", "studio", "all", "place/[id]"].map(name => <Stack.Screen key={name} name={name} options={{ headerShown: false, animation: "none" }} />)}
               <Stack.Screen name="inbox-update" options={half} />
               {/* Face Home, the roster of bots (src/features/face). A chat opens over it as /main. */}
               <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
               {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
               <Stack.Screen name="face-profile" options={half} />
-              {/* The person's to-dos and alarms, from the primary bot's profile (src/features/face/FaceTodos.tsx). */}
+              {/* The person's to-dos and alarms, from the primary bot's profile or Search (src/features/face/FaceTodos.tsx). */}
               <Stack.Screen name="face-todos" options={destination} />
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, ...(flying ? { animation: "none" as const } : {}) }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>

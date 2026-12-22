@@ -94,7 +94,7 @@ function BotList({ bots, multi, picked, busy, blocked, choose }: {
 export default function NewChat() {
   const { colors } = useTheme();
   // `project`: "New chat in this project" on a project's page starts with it chosen.
-  const { botId, project, inbox, fromThreads } = useLocalSearchParams<{ botId?: string; project?: string; inbox?: Kind; fromThreads?: string }>();
+  const { botId, project, fromThreads } = useLocalSearchParams<{ botId?: string; project?: string; fromThreads?: string }>();
   const navigation = useNavigation();
   const access = useWorkAccess();
   const allBots = useBots();
@@ -102,10 +102,10 @@ export default function NewChat() {
   const defaultProject = useChatPrefs(state => state.defaultProject);
   const canChat = useCan("chats", "create");
   const canCreate = useCan("agents", "create");
-  const [kind, setKind] = useState<Kind>(inbox === "group" ? "group" : "one");
+  const [kind, setKind] = useState<Kind>("one");
   const unified = useApp(state => state.unified);
   const connected = useApp(state => state.synced && state.link === "online");
-  const choices = useMemo(() => (inbox || unified) && inboxChatChoices(allBots, access), [allBots, access, inbox, unified]);
+  const choices = useMemo(() => unified && inboxChatChoices(allBots, access), [allBots, access, unified]);
   const bots = useMemo(() => {
     const shown = choices ? choices[kind] : allBots.filter((bot) => !bot.hidden || bot.id === botId);
     return [...shown].sort((a, b) => Number(b.id === botId) - Number(a.id === botId) || Number(!!b.pinned) - Number(!!a.pinned));
@@ -154,7 +154,7 @@ export default function NewChat() {
   const chooseKind = (next: Kind) => {
     if (next === kind || busy) return;
     setKind(next);
-    if (inbox || next === "one") setKeys([]);
+    if (next === "one") setKeys([]);
     if (next === "group" && (chosen?.folder || chosen?.folders?.length)) chooseProject(null);
   };
   const blocked = (bot: Bot) => {

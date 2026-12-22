@@ -234,7 +234,7 @@ A risky approval opens the app and asks for Face ID first. Nothing secret is eve
 
 **Mission Control** is a native medium Home Screen widget on iOS 17 and later. Add it from
 the Botkins widget gallery. It follows the computer in use, or the included computers in
-unified view. `src/state/mission.ts` uses the Home and Inbox selectors on each synced, online
+unified view. `src/state/mission.ts` uses the same selectors as Home and Work on each synced, online
 computer. It shows the newest pending decision first, then active work (including private
 Main chats), then a task completed in the past 24 hours. Otherwise the observatory is quiet.
 The footer can show a recent task while another item is active. A partial view does not claim
