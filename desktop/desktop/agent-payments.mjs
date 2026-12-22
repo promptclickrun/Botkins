@@ -973,11 +973,11 @@ export class AgentPayments {
       ? this.ws.merchant.bindPurchase(state.merchantHandle, ctx, true).receipt(AbortSignal.timeout(8000))
       : this.#inspect(state, "receipt");
     let id = confirmedOrderId(state.order, receipt);
-    const deadline = Date.now() + 2500;
+    const deadline = Date.now() + 8000;
     // A one-page checkout often paints the confirmation after the click
     // returns. Only the initial browser submission gets these read-only probes.
     const signal = state.controller.signal;
-    for (const ms of waitForPage && state.browserDeviceId === "native" ? [0, 350, 850] : [0]) {
+    for (const ms of waitForPage && state.browserDeviceId === "native" ? [0, 350, 850, 2500, 3500] : [0]) {
       if (id || state.orderId) break;
       if (ms) {
         if (Date.now() + ms > deadline || state.task?.stopped) break;

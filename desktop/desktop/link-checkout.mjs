@@ -122,7 +122,9 @@ export function confirmedOrderId(order, receipt) {
       receipt.merchantAccountId !== order.merchantAccountId || receipt.amount !== order.amount ||
       receipt.currency?.toLowerCase() !== order.currency || typeof receipt.orderId !== "string" ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(receipt.orderId) || redactPaymentSecrets(receipt.orderId) !== receipt.orderId ||
-      /\d{12,}/.test(receipt.orderId)) return null;
+      // Stores such as GameStop use 16-digit order numbers. Refuse only card shapes.
+      (/^[2-6]\d{11,18}$/.test(receipt.orderId) && [...receipt.orderId].reverse()
+        .reduce((sum, c, i) => sum + (i % 2 ? (c * 2 > 9 ? c * 2 - 9 : c * 2) : +c), 0) % 10 === 0)) return null;
   try { checkOrderTerms(order, receipt); } catch { return null; }
   return receipt.orderId;
 }
