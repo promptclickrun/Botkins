@@ -302,4 +302,12 @@ test("an explicit dispatch and the current expired connection survive pagination
   assert.deepEqual(project(messages, runs), []);
   runs.push({ id: "stale", chatId: "c", connects: [{ ...card, status: "expired", updatedAt: 1 }] });
   assert.deepEqual(project(messages, runs), []);
+  // Not now clears the app's row, an earlier expired card included. A card its bot took back only clears its own.
+  card.status = "expired";
+  assert.equal(project(messages, runs).length, 1);
+  card.status = "dismissed";
+  assert.deepEqual(project(messages, runs), []);
+  card.status = "withdrawn";
+  runs.pop();
+  assert.deepEqual(project(messages, runs), []);
 });

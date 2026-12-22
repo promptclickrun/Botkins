@@ -284,6 +284,9 @@ const TOPIC_CHANNEL = "topic-channel-v1";
 const CHAT_GOAL = "chat-goal-v1";
 const CHAT_PLAN = "chat-plan-v1";
 const MARKDOWN_FILES = "markdown-files-v1";
+/** A chat's Connect card can be dismissed, and its bot can take it back (desktop/connects.mjs). */
+const CONNECT_DISMISS = "connect-dismiss-v1";
+CAPABILITIES.push(CONNECT_DISMISS);
 const ORCHESTRATION_RULES = 'orchestration-rules-v1';
 CAPABILITIES.push(ORCHESTRATION_RULES);
 CAPABILITIES.push(TOPIC_CHANNEL);
@@ -317,6 +320,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
+    (name !== CONNECT_DISMISS || methods.has("composio.cardDismiss")) &&
     (name !== IMPROVEMENT.capability || FOLLOWING_METHODS.every(call => methods.has(call))) &&
     (name !== LEARNING_POLICY_CAP || ["learningPolicy", "setLearningPolicy"].every(call => methods.has(call))) &&
     (name !== PROJECT_NOTEBOOK || NOTEBOOK_METHODS.every(call => methods.has(call))) &&

@@ -483,9 +483,10 @@ export function composioHandlers(workspace, options) {
     "composio.accounts": (slugs) => apps.accounts(slugs),
     "composio.connect": (slug) => apps.connect(slug),
     "composio.removeAccount": (slug, accountId) => apps.removeAccount(slug, accountId).then(() => undefined),
-    // A chat's Connect card (desktop/connects.mjs): start or join its sign-in, and look again.
+    // A chat's Connect card (desktop/connects.mjs): start or join its sign-in, look again, and close it.
     "composio.cardOpen": (chatId, cardId) => cards().open(chatId, cardId),
     "composio.cardCheck": (chatId, cardId) => cards().check(chatId, cardId),
+    "composio.cardDismiss": (chatId, cardId) => cards().dismiss(chatId, cardId),
   };
   for (const name of COMPOSIO_METHODS) if (!handlers[name]) throw new Error("composio.mjs has no handler for " + name + ".");
   return handlers;

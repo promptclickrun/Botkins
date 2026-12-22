@@ -1,0 +1,10 @@
+[
+  {
+    "source": "desktop/desktop/inbox-actions.mjs",
+    "client": "Host",
+    "route": "Inbox and Needs you > expired app connection",
+    "test": "desktop/test/inbox-actions.test.mjs",
+    "action": "Dismiss an expired card that has an older expired card for the same app, then withdraw a card.",
+    "outcome": "The pending connection item goes away in both cases. After a dismissal the older card does not come back in its place."
+  }
+]

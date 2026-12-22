@@ -98,10 +98,10 @@ export const AGENT_METHODS = ["agents.browse", "agents.template"];
  * computer's own Composio tool and its sign-in (desktop/composio.mjs). A phone signs in to Composio
  * itself; these are for a window that uses this computer from another one.
  *
- * "composio.cardOpen" and "composio.cardCheck" are a chat's Connect card (desktop/connects.mjs): they
+ * "composio.cardOpen", "composio.cardCheck" and "composio.cardDismiss" ("connect-dismiss-v1") are a chat's Connect card (desktop/connects.mjs): they
  * name a chat and a card, never an app's page or account.
  */
-export const COMPOSIO_METHODS = ["composio.catalog", "composio.connected", "composio.accounts", "composio.connect", "composio.removeAccount", "composio.cardOpen", "composio.cardCheck"];
+export const COMPOSIO_METHODS = ["composio.catalog", "composio.connected", "composio.accounts", "composio.connect", "composio.removeAccount", "composio.cardOpen", "composio.cardCheck", "composio.cardDismiss"];
 
 /**
  * The view of an MCP App in a chat ("mcp-apps-v1", desktop/mcp-apps.mjs): what it shows, and the calls
@@ -950,6 +950,7 @@ function marketArgs(method, args) {
       return [first, args[1]];
     case "composio.cardOpen":
     case "composio.cardCheck":
+    case "composio.cardDismiss":
       if (!CARD_ID.test(first ?? "") || !CARD_ID.test(args[1] ?? "")) refuse("That card can't be found.");
       return [first, args[1]];
     default:

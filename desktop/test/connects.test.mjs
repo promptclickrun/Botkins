@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { ComposioError, MCP_URL } from "../desktop/composio.mjs";
 import { ATTEMPT_MS, Connects } from "../desktop/connects.mjs";
+import { REMOTE_METHODS } from "../desktop/link/methods.mjs";
+import { chatPart, runPart } from "../desktop/link/parts.mjs";
+import { authorize, defaultTeam } from "../desktop/link/team.mjs";
+import { linkCapabilities } from "../desktop/runtime.mjs";
 
 const PAGE = "https://connect.composio.dev/link/ln_secret";
 const CATALOG = {
@@ -15,6 +19,10 @@ const CATALOG = {
   categories: [],
   toolkits: [
     { slug: "github", name: "GitHub", description: "", logo: "https://logos.composio.dev/api/github", categories: [], noAuth: false },
+    { slug: "gmail", name: "Gmail", description: "", logo: null, categories: [], noAuth: false },
+    { slug: "slack", name: "Slack", description: "", logo: null, categories: [], noAuth: false },
+    { slug: "notion", name: "Notion", description: "", logo: null, categories: [], noAuth: false },
+    { slug: "linear", name: "Linear", description: "", logo: null, categories: [], noAuth: false },
     { slug: "hackernews", name: "Hacker News", description: "", logo: null, categories: [], noAuth: true },
   ],
 };
@@ -75,8 +83,9 @@ function setup(t, { clock = { now: 1_000_000 } } = {}) {
     const task = { stopped: false };
     ws.active.set(chatId, task);
     const tools = connects.tools(bot, ws.chat(chatId), run, task);
-    const call = async (app) => JSON.parse(await tools[0].handler({ app }));
-    return { chatId, run, task, tools, call, done: () => ws.active.delete(chatId) };
+    const call = async (app, more) => JSON.parse(await tools[0].handler({ app, ...more }));
+    const withdraw = async (args) => JSON.parse(await tools[1].handler(args));
+    return { chatId, run, task, tools, call, withdraw, done: () => ws.active.delete(chatId) };
   };
   return { ws, connects, composio: ws.composio, bot, turn, sent, clock };
 }
@@ -112,7 +121,7 @@ test("the bot gets a card only for an app that needs connecting, and the card ho
 
 test("the tool is there only when this bot's turn may use the computer's Composio tool", (t) => {
   const { ws, connects, bot, turn } = setup(t);
-  assert.equal(turn().tools.length, 1);
+  assert.deepEqual(turn().tools.map((tool) => tool.name), ["request_app_connection", "withdraw_app_connection"]);
   bot.mcpOff = ["composio"];
   assert.equal(turn().tools.length, 0);
   bot.mcpOff = [];
@@ -381,4 +390,266 @@ test("without Composio's sign-in the card says to sign in, and comes back once i
   composio.signedIn = true;
   assert.equal((await connects.check(chatId, asked.card)).status, "needed");
   await assert.rejects(connects.open(chatId, "nope"), /can't be found/);
+});
+
+test("dismissing a card settles it for good: no look, lost access or restart brings Connect back", async (t) => {
+  for (const from of ["needed", "sign_in", "failed", "expired", "unavailable"]) {
+    const { ws, connects, composio, bot, turn, sent } = setup(t);
+    const { chatId, run, call, done } = turn();
+    const card = (await call("github")).card;
+    done();
+    run.connects[0].status = from;
+    const answer = connects.dismiss(chatId, card);
+    assert.deepEqual([answer.status, answer.closed], ["unavailable", "dismissed"], "the answer has a state older apps can draw");
+    assert.equal(run.connects[0].status, "dismissed", "the saved card keeps the real one");
+
+    const looks = composio.calls.connection;
+    await connects.check(chatId, card);
+    bot.mcpOff = ["composio"];
+    await connects.check(chatId, card);
+    bot.mcpOff = [];
+    ws.connects.close();
+    const after = new Connects(ws, { delay: () => 60 * 60_000 });
+    t.after(() => after.close());
+    assert.equal((await after.check(chatId, card)).closed, "dismissed");
+    assert.equal(run.connects[0].status, "dismissed", "from " + from);
+    assert.equal(composio.calls.connection, looks, "Composio isn't asked");
+    assert.equal(sent.length, 0, "dismissing starts no turn");
+  }
+});
+
+test("dismissing during sign-in stops the attempt; a sign-in that finishes late connects the app but never continues the chat", async (t) => {
+  const { connects, composio, turn, sent } = setup(t);
+  const { chatId, run, call, done } = turn();
+  const card = (await call("github")).card;
+  done();
+  await connects.open(chatId, card);
+  assert.equal(connects.attempts.size, 1);
+  connects.dismiss(chatId, card);
+  assert.equal(connects.attempts.size, 0);
+  assert.deepEqual(composio.calls.removed, [], "the account is left alone: its page may be finishing now");
+
+  composio.accounts.github[0].status = "active";
+  await connects.look("github", "composio");
+  await connects.check(chatId, card);
+  assert.equal(run.connects[0].status, "dismissed");
+  assert.equal(sent.length, 0);
+  // The app is connected all the same: the bot's next request says so, and pressing Connect after all goes on.
+  assert.equal((await turn().call("github")).status, "connected");
+  assert.equal((await connects.open(chatId, card)).status, "connected");
+  assert.equal(sent.length, 1);
+  // Not now after that never disconnects it.
+  assert.equal(connects.dismiss(chatId, card).status, "connected");
+  assert.deepEqual(composio.calls.removed, []);
+});
+
+test("a look that is under way when the card is dismissed changes nothing", async (t) => {
+  for (const pressed of [true, false]) {
+    const { connects, composio, turn, sent } = setup(t);
+    const { chatId, run, call, done } = turn();
+    const card = (await call("github")).card;
+    done();
+    if (pressed) await connects.open(chatId, card);
+    const release = Promise.withResolvers();
+    composio.connection = async () => (await release.promise, { status: "active", accounts: [{ id: "ca_new", status: "active" }] });
+    const look = connects.check(chatId, card);
+    connects.dismiss(chatId, card);
+    release.resolve();
+    assert.equal((await look).closed, "dismissed");
+    assert.equal(run.connects[0].status, "dismissed");
+    assert.equal(sent.length, 0);
+  }
+});
+
+test("two chats share one attempt: dismissing one card leaves the other's sign-in going", async (t) => {
+  const { connects, composio, turn, sent } = setup(t);
+  const first = turn();
+  const second = turn();
+  const a = (await first.call("github")).card;
+  const b = (await second.call("github")).card;
+  first.done();
+  second.done();
+  await Promise.all([connects.open(first.chatId, a), connects.open(second.chatId, b)]);
+  connects.dismiss(first.chatId, a);
+  assert.equal(connects.attempts.size, 1);
+  composio.accounts.github[0].status = "active";
+  assert.equal((await connects.check(second.chatId, b)).status, "connected");
+  assert.equal(first.run.connects[0].status, "dismissed");
+  assert.deepEqual(sent.map((item) => item.chatId), [second.chatId]);
+
+});
+
+test("Not now and Connect at the same moment: the later press decides", async (t) => {
+  {
+    const { connects, composio, turn, sent } = setup(t);
+    const { chatId, run, call, done } = turn();
+    const card = (await call("github")).card;
+    done();
+    const opening = connects.open(chatId, card);
+    connects.dismiss(chatId, card);
+    const state = await opening;
+    assert.deepEqual([state.closed, state.url], ["dismissed", undefined], "no page opens for a dismissed card");
+    assert.equal(composio.calls.connect, 0);
+    assert.equal(run.connects[0].status, "dismissed");
+    assert.equal(connects.attempts.size, 0);
+    assert.equal(sent.length, 0);
+  }
+  {
+    // Connect, Not now, then Connect again before the first press has its answer.
+    const { connects, composio, turn } = setup(t);
+    const { chatId, run, call, done } = turn();
+    const card = (await call("github")).card;
+    done();
+    const first = connects.open(chatId, card);
+    connects.dismiss(chatId, card);
+    const second = connects.open(chatId, card);
+    const [one, two] = await Promise.all([first, second]);
+    assert.equal(one.url, undefined, "the press that was dismissed opens no page");
+    assert.deepEqual([two.status, two.url], ["waiting", PAGE]);
+    assert.equal(run.connects[0].status, "waiting");
+    assert.equal(composio.calls.connect, 1);
+  }
+  {
+    // Connected a moment before Not now arrives: it stays connected, and the chat continued once.
+    const { connects, composio, turn, sent } = setup(t);
+    const { chatId, call, done } = turn();
+    const card = (await call("github")).card;
+    done();
+    await connects.open(chatId, card);
+    composio.accounts.github[0].status = "active";
+    await connects.check(chatId, card);
+    assert.equal(connects.dismiss(chatId, card).status, "connected");
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("the bot hears once that its card was dismissed, and asks again only when the person brings the app up", async (t) => {
+  const clock = { now: 1_000_000 };
+  const { ws, connects, bot, turn, sent } = setup(t, { clock });
+  const { chatId, run, call } = turn();
+  const chat = ws.chat(chatId);
+  const card = (await call("github")).card;
+  assert.equal(connects.dismissals(bot, chat), "");
+  connects.dismiss(chatId, card);
+  assert.equal(sent.length, 0);
+  assert.equal(connects.dismissals({ id: "other-bot" }, chat), "", "another bot isn't told of it");
+  assert.match(connects.dismissals(bot, chat), /dismissed your card to connect GitHub/);
+  assert.equal(connects.dismissals(bot, chat), "", "once");
+
+  const again = await call("github");
+  assert.equal(again.status, "dismissed");
+  assert.match(again.message, /person_asked/);
+  // The bot can't claim it: the person hasn't written since.
+  assert.equal((await call("github", { person_asked: true })).status, "dismissed");
+  chat.messages.push({ role: "user", text: "Connect GitHub after all", time: clock.now + 1 });
+  clock.now += 2;
+  assert.equal((await call("github")).status, "dismissed");
+  assert.equal((await call("github", { person_asked: true })).status, "needed");
+  assert.deepEqual(run.connects.map((item) => item.status), ["dismissed", "needed"]);
+  // Another chat was never told no.
+  assert.equal((await turn().call("github")).status, "needed");
+});
+
+test("the bot takes back its own card in a later turn, and says why", async (t) => {
+  const { ws, connects, composio, bot, turn, sent } = setup(t);
+  const { chatId, run, call, done } = turn();
+  const card = (await call("github")).card;
+  done();
+  await connects.open(chatId, card);
+  const later = { id: "later", chatId, status: "Working" };
+  ws.state.runs.unshift(later);
+  const task = { stopped: false };
+  ws.active.set(chatId, task);
+  const [request, withdraw] = connects.tools(bot, ws.chat(chatId), later, task);
+  assert.equal(JSON.parse(await withdraw.handler({ app: "github", reason: "You meant\nGmail." })).status, "withdrawn");
+  assert.deepEqual([run.connects[0].status, run.connects[0].note], ["withdrawn", "No longer needed: You meant Gmail."]);
+  assert.equal(connects.attempts.size, 0);
+  // Its sign-in finishing late doesn't continue the chat, and an old Connect press does nothing.
+  composio.accounts.github[0].status = "active";
+  assert.equal((await connects.check(chatId, card)).closed, "withdrawn");
+  assert.equal((await connects.open(chatId, card)).closed, "withdrawn");
+  assert.equal(sent.length, 0);
+  assert.equal(JSON.parse(await withdraw.handler({ card })).message, "That card is already closed.");
+  // A card taken back is not a no from the person.
+  composio.accounts.github = [];
+  assert.equal(JSON.parse(await request.handler({ app: "github" })).status, "needed");
+  ws.active.delete(chatId);
+});
+
+test("a correction leaves one card, and closed cards leave room for new ones", async (t) => {
+  const { composio, turn } = setup(t);
+  const { run, call, withdraw } = turn();
+  const wrong = (await call("gmail")).card;
+  assert.equal((await call("github", { replace: "gmail" })).status, "needed");
+  assert.deepEqual(run.connects.map((card) => [card.toolkit, card.status]), [["gmail", "withdrawn"], ["github", "needed"]]);
+  assert.equal(run.connects[0].id, wrong);
+  // A correction to an app that is connected already leaves none.
+  composio.accounts.slack = [{ id: "ca_s", status: "active" }];
+  assert.equal((await call("slack", { replace: run.connects[1].id })).status, "connected");
+  assert.ok(run.connects.every((card) => card.status === "withdrawn"));
+  composio.accounts.slack = [];
+  // One that can't be made leaves the first card where it was.
+  await call("gmail");
+  await assert.rejects(call("nosuchapp", { replace: "gmail" }), /no app called/);
+  assert.equal(run.connects.at(-1).status, "needed");
+  for (const app of ["github", "slack", "notion"]) await call(app);
+  await assert.rejects(call("linear"), /at most four/);
+  assert.equal((await call("linear", { replace: "notion" })).status, "needed", "a replacement takes the place of the card it closes");
+  await withdraw({ app: "linear" });
+  assert.equal((await call("notion")).status, "needed");
+});
+
+test("a bot can't take back or replace another bot's card, or one in another chat", async (t) => {
+  const { ws, connects, bot, turn } = setup(t);
+  const here = turn();
+  const there = turn();
+  const card = (await here.call("github")).card;
+  await assert.rejects(there.withdraw({ card }), /no Connect card/);
+  await assert.rejects(there.withdraw({ app: "github" }), /no Connect card/);
+  await assert.rejects(there.call("gmail", { replace: card }), /no Connect card/);
+  assert.equal(there.run.connects, undefined, "a refused correction shows no card");
+  const chat = ws.chat(here.chatId);
+  const other = { ...bot, id: "other-bot" };
+  assert.throws(() => connects.withdraw(other, chat, "github"), /no Connect card/);
+  await assert.rejects(here.withdraw({}), /Name the card/);
+  // Cards from before they named their bot: a one-bot chat's are its bot's, a group's are nobody's.
+  delete here.run.connects[0].botId;
+  chat.botIds = [bot.id, other.id];
+  assert.throws(() => connects.withdraw(bot, chat, "github"), /no Connect card/);
+  delete chat.botIds;
+  assert.throws(() => connects.withdraw(other, chat, "github"), /no Connect card/);
+  assert.equal(connects.withdraw(bot, chat, "github").status, "withdrawn");
+});
+
+test("older apps are sent a closed card as one they draw without a Connect button", async (t) => {
+  const { ws, connects, turn } = setup(t);
+  const { chatId, run, call, withdraw, done } = turn();
+  connects.dismiss(chatId, (await call("github")).card);
+  await call("gmail");
+  await withdraw({ app: "gmail" });
+  await call("slack");
+  connects.dismissals(ws.state.bots[0], ws.chat(chatId));
+  const live = runPart(ws.state, chatId).connects;
+  assert.deepEqual(live.map(({ status, closed, note }) => ({ status, closed, note })), [
+    { status: "unavailable", closed: "dismissed", note: "Dismissed" },
+    { status: "unavailable", closed: "withdrawn", note: "No longer needed" },
+    { status: "needed", closed: undefined, note: undefined },
+  ]);
+  assert.ok(live.every((card) => !("told" in card)));
+  done();
+  run.status = "Done";
+  ws.chat(chatId).messages.push({ role: "assistant", text: "Press Connect.", runId: run.id, time: 2 });
+  assert.deepEqual(chatPart(ws.state, chatId).runs[0].connects, live, "the same in the transcript");
+  assert.equal(run.connects[0].status, "dismissed", "the saved card is untouched");
+});
+
+test("Not now is the owner's alone, and only a computer that carries it says so", () => {
+  const args = ["chat-1", "card-1"];
+  assert.ok(REMOTE_METHODS.has("composio.cardDismiss"));
+  const team = defaultTeam();
+  team.members.push({ id: "m1", name: "Sam", groupId: team.groups[0].id });
+  assert.match(authorize({ kind: "member", memberId: "m1", name: "Sam" }, team, "composio.cardDismiss", args), /owner/i);
+  assert.equal(authorize({ kind: "owner" }, team, "composio.cardDismiss", args), "");
+  assert.ok(linkCapabilities().includes("connect-dismiss-v1"));
+  assert.ok(!linkCapabilities(new Set([...REMOTE_METHODS].filter((name) => name !== "composio.cardDismiss"))).includes("connect-dismiss-v1"));
 });

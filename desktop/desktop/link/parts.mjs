@@ -259,9 +259,21 @@ function leanAgents(run) {
   return { agents: run.agents.map(({ spec: _spec, messages: _messages, queued: _queued, held: _held, ...agent }) => agent) };
 }
 
+/**
+ * A chat's Connect card as clients are sent it ("connect-dismiss-v1", desktop/connects.mjs). An app
+ * from before that would offer Connect again for a state it doesn't know. So a card the person
+ * dismissed or its bot took back goes out as "unavailable", which every app draws as its note with
+ * no button, and `closed` holds the real state.
+ */
+export function connectPart(card) {
+  const { told: _told, ...rest } = card;
+  return card.status === "dismissed" || card.status === "withdrawn" ? { ...rest, status: "unavailable", closed: card.status } : rest;
+}
+
 function runDetail(run) {
   return {
     ...run,
+    ...(run.connects && { connects: run.connects.map(connectPart) }),
     ...leanAgents(run),
     ...(run.usage && { usage: cleanUsage(run) }),
     ...(run.steps && { steps: run.steps.map(clippedStep) }),

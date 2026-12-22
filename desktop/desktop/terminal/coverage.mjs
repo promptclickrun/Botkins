@@ -286,6 +286,7 @@ export const WORKSPACE = {
   "composio.removeAccount": cmd("apps remove"),
   // A chat's Connect card: `apps connect <app> --chat <chat>` presses Connect on that chat's card and waits for it.
   ...each("composio.cardOpen composio.cardCheck", cmd("apps connect")),
+  "composio.cardDismiss": cmd("apps dismiss"),
   // An MCP App's view in a chat: what it shows and what it asks of its own server, while the window or a phone shows it.
   ...each("mcpApps.view mcpApps.callTool mcpApps.readResource", no("window's own")),
   // ── Tools (MCP servers) and skills ──
@@ -1101,6 +1102,7 @@ export const CHANGES = {
   // ── Marketplace › Apps (control-apps.mjs) ──
   // By the app's slug: never the page to sign in on, an account's id or its email.
   "apps.connect": (args, value) => (value?.chat ? value.slug + " (chat " + value.chat + ")" : (value?.slug ?? args?.[0])),
+  "apps.dismiss": (args, value) => (value?.slug ?? args?.[0]) + " (chat " + (value?.chat ?? args?.[1]) + ")",
   "apps.remove": (args, value) => value?.slug ?? args?.[0],
   // Profile state never includes the bearer token or browser verifier. These calls still log as
   // account changes because finishing/binding can update the hosted computer directory.

@@ -2229,14 +2229,15 @@ export class McpApps {
       }
       try {
         const state = await this.ws.connects.request(bot, chat, run, slug);
-        told[slug] = { status: state.status, ...(state.card && { card: state.card }) };
+        told[slug] = { status: state.status, ...(state.card && { card: state.card }), ...(state.status === "dismissed" && { message: state.message }) };
       } catch (error) {
         told[slug] = { status: "not_shown", error: String(error?.message ?? error).slice(0, 160) };
       }
     }
+    const shown = waiting.some(([slug]) => told[slug].card);
     return JSON.stringify({
       results: told,
-      message: "Botkins shows a Connect card in the chat for each app that needs it. Don't share a connection link. End your reply by telling the person to press Connect; the chat continues by itself once the app is connected.",
+      message: !shown ? "No Connect card was shown. Don't share a connection link." : "Botkins shows a Connect card in the chat for each app that needs it. Don't share a connection link. End your reply by telling the person to press Connect; the chat continues by itself once the app is connected.",
     });
   }
 

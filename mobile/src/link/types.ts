@@ -1195,8 +1195,10 @@ export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: s
  * Composio. unavailable: the chat's bot can no longer use Composio.
  */
 export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable";
-export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; note?: string; updatedAt: number; resumed?: boolean };
-export type ConnectCardState = { card: string; app: string; status: ConnectStatus; note?: string };
+/** The person pressed Not now, or the bot took its card back ("connect-dismiss-v1"). `status` is then "unavailable", which older apps draw without a button. */
+export type ConnectClosed = "dismissed" | "withdrawn";
+export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; closed?: ConnectClosed; note?: string; updatedAt: number; resumed?: boolean };
+export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 /** The card of a tool with an MCP App view (the computer's desktop/mcp-apps.mjs): what anyone in the chat may see. */
 export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
 /** A tool's result as MCP gives it: `content` is what the model read; the view also gets the rest. */
@@ -4469,6 +4471,8 @@ export type Calls = {
   "composio.cardOpen"(chatId: string, cardId: string): ConnectCardState & { url?: string };
   /** Looks at the card again (back from the browser); the computer goes on with the chat once the app is connected. */
   "composio.cardCheck"(chatId: string, cardId: string): ConnectCardState;
+  /** Not now ("connect-dismiss-v1"): closes the card on every device, and stops its sign-in unless another card uses it. Never starts a turn. */
+  "composio.cardDismiss"(chatId: string, cardId: string): ConnectCardState;
   // ---- The view of an MCP App in a chat ("mcp-apps-v1", the computer's desktop/mcp-apps.mjs)
   /** What the view is shown with; `html` asks for the page too. Showing it never runs the tool again. */
   "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): McpAppView;
