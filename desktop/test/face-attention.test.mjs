@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { attentionOf, mainOf } from "../src/face/attention.ts";
-import { attentionStatus, countAttention, elsewhere, waitingBots } from "../src/shared/faceAttention.ts";
+import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots } from "../src/shared/faceAttention.ts";
 
 const now = new Date().setHours(12, 0, 0, 0);
 const hour = 3_600_000;
@@ -40,6 +40,12 @@ test("every kind has its bot, its original id and its place", () => {
   const order = ["decision", "failure", "answer", "update"];
   const groups = attentionFor("warren").map((item) => order.indexOf(item.group));
   assert.deepEqual(groups, groups.toSorted());
+});
+
+test("a computer that shows no bots still asks for its own requests in the window", () => {
+  const requests = [ask("node", "permission", { nodeJob: true, botId: undefined, chatId: "node-job-1" })];
+  assert.deepEqual(uncarried(requests, of({ requests }, []).all), requests, "no bot carries it");
+  assert.deepEqual(uncarried(requests, of({ requests }).all), [], "with a bot, it is in that bot's Main");
 });
 
 test("several at once: what expires first, then what waited longest; one answered goes and the rest stay", () => {

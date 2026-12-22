@@ -97,7 +97,7 @@ import { leftEmpty, newChatToReuse } from "./emptyChat";
 import { defaultThreadProject } from "./threadProject";
 import { botUnreadChats, keptUnread } from "./unread";
 import { useInboxDay } from "./useInboxDay";
-import { attentionStatus, countAttention, elsewhere, waitingBots } from "./shared/faceAttention";
+import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots } from "./shared/faceAttention";
 import { attentionOf, mainOf, type DesktopAttention } from "./face/attention";
 import { FaceAttention } from "./face/FaceAttention";
 import TodoSheet from "./face/TodoSheet";
@@ -1290,7 +1290,7 @@ function App() {
   const stream = state.streams[chatId];
   const chatIds = chatIdsOf(state.chats);
   // Most requests without a chat here are listed with the bot that carries them; the bar is for the rest.
-  const hostRequests = state.requests.filter((r) => (r.nodeJob || !chatIds.has(r.chatId)) && !attention?.all.some((item) => item.requestId === r.id));
+  const hostRequests = uncarried(state.requests.filter((r) => r.nodeJob || !chatIds.has(r.chatId)), attention?.all ?? []);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
   const messagePlaceholder = deferredChat?.topicChannel

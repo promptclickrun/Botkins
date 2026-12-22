@@ -188,6 +188,12 @@ export function attentionStatus(activity: FaceActivity, count: AttentionCount, l
 export const elsewhere = <I extends { chatId?: string; task?: unknown }>(items: readonly I[], mainId: string | undefined) =>
   items.filter((item) => !!item.task || !item.chatId || item.chatId !== mainId);
 
+/** The requests no bot on Home carries, such as a Node host's own when it shows no bots: the window asks these itself. */
+export function uncarried<R extends { id: string }>(requests: readonly R[], items: readonly Pick<AttentionItem, "requestId" | "botId">[]): R[] {
+  const carried = new Set(items.map((item) => item.botId && item.requestId));
+  return requests.filter((request) => !carried.has(request.id));
+}
+
 /** For the primary's Main: the other bots that need the person, in roster order. Each points at that bot, and copies nothing. */
 export function waitingBots(attentionFor: (botId: string) => readonly Pick<AttentionItem, "group">[], bots: readonly { id: string }[], botId: string) {
   if (bots[0]?.id !== botId) return [];
