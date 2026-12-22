@@ -38,7 +38,8 @@ export const ADDON_KINDS: { id: AddonKind; label: string }[] = [
   { id: "flow", label: "Flows" },
 ];
 
-type AddonBot = { id: string; name: string; role?: string; hidden?: boolean; skillsOff?: readonly string[]; mcpOff?: readonly string[] };
+/** `rawId`: the ID on its own computer, when the list joins several. A plugin names bots by it. */
+type AddonBot = { id: string; rawId?: string; name: string; role?: string; hidden?: boolean; skillsOff?: readonly string[]; mcpOff?: readonly string[] };
 type AddonServer = {
   id: string; name: string; type: string; enabled: boolean; command?: string; url?: string; needs?: readonly string[];
   auth?: { type: string; signedIn?: boolean; needsSignIn?: boolean; signingIn?: boolean };
@@ -110,7 +111,7 @@ export function pluginAddon(plugin: AddonPlugin, bots: readonly AddonBot[]): Add
   const serverId = plugin.contents.mcpServers.map((tool) => ("serverId" in tool && typeof tool.serverId === "string" ? tool.serverId : undefined)).find(Boolean);
   const base = {
     key: "plugin:" + plugin.id, kind: "plugin" as const, id: plugin.id, name: plugin.name, on: plugin.enabled, adds: pluginAdds(plugin),
-    who: plugin.bots === "all" ? "All bots" : whoGets(bots, (bot) => plugin.bots.includes(bot.id)),
+    who: plugin.bots === "all" ? "All bots" : whoGets(bots, (bot) => plugin.bots.includes(bot.rawId ?? bot.id)),
     remove: "Its files, settings and tools are deleted from the computer.",
   };
   if (plugin.status === "error") return { ...base, state: plugin.detail || "Couldn't load", tone: "bad", fix: plugin.repair ? { kind: "update", label: "Review update" } : { kind: "settings", label: "See why" } };

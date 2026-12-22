@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "personalities" | "plugins" | "hooks" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "added" | "agents" | "apps" | "skills" | "plugins" | "flows" | "personalities" | "hooks" | "recipes" | "pi";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -19,16 +19,15 @@ export type MarketCategoryTab = {
 };
 
 export type MarketCategoryLayout = {
-  /** Primary tabs: Discover, Bots, Personalities, Apps and Skills, where available. */
+  /** Primary tabs: Discover, Added, and the five things to add: bots, skills, apps, plugins and flows. */
   primary: MarketCategoryTab[];
-  /** Secondary developer-focused views grouped under the "More" menu: Plugins, Recipes, Pi packages. */
+  /** Under "More": Personalities, Hooks, Recipes and Pi packages. */
   more: MarketCategoryTab[];
 };
 
 /**
- * Top-level Marketplace category layout: leads with Bots, Personalities, Apps, Skills, and groups developer-ish
- * shelves (Plugins, Recipes, Pi packages) under a secondary "More" menu. Keeps every existing
- * internal view id intact so saved state and deep links keep working.
+ * The Marketplace's views: what was added, then the five things to add (Face spec page 34), with the
+ * rest under "More". Every view keeps its id, so saved state and older links still open it.
  */
 export function marketCategories({
   includeDiscover = false,
@@ -36,6 +35,8 @@ export function marketCategories({
   recipesAllowed = false,
   personalitiesAllowed = false,
   hooksAllowed = false,
+  addedAllowed = false,
+  flowsAllowed = false,
 }: {
   includeDiscover?: boolean;
   canReadSkills?: boolean;
@@ -43,16 +44,21 @@ export function marketCategories({
   personalitiesAllowed?: boolean;
   /** The owner, on a computer that lists Market hooks ("hooks-market-v1"). */
   hooksAllowed?: boolean;
+  addedAllowed?: boolean;
+  /** May make flows, on a computer that runs them. */
+  flowsAllowed?: boolean;
 }): MarketCategoryLayout {
   const primary: MarketCategoryTab[] = [
     ...(includeDiscover ? [{ value: "home" as const, label: "Discover" }] : []),
+    ...(addedAllowed ? [{ value: "added" as const, label: "Added" }] : []),
     { value: "agents", label: "Bots" },
-    ...(personalitiesAllowed ? [{ value: "personalities" as const, label: "Personalities" }] : []),
-    { value: "apps", label: "Apps" },
     ...(canReadSkills ? [{ value: "skills" as const, label: "Skills" }] : []),
+    { value: "apps", label: "Apps" },
+    { value: "plugins", label: "Plugins" },
+    ...(flowsAllowed ? [{ value: "flows" as const, label: "Flows" }] : []),
   ];
   const more: MarketCategoryTab[] = [
-    { value: "plugins", label: "Plugins" },
+    ...(personalitiesAllowed ? [{ value: "personalities" as const, label: "Personalities" }] : []),
     ...(hooksAllowed ? [{ value: "hooks" as const, label: "Hooks" }] : []),
     ...(canReadSkills && recipesAllowed ? [{ value: "recipes" as const, label: "Recipes" }] : []),
     { value: "pi", label: "Pi packages" },
@@ -62,7 +68,7 @@ export function marketCategories({
 
 /** Whether a view lives inside the secondary "More" category group. */
 export function isMoreMarketView(view: MarketCategoryView): boolean {
-  return view === "plugins" || view === "hooks" || view === "recipes" || view === "pi";
+  return view === "personalities" || view === "hooks" || view === "recipes" || view === "pi";
 }
 
 /** Label for the "More" trigger when a secondary view is active (or plain "More" otherwise). */
@@ -73,7 +79,7 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
 
 /** Resolves a saved/requested view id, keeping legacy ids working and falling back cleanly. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "added" || saved === "flows" || saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }

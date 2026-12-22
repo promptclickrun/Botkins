@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Package, Sparkles, Webhook, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Package, Sparkles, Webhook, Workflow as WorkflowIcon, Wrench } from "lucide-react";
+import FacePage from "./face/FacePage";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
@@ -46,12 +47,7 @@ export default function MarketPage({
   const open = openSkill ?? (() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Skills" })));
   if (!scoped) {
     return (
-      <div className="int-section plugin-settings page wide market-page">
-        <div className="page-head">
-          <div className="page-heading">
-            <h1 className="page-title">Market</h1>
-          </div>
-        </div>
+      <FacePage title="Marketplace">
         <p className="set-status error-text" role="alert">
           {problem || "The selected computer is offline."}
         </p>
@@ -62,7 +58,7 @@ export default function MarketPage({
         >
           Use this computer
         </button>
-      </div>
+      </FacePage>
     );
   }
   const host = settingsHostId(scoped);
@@ -159,6 +155,7 @@ function Discover({
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
+    ...(teamCan(state, "workflows", "create") ? [{ view: "flows" as MarketView, title: "Flows", sub: "Ready-made routines that run on a schedule or an event.", icon: WorkflowIcon, tile: "tide" }] : []),
     ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
     ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
     { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },

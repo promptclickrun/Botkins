@@ -27,6 +27,7 @@ import SkillsSettings from "./SkillsSettings";
 import McpSettings, { CredentialsSettings } from "./McpSettings";
 import PhoneSettings from "./PhoneSettings";
 import VoiceSettings from "./VoiceSettings";
+import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
@@ -98,7 +99,7 @@ export default function Settings(props: SettingsProps) {
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
       <button type="button" className="set-button" onClick={() => void api.setSettingsHost("local").catch((e) => setProblem(errorText(e)))}>Use this computer</button>
-      <button type="button" className="set-button" onClick={props.close}>Back to chat</button>
+      <button type="button" className="set-button" onClick={props.close}>Back</button>
     </div>
   </div>;
   return <HostSettings {...props} state={state} windowState={props.state} key={settingsHostId(state)} page={page} setSection={setPage} />;
@@ -224,7 +225,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
-            <h2>{section === "overview" ? "Team settings" : SECTION_TEXT[section].label}</h2>
+            <h2>{section === "overview" ? "Settings" : SECTION_TEXT[section].label}</h2>
             {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
               {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
               {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
@@ -293,7 +294,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
-          {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
           {section === "advanced" && <>
             {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
             {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
