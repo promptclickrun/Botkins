@@ -334,11 +334,10 @@ try {
   await entry().fill("");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1240, 860));
 
-  // The project chip opens its project.
+  // The project chip opens its channel.
   await button("Open project Mail migration").click();
-  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "Mail migration" }).first()).toBeVisible();
-  console.log("The project chip opens its project; the retired reference stays a plain label.");
+  await expect(page.getByRole("region", { name: "Mail migration", exact: true })).toBeVisible();
+  console.log("The project chip opens its channel; the retired reference stays a plain label.");
 
   if (live) {
     await button("New chat").click();

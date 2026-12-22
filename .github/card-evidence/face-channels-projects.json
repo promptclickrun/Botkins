@@ -1,0 +1,30 @@
+[
+  {
+    "source": "desktop/src/ProjectWorkspace.tsx",
+    "route": "Desktop: the project workspace, with result cards and requests in its rails",
+    "action": "Open a project from the Channels list and from an old project link.",
+    "outcome": "The workspace is gone. A project opens as a channel: its chat, and a page whose first tab lists the same requests and tasks under Needs you. The smoke test passed on this branch at 6d3d481f3, before it was rebased; the final code has only had unit tests and typecheck.",
+    "test": "desktop/test/channels-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/face/ChannelPage.tsx",
+    "route": "Desktop: a channel's page, About, Chats, Work, Notes and wiki, Files and Settings",
+    "action": "Open a project's page, resolve a goal two people changed, visit every tab, then add shared work to a topic channel.",
+    "outcome": "Each tab shows the project's own data. The conflict keeps both texts. The topic channel stays one channel. The smoke test passed on this branch at 6d3d481f3, before it was rebased; the final code has only had unit tests and typecheck.",
+    "test": "desktop/test/channels-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/Projects.tsx",
+    "route": "Desktop: the sections a channel's page took over from the Projects page",
+    "action": "Open Chats, Work, Files and Settings of a project's channel.",
+    "outcome": "Chats, tasks, to-dos, folders and access show in their tabs. The Projects list and New project form are gone. The smoke test passed on this branch at 6d3d481f3, before it was rebased; the final code has only had unit tests and typecheck.",
+    "test": "desktop/test/channels-smoke.mjs"
+  },
+  {
+    "source": "desktop/src/Inbox.tsx",
+    "route": "Desktop: the button under an Inbox item that leads to its project",
+    "action": "Open an item that belongs to a project and press Open channel.",
+    "outcome": "Only the button's words changed, from Open project. The updated test has not been run: app launches are paused until the combined check.",
+    "test": "desktop/test/inbox-smoke.mjs"
+  }
+]

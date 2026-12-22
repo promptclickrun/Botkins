@@ -180,7 +180,7 @@ try {
   await expect(page.getByText("The tickets are ready.")).toBeVisible();
   await expect(page.getByText("Not this turn")).toHaveCount(0);
   await button("Open thread").click();
-  await button("Open project").click();
+  await button("Open channel").click();
   await button("View task").click();
   assert.deepEqual(await page.evaluate(() => window.events), [
     ["q", { action: "answer", value: "morning" }], ["a", { action: "deny" }],
