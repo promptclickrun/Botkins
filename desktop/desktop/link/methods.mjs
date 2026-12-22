@@ -43,8 +43,8 @@ export const PLUGIN_METHODS = [
   "plugins.refresh",
 ];
 
-/** Pi packages installed on the computer running the harness ("pi-packages-v1"; "piPackages.remove" is "pi-packages-remove-v1"). */
-export const PI_PACKAGE_METHODS = ["piPackages.browse", "piPackages.preview", "piPackages.list", "piPackages.install", "piPackages.setEnabled", "piPackages.remove"];
+/** Pi packages already installed on the computer: list, switch and remove ("pi-packages-v1"; removing is "pi-packages-remove-v1"). None can be installed. */
+export const PI_PACKAGE_METHODS = ["piPackages.list", "piPackages.setEnabled", "piPackages.remove"];
 /**
  * The direct apps catalog ("mcp-catalog-v1", the desktop app's desktop/mcp-catalog.mjs): the list, and
  * adding an entry as a tool server with its keys. A stdio entry needs `confirm`, its exact command line.
@@ -919,20 +919,12 @@ function marketArgs(method, args) {
   if (!AGENT_METHODS.includes(method) && !PI_PACKAGE_METHODS.includes(method) && !COMPOSIO_METHODS.includes(method)) return null;
   const first = args[0];
   switch (method) {
-    case "piPackages.browse": {
-      const { query = "", page = 1 } = first ?? {};
-      if (typeof query !== "string" || query.length > 200 || !Number.isSafeInteger(page) || page < 1 || page > 10000) refuse("Choose a valid search and page.");
-      return [{ query: query.trim(), page }];
-    }
     case "piPackages.list": return [];
-    case "piPackages.preview":
-    case "piPackages.install":
     case "piPackages.setEnabled":
     case "piPackages.remove": {
-      if (typeof first !== "string" || first.length > 214 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(first)) refuse("Choose an npm package from the Pi catalog.");
-      if (method === "piPackages.preview") return [first];
-      if (typeof args[1] !== "string" || args[1].length > 256 || !/^[0-9][0-9A-Za-z.+-]*$/.test(args[1])) refuse("Review the exact Pi package version first.");
-      if (method === "piPackages.install" || method === "piPackages.remove") return [first, args[1]];
+      if (typeof first !== "string" || first.length > 214 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(first)) refuse("Choose an installed Pi package.");
+      if (typeof args[1] !== "string" || args[1].length > 256 || !/^[0-9][0-9A-Za-z.+-]*$/.test(args[1])) refuse("Name the exact installed version.");
+      if (method === "piPackages.remove") return [first, args[1]];
       if (typeof args[2] !== "boolean") refuse("Choose on or off.");
       return [first, args[1], args[2]];
     }

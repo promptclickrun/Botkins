@@ -21,7 +21,7 @@ installs reuse the original `botkins-harness/next/` data folder in place, includ
 references and context caches. New installs use `botkins-harness/default/`.
 
 A deliberate change applies on the next turn. Botkins rebuilds the conversation from its
-transcript rather than resuming the other engine's stale copy. Enabled Marketplace Pi packages
+transcript rather than resuming the other engine's stale copy. Enabled, previously installed Pi packages
 temporarily select Botkins legacy without changing the preference.
 
 ## Identify a turn
@@ -235,7 +235,7 @@ Botkins process (main)                         Harness host process (one, long-l
   providers/botkins/index.mjs  ── IPC ──►        providers/botkins/legacy/main.mjs
     BotkinsHarnessProvider (client)                session runtime, capability modules (agent side),
     host side of capabilities:                     Pi coding tools, pi-mcp clients,
-      Gate (approvals, hooks, scrubbing),          Marketplace Pi packages (enabled ones)
+      Gate (approvals, hooks, scrubbing),          installed Pi packages (enabled ones)
       Botkins tool handlers, dialogs, plan,
       MCP OAuth tokens, secrets
 ```
@@ -247,7 +247,7 @@ Botkins process (main)                         Harness host process (one, long-l
 - **What stays in the main process:** the vault, plan sign-ins (the gateway), MCP OAuth tokens,
   plugin hook handlers, approvals, Botkins tool handlers, secret scrubbing lists, workspace state.
 - **What runs in the host:** the Pi agent loop, Pi's coding tools (read, bash, edit, write, grep,
-  find, ls), MCP clients, Marketplace Pi packages, session files.
+  find, ls), MCP clients, installed Pi packages, session files.
 - **Trust rule:** the host is untrusted. Every request it sends the main process is checked there
   (the call belongs to a live turn of that session, the tool is in that turn's list, the grant is
   single use). The host never receives a secret it does not need for one request.
@@ -290,7 +290,7 @@ contribution and cannot be skipped by a module.
 
 Shipped modules: `core-tools` (Pi coding tools), `botkins-tools` (Botkins tools as direct host
 calls, deferral), `skills`, `plan`, `dialogs` (select/input/editor/confirm/form/plan exit),
-`mcp`, `packages` (Marketplace Pi packages), `hooks` (plugin hook lifecycle), `images`,
+`mcp`, `packages` (installed Pi packages), `hooks` (plugin hook lifecycle), `images`,
 `usage`, `steering`, `compaction`, `prompt` (system prompt, no `.pi/SYSTEM.md`).
 
 **Dialogs** (`dialogs.capability.mjs`): the host binds the SDK's UI context for every session.
@@ -301,7 +301,7 @@ check as Pi. A confirm in plan mode is the plan-exit card. Each request is bound
 lease and turn. The SDK signal, a steer, Stop, close, disposal and host loss cancel it, and a late
 answer never reaches the next turn. A helper, routine, task, panel or restricted turn refuses.
 
-**Marketplace Pi packages** (`packages.capability.mjs`): main passes the reviewed packages that are
+**installed Pi packages** (`packages.capability.mjs`): main passes the reviewed packages that are
 switched on (`PiPackages.active()`: name, version and folder) in the session spec, so they are part
 of the warm key. The host loads each folder as Pi's `-e` does. Their code runs only in the host. A
 sources-only or restricted turn gets none. The "/" menu lists only the commands, prompt templates

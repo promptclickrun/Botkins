@@ -804,14 +804,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     ...pluginHandlers(workspace.plugins, savedCredentials),
     // Standalone hooks (desktop/hooks.mjs): a person's own lifecycle hooks, with no plugin.
     ...hookHandlers(workspace.hooks),
-    "piPackages.browse": (query) => pi.packages.browse(query),
-    "piPackages.preview": (name) => pi.packages.preview(name),
     "piPackages.list": () => pi.packages.list(),
-    "piPackages.install": async (name, version) => {
-      const pkg = await pi.packages.install(name, version);
-      workspace.clearCatalogs();
-      return pkg;
-    },
     "piPackages.setEnabled": (name, version, enabled) => {
       const pkg = pi.packages.setEnabled(name, version, enabled);
       workspace.clearCatalogs();

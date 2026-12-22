@@ -27,7 +27,7 @@ const siblings = [
   ],
   [
     "market/apps", "market/agents", "market/hooks", "market/plugins",
-    "market/personalities", "market/recipes", "market/pi",
+    "market/personalities", "market/recipes",
   ],
   [
     "settings/appearance", "settings/chat", "settings/personalities", "settings/voice",
