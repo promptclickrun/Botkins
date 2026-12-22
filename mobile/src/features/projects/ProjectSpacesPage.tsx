@@ -2,10 +2,11 @@
 // Attached spaces as rows; + opens a menu to attach a space; hold menu removes one.
 // Project panels appear below, as today.
 import { MenuView } from "@react-native-menu/menu";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
 import { LayoutGrid, Plus } from "lucide-react-native";
 import { useMemo } from "react";
 import { Alert, View } from "react-native";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import { openSpace, useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { rowLine as spaceRowLine, spaceTitle } from "@/features/spaces/logic";
 import { PanelCard as SpacePanelCard } from "@/features/spaces/SpaceView";
@@ -13,13 +14,10 @@ import { PanelCard } from "@/features/today/Today";
 import type { Panel, Project } from "@/link/types";
 import { useBots, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
-import { EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, Row, space, useTheme } from "@/ui";
+import { EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Row, space, useTheme } from "@/ui";
 
 export function ProjectSpacesContent({ project }: { project: Project }) {
   const { colors } = useTheme();
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const todays = usePart("panels");
   const everywhere = usePart("projectPanels");
   const allBots = useBots();
@@ -61,7 +59,7 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
   const confirmRemoveSpace = (spaceId: string, name: string) => {
     Alert.alert(
       "Remove from " + project.name + "?",
-      name + " stays in Spaces, outside this project.",
+      name + " stays in Spaces, outside this channel.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -74,26 +72,11 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
   };
 
   return (
-    <Page title={title} caption={caption}>
-      {spacesOn && (
-        <Stack.Screen
-          options={{
-            headerRight: () => (
-              <MenuView
-                title="Attach a space"
-                actions={attachMenuActions}
-                onPressAction={({ nativeEvent }) => attachSpace(nativeEvent.event)}
-              >
-                <IconButton
-                  icon={Plus}
-                  label="Attach a space"
-                  variant={hasBackdrop ? "glass" : "soft"}
-                />
-              </MenuView>
-            ),
-          }}
-        />
-      )}
+    <ChannelFrame project={project} title={title} caption={caption} actions={spacesOn && (
+      <MenuView title="Attach a space" actions={attachMenuActions} onPressAction={({ nativeEvent }) => attachSpace(nativeEvent.event)}>
+        <IconButton icon={Plus} label="Attach a space" variant="soft" size={48} />
+      </MenuView>
+    )}>
 
       {total === 0 ? (
         spacesOn ? (
@@ -101,7 +84,7 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
             <EmptyState
               icon={LayoutGrid}
               title="No spaces or panels yet"
-              text="Attach a space to this project or ask a bot in one of its chats for a panel."
+              text="Attach a space to this channel or ask a bot in one of its chats for a panel."
               action={`Attach ${spaceTitle(free[0]!)}`}
               onAction={() => attachSpace(free[0]!.id)}
             />
@@ -109,7 +92,7 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
             <EmptyState
               icon={LayoutGrid}
               title="No spaces or panels yet"
-              text="Create a space on Home or ask a bot in one of this project's chats for a panel."
+              text="Create a space on Home or ask a bot in one of this channel’s chats for a panel."
               action="Open chats"
               onAction={() => router.push({ pathname: "/projects/[id]/chats", params: { id: project.id } })}
             />
@@ -118,7 +101,7 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
           <EmptyState
             icon={LayoutGrid}
             title="No panels yet"
-            text="Ask a bot in one of this project's chats for a Today panel."
+            text="Ask a bot in one of this channel’s chats for a Today panel."
             action="Open chats"
             onAction={() => router.push({ pathname: "/projects/[id]/chats", params: { id: project.id } })}
           />
@@ -135,7 +118,7 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
                     actions={[
                       {
                         id: "remove",
-                        title: "Remove from project",
+                        title: "Remove from channel",
                         image: "minus.circle",
                         attributes: { destructive: true },
                       },
@@ -175,20 +158,10 @@ export function ProjectSpacesContent({ project }: { project: Project }) {
           )}
         </View>
       )}
-    </Page>
+    </ChannelFrame>
   );
 }
 
 export default function ProjectSpacesPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  if (!project) {
-    return (
-      <Page>
-        {synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}
-      </Page>
-    );
-  }
-  return <ProjectSpacesContent project={project} />;
+  return <ChannelRoute title="Spaces">{(project) => <ProjectSpacesContent project={project} />}</ChannelRoute>;
 }

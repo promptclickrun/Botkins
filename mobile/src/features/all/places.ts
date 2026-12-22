@@ -8,7 +8,7 @@ export const PLACES: readonly { id: PlaceId; title: string; route: string }[] = 
   { id: "work", title: "Work", route: "/work" },
   { id: "spaces", title: "Spaces", route: "/spaces" },
   { id: "market", title: "Market", route: "/market" },
-  { id: "projects", title: "Projects", route: "/projects" },
+  { id: "projects", title: "Channels", route: "/channels" },
   { id: "tasks", title: "Tasks", route: "/work/tasks" },
   { id: "routines", title: "Routines", route: "/work/routines" },
   { id: "activity", title: "Activity", route: "/work/activity" },

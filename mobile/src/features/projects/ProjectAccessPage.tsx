@@ -1,13 +1,13 @@
 // Project subpage: Who can use it (existing Access bot rows with toggles and reason line).
-import { router, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
 import { Users } from "lucide-react-native";
 import { View } from "react-native";
 import { globalAccess, grantOf, toggleProject } from "@/features/bots/projectAccess";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import type { Project } from "@/link/types";
 import { useBots, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { useApp } from "@/state/store";
-import { BotAvatar, EmptyState, Group, Loading, Page, Row, space, T } from "@/ui";
+import { BotAvatar, EmptyState, Group, Row, space, T } from "@/ui";
 import { ACCESS_REASON, accessVia } from "./logic";
 
 export function ProjectAccessContent({ project }: { project: Project }) {
@@ -23,12 +23,12 @@ export function ProjectAccessContent({ project }: { project: Project }) {
         : `${allowedCount} of ${bots.length} ${bots.length === 1 ? "bot" : "bots"}`;
 
   return (
-    <Page title="Who can use it" caption={caption}>
+    <ChannelFrame project={project} title="Who can use it" caption={caption}>
       {bots.length === 0 ? (
         <EmptyState
           icon={Users}
           title="No bots yet"
-          text="Create a bot first so it can chat in this project and keep its to-do list."
+          text="Create a bot first so it can chat in this channel and keep its to-do list."
           action="New bot"
           onAction={() => router.push("/bot/new")}
         />
@@ -55,25 +55,15 @@ export function ProjectAccessContent({ project }: { project: Project }) {
           </Group>
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
             {everyone
-              ? "All bots can use every project. Change it in Settings › Access."
-              : "Bots with access can chat in this project and keep its to-do list."}
+              ? "All bots can use every channel. Change it in Settings › Access."
+              : "Bots with access can chat in this channel and keep its to-do list."}
           </T>
         </View>
       )}
-    </Page>
+    </ChannelFrame>
   );
 }
 
 export default function ProjectAccessPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  if (!project) {
-    return (
-      <Page>
-        {synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}
-      </Page>
-    );
-  }
-  return <ProjectAccessContent project={project} />;
+  return <ChannelRoute title="Who can use it">{(project) => <ProjectAccessContent project={project} />}</ChannelRoute>;
 }

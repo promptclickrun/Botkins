@@ -18,7 +18,7 @@ export default function WhereItWorks() {
   if (!project)
     return (
       <Sheet title="Where it works">
-        <EmptyState title="This project is gone" />
+        <EmptyState title="This channel is no longer here" />
       </Sheet>
     );
   return <Where project={project} folder={folder} />;
@@ -36,7 +36,7 @@ function Where({ project, folder }: { project: Project; folder?: string }) {
     load();
   };
   let body;
-  if (!project.folder) body = <EmptyState title="This project has no folder" />;
+  if (!project.folder) body = <EmptyState title="This channel has no folder" />;
   else if (!setup) body = <Loading />;
   else if (!setup.repo)
     body = (

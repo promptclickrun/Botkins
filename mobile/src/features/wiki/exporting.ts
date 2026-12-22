@@ -6,7 +6,7 @@ export type ExportScope = "all" | "project" | "page";
 
 export const SCOPES: { value: ExportScope; label: string }[] = [
   { value: "all", label: "Whole wiki" },
-  { value: "project", label: "A project" },
+  { value: "project", label: "A channel" },
   { value: "page", label: "One page" },
 ];
 export const FORMATS: { value: WikiExportFormat; label: string; hint: string }[] = [
@@ -16,7 +16,7 @@ export const FORMATS: { value: WikiExportFormat; label: string; hint: string }[]
 ];
 export const ABOUT: Record<ExportScope, string> = {
   all: "Every page in the wiki.",
-  project: "The project's page, the pages linked with it, and the pages related to those.",
+  project: "The channel’s page, the pages linked with it, and the pages related to those.",
   page: "The page and the pages it is linked with.",
 };
 const WHY: { why: WikiExportPlan["pages"][number]["why"]; label: string }[] = [

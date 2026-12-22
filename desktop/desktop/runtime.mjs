@@ -61,7 +61,7 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PERSONALITY_METHODS, PI_PACKAGE_METHODS, PROJECT_NOTEBOOK, NOTEBOOK_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PERSONALITY_METHODS, PI_PACKAGE_METHODS, PROJECT_NOTEBOOK, NOTEBOOK_METHODS, CHANNEL_WORK, CHANNEL_WORK_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { walletProfile, walletSaveProfile } from "./wallet-profile.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
@@ -296,7 +296,7 @@ if (followingEnabled()) CAPABILITIES.push(IMPROVEMENT.capability);
 // Told to devices only once the learning policy is in force (BOTKINS_ENABLE_LEARNING_POLICY=1).
 if (learningPolicyEnabled()) CAPABILITIES.push(LEARNING_POLICY_CAP);
 // A project's notebook: its working notes in one view, and the owner's own note and resolve (desktop/notes.mjs).
-CAPABILITIES.push(PROJECT_NOTEBOOK);
+CAPABILITIES.push(PROJECT_NOTEBOOK, CHANNEL_WORK);
 // People without Botkins in one channel, by a link (desktop/guests.mjs).
 CAPABILITIES.push(GUESTS);
 CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, MARKDOWN_FILES, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
@@ -326,6 +326,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== CONNECT_DISMISS || methods.has("composio.cardDismiss")) &&
     (name !== IMPROVEMENT.capability || FOLLOWING_METHODS.every(call => methods.has(call))) &&
     (name !== LEARNING_POLICY_CAP || ["learningPolicy", "setLearningPolicy"].every(call => methods.has(call))) &&
+    (name !== CHANNEL_WORK || CHANNEL_WORK_METHODS.every(call => methods.has(call))) &&
     (name !== GUESTS || GUEST_METHODS.every(call => methods.has(call))) &&
     (name !== PROJECT_NOTEBOOK || NOTEBOOK_METHODS.every(call => methods.has(call))) &&
     (![HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS].includes(name) || methods.has("chat.saveWidget")) &&
@@ -1612,6 +1613,19 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     addProjectArtifact: (projectId, artifactId) => workspace.projects.addArtifact(projectId, artifactId),
     removeProjectArtifact: (projectId, artifactId) => workspace.projects.removeArtifact(projectId, artifactId),
     projectArtifacts: (projectId) => workspace.projects.artifacts(projectId),
+    // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs). `person` is who a paired device calls for.
+    "channelWork.repositories": () => workspace.channelRepos.available(),
+    "channelWork.grow": (ref) => workspace.channelWork.grow(ref),
+    "channelWork.update": (ref, patch, base, person = "owner") => workspace.channelWork.update(ref, patch, base, person),
+    "channelWork.saveGoal": (ref, input, person = "owner") => workspace.channelWork.saveGoal(ref, input, person),
+    "channelWork.removeGoal": (ref, id, base, person = "owner") => workspace.channelWork.removeGoal(ref, id, base, person),
+    "channelWork.saveBrief": (ref, text, base) => workspace.channelWork.saveBrief(ref, text, base),
+    "channelWork.history": (ref) => workspace.channelWork.history(ref),
+    "channelWork.restore": (ref, entryId) => workspace.channelWork.restore(ref, entryId),
+    "channelWork.attachRepo": (ref, input) => workspace.channelWork.attachRepo(ref, input),
+    "channelWork.detachRepo": (ref) => workspace.channelWork.detachRepo(ref),
+    "channelWork.syncRepo": (ref, accept) => workspace.channelWork.syncRepo(ref, accept),
+    "channelWork.resolveConflict": (ref, chatId) => workspace.channelWork.resolveConflict(ref, chatId),
     // A project's notebook ("project-notebook-v1", desktop/notes.mjs), the owner's alone (link/team.mjs). The owner writes and
     // resolves as themselves: the notes say who wrote them, never the caller.
     projectNotebook: (projectId, query) => workspace.notes.notebook(projectId, query),

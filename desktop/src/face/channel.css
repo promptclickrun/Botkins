@@ -1,0 +1,584 @@
+/* A channel's page and form (ChannelPage, ChannelGoals, ChannelRepo, ChannelForm), in Face's type and roles. */
+.channel-purpose {
+  max-width: 62ch;
+  margin: -10px 0 22px;
+  color: var(--ink-2);
+  font-size: calc(17px * var(--text-scale));
+  line-height: 1.4;
+  white-space: pre-line;
+}
+.channel-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 -6px 26px;
+  padding: 4px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.channel-tabs button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
+  cursor: pointer;
+}
+.channel-tabs button:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.channel-tabs button[aria-selected="true"] {
+  color: var(--band-ink, var(--ink));
+  background: var(--band-soft, color-mix(in srgb, var(--ink) 10%, transparent));
+}
+:root[data-mode="dark"] .channel-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--band, var(--ink)) 28%, transparent);
+}
+.channel-tabs button:focus-visible,
+.channel-members button:focus-visible,
+.channel-icon:focus-visible,
+.channel-advanced > :is(button, summary):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.channel-tabs i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning, #b86b00);
+}
+.channel-panel {
+  display: grid;
+  gap: 30px;
+  min-width: 0;
+}
+.channel-panel > * {
+  min-width: 0;
+}
+.channel-panel .face-pill {
+  justify-self: start;
+}
+
+.channel-block h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0 0 10px;
+  font: 720 calc(22px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.02em;
+}
+.channel-block ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.channel-block li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 7px 0;
+}
+.channel-block li + li {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.channel-block li > svg {
+  flex: none;
+}
+.channel-block li > input[type="checkbox"] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0 3px;
+  accent-color: var(--band-ink, var(--accent));
+}
+:root[data-mode="dark"] .channel-block li > input[type="checkbox"] {
+  accent-color: var(--band, var(--accent));
+}
+.channel-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.channel-main strong {
+  font: 600 calc(16px * var(--text-scale)) / 1.3 var(--face-display);
+}
+.channel-main small,
+.channel-quiet {
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.channel-quiet {
+  margin: 8px 0;
+}
+.channel-bad {
+  margin: 8px 0;
+  color: var(--danger);
+}
+.channel-block li[data-done] strong {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.channel-icon {
+  all: unset;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.channel-icon:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.channel-line {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+.channel-line :is(input, select),
+.channel-block textarea,
+.channel-repo-field input {
+  box-sizing: border-box;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 22px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raised) 84%, transparent);
+  font: inherit;
+}
+.channel-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.channel-buttons:empty {
+  display: none;
+}
+
+.channel-members {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 4px 14px;
+}
+.channel-block .channel-members li {
+  border: 0;
+  padding: 0;
+}
+.channel-members button {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 8px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.channel-members button:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.channel-person {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  font: 700 16px/1 var(--face-display);
+}
+
+.channel-clash,
+.channel-pause {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 14px 16px;
+  border: 1.5px solid var(--warning, #b86b00);
+  border-radius: 20px;
+}
+.channel-clash p,
+.channel-pause p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.channel-pause strong {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.channel-pause svg {
+  flex: none;
+  margin-top: 2px;
+}
+.channel-block .channel-pause li {
+  min-height: 0;
+  padding: 3px 0;
+  border: 0;
+}
+.channel-block li.channel-branch {
+  flex-wrap: wrap;
+}
+.channel-branch .channel-pause {
+  flex-basis: 100%;
+}
+.channel-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font: 640 calc(13px * var(--text-scale)) / 1.2 var(--face-display);
+  letter-spacing: 0;
+}
+.channel-state[data-tone="warn"] {
+  box-shadow: inset 0 0 0 1.5px var(--warning, #b86b00);
+}
+.channel-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 56px 16px;
+  text-align: center;
+}
+.channel-empty p {
+  max-width: 44ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+.channel-empty .face-pill {
+  justify-self: center;
+}
+.channel-empty strong {
+  font: 720 calc(22px * var(--text-scale)) / 1.2 var(--face-display);
+}
+
+.channel-advanced > :is(button, summary) {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font: 620 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
+  cursor: pointer;
+}
+.channel-advanced > button[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.channel-repo-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.channel-repo-field label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.channel-form {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(860px, calc(100dvh - 24px));
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--face-radius-sheet, 32px);
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: 0 24px 80px rgb(0 0 0 / .28);
+}
+.channel-form::backdrop {
+  background: rgb(0 0 0 / .32);
+}
+.channel-form form {
+  display: grid;
+  gap: 18px;
+  box-sizing: border-box;
+  max-height: inherit;
+  padding: 26px 26px 22px;
+  overflow-y: auto;
+}
+.channel-form h2 {
+  margin: 0;
+  font: 760 calc(26px * var(--text-scale)) / 1.1 var(--face-display);
+  letter-spacing: -.02em;
+}
+.channel-form form > label,
+.channel-picks legend {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  font: 640 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
+}
+.channel-form :is(input:not([type="checkbox"]), textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  margin: 0;
+  padding: 11px 16px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 23px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font: 450 calc(16px * var(--text-scale)) / 1.4 var(--font-body, system-ui);
+}
+.channel-form textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+.channel-form :is(input, textarea, select):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.channel-form select[aria-invalid] {
+  border-color: var(--danger);
+}
+.channel-picks {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-height: 260px;
+  margin: 0 -10px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+.channel-picks legend {
+  padding: 0 10px 6px;
+}
+.channel-form form label.channel-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 48px;
+  margin: 0;
+  padding: 5px 12px 5px 10px;
+  border-radius: 18px;
+  font: 560 calc(16px * var(--text-scale)) / 1.2 var(--face-display);
+  cursor: pointer;
+}
+.channel-pick:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.channel-pick:has(input:disabled) {
+  opacity: .5;
+  cursor: default;
+}
+.channel-pick input[type="checkbox"] {
+  flex: none;
+  order: 2;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.channel-pick > span:not(.avatar) {
+  min-width: 0;
+}
+.channel-pick > em {
+  margin-right: auto;
+}
+.channel-pick:not(:has(em)) > input {
+  margin-left: auto;
+}
+.channel-hint {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.channel-hint.bad {
+  color: var(--danger);
+}
+.channel-actions {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -26px -22px;
+  padding: 12px 26px 22px;
+  background: linear-gradient(transparent, var(--raised) 14px);
+}
+.channel-form .face-pill:disabled,
+.channel-panel .face-pill:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.channel-lead {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  font: 640 calc(12px * var(--text-scale)) / 1.2 var(--face-display);
+}
+
+.channel-row {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 14px;
+  border-radius: 24px;
+  cursor: pointer;
+}
+.channel-row:hover {
+  background: color-mix(in srgb, var(--band) 24%, transparent);
+}
+.channel-row:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.channel-row .channel-main strong {
+  font-size: calc(19px * var(--text-scale));
+}
+.channel-row .channel-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-row time {
+  flex: none;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}
+.channel-row i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.channel-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0 -14px;
+  padding: 0;
+  list-style: none;
+}
+
+/* The parts a project always had (Projects, ProjectJobs, ProjectNotebook, ProjectSpaces), drawn as the rest of the
+   page is: open lists under a heading, round controls at least 44px tall, and no boxes inside boxes. */
+.channel-panel .page-section {
+  margin: 0;
+}
+.channel-panel :is(.group-label, .sectionhead, .studio-section-head) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.channel-panel :is(.card-title, .sectionhead h2, .sectionhead h3, .studio-section-head h2, .studio-section-head h3) {
+  margin: 0;
+  color: var(--ink);
+  font: 720 calc(22px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.02em;
+  text-transform: none;
+}
+.channel-panel .card-action {
+  margin-left: auto;
+}
+.channel-panel .group,
+.channel-panel .group.padded {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.channel-panel .group-foot {
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.channel-panel :is(.primary, .secondary, .studio-btn-primary, .studio-pill-btn, .btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: auto;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font: 620 calc(14px * var(--text-scale)) / 1.15 var(--face-display);
+}
+.channel-panel :is(.primary, .studio-btn-primary) {
+  color: var(--paper, var(--raised));
+  background: var(--ink);
+}
+.channel-panel .danger {
+  color: var(--danger);
+}
+.channel-panel :is(.textbutton, .studio-link-btn, .link-button) {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--ink);
+  font: 600 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
+}
+.channel-panel .icon-button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+.channel-panel :is(.inline-add input, .field input, .field select, .record-select, .nb-field input, .nb-field select, .nb-field textarea) {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 22px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raised) 84%, transparent);
+}
+.channel-panel :is(.edit-list > li, .link-row, .job-line) {
+  min-height: 52px;
+}
+.channel-panel .studio-directory {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+@media (forced-colors: active) {
+  .channel-tabs button[aria-selected="true"],
+  .channel-state,
+  .channel-lead {
+    outline: 1px solid;
+  }
+}

@@ -25,7 +25,7 @@ export function leaveChatForGood(stack?: StackState) {
   else goFaceHome();
 }
 
-/** Face's Channels: topic channels only (src/features/face/Channels.tsx). */
+/** Every channel, projects among them (src/features/channels/ChannelsPage.tsx). */
 export const openChannels = () => router.navigate("/channels" as Href);
 
 /**

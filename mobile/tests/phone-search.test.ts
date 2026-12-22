@@ -56,7 +56,7 @@ test("Search opens the selected chat, bot or page", async t => {
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);
   const type = text => act(async () => input.props.onChangeText(text));
   await type("relay");
-  assert.deepEqual(labels(), ["Threads", "Projects"]);
+  assert.deepEqual(labels(), ["Threads", "Channels"]);
   list.findAllByType("Row")[0].props.onPress();
   assert.deepEqual(opened.splice(0), ["back", "c"]);
   await type("@glory hi");

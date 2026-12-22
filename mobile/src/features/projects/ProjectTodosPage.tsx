@@ -1,14 +1,12 @@
 // Project subpage: To-dos (add field at top, open items in order with hold menu for rename/reorder/delete,
 // done items folded under an expandable "N done" row).
-import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Check, ChevronDown, ChevronUp, ListTodo, Plus, Trash2 } from "lucide-react-native";
 import { useMemo, useRef, useState } from "react";
 import { Alert, TextInput, type TextInputInstance, View } from "react-native";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import type { Project, ProjectTodo } from "@/link/types";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
-import { EmptyState, Group, HoldMenu, IconButton, Loading, Page, Row, space, T, Tap, useTheme } from "@/ui";
+import { EmptyState, Group, HoldMenu, IconButton, Row, space, T, Tap, useTheme } from "@/ui";
 import { moveSteps, orderedTodos } from "./logic";
 
 /** Moves an open to-do past the next open one, as the computer does: one place at a time, over done ones. */
@@ -116,7 +114,7 @@ function TodoRow({ project, todo, first, last }: { project: Project; todo: Proje
             </T>
           </Tap>
         )}
-        <IconButton icon={Trash2} label={"Delete " + todo.text} size={44} color={colors.faint} onPress={remove} />
+        <IconButton icon={Trash2} label={"Delete " + todo.text} size={48} color={colors.muted} onPress={remove} />
       </View>
     </HoldMenu>
   );
@@ -159,7 +157,6 @@ function AddTodo({ projectId, inputRef }: { projectId: string; inputRef: React.R
 
 export function ProjectTodosContent({ project }: { project: Project }) {
   const { colors } = useTheme();
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const { open, done } = useMemo(() => orderedTodos(project.todos), [project.todos]);
   const [showDone, setShowDone] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
@@ -171,19 +168,7 @@ export function ProjectTodosContent({ project }: { project: Project }) {
       : `${open.length} open${done.length ? ` · ${done.length} done` : ""}`;
 
   return (
-    <Page title="To-dos" caption={caption} keyboard>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <IconButton
-              icon={Plus}
-              label="Add a to-do"
-              variant={hasBackdrop ? "glass" : "soft"}
-              onPress={() => inputRef.current?.focus()}
-            />
-          ),
-        }}
-      />
+    <ChannelFrame project={project} title="To-dos" caption={caption} actions={<IconButton icon={Plus} label="Add a to-do" variant="soft" size={48} onPress={() => inputRef.current?.focus()} />}>
 
       <Group>
         <AddTodo key="add" projectId={project.id} inputRef={inputRef} />
@@ -196,7 +181,7 @@ export function ProjectTodosContent({ project }: { project: Project }) {
         <EmptyState
           icon={ListTodo}
           title="No to-dos yet"
-          text="Track tasks for this project. Bots in this project can add to the list too."
+          text="Keep track of small things here. The channel’s bots can add to the list too."
           action="Add a to-do"
           onAction={() => inputRef.current?.focus()}
         />
@@ -214,20 +199,10 @@ export function ProjectTodosContent({ project }: { project: Project }) {
           {showDone ? done.map((todo) => <TodoRow key={todo.id} project={project} todo={todo} first last />) : null}
         </Group>
       )}
-    </Page>
+    </ChannelFrame>
   );
 }
 
 export default function ProjectTodosPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  if (!project) {
-    return (
-      <Page>
-        {synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}
-      </Page>
-    );
-  }
-  return <ProjectTodosContent project={project} />;
+  return <ChannelRoute title="To-dos">{(project) => <ProjectTodosContent project={project} />}</ChannelRoute>;
 }

@@ -40,6 +40,7 @@ export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { TaskMessageFields } from "../../../desktop/src/shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { ChannelWorkCalls, ProjectChannel } from "../../../desktop/src/shared/channel";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
@@ -2145,7 +2146,7 @@ export type TaskInput = {
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
-export type Project = {
+export type Project = ProjectChannel & {
   /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions ("project-coordinator-v1"). */
@@ -4323,6 +4324,19 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   projectNotebook(projectId: string, query?: NotebookQuery): NotebookPage;
   /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
   saveProjectNote(projectId: string, input: NotebookInput): NotebookNote;
+  // A channel's shared work ("channel-work-v1"). The first argument is a project's id or a topic channel's.
+  "channelWork.repositories": ChannelWorkCalls["channelWork.repositories"];
+  "channelWork.grow": ChannelWorkCalls["channelWork.grow"];
+  "channelWork.update": ChannelWorkCalls["channelWork.update"];
+  "channelWork.saveGoal": ChannelWorkCalls["channelWork.saveGoal"];
+  "channelWork.removeGoal": ChannelWorkCalls["channelWork.removeGoal"];
+  "channelWork.saveBrief": ChannelWorkCalls["channelWork.saveBrief"];
+  "channelWork.history": ChannelWorkCalls["channelWork.history"];
+  "channelWork.restore": ChannelWorkCalls["channelWork.restore"];
+  "channelWork.attachRepo": ChannelWorkCalls["channelWork.attachRepo"];
+  "channelWork.detachRepo": ChannelWorkCalls["channelWork.detachRepo"];
+  "channelWork.syncRepo": ChannelWorkCalls["channelWork.syncRepo"];
+  "channelWork.resolveConflict": ChannelWorkCalls["channelWork.resolveConflict"];
   resolveProjectNote(projectId: string, noteId: string, reason?: string): NotebookNote;
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;

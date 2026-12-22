@@ -33,6 +33,7 @@ export type {
   ExternalSetupPrefs,
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { ChannelWorkCalls, ProjectChannel } from "./shared/channel";
 import type { GuestLink, GuestLinks, GuestPatch, GuestPreview, MadeGuestLink } from "./shared/guests";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
@@ -2498,6 +2499,19 @@ declare global {
       projectNotebook(projectId: string, query?: NotebookQuery): Promise<NotebookPage>;
       /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
       saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
+      // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs).
+      "channelWork.repositories"(...args: Parameters<ChannelWorkCalls["channelWork.repositories"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.repositories"]>>;
+      "channelWork.grow"(...args: Parameters<ChannelWorkCalls["channelWork.grow"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.grow"]>>;
+      "channelWork.update"(...args: Parameters<ChannelWorkCalls["channelWork.update"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.update"]>>;
+      "channelWork.saveGoal"(...args: Parameters<ChannelWorkCalls["channelWork.saveGoal"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.saveGoal"]>>;
+      "channelWork.removeGoal"(...args: Parameters<ChannelWorkCalls["channelWork.removeGoal"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.removeGoal"]>>;
+      "channelWork.saveBrief"(...args: Parameters<ChannelWorkCalls["channelWork.saveBrief"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.saveBrief"]>>;
+      "channelWork.history"(...args: Parameters<ChannelWorkCalls["channelWork.history"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.history"]>>;
+      "channelWork.restore"(...args: Parameters<ChannelWorkCalls["channelWork.restore"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.restore"]>>;
+      "channelWork.attachRepo"(...args: Parameters<ChannelWorkCalls["channelWork.attachRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.attachRepo"]>>;
+      "channelWork.detachRepo"(...args: Parameters<ChannelWorkCalls["channelWork.detachRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.detachRepo"]>>;
+      "channelWork.syncRepo"(...args: Parameters<ChannelWorkCalls["channelWork.syncRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.syncRepo"]>>;
+      "channelWork.resolveConflict"(...args: Parameters<ChannelWorkCalls["channelWork.resolveConflict"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.resolveConflict"]>>;
       resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
       /** A channel's guest links ("channel-guests-v1", shared/guests.ts): the owner's alone. */
       guestLinks(channel: string): Promise<GuestLinks>;
@@ -5175,7 +5189,7 @@ export type BoardItem = {
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 /** A project workspace. With a folder, its chats are coding chats with modes and Changes. */
-export type Project = {
+export type Project = ProjectChannel & {
   /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions. */

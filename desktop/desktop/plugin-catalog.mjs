@@ -350,11 +350,12 @@ function normalizeAuthor(author) {
 
 function normalizeMetadata(entry) {
   const metadata = {};
-  for (const key of ["description", "version", "license"]) if (entry[key] !== undefined) metadata[key] = String(entry[key]);
+  // A value of another type is left out: one odd entry must not break the whole list.
+  for (const key of ["description", "version", "license"]) if (["string", "number"].includes(typeof entry[key])) metadata[key] = String(entry[key]);
   const author = normalizeAuthor(entry.author);
-  if (author) metadata.author = author;
+  if (author && typeof author === "string") metadata.author = author;
   for (const key of ["homepage", "repository"]) if (isHttpsUrl(entry[key])) metadata[key] = entry[key];
-  if (Array.isArray(entry.keywords)) metadata.keywords = entry.keywords.map(String).slice(0, 100);
+  if (Array.isArray(entry.keywords)) metadata.keywords = entry.keywords.filter((k) => ["string", "number"].includes(typeof k)).map(String).slice(0, 100);
   return metadata;
 }
 
@@ -699,17 +700,38 @@ function normalizeGithubSource(source, catalogSource) {
 
 const tooLarge = () => Object.assign(new Error("Remote plugin content exceeds the download limit."), { tooLarge: true });
 
+/**
+ * Where GitHub's API sends a request for a repository that was renamed or moved: the same path and
+ * query under `/repositories/<id>`. Any other redirect is null, and refused.
+ */
+function renamedRepoUrl(url, location) {
+  const from = new URL(url);
+  const rest = /^\/repos\/[^/]+\/[^/]+(\/.*)$/.exec(from.pathname)?.[1];
+  if (from.origin !== "https://api.github.com" || !rest || !location || !URL.canParse(location, url)) return null;
+  const to = new URL(location, url);
+  const id = /^\/repositories\/\d+(\/.*)$/.exec(to.pathname);
+  return to.origin === from.origin && !to.username && !to.password && id?.[1] === rest && to.search === from.search ? to.href : null;
+}
+
 async function fetchBytes(url, options = {}) {
   if (!isHttpsUrl(url)) fail("Only HTTPS plugin sources are allowed.");
-  const response = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
+  const signal = AbortSignal.timeout(30_000);
+  const request = (address) => fetch(address, {
+    redirect: "manual",
+    signal,
     headers: {
       Accept: options.json ? "application/vnd.github+json, application/json" : "application/octet-stream",
       "User-Agent": "Botkins-plugin-catalog/1.0",
       ...(options.etag ? { "If-None-Match": options.etag } : {}),
     },
   });
+  let response = await request(url);
+  const renamed = [301, 302, 307, 308].includes(response.status) && renamedRepoUrl(url, response.headers.get("location"));
+  if (renamed) {
+    await response.body?.cancel();
+    // Once only: a second redirect is not a success status, so it is refused below.
+    response = await request(renamed);
+  }
   if (options.etag && response.status === 304) {
     await response.body?.cancel();
     return { notModified: true, etag: response.headers.get("etag") || options.etag };

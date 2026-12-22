@@ -89,7 +89,7 @@ export type FaceChatHeaderProps = {
   bot?: Bot;
   /** The name of a channel, a group or a project's chat, beside its Lead. A chat with one bot has none: its face says who. */
   title?: string;
-  /** What a tap on that name does, such as editing the channel. The chat's options without it. */
+  /** What a tap on that name does, such as opening the channel's page. The chat's options without it. */
   onTitle?: () => void;
   /** What else this chat is, for a screen reader: a thread's own title. */
   about?: string;
@@ -159,7 +159,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
           </Tap>
           {!!title && (
             <Tap feel="select" sink={0.98} testID="face-title" onPress={onTitle ?? open} onLongPress={onTitle && open} disabled={!onTitle && !open} preserveOpacity
-              accessibilityLabel={title} accessibilityHint={onTitle ? "Edits the channel" : "Opens the chat's options"}
+              accessibilityLabel={title} accessibilityHint={onTitle ? "Opens the channel's page" : "Opens the chat's options"}
               style={{ flexShrink: 1, minWidth: 0, minHeight: SIDE, justifyContent: "center", paddingLeft: space.sm }}>
               <T numberOfLines={1} style={type.label}>{title}</T>
             </Tap>

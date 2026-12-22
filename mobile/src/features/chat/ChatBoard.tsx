@@ -318,8 +318,6 @@ export type ChatBoardProps = {
   today: number;
   search: string;
   shown: boolean;
-  /** Opens a tapped chat. Threads selects it in its own list; a list without a pane opens it as a page. */
-  onOpen?: (chatId: string) => void;
   onToggleGroup: (key: string) => void;
   /** The title and its actions, over the list: it stays put while the list scrolls. */
   bar?: ReactNode;
@@ -336,7 +334,7 @@ export type ChatBoardProps = {
   onUnpinMessage: (chat: ChatSummary, pin: MessagePin) => void;
 };
 
-export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, onOpen = openFromList, onToggleGroup, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
+export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, onToggleGroup, bar, header, sections, bots, frame, onDrop, onToggleArchived, onOpenPin, onUnpinMessage }: ChatBoardProps) {
   const theme = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const rtl = Boolean(I18nManager?.isRTL);
@@ -688,7 +686,7 @@ export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, 
         touches.touch(item.key);
         allowed.value = (item.movable ? 1 : 0) | (item.nextUnread !== null ? 2 : 0);
       },
-      open: onOpen,
+      open: openFromList,
       menuOf: (item) => chatMenu(item, rules),
       onMenu: ({ chat }, action) => {
         const format = exportFormatOf(action);
@@ -721,7 +719,7 @@ export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, 
       reveal,
       revealIcon,
     };
-  }, [shown, spinners, onOpen, onToggleGroup, sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
+  }, [shown, spinners, onToggleGroup, sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me, touches, allowed, bots, onOpenPin, onUnpinMessage, onToggleArchived, slide, reveal, revealIcon]);
 
   const measureScroll = () => {
     scrollMax.value = Math.max(0, contentHeight.current - viewHeight.current);

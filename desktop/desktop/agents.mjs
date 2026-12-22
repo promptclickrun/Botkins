@@ -218,6 +218,8 @@ export class Agents {
   async deleteBot(id) {
     const bot = this.ws.bot(id);
     if (this.state.bots.length === 1) throw new Error("Keep at least one bot.");
+    const led = this.ws.channelWork?.leads(id);
+    if (led) throw new Error(bot.name + " leads the channel “" + led + "”. Choose a new Lead there first.");
     // Topic channels can carry on with one agent. Other groups need two.
     const groups = this.state.chats.filter((c) => isGroup(c) && c.botIds.includes(id));
     const chats = this.botChats(id).filter((c) => !isGroup(c));
@@ -357,6 +359,7 @@ export class Agents {
     this.ws.panels?.widgets?.removeChats(new Set([id]));
     for (const item of chat.childWork ?? []) this.ws.childWork.stop(chat.id, item.id);
     this.state.chats = this.state.chats.filter((c) => c !== chat);
+    if (chat.topicChannel) this.ws.channelWork?.forgetChat(chat.id);
     // A job's worktree goes with it; its branch stays (desktop/jobs.mjs).
     this.ws.jobs?.forget(chat);
     // A question left waiting in the chat goes with it.
