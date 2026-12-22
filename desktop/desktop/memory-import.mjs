@@ -47,6 +47,7 @@ import {
   readEraseKeyIfPresent,
 } from "./memory-tier.mjs";
 import { billingOf } from "./pricing/index.mjs";
+import { servedRunModel } from "./run-model.mjs";
 import { isRouterChoice } from "./router.mjs";
 
 export const MEMORY_IMPORT_CAPABILITY = "memory-import-v1";
@@ -89,24 +90,6 @@ const EXTRACTION_INSTRUCTIONS = [
   'Return STRICT JSON ONLY with shape: {"candidates":[{"group":"facts"|"people"|"preferences"|"projects","kind":"world"|"opinion"|"rule"|"experience"|"person","text":"...","segmentId":"S1","sensitivity":"normal"|"sensitive","person":{"name":"...","relation":"...","aliases":[]},"domain":"optional"}]}',
   'If no durable non-sensitive items appear in this chunk, return {"candidates":[]}.',
 ].join("\n");
-
-function normalizeRunModel(rawModel, fallbackId = "") {
-  if (typeof rawModel === "string") {
-    const slash = rawModel.indexOf("/");
-    if (slash > 0 && slash < rawModel.length - 1) {
-      return { provider: rawModel.slice(0, slash), model: rawModel.slice(slash + 1) };
-    }
-    return { model: rawModel || fallbackId };
-  }
-  if (rawModel && typeof rawModel === "object") {
-    const modelId = rawModel.model || rawModel.id || fallbackId || "";
-    const out = { model: modelId };
-    if (typeof rawModel.provider === "string" && rawModel.provider) out.provider = rawModel.provider;
-    if (typeof rawModel.harness === "string" && rawModel.harness) out.harness = rawModel.harness;
-    return out;
-  }
-  return { model: fallbackId || "" };
-}
 
 /**
  * Scrub secrets, restricted identifiers (Luhn cards, SSNs, government/bank IDs), hidden characters,
@@ -1179,13 +1162,14 @@ export class MemoryImporter {
     }
     if (signal?.aborted) throw new Error("Import cancelled.");
 
-    const { provider, hosted } = await this.ws.runnerFor(model);
+    const runner = await this.ws.runnerFor(model);
+    const { provider, hosted } = runner;
     if (signal?.aborted) throw new Error("Import cancelled.");
 
     const folder = join(this.workspaceRoot, "upkeep", ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
 
-    const runModel = normalizeRunModel(hosted?.model ?? model);
+    const runModel = servedRunModel(runner, model);
     const startedAt = this.now();
     const runRecord = {
       id: "import-" + randomUUID().slice(0, 8),
