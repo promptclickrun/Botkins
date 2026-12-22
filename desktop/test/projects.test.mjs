@@ -268,6 +268,9 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   // Guest links ("channel-guests-v1"): only a link that carries their calls.
   gated.add("channel-guests-v1");
   assert.ok(linkCapabilities(new Set(["guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests"])).includes("channel-guests-v1"));
+  // Not now on a Connect card ("connect-dismiss-v1"): only a link that carries composio.cardDismiss.
+  gated.add("connect-dismiss-v1");
+  assert.ok(linkCapabilities(new Set(["composio.cardDismiss"])).includes("connect-dismiss-v1"));
   gated.add("a2ui-recipe-workflows-v1");
   assert.equal(linkCapabilities(new Set()).includes("chatgpt-banked-resets-v1"), false);
   assert.ok(linkCapabilities(new Set(["consumeProviderResetCredit"])).includes("chatgpt-banked-resets-v1"));
