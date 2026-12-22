@@ -1,8 +1,9 @@
 // Face Home on the phone, iPad and Android: a full-screen portrait of the person's team (Face spec
 // pages 4, 18 to 23 and 26). Each bot is a band in its own color with its name, one short state and
-// its face. Tapping a band opens that bot's Main chat; holding it opens the bot's menu, whose first
-// door is its page. The roster keeps the person's order (desktop/src/shared/face.ts rosterPlan) and
-// scrolls rather than squeezing a band under the minimum.
+// its face. Tapping a band opens that bot's Main chat; holding it opens the bot's profile
+// (FaceProfile.tsx), which a screen reader reaches as an action of the band. The roster keeps the
+// person's order (desktop/src/shared/face.ts rosterPlan) and scrolls rather than squeezing a band
+// under the minimum.
 //
 // Faces hold their still pose, as lists do everywhere (DEVELOPMENT.md design rule 10). The band you
 // pressed grows to fill the screen while its chat opens, unless Reduce Motion or Animations is off.
@@ -14,7 +15,6 @@ import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { ScrollView, View, type ViewInstance, useWindowDimensions } from "react-native";
 import Animated, { FadeInDown, runOnJS, useAnimatedStyle, useSharedValue, withTiming, Easing } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BotMenu } from "@/features/home/BotBoard";
 import { homeBots } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { botUnreadChats } from "@/features/chat/unread";
@@ -22,7 +22,7 @@ import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
 import { browseHome, homeSelection } from "@/state/homeTarget";
 import { setPrefs, usePrefs } from "@/state/prefs";
-import { BotAvatar, IconButton, T, Tap, useMotion } from "@/ui";
+import { BotAvatar, haptic, IconButton, T, Tap, useMotion } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
@@ -36,6 +36,22 @@ type Grow = { x: number; y: number; w: number; h: number; fill: string };
 export function openFace(id: string) {
   browseHome(id, homeSelection(usePrefs.getState()), setPrefs);
   router.push("/main" as Href);
+}
+
+/** The bot's profile, over Home or over its chat. */
+export function openFaceProfile(id: string, from: "home" | "chat") {
+  router.push({ pathname: "/face-profile", params: { bot: id, from } } as unknown as Href);
+}
+
+/** What a face says about its bot now: one short state, the pose it holds and its colors. */
+export function useFaceState(bot: Bot) {
+  const activity = useBotActivity(bot.id) as FaceActivity;
+  const chats = useChats();
+  const unread = useMemo(() => botUnreadChats(chats, bot.id).length, [chats, bot.id]);
+  const last = useMemo(() => chats.reduce((t, c) => (c.botId === bot.id && c.time > t ? c.time : t), 0) || undefined, [chats, bot.id]);
+  const status = faceStatus(activity, unread, last, Date.now());
+  const colors: FaceColors = useMemo(() => faceColors(lookOf(bot), colorOf(bot)), [bot]);
+  return { status, pose: homePose(activity, status), colors };
 }
 
 export default function FaceHome() {
@@ -73,6 +89,10 @@ export default function FaceHome() {
       if (finished) runOnJS(done)();
     });
   };
+  // A band already growing into its chat is past holding.
+  const profile = (bot: Bot) => {
+    if (!opening.current) openFaceProfile(bot.id, "home");
+  };
   const grown = useAnimatedStyle(() => {
     if (!grow) return { opacity: 0 };
     const p = progress.value;
@@ -100,7 +120,7 @@ export default function FaceHome() {
           const bot = byId.get(id)!;
           const hero = id === bots[0]!.id;
           return <FaceBand key={id} bot={bot} hero={hero} index={bots.indexOf(bot)} name={nameSize(short, hero)} short={short} font={fontReady ? FACE_FONT : undefined}
-            top={gi === 0 ? insets.top : 0} motion={motion} open={open} />;
+            top={gi === 0 ? insets.top : 0} motion={motion} open={open} profile={profile} />;
         })}
       </View>
     );
@@ -139,8 +159,11 @@ function StatusInk({ ink }: { ink: string }) {
   return null;
 }
 
+/** The profile without a hold, in VoiceOver's and TalkBack's list of actions. */
+const PROFILE_ACTION = [{ name: "profile", label: "Open profile" }];
+
 /** One bot's band. Its activity hook keeps a working bot's state current without re-rendering the rest. */
-const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, font, top, motion, open }: {
+const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, font, top, motion, open, profile }: {
   bot: Bot;
   hero: boolean;
   index: number;
@@ -152,14 +175,9 @@ const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, font, t
   top: number;
   motion: boolean;
   open: (bot: Bot, from: Grow | null) => void;
+  profile: (bot: Bot) => void;
 }) {
-  const activity = useBotActivity(bot.id) as FaceActivity;
-  const chats = useChats();
-  const unread = useMemo(() => botUnreadChats(chats, bot.id).length, [chats, bot.id]);
-  const last = useMemo(() => chats.reduce((t, c) => (c.botId === bot.id && c.time > t ? c.time : t), 0) || undefined, [chats, bot.id]);
-  const status = faceStatus(activity, unread, last, Date.now());
-  const pose = homePose(activity, status);
-  const colors: FaceColors = useMemo(() => faceColors(lookOf(bot), colorOf(bot)), [bot]);
+  const { status, pose, colors } = useFaceState(bot);
   const band = useRef<ViewInstance>(null);
   const art = Math.min(short * (hero ? 0.95 : 0.86), hero ? 360 : 220);
   const press = () => {
@@ -170,24 +188,24 @@ const FaceBand = memo(function FaceBand({ bot, hero, index, name, short, font, t
   return (
     <Animated.View entering={motion ? FadeInDown.delay(index * 45).duration(FACE_MOTION.home).easing(Easing.bezier(0.2, 0.8, 0.22, 1)) : undefined}
       style={{ flex: 1, minHeight: 80, minWidth: 0 }}>
-      <BotMenu bot={bot}>
-        <Tap onPress={press} feel="select" sink={0.98}
-          accessibilityRole="button" accessibilityLabel={bot.name + ", " + status.label} accessibilityHint="Opens Main chat. Hold for more."
-          style={{ height: "100%", backgroundColor: colors.fill, overflow: "hidden" }}>
-          <View ref={band} collapsable={false} style={{ flex: 1, paddingTop: top }}>
-            <View pointerEvents="none" style={{ position: "absolute", right: -art * 0.08, top: top + Math.max(0, (short - top - art) / 2), width: art, height: art }}>
-              <BotAvatar bot={bot} size={art} state={pose} still />
-            </View>
-            <View pointerEvents="none" style={{ position: "absolute", left: 20, right: art * 0.55, bottom: Math.max(12, short * 0.08) }}>
-              <T numberOfLines={2} maxFontSizeMultiplier={1.4}
-                style={{ color: colors.ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: name, lineHeight: name * 1.02, letterSpacing: -name * 0.045 }}>{bot.name}</T>
-              <T variant="footnote" numberOfLines={1} style={{ color: colors.ink, opacity: 0.86, marginTop: 2 }}>
-                {status.tone === "needs" ? "● " : ""}{status.label}
-              </T>
-            </View>
+      <Tap onPress={press} feel="select" sink={0.98}
+        accessibilityRole="button" accessibilityLabel={bot.name + ", " + status.label} accessibilityHint="Opens Main chat. Hold for the bot profile."
+        delayLongPress={FACE_MOTION.hold} onLongPress={() => { haptic.tap(); profile(bot); }}
+        accessibilityActions={PROFILE_ACTION} onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "profile") profile(bot); }}
+        style={{ flex: 1, backgroundColor: colors.fill, overflow: "hidden" }}>
+        <View ref={band} collapsable={false} style={{ flex: 1, paddingTop: top }}>
+          <View pointerEvents="none" style={{ position: "absolute", right: -art * 0.08, top: top + Math.max(0, (short - top - art) / 2), width: art, height: art }}>
+            <BotAvatar bot={bot} size={art} state={pose} still />
           </View>
-        </Tap>
-      </BotMenu>
+          <View pointerEvents="none" style={{ position: "absolute", left: 20, right: art * 0.55, bottom: Math.max(12, short * 0.08) }}>
+            <T numberOfLines={2} maxFontSizeMultiplier={1.4}
+              style={{ color: colors.ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: name, lineHeight: name * 1.02, letterSpacing: -name * 0.045 }}>{bot.name}</T>
+            <T variant="footnote" numberOfLines={1} style={{ color: colors.ink, opacity: 0.86, marginTop: 2 }}>
+              {status.tone === "needs" ? "● " : ""}{status.label}
+            </T>
+          </View>
+        </View>
+      </Tap>
     </Animated.View>
   );
 });

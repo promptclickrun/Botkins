@@ -265,6 +265,8 @@ export default function RootLayout() {
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               {/* Face Home, the roster of bots (src/features/face). A chat opens over it as /main. */}
               <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
+              {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
+              <Stack.Screen name="face-profile" options={half} />
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
