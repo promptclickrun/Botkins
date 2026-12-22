@@ -542,6 +542,8 @@ export const FLOW_IDEAS = [
 ];
 /** The message that asks a bot for a new flow. The bot's own routine and workflow tools make it, so it lands in the same list. */
 export const newFlowMessage = (text: string) => "Set this up as a flow. Use a routine for a schedule, or a workflow for an event or several steps.\n\n" + text.trim();
+/** The ID a flow has on its own computer. With several computers in one view, both apps put "rh~<computer>~" before it, which a bot's tools don't know. */
+export const ownFlowId = (id: string) => id.replace(/^rh~[^~]+~/, "");
 /** The message that asks a bot to change one flow, by the ID its tools take. */
 export const changeFlowMessage = (flow: Pick<Flow, "kind" | "id" | "name">, text: string) =>
-  "Change my flow “" + flow.name + "” (" + (flow.kind === "workflow" ? "workflow" : "routine") + " " + flow.id + "), and keep the same one.\n\n" + text.trim();
+  "Change my flow “" + flow.name + "” (" + (flow.kind === "workflow" ? "workflow" : "routine") + " " + ownFlowId(flow.id) + "), and keep the same one.\n\n" + text.trim();

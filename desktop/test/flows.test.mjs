@@ -86,6 +86,8 @@ test("an old link finds its flow by the ID it always had, and asking a bot names
   assert.equal(findFlow(flows, "routine:r1").id, "r1");
   assert.equal(findFlow(flows, "gone"), undefined);
   assert.match(changeFlowMessage(findFlow(flows, "w1"), " Later please "), /workflow w1[\s\S]*Later please$/);
+  // With several computers in one view the bot still gets the ID its own computer uses.
+  assert.match(changeFlowMessage({ kind: "routine", id: "rh~studio%7E1~r1", name: "Brief" }, "Later"), /\(routine r1\)/);
   assert.match(newFlowMessage("Every day"), /Every day$/);
 });
 

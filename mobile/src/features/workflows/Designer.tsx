@@ -19,6 +19,7 @@ import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { hostOfId } from "@/state/unified";
 import { Group, haptic, IconButton, Loading, radius, Row, Sheet, space, switchColors, T, Tap, tint, useShape, useTheme, useTextPrompt } from "@/ui";
+import { ownFlowId } from "../../../../desktop/src/shared/flows";
 import { Canvas } from "./Canvas";
 import { analyzeWorkflowFields } from "./fields";
 import { addTrigger, BRANCH_LABEL, type Branch, canRemove, credentialBadgeText, flowFrom, type FlowItem, type Graph, hasExternalTrigger, insertStep, KIND_HINT, KIND_LABEL, moveNode, needsTidy, newId, newStep, newTrigger, orphans, removeStep, STEP_KINDS, type StepKind, summary, tidy, TRIGGER_KINDS, TRIGGER_LABEL, updateNode } from "./graph";
@@ -171,10 +172,12 @@ export function WorkflowDesigner({ id }: { id: string }) {
   };
 
   const askAlfie = () => {
-    const bot = bots.find((b) => b.name.toLowerCase() === "alfie") ?? bots[0];
+    // Only a bot on the flow's own computer can change it.
+    const near = bots.filter((b) => hostOfId(b.id, null) === hostOfId(workflow.id, null));
+    const bot = near.find((b) => b.name.toLowerCase() === "alfie") ?? near[0];
     if (!bot) return;
     void attempt(api.mainChat(bot.id)).then((chatId) => {
-      if (chatId) openChat(chatId, { draft: `Change my flow "${workflow.name}" (workflow ${workflow.id}): ` }, { main: true });
+      if (chatId) openChat(chatId, { draft: `Change my flow "${workflow.name}" (workflow ${ownFlowId(workflow.id)}): ` }, { main: true });
     });
   };
 
