@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routine-runs-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -54,8 +54,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize?.({ width: 1360, height: 900 });
   await atHome(page);
-  await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
-  await main().getByRole("tab", { name: "Flows", exact: true }).click();
+  await openPlace(page, "Flows");
   await main().getByRole("button", { name: /Package watch/ }).first().click();
   await main().getByRole("heading", { name: "Package watch" }).waitFor();
 

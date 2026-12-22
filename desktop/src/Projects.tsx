@@ -129,12 +129,10 @@ export default function Projects({
       ) : (
         <>
           <WorkBar
-            work={work}
-            tab="Projects"
             add={{ label: "New project", run: () => setCreating(true) }}
             lede="Chats, panels and a to-do list for each piece of work."
           />
-          <WorkNeeds state={state} openChat={openChat} openTask={() => work.go("Tasks")} fail={fail} />
+          <WorkNeeds state={state} openChat={openChat} openTask={() => work.tasks()} fail={fail} />
           {!projects.length ? (
             <div className="empty-detail projects-empty">
               <BrandTrio heads={["clover", "orbit", "ripple"]} size={72} />

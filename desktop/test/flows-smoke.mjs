@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { skipWelcome } from "./welcome-helper.mjs";
+import { home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-flows-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -70,16 +70,13 @@ const kept = () => page.evaluate(async () => {
 
 try {
   app = await _electron.launch({ args: ["."], env });
-  page = await app.firstWindow();
+  page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
-  await skipWelcome(page);
-  await page.evaluate(() => { localStorage.setItem("botkins.startScreen.v1", "face"); window.dispatchEvent(new Event("botkins-start-screen")); });
   await page.setViewportSize({ width: 1240, height: 860 });
   await page.locator(".face-home").waitFor();
   await page.waitForTimeout(700); // Home finishes coming in
   const before = await kept();
-  await page.getByRole("button", { name: "Menu", exact: true }).first().click();
-  await page.getByRole("dialog").getByRole("button", { name: /^Flows/ }).click();
+  await openPlace(page, "Flows");
   await title("Flows");
 
   // One list, by state and next time, whatever keeps each flow. No tabs.

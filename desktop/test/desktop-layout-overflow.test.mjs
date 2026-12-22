@@ -33,7 +33,6 @@ try {
 const settingsCss = readFileSync(new URL("../src/settings.css", import.meta.url), "utf8");
 const modelsCss = readFileSync(new URL("../src/models.css", import.meta.url), "utf8");
 const wikiCss = readFileSync(new URL("../src/wiki.css", import.meta.url), "utf8");
-const redoCss = readFileSync(new URL("../src/redo.css", import.meta.url), "utf8");
 const fleetCss = readFileSync(new URL("../src/fleet.css", import.meta.url), "utf8");
 const teamCss = readFileSync(new URL("../src/team.css", import.meta.url), "utf8");
 
@@ -71,5 +70,4 @@ test("ModelPicker numeric counts do not shrink and Wiki footer actions wrap clea
   assert.match(modelsCss, /\.mp-group-count\s*\{[\s\S]*?flex:\s*none/);
   assert.match(modelsCss, /\.mp-group-count\.chosen\s*\{[\s\S]*?flex:\s*0 1 auto/);
   assert.match(wikiCss, /\.wiki-nav-foot\s*\{[\s\S]*?flex-wrap:\s*wrap/);
-  assert.match(redoCss, /:root\s+\.shell\.collapsed\s*>\s*aside\s*>\s*nav\s+\.nav-label\s*\{[\s\S]*?font-size:\s*min\(calc\(11px \* var\(--text-scale\)\),\s*11\.5px\)/);
 });

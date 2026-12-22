@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { _electron, expect } from "@playwright/test";
 import { Workspace } from "./starter.mjs";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-last-chat-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -62,9 +62,8 @@ try {
     await pip().click();
     await expect(page.locator("#message-" + working + "-0")).toBeVisible({ timeout: 1500 });
   }).toPass({ timeout: 20000 });
-  await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
+  await openPlace(page, "Flows");
   const main = page.locator("main");
-  await main.getByRole("tab", { name: "Flows", exact: true }).click();
   await main.getByRole("button", { name: "New flow", exact: true }).first().click();
   await main.getByRole("button", { name: /^On a schedule/ }).click();
   await expect(main.getByRole("radio", { name: "No output" })).toHaveAttribute("aria-checked", "true");

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routines-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -83,7 +83,7 @@ const errors = [];
 const button = (name) => page.getByRole("button", { name, exact: true });
 const main = () => page.locator("main");
 async function openFlows() {
-  await main().getByRole("tab", { name: "Flows", exact: true }).click();
+  await openPlace(page, "Flows");
   await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
 }
 async function newSchedule() {
@@ -105,7 +105,6 @@ async function shot(name) {
   }
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "system" } }));
 }
-const navTo = (name) => page.locator("aside nav").getByRole("button", { name, exact: true }).click();
 
 try {
   app = await _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : ["."], executablePath: process.env.BOTKINS_BINARY, env });
@@ -113,11 +112,8 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await atHome(page);
 
-  // Work opens on its first tab; Activity, at its top, has counts on the chips and the failed scheduled run under Needs you.
-  await navTo("Work");
-  await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
-  await expect(main().getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Flows", "Projects", "Tasks"]);
-  await main().getByRole("button", { name: "Activity", exact: true }).click();
+  // Activity has counts on the chips and the failed scheduled run under Needs you.
+  await search(page, "Activity");
   await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
   await expect(main().getByRole("button", { name: /^All\s*41$/ })).toBeVisible();
   await expect(main().getByRole("button", { name: /^Needs you\s*1$/ })).toBeVisible();
@@ -167,16 +163,14 @@ try {
   await rowsOf().first().click();
   await runPane().getByRole("button", { name: "Open chat", exact: true }).click();
   await expect(main().locator(".activity-split")).toHaveCount(0);
-  await navTo("Work");
-  await main().getByRole("button", { name: "Activity", exact: true }).click();
+  await search(page, "Activity");
   // The run that was open is still open after the visit to its chat.
   await expect(runPane()).toBeVisible();
   await runPane().getByRole("button", { name: "Close run", exact: true }).click();
   await expect(runPane()).toHaveCount(0);
 
-  // Routines: create through the editor. "Work" above Activity leads back to the tab.
+  // Flows: create a schedule through the editor.
   await shot("activity");
-  await main().getByRole("button", { name: "Work", exact: true }).click();
   await openFlows();
   await expect(main().getByRole("region", { name: "On autopilot" }).getByText("Check the nightly build")).toBeVisible();
   await newSchedule();
@@ -287,10 +281,8 @@ try {
   await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
 
   // The bot page lists the bot's routines and opens one.
-  await navTo("Main");
-  const unfold = page.getByRole("button", { name: "Show side column", exact: true });
-  if (await unfold.isVisible()) await unfold.click();
-  await page.locator(".sidecol :is(.botcard-wrap, .botnav-item)", { hasText: "Pip" }).first().click({ button: "right" });
+  await openPlace(page, "Bots");
+  await main().getByRole("button", { name: "Options for Pip", exact: true }).click();
   await page.getByRole("menuitem", { name: "Bot page" }).click();
   await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();
   await main().getByRole("button", { name: /^Routines/ }).first().click();
@@ -298,12 +290,11 @@ try {
   await card.getByRole("button", { name: /Inbox review/ }).click();
   await page.getByRole("heading", { name: "Inbox review", level: 1 }).waitFor();
   await expect(main().locator(".flow-who").getByText(/Weekdays at 9:00/)).toBeVisible();
+  // It was opened from the bot page, so Back goes there and not to the list.
+  await page.locator(".face-page-bar").getByRole("button", { name: /^Back/ }).click();
+  await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();
 
-  // With the side list open, Usage and the tabs are in it and not on the page.
-  await page.getByRole("button", { name: "Hide side column" }).click();
-  await navTo("Work");
-  await shot("work");
-  await main().getByRole("button", { name: "Usage", exact: true }).click();
+  await search(page, "Usage");
   await page.getByRole("heading", { name: "Usage", exact: true }).waitFor();
   await expect(main().getByRole("region", { name: "By model" }).getByText("GPT-5.4", { exact: true })).toBeVisible();
   // A model is shown by a name people read, never by its id.
@@ -315,7 +306,7 @@ try {
   await shot("usage");
 
   // The panel routine form uses the same cadence picker and still writes cron.
-  await navTo("Today");
+  await search(page, "Today");
   await main().getByRole("button", { name: "Manage Reading list" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Edit routine" }).click();
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Weekdays" })).toHaveAttribute("aria-checked", "true");
@@ -328,7 +319,6 @@ try {
   await expect(page.getByRole("dialog")).toBeHidden();
 
   // A script routine with a follow-up action: the script runs with no model, as the run's first step.
-  await navTo("Work");
   await openFlows();
   await newSchedule();
   await main().getByLabel("Name", { exact: true }).fill("Disk check");

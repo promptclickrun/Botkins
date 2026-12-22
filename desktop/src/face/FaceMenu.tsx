@@ -1,17 +1,22 @@
 // The Face menu: five places and a way back (spec page 6). Home is the roster; the menu is a route
 // to management and shared work. The primary bot is a shortcut on Home, never a sixth destination.
 
-import { ChevronRight, Hash, LayoutGrid, SlidersHorizontal, Smartphone, Store, Workflow, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, Hash, LayoutGrid, Search, SlidersHorizontal, Smartphone, Store, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { MOD } from "../places";
 import { FACE_MOTION } from "../shared/face";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };
 const ORDER: FacePlace[] = ["Bots", "Channels", "Flows", "Marketplace", "Settings"];
 
-export default function FaceMenu({ places, home, pair, close, returnFocus }: {
+export default function FaceMenu({ places, notes, search, home, pair, close, returnFocus }: {
   /** The places this person may open, by name. */
   places: Partial<Record<FacePlace, () => void>>;
+  /** How many things wait in a place, such as a team request in Settings. */
+  notes?: Partial<Record<FacePlace, number>>;
+  /** Opens search: the pointer's way to ⌘K / Ctrl+K. */
+  search?: () => void;
   /**
    * Pair a phone, while no phone is paired yet: a control, not a sixth place (Face spec, Five
    * places). It goes once a phone is paired; Settings › Devices › Phone stays its home.
@@ -27,7 +32,7 @@ export default function FaceMenu({ places, home, pair, close, returnFocus }: {
   const closing = useRef(false);
 
   useEffect(() => {
-    panel.current?.querySelector<HTMLElement>("button.face-menu-row, button.face-menu-close")?.focus();
+    (panel.current?.querySelector<HTMLElement>("button.face-menu-row") ?? panel.current?.querySelector<HTMLElement>("button"))?.focus();
     return () => {
       if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     };
@@ -74,6 +79,7 @@ export default function FaceMenu({ places, home, pair, close, returnFocus }: {
       <div ref={panel} className="face-menu" role="dialog" aria-modal="true" aria-labelledby="face-menu-title">
         <header>
           <h2 id="face-menu-title">Botkins</h2>
+          {search && <button type="button" className="face-menu-close" aria-label="Search" title={"Search (" + MOD + "K)"} onClick={() => leave(search)}><Search size={19} aria-hidden="true" /></button>}
           <button type="button" className="face-menu-close" aria-label="Close menu" onClick={dismiss}><X size={20} aria-hidden="true" /></button>
         </header>
         <nav aria-label="Places">
@@ -83,6 +89,7 @@ export default function FaceMenu({ places, home, pair, close, returnFocus }: {
               <button key={place} type="button" className="face-menu-row" style={{ "--i": i } as CSSProperties} onClick={() => leave(places[place]!)}>
                 <Icon size={21} aria-hidden="true" />
                 <span>{place}</span>
+                {!!notes?.[place] && <small className="face-num" aria-label={notes[place] + " waiting"}>{notes[place]}</small>}
                 <ChevronRight size={18} aria-hidden="true" className="face-menu-chev" />
               </button>
             );

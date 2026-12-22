@@ -12,7 +12,7 @@ import type { State } from "./types";
 const icons: Record<SectionId, LucideIcon> = {
   overview: LayoutGrid, history: Clock3, general: BrainCircuit, defaults: Settings2, account: Blocks, router: Route, usage: ChartNoAxesColumn,
   limits: ChartNoAxesColumn, decision: Route, pool: Blocks,
-  appearance: Palette, sliders: Waves, sidebar: PanelLeft, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
+  appearance: Palette, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
   permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,

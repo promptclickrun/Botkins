@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Workspace } from "./starter.mjs";
-import { chatGroups, chatsPageUnreadChats, isChatsPageUnread } from "../src/chatSections.ts";
-import { allUnreadChats, botUnreadChats, changedSpaces, isUnreadChat, unreadBotIds } from "../src/unread.ts";
+import { botUnreadChats, isUnreadChat, unreadBotIds } from "../src/unread.ts";
 import { LinkHost, REMOTE_METHODS } from "../desktop/link/index.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
 import { authorize, TEAM_METHODS } from "../desktop/link/team.mjs";
@@ -30,10 +29,6 @@ test("shared parity fixture: group chats light Pip's dot; routine, panel, and ar
     botUnreadChats(PARITY_CHATS, "pip").map((c) => c.id),
     ["c_group"],
   );
-  assert.deepEqual(
-    allUnreadChats(PARITY_CHATS).map((c) => c.id),
-    ["c_group", "c_other"],
-  );
 
   // Marking only the newest 1:1 chat read leaves Pip's dot lit; marking botUnreadChats clears it.
   const onlyOpenedCleared = PARITY_CHATS.map((c) => (c.id === "c_latest_read" ? { ...c, unread: false } : c));
@@ -43,16 +38,6 @@ test("shared parity fixture: group chats light Pip's dot; routine, panel, and ar
   const afterBotClear = PARITY_CHATS.map((c) => (toMark.has(c.id) ? { ...c, unread: false } : c));
   assert.equal(unreadBotIds(afterBotClear).has("pip"), false);
   assert.equal(unreadBotIds(afterBotClear).has("milo"), true, "other bots stay untouched");
-
-  // Chats page predicate matches across desktop and phone: includes unread panel chats, excludes routine and archived chats.
-  const chatsPageUnread = chatsPageUnreadChats(PARITY_CHATS).map((c) => c.id);
-  assert.deepEqual(chatsPageUnread, ["c_group", "c_panel", "c_other"]);
-  const listedAll = new Set(chatGroups({ chats: PARITY_CHATS, filter: "All", today: 0 }).flatMap((g) => g.chats.map((c) => c.id)));
-  const listedUnread = chatGroups({ chats: PARITY_CHATS, filter: "Unread", today: 0 }).flatMap((g) => g.chats.map((c) => c.id));
-  assert.deepEqual(listedUnread, chatsPageUnread);
-  for (const id of chatsPageUnread) assert.equal(listedAll.has(id), true, `Chats page lists ${id}`);
-  assert.equal(listedAll.has("c_routine"), false, "routine chat is hidden by default");
-  assert.equal(listedAll.has("c_archived"), false);
 });
 
 test("archived, panel, and routine chats never count as unread in the side menu", () => {
@@ -69,32 +54,6 @@ test("archived, panel, and routine chats never count as unread in the side menu"
     ]).size,
     0,
   );
-});
-
-test("Chats page unread filter, count, and Mark all as read share one predicate including panel chats", () => {
-  const chats = [
-    { id: "c_panel", botId: "pip", title: "Panel chat", time: 3000, unread: true, panelId: "p_1", messages: [] },
-    { id: "c_archived", botId: "pip", title: "Old chat", time: 2000, unread: true, archived: true, messages: [] },
-    { id: "c_read", botId: "pip", title: "Read chat", time: 1000, unread: false, messages: [] },
-  ];
-
-  // Side menu keeps excluding panel chats.
-  assert.deepEqual(allUnreadChats(chats), []);
-
-  // Chats page Unread filter rows, count, and mark-all list all match the same predicate.
-  const listed = chatGroups({ chats, filter: "Unread", today: 0 }).flatMap((g) => g.chats.map((c) => c.id));
-  const counted = chatsPageUnreadChats(chats).map((c) => c.id);
-  assert.deepEqual(listed, ["c_panel"]);
-  assert.deepEqual(counted, listed);
-  assert.equal(isChatsPageUnread(chats[0]), true);
-  assert.equal(isChatsPageUnread(chats[1]), false);
-  assert.equal(isChatsPageUnread(chats[2]), false);
-
-  // After marking chatsPageUnreadChats read, no rows remain in the Unread filter.
-  const toClear = new Set(counted);
-  const after = chats.map((c) => (toClear.has(c.id) ? { ...c, unread: false } : c));
-  assert.deepEqual(chatGroups({ chats: after, filter: "Unread", today: 0 }), []);
-  assert.deepEqual(chatsPageUnreadChats(after), []);
 });
 
 test("Workspace.agents.markChatsRead clears many chats in one save/notify, ignores unknown ids, and validates input", (t) => {
@@ -125,16 +84,6 @@ test("Workspace.agents.markChatsRead clears many chats in one save/notify, ignor
   assert.throws(() => ws.agents.markChatsRead("not-an-array"));
   assert.throws(() => ws.agents.markChatsRead([""]));
   assert.throws(() => ws.agents.markChatsRead([123]));
-});
-
-test("changedSpaces returns only spaces with changed > 0", () => {
-  const spaces = [
-    { id: "s_1", changed: 0 },
-    { id: "s_2", changed: 2 },
-    { id: "s_3", changed: 1 },
-  ];
-  assert.deepEqual(changedSpaces(spaces).map((s) => s.id), ["s_2", "s_3"]);
-  assert.deepEqual(changedSpaces(undefined), []);
 });
 
 test("link authorization allows view-only members to mark visible chats read, but not pin, archive, or mark unread", () => {

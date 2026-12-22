@@ -143,7 +143,10 @@ export default function FlowsPage({ state, actions, initial, openToday }: { stat
   const [bot, setBot] = useState(initial?.create ? "" : initial?.botId ?? "");
   const phoneLink = usePhoneLink(state);
   const list = () => setView({ mode: "list" });
-  const back = { label: TO_FLOWS, go: list };
+  // A flow or New flow opened from somewhere else goes back there, which the window's frame knows. The
+  // list opens a flow by its key, so an ID that came with the page is one that did not come from the list.
+  const arrived = view.mode === "new" ? initial?.create : view.mode === "flow" && !!initial?.id && view.key === initial.id;
+  const back = arrived ? undefined : { label: TO_FLOWS, go: list };
 
   if (view.mode === "new" && (canAskBot(state) || canMakeRoutine(state) || canMakeWorkflow(state)))
     return <NewFlow state={state} actions={actions} botId={view.botId} back={back}
@@ -186,7 +189,7 @@ export default function FlowsPage({ state, actions, initial, openToday }: { stat
         </FacePage>
       );
     return <FlowDetail key={flow.key} state={state} flow={flow} runId={view.mode === "flow" ? view.runId : undefined} phoneLink={phoneLink} actions={actions}
-      back={back} openToday={openToday} show={(id) => setView({ mode: "flow", key: id })}
+      back={back} gone={list} openToday={openToday} show={(id) => setView({ mode: "flow", key: id })}
       edit={() => setView(flow.kind === "workflow" ? { mode: "steps", id: flow.id } : { mode: "schedule", key: flow.key })} />;
   }
 
@@ -278,13 +281,15 @@ function BotPicker({ bots, value, change, all, label }: { bots: Bot[]; value: st
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
 
-function FlowDetail({ state, flow, runId, phoneLink, actions, back, edit, show, openToday }: {
+function FlowDetail({ state, flow, runId, phoneLink, actions, back, gone, edit, show, openToday }: {
   state: State;
   flow: Flow;
   runId?: string;
   phoneLink: PhoneLink | null;
   actions: PageActions;
-  back: { label: string; go: () => void };
+  back?: { label: string; go: () => void };
+  /** After it is deleted. */
+  gone: () => void;
   edit: () => void;
   show: (id: string) => void;
   openToday: () => void;
@@ -341,7 +346,7 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, edit, show, 
     });
     if (ok === null) return;
     await deleteFlow(flow);
-    back.go();
+    gone();
   });
 
   return (
@@ -497,7 +502,7 @@ function NewFlow({ state, actions, botId, back, schedule, steps }: {
   state: State;
   actions: PageActions;
   botId?: string;
-  back: { label: string; go: () => void };
+  back?: { label: string; go: () => void };
   schedule: (botId: string) => void;
   steps: (workflowId: string) => void;
 }) {

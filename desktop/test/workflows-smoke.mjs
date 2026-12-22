@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-workflows-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -189,14 +189,8 @@ try {
 
   await atHome(page);
 
-  await page.locator("aside nav").getByRole("button", { name: "Work", exact: true }).click();
-  await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
-
-  // Existing Work tabs unchanged
-  await expect(page.locator("main").getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Flows", "Projects", "Tasks"]);
-
   // A flow in the list opens its page, and Edit steps opens the canvas.
-  await page.locator("main").getByRole("tab", { name: "Flows" }).click();
+  await openPlace(page, "Flows");
   await page.locator(".flow-open", { hasText: "Task Review → Alfie Summary" }).click();
   await page.getByRole("button", { name: "Edit steps" }).click();
   await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Task Review → Alfie Summary");
