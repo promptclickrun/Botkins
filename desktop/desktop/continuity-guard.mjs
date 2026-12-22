@@ -240,7 +240,7 @@ export function commandHomePerson(ws, chat, task) {
 // The session view is created in memory after verification, never read off disk.
 export function canReadPersonalContext(ws, chat, task) {
   // A channel's conversation is shared by its nature (isChannelChat in groups.mjs).
-  if (chat?.topicChannel || chat?.projectChat) return false;
+  if (chat?.topicChannel || chat?.inTopicChannel || chat?.projectChat) return false;
   if (isOwnerOnlyChat(ws, chat)) return true;
   if (!chat?.hostDispatch || task?.dispatchView !== chat || ws?.active?.get(chat.id) !== task || task.stopped || task.ended) return false;
   const people = liveChatPeople(ws, chat);

@@ -8462,7 +8462,7 @@ export class Workspace {
       groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members, chat),
       projectId: chat.projectId,
       ...(chat.projectChat && { projectChat: true }),
-      ...(chat.topicChannel && { topicChannel: chat.topicChannel }),
+      ...(chat.topicChannel && { inTopicChannel: true }),
       group: true,
       get restartSession() { return member.restartSession; },
       set restartSession(value) { member.restartSession = value; },
@@ -8584,7 +8584,7 @@ export class Workspace {
       // The group's project gives each member its context and to-do tools, never a folder.
       projectId: chat.projectId,
       ...(chat.projectChat && { projectChat: true }),
-      ...(chat.topicChannel && { topicChannel: chat.topicChannel }),
+      ...(chat.topicChannel && { inTopicChannel: true }),
       group: true,
       get restartSession() { return member.restartSession; },
       set restartSession(value) { member.restartSession = value; },

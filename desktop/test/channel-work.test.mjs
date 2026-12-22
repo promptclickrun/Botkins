@@ -11,6 +11,7 @@ import { CHANNEL_WORK_METHODS, channelWorkArgs, REMOTE_METHODS } from "../deskto
 import { authorize, filterParts } from "../desktop/link/team.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { readWorkspace } from "../desktop/workspace-file.mjs";
+import { isChannelChat } from "../desktop/groups.mjs";
 import { rescopeResult, routeUnifiedCall, scopeId } from "../desktop/unified-hosts.mjs";
 import { channelList, channelMembers, findChannel, withoutBot } from "../src/shared/channel.ts";
 import { Workspace } from "./starter.mjs";
@@ -174,6 +175,11 @@ test("what a bot knows in private stays out of a channel", (t) => {
   assert.throws(() => ws.sessionSearch.read(own, { ...scope, channel: { id: topic, projectId: id } }));
   assert.equal(canReadPersonalContext(ws, ws.chat(topic)), false);
   assert.equal(canReadPersonalContext(ws, ws.chat(own)), true);
+  // What a turn is given is one member's view of the chat, not the chat.
+  for (const view of [{ id: topic, botId: a, inTopicChannel: true }, { id: topic, botId: a, projectChat: true }]) {
+    assert.equal(isChannelChat(view), true);
+    assert.equal(canReadPersonalContext(ws, view), false);
+  }
   ws.memory.write?.(a, "The surprise is a kite.");
   const context = buildPersonalContext(ws, ws.bot(a), { ownerOnly: false });
   assert.doesNotMatch(JSON.stringify(context), /kite/);
