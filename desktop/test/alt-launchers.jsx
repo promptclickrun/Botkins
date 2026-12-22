@@ -3,7 +3,6 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { applyAppearance } from "../src/appearance";
 import { WorkNeeds } from "../src/WorkBar";
-import { HomePage } from "../src/Pages";
 import { WorkerInspectorPanel } from "../src/ChildWork";
 import { WorkerChat } from "../src/WorkerChat";
 import { TaskDrawer } from "../src/TaskDrawer";
@@ -11,13 +10,13 @@ import { WorkflowInspector } from "../src/WorkflowInspector";
 import { StudioReview } from "../src/desk/StudioReview";
 import { ConnectCard } from "../src/ConnectCard";
 import WorkflowActionCard from "../src/WorkflowActionCard";
-import { inboxNeeds } from "../src/inboxQueue";
 import "glisse/styles.css";
 import "../src/style.css";
 import "../src/glisse.css";
 import "../src/ui/liquid-glass/liquid-glass.css";
 import "../src/ui.css";
-import "../src/sidebar.css";
+import "../src/shell.css";
+import "../src/face/face.css";
 import "../src/redo.css";
 import "../src/desk/desktop.css";
 import "../src/desk/studio.css";
@@ -37,21 +36,6 @@ window.theme = (theme, scale = 1) => {
 
 const root = createRoot(document.getElementById("root"));
 const noop = () => {};
-const actions = {
-  open: (id) => window.altEvents.push({ kind: "openChat", id }),
-  openFresh: (id) => window.altEvents.push({ kind: "openFresh", id }),
-  openBot: (id) => window.altEvents.push({ kind: "openBot", id }),
-  addBot: () => window.altEvents.push({ kind: "addBot" }),
-  showChats: noop,
-  newChat: async () => "",
-  rename: async () => {},
-  remove: async () => {},
-  archive: async () => {},
-  pin: async () => {},
-  markRead: noop,
-  markAllRead: noop,
-  fail: (e) => window.altEvents.push({ kind: "fail", error: e instanceof Error ? e.message : String(e) }),
-};
 
 function Scene({ initial }) {
   const [spec, setSpec] = useState(initial);
@@ -70,21 +54,6 @@ function Scene({ initial }) {
       </div>
     );
   }
-  if (spec.host === "pages-home") {
-    const decisions = inboxNeeds(state, spec.now);
-    return (
-      <div className="content">
-        <HomePage
-          state={state}
-          actions={actions}
-          composer={null}
-          decisions={decisions}
-          openInbox={() => window.altEvents.push({ kind: "openInbox" })}
-          openTask={(id) => openTask(id)}
-        />
-      </div>
-    );
-  }
   if (spec.host === "childwork") {
     return (
       <div className="chat-with-list" style={{ height: "100dvh" }}>
@@ -94,7 +63,7 @@ function Scene({ initial }) {
   }
   if (spec.host === "childwork-compact") {
     return (
-      <div className="side-pane" style={{ width: "100%", height: "100dvh", padding: 8, boxSizing: "border-box" }}>
+      <div className="work-pane face-roles" style={{ width: "100%", height: "100dvh", padding: 8, boxSizing: "border-box" }}>
         <WorkerInspectorPanel state={state} rows={state.childWork ?? []} selectedId={selectedWorker} select={setSelectedWorker} />
       </div>
     );
@@ -154,11 +123,15 @@ function Scene({ initial }) {
   }
   if (spec.host === "studio-review") {
     return (
-      <header className="desk-bar studio-titlebar" style={{ padding: 12 }}>
-        <div className="desk-end">
-          <StudioReview state={state} chatId={spec.chatId} />
+      <div className="face-chat">
+        <div className="chat-main" style={{ height: "100dvh" }}>
+          <div className="chathead face-head">
+            <div className="chathead-tools">
+              <StudioReview state={state} chatId={spec.chatId} />
+            </div>
+          </div>
         </div>
-      </header>
+      </div>
     );
   }
   if (spec.host === "connect-card") {

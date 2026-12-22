@@ -154,16 +154,9 @@ try {
   await expect(tile).toHaveCount(0);
 
   // ---- A paste with a dialog open: nothing attaches and nothing is kept.
-  const unfold = page.getByRole("button", { name: "Show side column", exact: true }).first();
-  if (await unfold.isVisible().catch(() => false)) await unfold.click();
-  const thread = page.locator(".rowwrap").filter({ hasText: "Paste chat" }).first();
-  await expect(thread).toBeVisible({ timeout: 30000 });
-  const at = await thread.boundingBox();
-  await page.mouse.click(at.x + 12, at.y + at.height / 2, { button: "right" });
-  const menu = page.getByRole("menu");
-  await menu.waitFor();
-  await menu.getByRole("menuitem", { name: /^Delete/ }).click();
-  const dialog = page.getByRole("dialog");
+  await page.locator(".chathead").getByRole("button", { name: "Chat options", exact: true }).click();
+  await page.getByRole("menu", { name: "Chat options" }).getByRole("menuitem", { name: "Archive", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Archive?" });
   await dialog.waitFor();
   const before = kept().length;
   assert.equal(await paste("body", { png: true }), false, "a paste with a dialog open is not taken");

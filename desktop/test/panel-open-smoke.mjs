@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { atHome, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openSpace, openSpaces } from "./spaces-helper.mjs";
 
 const shotsDir = process.env.PANEL_OPEN_SHOTS;
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
@@ -185,12 +186,13 @@ try {
   }, { spaces, content, owner });
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900));
+  // Read again, so the window opens with the stand-ins.
+  await win.reload();
   await skipWelcome(win);
+  await atHome(win);
 
-  // Use the gallery itself so the legacy path also works with a collapsed side column.
-  const spacesButton = win.getByRole("complementary", { name: "Side menu" }).getByRole("button", { name: "Spaces", exact: true }).first();
-  await spacesButton.click();
-  await win.locator(".all-spaces .space-row").filter({ hasText: "Launch" }).first().click();
+  // A summary without `apps`: the space is a row on the Spaces page, and opens as a page of panels.
+  await openSpace(win, "Launch");
   await expect(win.getByRole("button", { name: "Open Launch board" })).toBeVisible();
 
   const dialog = win.locator("dialog.space-opened");
@@ -397,10 +399,11 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].__flatSpaces());
   await win.reload();
   await skipWelcome(win);
-  await spacesButton.click();
+  await atHome(win);
+  await openSpaces(win);
   const gallery = win.locator(".app-gallery");
   await expect(gallery.locator("article")).toHaveCount(2);
-  await expect(win.getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
+  await expect(win.locator(".all-spaces").getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
   await win.locator(".page-head").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
   if (shotsDir) await win.screenshot({ path: join(shotsDir, "03-gallery.png") });
   await expect(win.locator(".app-gallery iframe")).toHaveCount(0);
@@ -418,16 +421,31 @@ try {
   await win.getByRole("button", { name: "Cancel", exact: true }).click();
   if (shotsDir) await win.screenshot({ path: join(shotsDir, "04-app.png") });
   assert.equal(await dialog.evaluate(el => el.clientWidth === innerWidth && el.clientHeight === innerHeight), true);
-  await dialog.getByRole("button", { name: "Pin to Home" }).click();
+  await dialog.getByRole("button", { name: "Pin", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
+  // The Face menu opens inside the app, which is a modal dialog.
   await dialog.getByRole("button", { name: "Menu", exact: true }).click();
-  await expect(dialog.getByRole("dialog", { name: "Side menu" }).getByRole("button", { name: "Launch board", exact: true })).toBeVisible();
-  if (shotsDir) await win.screenshot({ path: join(shotsDir, "05-drawer.png") });
-  await dialog.getByRole("button", { name: "Close menu" }).click();
+  const menu = dialog.getByRole("dialog", { name: "Botkins" });
+  await expect(menu.locator(".face-menu-row")).toHaveText(["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
+  if (shotsDir) await win.screenshot({ path: join(shotsDir, "05-menu.png") });
+  await menu.getByRole("button", { name: "Close menu" }).click();
+  await expect(menu).toHaveCount(0);
   await dialog.getByRole("button", { name: "Back to Spaces" }).click();
   await expect(gallery).toBeVisible();
-  await win.getByRole("navigation", { name: "Pinned Spaces" }).getByRole("button", { name: "Launch board", exact: true }).click();
+  // The pinned app is marked in the gallery, and opens from there.
+  const covers = (title) => gallery.getByRole("button", { name: "Open " + title }).locator(".app-cover svg");
+  await expect(covers("Launch board")).toHaveCount(2);
+  await expect(covers("Status summary")).toHaveCount(1);
+  await gallery.getByRole("button", { name: "Open Launch board" }).click();
   await dialog.getByRole("button", { name: "Back to Spaces" }).click();
   await expect(gallery).toBeVisible();
+  // Pinned apps come first: with only the second one pinned, it leads.
+  await gallery.getByRole("button", { name: "Options for Status summary" }).click();
+  await win.getByRole("menuitem", { name: "Pin", exact: true }).click();
+  await gallery.getByRole("button", { name: "Options for Launch board" }).click();
+  await win.getByRole("menuitem", { name: "Unpin", exact: true }).click();
+  await win.getByRole("dialog", { name: "Unpin Launch board?" }).getByRole("button", { name: "Unpin", exact: true }).click();
+  await expect(gallery.locator(".app-name")).toHaveText(["Status summary", "Launch board"]);
   assert.deepEqual(errors, [], "Unexpected renderer errors: " + errors.join("; "));
   console.log("Panel open smoke passed.");
 } finally {

@@ -181,14 +181,17 @@ function alertDoors(state, attention) {
 
 test("a notification opens what it is about: the goal on its own bot, a held workflow, Flows or the to-dos", () => {
   const goal = (id, botId) => ({ id, botId, kind: "goal", status: "open", read: false });
-  const held = { requestId: "q1", workflow: { id: "w1" } };
-  const open = alertDoors({ bots: team(3), board: [goal("g1", "b1"), goal("g2", "b2")] }, { all: [held] });
+  const held = { requestId: "q1", botId: "b1", workflow: { id: "w1" } };
+  // One no bot on Home carries is asked in the bar at the top of the window, so its alert opens Flows.
+  const uncarried = { requestId: "q3", workflow: { id: "w3" } };
+  const open = alertDoors({ bots: team(3), board: [goal("g1", "b1"), goal("g2", "b2")] }, { all: [held, uncarried] });
   assert.deepEqual(open({ kind: "goal", id: "g1" }), [["botPage", "b1", { view: "goal", item: "g1" }]]);
   assert.deepEqual(open({ kind: "goal", id: "g2" }), [["botPage", "b2", { view: "goal", item: "g2" }]]);
   assert.deepEqual(open({ kind: "goal", id: "gone" }), [["setError", "That isn’t here any more, or it isn’t shared with you."]]);
   assert.deepEqual(open({ kind: "todos" }), [["setTodoSheet", true]]);
   assert.deepEqual(open({ kind: "workflow", id: "w1" }), [["openAttention", held]]);
   assert.deepEqual(open({ kind: "workflow", id: "w2" }), [["routines"]]);
+  assert.deepEqual(open({ kind: "workflow", id: "w3" }), [["routines"]]);
 });
 
 test("a second link into an open part opens its own item", () => {

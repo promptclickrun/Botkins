@@ -1,4 +1,4 @@
-// Isolated Electron renderer smoke for Marketplace › Agents: the Marketplace button beside New chat,
+// Isolated Electron renderer smoke for Marketplace › Bots: Marketplace in the menu and in Settings,
 // a local marketplace's agent templates, a template's page, and Add filling in Create a bot.
 // It uses a local marketplace folder for its templates. Run after `npm run build`:
 //   node test/market-agents-smoke.mjs        (BOTKINS_QA_DIR=<folder> keeps screenshots)
@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home, pinPlaces } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-market-agents-"));
@@ -52,16 +52,14 @@ try {
   await app.evaluate(() => { globalThis.fetch = async () => { throw new Error("Offline smoke"); }; });
   assert.equal((await call("plugins.addMarketplace", market)).name, "local-agent-market");
 
-  // The Market is a place of the side menu (its own page), and Settings › Marketplace has the same.
+  // The Marketplace is a place of the menu (its own page), and Settings › Marketplace has the same.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
   await page.waitForTimeout(300);
   await page.waitForTimeout(600);
-  // The Market is a tile on the All page of a new menu: pinned, it is a place on the side menu.
-  await pinPlaces(page, "Market");
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Market", exact: true }).click();
-  await page.getByRole("heading", { name: "Market", exact: true }).waitFor();
+  await openPlace(page, "Marketplace");
+  await page.getByRole("heading", { name: "Marketplace", exact: true, level: 1 }).waitFor();
   await shot(page, "market-page");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("tab", { name: "Apps & skills" }).click();
   await dialog.getByRole("button", { name: /^Marketplace/ }).click();
@@ -128,7 +126,10 @@ try {
   assert.deepEqual({ head: made.look?.head, palette: made.look?.palette }, { head: "pip", palette: "fern" });
 
   // Create a bot opened plainly starts empty again.
-  await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
+  // Creation opens the new bot's Main chat.
+  await page.locator(".face-chat .face-head").waitFor();
+  await openPlace(page, "Bots");
+  await page.getByRole("button", { name: "New bot", exact: true }).click();
   await page.locator("dialog.bot-sheet").getByRole("heading", { name: "New bot", exact: true }).waitFor();
   await expect(page.locator("dialog.bot-sheet input[name=name]")).toHaveValue("");
   await expect(page.locator("dialog.bot-sheet .template-bundle")).toHaveCount(0);

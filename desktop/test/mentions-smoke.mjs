@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openBot, openChat, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-mentions-ui-"));
@@ -24,7 +24,6 @@ const errors = [];
 const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
 const entry = () => page.getByRole("combobox", { name: "Message", exact: true });
 const snap = () => page.evaluate(() => window.botkins.snapshot());
-const sidebar = (name) => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name, exact: true });
 const theme = (mode) => page.evaluate((mode) => window.botkins.setPreferences({ appearance: { theme: mode } }), mode);
 const chips = () => page.locator(".composer-shell").getByRole("list", { name: "Mentions" });
 const noMenu = async () => {
@@ -76,7 +75,7 @@ try {
   utimesSync(join(dataDir, "data", "files", "pip", "notes", "older.txt"), hourAgo, hourAgo);
 
   // A chat with Pip in the project.
-  await button("New chat").click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   const chatId = (await snap()).chats[0].id;
@@ -174,18 +173,19 @@ try {
   await expect(entry()).toHaveValue("");
   console.log("Send passed the text and mentions [file, project].");
 
-  // The Home composer lists the first bot's records before a chat exists.
-  await sidebar("Home").click();
+  // Main's composer lists the bot's records before anything is said there.
+  await openBot(page, "Pip");
+  await expect(page.locator(".emptychat")).toBeVisible();
   await typeAtEnd("#");
   await expect(page.getByRole("listbox", { name: "Mention a project, wiki page or file" }).getByRole("option", { name: /report\.md/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await entry().fill("");
-  console.log("The Home composer lists the bot's records.");
+  console.log("An empty Main chat's composer lists the bot's records.");
 
   // In a group chat "@" lists its bots and "everyone"; a bot is picked as plain text, with no chip.
-  await page.evaluate(() => window.botkins.createGroupChat(["pip", "scout"], "Mentions group"));
-  await sidebar("Chats").click();
-  await page.locator("main").getByText("Mentions group").first().click();
+  const groupId = await page.evaluate(() => window.botkins.createGroupChat(["pip", "scout"], "Mentions group"));
+  await openChat(app, groupId);
+  await expect(page.locator(".chathead h2")).toHaveText("Mentions group");
   await expect(entry()).toBeVisible();
   await typeAtEnd("@");
   const members = page.getByRole("listbox", { name: "Mention a person, bot, project, page or file" });
@@ -265,9 +265,10 @@ try {
   );
   writeFileSync(file, JSON.stringify(data));
   await launch();
-  await sidebar("Chats").click();
-  await page.locator("main").getByText("Migration check-in").first().click();
-  await expect(page.locator(".chathead h2")).toHaveText("Pip");
+  await openChat(app, chatId);
+  // A named thread is headed by its name, with its bot under it.
+  await expect(page.locator(".chathead h2")).toHaveText("Migration check-in");
+  await expect(page.locator(".chathead-title small")).toContainText("Pip");
 
   // Sent chips under the user message.
   const sentChips = page.locator("article.user").first().getByRole("list", { name: "Mentions" });
@@ -336,12 +337,12 @@ try {
 
   // The project chip opens its project.
   await button("Open project Mail migration").click();
-  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("region", { name: "Mail migration", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mail migration" }).first()).toBeVisible();
   console.log("The project chip opens its project; the retired reference stays a plain label.");
 
   if (live) {
-    await button("New chat").click();
+    await search(page, "New chat");
     await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
     await typeAtEnd("What is the cutover code word of #Mail");
     await page.keyboard.press("Enter");

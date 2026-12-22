@@ -4,9 +4,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { home, openBot, openPlace, search } from "./welcome-helper.mjs";
+import { openApp, openToday } from "./spaces-helper.mjs";
 import { createSources } from "./fixtures/sources.mjs";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspace, seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-today-"));
 const fixtures = createSources(dir);
@@ -24,17 +25,11 @@ let app = await launch(),
   page = await home(app);
 const snapshot = () => page.evaluate(() => window.botkins.snapshot());
 const button = (name) => page.getByRole("button", { name, exact: true });
-const nav = (name) =>
-  page
-    .getByRole("navigation")
-    .getByRole("button", { name, exact: true })
-    .click();
 const entry = () =>
   page.getByRole("combobox", { name: "Message", exact: true });
 const watch = (fn) =>
   expect.poll(fn, { timeout: 150000, intervals: [200, 500, 1000] });
-const readDisk = () =>
-  JSON.parse(readFileSync(join(dir, "data", "workspace.json"), "utf8"));
+const readDisk = () => readPersistedWorkspace(join(dir, "data"));
 async function pick(command) {
   await entry().fill("/" + command);
   await expect(
@@ -62,24 +57,27 @@ async function submit(command, suffix) {
   await button("Send message").click();
   return finishTurn(before);
 }
-async function settings(tab) {
-  await button("Settings").click();
-  const d = page.getByRole("dialog");
-  // Settings is a side menu of sections. A bot's Apps & Skills are on its own page now.
-  await d.getByRole("tab", { name: tab, exact: true }).click();
+/** A Settings page that is a row on another: its entry in the side list, then its row. */
+async function settings(entry, name) {
+  await openPlace(page, "Settings");
+  const d = page.getByRole("dialog", { name: "Settings", exact: true });
+  await d.getByRole("tab", { name: entry, exact: true }).click();
+  await d.getByRole("button", { name: new RegExp("^" + name) }).click();
 }
 try {
-  await atHome(page);
+  await openBot(page, "Pip");
   await entry().fill("/");
   await page
     .getByRole("option", { name: /\/today-panel / })
     .waitFor({ timeout: 45000 });
   await entry().press("Escape");
   assert.equal(await page.getByRole("listbox").count(), 0);
-  await nav("Today");
-  await page.getByRole("heading", { name: "Build your first panel" }).waitFor();
-  await nav("Home");
-  await button("Add bot").click();
+  // Today's panels are on the Spaces page: none yet, and a way to make one.
+  await openToday(page);
+  await page.locator(".all-spaces").getByText("No spaces yet", { exact: true }).waitFor();
+  await button("New space").waitFor();
+  await openPlace(page, "Bots");
+  await button("New bot").click();
   await page.getByLabel("Name", { exact: true }).fill("Almanac");
   await page.getByLabel("Role", { exact: true }).fill("Panel editor");
   await page
@@ -101,10 +99,10 @@ try {
     (await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(fixtures.mcp, "utf8"))).added,
     ["botkins-sample"],
   );
-  // A bot's Apps & Skills are on its page: "Capabilities" opens Almanac's page there.
+  // A bot's Apps & Skills are on its page: "Capabilities" opens Almanac's page at them.
   const almanac = (await snapshot()).bots.find((b) => b.name === "Almanac");
   await page.evaluate((botId) => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Capabilities", botId } })), almanac.id);
-  await page.getByRole("button", { name: /Apps & Skills/ }).first().click();
+  await page.getByRole("region", { name: "Almanac", exact: true }).getByRole("heading", { name: "Apps & Skills", exact: true }).waitFor();
   await button("Inspect capabilities").click();
   await page
     .getByRole("heading", { name: "Available to Almanac" })
@@ -113,8 +111,7 @@ try {
   await page
     .getByText("botkins-sample · connected", { exact: true })
     .waitFor();
-  await button("Close dialog").click();
-  await button("New chat").click();
+  await search(page, "New chat");
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /Almanac/ })
@@ -124,8 +121,12 @@ try {
     .getByRole("heading", { name: "Almanac" })
     .waitFor();
   await pick("sample-skill");
-  await settings("Storage");
+  await settings("Devices", "Storage");
   await button("Clear cache").click();
+  await page
+    .getByRole("dialog", { name: "Clear cache on this computer?" })
+    .getByRole("button", { name: "Clear cache", exact: true })
+    .click();
   await page.getByText("Cache cleared.", { exact: true }).waitFor();
   assert.equal(
     (await page.evaluate(() => window.botkins.cacheInfo())).catalogs,
@@ -155,7 +156,7 @@ try {
     // The tool is called from a new chat. In the chat above, the fixture skills (which say "reply
     // with only this identifier, do not use tools") are still loaded in the open session, and a
     // model may follow them instead of calling a tool.
-    await button("New chat").click();
+    await search(page, "New chat");
     await page.getByRole("dialog").getByRole("button", { name: /Almanac/ }).click();
     await expect.poll(async () => (await snapshot()).chats[0].messages.length).toBe(0);
     // The new chat's own composer replaces the previous chat's; type only once it is there.
@@ -184,30 +185,30 @@ try {
       "Verified separate filesystem skill, plugin skill and MCP tool invocation through slash selections.",
     );
 
-    await nav("Today");
-    await button("Create panel").click();
-    await page
-      .getByRole("dialog")
+    await openToday(page);
+    await button("New space").click();
+    const sheet = page.getByRole("dialog", { name: "New space", exact: true });
+    // It starts from App; this request says all it needs itself.
+    await sheet.getByRole("button", { name: "App", exact: true }).click();
+    await sheet
       .getByRole("combobox", { name: "Bot", exact: true })
       .selectOption({ label: "Almanac" });
-    await page
-      .getByLabel("What should the panel show?")
+    await sheet
+      .getByLabel("What should it show?")
       .fill(
         'Create a panel with key "sample-count", title "Sample count", a metric labeled Samples with value 3, and a table with the columns Name and Count and the rows Alpha, 1 and Beta, 2. Do not ask me anything. Set a routine with today_routine using cron "* * * * *" in UTC. Its exact refresh instructions are: Set the metric value to 4 using today_publish; keep the title and the table. Use no outside sources.',
       );
     const before = s.runs.length;
-    await button("Ask bot").click();
+    await sheet.getByRole("button", { name: "Create", exact: true }).click();
     s = await finishTurn(before);
     assert.equal(s.panels.length, 1);
     const p = s.panels[0];
     assert.equal(p.routine?.cron, "* * * * *");
     assert.equal(p.routine.enabled, true);
     assert.equal(p.blocks.find((b) => b.type === "metric").value, "3");
-    await nav("Today");
-    await page
-      .getByRole("heading", { name: "Sample count", exact: true })
-      .waitFor();
-    await page.getByRole("table").waitFor();
+    const panel = () => page.getByRole("dialog", { name: "Sample count", exact: true });
+    await openApp(page, "Sample count");
+    await panel().getByRole("table").waitFor();
     const hiddenAt = Date.now();
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].close(),
@@ -239,24 +240,23 @@ try {
     await app.close();
     app = await launch();
     page = await home(app);
-    await nav("Today");
-    await page
-      .getByRole("heading", { name: "Sample count", exact: true })
-      .waitFor();
+    await openApp(page, "Sample count");
+    await panel().getByRole("table").waitFor();
     const restored = (await snapshot()).panels[0];
     assert.equal(restored.id, p.id);
     assert.equal(restored.revision, updated.revision);
     assert.equal(restored.routine.enabled, false);
     assert.equal(restored.lastCheck.status, "Updated");
-    await nav("Work");
-    await page.getByRole("button", { name: "Activity", exact: true }).click();
+    await search(page, "Activity");
     await page
       .getByRole("button", { name: /Update Sample count.*Scheduled/ })
       .first()
       .click();
-    await page.getByRole("heading", { name: "Almanac", exact: true }).waitFor();
+    // The run opens beside the list, with the way to its chat.
+    await page.locator(".run-detail").getByRole("button", { name: "Open chat", exact: true }).click();
+    await expect(page.locator(".chathead-title")).toContainText("Almanac");
     console.log(
-      "Real bot published a rich panel, set a cron job and refreshed it with the window closed. Pausing, restart persistence and Work routing passed.",
+      "Real bot published a rich panel, set a cron job and refreshed it with the window closed. Pausing, restart persistence and Activity routing passed.",
     );
   }
 } finally {

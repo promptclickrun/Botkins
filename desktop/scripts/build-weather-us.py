@@ -46,6 +46,3 @@ assert len(stations) >= 1500
 output = pathlib.Path(__file__).resolve().parents[1] / 'src/shared/inboxUsStations.json'
 output.write_text(json.dumps(dict(source=STATIONS, boundary=BOUNDARY, generator='desktop/scripts/build-weather-us.py',
                                   us=stations, rings=list(rings())), indent=2) + '\n')
-# The Electron host ships independently from the renderer. It needs only the public allowlist.
-allowlist = pathlib.Path(__file__).resolve().parents[1] / 'desktop/weather-sites.json'
-allowlist.write_text(json.dumps(stations, indent=2) + '\n')
