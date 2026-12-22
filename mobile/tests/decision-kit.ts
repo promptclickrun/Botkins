@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { phoneModule } from "./render-phone";
 
 export function requestPanel(imports: Record<string, unknown>) {
@@ -28,4 +29,29 @@ export function decisionKit(reduced = false, android = false, insets = { top: 24
     "./Tap": { Tap: "Tap" }, "./Text": { T: "T" },
     "./theme": { radius: { xl: 24 }, space: { sm: 8, md: 12, lg: 16 }, useTheme: () => ({ colors: { raised: "#012345", accent: "#336699", onAccent: "#ffffff", warning: "#7a5200", canvas: "#ffffff" } }) },
   }, android ? "android" : "ios");
+}
+
+/** The real request panel and its overlay, answering through `respond`. */
+export function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
+  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", TextInput: "TextInput", AccessibilityInfo: { announceForAccessibility() {} },
+    StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: 1 }) };
+  const ui = { ...decisionKit(), FullTextScale: createContext(false), FrostLayer: "FrostLayer", Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16 },
+    radius: { md: 14 }, haptic: { success() {}, select() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, callout: { lineHeight: 22 }, headline: { fontSize: 16 } }, control: { row: 44, field: 46 } }) };
+  const icons = new Proxy({}, { get: (_, key) => String(key) });
+  const parts = phoneModule("../src/features/chat/request/parts", {
+    "react-native": native, "@/ui": ui, "lucide-react-native": icons,
+    "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
+    "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
+  });
+  const { RequestPanel } = requestPanel({
+    "expo-crypto": { randomUUID: () => crypto.randomUUID() },
+    "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
+    "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
+    "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },
+    "@/state/link": { api: { respond }, attempt: (p: Promise<boolean>) => p },
+  });
+  const { RequestOverlay } = phoneModule("../src/features/chat/RequestOverlay", {
+    "react-native": native, "@/ui": ui, "./RequestPanel": { RequestPanel },
+  });
+  return { RequestPanel, RequestOverlay };
 }

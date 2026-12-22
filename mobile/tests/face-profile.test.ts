@@ -3,7 +3,10 @@
 // permission it has elsewhere, and Main chat is offered from Home but not from the chat itself.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { EventEmitter } from "node:events";
 import { act, createElement as el } from "react";
+import { Interactions } from "../../desktop/desktop/interactions.mjs";
+import { requestViews } from "./decision-kit";
 import { mount, phoneModule } from "./render-phone";
 
 const HOUR = 3_600_000;
@@ -17,7 +20,7 @@ const quiet = { streams: {}, intents: {}, speakers: {}, requests: [] };
 type Options = {
   bot?: string; from?: string; bots?: object[]; chats?: object[]; context?: object; view?: object; running?: object;
   workers?: object[]; usage?: object[]; can?: string[]; places?: string[]; member?: boolean; arrange?: boolean; viewer?: object | null; ready?: boolean;
-  live?: object; runs?: object[]; model?: object;
+  live?: object; runs?: object[]; model?: object; panel?: unknown;
 };
 
 async function open(t: TestContext, options: Options = {}) {
@@ -38,7 +41,7 @@ async function open(t: TestContext, options: Options = {}) {
     "react-native": { View: box("View"), useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert: (title: string, _: string, buttons: never) => alerts.push({ title, buttons }) } },
     "react-native-svg": { __esModule: true, default: box("Svg"), Circle: "Circle" },
     "@/features/chat/navigate": { openChat: (id: string) => calls.push("chat " + id) },
-    "@/features/chat/RequestPanel": { RequestPanel: "RequestPanel" },
+    "@/features/chat/RequestPanel": { RequestPanel: options.panel ?? "RequestPanel" },
     "@/features/all/usePlaces": { usePlaces: () => options.places ?? ["activity"] },
     "@/features/bots/menus": { toggleHidden: (bot: { id: string }) => calls.push("hide " + bot.id) },
     "@/features/chat/TodoList": { TodoList: "TodoList", TodoSummaryLine: "TodoSummaryLine" },
@@ -71,10 +74,12 @@ async function open(t: TestContext, options: Options = {}) {
   const screen = await mount(el(FaceProfile));
   t.after(screen.unmount);
   const tree = screen.root.root;
-  const all = (type: string) => tree.findAllByType(type as never);
+  const all = (type: string) => screen.root.root.findAllByType(type as never);
   const row = (title: string) => all("Row").find((node) => node.props.title === title);
   return {
     calls, alerts, tree, all, row,
+    /** The computer sent a new live state. */
+    sync: (live: object) => act(async () => { state.parts.live = { ...quiet, ...live } as never; screen.root.update(el(FaceProfile, { key: "again" })); }),
     labels: all("Label").map((node) => node.props.children),
     rows: all("Row").map((node) => node.props.title),
     texts: all("T").map((node) => [node.props.children].flat().join("")),
@@ -207,6 +212,38 @@ test("a waiting decision comes before everything, as the original request", asyn
   assert.deepEqual(await page.press("Run r2"), ['push {"pathname":"/chat/request","params":{"id":"r2","chatId":"side"}}']);
   for (const options of [{ viewer: { live: false } }, { viewer: { personId: "sam" }, member: true }])
     assert.equal((await open(t, { live: { requests: [first] }, ...options })).all("RequestPanel").length, 0, "only who may answer sees it");
+});
+
+test("answering in the profile answers the chat's own request once, and clears it there too", async (t) => {
+  const chat = { ...mainOf("b", { title: "Main chat" }), messages: [] as { receipt?: boolean }[] };
+  const task = { run: { id: "turn" } };
+  const host = new Interactions({ events: new EventEmitter(), active: new Map([[chat.id, task]]), notify() {}, save() {}, state: { chats: [chat], settings: {} } } as never);
+  t.after(() => host.cancel(chat.id));
+  let continued = 0;
+  const pending = host.permission(chat as never, task as never, { title: "Send the proof?", kind: "tool" }).then((answer: unknown) => { continued++; return answer; });
+  const asked = host.snapshot()[0].id;
+  const replies: unknown[][] = [];
+  const { RequestPanel } = requestViews(async (...args) => { replies.push(args); return host.respond(...(args as [string, object])); });
+  const page = await open(t, { chats: [chat], live: { requests: host.snapshot() }, panel: RequestPanel });
+  assert.equal(page.labels[0], "Needs you");
+  assert.equal(page.all("Button").length, 0, "nothing is approved from the glance itself");
+  const respond = page.all("Tap").find((node) => node.findAll((one) => one.props.children === "Respond").length > 0)!;
+  await act(async () => respond.props.onPress());
+  await act(async () => {
+    const body = page.all("ScrollView")[0].props;
+    body.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    body.onContentSizeChange(320, 150);
+  });
+  const approve = page.all("Button").find((node) => /^(Allow|Approve)/.test(node.props.title))!;
+  await act(async () => { approve.props.onPress(); approve.props.onPress(); });
+  await pending;
+  assert.equal(replies.length, 1, "a double tap answers once");
+  assert.equal(replies[0][0], asked);
+  assert.equal(continued, 1, "the turn goes on once");
+  assert.equal(chat.messages.filter((message) => message.receipt).length, 1);
+  assert.equal(host.snapshot().length, 0);
+  await page.sync({ requests: host.snapshot() });
+  assert.ok(!page.all("Label").some((node) => node.props.children === "Needs you"));
 });
 
 test("pin, primary, duplicate and hide go to the computer; delete asks first", async (t) => {

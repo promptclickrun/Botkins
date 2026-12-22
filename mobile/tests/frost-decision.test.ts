@@ -1,36 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createContext, createElement as el } from "react";
-import { mount, phoneModule } from "./render-phone";
-import { decisionKit, requestPanel } from "./decision-kit";
+import { act, createElement as el } from "react";
+import { mount } from "./render-phone";
+import { decisionKit, requestViews } from "./decision-kit";
 import { layoutBoxes } from "./yoga-layout";
 import { EventEmitter } from "node:events";
 import { Interactions } from "../../desktop/desktop/interactions.mjs";
 import { askPersonTool } from "../../desktop/desktop/ask.mjs";
-
-function requestViews(respond: (...args: unknown[]) => Promise<unknown>) {
-  const native = { View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", TextInput: "TextInput", AccessibilityInfo: { announceForAccessibility() {} },
-    StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({ fontScale: 1 }) };
-  const ui = { ...decisionKit(), FullTextScale: createContext(false), FrostLayer: "FrostLayer", Button: "Button", T: "T", Badge: "Badge", Tap: "Tap", space: { xs: 4, sm: 8, md: 12, lg: 16 },
-    radius: { md: 14 }, haptic: { success() {}, select() {} }, useTheme: () => ({ colors: {}, type: { mono: {}, callout: { lineHeight: 22 }, headline: { fontSize: 16 } }, control: { row: 44, field: 46 } }) };
-  const icons = new Proxy({}, { get: (_, key) => String(key) });
-  const parts = phoneModule("../src/features/chat/request/parts", {
-    "react-native": native, "@/ui": ui, "lucide-react-native": icons,
-    "react-native-reanimated": { createAnimatedComponent: (component: string) => component },
-    "react-native-svg": { Circle: "Circle" }, "expo-web-browser": {}, "@/features/credentials/CredentialPicker": {},
-  });
-  const { RequestPanel } = requestPanel({
-    "expo-crypto": { randomUUID: () => crypto.randomUUID() },
-    "react-native": native, "@/ui": ui, "lucide-react-native": icons, "./request/parts": parts, "./request/SecureInput": {},
-    "@/ui/shownText": { shownText: String }, "./request/focus": { useRequestFocus: () => 0 },
-    "@/state/store": { useApp: (select: (s: object) => unknown) => select({}) },
-    "@/state/link": { api: { respond }, attempt: (p: Promise<boolean>) => p },
-  });
-  const { RequestOverlay } = phoneModule("../src/features/chat/RequestOverlay", {
-    "react-native": native, "@/ui": ui, "./RequestPanel": { RequestPanel },
-  });
-  return { RequestPanel, RequestOverlay };
-}
 
 test("a destination credential decision offers one use only and denies exactly once", async t => {
   const chat = { id: "dispatch", botId: "bot", hostDispatch: true, messages: [] as { receipt?: boolean }[] };
