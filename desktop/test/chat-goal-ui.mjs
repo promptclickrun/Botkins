@@ -22,6 +22,8 @@ try {
     });
   });
   await page.addInitScript(settings => {
+    // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
+    localStorage.setItem("botkins.startScreen.v1", "inbox");
     const chat = { id: "own-main", botId: "one", main: true, title: "Main chat", time: 1, messages: [], canGoal: true };
     const state = {
       settings: { ...settings, onboarded: true },

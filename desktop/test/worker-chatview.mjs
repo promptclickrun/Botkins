@@ -24,6 +24,8 @@ try {
     return route.fulfill({ contentType: file.code ? "application/javascript" : file.fileName.endsWith(".css") ? "text/css" : "text/html", body: file.code ?? Buffer.from(file.source) });
   });
   await page.addInitScript((settings) => {
+    // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
+    localStorage.setItem("botkins.startScreen.v1", "inbox");
     const chatId = "relay", runId = "r1", T = Date.now() - 120_000;
     const chat = { id: chatId, botId: "one", title: "Fix relay reconnect", time: T, messages: [
       { role: "user", text: "Fix the relay reconnect loop.", time: T, runId },

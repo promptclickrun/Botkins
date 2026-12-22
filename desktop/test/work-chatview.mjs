@@ -18,6 +18,8 @@ try {
     return route.fulfill({ contentType: file.code ? "application/javascript" : file.fileName.endsWith(".css") ? "text/css" : "text/html", body: file.code ?? Buffer.from(file.source) });
   });
   await page.addInitScript(settings => {
+    // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
+    localStorage.setItem("botkins.startScreen.v1", "inbox");
     const intervals = new Set();
     const start = window.setInterval, clear = window.clearInterval;
     window.setInterval = (...args) => {

@@ -103,6 +103,8 @@ try {
     });
     await p.addInitScript(
       ({ settings, chat }) => {
+        // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
+        localStorage.setItem("botkins.startScreen.v1", "inbox");
         const s = (window.fixture = {
           settings: { ...settings, onboarded: true },
           bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }],
