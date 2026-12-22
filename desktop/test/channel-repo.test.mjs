@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,9 +27,16 @@ function commit(dir, file, text, message = "change " + file) {
   return git(dir, "rev-parse", "HEAD");
 }
 
-function setup(t, { branch = "main" } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "botkins-channel-repo-"));
+function setup(t, { branch = "main", linked = false } = {}) {
+  let dir = mkdtempSync(join(tmpdir(), "botkins-channel-repo-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Reached through a symlink, as macOS's temporary folders are: git names the checkout by its real path.
+  if (linked) {
+    const link = dir + "-link";
+    symlinkSync(dir, link);
+    t.after(() => rmSync(link, { force: true }));
+    dir = link;
+  }
   const upstream = join(dir, "upstream");
   execFileSync("git", ["init", "-q", "-b", branch, upstream]);
   identity(upstream);
@@ -116,6 +123,15 @@ test("new work starts at the latest origin/main, not at an old checkout", async 
   const chat = await thread();
   assert.equal(git(chat.job.path, "rev-parse", "HEAD"), tip);
   assert.equal(chat.job.baseSha, tip);
+});
+
+test("through a symlinked folder, new work still starts at the latest origin/main and its branch syncs", async (t) => {
+  const { project, repos, move, thread, entry } = setup(t, { linked: true });
+  await repos.attach(project, { repository: REPO });
+  const tip = move("new.txt", "new\n");
+  const chat = await thread();
+  assert.equal(git(chat.job.path, "rev-parse", "HEAD"), tip);
+  assert.ok(entry(chat), "the channel lists the thread's worktree");
 });
 
 test("a clean branch rebases, follows a second move, and only then is Synced", async (t) => {

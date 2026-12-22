@@ -15,7 +15,7 @@
 // no access, a missing base, a rewritten base, or a branch in a state it doesn't know. It never resets, stashes,
 // cleans or force-pushes. The branch as it was before a sync is kept at refs/botkins/before-sync/<chat id>.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { githubRepoOf } from "./jobs.mjs";
@@ -38,6 +38,11 @@ const CHASE = 3;
 const GITHUB = ["-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"];
 /** The person's own git settings may not stash, move other branches or open an editor during a sync. */
 const QUIET = ["-c", "rebase.autoStash=false", "-c", "merge.autoStash=false", "-c", "rebase.updateRefs=false", "-c", "rebase.autoSquash=false"];
+
+/** One folder by two names: git names a checkout by its real path, which differs from the folder's own through a
+ * symlink (macOS's temporary folders, a linked home folder). */
+const real = (path) => { try { return realpathSync(path); } catch { return path; } };
+const samePath = (a, b) => !!a && !!b && (a === b || real(a) === real(b));
 
 const plain = (error) => String(error?.stderr || error?.message || "git failed").replace(/\/\/[^@/\s]+@/g, "//").trim();
 const lastLine = (error) => plain(error).split("\n").at(-1).slice(0, 300);
@@ -213,7 +218,7 @@ export class ChannelRepos {
   /** The project's open worktrees that came from the channel's checkout. */
   managed(project) {
     if (!project.repo?.root) return [];
-    return this.ws.state.chats.filter((c) => c.projectId === project.id && c.job?.where === "worktree" && c.job.state === "open" && c.job.path && c.job.root === project.repo?.root);
+    return this.ws.state.chats.filter((c) => c.projectId === project.id && c.job?.where === "worktree" && c.job.state === "open" && c.job.path && samePath(c.job.root, project.repo?.root));
   }
   /** The chats that write in a worktree: its thread, and any later stage or helper that works there. */
   users(chat) {
@@ -418,7 +423,7 @@ export class ChannelRepos {
 
   /** Where a new worktree starts: the base as it is on GitHub now. Null when the channel follows no repository there. */
   async beforeStart(project, root) {
-    if (!project.repo || project.repo.root !== root) return null;
+    if (!project.repo || !samePath(project.repo.root, root)) return null;
     const repo = await this.sync(project, { chats: [] });
     if (repo.pause) throw new Error(repo.pause.message + " " + repo.pause.fix);
     // The base moved on: the branches already open follow, without this one waiting for them.
