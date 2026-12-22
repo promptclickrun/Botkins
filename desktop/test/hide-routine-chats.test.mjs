@@ -10,8 +10,7 @@ import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import { LinkHost, MEMBER_PREFERENCE_FIELDS, authorize, filterParts } from "../desktop/link/index.mjs";
 import { baseParts } from "../desktop/link/parts.mjs";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
-import { chatGroups, chatsPageUnreadChats, isChatsPageUnread, isVisibleInChatList } from "../src/chatSections.ts";
-import { allUnreadChats, botUnreadChats, isUnreadChat, unreadBotIds } from "../src/unread.ts";
+import { botUnreadChats, isUnreadChat, unreadBotIds } from "../src/unread.ts";
 
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-hide-routines-"));
@@ -51,42 +50,6 @@ test("isRoutineChat matches routine-owned, proactive, and script routine chats o
   assert.equal(isRoutineChat({ id: "r2", schedules: [{ id: 1, routine: true, proactive: true }] }), true);
   assert.equal(isRoutineChat({ id: "r3", schedules: [{ id: 1, routine: true, script: "echo ok" }] }), true);
   assert.equal(isRoutineChat({ id: "r4", title: "Renamed", schedules: [{ id: 1, routine: true }] }), true, "renamed routine chat still matches");
-});
-
-test("chatGroups hides routine chats by default, keeps open routine chat visible until left, and reveals all when enabled or searching", () => {
-  const today = new Date(2026, 10, 20).getTime();
-  const chat = (id, time, more = {}) => ({ id, botId: "pip", title: id, time, messages: [], ...more });
-  const chats = [
-    chat("ordinary", today + 4000),
-    chat("routine_named_ordinary", today + 3500, { title: "Routine · Fake title" }),
-    chat("deliver_target", today + 3000, { unread: true }),
-    chat("routine_own", today + 2500, { title: "Routine · Standup", unread: true, schedules: [{ id: 1, routine: true }] }),
-    chat("routine_proactive", today + 2000, { title: "Routine · Proactive", unread: true, schedules: [{ id: 1, routine: true, proactive: true }] }),
-    chat("routine_archived", today + 1500, { title: "Routine · Old", archived: true, schedules: [{ id: 1, routine: true }] }),
-  ];
-
-  const ids = (opts) => chatGroups({ chats, today, ...opts }).flatMap((g) => g.chats.map((c) => c.id));
-
-  // Default (off): routine chats hidden, fake-titled ordinary chat & delivery target stay visible.
-  assert.deepEqual(ids({}), ["ordinary", "routine_named_ordinary", "deliver_target"]);
-  assert.deepEqual(ids({ filter: "Archived" }), []);
-
-  // Open-chat exception: currently open routine chat stays visible until you leave it.
-  assert.deepEqual(ids({ selectedChatId: "routine_own" }), ["ordinary", "routine_named_ordinary", "deliver_target", "routine_own"]);
-  assert.deepEqual(ids({ selectedChatId: "ordinary" }), ["ordinary", "routine_named_ordinary", "deliver_target"]);
-  assert.equal(isVisibleInChatList(chats[3], { showRoutineChats: false, selectedChatId: "routine_own" }), true);
-  assert.equal(isVisibleInChatList(chats[3], { showRoutineChats: false, selectedChatId: "ordinary" }), false);
-
-  // Search still surfaces routine chats so they can be opened from search.
-  assert.deepEqual(ids({ query: "standup" }), ["routine_own"]);
-
-  // Show routine chats = true reveals all routine chats (including under Archived).
-  assert.deepEqual(ids({ showRoutineChats: true }), ["ordinary", "routine_named_ordinary", "deliver_target", "routine_own", "routine_proactive"]);
-  assert.deepEqual(ids({ showRoutineChats: true, filter: "Archived" }), ["routine_archived"]);
-
-  // Unread filter excludes routine chats even when showRoutineChats is on.
-  assert.deepEqual(ids({ filter: "Unread", showRoutineChats: false }), ["deliver_target"]);
-  assert.deepEqual(ids({ filter: "Unread", showRoutineChats: true }), ["deliver_target"]);
 });
 
 test("showRoutineChats preference defaults to false, round-trips for owner, and stays per-member in link team views", async (t) => {
@@ -180,8 +143,6 @@ test("routine run leaves own chat unread false; delivering to ordinary chat mark
   }, T0);
   await ws.panels.routines.run(ownId);
   assert.equal(ws.chat(ownId).unread, undefined);
-  assert.equal(allUnreadChats(ws.state.chats).length, 0);
-  assert.equal(chatsPageUnreadChats(ws.state.chats).length, 0);
 
   // 2. Routine delivering to an ordinary chat marks that delivery target unread, not the routine chat.
   const deliverRoutineId = ws.panels.routines.create({
@@ -195,8 +156,6 @@ test("routine run leaves own chat unread false; delivering to ordinary chat mark
   await ws.panels.routines.run(deliverRoutineId);
   assert.equal(ws.chat(deliverRoutineId).unread, undefined, "routine's own chat stays read");
   assert.equal(ws.chat(targetId).unread, true, "ordinary delivery target chat goes unread");
-  assert.deepEqual(allUnreadChats(ws.state.chats).map((c) => c.id), [targetId]);
-  assert.deepEqual(chatsPageUnreadChats(ws.state.chats).map((c) => c.id), [targetId]);
 
   // 3. Attempting to mark a routine chat unread via setChatFlags never makes it unread.
   ws.agents.setChatFlags(ownId, { unread: true });
@@ -205,7 +164,6 @@ test("routine run leaves own chat unread false; delivering to ordinary chat mark
   // 4. Legacy routine chat with stale unread: true is excluded from all counts and cleared on reload.
   ws.chat(ownId).unread = true;
   assert.equal(isUnreadChat(ws.chat(ownId)), false);
-  assert.equal(isChatsPageUnread(ws.chat(ownId)), false);
   assert.deepEqual(botUnreadChats(ws.state.chats, "pip").map((c) => c.id), [targetId]);
   assert.deepEqual([...unreadBotIds(ws.state.chats)], ["pip"]);
   ws.save();

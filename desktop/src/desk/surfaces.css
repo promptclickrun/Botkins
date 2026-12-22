@@ -12,9 +12,7 @@
   font-weight: 670;
   letter-spacing: -.029em;
 }
-:root :is(.page,.chat-side,.set-page,.md-sheet,.agent-menu,dialog) .group-label,
-:root .settings-page.settings-study .set-group-label,
-:root .sidecol .botnav-label {
+:root :is(.page,.chat-side,.set-page,.md-sheet,.agent-menu,dialog) .group-label,:root .settings-page.settings-study .set-group-label {
   font-family: var(--font-body);
   font-weight: 560;
   color: var(--muted);

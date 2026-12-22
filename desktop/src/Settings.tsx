@@ -27,8 +27,6 @@ import SkillsSettings from "./SkillsSettings";
 import McpSettings, { CredentialsSettings } from "./McpSettings";
 import PhoneSettings from "./PhoneSettings";
 import VoiceSettings from "./VoiceSettings";
-import SidebarSettings from "./SidebarSettings";
-import { hasSpaces } from "./spaces";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
@@ -139,7 +137,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (id === "mcp") return teamCan(state, "mcp");
     if (id === "tools") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp");
-    return ["overview", "profile", "roster", "history", "appearance", "sliders", "sidebar", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
+    return ["overview", "profile", "roster", "history", "appearance", "sliders", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
   });
   const section = allowed.includes(page) ? page : "overview";
   useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
@@ -358,7 +356,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
           {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
-          {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
             {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings

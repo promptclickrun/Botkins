@@ -361,7 +361,7 @@ export function ChatOptions({
         {hasChat && <div role="group" aria-label="Chat">
           <b aria-hidden="true">Chat</b>
           {find && row('Find in chat', <Search />, find)}
-          {threads && row('Threads', <MessagesSquare />, threads)}
+          {threads && row('All threads', <MessagesSquare />, threads)}
           {openTodos && row('Todos', <ListChecks />, openTodos)}
           {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
           {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
@@ -442,14 +442,8 @@ function ChatViewBody({
   openBot,
   newThread,
   threads,
-  row,
   paneAsDrawer,
-  backToInbox,
-  backToChannels,
-  onPaneBeside,
-  workspaceNavigation,
-  studioRequest,
-  studioOpened,
+  backTo,
   faceHead,
 }: {
   /**
@@ -458,9 +452,6 @@ function ChatViewBody({
    * model's family mark trailing, before the chat's own tools.
    */
   faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void };
-  workspaceNavigation?: ReactNode;
-  studioRequest?: { chatId: string; panelId?: string };
-  studioOpened?: (id: string) => void;
   updates: WindowState;
   /** Key of the window's stream store, not the computer used to resolve a file. */
   workspace: string;
@@ -500,15 +491,10 @@ function ChatViewBody({
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
   threads?: () => void;
-  /** Told whether the side pane is open beside the chat (not as a drawer), so the window can fold the side column for it. */
-  onPaneBeside?: (beside: boolean) => void;
-  /** The row of bots (src/BotRow.tsx), drawn in place of the chat's face and title: Main with its side list collapsed. */
-  row?: ReactNode;
-  /** An embedded thread in the project workspace or Inbox has its own header and visibility. */
+  /** An embedded thread in the project workspace has its own header and visibility. */
   paneAsDrawer?: boolean;
-  backToInbox?: boolean;
-  /** Back goes to Face's Channels page (src/face/ChannelsPage.tsx), and says so. */
-  backToChannels?: boolean;
+  /** The place Back goes to, by name. A chat with nothing behind it, such as a Main chat, has none. */
+  backTo?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
@@ -706,7 +692,6 @@ function ChatViewBody({
   const doing = activityLabel(activity);
   // A chat starts with the whole canvas. A fresh panel request can still open its views.
   const [paneChat, setPaneChat] = useState<string>();
-  const [focusStudio, setFocusStudio] = useState(false);
   // A wide Studio takes the available stage even inside a project or Inbox.
   // Keep the threshold independent of the folding sidebar to prevent flicker.
   const narrow = useNarrow();
@@ -752,13 +737,8 @@ function ChatViewBody({
   const panels = chat.pane?.panels ?? [];
   const paneShown = paneChat === chat.id;
   const detailsButton = useRef<HTMLButtonElement>(null);
-  const paneBeside = paneShown && !narrow;
-  useEffect(() => {
-    onPaneBeside?.(paneBeside);
-  }, [paneBeside, onPaneBeside]);
-  useEffect(() => () => onPaneBeside?.(false), [onPaneBeside]);
   // Switching threads restores the full canvas. Resizing the same thread keeps its current view.
-  useEffect(() => { setPaneChat(undefined); setFocusStudio(false); setPreview(undefined); }, [chat.id]);
+  useEffect(() => { setPaneChat(undefined); setPreview(undefined); }, [chat.id]);
   const showPane = (open: boolean) => setPaneChat(open ? chat.id : undefined);
   // The person opens or closes the pane: the app hears of it, so a bot doesn't open it again this turn.
   const toggleSide = () => {
@@ -817,7 +797,6 @@ function ChatViewBody({
   };
   const hideStudio = () => {
     showPane(false);
-    setFocusStudio(false);
     clearInspectors();
     if (document.activeElement?.closest(".side-pane")) detailsButton.current?.focus({ preventScroll: true });
   };
@@ -833,26 +812,11 @@ function ChatViewBody({
     else { clearInspectors(); showPane(true); }
   }, !paneAsDrawer || onScreen);
   useEffect(() => {
-    if (studioRequest?.chatId !== chat.id) return;
-    clearInspectors();
-    const id = studioRequest.panelId;
-    // A launch from a workspace must not restore a live screen or device
-    // simply because that happened to be the last active tab.
-    if (id && panels.some(p => p.id === id && p.kind !== "screen" && p.kind !== "device")) paneAction(chat.id, "select", id);
-    else if (chat.pane?.active) paneAction(chat.id, "select", null);
-    paneAction(chat.id, "opened");
-    showPane(true);
-  }, [studioRequest, chat.id]);
-  useEffect(() => {
-    if (paneShown) studioOpened?.(chat.id);
-  }, [paneShown, chat.id, studioOpened]);
-  useEffect(() => {
     if (!paneShown || !onScreen) return;
     return window.botkins.onPrefill(({ chatId }) => {
       if (chatId !== chat.id) return;
       // The draft needs to be visible after a frame supplies a response.
       if (narrow) hideStudio();
-      else setFocusStudio(false);
       requestAnimationFrame(() => main.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
     });
   }, [paneShown, onScreen, chat.id, narrow]);
@@ -1553,8 +1517,8 @@ function ChatViewBody({
   const todosOpen = todoTarget === target && todos.length > 0;
   const toggleTodos = () => setTodoTarget(todosOpen ? undefined : target);
   useEffect(() => {
-    if (!todosOpen || focusStudio) setTodoTarget(undefined);
-  }, [todosOpen, focusStudio]);
+    if (!todosOpen) setTodoTarget(undefined);
+  }, [todosOpen]);
   const responseHost = state.remote?.using ?? state.remote?.unifiedHosts?.find(host => host.id === chat.hostId);
   const [goalTarget, setGoalTarget] = useState<string>();
   const owner = me === "owner" && !responseHost?.member;
@@ -1587,7 +1551,7 @@ function ChatViewBody({
     }} />
   );
 
-  useLiveResponses(main, target, canSend && !focusStudio && (!responseHost || responseHost.state === "online"), [
+  useLiveResponses(main, target, canSend && (!responseHost || responseHost.state === "online"), [
     ...routedRequests.filter(r => !r.restored && !r.detached && (!r.expiresAt || r.expiresAt > Date.now())).map(r => `request:${r.id}`),
     ...chatRuns.flatMap(run => run.status === "Working" && (!chat.main || run.forkId === chat.activeFork)
       ? (run.connects ?? []).filter(c => c.status === "needed").map(c => `connect:${c.id}`) : []),
@@ -1609,7 +1573,6 @@ function ChatViewBody({
     if (!note || currentTarget.current !== target) return;
     prefill("For “" + panel.title + "”, " + note, true);
     if (narrow) hideStudio();
-    else setFocusStudio(false);
   };
   const removeStudioItem = async (panel: (typeof panels)[number]) => {
     const yes = await chatDialog.ask({ title: "Close “" + panel.title + "”?",
@@ -2262,15 +2225,7 @@ function ChatViewBody({
   };
 
   return (
-    <div data-focus-studio={paneBeside && focusStudio} className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
-      {paneBeside && workspaceNavigation && <header className="desk-bar studio-titlebar">
-        <div className="desk-start"><span>{project?.name ?? bot.name}</span><i>/</i><strong>{panels.find(p => p.id === chat.pane?.active)?.title || chat.title || "Thread"}</strong></div>
-        {workspaceNavigation}
-        <div className="desk-end">
-          <StudioReview key={target} state={state} chatId={chat.id} />
-          <button type="button" className="studio-focus" aria-pressed={focusStudio} onClick={() => setFocusStudio(!focusStudio)}>
-          <PanelRight size={17} />{focusStudio ? "Show chat" : "Focus"}</button></div>
-      </header>}
+    <div className={"conversation" + (paneShown ? " with-side" : "") + (paneShown && narrow ? " with-drawer" : "")}>
       <div className="chat-main" ref={main}
         onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
         onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); dropRecipe(e.dataTransfer); } }}
@@ -2300,14 +2255,14 @@ function ChatViewBody({
       {/* The header keeps what a person reaches for in every chat: the chat list (or back), who
           this is with one line of status, the project, a context ring, the side pane and the ⋯
           menu. Details keeps its own model and context controls. */}
-      <div className={"chathead" + (row ? " with-row" : "") + (faceHead ? " face-head" : "")}>
+      <div className={"chathead" + (faceHead ? " face-head" : "")}>
         {faceHead?.menu}
-        {(backToInbox || (!chat.main && !paneAsDrawer)) && (
-          <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : backToChannels ? "Back to channels" : "Back to threads"} title={backToInbox ? "Back to Inbox" : backToChannels ? "Back to channels" : "Back to threads"} onClick={back}>
+        {backTo && (
+          <button type="button" className="chathead-back" aria-label={"Back to " + backTo} title={"Back to " + backTo} onClick={back}>
             <ArrowLeft size={18} />
           </button>
         )}
-        {row ? row : group ? (
+        {group && !faceHead ? (
           <span className="group-avatars" aria-hidden="true">
             {members.map((m) => (
               <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={28} animated />
@@ -2315,15 +2270,16 @@ function ChatViewBody({
           </span>
         ) : (() => {
           // The chat header's face. Under Face's floating header it is larger and opens the profile.
-          const head = <BotAvatar bot={bot} state={face} size={faceHead ? 60 : row ? 32 : 40} animated />;
+          const head = <BotAvatar bot={bot} state={face} size={faceHead ? chat.main ? 60 : 40 : 40} animated />;
           return faceHead ? (
-            <button type="button" className="face-head-avatar" data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
+            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
               onClick={(event) => faceHead.profile(event.currentTarget)}>
               {head}
+              {!chat.main && <span className="face-head-name" aria-hidden="true">{group || threadName ? chat.title : bot.name}</span>}
             </button>
           ) : head;
         })()}
-        {!row && <div className="chathead-title">
+        <div className="chathead-title">
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
@@ -2337,8 +2293,9 @@ function ChatViewBody({
                 : members.map((m) => m.name).join(", ")
               : [threadName ? bot.name : chat.main && "Main chat", modelLabel(model, models, defaultProvider)].filter(Boolean).join(" · ") || bot.role}
           </small>
-        </div>}
+        </div>
         <div className="chathead-tools">
+          <StudioReview key={target} state={state} chatId={chat.id} />
           {faceHead?.mark}
           {project && (!paneAsDrawer || project.folder) && (
             <div className="project-tag">
@@ -2710,7 +2667,7 @@ function ChatViewBody({
               work={work} thinking={liveThinking} intent={liveIntent}
               open={openerFor(latest?.id ?? "")} openJob={jobOpenerFor(latest?.id ?? "")}
               showThinking={showThinking} showTools={showTools}>
-              <Ripple animate={onScreen && !(paneShown && (narrow || focusStudio)) && state.settings.appearance.avatarAnimations !== false} />
+              <Ripple animate={onScreen && !(paneShown && narrow) && state.settings.appearance.avatarAnimations !== false} />
             </LiveSegment>
           ))}
           <KeepPlace turn={workingRunId ?? heldTurn} scroller={scroller} released={() => followState.current.mode !== "following"} />

@@ -1,39 +1,6 @@
 /* Using another computer's Botkins: the switcher, the line across the top, the state while it can't be reached, the pairing and team join forms and Settings › Computers and teams (src/RemoteHosts.tsx). */
 /* The switcher sits right under Settings. The space above the side menu's bottom rows belongs to
    Settings' row alone (.sidebar-foot): a second row that asked for it too would be pushed apart from it. */
-.host-switch {
-  position: relative;
-}
-.host-switch + .account {
-  margin-top: 0;
-}
-.host-switch .host-button {
-  width: 100%;
-  margin-top: 0;
-}
-.host-glyph {
-  position: relative;
-  display: inline-flex;
-}
-.host-dot {
-  position: absolute;
-  right: -3px;
-  bottom: -2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 2px solid var(--rail);
-  background: var(--faint);
-}
-.host-dot[data-state="online"] {
-  background: var(--success);
-}
-.host-dot[data-state="connecting"] {
-  background: var(--warning);
-}
-.host-dot[data-state="revoked"] {
-  background: var(--danger);
-}
 .host-menu {
   position: fixed;
   z-index: 120;

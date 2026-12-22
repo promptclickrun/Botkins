@@ -16,25 +16,6 @@
   --face-ease: cubic-bezier(.2, .8, .22, 1);
 }
 
-/* ---- The shell gives Face the whole window ------------------------------------------------- */
-:root .shell.face-shell,
-:root .shell.face-shell.collapsed,
-:root .shell.face-shell.collapsed.with-side {
-  grid-template-columns: minmax(0, 1fr);
-}
-.shell.face-shell > aside {
-  display: none;
-}
-:root .shell.face-shell > main,
-:root[data-backdrop]:not([data-backdrop="clean"]) .shell.face-shell > main {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--canvas);
-  overflow: hidden;
-}
-
 /* ---- Home ---------------------------------------------------------------------------------- */
 .face-home {
   position: relative;
@@ -338,9 +319,92 @@
   outline: 3px solid var(--band-ink);
   outline-offset: 2px;
 }
-.face-head .face-head-avatar .bot-avatar {
+.face-head .face-head-avatar:not(.named) .bot-avatar {
   width: 60px !important;
   height: 60px !important;
+}
+/* A thread or a channel: its name beside a smaller face (spec page 24). */
+.face-head .face-head-avatar.named {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  top: 16px;
+  width: auto;
+  max-width: calc(100% - 400px);
+  height: 52px;
+  padding: 0 14px 0 6px;
+  border-radius: 26px;
+}
+.face-head-name {
+  min-width: 0;
+  overflow: hidden;
+  font: 720 calc(18px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Studio, as round as its neighbours. */
+.conversation .chathead.face-head .chathead-details:not([aria-expanded="true"]) {
+  width: 44px;
+  padding: 0;
+  border: 0;
+}
+/* Back, Studio and ⋯ are drawn as the menu beside them. */
+:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  flex: none;
+  border-radius: 50%;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  box-shadow: 0 1px 1px rgb(0 0 0 / .04), 0 6px 18px rgb(0 0 0 / .07), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+}
+:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button):hover {
+  background: var(--raised);
+}
+:root .conversation .chathead.face-head .chathead-icon[aria-pressed="true"],
+:root .conversation .chathead.face-head .chathead-icon[aria-expanded="true"] {
+  color: var(--band-ink);
+  background: var(--band-soft);
+}
+.face-head .chathead-back {
+  translate: 8px 0;
+}
+/* A narrow chat has no room between its controls: the name goes under them. */
+.face-chat .chat-main {
+  container: face-chat / inline-size;
+}
+@container face-chat (max-width: 680px) {
+  .face-head .face-head-avatar.named {
+    max-width: calc(100% - 270px);
+    padding-inline: 4px;
+  }
+  .face-head-name {
+    font-size: calc(15px * var(--text-scale));
+  }
+}
+/* A worker's thread: the same floating row, its own marks. */
+.face-head.worker-head {
+  gap: 10px;
+}
+.face-head.worker-head .chathead-title {
+  position: static;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  clip-path: none;
+}
+/* The Studio's task review, in the header's own shape. */
+.face-head .studio-review-button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--band-soft);
+  font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
 }
 .face-round {
   all: unset;
@@ -383,13 +447,6 @@
 }
 .face-head .chathead-details > span {
   display: none;
-}
-.face-head .chathead-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--raised) 82%, transparent);
-  box-shadow: 0 6px 18px rgb(0 0 0 / .06), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
 }
 /* Messages pass softly under the floating header rather than meeting a hard toolbar edge. */
 .face-chat .messages-wrap {
