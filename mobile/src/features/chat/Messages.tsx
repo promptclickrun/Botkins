@@ -3,7 +3,7 @@
 import { routedLabel } from "@/features/projects/coordinator";
 import { routerLabel } from "@/features/models/modelRouter";
 import { ChatDivider, TurnTag } from "./TurnRoute";
-import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
+import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, RotateCcw, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
@@ -804,7 +804,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     );
   }
   // A model switch: "<previous> → <selected>" as a divider, where it happened.
-  if (isModelSwitch(message)) return <ChatDivider text={modelSwitchLine(message)} spoken={modelSwitchSpoken(message)} />;
+  if (isModelSwitch(message)) return <ChatDivider text={modelSwitchLine(message)} note={modelSwitchNote(message)} spoken={modelSwitchSpoken(message)} />;
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
     return (

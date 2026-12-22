@@ -1,21 +1,27 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RefreshCw, RotateCcw, Search, Star } from "lucide-react";
-import { Button } from "glisse";
+import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RefreshCw, Search, Star, Undo2, X } from "lucide-react";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
+import { ModelMark } from "./ModelMark";
+import { ReasoningChoice } from "./ReasoningChoice";
+import { faceVars } from "./face/FaceChat";
+import { colorOf, lookOf } from "./botkins";
+import { faceColors } from "./shared/face";
+import { LEVEL_TEXT, type RouterLevel } from "./shared/modelRouter";
 import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, refreshModels, useModelCatalog, useProviders, useProviderUsage } from "./providers";
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
-import { favoriteKey, pickerChange, pickerScopes, pickerTarget, routerAllowed, scopeNames, supports, validSelection, type PickerScope, type PickerTarget } from "./shared/modelPicker";
+import { favoriteKey, levelIssue, pickerChange, pickerScopes, pickerTarget, pickerWords, pickModel, routerAllowed, supports, validSelection, type PickerScope, type PickerTarget } from "./shared/modelPicker";
 import { pickerLine, useNow } from "./ProviderLimits";
 import { moreAccessibilityLabel, moreLabel, PAGE_SIZE, pageGroups, pageMatches } from "./modelPages";
 import { areAllProvidersFolded, isProviderFolded, modelMatchesQuery, readFoldedProviders, toggleAllProvidersFold, toggleProviderFold, writeFoldedProviders } from "./modelFold";
 import { storageKey } from "./storage";
 import { railFilter, railProviders, railStep } from "./modelRail";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
-import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
+import { FastSwitch } from "./ThinkingSlider";
 import { fastFlip } from "./thinking";
 import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
+import "./modelSheet.css";
 
 const FOLDED_KEY = storageKey("foldedProviders");
 const FAVORITES_KEY = storageKey("favoriteModels");
@@ -102,10 +108,9 @@ export function ModelBadge({
   const list = models ?? catalog.models;
   const info = findModel(list, choice, fallback);
   const provider = info?.provider ?? choice.provider ?? fallback;
-  const providerName = info?.providerName ?? (provider ? PROVIDER_NAMES[provider] : undefined);
   return (
     <span className={"model-badge" + (className ? " " + className : "")}>
-      {provider && <ProviderIcon provider={provider} name={providerName} size={size} />}
+      <ModelMark model={choice.model} name={info?.name} provider={provider} size={size} />
       <span className="model-badge-name">{modelName(choice, list, fallback)}</span>
       {effort && choice.reasoningEffort && <span className="model-badge-effort">{effortLabel(choice.reasoningEffort)}</span>}
     </span>
@@ -113,7 +118,6 @@ export function ModelBadge({
 }
 
 const keyFor = (m: ModelInfo) => JSON.stringify([m.id, m.provider ?? ""]);
-const INHERIT = "";
 const SAVED = "saved";
 /** "A", "A and B", "A, B and C". */
 export const names = (list: string[]) =>
@@ -165,21 +169,12 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
     list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
 }
 
-/** What the choice of no model of its own is called, by scope. */
-const INHERIT_LABELS = {
-  routines: "Use each bot's default",
-  subagents: "Use the parent chat's model",
-  computerUse: "Use the current chat's model",
-  avatar: "Automatic",
-  compaction: "Use the chat's model",
-  upkeep: "Use the bot's cheap model",
-  backup: "No backup model",
-  botBackup: "Use the Backup model in Settings",
-  bot: "Use the global default",
-  chat: "Use the bot's default",
-  routine: "Use the routines default",
-  message: "Use the agent's default",
-} as const;
+/** What happens without a model here, where no one model is inherited. */
+const INHERIT_HELP: Partial<Record<PickerScope, string>> = {
+  routines: "Each routine runs on its bot's model", subagents: "Whichever model the chat that starts it runs on", computerUse: "Whichever model the chat that asks for computer use runs on",
+  avatar: "A faster model with Low reasoning on your default model's plan, else the default model", compaction: "Whichever model the chat runs on",
+  upkeep: "The cheap model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
+};
 
 type PickerProps = {
   /** "message": the model for one message in a project chat, held like a routine's and given by `onChange`. */
@@ -188,10 +183,8 @@ type PickerProps = {
   value?: ModelChoice;
   inherited?: ModelChoice;
   coordinator?: ModelChoice;
-  /** The words for "no model of its own", when the scope's usual ones don't fit (a routine's chat). */
-  inheritLabel?: string;
   speedSettings?: { value?: FastMode; inherited?: FastMode };
-  /** Bot shown on the thinking slider knob. */
+  /** The bot whose model this is; the sheet wears its color. */
   bot?: Bot;
   done?: () => void;
   /** A routine or next message receives its choice only on Apply. */
@@ -214,28 +207,18 @@ export default function ModelPicker(props: PickerProps) {
   const botId = chat?.botId ?? (props.scope === "bot" || props.scope === "botBackup" ? props.id : props.bot?.id);
   const bot = state?.bots.find((b) => b.id === botId) ?? props.bot;
   const context = { settings: host.settings, chat, bot, routineChat: isRoutineChat(chat), held: props.onChange ? { value: props.value } : null, coordinator: props.coordinator };
-  const scopes = state ? pickerScopes(props.scope, host.access, context) : [props.scope];
+  const allowed = !state || pickerScopes(props.scope, host.access, context).includes(props.scope);
   if (!host.online) return <p role="status">{host.name ?? "This computer"} isn't connected.</p>;
-  if (!scopes.length) return <p role="status">You can't change this model.</p>;
-  const targets = scopes.map((scope) => {
-    const target = pickerTarget(scope, context);
-    if (state) return target;
-    return { ...target, id: props.id, saved: props.value ?? null, inherited: props.inherited, savedSpeed: props.speedSettings?.value, inheritedSpeed: props.speedSettings?.inherited ?? "off" };
-  });
-  const key = JSON.stringify([host.key, host.access.memberId, state?.remote?.selection, props.scope, props.id, bot?.id, scopes]);
-  return <Destination key={key} {...props} bot={bot} host={host} targets={targets} />;
+  if (!allowed) return <p role="status">You can't change this model.</p>;
+  const target = pickerTarget(props.scope, context);
+  if (!state) Object.assign(target, { id: props.id, saved: props.value ?? null, inherited: props.inherited, savedSpeed: props.speedSettings?.value, inheritedSpeed: props.speedSettings?.inherited ?? "off" });
+  const key = JSON.stringify([host.key, host.access.memberId, state?.remote?.selection, props.scope, props.id, bot?.id]);
+  return <Editor key={key} {...props} bot={bot} host={host} target={target} busy={!!chat && state?.streams?.[chat.id] !== undefined} />;
 }
 
-type DestinationProps = PickerProps & { host: ReturnType<typeof pickerHost>; targets: PickerTarget[] };
-function Destination(props: DestinationProps) {
-  const [index, setIndex] = useState(0);
-  const target = props.targets[index];
-  return <Editor key={target.scope} {...props} target={target} switchTo={setIndex} />;
-}
-
-function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onChange, openProviders, rail = false, hostId, speedSettings: initialSpeed }:
-  DestinationProps & { target: PickerTarget; switchTo: (index: number) => void }) {
-  const { scope, inherited, source, saved: value } = target;
+function Editor({ target, host, bot, busy, done, onChange, openProviders, rail = false, hostId, speedSettings: initialSpeed }:
+  PickerProps & { host: ReturnType<typeof pickerHost>; target: PickerTarget; /** A reply is under way in this chat. */ busy: boolean }) {
+  const { scope, inherited, saved: value } = target;
   const speedSettings = ["global", "chat", "bot"].includes(scope) && (initialSpeed || host.settings) && supports(host.access, "fast-mode-v1")
     ? { value: target.savedSpeed, inherited: target.inheritedSpeed } : undefined;
   const catalog = useModelCatalog(hostId, scope === "computerUse");
@@ -249,7 +232,6 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   const fallback = providers?.find((p) => p.default)?.id;
   const [edit, setEdit] = useState<ModelChoice | null>();
   const draft = (edit === undefined ? value : edit) ?? undefined;
-  const [following, setFollowing] = useState<boolean>();
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const favorites = useSyncExternalStore(subscribeFolded, getFavorites);
   const [refreshing, setRefreshing] = useState(false);
@@ -286,7 +268,10 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   const valid = validSelection(draft, speedSettings ? speedEdit : undefined, effectiveInfo);
   const unavailable = models.length > 0 && !pending && !valid;
   const ready = !catalog.loading && !saving && !refreshing;
-  const selected = !draft ? INHERIT : info ? keyFor(info) : SAVED;
+  // The list marks the model in force, inherited or not; the line under the title says where it comes from.
+  const selected = effectiveInfo ? keyFor(effectiveInfo) : draft ? SAVED : "";
+  const words = pickerWords(target, bot?.name);
+  const issue = levelIssue(effective, effectiveInfo, effortLabel);
 
   const groups = useMemo(() => groupModels(models, query, (m) => !favoritesOnly || favorites.includes(favoriteKey(host.key, m))), [models, query, favoritesOnly, favorites, host.key]);
   const allGroups = useMemo(() => byProvider(groups), [groups]);
@@ -304,7 +289,7 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   const canFoldAll = providerGroups.length > 1 && !unfolded;
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one
   // is always among them. A search pages its matches across every provider.
-  const chosenInfo = draft ? info : undefined;
+  const chosenInfo = effectiveInfo;
   const paged = useMemo(() => {
     const isChosen = (row: Row) => !!chosenInfo && row.m === chosenInfo;
     return searching
@@ -320,7 +305,6 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   }
   // The rows in the order arrow keys move through them: the choices, and the "Show more" rows.
   const order = [
-    ...(scope !== "global" && !searching ? [INHERIT] : []),
     ...(draft && !info && !searching ? [SAVED] : []),
     ...paged.groups.flatMap((p) =>
       isProviderFolded(folded, p.group.provider, unfolded)
@@ -333,7 +317,6 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
     ...(paged.rest > 0 ? [MORE] : []),
   ];
   const optionId = (key: string) => {
-    if (key === INHERIT) return uid + "-inherit";
     if (key === SAVED) return uid + "-saved";
     if (isMore(key)) return uid + "-more-" + key.slice(MORE.length).replace(/[^\w-]/g, "_");
     return uid + "-m" + models.findIndex((m) => keyFor(m) === key);
@@ -362,26 +345,19 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
     setCursor(next ? keyFor(next.m) : key);
   }
 
-  const change = (choice?: ModelChoice, fromSlider = false) => {
+  const change = (choice?: ModelChoice) => {
     setCursor(undefined);
     setEdit(choice ?? null);
-    if (!fromSlider) {
-      setFollowing(!choice);
-      if (speedEdit && speedEdit !== "off" && !findModel(models, choice ?? inherited, fallback)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
-    }
+    if (speedEdit && speedEdit !== "off" && !findModel(models, choice ?? inherited, fallback)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
     setSaved(false);
     setError("");
   };
-  const inheritText = scope === "global" ? "" : scope === "message" && source === "Project coordinator" ? "Use the project coordinator's model"
-    : scope === "chat" && source === "Routines default" ? "Use the routines default" : (targets.length === 1 && inheritLabel) || INHERIT_LABELS[scope];
-  /** Picks a model; a thinking level the new model doesn't have is dropped. */
+  /** Picks a model; a level the new model doesn't have waits for the person to choose another (levelIssue). */
   function pick(key: string) {
-    if (key === INHERIT) return change(undefined);
     if (key === SAVED) return;
     const m = models.find((m) => keyFor(m) === key);
     if (!m || !m.available) return;
-    const keep = level && m.efforts.includes(level) ? level : undefined;
-    change({ model: m.id, provider: m.provider, ...(m.source && { source: m.source }), ...(keep && { reasoningEffort: keep }) });
+    change(pickModel(m, level, effectiveInfo?.provider));
   }
   function keys(e: KeyboardEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -418,13 +394,14 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   function setLevel(effort: string) {
     const m = effectiveInfo;
     if (!m || (effort && !m.efforts.includes(effort))) return;
-    if ((following ?? !value) && inherited && (effort || m.defaultEffort) === (inherited.reasoningEffort ?? m.defaultEffort)) return change(undefined, true);
+    // Back on exactly what is inherited, with nothing saved here, is no change at all.
+    if (!value && inherited && m === inheritedInfo && (effort || m.defaultEffort) === (inherited.reasoningEffort ?? m.defaultEffort)) return change(undefined);
     change({
       model: m.id,
       provider: m.provider,
       ...(m.source && { source: m.source }),
       ...(effort && { reasoningEffort: effort }),
-    }, true);
+    });
   }
 
   const enabled = providers?.filter((p) => p.enabled) ?? [];
@@ -442,9 +419,9 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
   const fast = speedSettings && effectiveInfo?.provider !== "botkins-router";
   const patch = pickerChange(target, draft ?? null, fast ? speedEdit : undefined);
   const canApply = ready && !!patch && valid;
+  const routed = effectiveInfo?.provider === "botkins-router";
   const cancel = () => {
     setEdit(undefined);
-    setFollowing(undefined);
     setSpeedEdit(undefined);
     setSaved(false);
     setError("");
@@ -465,7 +442,6 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
       }
       if (!mounted.current) return;
       setEdit(undefined);
-      setFollowing(undefined);
       setSpeedEdit(undefined);
       setSaved(true);
       done?.();
@@ -487,9 +463,12 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
       setRefreshing(false);
     }
   }
+  // Defaults for everything belong to no bot, so they wear no bot's color.
+  const tint = bot && ["chat", "bot", "botBackup", "message", "routine"].includes(scope) ? faceVars(faceColors(lookOf(bot), colorOf(bot))) : undefined;
   return (
     <div
-      className="model-picker"
+      className={"model-picker" + (done ? " mp-sheet" : "") + (tint ? " face-roles" : "")}
+      style={tint}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
         e.preventDefault();
@@ -497,32 +476,28 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
         cancel();
       }}
     >
+      {done && <div className="mp-top">
+        <h2>{words.title}</h2>
+        <button type="button" className="mp-round" aria-label="Close" title="Close" onClick={cancel}><X size={20} aria-hidden="true" /></button>
+      </div>}
+      <div className="mp-intro">
+        <h3>{done ? "Intelligence" : words.title}</h3>
+        <p aria-live="polite">{[draft && patch ? "Not applied yet" : draft || scope === "global" ? words.own : words.inherited, host.name].filter(Boolean).join(" · ")}</p>
+        {scope === "bot" && <p>For new chats. Chats you already have keep their model.</p>}
+        {busy && <p>The reply under way keeps its model. A change starts with your next message.</p>}
+      </div>
       <div className="mp-head">
-        <span className="visually-hidden" id={uid + "-label"}>Model</span>
-        <div className="mp-summary" aria-live="polite">
-          <span className="mp-label">{[bot && ["chat", "bot", "message", "botBackup", "routine"].includes(scope) && bot.name, host.name, draft || scope === "global" ? scopeNames[scope] : `From: ${source}`].filter(Boolean).join(" · ")}</span>
-          {effective ? <ModelBadge choice={effective} models={models} hostId={hostId} size={18} /> : <strong>{inheritText || "Choose a model"}</strong>}
-        </div>
-        <button type="button" className="mp-fold-all" aria-label="Refresh models" title="Refresh models" disabled={!ready} onClick={() => void refresh()}>
-          <RefreshCw className={refreshing ? "mp-refreshing" : ""} size={16} />
+        <h4 id={uid + "-label"}>Model</h4>
+        <button type="button" className="mp-round" aria-label="Refresh models" title="Refresh models" disabled={!ready} onClick={() => void refresh()}>
+          <RefreshCw className={refreshing ? "mp-refreshing" : ""} size={16} aria-hidden="true" />
         </button>
         {canFoldAll && (
-          <div className="mp-head-actions">
-            <button
-              type="button"
-              className="mp-fold-all"
-              aria-label={allFolded ? "Open every provider" : "Fold every provider"}
-              title={allFolded ? "Open every provider" : "Fold every provider"}
-              onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}
-            >
-              {allFolded ? <ChevronsUpDown size={15} aria-hidden="true" /> : <ChevronsDownUp size={15} aria-hidden="true" />}
-            </button>
-          </div>
+          <button type="button" className="mp-round" aria-label={allFolded ? "Open every provider" : "Fold every provider"} title={allFolded ? "Open every provider" : "Fold every provider"}
+            onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}>
+            {allFolded ? <ChevronsUpDown size={16} aria-hidden="true" /> : <ChevronsDownUp size={16} aria-hidden="true" />}
+          </button>
         )}
       </div>
-      {targets.length > 1 && <div className="mp-scope" role="group" aria-label="Change for">
-        {targets.map((item, i) => <button key={item.scope} type="button" disabled={saving} aria-pressed={scope === item.scope} onClick={() => switchTo(i)}>{scopeNames[item.scope]}</button>)}
-      </div>}
       {empty ? (
         <div className="mp-empty" role="status">
           <strong>No provider connected.</strong>
@@ -617,42 +592,6 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
           tabIndex={0}
           onKeyDown={keys}
         >
-          {scope !== "global" && !searching && (
-            <div
-              role="option"
-              id={optionId(INHERIT)}
-              aria-selected={selected === INHERIT}
-              aria-label={inheritText}
-              aria-describedby={uid + "-inherit-desc"}
-              className={"mp-option mp-inherit" + (active === INHERIT ? " active" : "")}
-              onClick={() => ready && pick(INHERIT)}
-            >
-              <span className="mp-lead" aria-hidden="true" />
-              <span className="mp-text">
-                <span className="mp-name">
-                  <span className="mp-name-text">{inheritText}</span>
-                  {selected === INHERIT && <Check size={14} className="mp-check" aria-hidden="true" />}
-                </span>
-                <small id={uid + "-inherit-desc"}>
-                  {inherited
-                    ? <ModelBadge choice={inherited} models={models} hostId={hostId} size={12} />
-                    : scope === "subagents"
-                      ? "Whichever model the chat that starts it runs on"
-                      : scope === "computerUse"
-                        ? "Whichever model the chat that asks for computer use runs on"
-                      : scope === "avatar"
-                        ? "A faster model with Low thinking on your default model's plan, else the default model"
-                      : scope === "compaction"
-                        ? "Whichever model the chat runs on"
-                        : scope === "upkeep"
-                          ? "The cheap model chosen from each bot's model"
-                          : scope === "backup"
-                            ? "A turn whose model can't answer ends and says why"
-                            : "Not set"}
-                </small>
-              </span>
-            </div>
-          )}
           {draft && !info && !searching && (
             <div
               role="option"
@@ -769,9 +708,9 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
                             className={"mp-option" + (m.available ? "" : " unavailable") + (current ? " active" : "")}
                             onClick={() => ready && pick(key)}
                           >
-                            {/* T3 Code's row: the provider's mark, the name, a check when chosen. */}
+                            {/* The maker's mark; the provider that serves it heads the group. */}
                             <span className="mp-lead" aria-hidden="true">
-                              <ProviderIcon provider={provider} name={entry.group.name} size={16} />
+                              <ModelMark model={m.id} name={m.name} provider={provider} size={20} />
                             </span>
                             <span className="mp-text">
                               <span className="mp-name">
@@ -829,77 +768,50 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
 
       {!empty && (
         <div className="mp-dock">
-          <div className="mp-controls-row">
-            <div className="mp-thinking-col">
-              <div className="mp-controls-head">
-                <span id={uid + "-thinking"} className="mp-controls-title">
-                  Thinking
-                </span>
-                {levels.length > 0 && (
-                  <span className="mp-controls-val">
-                    {level && levels.includes(level)
-                      ? effortLabel(level)
-                      : effectiveInfo?.defaultEffort
-                        ? `Default (${effortLabel(effectiveInfo.defaultEffort)})`
-                        : "Default"}
-                    {level && levels.includes(level) && (
-                      <button type="button" className="mp-effort-reset" disabled={!ready} onClick={() => setLevel("")} aria-label="Reset thinking to default" title="Use default">
-                        <RotateCcw size={13} aria-hidden="true" />
-                      </button>
-                    )}
-                  </span>
-                )}
-              </div>
-              {levels.length && effectiveInfo ? (
-                <ThinkingSlider
-                  levels={levels}
-                  value={levels.includes(level) ? level : ""}
-                  defaultEffort={effectiveInfo.defaultEffort}
-                  bot={scope === "global" ? undefined : bot}
-                  disabled={!ready || !effectiveInfo.available}
-                  onChange={setLevel}
-                />
-              ) : (
-                <div className="mp-thinking-auto">
-                  {catalog.loading ? "Loading…" : effectiveInfo ? "Automatic" : "Choose a model"}
-                </div>
-              )}
-            </div>
+          <div className="mp-head">
+            <h4>{routed ? "Level" : "Reasoning"}</h4>
+            {level && levels.includes(level) && level !== effectiveInfo?.defaultEffort && (
+              <button type="button" className="set-link" disabled={!ready} onClick={() => setLevel("")}>Use the model&apos;s default</button>
+            )}
             {fast && (
-              <div className="mp-fast-wrap">
-                <div className="mp-controls-head mp-fast-head">
-                  <span className="mp-controls-title">Fast</span>
-                </div>
-                <FastSwitch
-                  effective={effectiveSpeed}
-                  supported={supportsFast}
-                  disabled={!ready}
-                  onToggle={() => {
-                    const next = fastFlip(
-                      effectiveSpeed,
-                      speedSettings.inherited,
-                      scope === "chat" || scope === "bot" ? scope : "global",
-                      preferredFast,
-                    );
-                    setSpeedEdit((next ?? target.inheritedSpeed) === (target.savedSpeed ?? target.inheritedSpeed) ? undefined : next);
-                    setSaved(false);
-                    setError("");
-                  }}
-                />
-              </div>
+              <FastSwitch
+                effective={effectiveSpeed}
+                supported={supportsFast}
+                disabled={!ready}
+                onToggle={() => {
+                  const next = fastFlip(effectiveSpeed, speedSettings.inherited, scope === "chat" || scope === "bot" ? scope : "global", preferredFast);
+                  setSpeedEdit((next ?? target.inheritedSpeed) === (target.savedSpeed ?? target.inheritedSpeed) ? undefined : next);
+                  setSaved(false);
+                  setError("");
+                }}
+              />
             )}
           </div>
+          {levels.length > 0 && effectiveInfo ? (
+            <ReasoningChoice levels={levels} value={level} defaultEffort={effectiveInfo.defaultEffort} label={routed ? "Level" : "Reasoning"}
+              describedBy={issue ? uid + "-issue" : undefined} disabled={!ready || !effectiveInfo.available} onChange={setLevel} />
+          ) : (
+            <p className="mp-auto">{catalog.loading ? "Loading…" : effectiveInfo ? "This model sets its own reasoning." : "Choose a model first."}</p>
+          )}
+          {issue && <p className="mp-issue" id={uid + "-issue"} role="alert">{issue}</p>}
+          {routed && !issue && level in LEVEL_TEXT && <p className="mp-auto">{LEVEL_TEXT[level as RouterLevel].about}</p>}
           {fast && effectiveSpeed !== "off" && (
-            <small role="status" className={speeds?.[effectiveSpeed] ? "mp-speed-note warn" : "mp-speed-note"}>
-              {speeds?.[effectiveSpeed]
-                ? "Fast uses plan allowance faster."
-                : "Unavailable for this model."}
-            </small>
+            <p role="status" className="mp-auto">{speeds?.[effectiveSpeed] ? "Fast uses plan allowance faster." : "Fast is unavailable for this model."}</p>
           )}
         </div>
       )}
-      {unavailable && (
-        <p role="alert">Saved model unavailable. Pick another.</p>
+      {scope !== "global" && !empty && (
+        <button type="button" className="mp-inherit" aria-pressed={!draft} disabled={!ready} onClick={() => change(undefined)}>
+          <Undo2 size={20} aria-hidden="true" />
+          <span>
+            <strong>{words.clear}</strong>
+            <small>{inherited ? modelLabel(inherited, models, fallback) + " · " + target.source : INHERIT_HELP[scope]}</small>
+          </span>
+          {!draft && <Check size={18} aria-hidden="true" />}
+        </button>
+      )}
+      {unavailable && !issue && draft && (
+        <p role="alert">{modelName(draft, models, fallback)} isn&apos;t available now. Choose another model.</p>
       )}
       {(error || catalog.error) && (
         <p role="alert">
@@ -909,12 +821,9 @@ function Editor({ target, host, targets, switchTo, inheritLabel, bot, done, onCh
           </button>
         </p>
       )}
-      <div className="model-save">
+      <div className="mp-save">
         {saved && <small role="status">Saved.</small>}
-        <button type="button" className="secondary" onClick={cancel} disabled={saving}>Cancel</button>
-        <Button type="button" variant="filled" className="lg-compact" onClick={() => void apply()} disabled={!canApply}>
-          {saving ? "Saving…" : "Apply"}
-        </Button>
+        <button type="button" className="mp-apply" onClick={() => void apply()} disabled={!canApply}>{saving ? "Saving…" : words.apply}</button>
       </div>
     </div>
   );

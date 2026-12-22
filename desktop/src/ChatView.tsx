@@ -5,7 +5,7 @@ import { reactionWrite } from "./shared/reactionWrites";
 import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
-import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
+import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./shared/modelSwitch";
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
@@ -2074,7 +2074,7 @@ function ChatViewBody({
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
     // A model switch: "<previous> → <selected>" as a divider, where it happened.
     if (isModelSwitch(rawM))
-      return <ChatDivider id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
+      return <ChatDivider id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} note={modelSwitchNote(rawM)} spoken={modelSwitchSpoken(rawM)} />;
     const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
     let m = rawM;
     let interim = rawInterim;
