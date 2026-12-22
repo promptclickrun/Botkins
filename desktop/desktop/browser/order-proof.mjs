@@ -404,6 +404,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (phase === "check") return { verified: true };
     if (phase !== "submit" || target !== button || button.matches(':disabled,[aria-disabled="true"]')) fail();
     pin.used = true;
+    pin.summary = seen; // the receipt compares against what was submitted
     return { verified: true };
   } catch {
     return refused;
