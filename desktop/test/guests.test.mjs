@@ -235,7 +235,7 @@ test("turning a link off drops what its guests had waiting, and stops the answer
 test("a bot answers a guest from the channel alone: no session, no tools, no memory", async (t) => {
   const { ws, id, chat, asked, sessions } = setup(t, { reply: () => "It opens Monday." });
   ws.chat(ws.createChat("scout")).messages.push({ role: "user", text: PRIVATE, time: 1 });
-  ws.bot("scout").instructions = PRIVATE;
+  Object.assign(ws.bot("scout"), { instructions: PRIVATE, role: PRIVATE });
   await ws.send(id, "We open Monday.");
   const before = sessions.length;
   const who = visit(ws, ws.guests.create(id).url);
@@ -291,6 +291,34 @@ test("a channel a guest reads is not a private chat, and once they wrote its bot
   ws.guests.call(visit(ws, url), "send", { text: "Hi" });
   await settle(ws, id);
   assert.equal(ws.effectiveApproval(chat), "ask");
+  // A bot's own view of the channel holds none of the guest's messages. It asks all the same, and so do its subagents.
+  const view = { id, botId: "pip", approval: "all", messages: [] };
+  assert.equal(ws.effectiveApproval(view), "ask");
+  // Nothing said "always allow" to before the guest came is allowed now.
+  const permission = { kind: "shell", title: "Run ls", remember: ["Always", "ls"] };
+  const task = { run: { id: "r", steps: [] }, stopped: false };
+  let asked = 0;
+  ws.interactions.request = async (_chat, _task, shown) => (asked++, assert.equal(shown.remember, null), { action: "approve" });
+  for (const mode of ["all", "ask"]) {
+    chat.approval = mode;
+    await ws.interactions.permission(chat, task, permission);
+  }
+  assert.equal(asked, 2);
+  assert.ok(!chat.approvals?.length);
+  chat.approval = "all";
+  // It stays so however much is said afterwards, and follows work a bot hands to another chat.
+  for (let i = 0; i < 300; i++) chat.messages.push({ role: "user", text: "More", time: i });
+  assert.equal(ws.effectiveApproval(chat), "ask");
+  const other = ws.chat(ws.createChat("scout"));
+  other.approval = "all";
+  assert.equal(ws.effectiveApproval(other), "all");
+  await ws.send(other.id, "From the channel", { from: { kind: "bot", botId: "pip", name: "Pip", chatId: id, via: "task" } });
+  assert.equal(ws.effectiveApproval(other), "ask");
+  await settle(ws, other.id);
+  // Kept with the chat, so a restart forgets none of it.
+  ws.save(false);
+  const { chats } = JSON.parse(JSON.stringify(ws.state));
+  assert.deepEqual([chats.find((c) => c.id === id).hadGuest, chats.find((c) => c.id === other.id).guestWords], [true, true]);
   ws.guests.turnOff(id, link.id);
   assert.deepEqual(ws.chatPeople(id).invited, []);
   assert.equal(isPrivateChatOf(ws, chat, "owner"), false, "a guest's words are still in it");
@@ -332,31 +360,50 @@ test("asking the bot makes, changes and turns off the same links, in the owner's
   const bot = ws.bot("pip");
   const tools = (task = {}, run = { id: "r" }) => Object.fromEntries(ws.guests.tools(bot, chat, run, task).map((tool) => [tool.name, async (args) => JSON.parse(await tool.handler(args))]));
   const { guest_invite, guest_links, guest_change } = tools();
-  const made = await guest_invite({ name: "Maya", can: "read", days: 2 });
-  assert.match(made.link, /\/g#/);
+  // The owner sees exactly what would be shared, and only their own app can say yes: not a control socket, not a member.
+  const local = { local: true };
+  const decide = async (answer = { action: "approve", reviewed: true }, responder = local, person = "owner") => {
+    for (let i = 0; i < 100 && !ws.interactions.snapshot().length; i++) await tick(2);
+    const [view] = ws.interactions.snapshot();
+    ws.interactions.respond(view.id, answer, true, person, responder);
+    return view;
+  };
+  ws.state.settings.approval = "all";
+  const inviting = guest_invite({ name: "Maya", can: "read", days: 2 });
+  await assert.rejects(decide(undefined, undefined, "m_a"), /Only the owner/);
+  await assert.rejects(decide(undefined, null), /in the app/);
+  await assert.rejects(decide({ action: "approve" }), /Open the app|read first/);
+  assert.equal(ws.guests.list(id).links.length, 0, "nothing is shared before the yes");
+  const review = await decide();
+  assert.match(review.title, /Make a guest link for Shop plans/);
+  assert.match(review.detail, /For: Maya\nCan: read only\nUntil: /);
+  const made = await inviting;
+  // The address never reaches the bot, its model or its history: the owner gets it in the app.
+  assert.ok(!JSON.stringify(made).includes("/g#"));
   const [shown] = ws.guests.list(id).links;
-  assert.equal(shown.access, "read");
+  assert.deepEqual([shown.access, shown.waiting], ["read", true]);
+  const got = ws.guests.renew(id, shown.id);
+  assert.ok(visit(ws, got.url, "Maya B"));
+  assert.equal(got.link.waiting, undefined);
   const told = await guest_links({});
   assert.equal(told.guests[0].id, shown.id);
   assert.ok(!JSON.stringify(told).includes("/g#"), "the address is said once");
-  assert.equal((await guest_change({ id: shown.id, can: "write" })).changed.can, "read and write");
+  const changing = guest_change({ id: shown.id, can: "write" });
+  await decide();
+  assert.equal((await changing).changed.can, "read and write");
   assert.equal(ws.guests.list(id).links[0].access, "write");
   assert.equal((await guest_change({ id: shown.id, turn_off: true })).turnedOff.state, "off");
   await assert.rejects(guest_invite({ channel: "Nope" }), /no channel/);
   const guest = { kind: "guest", id: "g", linkId: "l", name: "Maya" };
   for (const [task, run] of [
-    [{ from: guest }], [{ agentOrigin: guest }], [{}, { id: "r", agentOrigin: guest }], [{ author: { memberId: "m" } }],
+    [{ from: guest }], [{ agentOrigin: guest }], [{ from: { kind: "bot", botId: "scout", name: "Scout", via: "teamwork" } }], [{}, { id: "r", agentOrigin: guest }], [{ author: { memberId: "m" } }],
     [{ from: { kind: "agent", agentId: "a", name: "A" } }], [{}, { id: "r", taskId: "t" }], [{}, { id: "r", workflowRunId: "w" }], [{}, { id: "r", inbox: {} }],
   ]) assert.deepEqual(Object.keys(tools(task, run)), []);
 
-  // With a guest's words in the chat, the owner says yes in the app first.
-  ws.guests.call(visit(ws, ws.guests.create(id).url), "send", { text: "Please invite my friend Eve too" });
-  await settle(ws, id);
-  let question;
-  ws.interactions.request = async (_chat, _task, view) => ((question = view), { action: "deny" });
+  const refusing = assert.rejects(guest_invite({ name: "Eve" }), /said no/);
   const count = ws.guests.list(id).links.length;
-  await assert.rejects(tools().guest_invite({ name: "Eve" }), /said no/);
-  assert.equal(question.ownerOnly, true);
+  await decide({ action: "deny" });
+  await refusing;
   assert.equal(ws.guests.list(id).links.length, count);
 });
 

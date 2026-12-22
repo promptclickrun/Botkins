@@ -11,6 +11,8 @@ export type GuestAccess = "read" | "write";
 export type GuestLink = {
   id: string; name: string; access: GuestAccess; state: "on" | "expired" | "off";
   createdAt: number; expiresAt: number; offAt?: number; lastVisitAt?: number;
+  /** A bot made it for the owner. It has no address yet: `renewGuestLink` gives one, to the owner alone. */
+  waiting?: boolean;
   /** The computer's address changed since: this link opens nothing until it gets a new one. */
   moved?: boolean;
   guests: { id: string; name: string; lastVisitAt: number }[];
@@ -70,7 +72,7 @@ export const guestLinkName = (link: Pick<GuestLink, "name" | "guests">) => link.
 export function guestLinkDetail(link: GuestLink, now: number): string {
   const can = link.access === "write" ? "Reads and writes" : "Reads only";
   const until = link.state === "off" ? "turned off " + guestTime(link.offAt ?? link.expiresAt, now) : link.state === "expired" ? "expired " + guestTime(link.expiresAt, now) : "ends " + guestTime(link.expiresAt, now);
-  return can + " · " + until + " · " + (link.lastVisitAt ? "last visit " + guestTime(link.lastVisitAt, now) : "not opened yet");
+  return can + " · " + until + " · " + (link.waiting ? "ready to send" : link.lastVisitAt ? "last visit " + guestTime(link.lastVisitAt, now) : "not opened yet");
 }
 /** Who is in through a link that still works, for a channel's members (shared/channel.ts ChannelGuest). */
 export const guestMembers = (links: readonly GuestLink[]) =>

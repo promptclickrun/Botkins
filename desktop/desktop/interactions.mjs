@@ -383,6 +383,11 @@ export class Interactions {
       if (answer.action === 'approve' && answer.reviewed !== true)
         throw new Error('Open the app to review this delegation change first.');
     }
+    // The same for letting someone from outside into a channel (desktop/guests.mjs).
+    if (view.guestShare && answer.action !== "cancel") {
+      if (!human || person !== "owner" || (responder?.local !== true && !responder?.device)) throw new Error("Only the owner can decide who is a guest, in the app.");
+      if (answer.action === "approve" && answer.reviewed !== true) throw new Error("Open the app to see what would be shared first.");
+    }
     if (view.recheck) {
       if (human && (this.ws.closing || person !== "owner" || entry.task.stopped || entry.task.ended || answer.action !== "answer" || !view.choices.includes(answer.value)))
         throw new Error("Choose whether to recheck the requests.");
@@ -554,14 +559,15 @@ export class Interactions {
     const mode = this.ws.effectiveApproval ? this.ws.effectiveApproval(chat) : (chat.approval ?? this.ws.state.settings.approval);
     // An outside agent's turn asks every time: it never rides the owner's YOLO, Approve all, read-only
     // yeses or remembered approvals, and an "Always allow" given on it is not kept for the chat.
-    const agentTurn = !!agentOriginOf(task);
+    // Nor does a turn that has a guest's words in front of it (desktop/guests.mjs).
+    const agentTurn = !!agentOriginOf(task) || !!this.ws.guests?.tainted(chat);
     if (
       !request.managed &&
       !agentTurn &&
       (mode === "all" ||
         // YOLO is per chat: only a coding chat set to YOLO, whose folder still exists, runs without asking.
         // External channel chats never auto-approve via YOLO. A request to leave or loosen the sandbox still asks.
-        (!chat.channel && chat.mode === "yolo" && !this.ws.guests?.tainted(chat) && !!this.ws.projects?.folderFor(chat) && !request.sandboxEscape) ||
+        (!chat.channel && chat.mode === "yolo" && !!this.ws.projects?.folderFor(chat) && !request.sandboxEscape) ||
         (mode === "read" && request.readOnly && !request.sandboxEscape) ||
         (key && chat.approvals?.includes(key)))
     )

@@ -2637,6 +2637,8 @@ export class Workspace {
     // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
     const agentSent = agentOriginOf(options);
     if (agentSent) context.agentOrigin = agentSent;
+    // Work a bot hands on from a channel with guests brings their words along (desktop/guests.mjs).
+    if (chat) for (const source of [from, handoffFrom]) this.guests?.follow(chat, source);
     if (chat && !agentSent && !context.goalRevision && GOAL_COMMAND.test(prompt.trim())) return this.runGoalCommand(chat, prompt, options);
     if (chat?.main && !agentSent && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && !agentSent && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);

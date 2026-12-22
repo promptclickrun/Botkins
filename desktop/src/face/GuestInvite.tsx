@@ -149,6 +149,7 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
                   <strong>{guestLinkName(link)}</strong>
                   <small>{guestLinkDetail(link, now)}{link.moved ? " · needs a new address" : ""}</small>
                 </div>
+                {link.state === "on" && link.waiting && <button type="button" className="guest-quiet" disabled={!!busy || !list.ready} aria-label={"Get the link for " + guestLinkName(link)} onClick={() => void run(link.id, async () => ({ made: await api.renewGuestLink(channel.id, link.id) }))}>Get link</button>}
                 {link.state === "on" && <button type="button" className="guest-quiet" disabled={!!busy} aria-label={"Edit " + guestLinkName(link)} onClick={() => edit(link)}>Edit</button>}
                 {link.state === "on"
                   ? <button type="button" className="guest-off" disabled={!!busy} aria-label={"Turn off " + guestLinkName(link)} onClick={() => void run(link.id, async () => void (await api.turnOffGuestLink(channel.id, link.id)))}>{busy === link.id ? "Turning off…" : "Turn off"}</button>

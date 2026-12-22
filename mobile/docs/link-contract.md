@@ -706,6 +706,8 @@ Someone without Botkins opens a private link and reads, or reads and writes, one
 | `turnOffGuestLink(channel, id)` | the link, off. Open pages end at once, waiting messages and a running answer are dropped |
 | `previewGuests(channel)` | the view a guest gets |
 
+A link a bot made for the owner has `waiting: true` and no address yet. `renewGuestLink` gives the owner one, so the secret is in no model request, tool result or chat history.
+
 **The address** is `<relay>/g#<link id>.<secret>.<computer's link key>.<relay room>`. The part after `#` reaches no server. The computer keeps SHA-256 of `"botkins-guest-v1\0" + secret`, never the secret.
 
 **A guest's message** is `role: "user"` with `from: { kind: "guest", id, linkId, name }`. The link adds `author: { memberId: "guest:<id>", name: "<name> (guest)" }`, so an older app shows another person and never the owner. A bot's answer to a guest carries `toGuest: true`. `chatPeople(chat).invited` holds `guest:<link id>` while a link is on.
@@ -716,7 +718,7 @@ Someone without Botkins opens a private link and reads, or reads and writes, one
 - Call: `{ guest: 1, s: session, n, box }`, sealed with the key for `botkins/guest/c2s/v1` (answers: `botkins/guest/s2c/v1`), the nonce of `n`, AAD `guest:<session>`. `n` only grows. `box` holds `{ op, args }`; `op` is `view`, `page`, `file`, `send` or `upload`.
 - `{ guest: 1, lost: true }` asks for a new opening and `{ guest: 1, slow: true }` for a pause. `refused` is `off`, `expired`, `gone`, `full`, `name`, `read`, `slow`, `busy` or `bad`.
 
-**For another host (the Rust port).** The workspace checks each request itself, in this order: the link exists and its channel does, it is not off, it has not expired, the session's `epoch` is the link's, the guest is in the link. Ids in a view are `SHA-256(link id, kind, id)` handles, looked up among the channel's own things only. A guest's turn opens no harness session: it is one model request with no tools, holding only that guest's view. Kept in `guest-links.json` (0600) and `guests/<link id>/`.
+**For another host (the Rust port).** The workspace checks each request itself, in this order: the link exists and its channel does, it is not off, it has not expired, the session's `epoch` is the link's, the guest is in the link. Ids in a view are `SHA-256(link id, kind, id)` handles, looked up among the channel's own things only. A guest's turn opens no harness session: it is one model request with no tools, holding only that guest's view. Kept in `guest-links.json` (0600) and `guests/<link id>/`. A chat a guest wrote in keeps `hadGuest`, and one that a bot hands work to from there keeps `guestWords`: their bots, subagents included, ask the owner for every permission from then on. A request with `guestShare: true` is approved only by the owner's own app, with `reviewed: true`.
 
 ## Image generation (`image-gen-v1`)
 

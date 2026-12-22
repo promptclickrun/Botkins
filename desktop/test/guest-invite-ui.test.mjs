@@ -134,6 +134,17 @@ test("Invite > Guest link: make, copy once, preview, edit and turn off", { timeo
   assert.deepEqual(calls.at(-1), ["turnOffGuestLink", "shop", "l0"]);
   assert.equal(await page.locator("output").textContent(), "", "a guest whose link is off is no member");
 
+  // A link a bot made waits for the owner to take its address.
+  links = [{ ...links[0], state: "on", waiting: true, guests: [], name: "Sam", lastVisitAt: undefined }];
+  await button("Done").click();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByRole("button", { name: "Guest links (1)" }).click();
+  await dialog.getByText(/ready to send/).waitFor();
+  await button("Get the link for Sam").click();
+  await dialog.getByRole("heading", { name: "Your guest link" }).waitFor();
+  assert.equal(calls.at(-1)[0], "renewGuestLink");
+  links = links.map((l) => ({ ...l, state: "off" }));
+
   // Without the relay nothing can be made, and the page says why.
   ready = false;
   await button("Done").click();

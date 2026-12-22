@@ -93,6 +93,8 @@ export default function GuestLinks() {
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
                   {link.state === "on" ? (
                     <>
+                      {link.waiting && <Button size="sm" title="Get link" accessibilityLabel={"Get the link for " + guestLinkName(link)} disabled={!!busy || !list.ready}
+                        onPress={() => void run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }))} />}
                       <Button size="sm" variant="secondary" title="Edit" accessibilityLabel={"Edit " + guestLinkName(link)} disabled={!!busy} onPress={() => fill(link)} />
                       <Button size="sm" variant="danger" title="Turn off" accessibilityLabel={"Turn off " + guestLinkName(link)} loading={busy === link.id} disabled={!!busy}
                         onPress={() => void run(link.id, async () => void (await api.turnOffGuestLink(id, link.id)))} />
