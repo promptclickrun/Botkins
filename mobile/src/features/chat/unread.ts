@@ -43,11 +43,15 @@ export function isChatsPageUnread(chat: Pick<ChatSummary, "archived" | "unread" 
   return !chat.archived && !isRoutineChat(chat) && !!chat.unread;
 }
 
-/** Every unread chat on the Chats page: what it lists under Unread, counts, and clears with "Mark all as read". */
+/**
+ * Every unread chat on the Chats page: what it lists under Unread, counts, and clears with "Mark all as read".
+ * `primaryMain` is the primary bot's Main chat, which belongs to the Chat tab instead.
+ */
 export function chatsPageUnreadChats<T extends Pick<ChatSummary, "id" | "archived" | "unread" | "schedules">>(
   chats: readonly T[],
+  primaryMain?: string,
 ): T[] {
-  return chats.filter(isChatsPageUnread);
+  return chats.filter((chat) => chat.id !== primaryMain && isChatsPageUnread(chat));
 }
 
 /** The chats that light a bot's unread dot on Home and clear when marking that bot read. */

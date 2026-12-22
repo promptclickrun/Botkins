@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isChatsPageUnread } from "@/features/chat/unread";
 import { usePlaces } from "@/features/all/usePlaces";
 import { PhoneDock } from "@/features/all/PhoneDock";
-import { homeSelection } from "@/state/homeTarget";
+import { homeSelection, primaryMainChatId } from "@/state/homeTarget";
 import { startPath, usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { isAppTab, isPin, isRouteTab, PINNABLE, type TabId, visibleTabs } from "@/state/tabs";
@@ -83,18 +83,22 @@ export default function TabsLayout() {
   // Compute badge counts via memoized Zustand selectors (cached by reference) so unrelated store
   // updates like streaming texts never rescan chats/tasks, and TabsLayout only re-renders when a
   // badge count actually changes.
+  // The primary bot's Main chat counts on Chat; every other unread chat counts on Threads.
   const selectUnread = useMemo(() => {
     let lastChats: ReturnType<typeof useApp.getState>["parts"]["chats"];
-    let lastCount = 0;
+    let lastMain: string | undefined;
+    let last = { chat: 0, threads: 0 };
     return (state: ReturnType<typeof useApp.getState>) => {
       const list = state.parts.chats;
-      if (list !== lastChats) {
+      const main = primaryMainChatId(state);
+      if (list !== lastChats || main !== lastMain) {
         lastChats = list;
-        let count = 0;
-        if (list) for (let i = 0; i < list.length; i++) if (isChatsPageUnread(list[i]!)) count++;
-        lastCount = count;
+        lastMain = main;
+        let chat = 0, threads = 0;
+        if (list) for (let i = 0; i < list.length; i++) if (isChatsPageUnread(list[i]!)) list[i]!.id === main ? chat++ : threads++;
+        if (chat !== last.chat || threads !== last.threads) last = { chat, threads };
       }
-      return lastCount;
+      return last;
     };
   }, []);
   const unread = useApp(selectUnread);
@@ -123,9 +127,9 @@ export default function TabsLayout() {
     if (gone) router.navigate("/conversation" as Href);
   }, [gone]);
   // Unpinned Threads still contributes its unread count to More.
-  const elsewhere = on("chats") ? 0 : unread;
+  const elsewhere = on("chats") ? 0 : unread.threads;
   const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "More" };
-  const counts: Partial<Record<TabId, number>> = { chats: unread, inbox: waiting, all: elsewhere };
+  const counts: Partial<Record<TabId, number>> = { index: unread.chat, chats: unread.threads, inbox: waiting, all: elsewhere };
   const visible = visibleTabs(savedBar, layout, available, [...pins.keys()]);
   const arranged = visible.filter(isRouteTab);
   const hasApps = visible.some(isAppTab);

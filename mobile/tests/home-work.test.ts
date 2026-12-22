@@ -260,4 +260,12 @@ test("one hundred unrelated store changes leave the tab badges' chat and task co
   assert.deepEqual(badges(), ["1"]);
   await act(async () => useApp.setState({ parts: { chats: [{ id: "0" }] } }));
   assert.deepEqual(badges(), []);
+  // The primary bot's Main chat is counted on Chat; everything else unread is counted on Threads.
+  const tab = name => screen.root.root.findAllByType("Screen").find(node => node.props.name === name).props.options.tabBarBadge;
+  const bots = [{ id: "pip" }, { id: "kit" }];
+  const mains = [["pip-main", "pip"], ["kit-main", "kit"], ["sam-main", "pip", "sam"]].map(([id, botId, createdBy]) => ({ id, botId, createdBy, main: true, unread: true }));
+  await act(async () => useApp.setState({ parts: { bots, chats: [...mains, { id: "thread", botId: "pip", unread: true }] } }));
+  assert.deepEqual([tab("conversation"), tab("chats")], [1, 3]);
+  await act(async () => useApp.setState({ parts: { bots, meta: { you: { kind: "member", memberId: "sam" } }, chats: mains } }));
+  assert.deepEqual([tab("conversation"), tab("chats")], [1, 2]);
 });

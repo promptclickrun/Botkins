@@ -47,6 +47,8 @@ test("channels appear once, pinned first, and a one-off project thread stays sep
   assert.deepEqual(channels.map(chat => chat.id), ["topic", "project"]);
   assert.deepEqual(recent.map(chat => chat.id), ["new"]);
   assert.deepEqual(pinned, []);
+  const mains = [{ ...row, id: "primary", main: true, count: 2 }, { ...row, id: "other", botId: "c", main: true, count: 2 }];
+  assert.deepEqual(drawerThreads(mains, "primary").recent.map(chat => chat.id), ["other"]);
 });
 
 test("the drawer names the connection and counts only computers included in a merged view", () => {

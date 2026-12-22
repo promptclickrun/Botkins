@@ -7,13 +7,14 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
-import { changedSpaces, isChatsPageUnread } from "@/features/chat/unread";
+import { changedSpaces, chatsPageUnreadChats } from "@/features/chat/unread";
 import type { BoardScroll } from "@/features/home/BotBoard";
 import { useSpaces } from "@/features/spaces/data";
 import { taskCounts } from "@/features/work/overview";
 import { useBots, useChats, usePart, useRoutines } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { useWaitingCount } from "@/features/home/useWorkAccess";
+import { primaryMainChatId } from "@/state/homeTarget";
 import { useApp } from "@/state/store";
 import { BAR_MAX, isAppTab } from "@/state/tabs";
 import { BackdropLayer, brand, CompactHeader, Glass, HoldMenu, IconTile, Label, LinkBanner, radius, space, T, Tap, tint, useShape, useTheme } from "@/ui";
@@ -190,7 +191,8 @@ function useLines() {
   const spaces = useSpaces();
   const projects = usePart("projects");
   const routines = useRoutines();
-  const unread = useMemo(() => chats.filter(isChatsPageUnread).length, [chats]);
+  const primaryMain = useApp(primaryMainChatId);
+  const unread = useMemo(() => chatsPageUnreadChats(chats, primaryMain).length, [chats, primaryMain]);
   const waiting = useWaitingCount(usePrefs(state => state.inboxDismissed));
   const activeTasks = useMemo(() => taskCounts(tasks ?? []).active, [tasks]);
   return placeLines({

@@ -444,8 +444,8 @@ test("Threads long-press menu in ChatBoard keeps both Archive/Restore and Delete
   };
 
   // A pinned Main remains in Threads and keeps both Archive and destructive Delete.
-  await view.touch("Main chat");
-  const mainMenu = holdMenuFor("Main chat");
+  await view.touch("Glory");
+  const mainMenu = holdMenuFor("Glory");
   const mainIds = (mainMenu.props.actions as { id: string; attributes?: { destructive?: boolean } }[]).map((a) => a.id);
   assert.ok(mainIds.includes("archive"), "Threads Main chat menu keeps Archive");
   assert.ok(mainIds.includes("delete"), "Threads Main chat menu keeps Delete");

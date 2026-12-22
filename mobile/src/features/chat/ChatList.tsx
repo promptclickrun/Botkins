@@ -20,6 +20,7 @@ import { usePrefs } from "@/state/prefs";
 import { canUseChat } from "@/features/home/homeBot";
 import { paletteResults } from "@/features/home/searchModel";
 import { useCanStartThread, useWorkAccess } from "@/features/home/useWorkAccess";
+import { primaryMainChatId } from "@/state/homeTarget";
 import { type AppState, useApp } from "@/state/store";
 import { useInboxDay } from "@/state/useInboxDay";
 import { useAppActive } from "@/state/useAppActive";
@@ -267,10 +268,11 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const listOptions = useMemo(() => ({ showRoutineChats, selectedChatId: pickedId, query: deferredNeedle }), [showRoutineChats, pickedId, deferredNeedle]);
   const conversations = useMemo(() => chats.filter((chat) => isChatsPageChat(chat, listOptions)), [chats, listOptions]);
   const archived = useMemo(() => chats.filter((chat) => isChatsPageArchived(chat, listOptions)), [chats, listOptions]);
-  const unreadIds = useMemo(() => new Set(chatsPageUnreadChats(chats).map((chat) => chat.id)), [chats]);
+  const primaryMain = useApp(primaryMainChatId);
+  const unreadIds = useMemo(() => new Set(chatsPageUnreadChats(chats, primaryMain).map((chat) => chat.id)), [chats, primaryMain]);
   const unreadCount = unreadIds.size;
   const runningIds = useMemo(() => runningFromKey(running), [running]);
-  const runningCount = useMemo(() => conversations.filter((chat) => runningIds.has(chat.id)).length, [conversations, runningIds]);
+  const runningCount = useMemo(() => conversations.filter((chat) => runningIds.has(chat.id) && (chat.id !== primaryMain || chat.pinned)).length, [conversations, runningIds, primaryMain]);
   const chips = useMemo(() => chatChips(sections, unreadCount, canView, runningCount, chipOrder), [sections, unreadCount, canView, runningCount, chipOrder]);
   // A chip that is gone (a deleted section, or Unread for someone who can't read) goes back to the first one.
   const picked: ChatFilter = filter && chips.some((chip) => chip.value === filter) ? filter : (chips[0]?.value ?? "all");
@@ -313,7 +315,9 @@ const ChatListSidebar = memo(function ChatListSidebar({
     const matches = (chat: ChatSummary) => !deferredNeedle || chatHaystack(chat, bots, projects).includes(deferredNeedle);
     const shown = chatsForFilter(conversations, deferredPicked, sections, unreadIds, runningIds).filter(matches);
     const browsing = deferredPicked === "all" && !deferredNeedle;
-    const { channels, threads } = conversationGroups(shown, browsing, runningIds);
+    // Search and sections still find the primary bot's Main chat; the other views leave it to Chat.
+    const onChatTab = deferredNeedle || deferredPicked.startsWith("section:") ? undefined : primaryMain;
+    const { channels, threads } = conversationGroups(shown, browsing, runningIds, onChatTab);
     const archivedHere = (deferredNeedle || deferredPicked.startsWith("section:") ? chatsForFilter(archived, deferredPicked, sections, unreadIds, runningIds) : archived).filter(matches);
     return {
       channels,
@@ -325,7 +329,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
       // Archived chats go by when they last finished, never first for working: they are put away.
       archived: archiveOpen ? orderThreads(archivedHere) : NO_CHATS,
     };
-  }, [conversations, archived, bots, projects, canCreateChannel, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, archiveOpen, today]);
+  }, [conversations, archived, bots, projects, canCreateChannel, deferredNeedle, deferredPicked, sections, unreadIds, runningIds, archiveOpen, today, primaryMain]);
   const { forChat, setPin } = useMessagePins();
   const pins = useMemo(() => pinnedMessageRows(chatsForFilter(chats, deferredPicked, sections, unreadIds, runningIds), bots, deferredNeedle, forChat),
     [chats, deferredPicked, sections, unreadIds, runningIds, bots, deferredNeedle, forChat]);
