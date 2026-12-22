@@ -72,7 +72,6 @@ function loadComposer(overrides: {
     "expo-router": { router: { push() {} } },
     "lucide-react-native": iconProxy,
     "react-native": {
-      ActivityIndicator: "ActivityIndicator",
       Alert: { alert() {} },
       Image: "Image",
       Linking: { openURL() {} },
@@ -742,18 +741,20 @@ test("Send button uses an unclipped >=44x44 native Touchable with zero model-but
   assert.equal(hapticCalls.tap, 1);
 });
 
-test("#1326: delayed host acknowledgement keeps Sending in the voice slot until active", async t => {
+test("#1326: Stop targets the submission before host acknowledgement and preserves new drafts", async t => {
   mockFrames(t);
   const { ComposerMod } = loadComposer({ canVoice: true });
   const pending = new PendingSends<{ text: string; clientMessageId: string }>();
   const ack = Promise.withResolvers<void>();
+  const stops: string[] = [];
   const ref = createRef();
   const sends: string[] = [];
   function Chat({ working }: { working: boolean }) {
     const { store } = ComposerMod.useComposerDraft("delay");
     const rows = useSyncExternalStore(pending.subscribe, () => pending.rows("delay"));
     return el(ComposerMod.ComposerWithDraft, {
-      draft: store, chatId: "delay", botId: "test", working, sending: rows.length > 0, bots: new Map(),
+      draft: store, chatId: "delay", botId: "test", working, pendingStop: rows.at(-1)?.clientMessageId, bots: new Map(),
+      onStop: (id?: string) => stops.push(id ?? "active"),
       model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
       onSend: async (text: string) => {
         sends.push(text);
@@ -771,16 +772,17 @@ test("#1326: delayed host acknowledgement keeps Sending in the voice slot until 
   await type("first");
   const slot = button();
   await act(async () => slot.props.onPress());
-  assert.equal(button().props.accessibilityLabel, "Sending");
+  assert.equal(button().props.accessibilityLabel, "Stop");
   assert.equal(button(), slot);
-  assert.deepEqual(button().props.accessibilityState, { disabled: true, busy: true });
-  assert.ok(button().findByType("ActivityIndicator" as never));
+  assert.equal(button().props.disabled, false);
+  await act(async () => button().props.onPress());
+  assert.deepEqual(stops, ["first"]);
   await type("next");
   assert.equal(button().props.accessibilityLabel, "Send");
   await act(async () => button().props.onPress());
   assert.deepEqual(sends, ["first", "next"], "a new draft can send before the previous RPC returns");
   await act(async () => ack.resolve());
-  assert.equal(button().props.accessibilityLabel, "Sending", "RPC success is not a published turn");
+  assert.equal(button().props.accessibilityLabel, "Stop");
   await act(async () => screen.root.update(el(Chat, { working: true })));
   assert.equal(button().props.accessibilityLabel, "Stop");
   assert.equal(button().props.disabled, false);

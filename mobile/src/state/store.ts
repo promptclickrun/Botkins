@@ -131,7 +131,7 @@ export function onChatsGone(listener: (ids: string[]) => void) {
   return () => void goneListeners.delete(listener);
 }
 
-export const pendingSends = new PendingSends<Message & { clientMessageId: string }>();
+export const pendingSends = new PendingSends<Message & { clientMessageId: string; stopOnSend?: boolean }>();
 onComputerChange(() => pendingSends.clear());
 useApp.subscribe((state, prev) => {
   if (state.chats === prev.chats && state.parts.live === prev.parts.live) return;

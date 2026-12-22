@@ -12,7 +12,7 @@ import { ArrowUp, AtSign, AudioLines, Check, ChevronDown, CircleAlert, FileText,
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
@@ -102,7 +102,6 @@ const DELIVERIES: { id: Delivery; title: string; subtitle: string }[] = [
  */
 function SendButton({
   chrome,
-  busy,
   onPress,
   disabled,
   tone,
@@ -117,7 +116,6 @@ function SendButton({
   chrome: Chrome;
   onPress: () => void;
   disabled: boolean;
-  busy?: boolean;
   tone: "primary" | "danger";
   /** Inside a menu that opens on a hold: the hold must not also send. */
   held?: boolean;
@@ -131,8 +129,8 @@ function SendButton({
   const { colors } = useTheme();
   const pressed = useSharedValue(0);
   const visual = useAnimatedStyle(() => ({ opacity: 1 - pressed.value * 0.3 }));
-  const fade = disabled && !busy && tone !== "danger";
-  const fill = tone === "danger" ? colors.danger : fade ? tint(colors.ink, 0.12) : colors.primary;
+  const fill = tone === "danger" ? colors.danger : disabled ? tint(colors.ink, 0.12) : colors.primary;
+  const fade = disabled && tone !== "danger";
   const box = chrome.slot === SEND_SLOT ? SEND_HIT_BOX : sendHitBox(chrome.slot);
   return (
     <Touchable
@@ -140,8 +138,7 @@ function SendButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
-      accessibilityState={busy ? { disabled, busy } : { disabled }}
-      accessibilityLiveRegion={busy ? "polite" : undefined}
+      accessibilityState={{ disabled }}
       accessibilityActions={accessibilityActions}
       onAccessibilityAction={onAccessibilityAction && ((event) => onAccessibilityAction(event.nativeEvent.actionName))}
       testID={testID}
@@ -518,7 +515,7 @@ export function Composer({
   onGoal,
   onShareScreen,
   working,
-  sending = false,
+  pendingStop,
   placeholder,
   model,
   agent,
@@ -550,11 +547,11 @@ export function Composer({
   onChange: (text: string, source?: "keyboard") => void;
   /** Resolves to false when the message didn't go, so the attachments and references come back. */
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
-  onStop: () => void;
+  onStop: (clientMessageId?: string) => void;
   onGoal?: () => void;
   onShareScreen?: () => void;
   working: boolean;
-  sending?: boolean;
+  pendingStop?: string;
   placeholder: string;
   model: ModelPill;
   /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
@@ -1008,9 +1005,8 @@ export function Composer({
   const empty = !value.trim() && ready.length === 0 && !pinned;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
-  const stop = mayStop && working && empty && files.length === 0;
-  const pending = sending && !working && empty && files.length === 0;
-  const voice = !pending && !working && empty && files.length === 0 && canVoice;
+  const stop = mayStop && (working || !!pendingStop) && empty && files.length === 0;
+  const voice = !stop && !working && empty && files.length === 0 && canVoice;
   // While a talk is under way and the bot is not working, the button ends the talk.
   const endVoice = voice && talking;
   const sendDisabled = !stop && !voice && (empty || uploading);
@@ -1056,7 +1052,7 @@ export function Composer({
   };
 
   const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
-  const mainLabel = pending ? "Sending" : stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
+  const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   // While a reply runs and there is something to send, a hold on Send offers the other ways to send it.
   const offersDelivery = working && !stop && !sendDisabled;
 
@@ -1123,8 +1119,8 @@ export function Composer({
         stop
           ? () => {
               // Stopping the bot also ends a talk: the person took over.
-              if (talking) endTalk();
-              onStop();
+              if (talking && !pendingStop) endTalk();
+              onStop(pendingStop);
             }
           : endVoice
             ? endTalk
@@ -1133,7 +1129,6 @@ export function Composer({
               : () => void submit()
       }
       disabled={sendDisabled}
-      busy={pending}
       tone={stop ? "danger" : "primary"}
       testID={voice ? "composer-voice" : "composer-send"}
       accessibilityLabel={mainLabel}
@@ -1141,9 +1136,7 @@ export function Composer({
       accessibilityActions={offersDelivery ? deliveries.map((choice) => ({ name: choice.id, label: choice.title })) : undefined}
       onAccessibilityAction={offersDelivery ? (name) => void submit(name as Delivery) : undefined}
     >
-      {pending ? (
-        <ActivityIndicator accessible={false} size="small" color={colors.onPrimary} />
-      ) : stop ? (
+      {stop ? (
         <Square size={chrome.icon - 4} color={colors.canvas} fill={colors.canvas} strokeWidth={2} />
       ) : endVoice ? (
         <X size={chrome.icon} color={colors.onPrimary} strokeWidth={2.6} />
