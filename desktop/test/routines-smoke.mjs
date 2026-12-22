@@ -299,6 +299,8 @@ try {
   await page.getByRole("heading", { name: "Inbox review", level: 1 }).waitFor();
   await expect(main().locator(".flow-who").getByText(/Weekdays at 9:00/)).toBeVisible();
 
+  // With the side list open, Usage and the tabs are in it and not on the page.
+  await page.getByRole("button", { name: "Hide side column" }).click();
   await navTo("Work");
   await shot("work");
   await main().getByRole("button", { name: "Usage", exact: true }).click();
