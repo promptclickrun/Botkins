@@ -82,6 +82,15 @@ let app, page;
 const errors = [];
 const button = (name) => page.getByRole("button", { name, exact: true });
 const main = () => page.locator("main");
+async function openFlows() {
+  await main().getByRole("tab", { name: "Flows", exact: true }).click();
+  await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
+}
+async function newSchedule() {
+  await main().getByRole("button", { name: "New flow", exact: true }).first().click();
+  await main().getByRole("button", { name: /^On a schedule/ }).click();
+  await page.getByRole("heading", { name: "New schedule" }).waitFor();
+}
 const snap = () => page.evaluate(() => window.botkins.snapshot());
 const routines = async () => (await snap()).chats.flatMap((c) => (c.schedules ?? []).filter((s) => s.routine).map((s) => ({ ...s, chatId: c.id, botId: c.botId })));
 const wait = (fn, timeout = 30000) => expect.poll(fn, { timeout, intervals: [100, 250, 500] });
@@ -107,7 +116,7 @@ try {
   // Work opens on its first tab; Activity, at its top, has counts on the chips and the failed scheduled run under Needs you.
   await navTo("Work");
   await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
-  await expect(main().getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Routines", "Projects", "Tasks"]);
+  await expect(main().getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Flows", "Projects", "Tasks"]);
   await main().getByRole("button", { name: "Activity", exact: true }).click();
   await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
   await expect(main().getByRole("button", { name: /^All\s*41$/ })).toBeVisible();
@@ -168,11 +177,9 @@ try {
   // Routines: create through the editor. "Work" above Activity leads back to the tab.
   await shot("activity");
   await main().getByRole("button", { name: "Work", exact: true }).click();
-  await expect(main().getByRole("tab", { name: "Routines", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(main().getByText("No routines yet")).toBeVisible();
-  await expect(main().getByRole("region", { name: "Chat schedules" }).getByText("Check the nightly build")).toBeVisible();
-  await main().getByRole("button", { name: "New routine", exact: true }).click();
-  await page.getByRole("heading", { name: "New routine" }).waitFor();
+  await openFlows();
+  await expect(main().getByRole("region", { name: "On autopilot" }).getByText("Check the nightly build")).toBeVisible();
+  await newSchedule();
   await main().getByRole("combobox", { name: /^Bot/ }).selectOption("scout");
   await main().getByLabel("Name", { exact: true }).fill("Smoke check");
   await main().getByLabel("Instructions", { exact: true }).fill("Reply with the single word ready.");
@@ -185,11 +192,9 @@ try {
   await expect(main().getByRole("status").filter({ hasText: "Next run" })).toBeVisible();
   // New desktop routines default to no output; choose a goal explicitly for this smoke run.
   await expect(main().getByRole("radio", { name: "No output" })).toHaveAttribute("aria-checked", "true");
-  const routineNotify = main().getByRole("switch", { name: "Notify me when a run finishes" });
-  await expect(routineNotify).not.toBeChecked();
-  await expect(routineNotify).toBeDisabled();
+  await expect(main().getByText("With no output, it never publishes or notifies.")).toBeVisible();
   await shot("routine-editor");
-  await button("Create routine").click();
+  await button("Create flow").click();
   await page.getByRole("heading", { name: "Smoke check" }).waitFor();
   let [r] = await routines();
   assert.deepEqual(r.deliver, { to: "none" });
@@ -199,7 +204,7 @@ try {
   await button("Edit").click();
   await main().getByRole("radio", { name: "Goals" }).click();
   await main().getByRole("combobox", { name: /^Category/ }).selectOption("health");
-  await button("Save routine").click();
+  await button("Save flow").click();
   await page.getByRole("heading", { name: "Smoke check" }).waitFor();
   [r] = await routines();
   assert.equal(r.botId, "scout");
@@ -207,7 +212,7 @@ try {
   assert.ok(r.cadence.days.includes(1) && r.cadence.days.includes(3));
   assert.match(r.cron, /^45 8 \* \* /);
   assert.deepEqual(r.deliver, { to: "goal", category: "health" });
-  await expect(main().getByText(/Result to Goals/)).toBeVisible();
+  await expect(main().locator(".flow-facts").getByText("Goals", { exact: true })).toBeVisible();
   const id = r.chatId;
 
   // Pause and resume from the detail view.
@@ -222,12 +227,12 @@ try {
   await main().getByLabel("Time", { exact: true }).fill("07:30");
   // Back to the routine's own chat: nothing is saved for the default.
   await expect(main().getByRole("radio", { name: "Goals" })).toHaveAttribute("aria-checked", "true");
-  await main().getByRole("radio", { name: "Routine chat" }).click();
-  await button("Save routine").click();
+  await main().getByRole("radio", { name: "Its own chat" }).click();
+  await button("Save flow").click();
   await page.getByRole("heading", { name: "Smoke check" }).waitFor();
   await wait(async () => (await routines())[0].cron).toBe("30 7 * * *");
   assert.equal("deliver" in (await routines())[0], false);
-  await expect(main().getByText(/Daily at 7:30/)).toBeVisible();
+  await expect(main().locator(".flow-who").getByText(/Daily at 7:30/)).toBeVisible();
 
   // More routines for the list: a paused one and a one-time one.
   const other = await page.evaluate(() =>
@@ -238,18 +243,18 @@ try {
   await page.evaluate((date) => window.botkins.createRoutine({ botId: "patch", name: "Renew certificate", prompt: "Remind me to renew the TLS certificate.", cadence: { kind: "once", date, time: "16:00" } }), date);
   await page.evaluate((id) => window.botkins.createRoutine({ botId: "scout", name: "Weekly digest", prompt: "Summarize this week's research.", cadence: { kind: "weekly", time: "17:00", days: [5] } }).then((x) => window.botkins.setRoutineEnabled(x, false)), id);
 
-  await button("All routines").click();
-  const upNext = main().getByRole("region", { name: "Up next" });
+  await button("Back to Flows").click();
+  const upNext = main().getByRole("region", { name: "On autopilot" });
   await expect(upNext.getByText("Smoke check")).toBeVisible();
   await expect(main().getByRole("region", { name: "Paused" }).getByText("Weekly digest")).toBeVisible();
   // The row toggle pauses and resumes.
-  await main().getByRole("switch", { name: "Enable Inbox review" }).click();
+  await main().getByRole("switch", { name: /^Inbox review is/ }).click();
   await wait(async () => (await routines()).find((x) => x.chatId === other).enabled).toBe(false);
   // The row moves to Paused once the page has the change; click it there, not in its old place.
-  await expect(main().getByRole("region", { name: "Paused" }).getByRole("switch", { name: "Enable Inbox review" })).not.toBeChecked();
-  await main().getByRole("switch", { name: "Enable Inbox review" }).click();
+  await expect(main().getByRole("region", { name: "Paused" }).getByRole("switch", { name: /^Inbox review is/ })).not.toBeChecked();
+  await main().getByRole("switch", { name: /^Inbox review is/ }).click();
   await wait(async () => (await routines()).find((x) => x.chatId === other).enabled).toBe(true);
-  await expect(main().getByRole("region", { name: "Today panels" }).getByText("Reading list")).toBeVisible();
+  await expect(upNext.getByText("Refresh Reading list")).toBeVisible();
   await shot("routines-list");
   // The narrowest window Botkins allows.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
@@ -272,14 +277,14 @@ try {
     await page.evaluate((id) => window.botkins.stop(id), id);
     await wait(async () => (await snap()).runs.find((x) => x.chatId === id).status, 60000).not.toBe("Working");
   }
-  await expect(main().getByRole("region", { name: "Runs" }).getByRole("button")).toHaveCount(1);
+  await expect(main().getByRole("listbox", { name: "Runs" }).getByRole("option")).toHaveCount(1);
   await shot("routine-detail");
 
   // Delete with confirmation.
-  await button("Delete…").click();
-  await page.getByRole("dialog", { name: "Delete Smoke check?" }).getByRole("button", { name: "Delete routine" }).click();
+  await main().getByRole("button", { name: "Delete flow" }).click();
+  await page.getByRole("dialog", { name: "Delete Smoke check?" }).getByRole("button", { name: "Delete flow" }).click();
   await wait(async () => (await routines()).some((x) => x.chatId === id)).toBe(false);
-  await expect(main().getByRole("tab", { name: "Routines", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
 
   // The bot page lists the bot's routines and opens one.
   await page.locator("aside .botnav-item", { hasText: "Pip" }).click({ button: "right" });
@@ -288,7 +293,7 @@ try {
   const card = main().locator(".bot-routines");
   await card.getByRole("button", { name: /Inbox review/ }).click();
   await page.getByRole("heading", { name: "Inbox review", level: 1 }).waitFor();
-  await expect(main().getByText(/Weekdays at 9:00/)).toBeVisible();
+  await expect(main().locator(".flow-who").getByText(/Weekdays at 9:00/)).toBeVisible();
 
   await navTo("Work");
   await shot("work");
@@ -318,8 +323,8 @@ try {
 
   // A script routine with a follow-up action: the script runs with no model, as the run's first step.
   await navTo("Work");
-  await main().getByRole("button", { name: "New routine", exact: true }).click();
-  await page.getByRole("heading", { name: "New routine" }).waitFor();
+  await openFlows();
+  await newSchedule();
   await main().getByLabel("Name", { exact: true }).fill("Disk check");
   await main().getByRole("radiogroup", { name: "What runs" }).getByRole("radio", { name: "Script" }).click();
   await main().getByRole("textbox", { name: /^Script/ }).fill("echo SMOKE-SCRIPT");
@@ -327,11 +332,11 @@ try {
   await main().getByLabel("Instructions", { exact: true }).fill("Tell me what the script said.");
   await expect(main().getByRole("listbox", { name: "Model" }).or(main().getByText("No model provider is connected yet."))).toBeVisible();
   await shot("routine-script-editor");
-  await button("Create routine").click();
+  await button("Create flow").click();
   await page.getByRole("heading", { name: "Disk check", level: 1 }).waitFor();
   const scripted = (await routines()).find((x) => x.name === "Disk check");
   assert.deepEqual([scripted.script, scripted.followUp, scripted.prompt], ["echo SMOKE-SCRIPT", true, "Tell me what the script said."]);
-  await expect(main().getByRole("heading", { name: "Follow-up action" })).toBeVisible();
+  await expect(main().getByRole("heading", { name: "Then", exact: true })).toBeVisible();
   await button("Run now").click();
   await wait(async () => (await snap()).runs.find((x) => x.chatId === scripted.chatId)?.steps?.[0]?.status).toBe("Done");
   assert.match((await snap()).runs.find((x) => x.chatId === scripted.chatId).steps[0].output, /SMOKE-SCRIPT/);

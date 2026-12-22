@@ -172,19 +172,18 @@ try {
   await page.keyboard.press("ControlOrMeta+b");
   await expect(page.locator(".shell")).toHaveClass(/with-side/);
   const work = page.getByRole("complementary", { name: "Work" });
-  assert.deepEqual(await work.getByRole("navigation", { name: "Work" }).locator(".side-row-name").allTextContents(), ["Tasks", "Routines", "Workflows", "Projects", "Activity", "Usage"].filter((place) => !kept.includes(place)));
+  assert.deepEqual(await work.getByRole("navigation", { name: "Work" }).locator(".side-row-name").allTextContents(), ["Tasks", "Routines", "Projects", "Activity", "Usage"].filter((place) => !kept.includes(place)).map((place) => (place === "Routines" ? "Flows" : place)));
   await expect(page.getByRole("tablist", { name: "Work" })).toHaveCount(0);
-  await work.getByRole("button", { name: /^Workflows/ }).click();
-  await page.getByRole("heading", { name: "Workflows", exact: true, level: 1 }).waitFor();
-  await expect(work.getByRole("button", { name: /^Workflows/ })).toHaveAttribute("aria-current", "page");
-  await page.getByRole("region", { name: "Start from a template" }).getByRole("button", { name: /^Morning brief/ }).waitFor();
+  await work.getByRole("button", { name: /^Flows/ }).click();
+  await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
+  await expect(work.getByRole("button", { name: /^Flows/ })).toHaveAttribute("aria-current", "page");
   assert.deepEqual(await menu(), kept);
   await shot("work-column");
   await page.getByRole("button", { name: "Hide side column" }).click();
   await expect(page.locator(".shell")).not.toHaveClass(/with-side/);
   assert.equal((await snap()).settings.sidebar.collapsed, true);
   await row("All").click();
-  console.log("The side column lists Work's pages, opens Workflows with its templates, and folds away.");
+  console.log("The side column lists Work's pages, opens Flows, and folds away.");
 
   // ---- A relaunch keeps the menu, and a workspace that is set up opens on the primary bot's chat.
   await app.close();

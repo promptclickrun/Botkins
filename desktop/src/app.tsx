@@ -472,7 +472,6 @@ function App() {
     }
   }, []);
   // Work's Routines page has two views; the side column's list picks one.
-  const [routineSection, setRoutineSection] = useState<"routines" | "workflows">("routines");
   const [settingsTab, setSettingsTab] = useState("Overview");
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [teamJoinUrl, setTeamJoinUrl] = useState("");
@@ -544,9 +543,10 @@ function App() {
   // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
   const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** The tab Work shows when it is opened from the side menu: the one last looked at. */
-  const [workTab, setWorkTab] = useState<WorkTab>("Routines");
+  const [workTab, setWorkTab] = useState<WorkTab>("Tasks");
   useEffect(() => {
-    if ((WORK_TABS as Page[]).includes(page)) setWorkTab(page as WorkTab);
+    // Flows is a page of its own, without Work's tabs, so Work never reopens on it.
+    if (page !== "Routines" && (WORK_TABS as Page[]).includes(page)) setWorkTab(page as WorkTab);
   }, [page]);
   /** Where Routines opens; `n` remounts the page for each visit. */
   const [routineTarget, setRoutineTarget] = useState<FlowTarget & { n: number }>({ n: 0 });
@@ -1705,21 +1705,15 @@ function App() {
   const sideShown = !collapsed && !compacted && !inCanvas;
   // Which of Work's pages is open, as its side list names them.
   const workAt: WorkPlace | "" =
-    page === "Routines" ? (routineSection === "workflows" ? "Workflows" : "Routines") : page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
+    page === "Routines" || page === "Projects" || page === "Tasks" || page === "Activity" || page === "Usage" ? page : "";
   // Work follows the current role even after a group change.
   const work: WorkNav = {
     tabs: WORK_TABS.filter(placeAllowed),
     workflows: teamCan(state, "workflows"),
     routines: teamCan(state, "routines"),
     member: memberHost,
-    // Routines from a tab or the side list is the routines themselves; Workflows is asked for by name.
-    go: (tab) => {
-      if (tab === "Routines") setRoutineSection("routines");
-      workPage(tab);
-    },
+    go: workPage,
     side: sideShown && !!workAt && !chat,
-    section: routineSection,
-    setSection: setRoutineSection,
     activityAllowed: placeAllowed("Activity"),
     activity: () => nav("Activity"),
     usage: () => nav("Usage"),
@@ -1769,13 +1763,8 @@ function App() {
             work={work}
             pinned={menuRows}
             at={workAt}
-            workflows={() => {
-              routines();
-              setRoutineSection("workflows");
-            }}
             counts={{
               Tasks: (state.tasks ?? []).length,
-              Workflows: (state.workflows ?? []).length,
               Projects: (state.projects ?? []).length,
             }}
           />

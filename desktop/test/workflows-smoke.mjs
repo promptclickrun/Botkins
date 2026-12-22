@@ -223,11 +223,13 @@ try {
   await page.getByRole("heading", { name: "Work", exact: true }).waitFor();
 
   // Existing Work tabs unchanged
-  await expect(page.locator("main").getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Routines", "Projects", "Tasks"]);
+  await expect(page.locator("main").getByRole("tablist", { name: "Work" }).getByRole("tab")).toHaveText(["Flows", "Projects", "Tasks"]);
 
-  // Switch Routines -> Workflows view (automatically opens the first workflow canvas)
-  await page.getByRole("radio", { name: /^Workflows/ }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
+  // A flow in the list opens its page, and Edit steps opens the canvas.
+  await page.locator("main").getByRole("tab", { name: "Flows" }).click();
+  await page.locator(".flow-open", { hasText: "Task Review → Alfie Summary" }).click();
+  await page.getByRole("button", { name: "Edit steps" }).click();
+  await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Task Review → Alfie Summary");
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
   await page.waitForTimeout(350);
 
@@ -265,21 +267,6 @@ try {
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe("light");
   }
 
-  // Open the searchable workflow switcher popover, switch to PR CI Failure Alert, then switch back
-  await page.locator(".wf-switcher-trigger").click();
-  await expect(page.locator(".wf-switcher-popover")).toBeVisible();
-  if (qa) {
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: join(qa, "workflows-switcher-light.png") });
-  }
-  await page.locator(".wf-switcher-search input").fill("PR CI");
-  await page.locator(".wf-switcher-option").filter({ hasText: "PR CI Failure Alert" }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("PR CI Failure Alert");
-
-  await page.locator(".wf-switcher-trigger").click();
-  await page.locator(".wf-switcher-option").filter({ hasText: "Task Review" }).click();
-  await expect(page.getByRole("textbox", { name: "Workflow name" })).toHaveValue("Task Review → Alfie Summary");
-
   // Switch to the vertical Steps / List builder mode and verify branch lanes + step cards
   await page.getByRole("radio", { name: "Steps" }).click();
   await expect(page.locator(".wf-steps-shell")).toBeVisible();
@@ -299,7 +286,7 @@ try {
   // Switch back to Canvas and verify Pause/Resume banner works live
   await page.getByRole("radio", { name: "Canvas" }).click();
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.locator(".wf-topbar").getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".wf-paused-banner")).toBeVisible();
   await page.locator(".wf-paused-banner").getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".wf-paused-banner")).toBeHidden();

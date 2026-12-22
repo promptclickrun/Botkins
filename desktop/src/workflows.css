@@ -1085,7 +1085,6 @@
   min-width: 0;
 }
 .wf-run-row-main strong {
-  text-transform: capitalize;
 }
 .wf-run-row-main strong.wf-run-status-uncertain,
 .wf-run-detail-title.wf-run-status-uncertain,
@@ -1118,7 +1117,6 @@
   gap: 8px;
 }
 .wf-run-detail-title {
-  text-transform: capitalize;
   font-size: 13px;
 }
 .wf-run-actions {

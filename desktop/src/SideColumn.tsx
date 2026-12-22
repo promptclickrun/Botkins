@@ -1,6 +1,6 @@
 // The current list below the pinned places. Resizing it changes the whole sidebar.
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
-import { Activity, BarChart3, FolderKanban, ListChecks, PanelLeftClose, Repeat, Workflow } from "lucide-react";
+import { Activity, BarChart3, FolderKanban, ListChecks, PanelLeftClose, Repeat } from "lucide-react";
 import type { WorkNav, WorkTab } from "./WorkBar";
 import { MOD, type Place } from "./places";
 import { SIDE_COL_MIN } from "./sideColumnWidth";
@@ -105,27 +105,24 @@ export function SideColumn({ label, resize, children }: { label: string; resize?
   );
 }
 
-export type WorkPlace = WorkTab | "Workflows" | "Activity" | "Usage";
+export type WorkPlace = WorkTab | "Activity" | "Usage";
 
 /** Work's pages as one list: what is being done, then what was. The page beside it names itself. */
 export function WorkColumn({
   work,
   pinned,
   at,
-  workflows,
   counts,
 }: {
   work: WorkNav;
   pinned: readonly Place[];
   at: WorkPlace | "";
-  /** Opens Workflows (a view of Routines' page). */
-  workflows: () => void;
   counts: Partial<Record<WorkPlace, number>>;
 }) {
   const row = (place: WorkPlace, icon: ReactNode, go: () => void) => (
     <button key={place} type="button" className={"side-row" + (at === place ? " selected" : "")} aria-current={at === place ? "page" : undefined} onClick={go}>
       {icon}
-      <span className="side-row-name">{place}</span>
+      <span className="side-row-name">{place === "Routines" ? "Flows" : place}</span>
       {place === "Tasks" && work.waiting > 0 ? (
         <span className="count-badge waiting" aria-label={work.waiting + " need you"}>
           {work.waiting}
@@ -138,7 +135,6 @@ export function WorkColumn({
   const icons: Record<WorkPlace, ReactNode> = {
     Tasks: <ListChecks size={18} aria-hidden="true" />,
     Routines: <Repeat size={18} aria-hidden="true" />,
-    Workflows: <Workflow size={18} aria-hidden="true" />,
     Projects: <FolderKanban size={18} aria-hidden="true" />,
     Activity: <Activity size={18} aria-hidden="true" />,
     Usage: <BarChart3 size={18} aria-hidden="true" />,
@@ -149,12 +145,7 @@ export function WorkColumn({
     <>
       <div className="side-head"><h2 className="board-title">Work</h2></div>
       <nav className="side-list" aria-label="Work">
-        {tabs.map((tab) => (
-          <span key={tab} style={{ display: "contents" }}>
-            {!pinned.includes(tab) && (tab !== "Routines" || work.routines !== false) && row(tab, icons[tab], () => work.go(tab))}
-            {tab === "Routines" && work.workflows !== false && row("Workflows", icons.Workflows, workflows)}
-          </span>
-        ))}
+        {tabs.filter((tab) => !pinned.includes(tab)).map((tab) => row(tab, icons[tab], () => work.go(tab)))}
         {(work.activityAllowed !== false && !pinned.includes("Activity") || !work.member && !pinned.includes("Usage")) && <span className="group-label side-label">Look back</span>}
         {work.activityAllowed !== false && !pinned.includes("Activity") && row("Activity", icons.Activity, work.activity)}
         {!work.member && !pinned.includes("Usage") && row("Usage", icons.Usage, work.usage)}

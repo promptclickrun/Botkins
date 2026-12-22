@@ -301,6 +301,8 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "space/[id]",
   "frame",
   "workflow/[id]",
+  "workflow/edit",
+  "routine/edit",
   "projects/[id]/chats",
   "settings/channels/who",
   "profile/computers",

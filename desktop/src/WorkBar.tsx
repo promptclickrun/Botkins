@@ -33,9 +33,6 @@ export type WorkNav = {
    * page's own bar leaves them out and names the page instead.
    */
   side?: boolean;
-  /** Which of Routines' two views shows, when the app keeps it (the side list picks one). */
-  section?: "routines" | "workflows";
-  setSection?: (section: "routines" | "workflows") => void;
 };
 
 export function WorkBar({
@@ -107,7 +104,7 @@ export function WorkBar({
               tabIndex={name === tab ? 0 : -1}
               onClick={() => name !== tab && work.go(name)}
             >
-              {name}
+              {name === "Routines" ? "Flows" : name}
               {name === "Tasks" && work.waiting > 0 && <span className="count-badge waiting">{work.waiting}</span>}
             </button>
           ))}
