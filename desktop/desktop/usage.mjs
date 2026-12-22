@@ -153,7 +153,9 @@ export function runCost(run) {
   // Before billing kinds, a plan's turn run by the Copilot harness recorded Copilot's credits as
   // cost though GitHub charged none: only a turn on Copilot's own models has credits.
   if (!u.billing && Number.isFinite(u.aiCredits) && run?.model?.provider && run.model.provider !== "copilot") return null;
-  const copilot = run?.model?.provider === "copilot" || run?.model?.harness === "copilot";
+  // A key's turn in the Copilot harness is really charged. Only turns counted by request never held a multiplier.
+  const charged = u.billing === "api" && u.requestCount > 0;
+  const copilot = run?.model?.provider === "copilot" || (run?.model?.harness === "copilot" && !charged);
   if (copilot && !Number.isFinite(u.aiCredits)) return null;
   return u.cost;
 }
@@ -162,7 +164,7 @@ export function runApiCost(run) {
   const u = run?.usage;
   return Number.isFinite(u?.apiCost) && u.priced !== false ? u.apiCost : null;
 }
-/** Who paid for a run: "plan", "api", "credits", "local", or "unknown" for a run from before billing kinds. */
+/** Who paid for a run: "plan", "api", "credits", "local", or "unknown" for a run from before billing kinds or with no provider. */
 export const billingOfRun = (run) => (typeof run?.usage?.billing === "string" ? run.usage.billing : "unknown");
 /** Read from cache, as a share of all the input of the runs counted the current way: null with none. */
 export function cacheHitRate({ input = 0, cacheRead = 0, cacheWrite = 0 } = {}) {
@@ -358,7 +360,7 @@ export function hourKey(t, timeZone) {
 export const USAGE_RANGES = [1, 7, 30, 90];
 /** How a report's series is grouped. */
 export const USAGE_GROUPS = ["day", "week", "month"];
-/** The billing kinds a report can be narrowed to. "unknown" is a turn from before billing kinds. */
+/** The billing kinds a report can be narrowed to. "unknown" is a turn from before billing kinds, or one with no provider. */
 export const BILLING_KINDS = ["plan", "api", "credits", "local", "unknown"];
 
 const idFilter = (value, what) => {

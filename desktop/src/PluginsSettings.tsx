@@ -33,6 +33,7 @@ import MarketApps, { refreshApps } from "./MarketApps";
 import { parseScopedBotId } from "./botRowOrder";
 import { memberTeam, teamCan } from "./teamAccess";
 import { Personalities } from "./Personalities";
+import MarketCatalog, { supportsMarketV2 } from "./MarketCatalog";
 import MarketHooks, { hooksMarketAllowed } from "./MarketHooks";
 import MarketAgents from "./MarketAgents";
 import MarketRecipes, { supportsRecipeMarket } from "./MarketRecipes";
@@ -193,8 +194,8 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
         if (view === "home") {
           setRefreshed((n) => n + 1);
           await refreshApps().catch(() => {});
-        } else if (view === "agents" || view === "hooks" || view === "recipes" || view === "personalities") setRefreshed((n) => n + 1);
-        else if (mode === "browse" && !selection) {
+        } else setRefreshed((n) => n + 1);
+        if (view === "plugins" && mode === "browse" && !selection) {
           const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(pageAt && { cursor: pageAt }) });
           if (!marketplace && !query.trim() && !pageAt) setDefaultPluginBrowseCache(state.remote, result);
           setListings(result.plugins); setCursor(result.cursor); setError("");
@@ -349,6 +350,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     enable: setEnabled, bots: setBots, remove: uninstall,
   };
   const inMore = isMoreMarketView(view);
+  const listsV2 = canReadSkills && supportsMarketV2(state.remote);
   const selectView = (next: View) => {
     setView(next);
     setSelection(undefined);
@@ -379,10 +381,11 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     {view === "added" ? <MarketAdded key={hostId} state={state} plugins={installed} pluginActions={pluginActions} refreshed={refreshed} browse={() => selectView(home ? "home" : "agents")} /> :
     view === "flows" ? <MarketFlows key={hostId} state={state} /> :
     view === "personalities" ? <Personalities key={hostId} bots={bots} market refreshed={refreshed} /> :
-    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed} /> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
+    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <><MarketAgents state={state} createBot={createBot} refreshed={refreshed} />{listsV2 && <MarketCatalog key={hostId} show="templates" state={state} refreshed={refreshed} />}</> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
       <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button><Button variant="glass" className="lg-compact" icon={<Plus size={14} />} onClick={() => setAddMarketplaceOpen(true)}>Add marketplace</Button></div>
       <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>
       {marketLoading && <p className="set-status">Loading marketplaces…</p>}{error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<Group title="Plugins">{loading ? <p className="set-status">Searching plugins…</p> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group>
+      {listsV2 && <MarketCatalog key={hostId} show="packs" state={state} refreshed={refreshed} />}
       <MarketplacesGroup markets={markets} loading={marketLoading} onAdd={() => setAddMarketplaceOpen(true)} onRemove={(market) => void removeMarketplace(market)} onRetry={() => void loadMarkets(true)} />
     </> : <InstalledGroup plugins={installed} markets={markets} onOpen={(plugin) => setSelection({ kind: "installed", id: plugin.id })} onAdd={() => setMode("browse")} />}</>}
     {dialogs.node}

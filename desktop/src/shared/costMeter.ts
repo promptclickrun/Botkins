@@ -229,7 +229,7 @@ export function billingNote(billing: ChatCost["billing"]) {
     case "mixed":
       return "This chat used more than one kind of billing. Each is shown on its own row and never added together.";
     case "unknown":
-      return "These turns ran before Botkins recorded who paid for them.";
+      return "Botkins has no record of who paid for these turns.";
     default:
       return "";
   }

@@ -84,10 +84,9 @@ export type InstallBotsScope = "all" | string[];
 /** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
 export type SkillUpload = { filename: string; data: string; replace?: string[]; bots?: InstallBotsScope; hostId?: string };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
-export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
-/** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
+/** Where a marketplace's skill comes from: its repository at a pinned commit, its license and who wrote it. */
 export type SkillSource = { author: string; license: string; repo: string; commit: string; path: string; url: string; pack?: string };
-export type CatalogPreview = { name: string; description: string; text: string; token: string; installed?: string; /** A featured skill's source. */ source?: SkillSource; /** A featured skill's files, the license among them. */ files?: string[] };
+export type CatalogPreview = { name: string; description: string; text: string; token: string; installed?: string; /** Where a marketplace's skill comes from. */ source?: SkillSource; /** The skill's files, its license among them. */ files?: string[] };
 /** Marketplace format version 2 ("marketplace-v2-v1", desktop/catalog-v2.mjs). */
 export type MarketSkillTools = "shell" | "node" | "python" | "browser" | "network";
 export type MarketSkillListing = {
@@ -203,8 +202,6 @@ export type MarketTemplateReview = {
   packs: { name: string; version: string; summary: string }[]; skills: MarketSkillReview[]; privateSkills: { name: string; description: string; instructions: string }[];
   plugins: MarketPluginReview[]; routines: MarketRoutineReview[];
 };
-/** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
-export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
 export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
@@ -2867,10 +2864,6 @@ declare global {
       // Agent templates in the marketplaces ("agent-templates-v1", the phone's docs/agent-templates.md)
       pickSkillUpload(): Promise<SkillUpload | null>;
       "skills.upload"(file: SkillUpload): Promise<SkillImportResult>;
-      "skillsCatalog.search"(query: string): Promise<CatalogSkill[]>;
-      "skillsCatalog.preview"(id: string): Promise<CatalogPreview>;
-      "skillsCatalog.install"(token: string, replace?: string[], options?: { bots?: InstallBotsScope }): Promise<SkillImportResult>;
-      "skillsCatalog.featured"(): Promise<FeaturedSkill[]>;
       "market.catalog"(): Promise<MarketCatalog>;
       "market.skillImage"(id: string): Promise<string>;
       "market.skillPreview"(id: string): Promise<MarketSkillReview>;

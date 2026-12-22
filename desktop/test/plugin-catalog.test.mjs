@@ -132,6 +132,105 @@ test("a marketplace cannot follow a linked plugin folder outside its root", asyn
   await assert.rejects(catalog.preview("memory@linked"), /symlink/);
 });
 
+/** Answers GitHub's API and raw files from { "owner/repo": { path: text } }. */
+function fakeGithub(t, repos) {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const sha = "a".repeat(40);
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    const parts = url.pathname.split("/").slice(1).map(decodeURIComponent);
+    const api = url.hostname === "api.github.com";
+    const files = repos[(api ? parts.slice(1, 3) : parts.slice(0, 2)).join("/")];
+    if (!files) return new Response("", { status: 404 });
+    if (api && parts[3] === "commits") return Response.json({ sha });
+    if (api) return Response.json({ sha, truncated: false, tree: Object.entries(files).map(([path, text]) => ({ path, mode: "100644", type: "blob", sha, size: Buffer.byteLength(text) })) });
+    const text = files[parts.slice(3).join("/")];
+    return text === undefined ? new Response("", { status: 404 }) : new Response(text);
+  };
+}
+
+test("the official Claude and Codex catalogs come with the app and read their own source formats", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "botkins-plugin-official-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const skill = "---\nname: review\ndescription: Reviews\n---\nReview it.";
+  fakeGithub(t, {
+    "anthropics/claude-plugins-official": {
+      ".claude-plugin/marketplace.json": JSON.stringify({ name: "claude-plugins-official", owner: { name: "Anthropic" }, plugins: [
+        { name: "local-one", description: "In the repo", source: "./plugins/local-one" },
+        { name: "by-url", description: "Elsewhere", source: { source: "url", url: "https://github.com/acme/tools.git", sha: "a".repeat(40) } },
+        { name: "sub-folder", description: "A folder elsewhere", source: { source: "git-subdir", url: "https://github.com/acme/mono.git", path: "plugins/sub", ref: "main" } },
+        { name: "other-host", description: "Not on GitHub", source: { source: "url", url: "https://gitlab.com/acme/tools.git" } },
+      ] }),
+      "plugins/local-one/.claude-plugin/plugin.json": JSON.stringify({ name: "local-one", description: "In the repo" }),
+      "plugins/local-one/skills/review/SKILL.md": skill,
+    },
+    "acme/tools": { ".claude-plugin/plugin.json": JSON.stringify({ name: "by-url" }), "skills/review/SKILL.md": skill },
+    "acme/mono": { "plugins/sub/.claude-plugin/plugin.json": JSON.stringify({ name: "sub-folder" }), "plugins/sub/skills/review/SKILL.md": skill },
+    "openai/plugins": {
+      ".agents/plugins/marketplace.json": JSON.stringify({ name: "openai-curated", plugins: [
+        { name: "helper", source: { source: "local", path: "./plugins/helper" } },
+        { name: "connector", source: { source: "local", path: "./plugins/connector" } },
+      ] }),
+      "plugins/helper/.codex-plugin/plugin.json": JSON.stringify({ name: "helper", description: "Said by its manifest", skills: "./skills/" }),
+      "plugins/helper/skills/review/SKILL.md": skill,
+      "plugins/connector/.codex-plugin/plugin.json": JSON.stringify({ name: "connector", description: "Only an app", apps: "./.app.json" }),
+      "plugins/connector/.app.json": "{}",
+    },
+  });
+  const catalog = new PluginCatalog(root);
+  const claude = await catalog.browse({ marketplace: "claude-plugins-official" });
+  assert.deepEqual(claude.plugins.map((item) => item.name), ["by-url", "local-one", "sub-folder"], "a source on another host is not offered");
+  for (const name of ["local-one", "by-url", "sub-folder"])
+    assert.deepEqual((await catalog.preview(name + "@claude-plugins-official")).contents.skills, ["skills/review/SKILL.md"], name);
+  await assert.rejects(catalog.preview("other-host@claude-plugins-official"));
+
+  const codex = await catalog.browse({ marketplace: "openai-curated" });
+  assert.deepEqual(codex.plugins.map((item) => [item.name, item.description]), [["connector", "Only an app"], ["helper", "Said by its manifest"]]);
+  assert.deepEqual((await catalog.preview("helper@openai-curated")).contents.skills, ["skills/review/SKILL.md"]);
+  const warnings = (await catalog.preview("connector@openai-curated")).warnings.join(" ");
+  assert.match(warnings, /works only in Codex/);
+  assert.match(warnings, /finds nothing in this plugin/);
+  const markets = (await catalog.marketplaces()).filter((item) => ["claude-plugins-official", "openai-curated"].includes(item.id));
+  assert.deepEqual(markets.map((item) => [item.name, item.builtIn]), [["Claude", true], ["Codex", true]]);
+});
+
+test("a Codex description that failed to load is asked for again, and an oversized manifest is given up on", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "botkins-plugin-describe-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let limited = true;
+  const tags = [];
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/.agents/plugins/marketplace.json")) {
+      const tag = new Headers(init?.headers).get("if-none-match");
+      tags.push(tag);
+      if (tag) return new Response(null, { status: 304, headers: { etag: tag } });
+      return Response.json({ name: "openai-curated", plugins: ["helper", "huge"].map((name) => ({ name, source: { source: "local", path: "./plugins/" + name } })) }, { headers: { etag: '"one"' } });
+    }
+    if (path.includes("/plugins/helper/")) return limited ? new Response("", { status: 429 }) : Response.json({ name: "helper", description: "Now it answers", keywords: ["k".repeat(5000)] });
+    if (path.includes("/plugins/huge/")) return Response.json({ name: "huge", description: "x".repeat(400 * 1024) });
+    return new Response("", { status: 404 });
+  };
+  const catalog = new PluginCatalog(root);
+  const again = async () => {
+    const record = catalog.marketplacesById.get("openai-curated");
+    record.updatedAt = 1;
+    await catalog._ensureMarketplace(record, false, { waitForRevalidate: true });
+  };
+  const first = await catalog.browse({ marketplace: "openai-curated" });
+  assert.deepEqual(first.plugins.map((item) => [item.name, item.description]), [["helper", undefined], ["huge", undefined]]);
+  limited = false;
+  await again();
+  const [helper] = (await catalog.browse({ marketplace: "openai-curated" })).plugins;
+  assert.equal(helper.description, "Now it answers");
+  assert.equal(helper.keywords[0].length, 40);
+  await again();
+  assert.deepEqual(tags, [null, null, '"one"'], "the tag is kept only once nothing is left to retry");
+});
+
 test("live awesome-copilot smoke is opt-in", { skip: !process.env.PLUGIN_CATALOG_LIVE }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "botkins-plugin-catalog-live-"));
   t.after(() => rm(root, {recursive:true, force:true}));

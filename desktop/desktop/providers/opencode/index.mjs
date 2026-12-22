@@ -802,6 +802,8 @@ export class OpenCodeSession extends ProviderSession {
    * Looks at the session after the event stream was lost and found again: a turn that ended
    * meanwhile is finished from what OpenCode has stored, so it doesn't wait for an event that
    * already went by. `strict` (a quiet spell's check) also says when OpenCode no longer has the session.
+   * An idle time alone is not an ending: a steer's own interruption leaves one, and the session goes
+   * on at once. OpenCode keeps that time while the session is busy again, with a later `time.busy`.
    */
   async resync({ strict = false } = {}) {
     const turn = this.turn;
@@ -814,7 +816,7 @@ export class OpenCodeSession extends ProviderSession {
     });
     if (this.turn !== turn || !turn.posted) return;
     if (turn.shellRevision !== shellRevision || turn.ended || turn.pendingSteers) return true;
-    if (!info?.time?.idle || info.time.idle < turn.started) return info?.id === this.sessionId;
+    if (!info?.time?.idle || info.time.idle < turn.started || info.time.busy >= info.time.idle) return info?.id === this.sessionId;
     if (info.outcome === "failed") {
       turn.ended = true;
       void this.formatFailure(turn.failure).then((err) => turn.reject(Object.assign(err, { _formatted: true })));
@@ -823,6 +825,8 @@ export class OpenCodeSession extends ProviderSession {
     const messages = await this.idleMessages(api, turn, info);
     if (!messages || this.turn !== turn || turn.ended || turn.pendingSteers || turn.shellRevision !== shellRevision) return true;
     const latest = messages.find((m) => (m.time?.created ?? 0) >= turn.started - 1000);
+    // An OpenCode that doesn't say when it was last busy still shows the tool it is running.
+    if (latest?.content?.some((part) => part.type === "tool" && part.state?.status === "running")) return true;
     const text = (latest?.content ?? []).filter((part) => part.type === "text" && part.text).map((part) => part.text);
     if (text.length) turn.text = text;
     if (!turn.reportedContext && latest?.tokens) this.reportContext(latest.tokens);

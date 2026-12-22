@@ -1,6 +1,5 @@
-// The demo computer's direct apps catalog ("mcp-catalog-v1") and featured skills ("skills-featured-v1"):
-// a few entries in the shape the desktop app sends (its desktop/mcp-catalog.mjs and
-// desktop/skills-featured.mjs), so each kind of entry can be tried: one tap, a browser sign-in,
+// The demo computer's direct apps catalog ("mcp-catalog-v1"):
+// a few entries in the shape the desktop app sends (its desktop/mcp-catalog.mjs), so each kind of entry can be tried: one tap, a browser sign-in,
 // a key, a program that needs a yes, and an app on the computer.
 
 const KEY = [{ id: "key", label: "API key" }];
@@ -71,16 +70,3 @@ export function demoCatalogAdd(backend, id, options = {}) {
   const signedIn = server.auth?.type === "oauth" && server.auth.signedIn;
   return { serverId, next: entry.auth === "oauth" && !signedIn ? "sign-in" : "done" };
 }
-
-const pin = { openai: ["openai/skills", "49f948faa9258a0c61caceaf225e179651397431", "Apache-2.0", "OpenAI"], anthropic: ["anthropics/skills", "3b3fad96af16a10759d930941b4520ba0c40edae", "Apache-2.0", "Anthropic"], pstack: ["cursor/plugins", "792440e8a560a4a3f63748cdee70491ecd412982", "MIT", "Lauren Tan"] };
-const featured = (from, name, path, summary, group) => {
-  const [repo, commit, license, author] = pin[from];
-  return { id: repo + "/" + name + "@" + commit.slice(0, 7), name, summary, group, author, license, repo, commit, path, url: "https://github.com/" + repo + "/tree/" + commit + "/" + path, ...(from === "pstack" && { pack: "pstack" }) };
-};
-/** A few featured skills, as the desktop app lists them. */
-export const DEMO_FEATURED = [
-  featured("openai", "security-threat-model", "skills/.curated/security-threat-model", "Maps a repository's trust boundaries and abuse paths, and writes a short threat model.", "Security"),
-  featured("anthropic", "frontend-design", "skills/frontend-design", "Helps a bot pick a clear visual direction for a new screen instead of a template look.", "Writing and design"),
-  featured("pstack", "tdd", "pstack/skills/tdd", "Writes the failing test first when the test target is cheap and clear.", "Engineering habits"),
-  featured("pstack", "unslop", "pstack/skills/unslop", "Cuts filler and stock phrasing from writing.", "Engineering habits"),
-];

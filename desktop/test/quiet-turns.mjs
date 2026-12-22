@@ -25,8 +25,8 @@ export function watching(promise) {
   return { seen, done };
 }
 
-/** Waits (in real time, turn by turn of the event loop) until `ready()` is true. */
-export async function until(ready, what = "the condition") {
-  for (const end = Date.now() + 5000; !ready() && Date.now() < end; ) await new Promise((resolve) => setImmediate(resolve));
+/** Waits (in real time, turn by turn of the event loop) until `ready()` is true, for `ms` at most. */
+export async function until(ready, what = "the condition", ms = 5000) {
+  for (const end = Date.now() + ms; !ready() && Date.now() < end; ) await new Promise((resolve) => setImmediate(resolve));
   if (!ready()) throw new Error("Never happened: " + what);
 }
