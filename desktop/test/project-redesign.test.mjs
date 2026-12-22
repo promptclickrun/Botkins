@@ -3,7 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  buildDesktopProjectIndex,
   confirmAndRemoveProjectArtifact,
   filterProjectArtifacts,
   groupProjectChats,
@@ -95,69 +94,6 @@ test("desktop filterProjectArtifacts and pageItems filter and page artifacts", (
     filterProjectArtifacts(items, "alfie", botName).map((a) => a.id),
     ["a-6"],
   );
-});
-
-test("buildDesktopProjectIndex produces all three groups and hides disabled features", () => {
-  const project = {
-    id: "p1",
-    name: "Botkins",
-    folder: "/Users/colt/code/Botkins",
-    folders: ["/Users/colt/code/Botkins"],
-    todos: [
-      { id: "t1", text: "First open", done: false, createdAt: 1 },
-      { id: "t2", text: "Done one", done: true, createdAt: 2, doneAt: 3 },
-    ],
-    artifacts: ["a1"],
-    lastUsed: NOW,
-    createdAt: NOW - DAY,
-  };
-  const state = {
-    bots: [bot("glory", "Glory", { access: { all: false, projects: ["p1"] } }), bot("alfie", "Alfie", { access: { all: false, projects: [] } })],
-    chats: [
-      chat("c1", NOW - 5000, { title: "Latest chat" }),
-      chat("c2", NOW - 10_000, { title: "Running job", job: { where: "worktree", state: "open", createdAt: NOW - 10_000 } }),
-      chat("c3", NOW - PROJECT_WEEK_MS - DAY, { title: "Older chat" }),
-    ],
-    panels: [{ id: "pan1", title: "Status", projectId: "p1" }],
-    spaces: [{ id: "sp1", name: "Release board", projectId: "p1" }],
-    settings: { access: { allBots: false } },
-    requests: [],
-    streams: { c2: "running" },
-  };
-
-  const full = buildDesktopProjectIndex({
-    state,
-    project,
-    artifacts: [{ id: "a1", name: "projects-redesign.html", time: NOW }],
-    changedFiles: 1,
-    features: { jobs: true, artifacts: true, spaces: true, changes: true },
-    now: NOW,
-  });
-  assert.equal(full.recentChat?.id, "c1");
-  assert.deepEqual(full.work.map((r) => [r.key, r.subtitle, r.count, r.badge?.label]), [
-    ["jobs", "Running job", undefined, "1 running"],
-    ["todos", "Next: First open", 1, undefined],
-    ["chats", "2 active this week", 3, undefined],
-  ]);
-  assert.deepEqual(full.files.map((r) => [r.key, r.title, r.subtitle, r.count]), [
-    ["artifacts", "Artifacts", "projects-redesign.html", 1],
-    ["panels", "Spaces", "Release board", 2],
-    ["changes", "Changes", "1 file changed", undefined],
-  ]);
-  assert.deepEqual(full.settings.map((r) => [r.key, r.subtitle, r.count]), [
-    ["access", "Glory", undefined],
-    ["folders", "code/Botkins", 1],
-  ]);
-
-  const minimal = buildDesktopProjectIndex({
-    state: { ...state, settings: { access: { allBots: true } } },
-    project: { ...project, folder: undefined, folders: undefined, todos: [] },
-    features: { jobs: false, artifacts: false, spaces: false, changes: false },
-    now: NOW,
-  });
-  assert.deepEqual(minimal.work.map((r) => r.key), ["todos", "chats"]);
-  assert.deepEqual(minimal.files.map((r) => [r.key, r.title]), [["panels", "Panels"]]);
-  assert.equal(minimal.settings[0].subtitle, "All bots");
 });
 
 test("desktop confirmAndRemoveProjectArtifact asks before calling removeProjectArtifact", async () => {

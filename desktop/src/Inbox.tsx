@@ -408,7 +408,7 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       <Result row={item} state={state} openTask={openTask} fail={fail} />
       <div className="inbox-foot">
         {chat && <button type="button" className="inbox-link" onClick={() => openChat(chat.id, item.action?.at)}><MessagesSquare size={16} />{item.action ? "Open request" : "Open thread"}</button>}
-        {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open project</button>}
+        {project && <button type="button" className="inbox-link" onClick={() => openProject(project.id)}><ArrowUpRight size={16} />Open channel</button>}
         {task && (request || (!run && task.status === "review" && !task.gate)) &&
           <button type="button" className="inbox-link" onClick={() => openTask(task)}><ClipboardList size={16} />Open task</button>}
         {item.group === "needs" ? <>

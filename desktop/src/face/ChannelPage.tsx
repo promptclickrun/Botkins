@@ -14,17 +14,20 @@ import ProjectSpaces from "../ProjectSpaces";
 import { Card, ProjectAccess, ProjectChats, ProjectDelete, ProjectFolders, ProjectPanels, ProjectTasks, TodoList } from "../Projects";
 import { FactorySummary } from "../TaskFactory";
 import { ProjectPipelineSettings, hasPipelines } from "../TaskPipeline";
-import TeamWork from "../TeamWork";
+import { TeamWork } from "../TeamWork";
 import { colorOf, lookOf } from "../botkins";
 import { notebookAccess } from "../notebookAccess";
 import type { PageActions } from "../Pages";
 import { chatPeopleView } from "../peopleView";
 import { hasSpaces } from "../spaces";
+import { findPipeline } from "../shared/taskPipelines";
 import { channelMembers, findChannel, type ChannelGuest, type ChannelView } from "../shared/channel";
 import { faceColors } from "../shared/face";
 import { briefByline } from "../shared/projectCoordinator";
 import { memberTeam, teamCan } from "../teamAccess";
 import type { Artifact, Bot, Project, State } from "../types";
+import { projectAttention } from "../projectWorkspaceLogic";
+import { useWorkDecisions } from "../useInboxDay";
 import type { WorkNav } from "../WorkBar";
 import { ChannelForm, hasChannelWork, said } from "./ChannelForm";
 import { ChannelBrief, ChannelGoals, ChannelHistory } from "./ChannelGoals";
@@ -117,6 +120,7 @@ function Channel({ state, channel, tab: first, actions, work, back, openChat, op
       <div id="channel-panel" className="channel-panel" role="tabpanel" aria-labelledby={"channel-tab-" + tab}>
         {tab === "about" ? (
           <>
+            {project && !member && <Needs state={state} project={project} openChat={openChat} openTask={openTask} />}
             <Members state={state} channel={channel} people={people} invited={chat?.invited} guests={guests} botPage={member ? undefined : actions.botPage}>
               {people?.mayInvite && <button type="button" className="face-pill" onClick={() => setInviting(true)}><UserPlus size={16} aria-hidden="true" />Add people</button>}
               {!member && invite}
@@ -167,6 +171,29 @@ function Members({ state, channel, people, invited, guests, botPage, children }:
   );
 }
 
+/** What waits on the person here: bots' requests, and the tasks to review or unblock. */
+function Needs({ state, project, openChat, openTask }: Pick<ChannelPageProps, "state" | "openChat" | "openTask"> & { project: Project }) {
+  const items = projectAttention(state, project.id, useWorkDecisions(state).decisions);
+  if (!items.length) return null;
+  return (
+    <section className="channel-block" aria-labelledby="channel-needs">
+      <h2 id="channel-needs">Needs you</h2>
+      <ul>
+        {items.map((item) => {
+          const bot = state.bots.find((b) => b.id === item.botId);
+          return (
+            <li key={item.id}>
+              {bot && <BotAvatar bot={bot} size={36} animated={false} />}
+              <span className="channel-main"><strong>{item.title}</strong><small>{[item.badge, item.subtitle].filter(Boolean).join(" · ")}</small></span>
+              <button type="button" className="face-pill" onClick={() => (item.taskId ? openTask(item.taskId, project.id) : item.chatId && openChat(item.chatId))}>Open</button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** What the channel's project holds, a tab at a time. The parts are the ones projects always had. */
 function Shared({ state, channel, project, tab, actions, back, openChat, openTask, openWiki, openSpace, openNew, fail, nameOf, shared }: Pick<ChannelPageProps, "state" | "actions" | "back" | "openChat" | "openTask" | "openWiki" | "openSpace" | "openNew" | "fail"> & {
   channel: ChannelView; project: Project; tab: ChannelTab; nameOf: (id: string) => string; shared: boolean;
@@ -176,7 +203,7 @@ function Shared({ state, channel, project, tab, actions, back, openChat, openTas
   const artifacts = useArtifacts(state, project, tab === "notes");
   const chats = useMemo(() => state.chats.filter((c) => c.projectId === project.id && !c.archived && c.id !== channel.chatId).sort((a, b) => b.time - a.time), [state.chats, project.id, channel.chatId]);
   const tasks = useMemo(() => (state.tasks ?? []).filter((t) => t.projectId === project.id && t.kind !== "epic" && t.status !== "archived"), [state.tasks, project.id]);
-  const pipeline = state.pipelines?.find((p) => p.id === project.defaultPipelineId);
+  const pipeline = findPipeline(state.workflows, project.defaultPipelineId);
   const panels = state.panels.filter((p) => p.projectId === project.id);
   const spaces = hasSpaces(state);
   if (tab === "chats")
@@ -194,7 +221,9 @@ function Shared({ state, channel, project, tab, actions, back, openChat, openTas
     return <ProjectNotebook key={project.id} state={state} project={project} access={notebook} openTask={(id) => openTask(id, project.id)} openWiki={openWiki}
       artifactFor={(ref) => {
         const item = artifacts.find((file) => file.id === ref || file.path === ref);
-        return item && { name: item.name, open: () => void window.botkins.artifactAction(item.id, "open").catch(fail) };
+        const { openLink, artifactCopy, openChatPath } = window.botkins;
+        // A file on another computer is copied here before it opens.
+        return item && { name: item.name, open: () => void (item.url ? openLink(item.url) : state.remote?.using || item.id.startsWith("rh~") ? artifactCopy(item.id, "open") : openChatPath(item.path, "open")).catch(fail) };
       }} />;
   if (tab === "files")
     return <>

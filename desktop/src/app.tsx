@@ -20,7 +20,9 @@ import { createRoot } from "react-dom/client";
 import { Menu, Sparkles, UserPlus, X } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
+import ChannelPage, { channelColors } from "./face/ChannelPage";
 import ChannelsPage from "./face/ChannelsPage";
+import { findChannel, type ChannelView } from "./shared/channel";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FacePage, { FaceAction, FaceFrame } from "./face/FacePage";
@@ -67,7 +69,6 @@ import BotProfile from "./BotProfile";
 import type { BotPageTarget } from "./access";
 import type { BotDetail } from "./botPageModel";
 import NewChat from "./NewChat";
-import ProjectsPage, { type ProjectsTarget } from "./Projects";
 import { TeamWork, TeamWiki } from "./TeamWork";
 import WikiPage, { type WikiTarget } from "./Wiki";
 import { AllSpaces, SpacePage } from "./SpacePage";
@@ -79,7 +80,7 @@ import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
 import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
-import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
+import { AgentPicker } from "./AgentPicker";
 import { hasCoordinator } from "./ProjectCoordinator";
 import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
@@ -113,11 +114,12 @@ const SETUP_KEY = "botkins.setupPath";
 // Home is the roster. The menu's five places are Bots, Channels, Flows ("Routines" here), Marketplace
 // ("Market") and Settings (over the window). The rest open from what owns them, a link or search. A
 // chat shows on Home, on Channels for a channel, or in its project's workspace.
-type Page = "Home" | "Inbox" | "Bots" | "Channels" | Place;
+/** "Channel" is one channel's page, for the channel in `channelId`. */
+type Page = "Home" | "Inbox" | "Bots" | "Channels" | "Channel" | Place;
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
-type ChatPlace = "Home" | "Channels" | "Projects";
+type ChatPlace = "Home" | "Channels";
 /** What a chat, a bot's page or a linked place was opened from, innermost first. Back and Escape go there. */
-type Trail = { page: Page; chatId: string; profileId: string; label: string; from?: Trail };
+type Trail = { page: Page; chatId: string; profileId: string; channelId?: string; label: string; from?: Trail };
 const personalChat = (chat: Chat) =>
   !chat.hostDispatch && !chat.archived && (!chat.main || !!(chat.count ?? chat.messages.length)) && !chat.botIds && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 // Worked out once per list of chats (the window keeps the list as the same array until a chat changes).
@@ -286,6 +288,9 @@ function App() {
   const [page, setPage] = useState<Page>("Home");
   const [chatId, setChatId] = useState("");
   const [trail, setTrail] = useState<Trail>();
+  /** The chat that was open last: a new channel starts with its bot. */
+  const lastChat = useRef("");
+  if (chatId) lastChat.current = chatId;
   // Thinking that grows shows only in its own chat (src/hotState.ts, subscribeLive): the
   // window draws again for it only when it is the open chat's. Other pages may show
   // any turn's thinking, and hear of everyone's.
@@ -304,8 +309,7 @@ function App() {
   // target thread commits or hydrates so the viewport never flashes empty/stale for one frame.
   const deferredPage = useDeferredValue(page);
   const pendingChatId = useDeferredValue(chatId);
-  // A loading frame between two Studio threads would unmount the project canvas and its drawer.
-  const deferredChatId = page === "Projects" ? chatId : pendingChatId;
+  const deferredChatId = pendingChatId;
   const deferredSpaceId = useDeferredValue(spaceId);
   const deferredProfileId = useDeferredValue(profileId);
   const lastReadyChat = useRef<Chat | undefined>(undefined);
@@ -418,9 +422,8 @@ function App() {
   const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** Where Routines opens; `n` remounts the page for each visit. */
   const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
-  // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
-  const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
-  const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
+  /** The channel whose page is open (page "Channel"): a project's id, or a topic channel's. */
+  const [channelId, setChannelId] = useState("");
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -553,7 +556,7 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const chatVisible = page === "Channels" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
+  const chatVisible = page === "Channels" || page === "Home";
   const onScreen = chatVisible && chatId && !modal ? chatId : null;
   const visibleThread = useRef(onScreen);
   visibleThread.current = onScreen;
@@ -572,17 +575,17 @@ function App() {
       setError("");
     });
   }
-  const PAGE_NAMES: Partial<Record<Page, string>> = { Home: "Home", Inbox: "Inbox", Bots: "Bots", Channels: "Channels" };
+  const PAGE_NAMES: Partial<Record<Page, string>> = { Home: "Home", Inbox: "Inbox", Bots: "Bots", Channels: "Channels", Channel: "Channel" };
   /** Where the person is now, to come back to. Home itself needs no entry: every trail ends there. */
   function here(): Trail | undefined {
     const at = chatId ? state?.chats.find((c) => c.id === chatId) : undefined;
     const who = profileId || (at?.main ? at.botId : "");
-    const label = (who && state?.bots.find((b) => b.id === who)?.name) || at?.title || (PAGE_NAMES[page] ?? placeLabel(page as Place));
-    return page === "Home" && !chatId && !profileId ? undefined : { page, chatId: at ? chatId : "", profileId, label, from: trail };
+    const label = (page === "Channel" && !at && !profileId && findChannel(channelId, state?.projects ?? [], state?.chats ?? [], state?.bots ?? [])?.title) || (who && state?.bots.find((b) => b.id === who)?.name) || at?.title || (PAGE_NAMES[page] ?? placeLabel(page as Place));
+    return page === "Home" && !chatId && !profileId ? undefined : { page, chatId: at ? chatId : "", profileId, ...(page === "Channel" && { channelId }), label, from: trail };
   }
   /** The trail for what opens next. Opening something already on the trail goes back to it, so links never build a loop. */
-  function trailTo(next: { page: Page; chatId?: string; profileId?: string }): Trail | undefined {
-    const same = (t: Trail) => t.page === next.page && t.chatId === (next.chatId ?? "") && t.profileId === (next.profileId ?? "");
+  function trailTo(next: { page: Page; chatId?: string; profileId?: string; channelId?: string }): Trail | undefined {
+    const same = (t: Trail) => t.page === next.page && t.chatId === (next.chatId ?? "") && t.profileId === (next.profileId ?? "") && (next.page !== "Channel" || !!next.chatId || !!next.profileId || t.channelId === next.channelId);
     for (let t = here(); t; t = t.from) if (same(t)) return t.from;
     return here();
   }
@@ -595,7 +598,7 @@ function App() {
   /** Opens a worker as its own thread, over its parent chat. */
   function openWorker(row: ChildWorkRow) {
     leave(() => {
-      if (row.chatId !== chatId || page === "Projects") open(row.chatId);
+      if (row.chatId !== chatId) open(row.chatId);
       setWorker({ id: row.id, chatId: row.chatId });
       setModal("");
     });
@@ -604,7 +607,7 @@ function App() {
   function open(id: string, messageIndex?: number, place?: ChatPlace, requestId?: string) {
     leave(() => {
       const target = updates.workspace()?.chats.find((c) => c.id === id);
-      const destination = place ?? (target?.topicChannel ? "Channels" : "Home");
+      const destination = place ?? (target?.topicChannel || target?.projectChat ? "Channels" : "Home");
       const from = target?.main ? undefined : trailTo({ page: destination, chatId: id });
       nav(destination);
       setTrail(from);
@@ -677,17 +680,22 @@ function App() {
       setProfileId(id);
     });
   }
-  /** Opens a project's own chat in its workspace ("project-chat-v1"); `chatId` opens one of its threads there instead. */
-  async function openProjectChat(projectId: string, chatId?: string) {
-    const id = chatId ?? (await api.projectChat!(projectId));
-    if (!chatId) receiveSnapshot(await api.snapshot());
-    open(id, undefined, "Projects");
-  }
-  function projects(target: Omit<ProjectsTarget, "n"> = {}) {
+  /** Opens a channel's page. An old project link carries the project's id, which is the channel's. */
+  function openChannel(id: string) {
     leave(() => {
-      follow("Projects");
-      setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
+      const from = trailTo({ page: "Channel", channelId: id });
+      nav("Channel");
+      setTrail(from);
+      setChannelId(id);
+      setModal("");
     });
+  }
+  /** Opens a channel's conversation. A project gets its own the first time someone asks for it. */
+  async function openChannelChat(channel: ChannelView) {
+    if (channel.chatId) return open(channel.chatId);
+    const id = await api.projectChat!(channel.projectId!);
+    receiveSnapshot(await api.snapshot());
+    open(id, undefined, "Channels");
   }
   function openTask(taskId?: string, projectId?: string, filter?: TasksTarget["filter"]) {
     leave(() => {
@@ -1029,9 +1037,10 @@ function App() {
         ?.focus(),
     );
   }
-  /** The bots that may answer in a project's chat: those with access to the project. */
+  /** The bots that may answer in a project's channel: the ones chosen for it, else all with access to it. */
   function projectAgents(project: Project | undefined) {
-    return project ? state!.bots.filter((b) => !b.hidden && canUseProject(state!, b, project)) : [];
+    const chosen = project?.channel?.botIds;
+    return project ? state!.bots.filter((b) => !b.hidden && canUseProject(state!, b, project) && (!chosen || chosen.includes(b.id))) : [];
   }
   /** Who a project chat's next message goes to: the person's pick, else the project's coordinator, else the last agent there, else its first bot. */
   function agentOf(c: Chat) {
@@ -1262,7 +1271,6 @@ function App() {
     ? "Message " + deferredChat.title + "…"
     : (deferredChat?.botIds?.length ?? 0) > 1 ? "Message the group… Type @ to ask one bot" : "Message " + deferredBot?.name + "…";
   // A chat opened from a project shows in the project's workspace: its threads, the chat, its context ("project-chat-v1").
-  const workspaceProject = deferredPage === "Projects" && deferredChat?.projectId ? state.projects?.find((p) => p.id === deferredChat.projectId) : undefined;
   const deferredProfileBot = state.bots.find((b) => b.id === deferredProfileId);
   const deferredOpenedSpace = deferredPage === "Space" ? state.spaces?.find((s) => s.id === deferredSpaceId) : undefined;
   const teamRequests = !state.remote?.using && state.team && "requests" in state.team ? state.team.requests.length : 0;
@@ -1296,6 +1304,7 @@ function App() {
     nav(trail.page);
     setProfileId(trail.profileId);
     setChatId(trail.chatId);
+    if (trail.channelId) setChannelId(trail.channelId);
     setMessageTarget(null);
     setTrail(trail.from);
   });
@@ -1336,16 +1345,15 @@ function App() {
     if (place === "Today" && spaces) return false;
     if (place === "AllSpaces") return spaces && (!memberHost || teamCan(state, "today"));
     if (!memberHost) return true;
-    if (place === "Channels") return teamCan(state, "chats");
+    if (place === "Channels") return teamCan(state, "chats") || teamCan(state, "projects");
     if (place === "Today") return teamCan(state, "today");
     if (place === "Activity") return teamCan(state, "chats");
     if (place === "Routines") return teamCan(state, "routines") || teamCan(state, "workflows");
-    if (place === "Projects") return teamCan(state, "projects");
     if (place === "Tasks") return teamCan(state, "tasks");
     if (place === "Wiki") return teamCan(state, "wiki");
     return false;
   };
-  const canInbox = canViewAgents || canCreateBot || canChat || placeAllowed("Projects") || placeAllowed("Routines");
+  const canInbox = canViewAgents || canCreateBot || canChat || placeAllowed("Channels") || placeAllowed("Routines");
   // What the command palette searches. Only built while it is open, so a closed palette costs nothing.
   const paletteSource: PaletteSource | null = palette
     ? {
@@ -1372,7 +1380,7 @@ function App() {
     } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
       if (b) botChat(b);
-    } else if (item.kind === "project") projects({ projectId: item.target });
+    } else if (item.kind === "project") openChannel(item.target);
     else if (item.kind === "place") goPlace(item.target);
     else if (item.kind === "setting") settings(item.target);
   };
@@ -1391,7 +1399,6 @@ function App() {
     if (id === "new-group") return setModal("group");
     leave(() => {
       if (id === "Wiki") wiki();
-      else if (id === "Projects") projects();
       else if (id === "Routines") routines();
       else nav(id as Page);
       setTrail(undefined);
@@ -1418,7 +1425,7 @@ function App() {
       <>
         <strong>No bots are shared with you</strong>
         <span>{member?.me.role.name ?? "Team member"}</span>
-        {(["Projects", "Tasks", "Wiki"] as const).filter(placeAllowed).map((p) => <button type="button" className="face-pill" key={p} onClick={() => goPlace(p)}>{placeLabel(p)}</button>)}
+        {(["Channels", "Tasks", "Wiki"] as const).filter(placeAllowed).map((p) => <button type="button" className="face-pill" key={p} onClick={() => goPlace(p)}>{p}</button>)}
         <button type="button" className="face-pill" onClick={() => settings("Team")}>Your access</button>
       </>
     );
@@ -1440,28 +1447,33 @@ function App() {
       </>
     );
   };
-  /** One chat with its header, transcript and composer. `project` is set when it sits in that project's workspace. */
-  const chatView = (c: Chat, b: Bot, project?: Project) => (
+  const inChannel = (c: Chat) => !!(c.topicChannel || c.projectChat);
+  /** Who a chat's color comes from: its bot, or the Lead of a channel. */
+  const chatColors = (c: Chat, b: Bot) => {
+    const channel = inChannel(c) && findChannel(c.id, state.projects ?? [], state.chats, state.bots);
+    return (channel && channelColors(state, channel)) || faceColorsOf(b);
+  };
+  /** One chat with its header, transcript and composer. A channel's header and menu lead to the channel's page. */
+  const chatView = (c: Chat, b: Bot) => (
     <ChatView
       {...chatProps}
       workspace={host}
-      paneAsDrawer={!!project}
-      faceHead={project ? undefined : {
+      faceHead={{
         menu: menuButton,
         mark: faceMark(c, b),
-        profile: (from) => setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
+        profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
       }}
       updates={updates}
       completions={completionByHost.get(host)!}
       onScreen={onScreen === c.id}
       state={state}
       chat={c}
-      goalAgent={project ? messageAgent(c) : undefined}
+      goalAgent={c.projectChat ? messageAgent(c) : undefined}
       pending={pending}
       bot={b}
-      threads={project ? undefined : () => botPage(b.id)}
-      backTo={project || c.main ? undefined : backTo}
-      back={project ? () => projects() : c.main ? faceGoHome : goBack}
+      threads={() => inChannel(c) ? openChannel(c.id) : botPage(b.id)}
+      backTo={c.main ? undefined : backTo}
+      back={c.main ? faceGoHome : goBack}
       botSettings={() => settings("Bot")}
       prefill={prefill}
       pickModel={() => setModal("model")}
@@ -1473,19 +1485,18 @@ function App() {
           return v;
         })
       }
-      composer={canChat ? composer(c.id, c.projectChat ? "Message the project…" : messagePlaceholder) : null}
-      openChat={project ? (id, index) => open(id, index, "Projects") : (id, index) => open(id, index)}
+      composer={canChat ? composer(c.id, c.projectChat ? "Message the channel…" : messagePlaceholder) : null}
+      openChat={(id, index) => open(id, index)}
       openFreshChat={(id) => openNew(id)}
       messageTarget={messageTarget?.chatId === c.id ? messageTarget : undefined}
-      openProject={(projectId) => projects({ projectId })}
+      openProject={openChannel}
       openTask={(taskId) => openTask(taskId)}
       openWiki={(path) => wiki(path)}
       openToday={openToday}
       openSpace={openSpace}
       openRoutines={routines}
       openBot={() => botPage(b.id)}
-      newThread={project ? canChat ? () => void newChat(b.id, project.id).catch(fail) : undefined
-        : canStart ? () => void newThread(b.id).catch(fail) : undefined}
+      newThread={canStart ? () => void newThread(b.id).catch(fail) : undefined}
     />
   );
   /** The open place. A page whose layout fills the window takes `fill`. */
@@ -1504,7 +1515,14 @@ function App() {
       />
     ) : <FacePage title="Home" back={false} quiet><div className="face-page-empty">{emptyHome()}</div></FacePage>;
     if (deferredPage === "Channels") return (
-      <ChannelsPage key={inboxSession(state)} state={state} actions={actions} open={(id) => open(id)} created={(id) => openNew(id, "Channels")} />
+      <ChannelsPage key={inboxSession(state)} state={state} active={state.chats.find((c) => c.id === lastChat.current)?.botId}
+        open={(channel) => channel.chatId ? open(channel.chatId) : openChannel(channel.id)} created={(id) => openNew(id, "Channels")} />
+    );
+    if (deferredPage === "Channel") return (
+      <ChannelPage key={host + ":" + channelId} state={state} channelId={channelId} actions={actions} work={work} back={goBack}
+        openChat={(id, index) => open(id, index)} openMain={(channel) => void openChannelChat(channel).catch(fail)}
+        openTask={(taskId, projectId) => openTask(taskId, projectId)} openWiki={(path) => wiki(path)} openSpace={openSpace}
+        openNew={(id) => void openNew(id).catch(fail)} fail={fail} />
     );
     if (deferredPage === "Bots") return (
       <FacePage title="Bots" actions={canCreateBot && <FaceAction primary onClick={actions.addBot}><UserPlus size={17} aria-hidden="true" />New bot</FaceAction>}>
@@ -1526,7 +1544,7 @@ function App() {
             key={wikiTarget.n}
             state={state}
             target={wikiTarget}
-            openProject={(projectId) => projects({ projectId })}
+            openProject={openChannel}
             startChat={(text, wikiPage) => void wikiChat(text, wikiPage).catch(fail)}
             guard={(ask) => (leaveGuard.current = ask)}
           />
@@ -1544,7 +1562,7 @@ function App() {
           focusPanel={spacePanelTarget?.spaceId === deferredOpenedSpace.id ? { key: spacePanelTarget.panel, n: spacePanelTarget.n } : undefined}
           open={(id) => open(id)}
           openNew={(id) => void openNew(id).catch(fail)}
-          openProject={(projectId) => projects({ projectId })}
+          openProject={openChannel}
           boardChat={boardChat}
           removed={() => {
             hadSpace.current = "";
@@ -1583,26 +1601,8 @@ function App() {
         {memberHost ? <p>Usage belongs to the owner of this computer.</p> : <Usage runCount={state.runs.length} openChat={(id) => open(id)} canRedeemResetCredits={canRedeemBankedResets(state)} />}
       </FacePage>
     );
-    if (memberHost && (deferredPage === "Projects" || deferredPage === "Tasks")) return (
+    if (memberHost && deferredPage === "Tasks") return (
       <FacePage title={deferredPage}><TeamWork key={host + ":" + member?.me.memberId} tab={deferredPage} state={state} work={work} openChat={(id) => open(id)} /></FacePage>
-    );
-    if (deferredPage === "Projects") return (
-      <FacePage title="Projects">
-        <ProjectsPage
-          key={projectTarget.n}
-          state={state}
-          target={projectTarget}
-          work={work}
-          actions={actions}
-          openChat={(id) => open(id)}
-          openTask={(taskId, projectId) => openTask(taskId, projectId)}
-          botPage={botPage}
-          openSpace={openSpace}
-          openNew={(id) => void openNew(id).catch(fail)}
-          openProjectChat={api.projectChat && (!state.remote?.using || state.remote.using.capabilities.includes("project-chat-v1")) ? (projectId) => void openProjectChat(projectId).catch(fail) : undefined}
-          fail={fail}
-        />
-      </FacePage>
     );
     if (deferredPage === "Tasks") return <FacePage title="Tasks" wide><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} work={work} fail={fail} /></FacePage>;
     return (
@@ -1611,7 +1611,7 @@ function App() {
           state={state}
           openChat={(id, at) => open(id, at)}
           openTask={(task) => openTask(task.id, task.projectId)}
-          openProject={(id) => projects({ projectId: id })}
+          openProject={openChannel}
           openActivity={() => follow("Activity")}
           openMain={(b) => botChat(b)}
           search={() => setPalette(true)}
@@ -1664,26 +1664,8 @@ function App() {
           <div className="chat-with-list face-chat" style={faceVars(faceColorsOf(state.bots.find((b) => b.id === openWorkerRow.workerBotId) ?? deferredBot))}>
             <WorkerChat key={openWorkerRow.id} state={state} row={openWorkerRow} menu={menuButton} back={() => setWorker(undefined)} open={openWorker} />
           </div>
-        ) : deferredChat && deferredBot && workspaceProject ? (
-          <FacePage key={JSON.stringify([host, workspaceProject.id])} title={workspaceProject.name} fill quiet>
-          <ProjectWorkspace
-            state={state}
-            project={workspaceProject}
-            chat={deferredChat}
-            onVisibleChat={setVisibleProjectChat}
-            openProject={(id) => projects({ projectId: id })}
-            openChat={(id) => open(id, undefined, "Projects")}
-            openProjectChat={() => void openProjectChat(workspaceProject.id).catch(fail)}
-            newThread={canChat ? () => { setChatProject(workspaceProject.id); setModal("chat"); } : undefined}
-            details={(section) => projects({ projectId: workspaceProject.id, details: section ?? "overview" })}
-            openTasks={(taskId, filter) => openTask(taskId, workspaceProject.id, filter)}
-            openWiki={(path) => wiki(path)}
-          >
-            {chatView(deferredChat, deferredBot, workspaceProject)}
-          </ProjectWorkspace>
-          </FacePage>
         ) : deferredChat && deferredBot ? (
-          <div className="chat-with-list face-chat" style={faceVars(faceColorsOf(deferredBot))}>
+          <div className="chat-with-list face-chat" style={faceVars(chatColors(deferredChat, deferredBot))}>
             <FaceEscape home={deferredChat.main ? faceGoHome : goBack} />
             {chatView(deferredChat, deferredBot)}
           </div>

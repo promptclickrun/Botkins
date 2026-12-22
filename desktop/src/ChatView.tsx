@@ -360,7 +360,7 @@ export function ChatOptions({
         {hasChat && <div role="group" aria-label="Chat">
           <b aria-hidden="true">Chat</b>
           {find && row('Find in chat', <Search />, find)}
-          {threads && row('All threads', <MessagesSquare />, threads)}
+          {threads && row(chat.topicChannel || chat.projectChat ? 'Channel details' : 'All threads', <MessagesSquare />, threads)}
           {openTodos && row('Todos', <ListChecks />, openTodos)}
           {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
           {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
@@ -441,7 +441,6 @@ function ChatViewBody({
   openBot,
   newThread,
   threads,
-  paneAsDrawer,
   backTo,
   faceHead,
 }: {
@@ -490,8 +489,6 @@ function ChatViewBody({
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
   threads?: () => void;
-  /** An embedded thread in the project workspace has its own header and visibility. */
-  paneAsDrawer?: boolean;
   /** The place Back goes to, by name. A chat with nothing behind it, such as a Main chat, has none. */
   backTo?: string;
 }) {
@@ -809,7 +806,7 @@ function ChatViewBody({
   usePaneAsk(state, chat, close => {
     if (close) hideStudio();
     else { clearInspectors(); showPane(true); }
-  }, !paneAsDrawer || onScreen);
+  }, true);
   useEffect(() => {
     if (!paneShown || !onScreen) return;
     return window.botkins.onPrefill(({ chatId }) => {
@@ -2292,14 +2289,14 @@ function ChatViewBody({
         <div className="chathead-tools">
           <StudioReview key={target} state={state} chatId={chat.id} />
           {faceHead?.mark}
-          {project && (!paneAsDrawer || project.folder) && (
+          {project && (
             <div className="project-tag">
-              {!paneAsDrawer && <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
+              <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
                 {project.folder ? <FolderGit2 size={13} /> : <FolderKanban size={13} />}
                 <span>{project.name}</span>
                 {project.folders && project.folder && <small>{chat.folder ?? project.folder}</small>}
                 {project.folder && <em>{modeLabels[mode].label}</em>}
-              </span>}
+              </span>
               {project.folder && (
                 <button
                   className="chathead-icon"
