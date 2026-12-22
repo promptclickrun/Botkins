@@ -13,7 +13,7 @@ import { type FourColors, isFourColors, TEMPLATES } from "./lookTemplates";
 
 /** A character and its palette, by id: { head: "clover", palette: "original" }. */
 export type { BotkinEyes, BotkinLook };
-export { defaultLook };
+export { defaultLook, hostLook, keptLook };
 
 export const HEADS: { id: string; name: string }[] = HEAD_LIST.map(({ id, name }) => ({ id, name }));
 export const availableHeads = (capabilities?: readonly string[], installed = getFaces()) => capabilities?.includes(FACE_CAP)

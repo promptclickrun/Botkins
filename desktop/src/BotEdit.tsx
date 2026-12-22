@@ -287,7 +287,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
               value={lookOf(bot)}
               saving={saving}
               cancel={() => setStudio(false)}
-              save={(look) => void update({ look: lookFor(state.remote?.using?.capabilities, look) }).then((done) => done && setStudio(false))}
+              save={(look) => void update({ look: lookFor((state.remote?.unified ? state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) : state.remote?.using)?.capabilities, look) }).then((done) => done && setStudio(false))}
             />
           )}
           <div className="profile-bubble-field">
