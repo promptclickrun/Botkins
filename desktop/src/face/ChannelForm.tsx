@@ -1,7 +1,6 @@
 // New channel and Edit channel: a topic, what it is for, its bots and their Lead, and under Advanced a GitHub
 // repository. The Lead is replaced by choice: taking it out asks who follows, and nothing is saved until then.
 // What was chosen stays when the computer refuses it, and a channel that was made is never made twice.
-import { Input } from "glisse";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -120,17 +119,17 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
   const label = channel ? "Edit channel" : "New channel";
 
   return createPortal(
-    <dialog ref={dialog} className="ask-dialog section-dialog channel-form" aria-label={label} onCancel={(e) => { e.preventDefault(); if (!busy) close(); }}>
+    <dialog ref={dialog} className="channel-form" aria-label={label} onCancel={(e) => { e.preventDefault(); if (!busy) close(); }}>
       {made ? (
         <form method="dialog" onSubmit={(e) => { e.preventDefault(); void connect(made.id, repository.trim()); }}>
           <h2>{draft.title.trim()} is ready</h2>
-          <p className="section-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, under Advanced on the channel’s page."}</p>
+          <p className="channel-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, under Advanced on the channel’s page."}</p>
           <AttachRepo channelId={made.id} value={repository} change={(value) => { setRepository(value); setMade({ id: made.id }); }} branches={made.branches} busy={busy}
             follow={(branch) => void connect(made.id, repository.trim(), branch)} />
-          {refused && <p className="section-hint bad" role="alert">{refused}</p>}
-          <div className="ask-actions">
-            <button type="button" className="btn quiet" disabled={busy} onClick={() => { close(); void created?.(made.id); }}>Open channel</button>
-            {!made.branches && <button type="submit" className="btn primary" disabled={busy || !repository.trim()}>Connect</button>}
+          {refused && <p className="channel-hint bad" role="alert">{refused}</p>}
+          <div className="channel-actions">
+            <button type="button" className="face-pill" disabled={busy} onClick={() => { close(); void created?.(made.id); }}>Open channel</button>
+            {!made.branches && <button type="submit" className="face-pill" data-primary="" disabled={busy || !repository.trim()}>Connect</button>}
           </div>
         </form>
       ) : clash ? (
@@ -145,20 +144,20 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
           <h2>{label}</h2>
           <label>
             Topic
-            <Input autoFocus required maxLength={120} value={draft.title} onValueChange={(title) => setDraft((d) => ({ ...d, title }))} placeholder="Launch hub" />
+            <input autoFocus required maxLength={120} value={draft.title} onChange={(e) => { const title = e.target.value; setDraft((d) => ({ ...d, title })); }} placeholder="Launch hub" />
           </label>
           <label>
             Description
-            <textarea className="section-keywords" rows={2} maxLength={max === MAX_PROJECT_BOTS ? 2000 : 500} required={!channel} value={draft.purpose}
+            <textarea rows={2} maxLength={max === MAX_PROJECT_BOTS ? 2000 : 500} required={!channel} value={draft.purpose}
               placeholder="What’s this channel for?" onChange={(e) => { const purpose = e.target.value; setDraft((d) => ({ ...d, purpose })); }} />
           </label>
-          <fieldset className="section-agents face-channel-bots">
+          <fieldset className="channel-picks">
             <legend>Bots</legend>
             {bots.map((b) => {
               const on = picked.includes(b.id);
               const why = on ? undefined : picked.length && host !== (b.hostId ?? "local") ? "Choose bots on the same computer" : picked.length >= max ? "A channel holds up to " + max + " bots" : undefined;
               return (
-                <label key={b.id} className="section-agent" title={why}>
+                <label key={b.id} className="channel-pick" title={why}>
                   <input type="checkbox" checked={on} disabled={busy || !!why} onChange={() => toggle(b.id)} />
                   <BotAvatar bot={b} size={28} animated={false} />
                   <span>{b.name}{state.remote?.unified && b.hostName ? " · " + b.hostName : ""}</span>
@@ -176,7 +175,7 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
               </select>
             </label>
           )}
-          <p className={"section-hint" + (picked.length && !lead ? " bad" : "")} role="status">
+          <p className={"channel-hint" + (picked.length && !lead ? " bad" : "")} role="status">
             {!picked.length ? "Choose one or more bots for this topic."
               : !lead ? "The Lead is no longer in this channel. Choose who leads it now."
               : picked.length > 1 ? "The Lead replies when it’s unclear who should answer. The channel wears its color."
@@ -188,10 +187,10 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
               {advanced && <AttachRepo channelId={first?.id ?? ""} value={repository} change={setRepository} busy={busy} />}
             </div>
           )}
-          {refused && <p className="section-hint bad" role="alert">{refused}</p>}
-          <div className="ask-actions">
-            <button type="button" className="btn quiet" disabled={busy} onClick={close}>Cancel</button>
-            <button type="submit" className="btn primary" disabled={busy || !!missing} title={missing || undefined}>{channel ? "Save" : "Create channel"}</button>
+          {refused && <p className="channel-hint bad" role="alert">{refused}</p>}
+          <div className="channel-actions">
+            <button type="button" className="face-pill" disabled={busy} onClick={close}>Cancel</button>
+            <button type="submit" className="face-pill" data-primary="" disabled={busy || !!missing} title={missing || undefined}>{channel ? "Save" : "Create channel"}</button>
           </div>
         </form>
       )}

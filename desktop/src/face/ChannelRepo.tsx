@@ -38,7 +38,7 @@ export function AttachRepo({ channelId, value, change, branches, follow, busy }:
       <datalist id="channel-repositories">{offered.map((name) => <option key={name} value={name} />)}</datalist>
       {branches ? (
         <>
-          <p className="section-hint" role="alert">{branches.length
+          <p className="channel-hint" role="alert">{branches.length
             ? "This repository has no main branch, so the channel can’t follow it the usual way. Choose the branch it should stay current with."
             : "This repository has no branches yet. Push a first commit, then connect it."}</p>
           {branches.length > 0 && (
@@ -47,11 +47,11 @@ export function AttachRepo({ channelId, value, change, branches, follow, busy }:
                 <option value="" disabled>Choose a branch</option>
                 {branches.map((name) => <option key={name}>{name}</option>)}
               </select>
-              <button type="button" className="btn primary" disabled={busy || !base} onClick={() => follow?.(base)}>Follow {base || "branch"}</button>
+              <button type="button" className="face-pill" data-primary="" disabled={busy || !base} onClick={() => follow?.(base)}>Follow {base || "branch"}</button>
             </span>
           )}
         </>
-      ) : <p className="section-hint">{REPO_POLICY}</p>}
+      ) : <p className="channel-hint">{REPO_POLICY}</p>}
     </div>
   );
 }

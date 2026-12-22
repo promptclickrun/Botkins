@@ -301,17 +301,142 @@
   gap: 6px;
   font-weight: 600;
 }
+.channel-form {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(860px, calc(100dvh - 24px));
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--face-radius-sheet, 32px);
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: 0 24px 80px rgb(0 0 0 / .28);
+}
+.channel-form::backdrop {
+  background: rgb(0 0 0 / .32);
+}
 .channel-form form {
-  max-height: min(84vh, 760px);
+  display: grid;
+  gap: 18px;
+  box-sizing: border-box;
+  max-height: inherit;
+  padding: 26px 26px 22px;
   overflow-y: auto;
 }
-.channel-form label.section-agent {
-  min-height: 44px;
+.channel-form h2 {
+  margin: 0;
+  font: 760 calc(26px * var(--text-scale)) / 1.1 var(--face-display);
+  letter-spacing: -.02em;
 }
-.channel-form .section-agent > span {
-  flex: 1;
+.channel-form form > label,
+.channel-picks legend {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  font: 640 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
+}
+.channel-form :is(input:not([type="checkbox"]), textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  margin: 0;
+  padding: 11px 16px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 23px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font: 450 calc(16px * var(--text-scale)) / 1.4 var(--font-body, system-ui);
+}
+.channel-form textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+.channel-form :is(input, textarea, select):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.channel-form select[aria-invalid] {
+  border-color: var(--danger);
+}
+.channel-picks {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-height: 260px;
+  margin: 0 -10px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+.channel-picks legend {
+  padding: 0 10px 6px;
+}
+.channel-form form label.channel-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 48px;
+  margin: 0;
+  padding: 5px 12px 5px 10px;
+  border-radius: 18px;
+  font: 560 calc(16px * var(--text-scale)) / 1.2 var(--face-display);
+  cursor: pointer;
+}
+.channel-pick:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.channel-pick:has(input:disabled) {
+  opacity: .5;
+  cursor: default;
+}
+.channel-pick input[type="checkbox"] {
+  flex: none;
+  order: 2;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.channel-pick > span:not(.avatar) {
+  min-width: 0;
+}
+.channel-pick > em {
+  margin-right: auto;
+}
+.channel-pick:not(:has(em)) > input {
+  margin-left: auto;
+}
+.channel-hint {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.channel-hint.bad {
+  color: var(--danger);
+}
+.channel-actions {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -26px -22px;
+  padding: 12px 26px 22px;
+  background: linear-gradient(transparent, var(--raised) 14px);
+}
+.channel-form .face-pill:disabled,
+.channel-panel .face-pill:disabled {
+  opacity: .42;
+  cursor: default;
 }
 .channel-lead {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
   font: 640 calc(12px * var(--text-scale)) / 1.2 var(--face-display);
 }
 

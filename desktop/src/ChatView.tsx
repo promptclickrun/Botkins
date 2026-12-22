@@ -2263,8 +2263,9 @@ function ChatViewBody({
         ) : (() => {
           // The chat header's face. Under Face's floating header it is larger and opens the profile.
           const head = <BotAvatar bot={bot} state={face} size={faceHead ? chat.main ? 60 : 40 : 40} animated />;
+          const headLabel = chat.topicChannel || chat.projectChat ? chat.title + " channel" : bot.name + "’s profile";
           return faceHead ? (
-            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
+            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={headLabel} title={headLabel}
               onClick={(event) => faceHead.profile(event.currentTarget)}>
               {head}
               {!chat.main && <span className="face-head-name" aria-hidden="true">{group || threadName ? chat.title : bot.name}</span>}
@@ -2276,7 +2277,7 @@ function ChatViewBody({
           <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
             {chat.projectChat
-              ? "Project chat" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
+              ? "Channel" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
               : chat.topicChannel
               ? ["Channel", bot.name + " (Lead)", chat.topicChannel.purpose].filter(Boolean).join(" · ")
               : group

@@ -1,7 +1,7 @@
 // Channels that hold shared work ("channel-work-v1", desktop/channel-work.mjs): projects read as channels and back
 // again, the Lead, who may do what, what a bot may bring in, and two people editing at once.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { canReadPersonalContext } from "../desktop/continuity-guard.mjs";
 import { CHANNEL_WORK_METHODS, channelWorkArgs, REMOTE_METHODS } from "../desktop/link/methods.mjs";
 import { authorize, filterParts } from "../desktop/link/team.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
+import { readWorkspace } from "../desktop/workspace-file.mjs";
 import { rescopeResult, routeUnifiedCall, scopeId } from "../desktop/unified-hosts.mjs";
 import { channelList, channelMembers, findChannel, withoutBot } from "../src/shared/channel.ts";
 import { Workspace } from "./starter.mjs";
@@ -93,6 +94,20 @@ test("a data folder with channels opens again, and its fields are ones an older 
   const { name, folders, todos } = again.projects.get(id);
   assert.deepEqual({ name, folders, todos }, { name: "Launch", folders: [], todos: [] });
   assert.equal(again.chat(chatId).topicChannel.purpose, "Plan");
+});
+
+test("a workspace file read again, as a backup or a move to another computer is, keeps what channels hold", (t) => {
+  const { dir, ws, bot } = setup(t);
+  const id = ws.projects.create({ name: "Site" });
+  ws.channelWork.update(id, { botIds: [bot("Nova")] });
+  ws.channelWork.saveGoal(id, { text: "Ship" });
+  const project = ws.projects.get(id);
+  project.repo = { repository: "acme/site", base: "main", root: "/x", branches: {} };
+  const file = join(dir, "workspace.json");
+  writeFileSync(file, JSON.stringify(ws.state));
+  const read = readWorkspace(file);
+  const again = (read.state ?? read).projects.find((p) => p.id === id);
+  for (const field of ["channel", "goals", "channelHistory", "repo"]) assert.deepEqual(again[field], copy(project[field]), field);
 });
 
 test("a Lead is only replaced by choice, in both kinds of channel and when its bot is deleted", async (t) => {
