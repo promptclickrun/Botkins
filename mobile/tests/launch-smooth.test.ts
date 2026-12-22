@@ -15,8 +15,11 @@ import {
   linkBanner,
   linkBannerTone,
   SPLASH_BACKGROUND,
+  SPLASH_BACKGROUND_DARK,
+  SPLASH_IMAGE_WIDTH,
 } from "../src/state/launch";
 import { readFileSync } from "node:fs";
+import { CREW_COLORS } from "../../desktop/src/shared/crew";
 
 const cold = { paired: true, hydrated: false, synced: false, link: "connecting" as const, elapsedMs: 0 };
 
@@ -62,11 +65,12 @@ test("the cover's status line waits, names the computer, then says it is slow", 
 test("the cover matches the native splash screen", () => {
   const config = readFileSync(new URL("../app.config.ts", import.meta.url), "utf8");
   const splash = config.slice(config.indexOf('"expo-splash-screen"'));
-  assert.match(splash, new RegExp('backgroundColor: "' + SPLASH_BACKGROUND + '"'));
+  for (const color of [SPLASH_BACKGROUND, SPLASH_BACKGROUND_DARK]) assert.match(splash, new RegExp('backgroundColor: "' + color + '"'));
+  assert.match(splash, new RegExp("imageWidth: " + SPLASH_IMAGE_WIDTH + ","));
+  assert.deepEqual([CREW_COLORS.light.page, CREW_COLORS.dark.page], [SPLASH_BACKGROUND, SPLASH_BACKGROUND_DARK]);
   const cover = readFileSync(new URL("../src/ui/LaunchCover.tsx", import.meta.url), "utf8");
-  for (const mode of ["day", "night"]) {
-    const asset = `assets/cove/cabin-phone-${mode}.jpg`;
-    assert.ok(splash.includes(asset) && cover.includes(asset), `${mode} scene survives the native handoff`);
+  for (const asset of ["assets/images/splash.png", "assets/images/splash-dark.png"]) {
+    assert.ok(splash.includes(asset) && cover.includes(asset), asset + " survives the native handoff");
   }
 });
 

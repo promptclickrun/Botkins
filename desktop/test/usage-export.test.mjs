@@ -94,7 +94,7 @@ test("HTML: one self-contained page, the view's tab or every tab, portrait or la
   assert.match(html, /class="tabs"/, "landscape has the computer's tabs");
   assert.match(html, /width:1120px/);
   assert.match(html, /Compare harnesses/);
-  assert.match(html, /background:#A83519/i, "Botkins' bars in its brand color");
+  assert.match(html, /background:#E8638F/i, "Botkins' bars in its brand color");
   assert.match(html, /background:#10A37F/i, "Codex's in its own");
   assert.match(html, /viewBox="100 100 411 411"/, "with the OpenAI mark");
   const portrait = await usageExportFile({ days: 7, tab: "harnesses", scope: "view", format: "html", orientation: "portrait" }, tools());

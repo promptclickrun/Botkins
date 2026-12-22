@@ -12,6 +12,7 @@ import { useSettingsAccess } from "./SettingsGate";
 import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, usePrefs } from "@/state/prefs";
 import { changeAppearance as setPrefs } from "./changes";
+import { AppIconPicker } from "./AppIconPicker";
 import { ChoiceRow } from "./shared";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
@@ -492,6 +493,7 @@ export default function Appearance() {
         </View>}
       </View>
 
+      <AppIconPicker />
       <AccentPicker />
       <Group><Row title="Thinking style" titleLines={0} value={thinkingStyles.find(style => style.id === thinkingStyle)?.name} chevron onPress={() => router.push("/settings/thinking-style")} /></Group>
 

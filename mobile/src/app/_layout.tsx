@@ -101,7 +101,7 @@ export default function RootLayout() {
   inFront.current = pathname;
   useEffect(() => () => { if (Platform.OS === "android") rootLeft(inFront.current); }, []);
 
-  // Keep the same cabin mounted across boot. Only an uncached pairing waits for the link.
+  // Keep the same cover mounted across boot. Only an uncached pairing waits for the link.
   const hydrated = useApp((state) => state.hydrated);
   const synced = useApp((state) => state.synced);
   const link = useApp((state) => state.link);
