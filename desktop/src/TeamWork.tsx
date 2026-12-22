@@ -12,28 +12,32 @@ import type { Bot, Project, State, WikiPage, WikiTree } from "./types";
 const api = window.botkins;
 type Props = {
   state: State;
-  /** Projects keeps Work's bar. Tasks is on a Face page of its own. */
+  /** Work's bar, where the page has no Face bar of its own. */
   work?: WorkNav;
   tab: "Projects" | "Tasks";
   openChat: (id: string) => void;
-  /** The project to start on. */
+  /** A channel's own work: this one, without the picker. */
   projectId?: string;
   /** On a bot's page: its tasks, and on the first bot those with none. */
   bot?: Bot;
 };
 
 export function TeamWork({ state, work, tab, openChat, projectId, bot }: Props) {
-  const [picked, pick] = useState(projectId ?? "");
+  const [picked, pick] = useState("");
   const projects = teamCan(state, "projects") ? state.projects ?? [] : [];
   const project = projects.find((item) => item.id === picked) ?? projects[0];
+  if (projectId) {
+    const own = projects.find((item) => item.id === projectId);
+    return own ? <SharedProject state={state} project={own} tab={tab} openChat={openChat} /> : <p className="muted">This channel’s work isn’t shared with your role.</p>;
+  }
   const allowed = tab === "Projects" || teamCan(state, "tasks");
   return (
     <div className="page work-page team-settings">
-      <WorkBar lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Projects shared with your role."} />
+      <WorkBar lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Channels shared with your role."} />
       {allowed && project ? (
         <>
-          <Group title="Shared projects">
-            <Row label="Project">{(id) => (
+          <Group title="Shared channels">
+            <Row label="Channel">{(id) => (
               <select id={id} value={project.id} onChange={(event) => pick(event.target.value)}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>

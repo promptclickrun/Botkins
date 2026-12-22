@@ -1,14 +1,11 @@
-// A project's Coordinator setting and its Brief ("project-coordinator-v1", desktop/coordinator.mjs).
+// Who leads a channel's shared work, and with which model ("project-coordinator-v1", desktop/coordinator.mjs).
 // CoordinatorSettings picks the bot that wears the role, and optionally its model and thinking level.
-// BriefCard is the right rail's living Brief: it reads as text, and the person edits it in place.
-import { useEffect, useState } from "react";
-import { FileText, Pencil } from "lucide-react";
+import { useState } from "react";
 import { BotAvatar } from "./Avatar";
 import { canUseProject } from "./access";
 import { listHost, useModelCatalog } from "./providers";
-import { RichText } from "./RichText";
 import { CoordinatorRoutingSettings, hasDecisionRouting } from "./DecisionRouting";
-import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./shared/projectCoordinator";
+import { coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./shared/projectCoordinator";
 import type { Project, State } from "./types";
 import "./jobs.css";
 import "./project-workspace.css";
@@ -101,99 +98,5 @@ export function CoordinatorSettings({ state, project }: { state: State; project:
         </p>
       )}
     </div>
-  );
-}
-
-/** The project's Brief in the right rail: Markdown to read, a text box to edit, saved by the person. */
-export function BriefCard({ state, project }: { state: State; project: Project }) {
-  const brief = project.brief;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(brief?.text ?? "");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  // A coordinator's brief_update shows at once, unless the person is editing.
-  useEffect(() => {
-    if (!editing) setDraft(brief?.text ?? "");
-  }, [brief?.text, brief?.updatedAt]);
-  async function save() {
-    setBusy(true);
-    setError("");
-    try {
-      await api.setProjectBrief!(project.id, draft);
-      setEditing(false);
-    } catch (e) {
-      setError(clean(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const coordinator = project.coordinator && state.bots.find((b) => b.id === project.coordinator!.botId);
-  const byline = briefByline(brief, (id) => state.bots.find((b) => b.id === id)?.name);
-  return (
-    <section className="pw-card pw-brief" aria-labelledby={"brief-" + project.id}>
-      <div className="pw-card-head as-row">
-        <span className="pw-card-icon" aria-hidden="true">
-          <FileText size={16} strokeWidth={2.2} />
-        </span>
-        <h3 id={"brief-" + project.id} className="pw-card-title">
-          Brief
-        </h3>
-        {!editing && (
-          <button type="button" className="pw-icon small" aria-label="Edit the brief" title="Edit the brief" onClick={() => setEditing(true)}>
-            <Pencil size={14} strokeWidth={2.2} />
-          </button>
-        )}
-      </div>
-      {editing ? (
-        <>
-          <textarea
-            className="pw-brief-edit"
-            aria-label="Brief"
-            rows={10}
-            maxLength={20000}
-            value={draft}
-            autoFocus
-            placeholder={"# Goals\n\n# Decisions\n\n# Conventions"}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setEditing(false);
-                setDraft(brief?.text ?? "");
-              } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                void save();
-              }
-            }}
-          />
-          <div className="pw-brief-actions">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                setEditing(false);
-                setDraft(brief?.text ?? "");
-              }}
-            >
-              Cancel
-            </button>
-            <button type="button" className="primary" disabled={busy || draft.trim() === (brief?.text ?? "")} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save"}
-            </button>
-          </div>
-        </>
-      ) : brief?.text ? (
-        <div className="pw-brief-text">
-          <RichText text={brief.text} />
-        </div>
-      ) : (
-        <p className="pw-text pw-muted">{coordinator ? coordinator.name + " keeps the goals, decisions and conventions here as the work goes." : "Write down the goals, decisions and conventions every agent should know."}</p>
-      )}
-      {byline && !editing && <p className="pw-byline">{byline}</p>}
-      {error && (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
   );
 }

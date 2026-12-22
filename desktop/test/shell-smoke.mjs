@@ -145,7 +145,7 @@ try {
   await escapeHome("Settings over Channels");
 
   // Places search opens: none is on the menu, each still has its page.
-  for (const [name, title] of [["Projects", "Projects"], ["Tasks", "Tasks"], ["Spaces", "Spaces"], ["Wiki", "Wiki"], ["Activity", "Activity"], ["Usage", "Usage"]]) {
+  for (const [name, title] of [["Channels", "Channels"], ["Tasks", "Tasks"], ["Spaces", "Spaces"], ["Wiki", "Wiki"], ["Activity", "Activity"], ["Usage", "Usage"]]) {
     await search(page, name);
     await expect(page.getByRole("region", { name: title, exact: true }).first()).toBeVisible();
     await sound("Search › " + name);
@@ -176,7 +176,7 @@ try {
   }
   // The channel wears its Lead's color.
   await send("open-chat", "channel-notes");
-  await expect(page.locator(".face-head-avatar")).toHaveAccessibleName("Gordie’s profile");
+  await expect(page.locator(".face-head-avatar")).toHaveAccessibleName("Fieldnotes channel");
   const lead = await page.locator(".face-chat").evaluate((el) => el.style.getPropertyValue("--band"));
   await send("open-chat", "main-gordie");
   await expect(page.locator(".face-head-name")).toHaveCount(0);

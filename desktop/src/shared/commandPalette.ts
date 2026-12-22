@@ -29,7 +29,7 @@ export const KIND_TITLES: Record<PaletteKind, string> = {
   bot: "Bots",
   thread: "Threads",
   message: "Messages",
-  project: "Projects",
+  project: "Channels",
   routine: "Routines",
   place: "Go to",
   setting: "Settings",

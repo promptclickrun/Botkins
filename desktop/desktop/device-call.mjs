@@ -25,6 +25,8 @@ const FOR_A_PERSON = {
   "spaces.dbQuery": 3, "spaces.dbExec": 3, "spaces.versions": 1, "spaces.rollback": 2, "spaces.exportSnapshot": 1,
   changePanel: 2, routine: 2, refreshPanel: 1, boardAct: 3, feedBrief: 0, setFeedBrief: 1, improvementRead: 1, improvementMutate: 1,
   inboxTodos: 1,
+  // Who set or removed a channel's goal ("channel-work-v1").
+  "channelWork.saveGoal": 2, "channelWork.removeGoal": 3, "channelWork.update": 3,
   goalCreate: 1, goalRead: 2, goalProgressAdd: 2, goalDocSave: 2, goalNoteSave: 3, goalLetterRead: 3, goalLeads: 2, goalLeadRespond: 4,
   // A bot's Proactive agent is changed, and its alerts are acted on, as the person who calls.
   mainChat: 1, changeMainFork: 4, addBot: 1, duplicateBot: 1, importAgents: 1, setProactiveChatMode: 1,

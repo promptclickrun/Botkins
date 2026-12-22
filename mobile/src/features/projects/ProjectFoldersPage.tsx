@@ -1,18 +1,16 @@
 // Project subpage: Folders (existing folder list: make default, remove, add folder; plus existing clone form).
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { FolderMinus, FolderOpen, GitCompareArrows, Plus } from "lucide-react-native";
 import { Alert, View } from "react-native";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import type { Project } from "@/link/types";
 import { useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
-import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Row, space, T, useTheme } from "@/ui";
 import { CloneForm } from "./ProjectFolders";
 
 export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { project: Project; defaultCloneOpen?: boolean }) {
   const { colors } = useTheme();
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const canFolders = useCapability("folders-v1");
   const multiple = useCapability("project-folders-v1");
   const folders = project.folders?.length ? project.folders : project.folder ? [project.folder] : [];
@@ -50,21 +48,7 @@ export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { p
         : `${folders.length} folders`;
 
   return (
-    <Page title="Folders" caption={caption} keyboard>
-      {canFolders && (
-        <Stack.Screen
-          options={{
-            headerRight: () => (
-              <IconButton
-                icon={Plus}
-                label={multiple ? "Add folder" : "Choose folder"}
-                variant={hasBackdrop ? "glass" : "soft"}
-                onPress={pickFolder}
-              />
-            ),
-          }}
-        />
-      )}
+    <ChannelFrame project={project} title="Folders" caption={caption} actions={canFolders && <IconButton icon={Plus} label={multiple ? "Add folder" : "Choose folder"} variant="soft" size={48} onPress={pickFolder} />}>
 
       {folders.length === 0 ? (
         <EmptyState
@@ -152,20 +136,11 @@ export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { p
         <Label>Clone repository</Label>
         <CloneForm id={project.id} defaultOpen={defaultCloneOpen} />
       </View>
-    </Page>
+    </ChannelFrame>
   );
 }
 
 export default function ProjectFoldersPage() {
-  const { id, clone } = useLocalSearchParams<{ id: string; clone?: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  if (!project) {
-    return (
-      <Page>
-        {synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}
-      </Page>
-    );
-  }
-  return <ProjectFoldersContent project={project} defaultCloneOpen={clone === "1"} />;
+  const { clone } = useLocalSearchParams<{ clone?: string }>();
+  return <ChannelRoute title="Folders">{(project) => <ProjectFoldersContent project={project} defaultCloneOpen={clone === "1"} />}</ChannelRoute>;
 }

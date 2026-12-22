@@ -3,11 +3,14 @@ import { after, test } from "node:test";
 import { act, createContext, createElement as el } from "react";
 import type { ReactTestInstance } from "react-test-renderer";
 import { useApp } from "../src/state/store";
+import { CHANNEL_WORK } from "../../desktop/src/shared/channel";
 import { scopeId } from "../src/state/unified";
 import { mount, phoneModule } from "./render-phone";
 
 const far = (id: string) => scopeId("other", id);
 const meta = (serverId: string) => ({ serverId, capabilities: ["topic-channel-v1"], you: { kind: "owner" } });
+/** Whether the computer keeps shared work in channels, and what it answers to an attached repository. */
+const host = { work: false, active: "Pip" as string | null, attach: async (): Promise<string[] | undefined> => undefined, update: undefined as unknown };
 const bots = ["Pip", "Chief", "Research", "QA", "Design", "Writing", "Finance"].map(name => ({ id: name, name }));
 const channel = { id: "launch", botId: "Chief", botIds: ["Chief", "Pip"], title: "Launch", topicChannel: { purpose: "Opening day" } };
 
@@ -21,17 +24,22 @@ function renderer() {
   const primary = { pairing: { serverId: "mac" }, parts: { meta: meta("mac") }, synced: true, link: "online" };
   const api = (method: string) => async (...args: unknown[]) => {
     calls.push([method, ...args]);
-    return fail ? undefined : "saved";
+    if (fail) throw new Error("The computer refused.");
+    return method === "update" ? host.update : "saved";
   };
   const link = {
     pooledEntries: () => [primary, other],
-    boundApi: () => ({ api: { createTopicChannel: api("create"), updateTopicChannel: api("edit") }, isCurrent: () => true }),
+    boundApi: () => ({ api: { createTopicChannel: api("create"), updateTopicChannel: api("edit"), "channelWork.update": api("update") }, isCurrent: () => true }),
     attempt: (work: unknown) => work,
   };
   const hooks = {
     useBots: () => useApp(state => state.parts.bots),
     useChat: (id?: string) => useApp(state => state.parts.chats?.find(chat => chat.id === id)),
+    useChats: () => useApp(state => state.parts.chats),
+    usePart: (key: "projects") => useApp(state => state.parts[key]),
+    useHostCapability: (cap: string) => cap === CHANNEL_WORK && host.work, useHostMember: () => false, useMember: () => false,
   };
+  const data = phoneModule("../src/features/channels/data", { "@/state/hooks": hooks, "@/data/botLook": {} });
   const access = phoneModule("../src/features/chat/useTopicChannelAccess", { "@/state/link": link, "@/state/hooks": hooks });
   const { default: Screen } = phoneModule("../src/features/chat/TopicChannel", {
     "expo-router": {
@@ -45,7 +53,10 @@ function renderer() {
     },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
     "react-native-keyboard-controller": { KeyboardStickyView: "Sticky" },
-    "lucide-react-native": { Check: "Check", Users: "Users", UserRoundCheck: "UserRoundCheck" },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "@/features/channels/bits": { Clash: "Clash", Wrong: "Wrong" }, "@/features/channels/data": data,
+    "@/features/channels/ChannelRepo": { RepoField: "RepoField", attachRepo: (...args: unknown[]) => { calls.push(["attach", ...args]); return host.attach(); } },
+    "@/state/prefs": { usePrefs: (read: (prefs: object) => unknown) => read({ homeBot: host.active }) },
     "@/ui": {
       Sheet: ({ children, footer }: Record<string, unknown>) => el("Sheet", {}, children as never, footer as never),
       T: "T", Group: "Group", Row: "Row", BotAvatar: "Avatar", Button: "Button", Field: "Field", EmptyState: "Empty",
@@ -60,6 +71,7 @@ function renderer() {
     edit = editing;
     fail = failing;
     calls.length = opened.length = alerts.length = 0;
+    Object.assign(host, { work: false, active: "Pip", attach: async () => undefined, update: undefined });
     useApp.setState({
       ...primary, unified, unifiedHosts: unified ? [{ id: "mac", primary: true }, { id: "other" }] : [],
       parts: { ...primary.parts, chats: [channel], bots: [...bots, { id: "hidden", name: "Hidden", hidden: true },
@@ -76,20 +88,21 @@ const input = (node: ReactTestInstance, text: string) => act(async () => node.pr
 
 after(() => useApp.setState({ unified: false, unifiedHosts: [], pairing: null, parts: {} as never }));
 
-test("a channel has a name and one to six agents on one computer, with an editable Lead for a team", async t => {
+test("a channel has a topic, a description and one to six bots on one computer, with an editable Lead for a team", async t => {
   const ctx = setup({ unified: true });
+  host.active = far("Pip");
   const view = await mount(el(ctx.Screen));
   t.after(view.unmount);
   const root = view.root.root;
   const button = () => root.findByType("Button" as never);
   const pick = (name: string) => root.findByProps({ accessibilityLabel: name });
-  await input(root.findByProps({ label: "Name" }), "  Launch  ");
-  await input(root.findByProps({ label: "Purpose (optional)" }), " Opening day ");
-  assert.equal(button().props.disabled, true);
-  await press(root.findByProps({ title: "Agents" }));
+  await input(root.findByProps({ label: "Topic" }), "  Launch  ");
+  await input(root.findByProps({ label: "Description" }), " Opening day ");
+  assert.equal(button().props.disabled, false, "the bot whose chat was open is in it already");
+  await press(root.findByProps({ title: "Bots" }));
   assert.equal(root.findAllByProps({ accessibilityLabel: "Hidden" }).length, 0);
-  await press(pick("Far Pip"));
-  assert.equal(root.findByProps({ accessibilityLabel: "Pip, Choose agents on the same computer" }).props.disabled, true);
+  assert.equal(pick("Far Pip").props.accessibilityState.checked, true);
+  assert.equal(root.findByProps({ accessibilityLabel: "Pip, Choose bots on the same computer" }).props.disabled, true);
   await input(root.findByType("Search" as never), "@Chief");
   await press(pick("Far Chief"));
   await press(button());
@@ -104,44 +117,93 @@ test("a channel has a name and one to six agents on one computer, with an editab
   assert.deepEqual(ctx.opened, [["saved", undefined, { fromThreads: true, replace: true }]]);
 });
 
-test("one agent is enough, seven is too many, and failed creation leaves the draft available", async t => {
+test("one bot is enough, seven is too many, a description is needed, and failed creation leaves the draft", async t => {
   const ctx = setup({ fail: true });
   const view = await mount(el(ctx.Screen));
   t.after(view.unmount);
   const root = view.root.root;
   const button = () => root.findByType("Button" as never);
-  await input(root.findByProps({ label: "Name" }), "Books");
-  await press(root.findByProps({ title: "Agents" }));
-  for (const bot of bots.slice(0, 6)) await press(root.findByProps({ accessibilityLabel: bot.name }));
-  assert.equal(root.findByProps({ accessibilityLabel: "Finance, Uncheck an agent to choose another" }).props.disabled, true);
+  await input(root.findByProps({ label: "Topic" }), "Books");
+  assert.equal(button().props.disabled, true);
+  await input(root.findByProps({ label: "Description" }), "What to read");
+  await press(root.findByProps({ title: "Bots" }));
+  for (const bot of bots.slice(1, 6)) await press(root.findByProps({ accessibilityLabel: bot.name }));
+  assert.equal(root.findByProps({ accessibilityLabel: "Finance, A channel holds up to 6 bots" }).props.disabled, true);
   for (const bot of bots.slice(1, 6)) await press(root.findByProps({ accessibilityLabel: bot.name }));
   await press(button());
   assert.equal(root.findAllByProps({ title: "Lead" }).length, 0);
   await press(button());
-  assert.deepEqual(ctx.calls, [["create", ["Pip"], "Books", ""]]);
+  assert.deepEqual(ctx.calls, [["create", ["Pip"], "Books", "What to read"]]);
   assert.deepEqual(ctx.opened, []);
   assert.equal(button().props.disabled, false);
+  assert.equal(root.findByType("Wrong" as never).props.children, "The computer refused.");
 });
 
-test("removing the Lead needs confirmation and only updates this channel on Save", async t => {
+test("removing the Lead asks who leads next, and nothing is saved until that is chosen", async t => {
   const ctx = setup({ edit: true });
   const view = await mount(el(ctx.Screen));
   t.after(view.unmount);
   const root = view.root.root;
   const button = () => root.findByType("Button" as never);
   assert.equal(button().props.disabled, true);
-  await press(root.findByProps({ title: "Agents" }));
+  await press(root.findByProps({ title: "Bots" }));
+  await press(root.findByProps({ accessibilityLabel: "QA" }));
   await press(root.findByProps({ accessibilityLabel: "Chief" }));
-  assert.equal(root.findByProps({ accessibilityLabel: "Chief" }).props.accessibilityState.checked, true);
+  assert.equal(root.findByProps({ accessibilityLabel: "Chief" }).props.accessibilityState.checked, true, "it asks before a bot leaves");
   await act(async () => ctx.alerts[0]());
   await press(button());
-  assert.deepEqual(ctx.calls, []);
+  assert.equal(button().props.disabled, true, "nobody is promoted silently");
   await press(button());
-  assert.deepEqual(ctx.calls, [["edit", channel.id, ["Pip"], "Launch", "Opening day"]]);
+  assert.deepEqual(ctx.calls, []);
+  await press(root.findByProps({ title: "Choose a new Lead" }));
+  await press(root.findByProps({ accessibilityLabel: "QA" }));
+  assert.equal(button().props.disabled, false);
+  await press(button());
+  assert.deepEqual(ctx.calls, [["edit", channel.id, ["QA", "Pip"], "Launch", "Opening day"]]);
   assert.deepEqual(ctx.opened, [["back"]]);
 });
 
-test("the entry points require live channel support, agent access, and the right to manage this chat", async t => {
+test("a repository that needs a branch, or can't be reached, never makes the channel twice", async t => {
+  const ctx = setup();
+  Object.assign(host, { work: true, attach: async () => ["trunk"] });
+  const view = await mount(el(ctx.Screen));
+  t.after(view.unmount);
+  const root = view.root.root;
+  await input(root.findByProps({ label: "Topic" }), "Site");
+  await input(root.findByProps({ label: "Description" }), "Build it");
+  await press(root.findAllByProps({ accessibilityLabel: "Advanced" })[0]);
+  await act(async () => root.findByType("RepoField" as never).props.change("acme/site"));
+  await press(root.findByProps({ title: "Create channel" }));
+  assert.deepEqual(ctx.calls, [["create", ["Pip"], "Site", "Build it"], ["attach", "saved", "acme/site", undefined]]);
+  assert.deepEqual(root.findByType("RepoField" as never).props.branches, ["trunk"]);
+  assert.deepEqual(ctx.opened, []);
+  host.attach = async () => { throw new Error("Couldn't reach GitHub."); };
+  await act(async () => root.findByType("RepoField" as never).props.follow("trunk"));
+  assert.equal(root.findByType("Wrong" as never).props.children, "Couldn't reach GitHub.");
+  await press(root.findByProps({ title: "Open channel" }));
+  assert.equal(ctx.calls.filter(([method]) => method === "create").length, 1);
+  assert.equal(ctx.opened[0][0], "saved");
+});
+
+test("an edit someone else got ahead of shows both, and Use mine starts from theirs", async t => {
+  const ctx = setup({ edit: true });
+  const theirs = { title: "Liftoff", purpose: "Opening day", botIds: ["Chief", "Pip"], leadId: "Chief" };
+  Object.assign(host, { work: true, update: { conflict: { current: theirs } } });
+  const view = await mount(el(ctx.Screen));
+  t.after(view.unmount);
+  const root = view.root.root;
+  await input(root.findByProps({ label: "Topic" }), "Launch day");
+  await press(root.findByType("Button" as never));
+  assert.deepEqual(ctx.calls, [["update", channel.id, { title: "Launch day" }, { title: "Launch" }]]);
+  const clash = root.findByType("Clash" as never);
+  assert.match(clash.props.theirs, /Liftoff/);
+  assert.match(clash.props.mine, /Launch day/);
+  host.update = theirs;
+  await act(async () => clash.props.use());
+  assert.deepEqual(ctx.calls[1], ["update", channel.id, { title: "Launch day" }, { title: "Liftoff" }]);
+});
+
+test("the entry points require live channel support, bot access, and the right to manage this chat", async t => {
   const { access } = setup();
   const Buttons = () => el("Buttons", { create: access.useCanCreateTopicChannel(), edit: access.useCanEditTopicChannel(channel) });
   const view = await mount(el(Buttons));
@@ -169,7 +231,7 @@ test("a concurrent edit and a primary switch cannot overwrite another channel", 
   t.after(view.unmount);
   const root = view.root.root;
   const button = () => root.findByType("Button" as never);
-  await input(root.findByProps({ label: "Name" }), "Revised");
+  await input(root.findByProps({ label: "Topic" }), "Revised");
   assert.equal(button().props.disabled, false);
   await act(async () => {
     useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...channel, title: "Changed elsewhere" }] } } as never);
@@ -181,19 +243,19 @@ test("a concurrent edit and a primary switch cannot overwrite another channel", 
   assert.deepEqual(ctx.calls, []);
 });
 
-test("a newly hidden agent stays in the draft until explicitly removed", async t => {
+test("a newly hidden bot stays in the draft until explicitly removed", async t => {
   const ctx = setup({ edit: true });
   const view = await mount(el(ctx.Screen));
   t.after(view.unmount);
   const root = view.root.root;
   const button = () => root.findByType("Button" as never);
-  await input(root.findByProps({ label: "Name" }), "Revised");
+  await input(root.findByProps({ label: "Topic" }), "Revised");
   await act(async () => {
     useApp.setState({ parts: { ...useApp.getState().parts, bots: bots.map(bot => ({ ...bot, hidden: bot.id === "Pip" })) } } as never);
   });
   assert.equal(button().props.disabled, true);
-  await press(root.findByProps({ title: "Agents" }));
-  await press(root.findByProps({ title: "Unavailable agent" }));
+  await press(root.findByProps({ title: "Bots" }));
+  await press(root.findByProps({ title: "Unavailable bot" }));
   assert.equal(button().props.disabled, true);
   await act(async () => ctx.alerts[0]());
   await press(button());

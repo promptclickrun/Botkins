@@ -390,23 +390,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "./workers": { useChildWork: () => useApp((state) => (state.parts.meta?.capabilities.includes("child-work-v1") ? (state.parts as { childWork?: unknown[] }).childWork : undefined)) },
   });
 
-  const channelsMod = phoneModule("../src/features/face/Channels", {
-    "expo-router": { router, useIsFocused: () => visibility(s => s.focused) },
-    "lucide-react-native": iconProxy,
-    "react-native": rn,
-    "@/features/chat/ChatBoard": boardMod,
-    "@/features/chat/navigate": navigate,
-    "@/features/chat/sections": sectionsMod,
-    "@/features/chat/threadItems": threadItemsMod,
-    "@/features/chat/threadsOrder": threadsOrderMod,
-    "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => canChat && capabilities.includes("topic-channel-v1") },
-    "@/state/hooks": hooks,
-    "@/state/prefs": { usePrefs: (select: (prefs: { backdrop: string }) => unknown) => select({ backdrop: "clean" }) },
-    "@/state/store": { useApp },
-    "@/state/useAppActive": { useAppActive: (enabled: boolean) => visibility(s => enabled && s.active) },
-    "@/ui": ui,
-  });
-  const element = el(channels ? channelsMod.default : listMod.default);
+  const element = el(listMod.default);
 
   async function show(wrap: (screen: ReturnType<typeof el>) => ReturnType<typeof el> = (screen) => screen) {
     const screen = await mount(wrap(element));

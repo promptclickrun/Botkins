@@ -136,6 +136,7 @@
     "mock-backend.mjs": "Dev mock.",
     "mock-bulk.mjs": "Dev mock.",
     "mock-catalog.mjs": "Dev mock.",
+    "mock-channels.mjs": "Dev mock.",
     "mock-hooks.mjs": "Dev mock.",
     "mock-images.mjs": "Dev mock.",
     "mock-prs.mjs": "Dev mock.",

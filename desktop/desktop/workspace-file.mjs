@@ -21,6 +21,8 @@ const projectFields = new Set([
   "id", "name", "description", "folder", "color", "todos", "artifacts", "lastUsed", "createdAt",
   "folders", "mode", "jobSetup",
   "coordinator", "brief", // "project-coordinator-v1" (desktop/coordinator.mjs)
+  "channel", "goals", "channelHistory", // "channel-work-v1" (desktop/channel-work.mjs)
+  "repo", // the GitHub repository a channel follows (desktop/channel-repo.mjs)
   "defaultPipelineId", // "task-pipelines-v1" (desktop/pipelines.mjs)
   "shipBypassRules", // opt-in ruleset bypass fallback for autonomous Ship PR merges
   "coordinatorBotId", // migrateCoordinator reads an early coordinator from this field.

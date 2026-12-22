@@ -40,12 +40,12 @@ test("the coordinator's model and thinking, when the person picks none", () => {
   assert.equal(coordinatorModel({ botId: "pip" }, "pip", base), undefined, "nothing set: the bot's own");
 });
 
-test("the project page leads Work with the Brief and has a Coordinator row in Settings", () => {
+test("the project page leads Work with the Brief and has a Lead row in Settings", () => {
   const project = { id: "p1", todos: [], brief: { text: "# Ship v2\nDetails" }, coordinator: { botId: "pip" } } as unknown as Project;
   const index = buildProjectIndex({ project, chats: [], live: {} as never, bots: [{ id: "pip", name: "Pip" }] as Bot[], settings: undefined, features: { jobs: true, projectChat: true, coordinator: true, artifacts: false, spaces: false, changes: false } });
   assert.deepEqual(index.work[0], { key: "brief", group: "work", title: "Brief", subtitle: "Ship v2" });
   assert.equal(index.work.find((row) => row.key === "jobs")?.title, "Worktree threads");
-  assert.deepEqual(index.settings[0], { key: "coordinator", group: "settings", title: "Coordinator", subtitle: "Pip" });
+  assert.deepEqual(index.settings[0], { key: "coordinator", group: "settings", title: "Lead", subtitle: "Pip" });
   const older = buildProjectIndex({ project, chats: [], live: {} as never, bots: [], settings: undefined, features: { jobs: true, projectChat: true, artifacts: false, spaces: false, changes: false } });
   assert.ok(!older.work.some((row) => row.key === "brief") && !older.settings.some((row) => row.key === "coordinator"), "an older computer has neither");
 });

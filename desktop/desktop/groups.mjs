@@ -74,6 +74,13 @@ export function topicChannelFields(ws, botIds, title, purpose = "", { current, c
 
 /** Topics keep per-member sessions even with one agent. A project's own chat can start with none. */
 export const isGroup = (chat) => chat?.projectChat === true || (Array.isArray(chat?.botIds) && chat.botIds.length >= groupMinimum(chat));
+/**
+ * A channel's own conversation: a topic channel's, or a project's. What a bot knows from its private chats, its
+ * memory and what it learned about the person among it, stays out of it, whoever is in it.
+ * `inTopicChannel` marks one member's view of a topic channel. It isn't `topicChannel` itself, because that also says
+ * whose default model the chat runs on, and a member's view names the member as its bot.
+ */
+export const isChannelChat = (chat) => !!(chat?.topicChannel || chat?.inTopicChannel || chat?.projectChat);
 /** The Copilot session id for one member of a group chat. */
 export const memberSessionId = (chat, botId) => (chat.topicChannel && chat.members?.[botId]?.sessionId) || chat.id + "-" + botId;
 

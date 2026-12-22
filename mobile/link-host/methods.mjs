@@ -124,6 +124,13 @@ export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTas
  * one view, and the owner's own note and resolve. `notebookArgs` cuts each to its shape; the computer checks each again.
  */
 export const PROJECT_NOTEBOOK = "project-notebook-v1";
+/**
+ * The shared work of a channel ("channel-work-v1"; desktop/channel-work.mjs). The first argument is always the channel:
+ * a project's id, or a topic channel's chat id (for `repositories`, which has no channel yet, any id of that computer). A change that started from something else than what is there now
+ * answers `{ conflict: { current } }` and writes nothing.
+ */
+export const CHANNEL_WORK = "channel-work-v1";
+export const CHANNEL_WORK_METHODS = ["repositories", "grow", "update", "saveGoal", "removeGoal", "saveBrief", "history", "restore", "attachRepo", "detachRepo", "syncRepo", "resolveConflict"].map((name) => "channelWork." + name);
 export const NOTEBOOK_METHODS = ["projectNotebook", "saveProjectNote", "resolveProjectNote"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
@@ -340,6 +347,8 @@ export const REMOTE_METHODS = new Set([
   "addProjectArtifact", "removeProjectArtifact", "projectArtifacts",
   // A project's notebook ("project-notebook-v1"): its working notes, and the owner's own.
   ...NOTEBOOK_METHODS,
+  // A channel's shared work ("channel-work-v1"): its bots and Lead, goals, Brief, history and repository.
+  ...CHANNEL_WORK_METHODS,
   // A channel's guest links ("channel-guests-v1"; guests.mjs).
   ...GUEST_METHODS,
   // Jobs from a project's page ("project-jobs-v1"): a prompt per bot, each in a chat and a git worktree of its own.
@@ -1715,7 +1724,7 @@ export function remoteArgs(method, args, context = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? guestArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? channelWorkArgs(method, args) ?? guestArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**
@@ -2900,6 +2909,53 @@ export function notebookArgs(method, args) {
   if (reason === undefined || reason === null || reason === "") return [project, note];
   if (!fits(reason, 200)) refuse("Keep the reason under 200 characters.");
   return [project, note, reason];
+}
+
+/** A channel's calls ("channel-work-v1"), cut to their shape: the channel's id, then what the call takes. */
+export function channelWorkArgs(method, args) {
+  if (!CHANNEL_WORK_METHODS.includes(method)) return null;
+  const id = (value, what) => (typeof value === "string" && value && value.length <= 200 && !value.includes("\0") ? value : refuse("This " + what + " no longer exists."));
+  const text = (value, max, what) => (typeof value === "string" && value.length <= max && !value.includes("\0") ? value : refuse("Keep " + what + " to " + max + " characters or fewer."));
+  const stamp = (value) => (value === undefined || Number.isFinite(value) ? value : refuse("Read this again before changing it."));
+  const channel = id(args[0], "channel");
+  const input = args[1];
+  const details = (value) => {
+    if (!plain(value)) refuse("Choose what to change.");
+    const out = {};
+    if (value.title !== undefined) out.title = text(value.title, 120, "the name");
+    if (value.purpose !== undefined) out.purpose = text(value.purpose, 2000, "the description");
+    if (value.leadId !== undefined) out.leadId = value.leadId === null ? null : id(value.leadId, "bot");
+    if (value.botIds !== undefined) out.botIds = Array.isArray(value.botIds) && value.botIds.length <= 32 ? value.botIds.map((bot) => id(bot, "bot")) : refuse("Choose this channel's bots.");
+    return out;
+  };
+  switch (method) {
+    case "channelWork.update":
+      return [channel, details(input), ...(args[2] == null ? [] : [details(args[2])])];
+    case "channelWork.saveGoal": {
+      if (!plain(input)) refuse("Write a goal first.");
+      return [channel, {
+        ...(input.id !== undefined && { id: id(input.id, "goal") }),
+        ...(input.text !== undefined && { text: text(input.text, 500, "a goal") }),
+        ...(input.done !== undefined && { done: input.done === true }),
+        ...(input.base !== undefined && { base: stamp(input.base) }),
+      }];
+    }
+    case "channelWork.removeGoal":
+      return [channel, id(input, "goal"), stamp(args[2] ?? undefined)];
+    case "channelWork.saveBrief":
+      return [channel, text(input, 20_000, "the brief"), ...(args[2] === undefined ? [] : [args[2] === null ? null : stamp(args[2])])];
+    case "channelWork.restore":
+      return [channel, id(input, "version")];
+    case "channelWork.attachRepo":
+      if (!plain(input)) refuse("Enter a GitHub repository as owner/repo or a GitHub URL.");
+      return [channel, { repository: text(input.repository, 512, "the repository"), ...(input.base !== undefined && { base: text(input.base, 250, "the branch") }) }];
+    case "channelWork.syncRepo":
+      return [channel, input === true];
+    case "channelWork.resolveConflict":
+      return [channel, id(input, "branch")];
+    default:
+      return [channel];
+  }
 }
 
 /**

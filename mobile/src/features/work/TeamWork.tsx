@@ -45,7 +45,7 @@ export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
   );
 }
 
-function Checklist({ project }: { project: Project }) {
+export function Checklist({ project }: { project: Project }) {
   const { colors } = useTheme();
   const prompt = useTextPrompt();
   const online = useOnline();
@@ -98,7 +98,7 @@ function SharedReview({ task, online }: { task: BotTask; online: boolean }) {
   </ReviewSheet>;
 }
 
-function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
+export function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
   const bots = useBots();
   const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived")
     .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
