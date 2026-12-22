@@ -16,7 +16,7 @@ type Box = { x: number; y: number; w: number; h: number };
 const boxOf = (r: DOMRect | Box): Box => ("w" in r ? r : { x: r.left, y: r.top, w: r.width, h: r.height });
 
 /** Elements a flight hides until its proxy lands, and the overlay it draws on. */
-type Flight = { layer: HTMLElement; proxy: HTMLElement | null; hidden: Set<HTMLElement>; tinted: Set<HTMLElement>; animations: Animation[]; timers: number[] };
+type Flight = { layer: HTMLElement; proxy: HTMLElement | null; sheet: HTMLElement | null; hidden: Set<HTMLElement>; tinted: Set<HTMLElement>; animations: Animation[]; timers: number[] };
 let active: Flight | null = null;
 
 /** Whether a handoff is drawing right now; Home skips its own entrance while one lands on it. */
@@ -28,19 +28,24 @@ export function motionAllowed(): boolean {
   return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** What a stopped flight had on screen: its face, and the color that was growing or shrinking. */
+type Sample = { face: Box; clip?: string; color?: string };
+
 /**
- * Ends the flight in progress and settles every element to its true state. Returns where the face
- * proxy was on screen at that instant, so the next flight can continue from there.
+ * Ends the flight in progress and settles every element to its true state. Returns what it was
+ * showing at that instant, so the next flight can continue from there.
  */
-export function interruptFlight(): Box | null {
+export function interruptFlight(): Sample | null {
   const flight = active;
   if (!flight) return null;
   active = null;
   const at = flight.proxy ? boxOf(flight.proxy.getBoundingClientRect()) : null;
+  const sheet = flight.sheet && getComputedStyle(flight.sheet);
+  const sample = at && at.w > 0 ? { face: at, ...(sheet && { clip: sheet.clipPath, color: sheet.backgroundColor }) } : null;
   for (const timer of flight.timers) window.clearTimeout(timer);
   for (const animation of flight.animations) animation.cancel();
   restore(flight);
-  return at && at.w > 0 ? at : null;
+  return sample;
 }
 
 function begin(): Flight {
@@ -49,13 +54,28 @@ function begin(): Flight {
   layer.setAttribute("aria-hidden", "true");
   layer.inert = true;
   document.body.appendChild(layer);
-  const flight: Flight = { layer, proxy: null, hidden: new Set(), tinted: new Set(), animations: [], timers: [] };
+  const flight: Flight = { layer, proxy: null, sheet: null, hidden: new Set(), tinted: new Set(), animations: [], timers: [] };
   active = flight;
+  document.addEventListener("visibilitychange", whenHidden);
   return flight;
 }
 
+/** A window that goes away takes the flight with it: coming back shows where it was going. */
+function whenHidden() {
+  if (document.visibilityState !== "visible") interruptFlight();
+}
+
+function show(flight: Flight) {
+  for (const el of flight.hidden) {
+    el.style.removeProperty("visibility");
+    el.removeAttribute("data-motion-held");
+  }
+  flight.hidden.clear();
+}
+
 function restore(flight: Flight) {
-  for (const el of flight.hidden) el.style.removeProperty("visibility");
+  document.removeEventListener("visibilitychange", whenHidden);
+  show(flight);
   for (const el of flight.tinted) el.style.removeProperty("background-color");
   flight.layer.remove();
 }
@@ -75,6 +95,8 @@ function tint(flight: Flight, el: HTMLElement, color: string) {
 function hide(flight: Flight, el: HTMLElement | null | undefined) {
   if (!el) return;
   el.style.visibility = "hidden";
+  // The proxy stands in for it, so the face underneath doesn't move either (visibleAnimation.ts).
+  el.setAttribute("data-motion-held", "");
   flight.hidden.add(el);
 }
 
@@ -123,6 +145,8 @@ function arcInto(from: Box, to: Box, lift: number): Keyframe[] {
     { transform: "translate(0px, 0px) scale(1)" },
   ];
 }
+
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
 /** The offset that takes a box fully out of `frame` through its nearest edge. */
 function exitVector(box: Box, frame: Box): [number, number] {
@@ -174,7 +198,7 @@ export function flyIntoChat({ roster, band, face, fill, wash, target }: EnterFli
   const ease = FACE_MOTION.ease;
   const frame = boxOf(roster.getBoundingClientRect());
   const bandBox = boxOf(band.getBoundingClientRect());
-  const faceBox = resumed ?? boxOf(face.getBoundingClientRect());
+  const faceBox = resumed?.face ?? boxOf(face.getBoundingClientRect());
 
   // A frozen copy of the roster, laid exactly over the real one.
   const copy = roster.cloneNode(true) as HTMLElement;
@@ -183,13 +207,17 @@ export function flyIntoChat({ roster, band, face, fill, wash, target }: EnterFli
   // The gaps the leaving bands open show the pressed band's color, which is about to fill the window.
   Object.assign(copy.style, { left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px", background: fill });
   flight.layer.appendChild(copy);
+  copy.scrollTop = roster.scrollTop;
   const id = band.dataset.faceBand;
   for (const other of copy.querySelectorAll<HTMLElement>("[data-face-band]")) {
     if (other.dataset.faceBand === id) {
       other.style.visibility = "hidden";
       continue;
     }
-    const [x, y] = exitVector(boxOf(other.getBoundingClientRect()), frame);
+    const from = boxOf(other.getBoundingClientRect());
+    // A long roster leaves only what was in view.
+    if (!overlaps(from, frame)) continue;
+    const [x, y] = exitVector(from, frame);
     track(flight, other.animate([{ transform: "translate(0,0)" }, { transform: `translate(${x}px, ${y}px)` }],
       { duration: 280, delay: 70, easing: ease, fill: "forwards" }));
   }
@@ -199,9 +227,10 @@ export function flyIntoChat({ roster, band, face, fill, wash, target }: EnterFli
   sheet.className = "face-flight-sheet";
   Object.assign(sheet.style, { left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px", background: fill });
   flight.layer.appendChild(sheet);
-  track(flight, sheet.animate([{ clipPath: inset(bandBox, frame) }, { clipPath: "inset(0px 0px 0px 0px)" }],
+  flight.sheet = sheet;
+  track(flight, sheet.animate([{ clipPath: resumed?.clip ?? inset(bandBox, frame) }, { clipPath: "inset(0px 0px 0px 0px)" }],
     { duration: 300, easing: ease, fill: "forwards" }));
-  track(flight, sheet.animate([{ backgroundColor: fill }, { backgroundColor: wash }],
+  track(flight, sheet.animate([{ backgroundColor: resumed?.color ?? fill }, { backgroundColor: wash }],
     { duration: 250, delay: 190, easing: "ease-out", fill: "forwards" }));
 
   // The face lifts and travels to the header; the live avatar appears where it lands.
@@ -224,8 +253,7 @@ export function flyIntoChat({ roster, band, face, fill, wash, target }: EnterFli
     flightAnimation.finished.then(() => {
       if (active !== flight) return;
       // Hand control back: the live avatar is visible before the overlay goes.
-      for (const el of flight.hidden) el.style.removeProperty("visibility");
-      flight.hidden.clear();
+      show(flight);
       const out = flight.layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: "ease-out", fill: "forwards" });
       track(flight, out);
       out.finished.then(() => finish(flight), () => {});
@@ -248,13 +276,14 @@ export function flyHome({ from, fill, wash, band }: ReturnFlight): void {
   if (!motionAllowed()) return;
   const flight = begin();
   const ease = FACE_MOTION.ease;
-  const start = resumed ?? boxOf(from.getBoundingClientRect());
+  const start = resumed?.face ?? boxOf(from.getBoundingClientRect());
   // Until Home has mounted, the header's face holds still over the wash.
   let proxy = makeProxy(flight, from, start);
   const sheet = document.createElement("div");
   sheet.className = "face-flight-sheet";
-  Object.assign(sheet.style, { left: "0px", top: "0px", width: innerWidth + "px", height: innerHeight + "px", background: wash });
+  Object.assign(sheet.style, { left: "0px", top: "0px", width: innerWidth + "px", height: innerHeight + "px", background: resumed?.color ?? wash, clipPath: resumed?.clip ?? "" });
   flight.layer.insertBefore(sheet, proxy);
+  flight.sheet = sheet;
   whenFound(flight, band, (target) => {
     if (!target) return finish(flight);
     const roster = target.closest<HTMLElement>("[data-face-roster]");
@@ -263,12 +292,14 @@ export function flyHome({ from, fill, wash, band }: ReturnFlight): void {
     const face = target.querySelector<HTMLElement>("[data-face-art]");
     if (roster) tint(flight, roster, fill);
     Object.assign(sheet.style, { left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" });
-    track(flight, sheet.animate([{ clipPath: "inset(0px 0px 0px 0px)", backgroundColor: wash }, { clipPath: inset(to, frame), backgroundColor: fill }],
+    track(flight, sheet.animate([{ clipPath: resumed?.clip ?? "inset(0px 0px 0px 0px)", backgroundColor: resumed?.color ?? wash }, { clipPath: inset(to, frame), backgroundColor: fill }],
       { duration: FACE_MOTION.reverse, easing: ease, fill: "forwards" }));
     // The rest of the roster returns from the edges it left through.
     if (roster) for (const other of roster.querySelectorAll<HTMLElement>("[data-face-band]")) {
       if (other === target) continue;
-      const [x, y] = exitVector(boxOf(other.getBoundingClientRect()), frame);
+      const at = boxOf(other.getBoundingClientRect());
+      if (!overlaps(at, frame)) continue;
+      const [x, y] = exitVector(at, frame);
       track(flight, other.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "translate(0,0)" }],
         { duration: 340, delay: 40, easing: ease, fill: "backwards" }));
     }
@@ -289,7 +320,7 @@ export function flyToProfile(face: HTMLElement, target: () => HTMLElement | null
   const resumed = interruptFlight();
   if (!motionAllowed()) return;
   const flight = begin();
-  const start = resumed ?? boxOf(face.getBoundingClientRect());
+  const start = resumed?.face ?? boxOf(face.getBoundingClientRect());
   const proxy = makeProxy(flight, face, start);
   whenFound(flight, target, (live) => {
     if (!live) return finish(flight);

@@ -34,11 +34,10 @@ function market() {
     "./data": {
       useTemplates: () => ({ supported: true, allowed: useViewer().allowed, value: [chief, writer] }),
       useMcpCatalog: () => ({ supported: true, allowed: useViewer().allowed, catalog: { entries: [] } }),
-      useFeaturedSkills: () => ({ supported: true, allowed: useViewer().allowed, value: [{ id: "mail", name: "Email cleanup", summary: "Organize emails" }] }),
       useRecipes: () => ({ supported: true, allowed: useViewer().allowed, recipes: [{ id: "email", title: "Email report", author: {}, tags: [] }] }),
     },
     "./Recipes": { RecipeCard: "RecipeCard" },
-    "./parts": {},
+    "./parts": {}, "./addons": { useAdded: () => [{ key: "app:notes", name: "Notes", state: "Sign-in isn't finished", tone: "warn" }], itemHref: item => "/market/item?key=" + item.key },
     "./art": { BotArt: "BotArt", useBotCover: () => ({ panel: ["one", "two"] }) },
   };
   const Market = phoneModule("../src/features/market/Market", {
@@ -52,6 +51,8 @@ test("Market keeps categories and search in reach, with separate details and set
   const screen = await mount(el(Market));
   t.after(screen.unmount);
   const root = screen.root.root;
+  const stuck = root.findAllByType("Row")[0].props;
+  assert.deepEqual([stuck.title, stuck.value], ["Notes", "Needs you"], "what needs the person leads");
   const categories = root.findByType("Menu").props;
   assert.ok(categories.actions.some(action => action.id === "personalities"));
   categories.onPressAction({ nativeEvent: { event: "personalities" } });
@@ -62,7 +63,7 @@ test("Market keeps categories and search in reach, with separate details and set
   const search = value => act(async () => root.findByType("SearchDock").props.onChangeText(value));
   await search("email");
   assert.equal(root.findAllByType("BotArt").length, 0);
-  assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), [writer.name, 'Search skills.sh for “email”', "Email report"]);
+  assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), [writer.name, "Email report"]);
   await search("report email");
   assert.ok(root.findAllByType("Row").some(row => row.props.title === "Email report"));
   await search("");
@@ -71,7 +72,7 @@ test("Market keeps categories and search in reach, with separate details and set
   // The feeds remain cached while the person loses access.
   await act(async () => useViewer.setState({ member: true, allowed: false }));
   const restricted = root.findByType("Menu").props;
-  assert.deepEqual(restricted.actions.map(item => item.id), ["apps"]);
+  assert.deepEqual(restricted.actions.map(item => item.id), ["added", "apps"]);
   restricted.onPressAction({ nativeEvent: { event: "hooks" } });
   assert.equal(opened.length, 3);
   await search("email");
