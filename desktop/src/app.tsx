@@ -42,6 +42,7 @@ import { inboxNeeds, visibleInboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
 import { useInboxDismissals } from "./useInboxDismissals";
 import { readStartScreen, START_SCREEN_EVENT } from "./startScreen";
+import ChannelsPage from "./face/ChannelsPage";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FaceProfile from "./face/FaceProfile";
@@ -157,10 +158,10 @@ function readSavedSideWidth(): number | null {
 // Work is three pages with tabs between them (Routines, Projects, Tasks); Activity and Usage open from its top.
 // With Spaces ("spaces-v1"), a space's page and All spaces take the Today page's place (src/SpacePage.tsx).
 // All is the side menu's last place: every place as a tile (src/AllPage.tsx).
-type Page = "Canvas" | "Home" | "Inbox" | "Bots" | "Today" | "Chats" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
+type Page = "Canvas" | "Home" | "Inbox" | "Bots" | "Today" | "Chats" | "Channels" | "Wiki" | "Market" | WorkTab | "Activity" | "Usage" | "Space" | "AllSpaces" | "All";
 const WORK_PAGES: Page[] = [...WORK_TABS, "Activity", "Usage"];
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
-type ChatPlace = "Chats" | "Home" | "Inbox";
+type ChatPlace = "Chats" | "Channels" | "Home" | "Inbox";
 const personalChat = (chat: Chat) =>
   !chat.hostDispatch && !chat.archived && (!chat.main || !!(chat.count ?? chat.messages.length)) && !chat.botIds && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 // Worked out once per list of chats (the window keeps the list as the same array until a chat changes).
@@ -369,7 +370,7 @@ function App() {
   // Thinking that grows shows only in its own chat (src/hotState.ts, subscribeLive): beside Threads
   // or on Main the window draws again for it only when it is the open chat's. Other pages may show
   // any turn's thinking, and hear of everyone's.
-  const liveWatch = page === "Chats" || page === "Home" ? chatId : "*";
+  const liveWatch = page === "Chats" || page === "Channels" || page === "Home" ? chatId : "*";
   const subscribeLive = useCallback((fn: () => void) => updates.subscribeLive(liveWatch, fn), [updates, liveWatch]);
   useSyncExternalStore(subscribeLive, () => updates.liveVersion(liveWatch));
   /** The space whose page is open (page "Space"). */
@@ -740,7 +741,7 @@ function App() {
     if (look) applyAppearance(look);
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
-  const chatVisible = inboxChat || page === "Chats" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
+  const chatVisible = inboxChat || page === "Chats" || page === "Channels" || page === "Home" || (page === "Projects" && visibleProjectChat === chatId);
   const onScreen = chatVisible && chatId && !modal ? chatId : null;
   const visibleThread = useRef(onScreen);
   visibleThread.current = onScreen;
@@ -1743,7 +1744,7 @@ function App() {
   const mainLens = page === "Home";
   // The list below the pinned destinations follows the current workspace.
   const sideContent: { label: string; node: ReactNode } | null =
-    hostDown || profileBot ? null
+    hostDown || profileBot || page === "Channels" ? null
     : canViewAgents && ((chat && (mainLens || workspaceProject)) || page === "Inbox" || page === "All" || page === "Wiki" || page === "Market" || page === "Today") ? {
         label: "Your bots",
         node: (
@@ -2104,7 +2105,8 @@ function App() {
             bot={deferredBot}
             backToInbox={fullInbox}
             threads={actions.showChats}
-            back={() => inboxChat ? setChatId("") : nav("Chats")}
+            backToChannels={deferredPage === "Channels"}
+            back={() => inboxChat ? setChatId("") : nav(deferredPage === "Channels" ? "Channels" : "Chats")}
             botSettings={() => settings("Bot")}
             prefill={prefill}
             pickModel={() => setModal("model")}
@@ -2224,6 +2226,17 @@ function App() {
                 {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
               </div>
             )}
+            {/* Face's Channels: topic channels only (src/face/ChannelsPage.tsx). */}
+            {deferredPage === "Channels" && (
+              <ChannelsPage
+                key={inboxSession(state)}
+                state={state}
+                actions={actions}
+                open={(id) => open(id, undefined, "Channels")}
+                created={(id) => openNew(id, "Channels")}
+                home={() => nav("Home")}
+              />
+            )}
             {deferredPage === "Home" && state.bots.length > 0 && (
               startScreen === "list" && canViewAgents ? <div className="page home-page">
                 <BotsSection state={state} actions={actions} className="main-column" />
@@ -2330,7 +2343,7 @@ function App() {
         <FaceMenu
           places={{
             ...(canViewAgents && { Bots: () => nav("Bots") }),
-            ...(placeAllowed("Chats") && { Channels: () => nav("Chats") }),
+            ...(placeAllowed("Chats") && { Channels: () => nav("Channels") }),
             ...(placeAllowed("Routines") && { Flows: () => routines() }),
             ...(placeAllowed("Market") && { Marketplace: () => nav("Market") }),
             Settings: () => settings("Overview"),
