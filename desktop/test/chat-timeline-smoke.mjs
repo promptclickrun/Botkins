@@ -102,7 +102,7 @@ try {
   await display("lines");
   // A finished turn is one quiet line above its reply: no chip, no card.
   const doneLine = page.locator(".work-story-line").first();
-  await expect(doneLine).toContainText("Worked");
+  await expect(doneLine).toContainText("Completed");
   await expect(doneLine).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".island-chip, .island-card, .timeline-fold-line")).toHaveCount(0);
   await expect(page.locator("article.user").filter({ hasText: "Continue with the second file" })).toBeVisible();
@@ -193,7 +193,7 @@ try {
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
   // Completed jobs stay in the open history without adding permanent counts to the summary.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
-  await expect(doneLine).toHaveText(/^Worked for \d+s$/);
+  await expect(doneLine).toHaveText(/^Completed · .*\d+s$/);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'Build in background' })).toContainText(/Done|Finished/i);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'File reader' })).toContainText(/Done|Finished/i);
   await doneLine.click();
@@ -215,7 +215,7 @@ try {
   // The toggle reveals foreground groups and the two inspector routes above Ripple.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
   await expect(page.locator(".turn-status-line, .island-chip")).toHaveCount(0);
-  const liveSegment = page.locator(".live-work .work-story-line");
+  const liveSegment = page.locator(".live-bubble > button");
   await expect(liveSegment).toBeVisible();
   await expect(page.locator('.cw-rail-seg.live, .cw-rail-seg[data-key="agents"]')).toHaveCount(0);
   await expect(page.locator('.live-work .ripple')).toBeVisible();
@@ -319,7 +319,7 @@ try {
   run.status = "Working";
   delete run.finished;
   // A fresh turn under way, with Work in chat Lines: no step rows and no thought rows in the chat,
-  // only the newest thought as it streams, and the bot's updates where they came.
+  // only the bot's updates where they came.
   run.id = randomUUID();
   for (const message of chat.messages) if (message.runId === runId) message.runId = run.id;
   await display("lines");
@@ -329,15 +329,15 @@ try {
     const close = page.getByRole("button", { name: "Close Studio" });
     if (await close.isVisible()) await close.click();
   };
-  // One headline of the newest thought: its sentence, without the full stop. Activity has the thought.
-  await expect(liveSegment.locator(".work-story-words")).toHaveText(secondThought.replace(/\.$/, ""));
+  // The bubble is the one live indicator: a thought is only in its log.
+  await expect(liveSegment).toHaveAttribute("aria-expanded", "false");
+  await expect(column).not.toContainText(secondThought);
   await expect(column).not.toContainText(titles[0]);
   await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);
   await expect(column.locator(".work-step-label, .island-card, .island-chip")).toHaveCount(0);
   // Off: nothing of the work in the chat while it runs; Ripple remains.
   await display("off");
-  await expect(liveSegment.locator(".work-story-words")).toHaveCount(0);
   await expect(liveSegment).toHaveCount(0);
   await expect(page.locator('.ripple')).toBeVisible();
   // Full opens while working and collapses on completion. Check the thoughts, a line for each stretch of work, and
@@ -351,11 +351,11 @@ try {
   await expect(column).toContainText("All done.");
   await expect(page.locator(".live-work")).toHaveCount(0);
   const line = column.locator(".work-story-line").last();
-  await expect(line).toHaveAccessibleName(/5 steps/);
+  await expect(line).toHaveAccessibleName(/5 actions/);
   await expect(line.locator(".work-story-failed")).toHaveText(/1 failed/);
   await expect(line).toHaveAttribute("aria-expanded", "false");
   await line.click();
-  assert.ok(inOrder(await column.innerText(), ["Worked for", "All done."]), "the line is above the answer");
+  assert.ok(inOrder(await column.innerText(), ["Completed", "All done."]), "the line is above the answer");
   const fullList = column.locator(".work-story-list").last();
   await expect(fullList.locator(".work-story-row.thought")).toHaveCount(2);
   await expect(fullList.locator(".work-story-row.failed")).toContainText("Failed check");

@@ -1,13 +1,12 @@
-// The status above Ripple opens the live trail. A finished reply uses the same groups
-// of calls and rows for each helper, worker and background command.
+// The log the typing bubble opens. A finished turn's line uses the same groups of calls and rows for
+// each helper, worker and background command.
 // No React Native imports, so tests/work-trail.test.ts runs it.
 import type { Run, Step } from "@/link/types";
-import type { LiveUpdate } from "./turn";
 import type { FoldEntry } from "./fold";
-import { isBridgeWrapperTool, isLookupStep, stepHeadline } from "./activityModel";
-import { crewOf, storySteps } from "./activityStory";
+import { classifyStep, isBridgeWrapperTool, isLookupStep } from "./activityModel";
+import { crewOf, isBackground, storySteps } from "./activityStory";
 import { type ChildWorkRow, type ChildWorkStatus, filterRunForWorkerLedger, previewWords, waitingReasonWords, workerTree } from "./childWork";
-import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
+import { activeCalls } from "./liveMark";
 
 /** One row for work the turn started beside its own: a worker the computer lists, a helper, or a command it left running. */
 export type WorkRow = {
@@ -29,26 +28,19 @@ export type WorkCounts = { running: number; waiting: number; failed: number };
 
 const STATUS: Record<string, ChildWorkStatus> = { Running: "running", Done: "done", Failed: "failed", Stopped: "stopped" };
 
-/**
- * The fallback when there is no thought headline: the bot's own call under way (with Tool calls on), else what it
- * says it is doing, else "Working". Never a helper's call or a background command: those are rows.
- */
-export function liveAction(run: Run | undefined, { intent, tools }: { intent?: string; tools: boolean }): string {
-  const step = tools ? foregroundStep(run?.steps) : undefined;
-  if (step) return stepHeadline(step);
-  return intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "") || "Working";
-}
+/** The turn's own calls under way, oldest first: the bubble's marks, and the log's last rows. */
+export const liveCalls = (run: Run | undefined): Step[] =>
+  activeCalls(run?.steps).filter(step => !isBackground(step) && (!!classifyStep(step) || isLookupStep(step)));
 
-/** The bot's own calls for the trail's groups, in order: the call under way is the trail's last line while the turn runs (`live`). */
+/** The bot's own calls for the log's groups, in order. While the turn runs (`live`) those under way have rows of their own. */
 export function trailSteps(run: Run, live: boolean): Step[] {
-  const now = live ? foregroundStep(run.steps) : undefined;
-  return storySteps(run.steps, run).filter((step) => step !== now && !isBridgeWrapperTool(step.name) && !(isLookupStep(step) && step.status !== "Failed"));
+  const now = new Set(live ? liveCalls(run) : []);
+  return storySteps(run.steps, run).filter((step) => !now.has(step) && !isBridgeWrapperTool(step.name) && !(isLookupStep(step) && step.status !== "Failed"));
 }
 
-/** Interleave thoughts and calls as in the reply fold. The active call gets its own detail row. */
-export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback?: string, updates: LiveUpdate[] = []): FoldEntry[] {
+/** Interleave thoughts and calls as in the finished turn's line. What the bot said is in the chat as replies. */
+export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback?: string): FoldEntry[] {
   const entries = [
-    ...updates.map(({ at, key, text }) => ({ at, entry: { kind: "text" as const, key, text } })),
     ...(reasoning ?? []).filter(thought => thought.text.trim()).map(thought => ({
       at: thought.started, entry: { kind: "thought" as const, key: "t" + thought.id, text: thought.text },
     })),
@@ -101,7 +93,7 @@ export function workCounts(rows: readonly WorkRow[]): WorkCounts {
   return { running: count("running"), waiting: count("waiting"), failed: count("failed") };
 }
 
-/** The quiet second line above Ripple: "2 in background". Waiting work says so on its own, in the warning colour. */
+/** Said with the bubble: "2 in background". */
 export const backgroundWords = (counts: WorkCounts): string => (counts.running ? counts.running + " in background" : "");
 
 export const needsYouWords = (waiting: number): string => (waiting ? waiting + (waiting === 1 ? " needs you" : " need you") : "");
@@ -113,20 +105,20 @@ export function workAlerts(rows: readonly WorkRow[], visibleRequests: ReadonlySe
 }
 
 /**
- * The line above a finished turn's reply: "Worked for 42s", its failures (the turn's own and its
- * workers'), and the work it started that still runs or waits after the reply.
+ * The line above a finished turn's reply: "Completed · 3 actions · 1 update", its failures (the
+ * turn's own and its workers'), and the work it started that still runs after the reply. Work that
+ * waits on the person, or failed, has a row of its own outside the line, and the line says so.
  */
 export function workedLine(
-  fold: { lead: string; count: string; failed: string; spoken: string },
+  fold: { lead: string; failed: string; spoken: string },
   counts: WorkCounts,
-): { lead: string; failed: string; running: string; waiting: string; spoken: string } {
-  const lead = fold.lead.replace(/^Worked /, "Worked for ") || fold.count || "Show work";
+): { lead: string; failed: string; running: string; spoken: string } {
+  const attention = (words: string) => counts.waiting || counts.failed ? words.replace(/^Completed/, "Needs attention") : words;
   const failures = (Number.parseInt(fold.failed, 10) || 0) + counts.failed;
   const failed = failures ? failures + " failed" : "";
   const running = counts.running ? counts.running + " still running" : "";
-  const waiting = needsYouWords(counts.waiting);
-  // The turn's own words (its time said in full), with its failures counted again with its workers'.
-  const said = fold.spoken.replace(/^Worked /, "Worked for ").split(", ").filter((part) => part !== fold.failed);
-  const spoken = [...said, failed, running, waiting].filter(Boolean).join(", ");
-  return { lead, failed, running, waiting, spoken };
+  // The turn's own words, with its failures counted again with its workers'.
+  const said = attention(fold.spoken).split(", ").filter((part) => part !== fold.failed);
+  const spoken = [...said, failed, running, needsYouWords(counts.waiting)].filter(Boolean).join(", ");
+  return { lead: attention(fold.lead), failed, running, spoken };
 }

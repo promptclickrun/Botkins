@@ -1,6 +1,6 @@
 // A turn's work in the conversation, on the desktop app and the phone: "Work in chat" (the
 // owner's pick, 2026-12-09, direction C of the work-display mockups). A finished turn is one quiet
-// line above its reply ("Worked for 2m 14s"); opened, it is a short list on a hairline: each
+// line above its reply ("Completed · 3 actions"); opened, it is a short list on a hairline: each
 // thought as one muted line, and between two thoughts one line for the whole stretch of work
 // ("Read 3 files, searched files"), with the stretch's time. A failed step is never folded into a
 // stretch's words: it is a line of its own, with what failed. So a 40-step turn with three thoughts
@@ -222,41 +222,47 @@ export function storyLines(entries: readonly StoryEntry[], words: StepWords): St
 
 /** How a turn ended when it didn't finish. */
 export type WorkEnding = "failed" | "timed-out" | "interrupted" | "stopped";
-const ENDED: Record<WorkEnding, string> = { failed: "Failed", "timed-out": "Timed out", interrupted: "Interrupted", stopped: "Stopped" };
 
 /**
- * The folded line above a reply: "Worked 2m 14s · 8 steps", "· 1 failed" (the app draws it in the
- * danger colour), "Stopped after 3m 10s · 14 steps" for a turn that ended badly, "Thought for 9s"
- * for a turn that only thought. `extra` is said after it ("2 helpers finished").
+ * The folded line above a reply: "Completed · 3 actions · 1 update · 42s". It leads with "Stopped" or
+ * "Needs attention" when that is how the turn ended. `failed` ("1 failed") is drawn in the danger
+ * colour, and `extra` is said last ("2 still running"). The time is left out when nobody knows it.
  */
-export function workLine(facts: { took?: number; steps: number; failed: number; ending?: WorkEnding; onlyThinking?: boolean; extra?: string }): {
+export function workLine(facts: { took?: number; actions: number; updates: number; failed: number; ending?: WorkEnding; attention?: boolean; extra?: string }): {
   lead: string;
-  count: string;
   failed: string;
   text: string;
   spoken: string;
 } {
-  const { took, steps, failed, ending, onlyThinking, extra } = facts;
+  const { took, actions, updates, failed, ending, attention, extra = "" } = facts;
   const timed = typeof took === "number" && took > 0;
-  const lead = ending
-    ? ENDED[ending] + (timed ? " after " + workTime(took) : "")
-    : timed
-      ? (onlyThinking ? "Thought for " : "Worked ") + workTime(took)
-      : "";
-  const spokenLead = ending ? ENDED[ending] + (timed ? " after " + spokenTime(took) : "") : timed ? (onlyThinking ? "Thought for " : "Worked ") + spokenTime(took) : "";
-  const count = steps ? unit(steps, "step") : "";
+  const state = ending === "stopped" ? "Stopped" : ending || attention ? "Needs attention" : "Completed";
+  const said = [state, actions ? unit(actions, "action") : "", updates ? unit(updates, "update") : ""];
   const failedText = failed ? failed + " failed" : "";
-  const parts = [lead, count, failedText, extra ?? ""].filter(Boolean);
-  const text = parts.join(" · ") || "Show work";
-  const spoken = [spokenLead, count, failedText, extra ?? ""].filter(Boolean).join(", ") || "Show work";
-  return { lead, count, failed: failedText, text, spoken };
+  const lead = [...said, timed ? workTime(took) : ""].filter(Boolean).join(" · ");
+  return {
+    lead,
+    failed: failedText,
+    text: [lead, failedText, extra].filter(Boolean).join(" · "),
+    spoken: [...said, timed ? spokenTime(took) : "", failedText, extra].filter(Boolean).join(", "),
+  };
+}
+
+/**
+ * The failed calls a turn that didn't complete stopped on: nothing succeeded after them. They stay
+ * outside the fold. A turn that completed went on past its failures, so its line only counts them.
+ */
+export function stuckSteps<S extends { status: string }>(steps: readonly S[], ending: WorkEnding | undefined): S[] {
+  if (!ending || ending === "stopped") return [];
+  const done = steps.map(step => step.status).lastIndexOf("Done");
+  return steps.slice(done + 1).filter(step => step.status === "Failed");
 }
 
 // ── Settings › Chat › Work in chat ───────────────────────────────────────────────────────────────
 
 /**
- * Live work only. Off keeps the dots, Lines shows the current activity, Full opens
- * the trail. Every completed turn starts collapsed.
+ * Live work only. Off keeps the dots, Lines keeps the log closed until it is
+ * asked for, Full opens it. Every completed turn starts collapsed.
  */
 export type WorkInChat = "off" | "lines" | "full";
 export const WORK_IN_CHAT: readonly WorkInChat[] = ["off", "lines", "full"];

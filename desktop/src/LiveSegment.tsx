@@ -1,17 +1,23 @@
-// Keep Ripple mounted across tool changes, interim text and disclosure toggles. No clock:
-// the only periodic work here is Ripple's own visibility-gated motion.
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+// Keep Ripple mounted across tool changes, interim text and disclosure toggles. The bubble is the
+// turn's one live indicator and its control: it shows the marks of the calls under way beside its
+// dots, and opens the log above it. A screen reader hears the call's words in its name. No clock: the
+// only periodic work here is Ripple's own visibility-gated motion.
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { Globe, Images, MapPin } from "lucide-react";
-import { classifyStep, isLookupStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
-import { activeThoughtHeadline, storySteps } from "./activityStory";
+import { classifyStep, isLookupStep, parseStepInput, type StepKind, stepHeadline, summarizeSteps } from "./activityModel";
+import { isBackground, storySteps } from "./activityStory";
+import { APP_ICONS } from "./appIcons.generated";
+import { BotAvatar } from "./Avatar";
 import { BrandIcon } from "./BrandIcon";
 import { brandId, toolLine } from "./shared/chatActivity";
 import { KindIcon } from "./ChatActivity";
-import { foregroundStep } from "./shared/contextRail";
-import type { Run, Step } from "./types";
+import { activeCalls, groupMarks, type LiveMark, liveMark } from "./shared/liveMark";
+import type { Bot, Run, Step } from "./types";
 import type { WorkInChat } from "./shared/workStory";
-import { type StoryNote, turnStory, WorkHistory } from "./WorkStory";
+import { type StoryNote, turnStory, useLineOpen, WorkCall, WorkHistory } from "./WorkStory";
 import { runningJobs, WorkJobs, type WorkJob } from "./WorkJobs";
+import { RippleMarks } from "./Ripple";
+import "./live-tool.css";
 
 function actionWords(step: Step) {
   const kind = classifyStep(step);
@@ -24,67 +30,88 @@ function actionWords(step: Step) {
   return stepHeadline(step) || summarizeSteps([step], { running: true }) || "Working";
 }
 
-const NO_UPDATES: readonly StoryNote[] = [];
+/** An icon this app has for a site or service. */
+const iconOf = (name: string) => {
+  const id = brandId(name);
+  return Object.hasOwn(APP_ICONS, id) ? id : undefined;
+};
 
-export function LiveSegment({ work, thinking, latestUpdate, updates = NO_UPDATES, run, jobs, openJob, open, showThinking, showTools, writing, intent, children }: {
+function MarkIcon({ mark, bots }: { mark: LiveMark; bots: readonly Bot[] }) {
+  if (mark.kind === "bot") return <BotAvatar bot={bots.find(bot => bot.id === mark.botId)} size={20} />;
+  if (mark.kind === "app") return <BrandIcon id={mark.id} name={mark.name} size={20} />;
+  const Icon = mark.tool === "images" ? Images : mark.tool === "places" ? MapPin : mark.tool === "web" ? Globe : undefined;
+  return Icon ? <Icon size={18} /> : <KindIcon kind={mark.tool as StepKind} size={18} />;
+}
+
+const NO_NOTES: readonly StoryNote[] = [];
+
+export function LiveSegment({ lineKey, work, thinking, run, bots, jobs, openJob, open, showThinking, showTools, intent, children }: {
+  /** The finished turn's line has the same key (WorkStory: its chat and run), so a log opened by hand stays open. */
+  lineKey: string;
   work: WorkInChat;
   thinking?: string;
-  latestUpdate?: number;
-  updates?: readonly StoryNote[];
   intent?: string;
   run?: Run;
+  bots: readonly Bot[];
   jobs: readonly WorkJob[];
   openJob: (job: WorkJob) => void;
   open: (key?: string) => void;
   showThinking: boolean;
   showTools: boolean;
-  writing: boolean;
+  /** Ripple. */
   children: ReactNode;
 }) {
-  const [choice, setChoice] = useState<{ key: string; open: boolean }>();
-  const visible = !writing && work !== "off";
+  const [chosen, flip] = useLineOpen(lineKey, work === "full");
+  const historyId = useId();
+  const visible = work !== "off";
   const steps = useMemo(() => visible && run && showTools ? storySteps(run.steps, run) : [], [visible, run, showTools]);
-  const active = foregroundStep(steps.filter(step => step.finished == null));
+  // An ask to another bot counts here, though the log leaves it to its divider.
+  const active = useMemo(() => visible && run && showTools
+    ? activeCalls(run.steps).filter(step => !isBackground(step) && (classifyStep(step) || isLookupStep(step)))
+    : [], [visible, run, showTools]);
   const running = showTools ? runningJobs(jobs) : 0;
-  const boundary = latestUpdate == null ? active?.started : Math.max(latestUpdate, active?.started ?? 0);
-  const headline = visible && showThinking ? activeThoughtHeadline(run?.reasoning, thinking, boundary) : "";
-  const expandable = visible && !!run && !!(steps.length || (showTools && jobs.length) || updates.length ||
-    (showThinking && (thinking || run.reasoning?.some(item => item.text.trim()))));
-  const key = work + ":" + run?.id;
-  const expanded = expandable && (choice?.key === key ? choice.open : work === "full");
-  const story = useMemo(() => {
-    if (!expanded || !run) return null;
-    const source = !run.reasoning?.length && thinking
-      ? { ...run, reasoning: [{ id: "live", text: thinking, started: run.time }] } : run;
-    return turnStory(source, updates, [], undefined, { thinking: showThinking, tools: showTools });
-  }, [expanded, run, thinking, updates, showThinking, showTools]);
+  const expandable = visible && !!run && (steps.length > 0 || active.length > 0 || (showTools && jobs.length > 0) ||
+    (showThinking && (!!thinking?.trim() || !!run.reasoning?.some(thought => thought.text.trim()))));
+  const expanded = expandable && chosen;
   const history = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const story = useMemo(() => {
+    if (!expanded || !run) return null;
+    const source = !run.reasoning?.length && thinking?.trim() ? { ...run, reasoning: [{ id: "live", text: thinking, started: run.time }] } : run;
+    // The bot's updates are in the chat as replies: the log doesn't repeat them.
+    return turnStory(source, NO_NOTES, NO_NOTES, step => active.includes(step), { thinking: showThinking, tools: showTools });
+  }, [expanded, run, thinking, active, showThinking, showTools]);
   useLayoutEffect(() => {
-    if (!story) follow.current = true;
-    else if (history.current && follow.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [story]);
-  const update = intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "").trimEnd();
-  const action = active && toolLine(active, actionWords(active));
-  const Icon = action?.icon === "images" ? Images : action?.icon === "places" ? MapPin : action?.icon === "web" ? Globe : undefined;
-  const label = !visible ? "" : headline || action?.label || update || (showThinking ? "Thinking" : expandable ? "Working" : "");
+    if (expanded && follow.current && history.current) history.current.scrollTop = history.current.scrollHeight;
+  }, [expanded, story, jobs]);
+
+  const lines = active.map(step => ({ step, line: toolLine(step, actionWords(step)) }));
+  const marks = lines.map(({ step, line }) => liveMark(step, { run, bots, line, iconOf, tool: classifyStep(step) ?? "search-files" }));
+  const { shown, more } = groupMarks(marks);
+  const now = marks.at(-1);
+  const said = intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "");
+  const words = !visible ? "Working" : now ? (now.kind === "bot" ? "Asking " + now.name : lines.at(-1)!.line.label) : said || "Working";
+  const name = [words, active.length > 1 && active.length + " calls under way", running > 0 && running + " in background"].filter(Boolean).join(", ");
   return <div className={"live-work" + (expanded ? " expanded" : "")}>
-    {story && run && <div className="live-work-history" ref={history} onScroll={({ currentTarget: el }) => {
+    {story && run && <div className="live-work-history" id={historyId} ref={history} onScroll={({ currentTarget: el }) => {
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20;
     }}>
       <WorkHistory story={story} run={run} open={open} />
+      {(active.length > 0 || said) && <div className="live-work-now">
+        {active.length ? active.map(step => <WorkCall key={step.id} step={step} run={run} open={open} />) : <p>{said}</p>}
+      </div>}
       {showTools && <WorkJobs jobs={jobs} open={openJob} />}
       <button type="button" className="work-story-log" onClick={() => open()}>Log ↗</button>
     </div>}
-    {expandable ? <button type="button" className="work-story-line" aria-expanded={expanded} aria-live="polite" onClick={() => setChoice({ key, open: !expanded })}>
-      {action?.marks.length ? (
-        <span className="live-sources" title={action.marks.join(", ")}>
-          {action.marks.map(mark => <BrandIcon key={mark} name={mark} id={brandId(mark)} size={17} />)}
-        </span>
-      ) : Icon ? <Icon size={15} aria-hidden="true" /> : active && <KindIcon kind={classifyStep(active) ?? "tool"} size={14} />}
-      <span className="work-story-words" title={label}>{label}</span>
-      {!expanded && running > 0 && <span className="work-story-time">· {running} in background</span>}
-    </button> : label && <span className="live-work-label work-story-words" role="status" title={label}>{label}</span>}
-    {children}
+    <div className="live-bubble">
+      <RippleMarks value={{ key: shown.map(mark => mark.key).join(" ") + "+" + more, icons: shown.map(mark => ({ key: mark.key, icon: <MarkIcon mark={mark} bots={bots} /> })), more }}>{children}</RippleMarks>
+      {expandable
+        ? <button type="button" aria-label={name} aria-expanded={expanded} aria-controls={expanded ? historyId : undefined}
+          title={expanded ? "Hide activity" : "Show activity"} onClick={flip} />
+        : <span className="visually-hidden">{name}</span>}
+    </div>
   </div>;
 }
+
+/** The bubble's place while the computer that runs the turn can't be reached. */
+export const Reconnecting = () => <p className="live-reconnecting" role="status">Reconnecting…</p>;

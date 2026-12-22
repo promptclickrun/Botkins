@@ -84,7 +84,8 @@ test("every infinite animation loop under src reads useMotion", () => {
 
 test("chat motion uses gated native animations without JS frames or independent timers", () => {
   const uses: Record<string, RegExp | null> = {
-    "features/chat/LiveStatus.tsx": /<Shimmer on/,
+    "features/chat/LiveSegment.tsx": null,
+    "features/chat/Ripple.tsx": null,
     "features/chat/AgentMessageRail.tsx": /<BreathDot /,
     "features/chat/RequestPanel.tsx": null,
     "features/chat/TodoList.tsx": /<TurningRing /,

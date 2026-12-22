@@ -107,7 +107,7 @@ const artifactDataStub = {
   useMessageLinks: fakeUseMessageLinks,
 };
 
-const { Aside, UpdateBody } = phoneModule("../src/features/chat/Aside", {
+const { UpdateBody } = phoneModule("../src/features/chat/Aside", {
   "react-native": native,
   "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle", Path: "Path" },
   "@/state/chatPrefs": prefs,
@@ -129,9 +129,8 @@ const { TurnText } = phoneModule("../src/features/chat/LiveTurn", {
   "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Working" },
   "@/state/store": { useApp: (sel: (s: Record<string, unknown>) => unknown) => sel({ parts: {}, texts: {}, running: {} }) },
   "@/ui": uiStub,
-  "./Aside": { Aside },
-  "./liveDisplay": { liveTurnDisplay: () => ({ stream: "" }) },
-  "./LiveThought": { LiveThought: "LiveThought" },
+  "@/features/artifacts/data": artifactDataStub,
+  "@/features/artifacts/ArtifactBits": artifactBitsStub,
   "./turn": { resolveLiveBody: () => ({ text: "", thinking: "" }), segmentThinking: () => "" },
 });
 
@@ -148,11 +147,10 @@ test("a long inline update displays every paragraph without a message-level togg
   t.after(screen.unmount);
   const body = screen.root.root.findByType("Markdown" as never);
   assert.equal(body.props.text, longUpdate);
-  assert.equal(body.props.foldCode, false);
   assert.equal(screen.root.root.findAllByType("Tap" as never).length, 0);
 });
 
-test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim updates (during and after a run) and keep unknown paths as text", async (t) => {
+test("mobile TurnText renders InlineMedia for known MEDIA: in interim updates (during and after a run) and keep unknown paths as text", async (t) => {
   const interimText = [
     "Here is the screenshot:",
     `MEDIA:${knownShot.path}`,
@@ -200,13 +198,12 @@ test("mobile TurnText and Aside render InlineMedia for known MEDIA: in interim u
       messages: [ask, interim, newer, chart], from: 0, runs: {}, running: liveRun,
       live: { stream: "" }, timeline: true, group: false, prefs: { work, updates: true },
     });
-    assert.deepEqual(next.flatMap(item => item.kind === "text" ? [item.text] : []), work === "off" ? [] : [newer.text]);
+    assert.deepEqual(next.flatMap(item => item.kind === "text" ? [item.text] : []), work === "off" ? [] : [interim.text, newer.text]);
     const files = next.flatMap(item => item.kind === "message" && item.key.startsWith("im") ? [item.message.text] : []);
-    assert.equal(files.length, 2);
-    assert.ok(files[0].includes(knownShot.path) && files[0].includes(knownPdf.path));
-    assert.ok(files[1].includes("/tmp/chart.png"));
-    const status = next.find(item => item.kind === "live");
-    if (work !== "off") assert.deepEqual(status?.updates?.map(note => note.text), ["Here is the screenshot:"]);
+    // An update that reads as a reply draws its own files; each file shows once.
+    assert.equal(files.length, work === "off" ? 2 : 1);
+    if (work === "off") assert.ok(files[0].includes(knownShot.path) && files[0].includes(knownPdf.path));
+    assert.ok(files.at(-1)!.includes("/tmp/chart.png"));
   }
 
   // After the run completes, its work folds to the turn's line; the attachments stay in the chat as a row of their own.

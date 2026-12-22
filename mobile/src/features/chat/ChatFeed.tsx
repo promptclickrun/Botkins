@@ -18,7 +18,7 @@ import { space, T, Tap, useTheme } from "@/ui";
 import { useScrollGate } from "@/ui/useScrollGate";
 import { FeedWidth } from "./feedLook";
 import { ChatMotion } from "@/ui/chatMotion";
-import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
+import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, placeAfterFold, wantsEarlierPage } from "./feedModel";
 import { FeedTouch } from "./FeedTouch";
 import { Ripple } from "./Ripple";
 import { type ChatPosition, type createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, shouldResumeLatest } from "./scroll";
@@ -32,6 +32,7 @@ const ROW = { paddingBottom: FEED.GAP } as const;
 const FOOTER = { paddingBottom: FEED.GAP } as const;
 const keyOf = (row: FeedRow) => row.key;
 const NONE_TOUCHED: ReadonlySet<string> = new Set();
+const NONE_IN_VIEW: readonly string[] = [];
 
 /** A fold that opened or closed: where its line was and is, and where its end is, in the window. */
 export type FeedFoldHold = (place: { was: number; top: number; bottom: number }) => void;
@@ -50,8 +51,8 @@ export type ChatFeedProps = {
   ref?: Ref<ChatFeedHandle>;
   rows: readonly FeedRow[];
   /** Present for the turn, independent of which rows the timeline currently has. */
-  ripple?: "active" | "still";
-  /** What goes with Ripple at the end of the list: the turn's expandable status above it (LiveSegment.tsx). Ripple stays last. */
+  ripple?: "active" | "still" | "offline";
+  /** What goes with Ripple at the end of the list: its log above it, or the words shown while offline (LiveSegment.tsx). */
   work?: (ripple: ReactNode) => ReactNode;
   /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
   renderRow: (row: FeedRow, continues: boolean) => ReactNode;
@@ -185,6 +186,17 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
     measureNewest();
   }, [now, trackNewest, measureNewest]);
 
+  // A turn that closes folds its updates. If they were all the reader could see, go to their line.
+  const drawn = useRef({ rows, inView: NONE_IN_VIEW });
+  useLayoutEffect(() => {
+    const { rows: before, inView } = drawn.current;
+    drawn.current.rows = rows;
+    if (before === rows || held.current.position === "latest" || !now.shown) return;
+    const key = placeAfterFold(before, rows, inView);
+    const index = key ? rows.findIndex((row) => row.key === key) : -1;
+    if (index >= 0) void list.current?.scrollToIndex({ index, viewPosition: 0, viewOffset: held.current.room.top, animated: false });
+  }, [rows, now]);
+
   // Earlier messages: asked for once the list has landed, as the reader nears the top, and again a
   // moment after a page arrived if they are still near it.
   useEffect(() => {
@@ -294,6 +306,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
               viewabilityConfig={VIEWABILITY}
               onViewableItemsChanged={(info) => {
                 measureNewest();
+                drawn.current.inView = info.viewableItems.map(({ key }) => key);
                 viewport.onViewableItemsChanged(info);
               }}
               onItemSizeChanged={({ itemKey, size }) => latest.measure(itemKey, Math.max(0, size - FEED.GAP))}

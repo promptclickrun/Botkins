@@ -155,7 +155,7 @@ export function createFeedTimeline() {
         if (same) for (let k = 0; k < was!.messages.length; k++) if (was!.messages[k] !== messages[start + k]) { same = false; break; }
         if (same) for (let k = 0; k < was!.ids.length; k++) if (was!.runs[k] !== runOf(was!.ids[k]) || (legacy && was!.marks[k] !== input.marks?.[was!.ids[k]])) { same = false; break; }
         // The last stretch also holds the turn under way and what the person can try again.
-        if (same && tail) same = before!.running === running && before!.writing === input.writing && before!.live?.stream === input.live?.stream && before!.live?.thinking === input.live?.thinking && !!before!.livePlaceholder === !!input.livePlaceholder;
+        if (same && tail) same = before!.running === running && before!.live?.stream === input.live?.stream && before!.live?.thinking === input.live?.thinking && !!before!.livePlaceholder === !!input.livePlaceholder;
         if (same) {
           next.push(was!);
           continue;

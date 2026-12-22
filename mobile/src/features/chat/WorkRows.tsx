@@ -16,7 +16,8 @@ import { isLookupStep } from "./activityModel";
 import { stepKind, stepLabel } from "./turn";
 import { StepDetailBody } from "./RunActivity";
 
-const ICONS: Record<string, LucideIcon> = {
+export const KIND_ICONS: Record<string, LucideIcon> = {
+  tool: Wrench,
   command: SquareTerminal,
   read: Eye,
   write: FilePlus,
@@ -36,7 +37,7 @@ const ICONS: Record<string, LucideIcon> = {
 export function stepIcon(step: Pick<Step, "name" | "source">): LucideIcon {
   if (step.source) return Plug;
   if (isLookupStep(step)) return Search;
-  return ICONS[stepKind(step)] ?? Wrench;
+  return KIND_ICONS[stepKind(step)] ?? Wrench;
 }
 
 /** A step's row height. */

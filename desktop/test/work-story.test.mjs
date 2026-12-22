@@ -4,7 +4,7 @@
 // choices (Steps and Thinking). The phone runs these same cases (mobile/tests/desktop-shared.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { errorExcerpt, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
+import { errorExcerpt, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, stuckSteps, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
 import { CHAT_DISPLAY_SWITCHES_CAP, CHAT_WORK, WORK_PAIRS, chatDisplayField, cleanChatDisplay } from "../desktop/link/settings-sync.mjs";
 
 const T0 = 1_700_000_000_000;
@@ -111,22 +111,28 @@ test("a stretch still running has no time yet", () => {
   assert.equal(line.spoken, "Ran a command, running");
 });
 
-test("the folded line: time, steps, failures, a turn that ended badly, and what a screen reader hears", () => {
-  const done = workLine({ took: 134_000, steps: 8, failed: 0 });
-  assert.deepEqual([done.lead, done.count, done.failed, done.text], ["Worked 2m 14s", "8 steps", "", "Worked 2m 14s · 8 steps"]);
-  assert.equal(done.spoken, "Worked 2 minutes 14 seconds, 8 steps");
-  const failed = workLine({ took: 62_000, steps: 6, failed: 1 });
-  assert.equal(failed.text, "Worked 1m 2s · 6 steps · 1 failed");
+test("the folded line: how the turn ended, actions, updates, time, failures, and what a screen reader hears", () => {
+  const done = workLine({ took: 134_000, actions: 3, updates: 1, failed: 0 });
+  assert.equal(done.text, "Completed · 3 actions · 1 update · 2m 14s");
+  assert.equal(done.spoken, "Completed, 3 actions, 1 update, 2 minutes 14 seconds");
+  const failed = workLine({ took: 62_000, actions: 6, updates: 0, failed: 1 });
+  assert.equal(failed.text, "Completed · 6 actions · 1m 2s · 1 failed", "the turn went on past it");
   assert.equal(failed.failed, "1 failed");
-  assert.equal(failed.spoken, "Worked 1 minute 2 seconds, 6 steps, 1 failed");
-  const stopped = workLine({ took: 190_000, steps: 14, failed: 0, ending: "stopped" });
-  assert.equal(stopped.text, "Stopped after 3m 10s · 14 steps");
-  assert.equal(stopped.spoken, "Stopped after 3 minutes 10 seconds, 14 steps");
-  assert.equal(workLine({ took: 5_000, steps: 0, failed: 0, ending: "timed-out" }).text, "Timed out after 5s");
-  assert.equal(workLine({ steps: 3, failed: 0, ending: "failed" }).text, "Failed · 3 steps");
-  assert.equal(workLine({ took: 9_000, steps: 0, failed: 0, onlyThinking: true }).text, "Thought for 9s");
-  assert.equal(workLine({ steps: 0, failed: 0 }).text, "Show work");
-  assert.equal(workLine({ took: 1_000, steps: 1, failed: 2, extra: "2 helpers finished" }).text, "Worked 1s · 1 step · 2 failed · 2 helpers finished");
+  assert.equal(workLine({ took: 190_000, actions: 14, updates: 2, failed: 0, ending: "stopped" }).text, "Stopped · 14 actions · 2 updates · 3m 10s");
+  for (const ending of ["failed", "timed-out", "interrupted"]) assert.equal(workLine({ actions: 1, updates: 0, failed: 0, ending }).text, "Needs attention · 1 action", ending);
+  assert.equal(workLine({ actions: 1, updates: 0, failed: 0, attention: true }).lead, "Needs attention · 1 action", "work it started waits on the person or failed");
+  assert.equal(workLine({ actions: 0, updates: 0, failed: 0 }).text, "Completed", "no time when nobody knows it");
+  assert.equal(workLine({ took: 1_000, actions: 1, updates: 0, failed: 2, extra: "2 still running" }).text, "Completed · 1 action · 1s · 2 failed · 2 still running");
+});
+
+test("a failed call stays outside the fold only when the turn stopped on it", () => {
+  const steps = ["Failed", "Done", "Failed", "Failed"].map((status, id) => ({ id, status }));
+  const ids = (ending, list = steps) => stuckSteps(list, ending).map((step) => step.id);
+  assert.deepEqual(ids("failed"), [2, 3], "the first failure was worked around");
+  assert.deepEqual(ids("timed-out"), [2, 3]);
+  assert.deepEqual(ids(undefined), [], "a completed turn went on past its failures");
+  assert.deepEqual(ids("stopped"), [], "the person stopped it");
+  assert.deepEqual(ids("failed", steps.slice(0, 2)), []);
 });
 
 test("times as shown and as spoken", () => {
