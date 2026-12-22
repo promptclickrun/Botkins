@@ -234,8 +234,8 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
       if (live) {
         return (
           <div key={item.key}>
-            <LiveSegment work={work} run={run} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
-              writing={false} showThinking={showThinking} showTools={showTools}>
+            <LiveSegment lineKey={row.chatId + ":" + row.id + ":" + item.key + ":" + run.id} work={work} run={run} bots={state.bots} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
+              showThinking={showThinking} showTools={showTools}>
               <Ripple animate={visible && state.settings.appearance.avatarAnimations !== false} />
             </LiveSegment>
           </div>

@@ -3,85 +3,112 @@
 // Interim updates are `TurnText` rows where they came (Updates). A turn that folds once it ends
 // keeps room under its text for the reply's footer and the line above the reply, so the chat's end
 // stays where it is when Ripple goes.
+import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { InlineMedia, MediaCarousel } from "@/features/artifacts/ArtifactBits";
+import { useMessageLinks } from "@/features/artifacts/data";
+import { groupGalleryParts, visualMediaFromParts } from "@/features/artifacts/logic";
 import type { Bot } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, space, T, useTheme } from "@/ui";
 import { AnswerText } from "./AnswerText";
-import { thoughtHeadline } from "./activityStory";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
-import { Aside } from "./Aside";
 import { FEED } from "./feedModel";
 import { WORK_LINE } from "./fold";
-import { liveTurnDisplay } from "./liveDisplay";
-import { LiveThought } from "./LiveThought";
 import { type Item, resolveLiveBody } from "./turn";
 
 /** The height of the row under a reply that holds Read aloud (MessageRow). */
 const READ_ALOUD_ROW = 28;
 
-/** Text the bot wrote before it moved on (an interim message, or a piece noted from an older computer): one of its updates. */
-export function TurnText({ chatId, item }: { chatId?: string; item: Extract<Item, { kind: "text" }> }) {
-  const showUpdates = useChatPrefs((prefs) => prefs.updates);
-  if (!showUpdates) return null;
-  return <Aside kind="update" text={item.text} chatId={chatId} canvas active={!!item.active} />;
+type Speakers = { chatId: string; bot?: Bot; group: boolean; bots: Map<string, Bot> };
+
+function Speaker({ bot }: { bot?: Bot }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <BotAvatar bot={bot} size={22} state="talking" animated={false} />
+      <T variant="footnote" weight="700" color="ink2" numberOfLines={1}>
+        {bot?.name ?? "Bot"}
+      </T>
+    </View>
+  );
 }
 
-/** The newest part of the turn under way: its newest thought while it thinks, then the reply as it streams in. */
-export function LiveTurn({ chatId, bot, group, bots, item }: { chatId: string; bot?: Bot; group: boolean; bots: Map<string, Bot>; item: Extract<Item, { kind: "live" }> }) {
+/** A reply's bubble, or the bare canvas, in the person's choice of look. `children` takes the text's color. */
+function ReplyFrame({ bot, text, media = false, children }: { bot?: Bot; text: string; media?: boolean; children: (color?: string) => ReactNode }) {
   const { colors } = useTheme();
-  const intent = useApp((state) => state.parts.live?.intents[chatId]);
-  const speakerId = useApp((state) => state.parts.live?.speakers[chatId]);
-  const work = useChatPrefs((prefs) => prefs.work);
-  const showThinking = useChatPrefs((prefs) => prefs.showThinking);
-  const showUpdates = useChatPrefs((prefs) => prefs.updates);
-  const markdown = useChatPrefs((prefs) => prefs.markdown);
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
+  if (agentMessages !== "bubbles") return children();
+  const bubble = resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink);
+  return (
+    <View
+      style={{
+        alignSelf: "flex-start",
+        ...(bubbleFitsContent(text, media) ? { maxWidth: "88%" } : { width: "88%" }),
+        borderRadius: 20,
+        borderTopLeftRadius: 6,
+        paddingHorizontal: 15,
+        paddingVertical: 10,
+        backgroundColor: bubble.backgroundColor,
+        ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
+      }}
+    >
+      {children(bubble.isCustom ? bubble.textColor : undefined)}
+    </View>
+  );
+}
+
+/**
+ * Text the bot wrote before it moved on (an interim message, or a piece noted from an older
+ * computer). While the bot works it reads as the reply it streamed as, attachments included.
+ */
+export function TurnText({ chatId, bot, group, bots, item }: Speakers & { item: Extract<Item, { kind: "text" }> }) {
+  const showUpdates = useChatPrefs((prefs) => prefs.updates);
+  const markdown = useChatPrefs((prefs) => prefs.markdown);
+  const links = useMessageLinks(chatId, item.text, showUpdates);
+  if (!showUpdates) return null;
+  const speaker = (item.botId ? bots.get(item.botId) : undefined) ?? bot;
+  const answer = (text: string, color?: string, key = 0) =>
+    <AnswerText key={key} text={text} plain={!markdown} color={color} paths={links.paths} cacheKey={chatId + ":" + item.key + ":" + key} />;
+  const allVisual = links.parts ? visualMediaFromParts(links.parts) : [];
+  return (
+    <View style={{ gap: space.sm + 2 }}>
+      {group && <Speaker bot={speaker} />}
+      <ReplyFrame bot={speaker} text={item.text} media={!!links.parts?.some((part) => part.kind !== "text")}>
+        {(color) => !links.parts ? answer(item.text, color) : (
+          <View style={{ gap: space.md }}>
+            {groupGalleryParts(links.parts).map((part, at) =>
+              part.kind === "text" ? answer(part.text, color, at)
+                : part.kind === "gallery" ? <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
+                  : <InlineMedia key={part.artifact.id} artifact={part.artifact} gallery={allVisual} />)}
+          </View>
+        )}
+      </ReplyFrame>
+    </View>
+  );
+}
+
+/** The newest part of the turn under way: the reply as it streams in. */
+export function LiveTurn({ chatId, bot, group, bots, item }: Speakers & { item: Extract<Item, { kind: "live" }> }) {
+  const speakerId = useApp((state) => state.parts.live?.speakers[chatId]);
+  const showUpdates = useChatPrefs((prefs) => prefs.updates);
+  const markdown = useChatPrefs((prefs) => prefs.markdown);
   const speaker = (speakerId ? bots.get(speakerId) : undefined) ?? bot;
-  const bubble = agentMessages === "bubbles" ? resolveAgentBubble(speaker?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
-  const streamTextColor = bubble?.isCustom ? bubble.textColor : undefined;
-  const streamNode = (text: string) =>
-    bubble ? (
-      <View
-        style={{
-          alignSelf: "flex-start",
-          ...(bubbleFitsContent(text) ? { maxWidth: "88%" } : { width: "88%" }),
-          borderRadius: 20,
-          borderTopLeftRadius: 6,
-          paddingHorizontal: 15,
-          paddingVertical: 10,
-          backgroundColor: bubble.backgroundColor,
-          ...(!bubble.isCustom ? { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line } : null),
-        }}
-      >
-        <AnswerText text={text} plain={!markdown} color={streamTextColor} streaming />
-      </View>
-    ) : (
-      <AnswerText text={text} plain={!markdown} streaming />
-    );
+  const streamNode = (text: string) => (
+    <ReplyFrame bot={speaker} text={text}>
+      {(color) => <AnswerText text={text} plain={!markdown} color={color} streaming />}
+    </ReplyFrame>
+  );
   // Only this row needs new words. Markdown reuses completed blocks and formats the growing tail when a chunk arrives.
   const body = useApp((state) => state.texts[chatId]);
   const latestRun = useApp((state) => state.running[chatId]);
   const resolved = resolveLiveBody(item, body, latestRun);
-  const visible = liveTurnDisplay({ stream: resolved.text, thinking: resolved.thinking, intent, work, showThinking, showUpdates });
-  const stream = visible.stream;
-  // The thought gives way to the reply: once text comes, it is the reply's place. Its headline is
-  // taken here, once, from the whole thought: a title holds over its body, and Activity has the rest.
-  const thinking = !stream ? thoughtHeadline(visible.thinking) : "";
+  const stream = showUpdates ? resolved.text : "";
   return (
     <View style={{ gap: space.sm + 2 }}>
-      {(group || item.externalReply) && !!stream && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <BotAvatar bot={speaker} size={22} state="talking" animated={false} />
-          <T variant="footnote" weight="700" color="ink2" numberOfLines={1}>
-            {speaker?.name ?? "Bot"}
-          </T>
-        </View>
-      )}
-      {!!thinking && <LiveThought text={thinking} />}
+      {(group || item.externalReply) && !!stream && <Speaker bot={speaker} />}
       {stream && item.reserve ? (
         // Ripple's row already fills most of the space Read aloud and the line above the reply take.
         <View style={{ gap: space.sm }}>

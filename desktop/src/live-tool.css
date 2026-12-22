@@ -1,0 +1,95 @@
+/* The typing bubble as a control, and the marks of the active calls beside its dots (Ripple.tsx,
+   LiveSegment.tsx). Nothing sits beside the bubble, so its width moves nothing else. Everything
+   moves only while the bubble has `data-moving` (seen, in front, motion on). */
+.live-bubble {
+  position: relative;
+  flex: none;
+}
+.live-bubble > .ripple {
+  margin: 0;
+}
+.live-bubble > button {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 21px 21px 21px;
+  background: transparent;
+  cursor: pointer;
+}
+.live-bubble > button:hover {
+  background: var(--hover);
+  filter: none;
+}
+.live-bubble > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* What the log says is under way: the calls running now, or the bot's own words. */
+.live-work-now {
+  margin: 0 0 2px 5px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.live-work-now p {
+  margin: 0;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+/* In the bubble's place while the computer that runs the turn can't be reached. */
+.live-reconnecting {
+  width: fit-content;
+  min-height: 42px;
+  box-sizing: border-box;
+  margin: 0 0 22px;
+  padding: 11px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px 21px 21px 21px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 18px;
+}
+
+.ripple[data-marks] {
+  position: relative;
+  justify-content: flex-end;
+  padding-right: 12px;
+}
+.ripple-mark,
+.ripple-more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+.ripple-mark > span {
+  display: grid;
+  place-items: center;
+}
+.ripple-more {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ripple[data-moving] {
+  transition: width 0.18s cubic-bezier(0.2, 0.8, 0.22, 1);
+}
+.ripple[data-moving] > .ripple-mark {
+  transition: left 0.18s cubic-bezier(0.2, 0.8, 0.22, 1);
+  animation: ripple-mark-in 0.18s cubic-bezier(0.2, 0.8, 0.22, 1);
+}
+.ripple[data-moving] > .ripple-mark > span {
+  animation: ripple-mark 2.4s ease-in-out infinite;
+}
+@keyframes ripple-mark-in {
+  from { opacity: 0; transform: scale(0.6) translateY(5px); }
+}
+@keyframes ripple-mark {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.09); }
+}

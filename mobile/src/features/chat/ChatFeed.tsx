@@ -50,8 +50,8 @@ export type ChatFeedProps = {
   ref?: Ref<ChatFeedHandle>;
   rows: readonly FeedRow[];
   /** Present for the turn, independent of which rows the timeline currently has. */
-  ripple?: "active" | "still";
-  /** What goes with Ripple at the end of the list: the turn's expandable status above it (LiveSegment.tsx). Ripple stays last. */
+  ripple?: "active" | "still" | "offline";
+  /** What goes with Ripple at the end of the list: its log above it, or the words shown while offline (LiveSegment.tsx). */
   work?: (ripple: ReactNode) => ReactNode;
   /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
   renderRow: (row: FeedRow, continues: boolean) => ReactNode;

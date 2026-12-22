@@ -393,38 +393,26 @@ export function StepList({ steps, chatId, runId }: { steps: Step[]; chatId?: str
   );
 }
 
-/** Text the bot wrote while a turn was moving between tools. All interim updates render in faded
- * ink with a quiet leading gutter mark: older updates sit in italics with a subtle dot, while the
- * newest active update stays upright with a stepped in-progress ring. */
+/** Text the bot wrote while a turn was moving between tools, once it is history: faded italics after
+ * a subtle dot. While the bot works, its newest update reads as a reply (ChatView's interimReply). */
 export function InterimUpdate({
   text,
   files,
-  active = false,
   onToggle,
 }: {
   text: string;
   files?: ChatFiles;
-  /** True only for the newest interim update while the turn is still working. */
-  active?: boolean;
   onToggle?: () => void;
 }) {
   const value = text.trim();
   if (!value) return null;
   return (
     <article
-      className={"assistant interim-update " + (active ? "interim-latest" : "interim-older")}
-      data-interim-state={active ? "latest" : "older"}
+      className="assistant interim-update"
       onClick={onToggle}
     >
       <span className="interim-gutter" aria-hidden="true">
-        {active ? (
-          <svg className="interim-arc" ref={observeVisibleAnimation} width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8" />
-            <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          </svg>
-        ) : (
-          <span className="interim-dot" />
-        )}
+        <span className="interim-dot" />
       </span>
       <div className="interim-body">
         <RichText text={value} files={files} />

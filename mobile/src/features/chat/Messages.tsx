@@ -929,7 +929,8 @@ export function KeptNote({ line }: { line: string }) {
  */
 export function EndedNote({ run, ending, retry, lined = false }: { run: Run; ending: Ending; retry: boolean; lined?: boolean }) {
   const { colors } = useTheme();
-  const line = lined ? ending.detail : ending.label + " · " + ending.detail;
+  // The line above says "Stopped" or "Needs attention"; only these two add to that.
+  const line = lined && ending.kind !== "timed-out" && ending.kind !== "interrupted" ? ending.detail : ending.label + " · " + ending.detail;
   const tone = ending.kind === "failed" || ending.kind === "timed-out" ? colors.danger : colors.muted;
   const Icon = ending.kind === "timed-out" ? TimerOff : ending.kind === "stopped" ? CirclePause : CircleAlert;
   return (

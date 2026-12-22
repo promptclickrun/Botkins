@@ -1,8 +1,10 @@
-// Ripple: three dots throughout the working turn. The adjacent action supplies the turn's
-// status (LiveSegment.tsx), so the bubble is hidden from screen readers. chat.css loops the dots'
-// transform and opacity while the bubble has `data-moving`: only while it is on screen, the window
-// shows and has focus, no sheet covers it and motion is on. No timer, React render or layout.
-import { useLayoutEffect, useRef } from "react";
+// Ripple: three dots throughout the working turn, with the marks of its active calls to their left.
+// LiveSegment.tsx names it for screen readers, so the bubble itself is hidden from them. chat.css
+// loops the dots' transform and opacity while the bubble has `data-moving`: only while it is on
+// screen, the window shows and has focus, no sheet covers it and motion is on. live-tool.css moves
+// the marks by the same rule. The dots never remount, so their beat holds as the marks change.
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
+import { bubbleSize, type BubbleMarks, MARK_SETTLE_MS, markLeft, NO_MARKS } from "./shared/liveMark";
 import type { Run } from "./types";
 import { observeVisibleAnimation } from "./visibleAnimation";
 
@@ -100,15 +102,44 @@ export function rippleMotion(bubble: HTMLElement, animate: boolean) {
   };
 }
 
+/** The marks, from LiveSegment to the bubble inside it. */
+export const RippleMarks = createContext<BubbleMarks<ReactNode>>(NO_MARKS);
+
+const onScreen = (element: HTMLElement | null) => {
+  if (!element || document.visibilityState !== "visible") return false;
+  const { top, bottom } = element.getBoundingClientRect();
+  return bottom > 0 && top < window.innerHeight;
+};
+
 export function Ripple({ animate }: { animate: boolean }) {
   const bubble = useRef<HTMLDivElement>(null);
+  const next = useContext(RippleMarks);
+  const [marks, setMarks] = useState(next);
+  const latest = useRef(next);
+  const settled = marks.key === next.key;
+  useLayoutEffect(() => {
+    latest.current = next;
+  });
+  useLayoutEffect(() => {
+    if (settled) return;
+    const show = () => setMarks(latest.current);
+    // One short wait for a quick change, and only where someone would see it flash.
+    if (!onScreen(bubble.current)) return show();
+    const timer = setTimeout(show, MARK_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
   useLayoutEffect(() => {
     const element = bubble.current;
     if (!element) return;
     return rippleMotion(element, animate);
   }, [animate]);
   return (
-    <div ref={bubble} className="ripple" aria-hidden="true">
+    <div ref={bubble} className="ripple" data-marks={marks.icons.length || undefined} aria-hidden="true"
+      style={marks.icons.length ? { width: bubbleSize(marks.icons.length, marks.more).width } : undefined}>
+      {marks.icons.map(({ key, icon }, index) => (
+        <span className="ripple-mark" key={key} style={{ left: markLeft(index) }}><span>{icon}</span></span>
+      ))}
+      {marks.more > 0 && <span className="ripple-more" style={{ left: markLeft(marks.icons.length) }}>+{marks.more}</span>}
       <i />
       <i />
       <i />
