@@ -23,3 +23,11 @@ export function upkeepFailure(error, setup = false) {
   if (hold === "signed_out" || Number(error?.status ?? error?.statusCode ?? error?.data?.status ?? error?.data?.statusCode) === 403) return "provider_access";
   return setup || error?.code === "UPKEEP_SETUP_FAILED" ? "provider_setup" : "provider_failed";
 }
+
+/** Marks a background run as stopped or failed, in host words only. */
+export function markRunFailed(run, error, { stopped = false, setup = false } = {}) {
+  run.ending = stopped ? "stopped" : "failed";
+  run.status = stopped ? "Stopped" : "Failed";
+  run.reason = stopped ? "cancelled" : upkeepFailure(error, setup);
+  run.detail = failureWords[run.reason];
+}

@@ -208,3 +208,9 @@ test("chat keeps the original file action and offers explicit review only for re
   }
   assert.deepEqual(reviewed, ["example.recipe.json"]);
 });
+
+test("a link to a removed Marketplace page opens the Marketplace", () => {
+  for (const path of ["botkins:///market/skills", "botkins://market/skills?open=a%2Fb%2Fc", "/market/skills", "botkins:///market/pi", "/market/pi?name=x"])
+    assert.equal(redirectSystemPath({ path, initial: true }), "/market", path);
+  assert.equal(redirectSystemPath({ path: "/market/skillset", initial: true }), "/market/skillset");
+});

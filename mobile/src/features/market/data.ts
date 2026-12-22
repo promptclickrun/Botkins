@@ -78,16 +78,7 @@ export function useMcpCatalog() {
   return { supported, allowed, accounts, viewer: host, catalog: catalogForHost(slot.catalog, accounts), error: slot.error };
 }
 
-// A number for each version of a part, so a key can say "the skills changed".
-const versions = new WeakMap<object, number>();
-let lastVersion = 0;
-const versionOf = (part: object | undefined) => {
-  if (!part) return 0;
-  if (!versions.has(part)) versions.set(part, ++lastVersion);
-  return versions.get(part)!;
-};
-
-type ListSlot<T> = { host?: string; key?: string; value?: T; error?: string; at?: number; loading?: boolean };
+type ListSlot<T> = { host?: string; value?: T; error?: string; at?: number; loading?: boolean };
 const useTemplatesStore = create<ListSlot<MarketAgent[]>>(() => ({}));
 const EMPTY_TEMPLATES: ListSlot<MarketAgent[]> = {};
 

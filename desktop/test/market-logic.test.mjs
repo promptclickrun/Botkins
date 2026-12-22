@@ -146,5 +146,10 @@ test("saved and deep-linked Marketplace view ids stay reachable", () => {
   assert.equal(resolveMarketView("home", true), "home");
   assert.equal(resolveMarketView("home", false), "agents");
   assert.equal(resolveMarketView(null, true), "home");
+  // A computer that last showed Skills opens on the first page.
+  assert.equal(resolveMarketView("skills", true), "home");
+  assert.equal(resolveMarketView("skills", false), "agents");
+  assert.equal(resolveMarketView("pi", true), "home");
+  assert.equal(resolveMarketView("pi", false), "agents");
   assert.equal(resolveMarketView(null, false), "agents");
 });

@@ -26,8 +26,8 @@ const siblings = [
     "projects/[id]/coordinator",
   ],
   [
-    "market/apps", "market/agents", "market/skills", "market/hooks", "market/plugins",
-    "market/personalities", "market/recipes", "market/pi",
+    "market/apps", "market/agents", "market/hooks", "market/plugins",
+    "market/personalities", "market/recipes",
   ],
   [
     "settings/appearance", "settings/chat", "settings/personalities", "settings/voice",

@@ -274,7 +274,7 @@ test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls,
   });
 
   // Even a file or instruction that looks like an entity ID cannot redirect an install.
-  for (const method of ["saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]) {
+  for (const method of ["saveSkill", "skills.upload", "addSkillFolderAt", "saveMcpServer", "importMcpServers", "mcpCatalog.add"]) {
     const args = [{ instructions: secondaryChat, bots: ["raw-id"] }];
     assert.deepEqual(routeMobileCall(method, args, { ...ctx, settingsHostId: "host-a" }), { kind: "single", hostId: "host-a", args });
     assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: ["host-a"] }).kind, "unavailable");

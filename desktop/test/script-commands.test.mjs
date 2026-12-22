@@ -1004,7 +1004,6 @@ test("only the owner removes, switches off, replaces or edits a script command, 
     ["saveSkill", [{ name: "deploy", description: "x", instructions: "y" }]],
     ["saveSkill", [{ original: "deploy", name: "other", description: "x", instructions: "y" }]],
     ["skills.upload", [{ name: "deploy.zip", data: "x", replace: ["deploy"] }]],
-    ["skillsCatalog.install", ["some-id", ["deploy"]]],
   ];
   for (const [method, args] of calls) {
     assert.match(authorize(member, team, method, args, lookups), /Only the owner can remove, turn off, replace or edit a script command/, method);

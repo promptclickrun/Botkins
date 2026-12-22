@@ -6,7 +6,7 @@
 // A run qualifies when it has usage but neither `billing` nor `apiCost`, and was counted the current
 // way (it has `cacheWrite`; older runs folded cached input into `input` and would be priced twice).
 // A run that names no provider keeps billing unknown: guessing "api" would show plan turns as spend.
-import { addRequest, billingOf, pricer, requestRow } from "./index.mjs";
+import { addRequest, BILLING, billingOf, pricer, requestRow } from "./index.mjs";
 
 const PRICED_FIELDS = ["apiCost", "priced", "apiParts", "cacheSaved", "longContext", "longContextCost"];
 
@@ -27,6 +27,23 @@ export function backfillRunPrices(runs, price = pricer()) {
       // As canvas.mjs: a key's spend is its API price when the provider reported none.
       if (u.billing === "api" && !Number.isFinite(u.cost) && u.priced) u.cost = u.apiCost;
     }
+    changed++;
+  }
+  return changed;
+}
+
+/**
+ * Runs recorded while a missing provider counted as an API key (#1347) say "api" and carry their list
+ * price as a charge. Nothing stored proves who paid, so they become "unknown" and lose that charge.
+ * The API price (`apiCost`) stays as the estimate it is. Returns how many it changed.
+ */
+export function repairProviderlessBilling(runs) {
+  let changed = 0;
+  for (const run of runs ?? []) {
+    const u = run?.usage;
+    if (u?.billing !== BILLING.api || run.model?.provider) continue;
+    u.billing = BILLING.unknown;
+    delete u.cost;
     changed++;
   }
   return changed;

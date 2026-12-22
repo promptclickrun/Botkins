@@ -377,10 +377,6 @@ const POLICY = {
   // A script command runs on the owner's computer, so only the owner reads its script or saves one ("script-commands-v1"). Running one is a member's too when their role may use skills (turnAccess, desktop/team-turn.mjs).
   "skills.saveScript": "owner",
   "skills.readScript": "owner",
-  "skillsCatalog.search": ["skills", "read"],
-  "skillsCatalog.preview": ["skills", "read"],
-  "skillsCatalog.install": ["skills", "create"],
-  "skillsCatalog.featured": ["skills", "read"],
   // Marketplace format version 2: anyone who may read skills sees the listings and their reviews. An
   // install can give skills and plugins to bots and make a bot with routines, so it is the owner's.
   "market.catalog": ["skills", "read"],
@@ -530,10 +526,7 @@ const POLICY = {
   "hooks.runs": "owner",
   "market.hookPreview": "owner",
   "market.hookInstall": "owner",
-  "piPackages.browse": ["plugins", "view"],
-  "piPackages.preview": ["plugins", "view"],
   "piPackages.list": ["plugins", "view"],
-  "piPackages.install": ["plugins", "install"],
   "piPackages.setEnabled": ["plugins", "manage"],
   "piPackages.remove": ["plugins", "uninstall"],
   "agents.browse": ["agents", "create"],
@@ -1893,8 +1886,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (
     ((method === "removeSkill" || method === "setSkillEnabled") && scriptNamed(args[0])) ||
     (method === "saveSkill" && (scriptNamed(args[0]?.name) || scriptNamed(args[0]?.original))) ||
-    (method === "skills.upload" && Array.isArray(args[0]?.replace) && args[0].replace.some(scriptNamed)) ||
-    (method === "skillsCatalog.install" && Array.isArray(args[1]) && args[1].some(scriptNamed))
+    (method === "skills.upload" && Array.isArray(args[0]?.replace) && args[0].replace.some(scriptNamed))
   )
     return "Only the owner can remove, turn off, replace or edit a script command.";
   // A routine's script runs on the owner's computer, so only the owner writes or changes one ("routine-scripts-v1").
@@ -1960,7 +1952,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   }
   // Overriding an uncertain GitHub write (githubUncertain) can double-post on GitHub, so only the owner may force it.
   if (method === "workflowRetryRun" && args[2]?.allowUncertainRetry === true) return "Only the owner can retry an uncertain GitHub action.";
-  if (((method === "skills.upload" && args[0]?.replace?.length) || (method === "skillsCatalog.install" && args[1]?.length)) && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
+  if (method === "skills.upload" && args[0]?.replace?.length && !hasAction(role.perms, "skills", "manage")) return "Your team role cannot replace skills.";
   // Manual model refresh ("models-refresh-v1") probes the owner's configured providers: owner only.
   if (method === "models" && args[0] && typeof args[0] === "object" && Boolean(args[0].refresh)) return "Only the owner can refresh models.";
   if (method === "models" && args[0]?.computerUse) return "Only the owner can list computer-use connections.";
@@ -1989,8 +1981,7 @@ export function authorize(principal, team, method, args = [], lookups = {}) {
   if (method === "saveMcpServer" && args[0]?.recordTypes !== undefined) {
     return "Only the owner can change record types.";
   }
-  const selection = method === "skillsCatalog.install" ? args[2]?.bots
-    : method === "plugins.install" ? args[1]?.bots
+  const selection = method === "plugins.install" ? args[1]?.bots
     : method === "plugins.setBots" ? args[1]
     : ["saveSkill", "skills.upload", "saveMcpServer"].includes(method) ? args[0]?.bots : undefined;
   if (selection === "all" && role.bots !== "all") return "Choose bots your team role can see.";

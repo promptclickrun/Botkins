@@ -51,12 +51,6 @@ import type { ImageGen, ImageSettings, ImageSettingsPatch, ImageTestResult } fro
 export type InstallBots = "all" | string[];
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
-export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
-/** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
-export type SkillSource = { author: string; license: string; repo: string; commit: string; path: string; url: string; pack?: string };
-export type CatalogPreview = { name: string; description: string; text: string; token: string; installed?: string; /** A featured skill's source. */ source?: SkillSource; /** A featured skill's files, the license among them. */ files?: string[] };
-/** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
-export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
 export type McpCatalogAuth = "none" | "oauth" | "key" | "mail";
 /** An app of the direct apps catalog, with where it stands on the computer. No value of a key is ever in it. */
@@ -2701,7 +2695,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * `plugins` and the calls `plugins.*`; docs/plugins.md).
  * "agent-templates-v1" (the app's: agent templates from the plugin marketplaces, to start a bot
  * from: `agents.browse` and `agents.template`; docs/agent-templates.md).
- * "skill-upload-v1" accepts Markdown and zip files. "skills-catalog-v1" searches, previews and installs skills.
+ * "skill-upload-v1" accepts Markdown and zip files.
  * "script-commands-v1" (the owner's: a skill that is a slash command running a script on the computer with no model;
  * `skills.saveScript` and `skills.readScript`; the computer adds enabled ones to the "/" menu (`catalog`), source "Script").
  * "market-refresh-v1" (the app's: `plugins.refresh` reads every marketplace again now, so new
@@ -3333,9 +3327,7 @@ export type PluginMarketplace = {
  * An agent template in a marketplace ("agent-templates-v1", docs/agent-templates.md). `id` is
  * opaque (`name@marketplace`): never read anything out of it. `name` is the bot's name and the title.
  */
-export type PiPackageListing = { name: string; description: string; types: string[] };
-export type PiPackageVersion = { name: string; version: string };
-export type InstalledPiPackage = PiPackageVersion & { enabled: boolean };
+export type InstalledPiPackage = { name: string; version: string; enabled: boolean };
 
 export type MarketAgent = {
   id: string;
@@ -4443,11 +4435,6 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   // ---- Agent templates ("agent-templates-v1", docs/agent-templates.md)
   /** In the catalogs' own order. `query` (at most 200 characters) matches name, role, summary, category and keywords. `categories` counts what the other filters leave. */
   "skills.upload"(file: SkillUpload & { bots: InstallBots }): SkillImportResult;
-  "skillsCatalog.search"(query: string): CatalogSkill[];
-  "skillsCatalog.preview"(id: string): CatalogPreview;
-  "skillsCatalog.install"(token: string, replace: string[], options: { bots: InstallBots }): SkillImportResult;
-  /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
-  "skillsCatalog.featured"(): FeaturedSkill[];
   /** Signed Marketplace A2UI recipes ("a2ui-recipes-market-v1"). */
   "market.recipeList"(options?: { refresh?: boolean; clientCatalogVersion?: number }): MarketRecipeListResult;
   "market.recipePreview"(id: string, versionOrOpts?: string | { version?: string; clientCatalogVersion?: number }): MarketRecipePreview;
@@ -4463,10 +4450,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBots; shared?: boolean; label?: string }): McpCatalogAdded;
   "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): { serverId: string; next: "done" };
   "mcpCatalog.removeAccount"(serverId: string): boolean;
-  "piPackages.browse"(query?: { query?: string; page?: number }): { packages: PiPackageListing[]; nextPage?: number };
-  "piPackages.preview"(name: string): PiPackageVersion;
   "piPackages.list"(): InstalledPiPackage[];
-  "piPackages.install"(name: string, version: string): InstalledPiPackage;
   "piPackages.setEnabled"(name: string, version: string, enabled: boolean): InstalledPiPackage;
   "piPackages.remove"(name: string, version: string): void;
   "agents.browse"(query?: { query?: string; category?: string; marketplace?: string }): { agents: MarketAgent[]; categories: MarketAgentCategory[] };
