@@ -4,14 +4,16 @@
 // dashboard: empty groups are left out, and a reading a provider didn't give is unknown, never zero.
 
 import { Activity, Bookmark, Check, ChevronRight, ListChecks, MessageCircle, Pencil, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
 import { resetText, useNow } from "../ProviderLimits";
 import { useProviderUsage } from "../providers";
 import { isWorking } from "../shared/childWork";
 import { FACE_MOTION, profileTodos, type FaceColors, type FaceStatus } from "../shared/face";
+import { WorkDetail } from "../desk/WorkDetail";
 import type { Bot, State } from "../types";
+import { faceVars } from "./FaceChat";
 
 export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, defaults, activity, attention, todos: myTodos, returnFocus }: {
   state: State;
@@ -85,97 +87,101 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
   };
 
   const ring = 2 * Math.PI * 22;
+  // From a chat it lies over that chat's work and gives it back; from Home it is a sheet of its own.
   return (
-    <div className="face-profile-layer" onKeyDown={key}
-      style={{ "--band": colors.fill, "--band-ink": colors.ink, "--band-soft": colors.soft, "--band-wash": colors.wash, "--band-wash-dark": colors.washDark } as CSSProperties}>
-      <div className="face-profile-scrim" onClick={dismiss} aria-hidden="true" />
-      <div ref={sheet} className="face-profile" role="dialog" aria-modal="true" aria-labelledby="face-profile-name">
-        <header className="face-profile-top">
-          <span>Bot profile</span>
-          <button type="button" className="face-profile-close" aria-label="Close profile" onClick={dismiss}><X size={19} aria-hidden="true" /></button>
-        </header>
-        <div className="face-profile-hero">
-          <span className="face-profile-art" data-face-profile-art aria-hidden="true">
-            <BotAvatar bot={bot} state={pose} size={84} />
-          </span>
-          <div className="face-profile-who">
-            <h2 id="face-profile-name">{bot.name}</h2>
-            <p><span className={"face-profile-dot tone-" + status.tone} aria-hidden="true" />{status.label}{bot.role ? " · " + bot.role : ""}</p>
-          </div>
-          {edit && <button type="button" className="face-round" aria-label={"Edit " + bot.name} title="Edit bot" onClick={() => leave(edit)}><Pencil size={17} aria-hidden="true" /></button>}
-        </div>
-        <div className="face-profile-body">
-          {attention}
-          {(context || helpers.length > 0) && (
-            <section className="face-profile-pair" aria-label="This chat">
-              {context && (
-                <div className="face-profile-context">
-                  <h3>Context</h3>
-                  <div className="face-ring-row">
-                    <svg viewBox="0 0 52 52" width="52" height="52" role="img" aria-label={percent + "% of the context window used"}>
-                      <circle cx="26" cy="26" r="22" className="face-ring-track" />
-                      <circle cx="26" cy="26" r="22" className="face-ring-fill" strokeDasharray={ring} strokeDashoffset={ring * (1 - percent / 100)} />
-                      <text x="26" y="26">{percent}%</text>
-                    </svg>
-                    <small className="face-num">{compact(context.current)}<br />of {compact(context.limit)}</small>
-                  </div>
-                </div>
-              )}
-              {helpers.length > 0 && (
-                <div className="face-profile-helpers">
-                  <h3>Helpers</h3>
-                  <p className="face-num">{helpers.length} working</p>
-                </div>
-              )}
-            </section>
-          )}
-          {plans.length > 0 && (
-            <section aria-label="Plans">
-              {plans.map((plan) => {
-                const limit = plan.limits.find((l) => l.primary) ?? plan.limits[0];
-                const used = limit.percentUsed ?? (limit.percentRemaining !== undefined ? 100 - limit.percentRemaining : undefined);
-                return (
-                  <div key={plan.provider} className="face-plan">
-                    <div className="face-plan-line">
-                      <strong>{plan.plan ?? plan.name}</strong>
-                      <small className="face-num">
-                        {used === undefined ? "Unknown" : Math.round(100 - used) + "% left"}
-                        {limit.resetAt ? " · resets " + resetText(limit.resetAt, now, true) : ""}
-                      </small>
-                    </div>
-                    <div className="face-plan-bar" role="meter" aria-label={(plan.plan ?? plan.name) + " " + limit.label}
-                      aria-valuemin={0} aria-valuemax={100} aria-valuenow={used === undefined ? undefined : Math.round(used)}
-                      aria-valuetext={used === undefined ? "Unknown" : Math.round(used) + "% used"}>
-                      {used !== undefined && <i style={{ width: Math.max(2, used) + "%" }} />}
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-          )}
-          {todos.length > 0 && (
-            <section aria-label="Todos">
-              <ul className="face-todos">
-                {todos.slice(0, 6).map((todo) => (
-                  <li key={todo.id} data-status={todo.status}>
-                    <span className="face-check" aria-hidden="true">{todo.status === "done" && <Check size={13} strokeWidth={3} />}</span>
-                    <span>{todo.title}</span>
-                    <span className="visually-hidden">{todo.status === "done" ? ", done" : todo.status === "in_progress" ? ", in progress" : ""}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <section className="face-profile-doors" aria-label="More">
-            {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" line={"Continue with " + bot.name} run={() => leave(openChat)} />}
-            {edit && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Character, memory, tools and goals" run={() => leave(edit)} />}
-            {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" line="Your own list, with reminders" run={() => leave(myTodos)} />}
-            {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Bot defaults" line="Model and reasoning" run={() => leave(defaults)} />}
-            {activity && <Door icon={<Activity size={18} />} title="Activity log" line="Recent runs and their steps" run={() => leave(activity)} />}
-          </section>
+    <WorkDetail title="Bot profile" close={close} style={faceVars(colors)} alone={(content) => (
+      <div className="face-profile-layer" onKeyDown={key} style={faceVars(colors)}>
+        <div className="face-profile-scrim" onClick={dismiss} aria-hidden="true" />
+        <div ref={sheet} className="face-profile" role="dialog" aria-modal="true" aria-labelledby="face-profile-name">
+          <header className="face-profile-top">
+            <span>Bot profile</span>
+            <button type="button" className="face-profile-close" aria-label="Close profile" onClick={dismiss}><X size={19} aria-hidden="true" /></button>
+          </header>
+          {content}
         </div>
       </div>
-    </div>
+    )}>
+      <div className="face-profile-hero">
+        <span className="face-profile-art" data-face-profile-art aria-hidden="true">
+          <BotAvatar bot={bot} state={pose} size={84} />
+        </span>
+        <div className="face-profile-who">
+          <h2 id="face-profile-name">{bot.name}</h2>
+          <p><span className={"face-profile-dot tone-" + status.tone} aria-hidden="true" />{status.label}{bot.role ? " · " + bot.role : ""}</p>
+        </div>
+        {edit && <button type="button" className="face-round" aria-label={"Edit " + bot.name} title="Edit bot" onClick={() => leave(edit)}><Pencil size={17} aria-hidden="true" /></button>}
+      </div>
+      <div className="face-profile-body">
+        {attention}
+        {(context || helpers.length > 0) && (
+          <section className="face-profile-pair" aria-label="This chat">
+            {context && (
+              <div className="face-profile-context">
+                <h3>Context</h3>
+                <div className="face-ring-row">
+                  <svg viewBox="0 0 52 52" width="52" height="52" role="img" aria-label={percent + "% of the context window used"}>
+                    <circle cx="26" cy="26" r="22" className="face-ring-track" />
+                    <circle cx="26" cy="26" r="22" className="face-ring-fill" strokeDasharray={ring} strokeDashoffset={ring * (1 - percent / 100)} />
+                    <text x="26" y="26">{percent}%</text>
+                  </svg>
+                  <small className="face-num">{compact(context.current)}<br />of {compact(context.limit)}</small>
+                </div>
+              </div>
+            )}
+            {helpers.length > 0 && (
+              <div className="face-profile-helpers">
+                <h3>Helpers</h3>
+                <p className="face-num">{helpers.length} working</p>
+              </div>
+            )}
+          </section>
+        )}
+        {plans.length > 0 && (
+          <section aria-label="Plans">
+            {plans.map((plan) => {
+              const limit = plan.limits.find((l) => l.primary) ?? plan.limits[0];
+              const used = limit.percentUsed ?? (limit.percentRemaining !== undefined ? 100 - limit.percentRemaining : undefined);
+              return (
+                <div key={plan.provider} className="face-plan">
+                  <div className="face-plan-line">
+                    <strong>{plan.plan ?? plan.name}</strong>
+                    <small className="face-num">
+                      {used === undefined ? "Unknown" : Math.round(100 - used) + "% left"}
+                      {limit.resetAt ? " · resets " + resetText(limit.resetAt, now, true) : ""}
+                    </small>
+                  </div>
+                  <div className="face-plan-bar" role="meter" aria-label={(plan.plan ?? plan.name) + " " + limit.label}
+                    aria-valuemin={0} aria-valuemax={100} aria-valuenow={used === undefined ? undefined : Math.round(used)}
+                    aria-valuetext={used === undefined ? "Unknown" : Math.round(used) + "% used"}>
+                    {used !== undefined && <i style={{ width: Math.max(2, used) + "%" }} />}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {todos.length > 0 && (
+          <section aria-label="Todos">
+            <ul className="face-todos">
+              {todos.slice(0, 6).map((todo) => (
+                <li key={todo.id} data-status={todo.status}>
+                  <span className="face-check" aria-hidden="true">{todo.status === "done" && <Check size={13} strokeWidth={3} />}</span>
+                  <span>{todo.title}</span>
+                  <span className="visually-hidden">{todo.status === "done" ? ", done" : todo.status === "in_progress" ? ", in progress" : ""}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section className="face-profile-doors" aria-label="More">
+          {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" line={"Continue with " + bot.name} run={() => leave(openChat)} />}
+          {edit && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Character, memory, tools and goals" run={() => leave(edit)} />}
+          {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" line="Your own list, with reminders" run={() => leave(myTodos)} />}
+          {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Bot defaults" line="Model and reasoning" run={() => leave(defaults)} />}
+          {activity && <Door icon={<Activity size={18} />} title="Activity log" line="Recent runs and their steps" run={() => leave(activity)} />}
+        </section>
+      </div>
+    </WorkDetail>
   );
 }
 

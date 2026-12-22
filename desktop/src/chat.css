@@ -33,8 +33,7 @@
   background: var(--hover);
   color: var(--ink);
 }
-.chathead .chathead-icon[aria-pressed="true"],
-.chathead .chathead-details[aria-expanded="true"] {
+.chathead .chathead-icon[aria-pressed="true"] {
   background: var(--active);
   color: var(--ink);
 }
@@ -336,15 +335,6 @@
   background: rgba(0, 0, 0, 0.22);
   pointer-events: none;
 }
-
-/* ---- Details in the side pane: grouped cards ------------------------------------------------ */
-.side-pane {
-  background: var(--rail);
-}
-.side-pane:not(.wide) {
-  width: 320px;
-}
-.side-pane .chat-side,
 .chat-side {
   width: auto;
   padding: 16px;
@@ -526,44 +516,6 @@
   margin: 0;
   color: var(--muted);
   font-size: calc(13.5px * var(--text-scale));
-}
-
-/* ---- Side pane tabs as pills ---------------------------------------------------------------- */
-.side-pane .pane-head {
-  box-sizing: border-box;
-  min-height: 56px;
-  padding: 0 8px 0 10px;
-  gap: 4px;
-}
-.side-pane .pane-tabs {
-  align-items: center;
-  gap: 4px;
-}
-.side-pane .pane-tab,
-.side-pane .pane-tab > [role="tab"] {
-  border-radius: 15px;
-}
-.side-pane .pane-tab > [role="tab"] {
-  height: 30px;
-  padding: 0 12px;
-  font-weight: 500;
-}
-.side-pane .pane-tab.selected {
-  background: var(--active);
-}
-.side-pane .pane-tab.selected::after {
-  display: none;
-}
-.side-pane .pane-tab:not(.selected):hover {
-  background: var(--hover);
-}
-.side-pane .pane-tab:not(.selected) .pane-tab-close {
-  background: var(--rail);
-  box-shadow: -6px 0 6px var(--rail);
-}
-.side-pane .pane-table th,
-.side-pane .pane-webbar {
-  background: var(--rail);
 }
 .pane-full-note {
   text-align: center;

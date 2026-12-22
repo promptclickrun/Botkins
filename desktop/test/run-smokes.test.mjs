@@ -48,7 +48,7 @@ test("parts cover every smoke once", () => {
 test("a failure's line says the step: the smoke's own line and the error's sentence", () => {
   const assertion = ["node:internal/modules/run_main:107", "    triggerUncaughtException(", "", "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:", "+ actual - expected", "    at file:///work/desktop/test/plugins-smoke.mjs:187:10 {"].join("\n");
   assert.equal(failedStep("plugins", assertion, 1), "plugins-smoke.mjs:187: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:");
-  const expectation = ["ExpectError: expect(locator).toBeVisible() failed", "", "Locator: locator('aside.side-pane')", "    at callMatcherAsStep (/work/desktop/node_modules/playwright/lib/matchers/expect.js:13342:57)", "    at /work/desktop/test/sidepane-smoke.mjs:194:24 {"].join("\n");
+  const expectation = ["ExpectError: expect(locator).toBeVisible() failed", "", "Locator: locator('aside.work-pane')", "    at callMatcherAsStep (/work/desktop/node_modules/playwright/lib/matchers/expect.js:13342:57)", "    at /work/desktop/test/sidepane-smoke.mjs:194:24 {"].join("\n");
   assert.equal(failedStep("sidepane", expectation, 1), "sidepane-smoke.mjs:194: ExpectError: expect(locator).toBeVisible() failed");
   const other = "page.evaluate: Error: Error invoking remote method 'plugins.addMarketplace': Error: This name is not one word.\n    at call (/work/desktop/test/plugins-smoke.mjs:65:50)";
   assert.equal(failedStep("plugins", other, 1), "plugins-smoke.mjs:65: page.evaluate: Error: Error invoking remote method 'plugins.addMarketplace': Error: This name is not one word.");

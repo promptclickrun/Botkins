@@ -139,7 +139,7 @@ try {
   const panel = pane.getByRole("region", { name: "Pull request" });
   await panel.waitFor();
   await expect(card).toHaveCount(0);
-  await expect(pane.getByRole("tab", { name: "Pull request" })).toHaveAttribute("aria-selected", "true");
+  await expect(pane.locator(".work-name")).toHaveText("Pull request");
   // The header: state, repository and number, title, author, branches and totals.
   await panel.getByRole("heading", { level: 2, name: PULLS[41].title }).waitFor();
   const header = panel.locator("header.pr-head");

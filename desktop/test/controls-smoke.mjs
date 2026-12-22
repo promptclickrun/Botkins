@@ -7,6 +7,7 @@ import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { seedApp } from "./starter.mjs";
+import { closeWork, openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-controls-ui-"));
 // GitHub Copilot and Claude only, so the picker shows two providers whatever else this computer has.
@@ -226,12 +227,12 @@ try {
   );
   await expect(dialog()).toBeHidden();
   // The side pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
-  await button("Open Studio").click();
+  await openWork(page, "Chat details");
   const header = page.getByRole("button", { name: /^Model: / });
   await expect(header).toContainText(model.name);
   await expect(header).toContainText(effortLabel(model.efforts[0]));
   await expect(header.locator(".provider-icon[data-provider=copilot]")).toHaveCount(1);
-  await button("Close Studio").click();
+  await closeWork(page);
   await entry().click();
   await entry().fill("/btw");
   await expect(
@@ -310,8 +311,11 @@ try {
   }
   // The composer's model button names the model it shows the provider's mark of.
   await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
-  await inherit("Use bot default").click();
-  await apply().click();
+  // The chat's own model shows beside the chat, not in a dialog.
+  const beside = page.locator(".work-pane");
+  await beside.getByRole("button", { name: /^Use bot default/ }).click();
+  await beside.getByRole("button", { name: /^Apply/ }).click();
+  await expect(beside).toHaveCount(0);
   const botCheck = "/usage ";
   await send(botCheck);
   await wait(async () => (await snap()).runs[0].model?.reasoningEffort).toBe(

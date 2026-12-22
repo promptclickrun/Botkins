@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { closeWork, workTitle } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-timeline-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -180,7 +181,7 @@ try {
   // Log opens the side pane's Activity tab: the whole story, the thinking and updates included.
   await page.locator(".work-story-log").first().click();
   const activity = page.locator(".activity-inspector");
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await expect(activity).toContainText("I checked the first file.");
   await expect(activity).toContainText("Read the workspace before writing");
   const inOrder = (text, words) => words.map((word) => text.indexOf(word)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
@@ -221,11 +222,11 @@ try {
   await expect(page.locator('.live-work .ripple')).toBeVisible();
   await liveSegment.click();
   await page.locator('.live-work .work-jobs button').filter({hasText:'Build in background'}).click();
-  await expect(page.getByRole("tabpanel", { name: "Crew" })).toContainText("Build in background");
+  await expect(page.getByRole("group", { name: "Crew", exact: true })).toContainText("Build in background");
   await page.locator('.live-work .work-jobs button').filter({hasText:'File reader'}).click();
-  await expect(page.locator(".side-pane")).toContainText("File reader");
+  await expect(page.locator(".work-pane")).toContainText("File reader");
   await page.locator('.live-work .work-story-log').click();
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await expect(activity.locator(".insp-row").first()).toContainText("Inspect result");
   for (let i = 0; i < 50; i++) activeRun.steps.push({ id: `read-${i}`, name: "view", label: `File ${i}`, status: "Done", started: now + 30 });
   activeRun.steps.push({ id: "live", name: "bash", label: "Check result", status: "Running", started: now + 31 });
@@ -325,10 +326,7 @@ try {
   await display("lines");
   await publish();
   const column = page.locator(".chat-column");
-  const closeRail = async () => {
-    const close = page.getByRole("button", { name: "Close Studio" });
-    if (await close.isVisible()) await close.click();
-  };
+  const closeRail = () => closeWork(page);
   // The bubble is the one live indicator: a thought is only in its log.
   await expect(liveSegment).toHaveAttribute("aria-expanded", "false");
   await expect(column).not.toContainText(secondThought);
@@ -364,7 +362,7 @@ try {
   await fullList.locator(".work-story-row.work:not(.failed) .work-story-work").first().click();
   await fullList.locator('.work-call .work-story-work').first().click();
   await fullList.getByRole('button', {name:/Open in Activity/}).click();
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await closeRail();
   await line.click();
   await display("off");
@@ -393,7 +391,7 @@ try {
   await page.locator('.chathead-tools').getByRole('button', {name:'Chat options'}).click();
   await page.getByRole('menuitem', {name:'Activity', exact:true}).click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
-  await page.getByRole("button", { name: "Close Studio" }).click();
+  await closeWork(page);
   groupRun.status = "Completed";
   groupRun.finished = groupNow + 50;
   await publish();

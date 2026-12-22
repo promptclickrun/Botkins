@@ -10,10 +10,6 @@
     "src/redo.css .wf-yours-row:hover .wf-yours-delete": [
       "touch"
     ],
-    "src/sidepane.css .pane-tab:hover .pane-tab-close": [
-      "touch",
-      "focus"
-    ],
     "src/spaces.css .today-panel:hover > .panel-corner": [
       "touch"
     ],
