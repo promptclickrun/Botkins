@@ -26,10 +26,10 @@ const options = {
   routeGetIdList: { "chat/[id]": ({ params }) => chatRouteId("chat/[id]", params ?? {}) },
 };
 
-function stack() {
+function stack(first = "(tabs)") {
   const router = StackRouter({});
   const { getStateForAction } = screenNavigation(router);
-  const tabs = { name: "(tabs)", key: "tabs", state: { index: 0, routes: [{ name: "conversation" }] } };
+  const tabs = first === "(tabs)" ? { name: "(tabs)", key: "tabs", state: { index: 0, routes: [{ name: "conversation" }] } } : { name: first, key: "first" };
   let state = { stale: false, type: "stack", key: "root", index: 0, routeKeySeq: 1, routeNames, routes: [tabs] } as any;
   let history = reduceForwardHistory(initialForwardHistoryState(), snapshotFromRootState(state)!);
   const apply = (type: string, name?: string, params?: object, extra = {}) => {
@@ -284,4 +284,24 @@ test("an unpinned Threads handoff replaces a deep picker and keeps Threads below
   assert.equal(s.current.params.id, "chats");
   s.back();
   assert.deepEqual(s.active, ["(tabs)"]);
+});
+
+test("going Home closes everything over Face, and replaces the path a link opened the app on", () => {
+  const over = stack("face");
+  const home = over.current.key;
+  over.open("place/[id]", { id: "market" });
+  over.open("chat/[id]", { id: "x" });
+  over.apply("POP_TO", "face");
+  assert.deepEqual(over.active, ["face"]);
+  assert.equal(over.current.key, home, "the same Home, not a copy");
+  over.apply("POP_TO", "face");
+  assert.deepEqual(over.active, ["face"]);
+
+  for (const start of ["chat/[id]", "(tabs)"]) {
+    const linked = stack(start);
+    linked.open("chat/files", { id: "x" });
+    linked.open("artifacts/view", { id: "one" });
+    linked.apply("POP_TO", "face");
+    assert.deepEqual(linked.active, ["face"], start);
+  }
 });

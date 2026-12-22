@@ -110,8 +110,11 @@ test("Face is the phone's start screen unless the person chose another", () => {
 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
   const opened: string[] = [];
-  const load = (places: string[], bots = true) => phoneModule("../src/features/face/FaceMenu", {
-    "expo-router": { router: { push: (path: string) => opened.push(path) } },
+  const router = { push: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
+  const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
+    "expo-router": { usePathname: () => at, router },
+    "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router } }),
+    "expo-font": { useFonts: () => [true] }, "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "react-native": { Modal: "Modal", ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
@@ -135,6 +138,14 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   t.after(limited.unmount);
   const labels = limited.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem").map((row) => row.props.accessibilityLabel);
   assert.deepEqual(labels, ["Channels", "Settings"], "a member without those places sees only what they can open; Settings is always there");
+
+  const Elsewhere = load(["chats"], false, "/settings");
+  const elsewhere = await mount(el(Elsewhere, { visible: true, close: () => {} }));
+  t.after(elsewhere.unmount);
+  const away = elsewhere.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
+  assert.deepEqual(away.map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "away from Home the menu leads back to it");
+  await act(async () => away[0].props.onPress());
+  assert.equal(opened.at(-1), "back to /face");
 });
 
 test("setup ends on Face Home with the new bot, without opening its chat over it", async () => {

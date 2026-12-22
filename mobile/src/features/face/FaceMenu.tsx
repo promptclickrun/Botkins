@@ -1,8 +1,9 @@
 // The Face menu on the phone: five places (Face spec page 6, the desktop's src/face/FaceMenu.tsx).
-// A chat goes back to Home with its own back button. Home is the roster; this is the route to management and shared work.
+// Home is the roster; this is the route to management and shared work, and from any other screen, back to Home.
 // The primary bot is a shortcut on Home, never a sixth destination.
-import { type Href, router } from "expo-router";
-import { ChevronRight, Hash, LayoutGrid, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
+import { useFonts } from "expo-font";
+import { type Href, router, usePathname } from "expo-router";
+import { ChevronRight, Hash, House, LayoutGrid, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
 import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openAllBots, openPlace } from "@/features/all/open";
@@ -10,6 +11,7 @@ import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useCan } from "@/state/hooks";
 import { Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { goFaceHome } from "./navigation";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };
@@ -35,10 +37,20 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   const insets = useSafeAreaInsets();
   const motion = useMotion(visible);
   const places = useFacePlaces();
+  const font = useFaceFont();
+  const home = usePathname() === "/face";
   const go = (run: () => void) => {
     close();
     run();
   };
+  const row = (title: string, Icon: LucideIcon, open: () => void) => (
+    <Tap key={title} accessibilityRole="menuitem" accessibilityLabel={title} onPress={() => go(open)} feel="select"
+      style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.sm, borderRadius: 18 }}>
+      <Icon size={22} color={colors.ink} />
+      <T style={{ flex: 1, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: 22, lineHeight: 28 }}>{title}</T>
+      <ChevronRight size={18} color={colors.muted} />
+    </Tap>
+  );
   return (
     <Modal transparent visible={visible} animationType={motion ? "fade" : "none"} onRequestClose={close}
       supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
@@ -51,17 +63,9 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
               <IconButton icon={X} size={44} label="Close menu" onPress={close} />
             </View>
             <View accessibilityRole="menu" style={{ marginTop: space.md }}>
-              {places.map(({ place, open }) => {
-                const Icon = ICONS[place];
-                return (
-                  <Tap key={place} accessibilityRole="menuitem" accessibilityLabel={place} onPress={() => go(open)} feel="select"
-                    style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.sm, borderRadius: 18 }}>
-                    <Icon size={22} color={colors.ink} />
-                    <T style={{ flex: 1, fontFamily: FACE_FONT, fontSize: 22, lineHeight: 28 }}>{place}</T>
-                    <ChevronRight size={18} color={colors.muted} />
-                  </Tap>
-                );
-              })}
+              {/* The way back, not a sixth place. */}
+              {!home && row("Home", House, goFaceHome)}
+              {places.map(({ place, open }) => row(place, ICONS[place], open))}
             </View>
           </ScrollView>
         </Glass>
@@ -72,5 +76,12 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   );
 }
 
-/** Gabarito ExtraBold, loaded by FaceHome (assets/fonts, OFL). Falls back to the system's bold. */
+/** Gabarito ExtraBold (assets/fonts, OFL). */
 export const FACE_FONT = "Gabarito-ExtraBold";
+const FONTS = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
+
+/** Face's display font once it has loaded, also when a link opened a page before Home. Until then, use the system's heavy weight. */
+export function useFaceFont(): string | undefined {
+  const [ready] = useFonts(FONTS);
+  return ready ? FACE_FONT : undefined;
+}

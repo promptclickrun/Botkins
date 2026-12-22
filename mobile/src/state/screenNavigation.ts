@@ -95,7 +95,9 @@ export const screenNavigation: StackOverride = original => ({
     const page = action.payload as Page | undefined;
     if (!page?.name || !state.routeNames.includes(page.name)) return pass();
     const active = state.routes.slice(0, state.index + 1);
-    const index = selectionIndex(active, page, action.type === "NAVIGATE");
+    // Going Home when a link opened the app elsewhere: Face replaces that whole path.
+    const landed = action.type === "POP_TO" && page.name === "face" && !active.some(route => route.name === "face");
+    const index = landed ? 0 : selectionIndex(active, page, action.type === "NAVIGATE");
     const previous = active[index];
     if (!previous) return pass();
 
