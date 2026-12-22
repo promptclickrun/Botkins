@@ -140,7 +140,11 @@ export class ChannelWork {
     for (const key of ["title", "purpose", "botIds", "leadId"]) if (patch[key] !== undefined) next[key] = patch[key];
     const changed = Object.keys(next).filter((key) => !same(next[key], now[key]));
     if (!changed.length) return this.view(ref);
-    if (base && changed.some((key) => key in base && !same(base[key], now[key]))) return { conflict: { current: now } };
+    // Bots and a Lead that nobody chose yet are worked out from who took part, and an app may count that a little
+    // differently. That is no one else's edit. The order the bots are named in is none either.
+    const chosen = { botIds: !!chat?.topicChannel || !!project?.channel?.botIds, leadId: !!chat?.topicChannel || !!project?.coordinator };
+    const as = (key, value) => (key === "botIds" && Array.isArray(value) ? [...value].sort() : value);
+    if (base && changed.some((key) => key in base && chosen[key] !== false && !same(as(key, base[key]), as(key, now[key])))) return { conflict: { current: now } };
     if (!Array.isArray(next.botIds) || !next.botIds.length || next.botIds.some((id) => typeof id !== "string") || new Set(next.botIds).size !== next.botIds.length)
       throw new Error("Choose at least one bot for this channel.");
     if (now.leadId && !next.botIds.includes(now.leadId) && (patch.leadId === undefined || patch.leadId === now.leadId))

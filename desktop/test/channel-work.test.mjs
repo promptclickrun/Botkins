@@ -181,6 +181,19 @@ test("what a bot knows in private stays out of a channel", (t) => {
   assert.doesNotMatch(JSON.stringify(parts), /kite/);
 });
 
+test("a first edit of a project's bots is no conflict, however an app worked them out", (t) => {
+  const { ws, bot } = setup(t);
+  const [a, b, c] = [bot("Nova"), bot("Orbit"), bot("Pip")];
+  const id = ws.projects.create({ name: "Site" });
+  ws.projects.startChat([a], id);
+  ws.projects.startChat([b], id);
+  const now = ws.channelWork.update(id, { botIds: [b, c], leadId: b }, { botIds: [b], leadId: b });
+  assert.equal(now.conflict, undefined);
+  assert.deepEqual([[...now.botIds].sort(), now.leadId], [[b, c].sort(), b]);
+  assert.equal(ws.channelWork.update(id, { botIds: [b] }, { botIds: [c, b] }).conflict, undefined, "the order says nothing");
+  assert.ok(ws.channelWork.update(id, { botIds: [b, a] }, { botIds: [c, b] }).conflict, "once chosen, someone else's choice counts");
+});
+
 test("two people editing: the second is told, nothing is lost, and history puts either back", (t) => {
   const { ws, bot } = setup(t);
   const a = bot("Nova");

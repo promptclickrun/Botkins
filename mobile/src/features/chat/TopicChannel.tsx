@@ -148,8 +148,6 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
     botIds: topic ? chat.botIds ?? [chat.botId] : channel.botIds, leadId: topic ? chat.botIds?.[0] ?? chat.botId : channel.leadId ?? null,
   };
   const [original] = useState(now);
-  // Nobody chose these yet: they are read from who worked here, which each side may count a little differently.
-  const [derived] = useState({ botIds: !topic && !project?.channel?.botIds, leadId: !topic && !project?.coordinator });
   const first = channel ? undefined : bots.find(bot => bot.id === active) ?? bots[0];
   const start: Team = original ? { ids: original.botIds, leadId: original.leadId, personId: personFor(channel!.id) }
     : { ids: first ? [first.id] : [], leadId: first?.id ?? null, personId: first && personFor(first.id) };
@@ -229,11 +227,11 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
   });
   const save = (from: ChannelDetails) => run(async ({ api, isCurrent }) => {
     if (work) {
-      const keys = (Object.keys(want) as (keyof ChannelDetails)[]).filter(key => !same(want[key], from[key]));
-      const open = { botIds: derived.botIds && !project?.channel?.botIds, leadId: derived.leadId && !project?.coordinator };
-      const based = keys.filter(key => !(key === "botIds" || key === "leadId") || !open[key]);
-      const part = (of: ChannelDetails, which: (keyof ChannelDetails)[]) => Object.fromEntries(which.map(key => [key, of[key]])) as Partial<ChannelDetails>;
-      const answer = await api["channelWork.update"](channel!.id, part(want, keys), part(from, based));
+      const keys = (Object.keys(want) as (keyof ChannelDetails)[]).filter(key => !same(want[key], from[key]) ||
+        // Who leads goes with the bots: the computer may have worked out another Lead while none was chosen.
+        (key === "leadId" && !same(want.botIds, from.botIds)));
+      const part = (of: ChannelDetails) => Object.fromEntries(keys.map(key => [key, of[key]])) as Partial<ChannelDetails>;
+      const answer = await api["channelWork.update"](channel!.id, part(want), part(from));
       if (!isCurrent()) return;
       if (isConflict<ChannelDetails>(answer)) {
         if (!answer.conflict.current) throw new Error("This channel is no longer here.");

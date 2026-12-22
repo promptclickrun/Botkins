@@ -95,6 +95,8 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
     const want = next();
     if (hasChannelWork(state, host)) {
       const patch = Object.fromEntries((Object.keys(want) as (keyof ChannelDetails)[]).filter((k) => JSON.stringify(want[k]) !== JSON.stringify(from[k])).map((k) => [k, want[k]])) as Partial<ChannelDetails>;
+      // Who leads goes with the bots: the computer may have worked out another Lead while none was chosen.
+      if (patch.botIds) patch.leadId = want.leadId;
       const answer = await api["channelWork.update"](channel!.id, patch, Object.fromEntries(Object.keys(patch).map((k) => [k, from[k as keyof ChannelDetails]])));
       if (isConflict<ChannelDetails>(answer)) { setClash(answer.conflict.current ?? undefined); return; }
     } else await api.updateTopicChannel(channel!.chatId!, [lead!, ...picked.filter((id) => id !== lead)], want.title, want.purpose);
