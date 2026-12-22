@@ -8,6 +8,7 @@ import { Alert, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { looksDangerous, wordsFor } from "@/features/chat/request/logic";
 import { Code, Disclosure, Frame, HOLD_EXTRA, HoldToAllow, Pair } from "@/features/chat/request/parts";
+import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { switchToHost, whenSynced } from "@/features/open/opening";
 import type { AgentRequest, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
@@ -15,6 +16,7 @@ import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
 import { Button, DecisionModal, Loading, radius, space, T, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
+import { canAnswer } from "../../../../desktop/src/shared/inboxDecisions";
 
 function findNodeRequest(
   requests: AgentRequest[] | undefined,
@@ -43,7 +45,11 @@ export default function NodeApprovalSheet() {
   const requests = useApp((state) => state.parts.live?.requests);
   const synced = useApp((state) => state.synced);
   const hostName = useApp((state) => state.pairing?.name ?? "This computer");
-  const request = findNodeRequest(requests, requestId, chatId);
+  const found = findNodeRequest(requests, requestId, chatId);
+  // The rules every other request has: the owner's own, and only while its computer is there.
+  const viewer = useWorkAccess()(found?.id ?? "");
+  const away = !!found && !viewer?.live;
+  const request = found && canAnswer({ ...found, nodeJob: true }, viewer) ? found : undefined;
 
   useEffect(() => {
     let active = true;
@@ -85,12 +91,14 @@ export default function NodeApprovalSheet() {
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
         <ShieldCheck size={36} color={colors.muted} />
         <T variant="headline" center>
-          {done ? "Decision sent" : "This approval is no longer waiting"}
+          {done ? "Decision sent" : away ? "Waiting for your computer" : found ? "Only the owner can answer this" : "This approval is no longer waiting"}
         </T>
         <T variant="subhead" color="muted" center>
           {done
             ? "Answer sent to the node host."
-            : "It may have been answered elsewhere or timed out."}
+            : away ? "You can answer when it is back online."
+              : found ? "It is waiting on the computer that asked."
+                : "It may have been answered elsewhere or timed out."}
         </T>
         <Button title="Close" variant="secondary" onPress={close} />
       </View>

@@ -11,22 +11,20 @@ import { View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { openBotChat } from "@/features/chat/open";
-import { NeedsYou } from "./NeedsYou";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useSpaces, useSpacesOn } from "@/features/spaces/data";
+import { HomeAttention } from "@/features/face/FaceAttention";
 import { FaceMenu } from "@/features/face/FaceMenu";
 import { leaveFacePage } from "@/features/face/navigation";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
 import { STARTERS } from "../../../link-host/starters.mjs";
-import { currentRequest, type InboxAvailability } from "../../../../desktop/src/shared/inboxDecisions";
-import { inboxDay } from "../../../../desktop/src/shared/inboxUpdates";
-import { useInboxDay } from "@/state/useInboxDay";
-import type { AgentRequest, Bot, ChatSummary } from "@/link/types";
+import type { InboxAvailability } from "../../../../desktop/src/shared/inboxDecisions";
+import type { Bot, ChatSummary } from "@/link/types";
 import { activityLabel, isConversation, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useReady } from "@/state/hooks";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { api } from "@/state/link";
@@ -38,6 +36,7 @@ import { arrangeBots, type BotFilter, filterBots, filterLabels, todayRow } from 
 import { AVATAR, BotBoard, type BoardScroll, BotMenu, BotRow } from "./BotBoard";
 import { runComputerChoice } from "./computers";
 import { dropPlan, type Zone } from "./drag";
+import { homeBots } from "./homeBot";
 import { useHeldOrder } from "./useHeldOrder";
 import { ServerLinkStatus } from "./ServerLinkStatus";
 
@@ -247,7 +246,7 @@ const HomeBody = memo(function HomeBody({
   availability,
   chats,
   synced,
-  requests,
+  carried,
   board,
   panels,
   sections,
@@ -261,7 +260,8 @@ const HomeBody = memo(function HomeBody({
   availability: InboxAvailability;
   chats: ChatSummary[];
   synced: boolean;
-  requests: AgentRequest[] | undefined;
+  /** Face Home has a bot, whose band has what waits. */
+  carried: boolean;
   board: ReturnType<typeof usePart<"board">>;
   panels: ReturnType<typeof usePart<"panels">>;
   sections: ReturnType<typeof usePart<"sections">>;
@@ -314,21 +314,10 @@ const HomeBody = memo(function HomeBody({
   const spacesOn = useSpacesOn();
   const legacyPages = !useSpaces().some(space => space.apps);
   const Fold = todayOpen ? ChevronUp : ChevronDown;
-  const queueDay = inboxDay(useInboxDay(!!requests?.length));
-  const waiting = requests?.filter(request => currentRequest(request, queueDay)) ?? [];
 
   return (
     <>
-      {waiting.length > 0 && (
-        <View>
-          <Label>{"Needs you · " + waiting.length}</Label>
-          <Group inset={space.lg + 40 + space.md}>
-            {waiting.slice(0, 3).map((request) => (
-              <NeedsYou key={request.id} request={request} bot={bots.find((bot) => bot.id === request.botId)} />
-            ))}
-          </Group>
-        </View>
-      )}
+      {!carried && <HomeAttention />}
 
       {!synced ? (
         <Placeholder />
@@ -432,11 +421,10 @@ export default function Home({ back }: { back?: boolean } = {}) {
   const computers = useApp((state) => state.pairings);
   const directoryHosts = useProfileHosts();
   const inUse = useApp((state) => state.pairing?.serverId);
-  const rawRequests = useApp((state) => state.parts.live?.requests);
   const rawBoard = usePart("board");
   const rawPanels = usePart("panels");
   const rawSections = usePart("sections");
-  const { botHosts, status } = useWorkViewers();
+  const { access, botHosts, status } = useWorkViewers();
   const canCreate = botHosts.length > 0;
   // Freeze heavy body inputs while another tab is active so background chat/board updates don't
   // re-render the hidden Home tab.
@@ -444,7 +432,6 @@ export default function Home({ back }: { back?: boolean } = {}) {
     bots: order.shown,
     chats: rawChats,
     synced: rawSynced,
-    requests: rawRequests,
     board: rawBoard,
     panels: rawPanels,
     sections: rawSections,
@@ -503,7 +490,7 @@ export default function Home({ back }: { back?: boolean } = {}) {
         availability={status}
         chats={frozen.chats}
         synced={frozen.synced}
-        requests={frozen.requests}
+        carried={homeBots(frozen.bots, access).length > 0}
         board={frozen.board}
         panels={frozen.panels}
         sections={frozen.sections}
