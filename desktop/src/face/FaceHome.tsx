@@ -5,8 +5,9 @@
 // profile instead. The roster keeps the person's order whatever the window's shape (faceModel's
 // rosterPlan), and arrow keys walk the same single list.
 //
-// Faces hold their state's still pose, the way lists do everywhere in Botkins. The one under the
-// pointer or keyboard focus comes alive and glances toward the pointer, and only while visible.
+// Faces hold their state's still pose, the way lists do everywhere in Botkins (test/avatar-motion):
+// only the bot you're with animates. The one under the pointer or keyboard focus wakes from a doze
+// and glances toward the pointer, and only while visible.
 
 import { Menu } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
@@ -243,7 +244,7 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
       }}>
       <span className="face-band-light" aria-hidden="true" />
       <span className="face-art" ref={face} data-face-art aria-hidden="true">
-        <BotAvatar bot={bot} state={alive && pose === "sleeping" ? "idle" : pose} size={primary ? 360 : 220} animated={alive} />
+        <BotAvatar bot={bot} state={alive && pose === "sleeping" ? "idle" : pose} size={primary ? 360 : 220} />
       </span>
       <span className="face-words">
         <span className="face-name">{bot.name}</span>

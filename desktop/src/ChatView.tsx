@@ -2305,14 +2305,16 @@ function ChatViewBody({
               <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={28} animated />
             ))}
           </span>
-        ) : faceHead ? (
-          <button type="button" className="face-head-avatar" data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
-            onClick={(event) => faceHead.profile(event.currentTarget)}>
-            <BotAvatar bot={bot} state={face} size={60} animated />
-          </button>
-        ) : (
-          <BotAvatar bot={bot} state={face} size={row ? 32 : 40} animated />
-        )}
+        ) : (() => {
+          // The chat header's face. Under Face's floating header it is larger and opens the profile.
+          const head = <BotAvatar bot={bot} state={face} size={faceHead ? 60 : row ? 32 : 40} animated />;
+          return faceHead ? (
+            <button type="button" className="face-head-avatar" data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
+              onClick={(event) => faceHead.profile(event.currentTarget)}>
+              {head}
+            </button>
+          ) : head;
+        })()}
         {!row && <div className="chathead-title">
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>

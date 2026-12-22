@@ -92,7 +92,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
         </header>
         <div className="face-profile-hero">
           <span className="face-profile-art" data-face-profile-art aria-hidden="true">
-            <BotAvatar bot={bot} state={pose} size={84} animated />
+            <BotAvatar bot={bot} state={pose} size={84} />
           </span>
           <div className="face-profile-who">
             <h2 id="face-profile-name">{bot.name}</h2>
