@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { Workspace } from "./starter.mjs";
 import { DAY, Guests } from "../desktop/guests.mjs";
-import { LinkHost } from "../../mobile/link-host/index.mjs";
-import { MockBackend } from "../../mobile/link-host/mock-backend.mjs";
+import { LinkHost } from "../desktop/link/index.mjs";
 
 const executablePath = [process.env.CHROMIUM_PATH, chromium.executablePath(), "/usr/bin/chromium", "/usr/bin/google-chrome"].find((path) => path && existsSync(path));
 const relayReady = existsSync(new URL("../../mobile/relay/node_modules/ws", import.meta.url));
@@ -28,8 +27,14 @@ async function world(t) {
   const clock = { ahead: 0 };
   const asked = [];
   ws.guests = new Guests(ws, { now: () => Date.now() + clock.ahead, reply: async (_ws, _choice, input) => (asked.push(input), "We open on **Monday** at 9. The plan is in the wiki.") });
-  const backend = new MockBackend();
-  backend.guests = (...args) => ws.guests.door(...args);
+  // Only what the link needs to run. The phone's mock backend needs the phone's packages, which this suite's CI job doesn't install.
+  const backend = {
+    info: () => ({ app: "botkins", version: "0.0.0", platform: process.platform }),
+    snapshot: () => ({ bots: [], chats: [], runs: [], settings: {} }),
+    call: () => null,
+    subscribe: () => () => {},
+    guests: (...args) => ws.guests.door(...args),
+  };
   const logs = [];
   const host = new LinkHost({ dir: join(dir, "link"), backend, port: 0, relay: { url: base }, log: (...line) => logs.push(line.join(" ")) });
   const go = async () => {
