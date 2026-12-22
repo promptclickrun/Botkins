@@ -795,6 +795,12 @@ api.onOpenSettings = (fn) => {
   ipcRenderer.on("open-settings", listener);
   return () => ipcRenderer.removeListener("open-settings", listener);
 };
+// A notification about something without a chat: a flow that waits, a goal's letter, the to-dos.
+api.onOpenItem = (fn) => {
+  const listener = (_, item) => fn(item);
+  ipcRenderer.on("open-item", listener);
+  return () => ipcRenderer.removeListener("open-item", listener);
+};
 api.onTeamJoin = (fn) => {
   const listener = (_, url) => fn(url);
   ipcRenderer.on("open-team-join", listener);

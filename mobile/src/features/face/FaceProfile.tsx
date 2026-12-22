@@ -6,7 +6,7 @@
 // dashboard: empty groups are left out, and a reading nobody gave is unknown, never zero.
 // Beside a chat in its second pane it is the same component, told its bot, chat and way out by props.
 import { type Href, router, useLocalSearchParams } from "expo-router";
-import { Activity, Bookmark, Copy, Eye, EyeOff, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
+import { Activity, Bookmark, Copy, Eye, EyeOff, ListChecks, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { Alert, useWindowDimensions, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -16,7 +16,6 @@ import { contextPercent, contextTone, tokens } from "@/features/chat/contextMath
 import { chatForTap } from "@/features/chat/habits";
 import { latestTurn } from "@/features/chat/helpers";
 import { openChat } from "@/features/chat/navigate";
-import { RequestPanel } from "@/features/chat/RequestPanel";
 import { TodoList, TodoSummaryLine } from "@/features/chat/TodoList";
 import { openWorker, useChildWork, WorkerMark } from "@/features/chat/workers";
 import { type ChildWorkRow, isWorking, previewWords, workersByChat, workerStatusWords } from "@/features/chat/childWork";
@@ -31,10 +30,11 @@ import { useProviderUsage } from "@/state/providerUsage";
 import { chatContext, useApp } from "@/state/store";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import { BotAvatar, EmptyState, Group, IconButton, IconTile, Label, Loading, radius, Row, Sheet, space, T, Tap, TurningRing, useTheme } from "@/ui";
-import { canAnswer, currentRequest } from "../../../../desktop/src/shared/inboxDecisions";
 import { sessionTodos } from "../../../link-host/session-todos";
+import { FaceAttention } from "./FaceAttention";
 import { openFace, useFaceState } from "./FaceHome";
 import { FACE_TOUCH, useFaceRoles, useFaceType } from "./tokens";
+import { useFaceAttention } from "./useFaceAttention";
 
 /** How much of each group fits a glance. */
 const TODOS = 6;
@@ -84,6 +84,7 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
   const viewer = useWorkAccess()(bot.id);
   const canManage = useCan("agents", "manage");
   const activity = usePlaces().includes("activity");
+  const primary = useFaceAttention().bots[0]?.id === bot.id;
   // Only this person's own Main chat with the bot, never another member's.
   const main = useMemo(
     () => (viewer?.viewChats ? chatForTap(chats.filter((chat) => !chat.archived), bot.id, "main", viewer.personId)?.id : undefined),
@@ -112,6 +113,7 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
       <Group>
         {!fromChat && !(chatId && chatId === main) && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" subtitle={"Continue with " + bot.name} chevron onPress={() => leave(() => openFace(bot.id))} />}
         <Row leading={<IconTile icon={Bookmark} />} title={bot.name + "’s space"} subtitle="Updates, feed, ideas and goals" chevron onPress={() => leave(() => router.push({ pathname: "/bot/[id]", params: { id: bot.id } }))} />
+        {primary && <Row leading={<IconTile icon={ListChecks} />} title="My to-dos" subtitle="Your own list, with reminders and alarms" chevron onPress={() => leave(() => router.push("/face-todos" as Href))} />}
         {canManage && <Row leading={<IconTile icon={SlidersHorizontal} />} title="Bot defaults" subtitle="Model and reasoning" chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } })} />}
         {activity && <Row leading={<IconTile icon={Activity} />} title="Activity" subtitle="Recent runs and their steps" chevron onPress={() => leave(() => router.push("/work/activity" as Href))} />}
       </Group>
@@ -130,32 +132,11 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/**
- * What the bot waits on the person for, with the request itself: the same one the chat and Inbox
- * show, by its id, so an answer in any of them clears it here too.
- */
+/** Everything of this bot's that waits, decisions first: the same items its band and Main show. */
 function Decisions({ bot }: { bot: Bot }) {
-  const { height } = useWindowDimensions();
-  const requests = usePart("live")?.requests;
-  const chats = useChats();
-  const access = useWorkAccess();
-  const open = (requests ?? []).filter((request) => request.botId === bot.id && !request.nodeJob && currentRequest(request) && canAnswer(request, access(request.id)));
-  if (!open.length) return null;
-  const [first, ...rest] = open;
-  const place = (chatId: string) => chats.find((chat) => chat.id === chatId)?.title || "Chat";
-  return (
-    <Section label="Needs you">
-      <View style={{ gap: space.sm }}>
-        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>{"In " + place(first.chatId)}</T>
-        <RequestPanel key={first.id} request={first} bot={bot} maxHeight={Math.max(280, height * 0.55)} />
-        {rest.length > 0 && (
-          <Group>
-            {rest.map((request) => <Row key={request.id} title={request.title} subtitle={"In " + place(request.chatId)} chevron onPress={() => router.push({ pathname: "/chat/request", params: { id: request.id, chatId: request.chatId } })} />)}
-          </Group>
-        )}
-      </View>
-    </Section>
-  );
+  const leave = useLeave();
+  const waiting = useFaceAttention().attentionFor(bot.id).length > 0;
+  return waiting ? <Section label="Waiting for you"><FaceAttention bot={bot} leave={leave} /></Section> : null;
 }
 
 /** What the bot is doing now, in every chat it answers. A row opens that turn's own activity. */

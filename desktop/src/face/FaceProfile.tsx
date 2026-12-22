@@ -3,7 +3,7 @@
 // doors to its space, its defaults and its activity. It is a door to one bot's work, not a second
 // dashboard: empty groups are left out, and a reading a provider didn't give is unknown, never zero.
 
-import { Activity, Bookmark, Check, ChevronRight, MessageCircle, Pencil, SlidersHorizontal, X } from "lucide-react";
+import { Activity, Bookmark, Check, ChevronRight, ListChecks, MessageCircle, Pencil, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
@@ -13,7 +13,7 @@ import { isWorking } from "../shared/childWork";
 import { FACE_MOTION, profileTodos, type FaceColors, type FaceStatus } from "../shared/face";
 import type { Bot, State } from "../types";
 
-export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, defaults, activity, returnFocus }: {
+export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, defaults, activity, attention, todos: myTodos, returnFocus }: {
   state: State;
   bot: Bot;
   colors: FaceColors;
@@ -27,6 +27,10 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
   /** The bot's own model and reasoning defaults. */
   defaults?: () => void;
   activity?: () => void;
+  /** What waits on the person (FaceAttention.tsx): the first thing the profile shows. */
+  attention?: ReactNode;
+  /** The person's own to-dos, kept with the primary bot. */
+  todos?: () => void;
   returnFocus?: HTMLElement | null;
 }) {
   const sheet = useRef<HTMLDivElement>(null);
@@ -68,7 +72,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
       event.stopPropagation();
       dismiss();
     } else if (event.key === "Tab") {
-      const items = [...(sheet.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+      const items = [...(sheet.current?.querySelectorAll<HTMLElement>("button, a[href], input, textarea, select") ?? [])].filter((el) => el.checkVisibility() && !el.closest("[inert]") && !el.matches(":disabled"));
       const first = items[0], last = items[items.length - 1];
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
@@ -101,6 +105,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
           {edit && <button type="button" className="face-round" aria-label={"Edit " + bot.name} title="Edit bot" onClick={() => leave(edit)}><Pencil size={17} aria-hidden="true" /></button>}
         </div>
         <div className="face-profile-body">
+          {attention}
           {(context || helpers.length > 0) && (
             <section className="face-profile-pair" aria-label="This chat">
               {context && (
@@ -164,6 +169,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
           <section className="face-profile-doors" aria-label="More">
             {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" line={"Continue with " + bot.name} run={() => leave(openChat)} />}
             {edit && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Character, memory, tools and goals" run={() => leave(edit)} />}
+            {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" line="Your own list, with reminders" run={() => leave(myTodos)} />}
             {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Bot defaults" line="Model and reasoning" run={() => leave(defaults)} />}
             {activity && <Door icon={<Activity size={18} />} title="Activity log" line="Recent runs and their steps" run={() => leave(activity)} />}
           </section>

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, Fragment } from "react";
 import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { countAttention } from "../../desktop/src/shared/faceAttention";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 
@@ -42,7 +43,6 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
-    "@/features/chat/unread": { botUnreadChats: (_: unknown, id: string) => (id === "b" ? [{}, {}] : []) },
     "@/state/hooks": { useBots: () => now((s) => s.bots), useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
     "@/state/homeTarget": {
       browseHome: (id: string) => calls.push("home " + id),
@@ -54,6 +54,7 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
       T: "T", useMotion: () => options.motion ?? false,
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
+    "./useFaceAttention": { useAttentionCount: (id: string) => countAttention(id === "b" ? [{ group: "answer" }, { group: "answer" }] : []) },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
     "./BandFace": { BandFace: "BandFace" },
     "./FaceFlight": {
