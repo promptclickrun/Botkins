@@ -226,7 +226,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
-            <h2>{section === "overview" ? "Settings" : SECTION_TEXT[section].label}</h2>
+            <h2>{SECTION_TEXT[section].label}</h2>
             {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
               {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
               {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />

@@ -121,7 +121,7 @@ try {
     await page.keyboard.press("Control+k");
     await search.fill(name);
     await search.press("Enter");
-    await page.getByRole("heading", { name: name === "Overview" ? "Settings" : name, exact: true, level: 2 }).first().waitFor();
+    await page.getByRole("heading", { name: name, exact: true, level: 2 }).first().waitFor();
   };
   await page.locator(".set-row-link", { hasText: "Reasoning" }).first().waitFor();
   await page.getByText("Default for 4 bots").waitFor();
@@ -272,7 +272,7 @@ try {
     data.remote.settingsView.settings = {};
     window.render();
   });
-  await page.getByRole("heading", { name: "Settings", exact: true, level: 2 }).waitFor();
+  await page.getByRole("heading", { name: "Overview", exact: true, level: 2 }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
   await go("Appearance");
   assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
