@@ -513,7 +513,7 @@ export default function Work() {
   });
   return (
     <TaskPage
-      tab
+      destination
       keyboard
       title="Work"
       actions={

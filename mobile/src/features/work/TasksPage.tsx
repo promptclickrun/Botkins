@@ -237,7 +237,7 @@ function NeedCard({
   );
 }
 
-export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
+export default function TasksPage() {
   const { colors, control } = useTheme();
   const shape = useShape();
   const ready = useReady();
@@ -278,8 +278,7 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const swimlanes = usePrefs((prefs) => prefs.taskSwimlanes);
   const canSaveFilters = useCapability("task-factory-v1");
   const prompt = useTextPrompt();
-  const route = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
-  const params = dock ? {} : route;
+  const params = useLocalSearchParams<{ project?: string; stuck?: string; view?: string }>();
   const [showDoneEpics, setShowDoneEpics] = useState(false);
   const [epicsExpanded, setEpicsExpanded] = useState(true);
   const [expandedEpicIds, setExpandedEpicIds] = useState<Record<string, boolean>>({});
@@ -455,7 +454,7 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
     <GlassPicker key="filter" testID="tasks-filter" name="Filter" value={filterMenu.label}
       label={filterMenu.label === "All" ? "Filter" : filterMenu.label} actions={filterMenu.actions} onPick={pickFilter} />
   );
-  const bottom = shape.viewport.insets.bottom + (dock ? shape.tabRoom : 0);
+  const bottom = shape.viewport.insets.bottom;
   const footer = addBar && (
     <Tap
       onPress={newTask}
@@ -477,7 +476,7 @@ export default function TasksPage({ dock = false }: { dock?: boolean } = {}) {
   const remaining = allShown.length - shown.length;
 
   return (
-    <TaskPage destination tab={dock} title="Tasks" actions={add} viewKey={mode}
+    <TaskPage destination title="Tasks" actions={add} viewKey={mode}
       keyboard={mode === "list"} footer={footer}
       contentStyle={addBar ? { paddingBottom: bottom + control.button.lg + space.xxl } : undefined}
       pinned={ready && activeAll.length > 0 && (

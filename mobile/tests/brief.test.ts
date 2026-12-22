@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { create } from "zustand";
 import { act, createElement as el } from "react";
 import * as brief from "../src/features/home/briefActivity";
-import { InboxTabPress } from "../src/features/home/inboxTab";
 import { needsYou } from "../src/state/sessionActivity";
 import { useApp } from "../src/state/store";
 import { buildUnifiedHostsStatus, rescopeMobileResult, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
@@ -605,13 +604,12 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.ok(headings().includes("Your bots"), "a viewer without chat access can still browse bots");
   assert.equal(tree.findAllByProps({ accessibilityLabel: "Edit pinned bots" }).length, 0);
   await tap("All bots");
-  assert.deepEqual(opened.at(-1), { pathname: "/place/[id]", params: { id: "home" } });
+  assert.deepEqual(opened.at(-1), "/bots");
 });
 
-test("All bots pushes the list from the solo row without editing pins or switching the start tab", async t => {
+test("All bots pushes the list from the solo row without editing pins or anything saved", async t => {
   const previous = useApp.getState();
   const { loadBrief, opened, usePrefs } = screens();
-  usePrefs.setState({ mainChat: "brief", bar: ["work", "chats"] });
   const before = usePrefs.getState();
   const bots = [{ id: "pip", name: "Pip", pinned: true }, { id: "mira", name: "Mira" }];
   const meta = { serverId: "a", capabilities: ["main-chat-v1"] };
@@ -621,7 +619,7 @@ test("All bots pushes the list from the solo row without editing pins or switchi
   const tree = screen.root.root;
   assert.deepEqual(tree.findAllByType("BotAvatar").map(node => node.props.bot.name), ["Pip"]);
   await act(async () => tree.findByProps({ accessibilityLabel: "All bots" }).props.onPress());
-  assert.deepEqual(opened, [{ pathname: "/place/[id]", params: { id: "home" } }]);
+  assert.deepEqual(opened, ["/bots"]);
   assert.equal(usePrefs.getState(), before);
   assert.equal(tree.findAllByType("Row").some(row => row.props.onToggle), false);
   await act(async () => tree.findByProps({ accessibilityLabel: "Edit pinned bots" }).props.onPress());
@@ -809,19 +807,6 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
   assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
   assert.equal(tree.findAllByProps({ title: "Create bot" }).length, 0);
-});
-
-test("only a new Inbox press resets the same mounted page", async t => {
-  const Brief = screens().loadBrief();
-  const render = (value: number) => el(InboxTabPress, { value }, el(Brief));
-  const screen = await mount(render(0));
-  t.after(screen.unmount);
-  const page = screen.root.root.findByType("Page");
-  const key = page.props.viewKey;
-  await act(async () => screen.root.update(render(0)));
-  assert.equal(page.props.viewKey, key);
-  await act(async () => screen.root.update(render(1)));
-  assert.notEqual(page.props.viewKey, key);
 });
 
 test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {
@@ -1074,14 +1059,14 @@ for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as co
 
 for (const source of ["inbox", "project", "dock", "dismissed"]) {
   test(`New chat from ${source}: only a live picker can take the new thread to Threads`, async t => {
-    const threads = threadsScreen({ chats: [], split: { active: false, id: "held" }, pinned: source !== "project" });
+    const threads = threadsScreen({ chats: [], split: { active: false, id: "held" } });
     threads.routes.push("/chat/new");
     const picker = await newChatPicker(t, source === "inbox" ? "one" : undefined, pickerBots, [{ id: "p", name: "Project P" }], [], {
       threads, result: "created", project: source === "project" ? "p" : undefined, focused: () => source !== "dismissed",
     });
     await picker.pick("1");
     assert.equal(threads.useChatSplit.getState().id, source === "dismissed" ? "held" : "created");
-    assert.deepEqual(threads.routes, [source === "dismissed" ? "/chat/new" : source === "project" ? { pathname: "/place/[id]", params: { id: "chats" } } : "/chats"]);
+    assert.deepEqual(threads.routes, [source === "dismissed" ? "/chat/new" : "/chats"]);
   });
 }
 

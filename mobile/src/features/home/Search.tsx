@@ -15,8 +15,7 @@ import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
-import { setPrefs, usePrefs } from "@/state/prefs";
-import { browseHome, homeSelection } from "@/state/homeTarget";
+import { setPrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -28,7 +27,6 @@ const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesS
 const SETTINGS: PaletteSource["settings"] = [
   { tab: "/settings", title: "Settings", words: "preferences options" },
   { tab: "/settings/appearance", title: "Appearance", words: "theme dark light color backdrop font text size" },
-  { tab: "/settings/tabs", title: "Tabs", words: "bar arrange order pin inbox threads" },
   { tab: "/settings/chat", title: "Chat", words: "steps thinking markdown code timestamps typing" },
   { tab: "/settings/notifications", title: "Notifications", words: "alerts replies routines live activities" },
   { tab: "/settings/voice", title: "Voice", words: "dictation reading aloud live voice speech" },
@@ -45,7 +43,6 @@ export default function Search() {
   const results = useRef<ComponentRef<typeof ScrollView>>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const access = useWorkAccess();
-  const carousel = usePrefs(prefs => prefs.mainChat === "carousel");
   const bots = useBots();
   const chats = useChats();
   const projects = usePart("projects");
@@ -98,10 +95,10 @@ export default function Search() {
       openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
     } else if (item.kind === "bot") {
       const viewer = access(item.target);
-      if (!viewer?.chat || (carousel && inbox !== "1" && !canUseChat(viewer))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
-      else if (carousel && inbox !== "1") {
-        browseHome(item.target, homeSelection(usePrefs.getState()), setPrefs);
-        router.navigate("/conversation");
+      if (!viewer?.chat || (inbox !== "1" && !canUseChat(viewer))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
+      else if (inbox !== "1") {
+        setPrefs({ homeBot: item.target });
+        router.navigate("/main" as Href);
       } else void openBotChat(item.target, undefined, viewer, openThread);
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);
     else if (item.kind === "place") openPlace(item.target as Parameters<typeof openPlace>[0]);
@@ -184,6 +181,4 @@ export default function Search() {
   );
 }
 
-/** Opens search, from the drawer or Home's search capsule. */
-export const openSearch = () => router.push("/search" as Href);
 export const openInboxSearch = () => router.push({ pathname: "/search", params: { inbox: "1" } });

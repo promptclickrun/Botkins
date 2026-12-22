@@ -45,7 +45,7 @@ export function isChatsPageUnread(chat: Pick<ChatSummary, "archived" | "unread" 
 
 /**
  * Every unread chat on the Chats page: what it lists under Unread, counts, and clears with "Mark all as read".
- * `primaryMain` is the primary bot's Main chat, which belongs to the Chat tab instead.
+ * `primaryMain` is the primary bot's Main chat, which belongs to Home instead.
  */
 export function chatsPageUnreadChats<T extends Pick<ChatSummary, "id" | "archived" | "unread" | "schedules">>(
   chats: readonly T[],

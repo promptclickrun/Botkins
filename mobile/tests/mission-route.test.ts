@@ -301,6 +301,7 @@ test("OpenMission waits for second unified computer, routes sharedReview tasks, 
     "@/ui": { Loading: () => null },
     "./missionRoute": { ...realMissionRoute, MISSION_SYNC_TIMEOUT_MS: 30 },
     "./opening": {
+      showStart: () => replaced.push("/"),
       switchToHost: async (host: string | undefined) => {
         switched.push(host);
         if (host) setState({ pairing: { serverId: host }, synced: false, parts: {} });
@@ -516,7 +517,7 @@ test("OpenMission works end-to-end against the real Unified pool in link.ts with
     "@/state/store": { useApp },
     "@/ui": { Loading: () => null },
     "./missionRoute": realMissionRoute,
-    "./opening": { switchToHost: async () => assert.fail("must not switch hosts in unified mode") },
+    "./opening": { showStart: () => replaced.push("/"), switchToHost: async () => assert.fail("must not switch hosts in unified mode") },
   }).default;
 
   const screen = await mount(el(OpenMission));

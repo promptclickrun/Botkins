@@ -37,23 +37,22 @@ test("a folder override uses the project's computer and hides the list until ope
   assert.deepEqual(changed, [second]);
 });
 
-test("Studio tab pages through projects and opens the new-project form without configuring a stack header", async (t) => {
+test("Projects pages through projects and opens the new-project form without configuring a stack header", async (t) => {
   const projects = Array.from({ length: 23 }, (_, i) => ({ ...project, id: String(i), name: "Project " + i, lastUsed: i }));
   const pushed: unknown[] = [];
-  const { ProjectsTab } = phoneModule("../src/features/projects/Projects", {
+  const { default: Projects } = phoneModule("../src/features/projects/Projects", {
     "@/features/files/DuoBrowser": {}, "./ProjectPage": {},
-    "@/features/work/TeamWork": { __esModule: true, default: "SharedProjects" },
     ...imports, "./ProjectFolders": { CloneForm: "CloneForm" }, "./StudioCover": { StudioCover: "Cover" },
     "./StudioPages": phoneModule("../src/features/projects/StudioPages", imports),
     "expo-router": { router: { push: (to: unknown) => pushed.push(to) }, useLocalSearchParams: () => ({}), Stack: { Screen: "StackScreen" } },
     "@/state/hooks": { usePart: () => projects, useMember: () => false, useCapability: () => true, useReady: () => true },
     "@/state/link": {}, "@/state/store": { useApp: (read) => read({ synced: true }) },
-    "@/ui": { ...ui, Page: ({ tab, actions, children }) => el("Page", { tab }, actions, children) },
+    "@/ui": { ...ui, Page: ({ destination, actions, children }) => el("Page", { destination }, actions, children) },
   });
-  const screen = await mount(el(ProjectsTab));
+  const screen = await mount(el(Projects));
   t.after(screen.unmount);
   const root = screen.root.root;
-  assert.equal(root.findByType("Page").props.tab, true);
+  assert.equal(root.findByType("Page").props.destination, true);
   assert.equal(root.findAllByType("StackScreen").length, 0);
   const rows = () => root.findAllByType("Row");
   assert.ok(rows().length < projects.length);

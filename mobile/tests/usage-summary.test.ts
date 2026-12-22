@@ -94,12 +94,12 @@ test("a member following a Usage link doesn't request an owner report", async ()
   await unmount();
 });
 
-test("More shows the Usage summary and its filters without configuring a native stack header", async t => {
+test("Usage shows its summary and its filters without configuring a native stack header", async t => {
   const { Usage } = load(measured, ["usage-cost-v2"]);
-  const { root, unmount } = await mount(el(Usage, { dock: true }));
+  const { root, unmount } = await mount(el(Usage));
   t.after(unmount);
   const page = root.root.findByType("Page");
-  assert.equal(page.props.tab, true);
+  assert.equal(page.props.destination, true);
   assert.equal(page.props.title, "Usage");
   assert.equal(page.findAllByType("Segmented").length, 1);
   assert.equal(page.findAllByType("Screen").length, 0);
@@ -131,7 +131,7 @@ test("Usage, Model providers and the widget open Plans & limits through the owne
     ...shared, "./Router": { RouterEntryRow: "RouterEntryRow", DecisionEntryRow: "DecisionEntryRow" }, "@/features/settings/Chat": {},
     "./shared": { defaultProviderOf: () => undefined, describeChoice: () => ({ label: "Default" }) },
   }).default;
-  const OpenUsage = phoneModule("../src/features/open/OpenUsage", { ...shared, "./opening": { switchToHost: async () => {} } }).default;
+  const OpenUsage = phoneModule("../src/features/open/OpenUsage", { ...shared, "./opening": { switchToHost: async () => {}, showStart() {} } }).default;
   for (const source of [Usage, Providers]) {
     const screen = await mount(el(source));
     await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());

@@ -13,7 +13,7 @@ import {
   validMissionParams,
   waitForMissionTarget,
 } from "./missionRoute";
-import { switchToHost } from "./opening";
+import { showStart, switchToHost } from "./opening";
 
 function waitForBoot(ms: number, signal: AbortSignal): Promise<boolean> {
   const ready = () => {
@@ -51,14 +51,14 @@ export default function OpenMission() {
     async function open() {
       const params: MissionParams = { host, kind, id, at };
       if (!validMissionParams(params)) {
-        router.replace("/");
+        showStart();
         return;
       }
       const deadline = Date.now() + MISSION_SYNC_TIMEOUT_MS;
       const booted = await waitForBoot(deadline - Date.now(), signal);
       if (signal.aborted) return;
       if (!booted) {
-        router.replace("/");
+        showStart();
         return;
       }
       // Switching computers disables unified view. Keep it and wait for the target computer's own live sync.
@@ -78,7 +78,7 @@ export default function OpenMission() {
       const target = await waitForMissionTarget(params, sources, Math.max(0, deadline - Date.now()), signal);
       if (signal.aborted) return;
       if (target?.kind === "chat") return openChat(target.id, target.at !== undefined ? { at: target.at } : undefined, { resetToHome: true });
-      router.replace("/");
+      showStart();
       if (target?.kind === "task") router.push({ pathname: "/task/[id]", params: { id: target.id } });
       if (target?.kind === "shared-task") {
         router.push({
@@ -90,7 +90,7 @@ export default function OpenMission() {
       if (target?.kind === "node") router.push({ pathname: "/node-approval", params: { request: target.id } });
       if (target?.kind === "request") router.push({ pathname: "/chat/request", params: { id: target.id, chatId: target.chatId } });
     }
-    void open().catch(() => { if (!signal.aborted) router.replace("/"); });
+    void open().catch(() => { if (!signal.aborted) showStart(); });
     return () => { controller.abort(); };
   }, [host, kind, id, at]);
   return <Loading />;

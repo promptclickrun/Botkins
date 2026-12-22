@@ -10,11 +10,8 @@ import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
-import { BAR_VERSION, readBar, type SavedPin, type SavedTab, USUAL_BAR } from "./tabs";
 
 const KEY = "botkins.prefs.v1";
-
-export type StartBot = { host: string; person: string; bot: string };
 
 export type Prefs = {
   /** Follow the phone, or always light or dark. */
@@ -50,14 +47,7 @@ export type Prefs = {
   /** What the Marketplace tab showed last: apps (Composio) or plugins. */
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
-  /** Optional pins alongside Chat, Inbox and More. */
-  bar: SavedPin[];
-  barLayout: SavedTab[];
-  /** The order of All's tiles, by a place's id. A place it doesn't name follows in the usual order. */
-  allOrder: string[];
-  /** The tiles a person put under Hidden in All. */
-  allHidden: string[];
-  /** The bot the first tab shows: the one the person was last with there. None, or one that is gone: the primary bot. */
+  /** The bot /main shows: the one last opened from Home. None, or one that is gone: the primary bot. */
   homeBot: string | null;
   /** Display order for each person and computer, or their unified view. */
   carouselOrders: Record<string, string[]>;
@@ -66,16 +56,9 @@ export type Prefs = {
   inboxCleared: string[];
   /** Today's hidden decision rounds on this phone. No titles, answers or host requests. */
   inboxDismissed?: { day: number; refs: string[] };
-  /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
-  nameTag: boolean;
-  /** The chosen start screen, stored under the original Main chat key. Face (src/features/face) for anyone who hasn't chosen. */
-  mainChat: "face" | "brief" | "carousel" | "list";
-  startPromptSeen: boolean;
-  startPrimary: boolean;
-  startBot: StartBot | null;
   /** The spaces whose panels show open on the space's page. Every other space shows them as cards. */
   openSpaces: string[];
-  /** App shortcuts in More or Tabs. Offline and inaccessible apps stay saved but are never shown. */
+  /** Apps pinned in Spaces. Offline and inaccessible ones stay saved but are never shown. */
   homePanels: PanelPin[];
   computerOrder: string[];
   primaryHost: string | null;
@@ -104,7 +87,7 @@ export type Prefs = {
 };
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "face", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -131,9 +114,6 @@ function fingerprints(value: unknown) {
 
 /** Saved choices, checked one by one; anything unknown falls back to its default. Reads the old `appearance` too. */
 export function readPrefs(saved: Record<string, unknown>): Prefs {
-  const target = saved.startBot as Partial<StartBot> | null;
-  const startBot = target && isId(target.host) && isId(target.person) && isId(target.bot)
-    ? { host: target.host, person: target.person, bot: target.bot } : null;
   const dismissed = saved.inboxDismissed as Partial<NonNullable<Prefs["inboxDismissed"]>> | undefined;
   const mode = saved.mode ?? saved.appearance;
   // A saved size counts when the person picked it. Before that was recorded, the old default (16)
@@ -164,23 +144,12 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     avatarAnimations: readAvatarAnimations(saved.avatarAnimations),
     todayOpen: typeof saved.todayOpen === "boolean" ? saved.todayOpen : defaults.todayOpen,
     toldNotices: Array.isArray(saved.toldNotices) ? saved.toldNotices.filter((key): key is string => typeof key === "string" && key.length <= 700).slice(-400) : defaults.toldNotices,
-    ...readBar(saved),
-    allOrder: ids(saved.allOrder).slice(0, 60),
-    allHidden: ids(saved.allHidden).slice(0, 60),
     carouselOrders: botOrders(saved.carouselOrders),
     inboxOrders: botOrders(saved.inboxOrders),
     inboxCleared: fingerprints(saved.inboxCleared),
     inboxDismissed: dismissed?.day === new Date().setHours(0, 0, 0, 0) && Array.isArray(dismissed.refs)
       ? { day: dismissed.day, refs: fingerprints(dismissed.refs) } : undefined,
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
-    nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
-    mainChat: saved.mainChat === "face" || saved.mainChat === "brief" || saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
-    // A previously selected Chat without a named bot meant "Last used".
-    startPrimary: !startBot && (saved.startPrimary === true || (saved.startPrimary === undefined && !saved.mainChat && !isId(saved.homeBot))),
-    // Older builds serialized Inbox even when the person saved unrelated settings.
-    // Without the new flag we cannot distinguish that from a deliberate Inbox choice.
-    startPromptSeen: saved.startPromptSeen !== false || saved.mainChat !== "brief" || !!startBot,
-    startBot,
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),
     chatChipOrder: ids(saved.chatChipOrder),
@@ -206,10 +175,6 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
   };
 }
 
-export function startPath({ mainChat }: Pick<Prefs, "mainChat">) {
-  return mainChat === "face" ? "/face" : mainChat === "brief" ? "/brief" : "/conversation";
-}
-
 export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
@@ -228,8 +193,7 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify({ ...value, barVersion: BAR_VERSION })), (patch, before) => {
+const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
 });
-export const setPrefs: typeof writes.write = (patch, edit, ready) =>
-  writes.write(patch.mainChat ? { ...patch, startPromptSeen: true } : patch, edit, ready);
+export const setPrefs: typeof writes.write = writes.write;

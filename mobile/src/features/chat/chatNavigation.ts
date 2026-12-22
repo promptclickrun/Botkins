@@ -4,12 +4,12 @@
 export type ChatParams = { id: string; draft?: string; board?: string; at?: string; pin?: string; sheet?: "1"; expanded?: "1" };
 export type ChatHref = { pathname: "/chat/[id]"; params: ChatParams };
 export type StackRoute = { name: string; params?: Record<string, unknown> };
-export type StackState = { routes: readonly StackRoute[]; index?: number; activeTab?: string };
+export type StackState = { routes: readonly StackRoute[]; index?: number };
 
 export type ChatRouter = {
   push: (href: ChatHref) => void;
   replace: (href: ChatHref) => void;
-  dismissTo: (href: ChatHref | "/conversation" | "/brief") => void;
+  dismissTo: (href: ChatHref | "/face") => void;
   setParams: (params: Record<string, string | undefined>) => void;
 };
 
@@ -45,8 +45,8 @@ export function navigateToChat(
 ): "noop" | "params" | "dismissTo" | "push" | "replace" {
   const href: ChatHref = { pathname: "/chat/[id]", params };
   if (options?.resetToHome) {
-    // Pop to the tab stack itself. The bare root is a launch redirect and isn't on the stack.
-    nav.dismissTo(state?.activeTab === "brief" ? "/brief" : "/conversation");
+    // Pop to Home itself. The bare root is a launch redirect and isn't on the stack.
+    nav.dismissTo("/face");
     nav.push(href);
     return "push";
   }

@@ -4,7 +4,6 @@ import { act, createContext, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { countPhoneTimers } from "./phone-timers";
 import { fitHeaderWork, workActions, workMenu, workPlacement } from "../src/features/chat/duoActions";
-import { CustomDock } from "../src/ui/windowRegion";
 import { menuBounds, workSlots } from "../src/ui/duoLayout";
 
 test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
@@ -37,7 +36,7 @@ test("Duo native overflow and portrait chat work never duplicate the shortcuts",
   assert.deepEqual(workMenu(all.slice(0, 3), 3, false).choices, []);
 });
 
-test("active Duo cover keeps Todos, Side panes and an ellipsis above four tabs", async t => {
+test("active Duo cover keeps Todos, Side panes and an ellipsis within its height", async t => {
   const { DuoBar, WorkChoices } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
     "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
@@ -47,7 +46,7 @@ test("active Duo cover keeps Todos, Side panes and an ellipsis above four tabs",
     "@/ui/Screen": {}, "@/ui": { Row: "Row", Sheet: "Sheet", useTheme: () => ({ colors: {} }) },
   });
   const actions = workActions({ todos: "3/4", panes: 1, agents: "1 done", activity: "", pulls: 1, queued: 0 });
-  const { buttons, choices } = workMenu(actions, workSlots(678, 4), true);
+  const { buttons, choices } = workMenu(actions, workSlots(466), true);
   const picks: string[] = [];
   const pick = (key: string) => picks.push(key);
   const { root, unmount } = await mount(el(DuoBar, { actions: buttons, pick, onReady() {} }));
@@ -125,7 +124,7 @@ test("chat work uses one safe portal page and keeps escape local after resizing 
     "lucide-react-native": {}, "@/ui/Screen": { WorkPage: createContext(null) }, "@/ui": { useTheme: () => ({ colors: {} }) },
   });
   const box = { width: 951, height: 669, insets: { top: 16, bottom: 21, left: 84, right: 0 },
-    shape: { pose: "book", fold: { x: 465, y: 0, width: 21, height: 669 }, left: 84, right: 0, rail: "left", tabRoom: 0, wide: true } } as const;
+    shape: { pose: "book", fold: { x: 465, y: 0, width: 21, height: 669 }, left: 84, right: 0, rail: "left", wide: true } } as const;
   let closed = 0;
   const build = (modal: boolean) => el(WorkSurface, { box, modal, close: () => closed++ }, el("Body"));
   const { root, unmount } = await mount(build(true));
@@ -154,18 +153,15 @@ test("Duo never enters the regular iPhone control path while the first hinge sam
       "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 466, height: 678 }) },
       "react-native-safe-area-context": { useSafeAreaFrame: () => ({ width: 466, height: 678 }), useSafeAreaInsets: () => ({ top: 0, left: 0, right: pushed && available ? 84 : 0, bottom: 0 }) },
       "../../modules/botkins-fold": { Fold: { available: () => available, addListener() {}, state: () => new Promise(() => {}) } },
-      "./pageRoot": { usePageRoot: () => pushed },
     });
     function Probe() { return el("Shape", useShape()); }
     const screen = await mount(el(Probe));
     t.after(screen.unmount);
     assert.equal(screen.root.root.findByType("Shape" as never).props.duo, available);
-    assert.equal(screen.root.root.findByType("Shape" as never).props.phoneDock, !available, "a late rail must not replace the tab navigator and remount Threads");
     pushed = true;
     await act(() => screen.root.update(el(Probe)));
     const page = screen.root.root.findByType("Shape" as never).props;
     assert.equal(page.rail, available ? "right" : null, "the headerless destination owns the same safe edges as its tab");
-    assert.equal(page.tabRoom, 0);
     assert.equal(page.hasWorkRail, available, "the system bar still owns the work buttons");
   }
 });
@@ -177,7 +173,6 @@ test("a late startup read cannot replace a newer hinge and toolbar event", async
     "react-native": { I18nManager: { isRTL: false }, Platform: { OS: "ios", isPad: false, select: () => 64 }, useWindowDimensions: () => ({ width: 951, height: 669 }) },
     "react-native-safe-area-context": { useSafeAreaFrame: () => ({ width: 951, height: 669 }), useSafeAreaInsets: () => ({ top: 0, left: 84, right: 0, bottom: 0 }) },
     "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => initial } },
-    "./pageRoot": { usePageRoot: () => false },
   });
   function Probe() { return el("Shape", useShape()); }
   const screen = await mount(el(Probe));
@@ -193,9 +188,9 @@ test("Duo actions are contextual, ordered, and never hide a pending decision in 
   assert.deepEqual(workActions(idle), []);
   const all = workActions({ todos: "3/7", agents: "2", activity: "2:02", panes: 2, pulls: 1, queued: 3 });
   assert.deepEqual(all.map(item => item.key), ["todos", "panes", "agents", "activity", "pr", "queue"]);
-  assert.deepEqual(workMenu(all, workSlots(466, 0), true).buttons.map(item => item.key), ["todos", "panes", "more"]);
-  assert.equal(workMenu(all, workSlots(678, 4), true).buttons.at(-1)?.value, "4");
-  assert.equal(workMenu(all, workSlots(951, 5), true).buttons, all);
+  assert.deepEqual(workMenu(all, workSlots(466), true).buttons.map(item => item.key), ["todos", "panes", "more"]);
+  assert.equal(workMenu(all, workSlots(466), true).buttons.at(-1)?.value, "4");
+  assert.equal(workMenu(all, workSlots(951), true).buttons, all);
   assert.deepEqual(workActions({ ...idle, activity: "" }).map(item => item.label), ["Activity"]);
 });
 
@@ -215,8 +210,8 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 10_000 });
   const timers = countPhoneTimers(t);
   const actions = workActions({ todos: "1/3", panes: 1, agents: "2", activity: "", pulls: 1, queued: 1 });
-  const build = (height: number) => el(DuoBar, { actions: workMenu(actions, workSlots(height, 4), true).buttons, since: 1_000, onReady() {}, pick() {} });
-  const screen = await mount(build(678));
+  const build = (height: number) => el(DuoBar, { actions: workMenu(actions, workSlots(height), true).buttons, since: 1_000, onReady() {}, pick() {} });
+  const screen = await mount(build(466));
   t.after(screen.unmount);
   const clocks = () => timers.snapshot().active.filter(name => /DuoWork|useElapsedClock/.test(name));
   assert.deepEqual(clocks(), [], "Activity is in More");
@@ -230,7 +225,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
   await act(async () => screen.root.update(build(951)));
   const items = screen.root.root.findByType("Anchor" as never).props.items;
   assert.equal(items.find((item: { key: string }) => item.key === "activity").value, "1:09");
-  await act(async () => screen.root.update(build(678)));
+  await act(async () => screen.root.update(build(466)));
   assert.deepEqual(clocks(), []);
 });
 
@@ -304,7 +299,6 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
       useSafeAreaInsets: (options?: { cornerAdaptation?: string }) => options?.cornerAdaptation === "horizontal" ? adapted : raw,
     },
     "../../modules/botkins-fold": { Fold: { available: () => true, addListener(_: string, update: typeof emit) { emit = update; }, state: () => new Promise(() => {}) } },
-    "./pageRoot": { usePageRoot: () => false },
   });
   function Probe() { return el("Shape", useShape()); }
   const screen = await mount(el(Probe));
@@ -325,7 +319,6 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
     assert.deepEqual(read().viewport, { ...frame, insets: adapted });
     assert.equal(read().wide, false);
     assert.equal(read().rail, left ? "left" : "right");
-    assert.equal(read().tabRoom, 0);
   }
   const book = { width: 951, height: 669 };
   const fold = { x: 465, y: 0, width: 21, height: 669 };
@@ -350,7 +343,6 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
   await act(() => emit({ window: frame, edge: null, regions: [{ ...division, frame: { x: 0, y: 465, width: 669, height: 21 } }] }));
   assert.equal(read().pose, "laptop");
   assert.deepEqual(read().margins, { marginBottom: 486 });
-  assert.equal(read().phoneDock, false);
 
   // Folding from the inner display may update the outer safe area before the native edge.
   frame = { width: 466, height: 678 };
@@ -365,9 +357,4 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
   await act(() => emit({ window: frame, edge: null }));
   assert.equal(read().hasWorkRail, false, "a lingering edge inset alone cannot own the controls");
 
-  await act(() => emit({ window: frame, edge: "trailing" }));
-  await act(() => screen.root.update(el(CustomDock, { value: true }, el(Probe))));
-  assert.equal(read().phoneDock, true, "a pinned Space uses its custom dock even with a vertical bar");
-  assert.equal(read().tabRoom + adapted.bottom, 52 + 13, "composer stops exactly above the floating dock");
-  assert.equal(read().right, 84);
 });

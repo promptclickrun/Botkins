@@ -316,7 +316,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   // Closed state: the chat edge opens on commit and ignores short drags.
   const closedMount = await mount(
     el(mod.IPadThreadsSplit, {
-      shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
+      shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null },
       chatPane: el("View"),
       renderSidebar: () => el("View"),
     }),
@@ -345,7 +345,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
   splitCalls.length = 0;
   const openMount = await mount(
     el(mod.IPadThreadsSplit, {
-      shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
+      shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null },
       chatPane: el("View"),
       renderSidebar: () => el("View"),
     }),
@@ -364,7 +364,7 @@ test("IPadThreadsDrawer: AutoClose opens via leading edge, closes via swipe towa
 
   mode = "sticky";
   const sticky = () => el(mod.IPadThreadsSplit, {
-    shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null, tabRoom: 0 },
+    shape: { left: 0, right: 0, wide: true, pose: "flat", fold: null },
     chatPane: el("Chat", { id: picked.id }), renderSidebar: props => el("Sidebar", props),
   });
   const held = await mount(sticky());
@@ -500,9 +500,8 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(rtlIos.actions, ["open-leading", "forward"]);
   await rtlIos.unmount();
 
-  // Threads can be a non-home tab, with its own Back route on the cover. Neither is an overlay.
+  // Threads has its own Back route on the cover, which is no overlay.
   const registry = createBackRegistry();
-  registry.register("home", "tab", () => {});
   registry.register("threads", "route", () => {});
   const duo = await runScenario({ os: "ios", chat: true, backRegistry: registry, canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: false, shape: { rail: "left", left: 84, right: 0 } });
   assert.equal(duo.leadingPan.enabled, true, "the Back route must not disable its own swipe");
@@ -550,123 +549,6 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   });
   assert.deepEqual(androidRoot.actions, ["open-leading", "open-trailing"]);
   await androidRoot.unmount();
-});
-
-test("Drawer closes via swipe toward its leading edge, cancels midway, and mirrors for RTL", async () => {
-  for (const rtl of [false, true]) {
-    const h = makeGestureHarness();
-    const rn = makeRN({ width: 390, height: 844, os: "ios", rtl });
-    let closed = 0;
-
-    const mod = phoneModule("../src/features/home/Drawer", {
-      "react-native": rn,
-      "react-native-gesture-handler": h.gestureHandler,
-      "react-native-reanimated": { ...h.reanimated, useAnimatedReaction: () => {} },
-      "@/ui/drawerOffset": { useDrawerOffset: () => null },
-      "react-native-worklets": h.worklets,
-      "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) },
-      "expo-router": { useLocalSearchParams: () => ({ app: "p1" }), useRootNavigationState: () => ({}), router: { canGoBack: () => true, back: () => closed++, push: () => {} } },
-      "lucide-react-native": {
-        Monitor: "Monitor",
-        ChevronUp: "ChevronUp",
-        ChevronDown: "ChevronDown",
-        MessageCircle: () => el("MessageCircle"),
-        Inbox: () => el("Inbox"),
-        Ellipsis: () => el("Ellipsis"),
-        House: () => el("House"),
-        LayoutGrid: () => el("LayoutGrid"),
-        Search: () => el("Search"),
-        Settings: () => el("Settings"),
-        SquarePen: () => el("SquarePen"),
-        X: () => el("X"),
-      },
-      "@/features/all/open": { openOtherMain: () => {} },
-      "@/features/all/placeIcons": { PLACE_ICONS: { spaces: () => el("LayoutGrid") } },
-      "@/features/all/usePlaces": { usePlaces: () => ["spaces"] },
-      "@/features/settings/Tabs": { TabEditor: () => el("TabEditor") },
-      "@/features/settings/channels/ui": { useIsChannelsOwner: () => true },
-      "@/features/spaces/icons": { coverIcon: () => () => el("AppIcon") },
-      "@/features/spaces/data": {
-        useSpaces: () => [],
-        useAppShortcuts: () => new Map([["app:p1", { space: { id: "s" }, app: { id: "p1", title: "Ledger" } }]]),
-      },
-      "@/features/chat/navigate": { openChat: () => {} },
-      "@/features/chat/unread": { isChatsPageUnread: () => false },
-      "@/features/chat/ChannelIcon": { ChannelIcon: "ChannelIcon" },
-      "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => false },
-      "@/state/computers": { computerActions: () => [] },
-      "@/state/hooks": { useBots: () => [], useCan: () => true, useChats: () => [], usePart: () => [] },
-      "@/state/link": { api: {}, attempt: async () => {} },
-      "@/state/prefs": { usePrefs: (select: (prefs: Record<string, unknown>) => unknown) => select({ bar: rtl ? ["app:p1"] : [], barLayout: [], allOrder: [], allHidden: [] }) },
-      "@/state/profile": { useProfileHosts: () => [] },
-      "@/state/store": {
-        useApp: (sel: (s: Record<string, unknown>) => unknown) =>
-          sel({
-            parts: { live: { requests: [] } },
-            unified: false,
-            unifiedHosts: [],
-            pairing: { name: "Demo Mac", serverId: "s1" },
-            link: "online",
-            pairings: [],
-          }),
-      },
-      "@/ui": {
-        BotAvatar: () => el("BotAvatar"),
-        Dot: () => el("Dot"),
-        EDGE_SWIPE,
-        Glass: (p: Record<string, unknown>) => el("Glass", p, p.children as never),
-        Group: (p: Record<string, unknown>) => el("Group", p, p.children as never),
-        HoldMenu: (p: Record<string, unknown>) => el("HoldMenu", p, p.children as never),
-        IconButton: () => el("IconButton"),
-        Label: () => el("Label"),
-        leadingDirection: (isRtl: boolean) => (isRtl ? -1 : 1),
-        radius: { xl: 20, md: 12 },
-        Row: () => el("Row"),
-        shouldCommitEdgeSwipe: (dx: number, vx: number, dir: 1 | -1) => dx * dir >= 64 || (dx * dir >= 16 && vx * dir >= 500),
-        space: { xs: 4, sm: 8, md: 12, lg: 16 },
-        T: (p: Record<string, unknown>) => el("T", p, p.children as never),
-        Tap: (p: Record<string, unknown>) => el("Tap", p, p.children as never),
-        tint: (c: string) => c,
-        useBackLayer: () => {},
-        useShape: () => ({ duo: false }),
-        useTheme: () => ({ colors: COLORS, dark: false, control: { row: 54, button: { md: 46 } } }),
-      },
-      "../../../link-host/routine-chat.mjs": { isRoutineChat: () => false },
-      "./computers": { runComputerChoice: () => {} },
-      "./useWorkAccess": { useWaitingCount: () => 0, useWorkAccess: () => () => undefined },
-      "./useCarousel": { useCarousel: () => ({ fixed: null, unified: false }) },
-      "./homeBot": { showsBotList: () => false },
-    }) as { default: React.ComponentType };
-
-    const mounted = await mount(el(mod.default));
-    const panel = mounted.root.root.findByType("Glass").props.style;
-    const ledger = mounted.root.root.findAllByType("Tap").filter(tap => tap.props.accessibilityLabel === "Ledger");
-    assert.equal(ledger.length, 1, "a pinned app has exactly one shortcut, in More or in Tabs");
-    assert.equal(ledger[0].props.accessibilityState.selected, true);
-    assert.equal(panel.backgroundColor, COLORS.canvas, "the dock must stay covered even before the native glass renders");
-    const dismissPan = h.pans[h.pans.length - 1]!;
-    assert.equal(dismissPan.activeOffsetX, rtl ? 14 : -14);
-    assert.equal(dismissPan.failOffsetX, rtl ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X);
-    assert.deepEqual(dismissPan.failOffsetY, [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y]);
-
-    // Short drag cancels midway without closing.
-    dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 20 : -20, translationY: 0, velocityX: 0, velocityY: 0 });
-    assert.equal(closed, 0);
-
-    // Dragging toward leading edge past threshold closes the drawer once; rapid repeat never double-pops.
-    dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 90 : -90, translationY: 0, velocityX: 0, velocityY: 0 });
-    dismissPan.onDeactivate?.({ canceled: false, translationX: rtl ? 90 : -90, translationY: 0, velocityX: 0, velocityY: 0 });
-    assert.equal(closed, 1);
-
-    await mounted.unmount();
-    const reopened = await mount(el(mod.default));
-    const outside = reopened.root.root.findByProps({ accessibilityLabel: "Close drawer" });
-    assert.equal(outside.props.style, rn.StyleSheet.absoluteFill);
-    assert.equal(outside.findAllByType("Glass").length, 0, "the menu itself is outside the dismiss target");
-    await act(async () => outside.props.onPress());
-    assert.equal(closed, 2, "tapping the backdrop pops only the drawer");
-    await reopened.unmount();
-  }
 });
 
 test("SwipeAway: a sheet with no swipe of its own is dragged away by its header or its leading edge", async () => {

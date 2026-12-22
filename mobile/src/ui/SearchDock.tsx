@@ -16,7 +16,7 @@ type Props = {
   enabled?: boolean;
 };
 
-/** A footer outside the scroller. Its margin clears the tab bar, so the keyboard only
+/** A footer outside the scroller. Its margin clears the home indicator, so the keyboard only
  * lifts it by the overlapping height. Split panes supply their own side gutters. */
 export function SearchDock({ left, right, trailing, enabled, ...field }: Props) {
   const shape = useShape();
@@ -25,7 +25,7 @@ export function SearchDock({ left, right, trailing, enabled, ...field }: Props) 
       behavior="padding"
       automaticOffset
       enabled={enabled}
-      style={{ marginBottom: shape.tabRoom + shape.viewport.insets.bottom }}
+      style={{ marginBottom: shape.viewport.insets.bottom }}
     >
       <View style={{
         flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm,

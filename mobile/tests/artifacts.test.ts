@@ -32,23 +32,21 @@ test("Files and folders clear both landscape edges and show one header with Back
     "lucide-react-native": {}, "react-native": { View: "View", FlatList: "List", RefreshControl: "Refresh" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 21 }) },
     "@/state/hooks": { useBot: () => null, useBots: () => [{ id: "a" }], useOnline: () => true, useCapability: () => true },
-    "@/state/homeTarget": { useHomeId: () => "a" }, "@/state/prefs": { usePrefs: () => "clean" },
-    "@/ui": { useShape: () => ({ left: 47, right: 34, tabRoom: 62 }), useTheme: () => ({ colors: {} }),
-      space: { xl: 20, xxl: 24 }, CompactHeader: "Header", T: "Text", EmptyState: "Empty", LinkBanner: "Banner", Chip: "Chip" },
+    "@/state/prefs": { usePrefs: () => "clean" },
+    "@/ui": { useShape: () => ({ left: 47, right: 34 }), useTheme: () => ({ colors: {} }),
+      space: { xl: 20, xxl: 24 }, FaceHeader: "Header", T: "Text", EmptyState: "Empty", LinkBanner: "Banner", Chip: "Chip" },
     "./ArtifactBits": {}, "./data": { useArtifactList: request => { requests.push(request); return { loaded: true, items: [] }; } },
   });
-  for (const dock of [true, false]) {
-    const screen = await mount(el(Files, { dock }));
-    t.after(screen.unmount);
-    const root = screen.root.root;
-    const list = root.findByType("List").props;
-    assert.equal(requests.at(-1)?.folder, dock ? undefined : "sub");
-    assert.equal(root.findAllByType("Header").length, 1);
-    assert.equal(root.findByType("Header").props.back, !dock);
-    assert.equal(list.contentInsetAdjustmentBehavior, "never");
-    const { paddingLeft, paddingRight, paddingBottom } = list.contentContainerStyle;
-    assert.deepEqual([paddingLeft, paddingRight, paddingBottom], dock ? [67, 54, 107] : [67, 54, 45]);
-  }
+  const screen = await mount(el(Files));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const list = root.findByType("List").props;
+  assert.equal(requests.at(-1)?.folder, "sub");
+  assert.equal(root.findAllByType("Header").length, 1);
+  assert.notEqual(root.findByType("Header").props.back, false);
+  assert.equal(list.contentInsetAdjustmentBehavior, "never");
+  const { paddingLeft, paddingRight, paddingBottom } = list.contentContainerStyle;
+  assert.deepEqual([paddingLeft, paddingRight, paddingBottom], [67, 54, 45]);
 });
 
 test("a phone may make the four artifact calls, each cut to its shape", () => {

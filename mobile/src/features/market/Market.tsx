@@ -144,7 +144,7 @@ export default function Market() {
     />
   );
   return (
-    <Page tab title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
+    <Page destination title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
       {!ready ? (
         <Loading />
       ) : noMatches && !synced ? (

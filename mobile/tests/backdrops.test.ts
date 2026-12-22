@@ -101,7 +101,7 @@ test("a carousel move survives a fresh preferences store and a later settings ch
     keep: async (_key: string, json: string) => {
       await new Promise<void>(resolve => setImmediate(resolve));
       stored = json;
-      if (JSON.parse(json).nameTag === false) finishWrite();
+      if (JSON.parse(json).backdrop === "mesh") finishWrite();
     },
   });
   const path = load.resolve("../src/state/prefs");
@@ -114,9 +114,9 @@ test("a carousel move survives a fresh preferences store and a later settings ch
   const current = await restart();
   const order = { '["unified","owner"]': ["a", "remote:b", "c"] };
   current.setPrefs({ carouselOrders: order });
-  current.setPrefs({ nameTag: false });
+  current.setPrefs({ backdrop: "mesh" });
   await written;
   const fresh = (await restart()).usePrefs.getState();
   assert.deepEqual(fresh.carouselOrders, order);
-  assert.equal(fresh.nameTag, false);
+  assert.equal(fresh.backdrop, "mesh");
 });

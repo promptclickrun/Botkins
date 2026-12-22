@@ -2,7 +2,8 @@
 // computer it is about (`host`) when the phone is paired with several: the phone uses that computer
 // first, as a tap on its notification does.
 import { openChat } from "@/features/chat/navigate";
-import { router } from "expo-router";
+import { type Href, router } from "expo-router";
+import { FACE_HOME } from "@/features/face/navigation";
 import { chatForTap } from "@/features/chat/habits";
 import { attempt, startBotThread, switchComputer } from "@/state/link";
 import { useApp } from "@/state/store";
@@ -38,6 +39,13 @@ export async function lastOrNewChat(botId: string): Promise<string | undefined> 
   const held = chatForTap(useApp.getState().parts.chats ?? [], botId, "latest");
   return held?.id ?? (await attempt(startBotThread(botId)));
 }
+
+/**
+ * Clears the transient `/open/*` screen, back to Home. Not through the bare root: a page opened over
+ * that would swipe back to its blank redirect first. At once, not with goFaceHome's flight: most callers
+ * open a page right after, and a late trip Home would close it.
+ */
+export const showStart = () => router.dismissTo(FACE_HOME as Href);
 
 /** Clear the transient `/open/*` screen before showing Main or the selected thread. */
 export function showChat(id: string, main = false) {

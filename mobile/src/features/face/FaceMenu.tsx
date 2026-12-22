@@ -1,17 +1,18 @@
 // The Face menu on the phone: five places (Face spec page 6, the desktop's src/face/FaceMenu.tsx).
 // Home is the roster; this is the route to management and shared work, and from any other screen, back to Home.
-// The primary bot is a shortcut on Home, never a sixth destination.
-import { useFonts } from "expo-font";
+// The primary bot is a shortcut on Home, never a sixth destination. Search, beside the title, finds the rest.
 import { type Href, router, usePathname } from "expo-router";
-import { ChevronRight, Hash, House, LayoutGrid, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
-import { Modal, ScrollView, StyleSheet, View } from "react-native";
+import { ChevronRight, Hash, House, LayoutGrid, Search, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
+import { useRef } from "react";
+import { Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { openAllBots, openPlace } from "@/features/all/open";
+import { openAllBots, openChannels, openPlace, openSearch } from "@/features/all/open";
 import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useCan } from "@/state/hooks";
 import { FaceCover, Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
 import { goFaceHome } from "./navigation";
+import { useFaceType } from "./tokens";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };
@@ -19,10 +20,10 @@ const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash,
 /** Where each place opens on the phone, and the existing place it needs to be allowed. */
 const ROUTES: { place: FacePlace; needs?: PlaceId; open: () => void }[] = [
   { place: "Bots", open: openAllBots },
-  { place: "Channels", needs: "chats", open: () => openPlace("chats") },
+  { place: "Channels", needs: "chats", open: openChannels },
   { place: "Flows", needs: "routines", open: () => openPlace("routines") },
   { place: "Marketplace", needs: "market", open: () => openPlace("market") },
-  { place: "Settings", open: () => router.push("/settings" as Href) },
+  { place: "Settings", open: () => router.navigate("/settings" as Href) },
 ];
 
 /** The places this person may open, in the spec's order. */
@@ -37,22 +38,34 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   const insets = useSafeAreaInsets();
   const motion = useMotion(visible);
   const places = useFacePlaces();
-  const font = useFaceFont();
+  const type = useFaceType();
   const home = usePathname() === "/face";
   const go = (run: () => void) => {
     close();
     run();
   };
+  // Search is a sheet, and iOS presents none while the menu is still closing. Pages open under it at once.
+  const afterClose = useRef<(() => void) | null>(null);
+  const search = () => {
+    if (Platform.OS !== "ios") return go(openSearch);
+    afterClose.current = openSearch;
+    close();
+  };
+  const closed = () => {
+    const run = afterClose.current;
+    afterClose.current = null;
+    run?.();
+  };
   const row = (title: string, Icon: LucideIcon, open: () => void) => (
     <Tap key={title} accessibilityRole="menuitem" accessibilityLabel={title} onPress={() => go(open)} feel="select"
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.sm, borderRadius: 18 }}>
       <Icon size={22} color={colors.ink} />
-      <T style={{ flex: 1, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: 22, lineHeight: 28 }}>{title}</T>
+      <T style={{ flex: 1, ...type.display, fontSize: 22, lineHeight: 28 }}>{title}</T>
       <ChevronRight size={18} color={colors.muted} />
     </Tap>
   );
   return (
-    <Modal transparent visible={visible} animationType={motion ? "fade" : "none"} onRequestClose={close}
+    <Modal transparent visible={visible} animationType={motion ? "fade" : "none"} onRequestClose={close} onDismiss={closed}
       supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
       {/* The faces behind it rest while it is open. */}
       <FaceCover>
@@ -61,7 +74,8 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
           backgroundColor: tint(colors.surface, 0.96) }}>
           <ScrollView contentContainerStyle={{ paddingTop: insets.top + space.sm, paddingBottom: insets.bottom + space.lg, paddingLeft: insets.left + space.lg, paddingRight: space.lg }}>
             <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48 }}>
-              <T variant="headline" accessibilityRole="header" style={{ flex: 1, textAlign: "center", marginLeft: 44 }}>Botkins</T>
+              <IconButton icon={Search} size={44} label="Search" onPress={search} />
+              <T variant="headline" accessibilityRole="header" style={{ flex: 1, textAlign: "center" }}>Botkins</T>
               <IconButton icon={X} size={44} label="Close menu" onPress={close} />
             </View>
             <View accessibilityRole="menu" style={{ marginTop: space.md }}>
@@ -81,10 +95,3 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
 
 /** Gabarito ExtraBold (assets/fonts, OFL). */
 export const FACE_FONT = "Gabarito-ExtraBold";
-const FONTS = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
-
-/** Face's display font once it has loaded, also when a link opened a page before Home. Until then, use the system's heavy weight. */
-export function useFaceFont(): string | undefined {
-  const [ready] = useFonts(FONTS);
-  return ready ? FACE_FONT : undefined;
-}

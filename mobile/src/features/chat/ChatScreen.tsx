@@ -1,11 +1,9 @@
-import { useThreadsTabPress } from "./threadsTab";
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { foregroundRequests, workersOf } from "./childWork";
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { chatHeaderEdges, chatWorkLayout, tabletopCanvas, workSlots } from "@/ui/duoLayout";
 import { Sheet } from "@/ui/Screen";
-import { NativeTabCount } from "@/ui/windowRegion";
 import { workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
 import { DuoBar, useWorkPicker, WorkChoices, WorkSurface } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
@@ -29,7 +27,7 @@ import { ChatGoalSheet } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ArrowUpLeft, ChevronRight, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
-import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Keyboard, Platform, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
@@ -63,7 +61,7 @@ import { ChatDecisionDepth, PendingResponse, useLiveDecisions } from "@/ui/Decis
 import { frostUnder, rowTop } from "@/features/home/strip";
 import { contextPercent, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
-import { chatDockRoom, dockGap, isTablet } from "@/ui/shape";
+import { chatDockRoom, isTablet } from "@/ui/shape";
 import { AvatarMotion, BotAvatar, Button, EmptyState, Group, Frost, Glass, LinkBanner, Loading, radius, space, T, Tap, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
@@ -98,7 +96,6 @@ import { openChat as openChatRoute } from "./navigate";
 import { FaceChatHeader, FaceChatPage, useFaceLead } from "@/features/face/FaceChatHeader";
 import { BotSwipe } from "@/features/face/BotSwipe";
 import { canPickModel, neighbor } from "@/features/face/faceChat";
-import { browseHome, homeSelection } from "@/state/homeTarget";
 import { BotTurn, type BotTurnApi } from "@/ui/touchTargets";
 import { modelFamily } from "../../../../desktop/src/shared/face";
 import { archiveChatFromMenu, inChatManageActions, restoreChatFromMenu, threadDestination, type InChatArchiveTarget } from "./chatMenu";
@@ -1265,11 +1262,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     if (work?.chat === chatId && work.key === "panes") void api.sidePane(chatId, "closed").catch(() => {});
     setWork(undefined);
   }, [chatId, work]);
-  useThreadsTabPress(() => {
-    if (!onList) return;
-    setViewsOpen(false);
-    if (work) closeWork();
-  });
   const showPanel = useCallback((panel?: string) => {
     setWork(previous => panel ? { chat: chatId, key: "panes", panel } : previous?.key === "panes" ? undefined : previous);
   }, [chatId]);
@@ -1443,8 +1435,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
 
   // The composer rides the keyboard; with the keyboard down it clears the home indicator.
   const keyboard = useReanimatedKeyboardAnimation();
-  // The room under the message box: the tab bar's for a chat in a tab, the home indicator's on a page (chatDockRoom has why).
-  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad && !shape.phoneDock, pad: space.sm, rail: shape.duo && !!shape.rail });
+  // The room under the message box: the home indicator's (chatDockRoom has why).
+  const bottomInset = chatDockRoom({ bottom: insets.bottom, pad: space.sm, rail: shape.duo && !!shape.rail });
   const spacer = useAnimatedStyle(() => ({ height: Math.max(Math.abs(keyboard.height.value), bottomInset) }));
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   // Work display: on a colourful backdrop in dark mode, an even veil behind the chat and lighter quiet colours on it (backdropVeil.ts).
@@ -1459,8 +1451,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const pullPill = usePullRequestPill(chatId, workEnabled ? undefined : pullMessages);
   const pulls = useMemo(() => chatPullRequests(workEnabled ? pullMessages : undefined), [workEnabled, pullMessages]);
   const box = { width: screenWidth, height: windowHeight, insets, shape };
-  const tabs = useContext(NativeTabCount);
-  const slots = shape.hasWorkRail ? workSlots(windowHeight, tabs) : 0;
+  const slots = shape.hasWorkRail ? workSlots(windowHeight) : 0;
   const placement = workPlacement({
     duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
     sheet: !!sheet, rail: slots > 0, ready: readyLayout === barLayout,
@@ -1546,7 +1537,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     step: by => {
       const next = neighbor(roster, turnFrom, by);
       if (!next) return;
-      browseHome(next, homeSelection(usePrefs.getState()), setPrefs);
+      setPrefs({ homeBot: next });
       if (!home) router.replace("/main" as Href);
     },
   }, [turnFrom, roster, turnX, home]);
@@ -1759,7 +1750,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
             </View>
           )}
           <View onLayout={(event) => setFrostDock(Math.round(event.nativeEvent.layout.height))} style={{ gap: space.xs }}>
-            <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: dockGap(!!paneId, space.sm) }}>
+            <View onLayout={(event) => setComposerDock(Math.round(event.nativeEvent.layout.height))} style={{ paddingBottom: space.sm }}>
               {canChat && !!chat.externalTaskRequestId && (
                 <View style={{ paddingHorizontal: space.md }}><StopExternalTask chatId={chatId} /></View>
               )}

@@ -5,8 +5,8 @@ import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import { scopedFileId } from "../src/features/files/tree";
 
-function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path: string): void } | undefined = undefined) {
-  let shape = { duo: true, wide: true, pose: "flat", tabRoom: 0, fold: null as object | null };
+function fixture(navigation: { canGoBack(): boolean; back(): void; dismissTo(path: string): void } | undefined = undefined) {
+  let shape = { duo: true, wide: true, pose: "flat", fold: null as object | null };
   let size = { width: 820, height: 680 };
   const useVisible = create(() => true);
   const useDeviceShape = create(() => shape);
@@ -24,18 +24,13 @@ function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path:
     "@/state/store": { useApp: read => read({ synced: true, pairing: { serverId: "a" } }) },
     "@/state/prefs": { usePrefs: () => "clean" },
   };
-  // Keep the real shared header, including its menu and direct-link Back fallback.
-  const menu = phoneModule("../src/ui/PhoneMenu", {
-    "expo-router": imports["expo-router"], "lucide-react-native": imports["lucide-react-native"],
-    "./EdgeSwipeHost": { useEdgePaneRegistration() {} }, "./Button": { IconButton: "Icon" },
+  // Keep the real shared header, including its direct-link Back fallback.
+  const { FaceHeader } = phoneModule("../src/ui/FaceHeader", {
+    ...imports, "react-native": { ...imports["react-native"], StyleSheet: { absoluteFill: {} } }, "expo-linear-gradient": { LinearGradient: "Wash" },
+    "@/features/face/tokens": { useFaceType: () => ({ title: {} }) }, "./Button": { IconButton: "Icon" }, "./Text": { T: "Text" },
+    "./theme": { space: { xs: 4, sm: 8, xl: 20 }, tint: () => "", useTheme: () => ({ colors: {} }) }, "./useShape": {},
   });
-  const { CompactHeader } = phoneModule("../src/ui/Screen", {
-    ...imports, "./PhoneMenu": menu, "./pageRoot": { usePageRoot: () => false }, "./useShape": {}, "./List": {},
-    "react-native-keyboard-controller": {}, "expo-router/react-navigation": {}, "./Backdrop": {}, "./backHandler": {},
-    "./Glass": {}, "./LoadingGrid": {}, "./Tap": {}, "./theme": { space: { xs: 4, sm: 8 } }, "./Text": { T: "Text" },
-    "@/state/appUpdate": {}, "@/state/link": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
-  });
-  const panes = phoneModule("../src/features/files/DuoBrowser", { ...imports, "@/ui": { ...imports["@/ui"], CompactHeader } });
+  const panes = phoneModule("../src/features/files/DuoBrowser", { ...imports, "@/ui": { ...imports["@/ui"], FaceHeader } });
   function FileDetail({ id }) {
     useEffect(() => { reads.push(id); }, [id]);
     return el("Preview", { id });
@@ -53,23 +48,23 @@ function fixture(navigation: { canGoBack(): boolean; back(): void; replace(path:
 test("Duo browser Back leaves an initial route via Home and otherwise pops its caller", async t => {
   let history = false;
   const calls: string[] = [];
-  const f = fixture({ canGoBack: () => history, back: () => calls.push("back"), replace: path => calls.push(path) });
+  const f = fixture({ canGoBack: () => history, back: () => calls.push("back"), dismissTo: path => calls.push(path) });
   const { DuoBrowser } = f.imports["./DuoBrowser"];
   const view = await mount(el(DuoBrowser, { title: "Projects", detail: null, close: assert.fail }));
   t.after(view.unmount);
-  assert.deepEqual(view.root.root.findAllByType("Icon").map(n => n.props.label), ["Menu", "Back"]);
+  assert.deepEqual(view.root.root.findAllByType("Icon").map(n => n.props.label), ["Back"]);
   const back = () => view.root.root.findByProps({ label: "Back" }).props.onPress();
   back();
   history = true;
   back();
-  assert.deepEqual(calls, ["/", "back"]);
+  assert.deepEqual(calls, ["/face", "back"]);
 });
 
 test("Files reads only the selected item, keeping one preview through RTL book, tabletop and cover", async t => {
   const f = fixture();
   const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
     ...f.imports, "@/state/hooks": { useBot: () => null, useBots: () => [{ id: "a" }], useOnline: () => true, useCapability: () => true },
-    "@/state/homeTarget": { useHomeId: () => "a" }, "./ArtifactBits": { ArtifactRow: "Artifact" },
+    "./ArtifactBits": { ArtifactRow: "Artifact" },
     "./data": { useArtifactList: () => ({ loaded: true, items: [{ id: "x" }, { id: "y" }] }) },
   });
   const { root, unmount } = await mount(el(Files));
@@ -125,16 +120,16 @@ test("Workspace previews the chat-scoped path and drops access on a member switc
   assert.equal(root.root.findByType("Empty").props.title, "Only the owner sees the computer's files");
 });
 
-test("Studio selects a real project without pushing or nesting TwoUp and keeps its index on the cover", async t => {
+test("Projects selects a real project without pushing or nesting TwoUp and keeps its index on the cover", async t => {
   const f = fixture();
   const projects = [{ id: "p", name: "House", todos: [] }];
-  const { ProjectsTab } = phoneModule("../src/features/projects/Projects", {
-    ...f.imports, "@/features/work/TeamWork": {}, "./ProjectFolders": {}, "./StudioCover": { StudioCover: "Cover" },
+  const { default: Projects } = phoneModule("../src/features/projects/Projects", {
+    ...f.imports, "./ProjectFolders": {}, "./StudioCover": { StudioCover: "Cover" },
     "@/state/store": { useApp: read => read({ synced: true, parts: { projects } }) },
     "./StudioPages": { StudioPages: ({ items, children }) => children(items) }, "./ProjectPage": { ProjectIndex: "Index" },
     "@/state/hooks": { usePart: () => projects, useMember: () => false, useReady: () => true }, "@/state/link": {},
   });
-  const { root, unmount } = await mount(el(ProjectsTab));
+  const { root, unmount } = await mount(el(Projects));
   t.after(unmount);
   await act(async () => root.root.findByType("Row").props.onPress());
   const index = root.root.findByType("Index");
