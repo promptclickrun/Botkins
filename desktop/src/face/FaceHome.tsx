@@ -67,6 +67,16 @@ export default function FaceHome({ entries, open, profile, menu, focusBot, focus
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Out of the front window or under a sheet, whatever was still sliding into place is there.
+  const front = useFaceMotion(root);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!front || !el) return;
+    return () => {
+      for (const animation of el.getAnimations({ subtree: true })) if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish();
+    };
+  }, [front]);
+
   const ids = useMemo(() => entries.map((e) => e.bot.id), [entries]);
   const plan: RosterPlan = useMemo(() => rosterPlan(ids, size.w || 1200, size.h || 800), [ids.join("\n"), size.w, size.h]);
   const byId = useMemo(() => new Map(entries.map((e) => [e.bot.id, e])), [entries]);

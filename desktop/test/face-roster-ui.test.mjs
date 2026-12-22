@@ -80,7 +80,9 @@ test("only the faces in view do any work, however long the roster is", async (t)
     for (const [name, [cover, uncover]] of Object.entries(off)) {
       await page.evaluate(cover);
       assert.deepEqual(await minute(), nothing, `${count} bots, ${name}`);
-      assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length), 0, name);
+      // Named, so a failure says what kept going.
+      const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").map((a) => `${a.effect.target.className} ${a.animationName ?? a.transitionProperty ?? "script"}`));
+      assert.deepEqual(running, [], `${count} bots, ${name}`);
       await page.evaluate(uncover);
       await settle();
     }
