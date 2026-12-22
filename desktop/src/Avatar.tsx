@@ -48,6 +48,9 @@ export function AvatarAnimations({ enabled, children }: { enabled: boolean; chil
   return <AvatarAnimationSetting.Provider value={enabled}>{children}</AvatarAnimationSetting.Provider>;
 }
 
+/** Whether the person left animations on (Settings › Appearance). */
+export const useAvatarAnimations = () => useContext(AvatarAnimationSetting);
+
 export type BotAvatarProps = {
   /** A bot (its saved look, or its default character), or a look by itself. */
   bot?: { id?: string; look?: BotLook };

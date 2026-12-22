@@ -1,0 +1,66 @@
+/*
+ * Face's color roles and sizes (shared/faceTokens.ts; Face spec pages 35 and 36). Give an element the
+ * class `face-roles` and `faceVars(colors)` as its style, then draw with `--face-<role>`:
+ * base, surface, glass, ink, muted, hairline, boundary, focus, accent, accent-text, solid, inverse,
+ * selection, on-selection, bubble and on-bubble. Light, dark, more contrast and less transparency
+ * follow the person's settings without any script.
+ */
+:root {
+  --face-target: 44px;
+  --face-target-pointer: 32px;
+  --face-radius-bubble: 24px;
+  --face-radius-card: 22px;
+  --face-radius-sheet: 32px;
+  --face-type-title: 760 32px / 34px var(--face-display);
+  --face-type-read: 450 17px / 24px var(--font-body, system-ui);
+  --face-type-label: 520 14px / 18px var(--face-display);
+}
+.face-roles,
+.face-chat {
+  --face-base: var(--fr-base);
+  --face-surface: var(--fr-surface);
+  --face-glass: var(--fr-glass);
+  --face-ink: var(--fr-ink);
+  --face-muted: var(--fr-muted);
+  --face-hairline: var(--fr-hairline);
+  --face-boundary: var(--fr-boundary);
+  --face-focus: var(--fr-focus);
+  --face-accent: var(--fr-accent);
+  --face-accent-text: var(--fr-accent-text);
+  --face-solid: var(--fr-solid);
+  --face-inverse: var(--fr-inverse);
+  --face-selection: var(--fr-selection);
+  --face-on-selection: var(--fr-on-selection);
+  --face-bubble: var(--fr-bubble);
+  --face-on-bubble: var(--fr-on-bubble);
+  --face-blur: blur(16px) saturate(1.5);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .face-roles,
+  .face-chat {
+    --face-glass: var(--fr-surface);
+    --face-blur: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .face-roles,
+  .face-chat {
+    --face-base: var(--fm-base);
+    --face-surface: var(--fm-surface);
+    --face-glass: var(--fm-glass);
+    --face-ink: var(--fm-ink);
+    --face-muted: var(--fm-muted);
+    --face-hairline: var(--fm-hairline);
+    --face-boundary: var(--fm-boundary);
+    --face-focus: var(--fm-focus);
+    --face-accent: var(--fm-accent);
+    --face-accent-text: var(--fm-accent-text);
+    --face-solid: var(--fm-solid);
+    --face-inverse: var(--fm-inverse);
+    --face-selection: var(--fm-selection);
+    --face-on-selection: var(--fm-on-selection);
+    --face-bubble: var(--fm-bubble);
+    --face-on-bubble: var(--fm-on-bubble);
+    --face-blur: none;
+  }
+}

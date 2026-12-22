@@ -3,6 +3,7 @@
  * Main chat, and the bot's color follows it there as the ambient wash. Tokens: source/tokens.json.
  * Every loop and transition stops for Reduce Motion; the screens then crossfade in 100 ms.
  */
+@import "./faceTokens.css";
 @font-face {
   font-family: "Gabarito";
   src: url("../fonts/Gabarito.woff2") format("woff2");

@@ -4,8 +4,9 @@
 
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { FaceColors } from "../shared/face";
+import { faceRoleVars } from "../shared/faceTokens";
 
-/** The chat's accent and its light and dark washes, for face.css. */
+/** The bot's accent and washes for face.css, and its color roles for `.face-roles` (faceTokens.css). */
 export function faceVars(colors: FaceColors): CSSProperties {
   return {
     "--band": colors.fill,
@@ -13,6 +14,7 @@ export function faceVars(colors: FaceColors): CSSProperties {
     "--band-soft": colors.soft,
     "--band-wash": colors.wash,
     "--band-wash-dark": colors.washDark,
+    ...faceRoleVars(colors),
   } as CSSProperties;
 }
 

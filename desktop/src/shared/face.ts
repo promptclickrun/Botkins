@@ -22,6 +22,9 @@ export const FACE_MOTION = {
   home: 480,
   reverse: 400,
   switch: 300,
+  check: 180,
+  finish: 260,
+  fold: 380,
   reduced: 100,
   ease: "cubic-bezier(.2,.8,.22,1)",
   /** Holding a band this long opens the bot's profile instead of its chat. */

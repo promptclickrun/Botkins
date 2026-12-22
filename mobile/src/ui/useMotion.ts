@@ -14,12 +14,15 @@ import { useReducedMotion } from "./BotAvatar";
 import { motionAllowed } from "./motion";
 import { useOnShow } from "./useOnShow";
 
-/** Whether a continuous animation in this component may run now. `enabled` false: it never asks. */
-export function useMotion(enabled = true): boolean {
+/**
+ * Whether a continuous animation in this component may run now. `enabled` false: it never asks. With
+ * `sheetsCover` it also rests under a sheet. Use `useFaceMotion` (faceMotion.tsx) to rest off screen too.
+ */
+export function useMotion(enabled = true, sheetsCover = false): boolean {
   const setting = usePrefs((prefs) => prefs.avatarAnimations);
   const reduced = useReducedMotion();
   const wanted = motionAllowed({ enabled, setting, reduced, shown: true, active: true });
-  const shown = useOnShow(wanted);
+  const shown = useOnShow(wanted, sheetsCover);
   const active = useAppActive(wanted && shown);
   return motionAllowed({ enabled, setting, reduced, shown, active });
 }
