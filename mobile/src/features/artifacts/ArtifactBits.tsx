@@ -2,13 +2,14 @@
 // inline media previews, swipeable carousels for 2+ photos/videos, and chips for other files.
 import { Image } from "expo-image";
 import { CircleAlert, File, FileCode, FileText, Film, Folder, Image as ImageIcon, type LucideIcon, Maximize2, Music, Package, Play, Share } from "lucide-react-native";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, View } from "react-native";
 import type { Artifact } from "@/link/types";
 import { isRecipeFile } from "@/features/market/recipeIntent";
 import { shareLocalFile } from "@/state/files";
 import { useCapability, useMember } from "@/state/hooks";
 import { Button, Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { TouchTargets } from "@/ui/touchTargets";
 import { stopActiveMobileMedia } from "./activeMedia";
 import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownload, useInlinePicture, useThumbnail } from "./data";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
@@ -397,6 +398,7 @@ export function MediaCarousel({
   const { colors } = useTheme();
   const [room, setRoom] = useState(0);
   const [active, setActive] = useState(0);
+  const targets = useContext(TouchTargets);
   const listRef = useRef<FlatList<Artifact>>(null);
   const count = items.length;
   const cardWidth = Math.min(room || maxWidth, maxWidth);
@@ -438,6 +440,8 @@ export function MediaCarousel({
           ref={listRef}
           data={items}
           horizontal
+          // A swipe between pictures is not one between bots.
+          onTouchStart={(event) => targets?.claim(event, { own: true })}
           pagingEnabled
           nestedScrollEnabled
           decelerationRate="fast"
