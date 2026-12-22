@@ -10,7 +10,6 @@
   box-shadow: var(--glass-highlight), var(--glass-shadow);
   backdrop-filter: var(--glass-blur);
 }
-.conversation .chathead .goal-capsule .chathead-details:not([aria-expanded=true]):not(.with-row *) { border: 0; }
 .goal-mark[data-status="active"] { color: #0065de; }
 .goal-mark[data-status="paused"] { color: #a17000; }
 .goal-mark[data-status="complete"] { color: #00834b; }

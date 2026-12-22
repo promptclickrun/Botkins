@@ -2,6 +2,7 @@
 import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { closeWork } from "./work-pane-helper.mjs";
 
 const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
@@ -184,11 +185,11 @@ try {
   await expect.poll(pollers).toBe(baseline);
   await thread.evaluate(el => el.style.display = '');
   await expect.poll(pollers).toBe(baseline + 1);
-  await page.getByRole('button', {name:'Close Studio'}).click();
+  await closeWork(page);
   await expect.poll(pollers).toBe(baseline);
   await column.locator('.work-jobs button').filter({hasText:'Mobile build'}).click();
   await expect(page.getByRole('button', {name:'Stop process', exact:true})).toBeVisible();
-  await page.getByRole('button', {name:'Close Studio'}).click();
+  await closeWork(page);
   await fold.click();
   await publish('next');
   await expect(live).toHaveText('Working');
@@ -230,7 +231,7 @@ try {
   await expect(page.getByRole('menuitem', {name:'Agents', exact:true})).toBeVisible();
   await page.getByRole('menuitem', {name:'Background work', exact:true}).click();
   await expect(page.getByRole('button', {name:'Stop process', exact:true})).toBeVisible();
-  await page.getByRole('button', {name:'Close Studio'}).click();
+  await closeWork(page);
   await page.getByRole('button', {name:'Chat options'}).click();
   await page.getByRole('menuitem', {name:'Activity', exact:true}).click();
   await expect(page.locator('.activity-inspector')).toContainText('Read layout');

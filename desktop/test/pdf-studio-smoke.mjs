@@ -8,6 +8,7 @@ import { fileDetails } from "../desktop/artifact-files.mjs";
 import { pdfForm } from "./pdf-form.mjs";
 import { seedApp } from "./starter.mjs";
 import { home, atHome } from "./welcome-helper.mjs";
+import { openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-pdf-ui-"));
 let app;
@@ -60,7 +61,7 @@ try {
   await page.locator(".chat-media-chip", { hasText: "form.pdf" }).click();
   await field.fill("Avery Moss");
   await expect(editor).toContainText("Unsaved changes");
-  await page.getByRole("tab", { name: /^Artifacts/ }).click();
+  await openWork(page, "Artifacts");
   await expect(editor).toBeHidden();
   await page.locator(".artifact-row", { hasText: "form.pdf" }).click();
   await expect(field).toHaveValue("Avery Moss");
@@ -93,8 +94,7 @@ try {
   await expect(page.getByText("A different thread", { exact: true })).toBeVisible();
   await openChat(chatId);
   await expect(link).toBeVisible();
-  await page.getByRole("button", { name: "Open Studio", exact: true }).click();
-  await expect(page.locator("aside.side-pane")).toBeVisible();
+  await expect(page.locator(".work-pane")).toHaveCount(0);
   await expect(editor).toHaveCount(0);
   await link.click();
   const city = editor.frameLocator("iframe").getByRole("textbox", { name: "City" });

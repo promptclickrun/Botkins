@@ -364,13 +364,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Studio, as round as its neighbours. */
-.conversation .chathead.face-head .chathead-details:not([aria-expanded="true"]) {
-  width: 44px;
-  padding: 0;
-  border: 0;
-}
-/* Back, Studio and ⋯ are drawn as the menu beside them. */
+/* Back, work and ⋯ are drawn as the menu beside them. */
 :root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button) {
   display: grid;
   place-items: center;
@@ -464,9 +458,6 @@
 .face-head .context-meter,
 .face-head .project-tag .project-label,
 .face-chat .composer-model-pick {
-  display: none;
-}
-.face-head .chathead-details > span {
   display: none;
 }
 /* Messages pass softly under the floating header rather than meeting a hard toolbar edge. */

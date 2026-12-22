@@ -14,6 +14,7 @@ import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { viewCsp } from "../desktop/mcp-apps.mjs";
+import { closeWork, openWork, workTitle } from "./work-pane-helper.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-mcp-apps-smoke-"));
 const data = join(root, "data");
@@ -97,7 +98,7 @@ try {
   assert.equal(calls("refresh_time"), 0);
   await shot(page, "mcp-app-shown");
 
-  const pane = page.locator("aside.side-pane");
+  const pane = page.locator(".work-pane");
   const ask = page.getByRole("alertdialog", { name: /clock.*set_alarm/ });
   // A bot opening Studio while the person considers an inline action must not
   // dismiss the sheet or answer the question for them.
@@ -110,13 +111,12 @@ try {
     chat.pane = { panels: [], active: null, ask: { seq: 1, runId: "run-clock", botId: "pip", at: Date.now() } };
     sender.send("changed", snapshot);
   });
-  await expect(pane).toBeAttached();
   await expect(ask).toBeVisible();
   await ask.getByRole("button", { name: "Don't allow" }).click();
   await expect(frame.locator("#answer")).toHaveText("Denied");
   assert.equal(calls("set_alarm"), 0);
   const checkPane = async () => {
-    await expect(pane.getByRole("tab", { name: "Get the time" })).toHaveAttribute("aria-selected", "true");
+    await expect(workTitle(page)).toHaveText("Get the time");
     await expect(page.locator("dialog.frost-sheet[open]")).toHaveCount(0);
     await expect(pane.locator(".mcp-app-card iframe")).toHaveAttribute("src", `botkins-app://mcpview-${cardId}/`);
     await expect(card.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
@@ -139,10 +139,10 @@ try {
   await checkPane();
   assert.deepEqual(await page.evaluate(() => window.modeReplies), ["inline", "pip"]);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(850, 760));
-  await expect(page.locator("aside.side-pane.drawer")).toBeVisible();
-  await pane.getByRole("tab", { name: "Plan", exact: true }).click();
+  await expect(pane).toBeVisible();
+  await openWork(page, "Artifacts");
   await expect(card).toHaveCount(0);
-  await pane.getByRole("tab", { name: "Get the time" }).click();
+  await openWork(page, "Get the time");
   await checkPane();
   assert.equal(requests().filter(r => r.method === "resources/read" || r.method === "tools/call").length, 0, "mode changes use only the saved payload and page");
 
@@ -169,7 +169,7 @@ try {
   await ask.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(frame.locator("#answer")).toHaveText("Alarm set.");
   assert.equal(calls("set_alarm"), 1);
-  await pane.getByRole("button", { name: "Close Studio" }).click();
+  await closeWork(page);
   await expect(card).toHaveCount(0);
   const state = await page.evaluate(() => window.botkins.snapshot());
   const chat = state.chats.find(c => c.id === "clock-chat");

@@ -179,7 +179,7 @@ export default function ProjectWorkspace({
   useEffect(() => {
     if (!narrow || !chatVisible || menu) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open], .context-details, .slash-menu, .side-pane.drawer")) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open], .context-details, .slash-menu, .work-pane[role=dialog]")) return;
       e.preventDefault();
       setChatVisible(false);
       toggleRef.current?.focus();
@@ -729,7 +729,7 @@ export default function ProjectWorkspace({
           </div>
         </div>
 
-        {chatVisible && <StudioDivider key={narrow ? "drawer" : "split"} split="project" drawer={narrow} />}
+        {chatVisible && <StudioDivider key={narrow ? "drawer" : "split"} drawer={narrow} />}
         {narrow && chatVisible && <div className="studio-drawer-scrim" aria-hidden="true" onClick={() => setChatVisible(false)} />}
 
         {/* Always-mounted real ChatView + composer dock */}

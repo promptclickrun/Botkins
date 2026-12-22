@@ -42,7 +42,7 @@ test("desktop decision sheets", async (t) => {
       window.palettes = THEMES.flatMap(theme => ['light', 'dark'].map(mode => ({ id: theme.id, mode, vars: themeVars(theme[mode]) })));
       import {groupReceipt} from './shared/interactionGroup';
       import {panelSurface, panelText} from './shared/legacyCard';
-      import './sidepane.css';
+      import './sidepane.css'; import './desk/workpane.css';
       window.panels = rows => root.render(<div style={{width:340}}>
         <button type="button"><A2uiSurface readOnly chatId="" panel="label" surface={panelText("Prints", "h3")} /></button>
         <A2uiSurface readOnly chatId="" panel="markdown" surface={panelSurface({ type: "markdown", text: "**Lake** and trees" })} />

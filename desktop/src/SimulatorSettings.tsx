@@ -63,7 +63,7 @@ export function DeviceSimulatorsSection({
         <label htmlFor={enableId}>
           <strong>Device simulators (iOS &amp; Android)</strong>
           <small>
-            Run and interact with local iOS Simulators / Android Emulators or forward them from paired Node Hosts in Studio and on your phone.
+            Run and interact with local iOS Simulators / Android Emulators or forward them from paired Node Hosts beside the chat and on your phone.
           </small>
         </label>
         <Switch

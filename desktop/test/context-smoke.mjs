@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-context-"));
 const shots = process.env.CONTEXT_SHOTS;
@@ -99,7 +100,7 @@ try {
   await expect(popup).toHaveCount(0);
   await expect(page.locator(".context-open")).toBeFocused();
   await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
-  const picker = page.getByRole("dialog", { name: "Model", exact: true });
+  const picker = page.locator(".work-pane");
   await expect(picker.getByRole("listbox", { name: "Model", exact: true })).toBeVisible();
   assert.ok((await picker.boundingBox()).width >= 420);
   if (shots) await page.screenshot({ path: join(shots, "models.png") });
@@ -121,8 +122,7 @@ try {
   await resize(1440, 900);
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true, columns: true });
   await popup.getByRole("button", { name: "Close context details" }).click();
-  await page.getByRole("button", { name: "Open Studio", exact: true }).click();
-  await page.locator(".side-pane").waitFor();
+  await openWork(page, "Artifacts");
   await page.locator(".context-open").click();
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true });
   await resize(1440, 560);
