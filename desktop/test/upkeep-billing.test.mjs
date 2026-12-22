@@ -14,10 +14,10 @@ const MODEL = { copilot: "gemini-4-neon", codex: "gpt-6-luna", claude: "claude-o
 const PASS = { id: "dream", tools: "none" };
 
 /** A workspace whose plans and key provider run in the Copilot harness, over a fake SDK client. */
-function setup(t, { usage = {} } = {}) {
+function setup(t, { usage = {}, reply = async () => ({ data: { content: '{"candidates":[]}' } }) } = {}) {
   const fake = fakeClient(async (_id, _options, session) => {
     session.emit({ type: "assistant.usage", data: { inputTokens: 1000, outputTokens: 100, ...usage } });
-    return { data: { content: '{"candidates":[]}' } };
+    return reply();
   });
   const copilot = new CopilotProvider({ connect: fake.client });
   const plain = (id, extra) => Object.assign(new ModelProvider(), { id, name: id, ...extra });
@@ -90,16 +90,79 @@ test("recordApiUsage bills the provider that answered, and unknown when nobody n
   assert.ok(bare.usage.apiCost > 0);
 });
 
-test("a memory import's run names the provider that served it", async (t) => {
-  const { ws } = setup(t);
-  const seen = [];
-  ws.recordUsage = (run) => seen.push(run);
-  for (const [provider, billing] of [["codex", "plan"], ["claude", "plan"], ["openrouter", "api"], ["copilot", "credits"]]) {
+const importRuns = (state) => state.runs.filter((run) => run.upkeep === "memory-import");
+const summary = (text = "- I use Linux workstations.") => ({ mode: "summary", text });
+
+test("a memory import's run reaches Usage billed as the provider that served it, and survives a restart", async (t) => {
+  const usage = {};
+  const { ws, dir } = setup(t, { usage });
+  const served = [["codex", "plan"], ["claude", "plan"], ["openrouter", "api"], ["copilot", "credits"]];
+  for (const [provider, billing] of served) {
+    if (provider === "copilot") usage.copilotUsage = { totalNanoAiu: 2e9 };
     ws.state.settings.upkeepModel = { provider, model: MODEL[provider] };
-    await ws.memoryImport.askExtractionModel("pip", { prompt: "Fixture" });
-    assert.equal(seen.at(-1).model.provider, provider);
-    assert.equal(seen.at(-1).usage.billing, billing);
+    await ws.memoryImport.parse("pip", summary());
+    const run = importRuns(ws.state).at(-1);
+    assert.equal(run.status, "Done");
+    assert.deepEqual(run.model, { provider, model: MODEL[provider], harness: "copilot" });
+    assert.equal(run.usage.billing, billing, provider);
+    assert.equal(run.usage.input, 1000);
+    assert.equal(run.usage.output, 100);
+    assert.equal(run.usage.apiCost, 0.0012, "the API price stays visible");
+    assert.equal(runCost(run), { plan: null, api: 0.0012, credits: 0.02 }[billing]);
   }
+  assert.equal(ws.upkeep.dailySpendUsd("pip"), 0.0048, "each run is counted once in the bot's day");
+  ws.close();
+  const reopened = new Workspace(dir, fakeClient().client, () => {});
+  t.after(() => reopened.close());
+  for (const state of [reopened.state, readPersistedWorkspace(dir)]) {
+    assert.equal(importRuns(state).length, served.length, "one run per import");
+    const { totals } = usageReport(state, { days: 1 });
+    assert.equal(totals.turns, served.length);
+    assert.equal(totals.input, 4000);
+    assert.equal(totals.output, 400);
+    assert.deepEqual(Object.fromEntries(Object.entries(totals.billing).map(([kind, { turns }]) => [kind, turns])), { plan: 2, api: 1, credits: 1 });
+  }
+});
+
+test("an import that fails or is cancelled after using tokens is recorded once", async (t) => {
+  let settle;
+  const { ws } = setup(t, { reply: () => settle() });
+  ws.state.settings.upkeepModel = { provider: "openrouter", model: MODEL.openrouter };
+  settle = async () => { throw new Error("Fixture failure quoting the prompt"); };
+  await assert.rejects(ws.memoryImport.parse("pip", summary()), /Fixture failure/);
+  const operationId = "11111111-2222-4333-8444-555555555555";
+  settle = async () => { ws.memoryImport.cancel("pip", operationId); return { data: { content: "" } }; };
+  await assert.rejects(ws.memoryImport.parse("pip", { ...summary(), operationId }));
+  const [failed, stopped, ...more] = importRuns(ws.state);
+  assert.equal(more.length, 0);
+  assert.deepEqual([failed.status, stopped.status], ["Failed", "Stopped"]);
+  assert.doesNotMatch(JSON.stringify(failed), /quoting/, "a provider's words can hold the import, so they are not kept");
+  for (const run of [failed, stopped]) assert.equal(runCost(run), 0.0012);
+  assert.equal(usageReport(ws.state, { days: 1 }).totals.turns, 2);
+});
+
+test("an import cancelled before its prompt is sent records nothing", async (t) => {
+  const { ws } = setup(t);
+  ws.state.settings.upkeepModel = { provider: "codex", model: MODEL.codex };
+  await assert.rejects(ws.memoryImport.askExtractionModel("pip", { prompt: "Fixture", signal: AbortSignal.abort() }), /cancelled/);
+  assert.equal(importRuns(ws.state).length, 0);
+});
+
+test("an import cut off by closing Botkins is saved with the tokens it had used", async (t) => {
+  let started, release;
+  const running = new Promise((resolve) => (started = resolve));
+  const { ws, dir } = setup(t, { reply: () => new Promise((resolve) => { release = () => resolve({ data: { content: "" } }); started(); }) });
+  ws.state.settings.upkeepModel = { provider: "openrouter", model: MODEL.openrouter };
+  const parsing = assert.rejects(ws.memoryImport.parse("pip", summary()));
+  await running;
+  ws.close();
+  release();
+  await parsing;
+  assert.equal(importRuns(ws.state).length, 1, "the late reply does not record it again");
+  const [run, ...more] = importRuns(readPersistedWorkspace(dir));
+  assert.equal(more.length, 0);
+  assert.equal(run.status, "Stopped");
+  assert.equal(run.usage.apiCost, 0.0012);
 });
 
 test("a harness's connection name is never taken for a provider", () => {
