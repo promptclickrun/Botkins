@@ -7,7 +7,8 @@
 //! The service runs without privileges and can't replace its own program. It can only ask:
 //!
 //! ```text
-//! the whole computer's service   it makes an empty file, <data folder>/run/update-requested.
+//! the whole computer's service   it makes a file, <data folder>/run/update-requested: empty, or
+//!                                "back" for the way from a preview to the latest stable release.
 //!                                A systemd watch (botkins-update.path) sees it and starts the
 //!                                root job that installs the latest signed release.
 //! one person's service           it starts `botkins update --apply` as that person, outside
@@ -16,8 +17,8 @@
 //! ```
 //!
 //! Either way what gets installed is decided by [`crate::install`], not by the request: the latest
-//! release from the project's own address, checked against its signed checksums. Nothing a phone, a
-//! bot or a setting says names a version or an address.
+//! release from the project's own address (or the newest preview, with `updates.preview` on), checked
+//! against its signed checksums. Nothing a phone, a bot or a setting says names a version or an address.
 //!
 //! How it ended is in `<install folder>/last-update.json`, which the install writes and the service
 //! reads (`last`): after a restart on the new version, and also when the new version didn't stay up
@@ -261,27 +262,30 @@ impl TerminalUpdates {
     ///
     /// An install that works restarts this service, and the next one reads how it ended. One that
     /// fails before that leaves this service running: it hears of it here, and says so.
-    pub fn restart(self: &Arc<Self>, unasked: bool) -> std::result::Result<(), String> {
+    /// `back` asks for the latest stable release in a preview's place.
+    pub fn restart(self: &Arc<Self>, unasked: bool, back: bool) -> std::result::Result<(), String> {
         let scope = (self.set.found)().map(|found| found.scope);
         let before = self.last().and_then(|record| record.get("at").and_then(Value::as_str).map(str::to_owned));
         let request = self.set.host.run_dir().join(REQUEST);
         // The whole computer's service leaves a request for the root job; anyone else's starts the install itself.
         let asked = scope == Some(Scope::System) && self.set.platform != "darwin";
-        self.set.host.log_info("An update was asked for.");
+        self.set.host.log_info(if back { "Going back to the latest stable release was asked for." } else { "An update was asked for." });
         if asked {
             // Never through a link: the folder is the service's own, and a bot's tool may have put one here.
             std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)
-                .truncate(false)
+                .truncate(true)
                 .custom_flags(libc::O_NOFOLLOW)
                 .mode(0o600)
                 .open(&request)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, if back { b"back\n" } else { b"" }))
                 .map_err(|error| error.to_string())?;
         } else {
             // Its own session, so the service's restart leaves it running; systemd-run where there is one, so the unit's own cleanup does too.
             let mut words = self.set.command.clone();
             words.extend(["update".to_owned(), "--apply".to_owned()]);
+            words.extend(back.then(|| "--back".to_owned()));
             let (program, args) = if self.set.platform == "darwin" {
                 (words[0].clone(), words[1..].to_vec())
             } else {

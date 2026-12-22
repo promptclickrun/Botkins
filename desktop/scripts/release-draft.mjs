@@ -27,7 +27,9 @@ export function uploadDraft({ version, names, local, notes, run }) {
   }
   const existing = existingDraft(tag, run);
   if (!existing) {
+    // A preview is a prerelease and never the latest, so only a copy that asked for previews sees it.
     run("gh", ["release", "create", tag, ...repoArgs, "--verify-tag", "--draft", "--title", "Botkins " + version,
+      ...(version.includes("-preview.") ? ["--prerelease", "--latest=false"] : []),
       ...(notes ? ["--notes-file", notes] : ["--generate-notes"])]);
   }
   function remaining() {
@@ -118,9 +120,11 @@ async function main() {
   const notes = values.notes && resolve(values.notes);
   if (notes) readFileSync(notes);
   if (!existsSync(join(root, "scripts/check-release.mjs"))) throw Error("This checkout needs the shared desktop and terminal release gate.");
-  const { expectedFiles, readFolders, checkRelease } = await import("./check-release.mjs");
+  const { expectedFiles, readFolders, checkRelease, isPreview, notedPlatforms } = await import("./check-release.mjs");
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const names = expectedFiles(version).map(file => file.name);
+  // A preview's notes (--notes) name its platforms.
+  const platforms = isPreview(version) ? notedPlatforms(notes && readFileSync(notes, "utf8")) : undefined;
+  const names = expectedFiles(version, platforms).map(file => file.name);
   const tag = "refs/tags/v" + version;
   const commit = run("git", ["rev-parse", "HEAD"], true).trim();
   if (run("git", ["status", "--porcelain", "--untracked-files=all"], true).trim()) throw Error("Build the release from a clean checkout.");
@@ -133,7 +137,7 @@ async function main() {
   const out = join(root, "release", version);
   packageRelease({ root, version, commit, resume: values.resume, run });
   const local = await readFolders([out, join(out, "windows"), join(out, "linux")]);
-  const problems = checkRelease({ version, ...local });
+  const problems = checkRelease({ version, platforms, ...local });
   if (problems.length) throw Error(problems.join("\n"));
   verifyDesktopSignatures(local.paths, version);
   uploadDraft({ version, names, local, notes, run });

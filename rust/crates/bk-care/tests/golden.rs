@@ -14,8 +14,9 @@ use bk_care::{
     disk::{self, DiskHealth, Problem, Space, WriteError},
     perf::PerfCore,
     platform::{self, MacFiles, MacProblem},
+    preview::{Files, Newest, go_back_warning, is_preview, preview_release, release_url, with_preview},
     prune::{parse_prune_options, run_from_json, trim_run, trim_step},
-    release::latest_release,
+    release::{Release, latest_release},
     sentinel,
     stall::{self, Context, Item, TurnLine},
     telemetry::{self, MapEnv},
@@ -396,4 +397,89 @@ async fn the_latest_release_is_found_or_refused_as_javascript_does() {
         }
     }
     assert!(found > 10 && refused > 10);
+}
+
+// ── preview builds ──────────────────────────────────────────────────────────────────────────────
+
+/// GitHub's feed, its API and the files of each release, as a scenario tells them.
+struct Previews(Value);
+
+impl Web for Previews {
+    fn send(&self, request: WebRequest) -> BoxFuture<Result<WebResponse, WebFailure>> {
+        let case = &self.0;
+        let text = |spec: &Value| spec.text("text").unwrap_or("").to_owned();
+        let found = if request.url == "https://github.com/promptclickrun/Botkins/releases.atom" {
+            Scenario::answer(case.at("feed"), &text(case.at("feed")))
+        } else if request.url == "https://api.github.com/repos/promptclickrun/Botkins/releases?per_page=30" {
+            Scenario::answer(case.at("api"), &text(case.at("api")))
+        } else {
+            let path = request.url.strip_prefix("https://github.com/promptclickrun/Botkins/releases/download/v").expect("one of the release's own files");
+            let (version, name) = path.split_once('/').expect("a file");
+            let missing = json!({"status": 404});
+            if name == "SHA256SUMS" {
+                let spec = case.at("sums").get(version).unwrap_or(&missing);
+                Scenario::answer(spec, &text(spec))
+            } else {
+                let held = case.at("holds").list(version).iter().any(|held| held.as_str() == Some(name));
+                Scenario::answer(&json!({"status": if held { case.at("head").clone() } else { json!(404) }}), "")
+            }
+        };
+        Box::pin(async move { found })
+    }
+}
+
+fn files_of(kind: &str) -> Files {
+    match kind {
+        "mac" => Arc::new(|version| {
+            ["arm64", "universal"].iter().map(|one| vec![format!("Botkins-{version}-{one}-mac.zip"), "latest-mac.yml".to_owned()]).collect()
+        }),
+        "terminal" => Arc::new(|version| vec![vec![format!("botkins-terminal-{version}-linux-x64.tar.gz"), "SHA256SUMS".into(), "SHA256SUMS.asc".into()]]),
+        "image" => Arc::new(|version| vec![vec![format!("Botkins-{version}.AppImage"), "SHA256SUMS".into()]]),
+        _ => Arc::new(|version| vec![vec![format!("Botkins-{version}-win.zip")]]),
+    }
+}
+
+fn told(found: &Newest) -> Value {
+    match found {
+        Newest::Found(release) => json!({"version": release.version, "assets": release.assets}),
+        Newest::Missing(version) => json!({"missing": version}),
+        Newest::Nothing => json!({}),
+    }
+}
+
+#[tokio::test]
+async fn the_newest_preview_is_found_offered_and_warned_of_as_javascript_does() {
+    let golden = golden("preview");
+    for case in golden.list("names") {
+        let version = case.text("version").unwrap();
+        assert_eq!(is_preview(version), case.yes("preview"), "{version:?}");
+        assert_eq!(release_url(Some(version)), case.text("url").unwrap(), "{version:?}");
+    }
+    assert_eq!(release_url(None), "https://github.com/promptclickrun/Botkins/releases/latest");
+    for case in golden.list("warnings") {
+        let said = go_back_warning(case.text("from").unwrap(), case.text("to").unwrap(), case.text("opensBackTo"), case.text("backup"));
+        assert_eq!(said.as_deref(), case.text("said"), "{case}");
+    }
+    let (mut found, mut missing, mut nothing, mut failed) = (0, 0, 0, 0);
+    for case in golden.list("cases") {
+        let (web, files) = (Previews(case.clone()), files_of(case.text("kind").unwrap()));
+        let answer = preview_release(&web, case.text("token"), case.text("after").unwrap(), &files).await;
+        match &answer {
+            Ok(Newest::Found(_)) => found += 1,
+            Ok(Newest::Missing(_)) => missing += 1,
+            Ok(Newest::Nothing) => nothing += 1,
+            Err(_) => failed += 1,
+        }
+        let answer = answer.map_or_else(|_| json!({"failed": true}), |newest| json!({"ok": told(&newest)}));
+        assert_eq!(answer, *case.at("result"), "{case}");
+        let stable = Release { version: case.text("stable").unwrap().to_owned(), assets: vec!["a".into()] };
+        let (release, note) =
+            with_preview(stable, case.text("current").unwrap(), |after| async move { preview_release(&web, case.text("token"), &after, &files).await }).await;
+        let mut offer = json!({"release": {"version": release.version, "assets": release.assets}});
+        if let Some(note) = note {
+            offer["note"] = json!(note);
+        }
+        assert_eq!(offer, *case.at("offer"), "{case}");
+    }
+    assert!(found > 20 && missing > 5 && nothing > 10 && failed > 5, "{found} {missing} {nothing} {failed}");
 }

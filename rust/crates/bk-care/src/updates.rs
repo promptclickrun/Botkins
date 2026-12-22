@@ -1,13 +1,15 @@
 //! The update service: what a window or a paired phone is shown of updates ("app-update-v1"), the
-//! check against the latest stable release, and the install when the person (or a bot they asked)
-//! says so, or by itself when they chose that. Follows `AppUpdates` of updates.mjs.
+//! check against the latest stable release (and, when the person switched preview builds on, the
+//! newest preview), and the install when the person (or a bot they asked) says so, or by itself when
+//! they chose that. Follows `AppUpdates` of updates.mjs.
 //!
 //! What only the desktop shell can do (staging the signed download, restarting into it) is behind
 //! [`Updater`]. Nothing here takes a version, an address or a channel from a caller: what is
-//! installed is the latest signed release, and nothing else.
+//! installed is the latest signed release (or preview), and nothing else.
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -17,7 +19,12 @@ use bk_core::BoxFuture;
 use parking_lot::Mutex;
 use tokio::{sync::watch, task::JoinHandle};
 
-use crate::{release::Release, version::greater};
+use crate::{
+    preview::{self, Files, Newest, go_back_warning, is_preview, release_url, with_preview},
+    release::Release,
+    version::greater,
+    web::Net,
+};
 
 /// Why a stage or a restart failed: the error's code when it has one, and its words. Words that
 /// name paths or headers are never shown, so a platform says what to show in `install_failure`.
@@ -35,26 +42,59 @@ impl InstallError {
     pub fn coded(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self { code: Some(code.into()), message: message.into() }
     }
+
+    /// A failure whose words are the person's to read as they are.
+    pub fn said(message: impl Into<String>) -> Self {
+        Self::coded(SAID, message)
+    }
 }
 
-/// The choice to install a new release without being asked, on hosts that have it.
+const SAID: &str = "SAID";
+
+/// A choice of the person's that is kept somewhere: to install a new release without being asked,
+/// on hosts that have it, and to take preview builds, on copies that can.
 pub trait AutoChoice: Send + Sync {
     fn get(&self) -> bool;
     fn set(&self, on: bool);
+}
+
+/// An install that needs a newer updater than the one that came with the earliest releases (the
+/// Linux desktop app's, which an administrator installs apart).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// To a preview, or from one.
+    Preview,
+    /// From a preview to the latest stable release.
+    Back,
+}
+
+/// The install that replaces this program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Restart {
+    /// The host chose to: nobody asked just now.
+    pub unasked: bool,
+    pub version: String,
+    /// From a preview to the latest stable release, which is the older version.
+    pub back: bool,
 }
 
 /// What differs between the copies of Botkins that can update.
 pub trait Updater: Send + Sync + 'static {
     /// The latest stable release, or what to say of why it could not be found.
     fn latest(&self) -> BoxFuture<Result<Release, String>>;
-    /// Gets the signed download ready.
-    fn stage(&self, _version: &str) -> BoxFuture<Result<(), InstallError>> {
+    /// The newest preview newer than `after` that holds what `files` names. Only asked with the
+    /// person's switch on.
+    fn previews(&self, after: String, files: Files) -> BoxFuture<Result<Newest, String>> {
+        Box::pin(async move { preview::preview_release(&Net::new(), None, &after, &files).await.map_err(|cause| cause.message()) })
+    }
+    /// Gets the signed download ready. `back` is true for the stable release that takes a preview's place.
+    fn stage(&self, _version: &str, _back: bool) -> BoxFuture<Result<(), InstallError>> {
         Box::pin(async { Ok(()) })
     }
-    /// Starts the install that replaces this program. `unasked` is true when the host chose to.
-    fn restart(&self, unasked: bool) -> BoxFuture<Result<(), InstallError>>;
+    /// Starts the install that replaces this program.
+    fn restart(&self, restart: Restart) -> BoxFuture<Result<(), InstallError>>;
     /// Whether what a copy installed from a tarball needs to update itself is set up.
-    fn linux_unit_available(&self) -> BoxFuture<bool> {
+    fn linux_unit_available(&self, _kind: Option<Kind>) -> BoxFuture<bool> {
         Box::pin(async { true })
     }
     /// Why this copy can't be updated in place (App Translocation, a bundle that can't be written), if so.
@@ -121,7 +161,22 @@ pub struct UpdateOptions {
     /// Whether no turn is under way, when whoever builds the service can tell. [`Updater::idle`] is asked besides.
     pub idle: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub words: Words,
+    /// The "Preview builds" switch, on copies that can take one. Without it, no status names it.
+    pub preview: Option<Arc<dyn AutoChoice>>,
+    /// What a preview must hold to be a build for this copy, when it isn't what the copy installs by itself.
+    pub files: Option<Files>,
+    /// Saves a copy of the data before the first preview goes on, and says where: (from, to).
+    pub backup: Option<Backup>,
+    /// Where the last such copy is.
+    pub backup_path: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    /// What to say when a Linux updater is too old to install a preview or go back.
+    pub preview_unit_missing: Option<String>,
+    /// The oldest stable release that is known to open this build's data ([`preview::OPENS_BACK_TO`]).
+    pub opens_back_to: Option<String>,
 }
+
+/// Saves a copy of the data before the first preview goes on: (from, to) → the folder it is in.
+pub type Backup = Arc<dyn Fn(String, String) -> BoxFuture<Result<PathBuf>> + Send + Sync>;
 
 impl UpdateOptions {
     pub fn new(current: impl Into<String>, arch: impl Into<String>) -> Self {
@@ -136,6 +191,12 @@ impl UpdateOptions {
             auto_poll: Duration::from_secs(5),
             idle: None,
             words: Words::default(),
+            preview: None,
+            files: None,
+            backup: None,
+            backup_path: None,
+            preview_unit_missing: None,
+            opens_back_to: preview::OPENS_BACK_TO.map(str::to_owned),
         }
     }
 }
@@ -199,12 +260,19 @@ impl AppUpdates {
     }
 
     /// What a window or a paired phone is shown: the state, with `auto` on a host that can install
-    /// by itself and `last` when an install has ended here before.
+    /// by itself, `preview` (and where the copy of the data is) on one that can take preview builds,
+    /// and `last` when an install has ended here before.
     pub fn status(&self) -> Value {
         let mut status = self.state.lock().clone();
         let last = self.last_install();
         if let Some(auto) = &self.options.auto {
             status.put("auto", auto.get());
+        }
+        if self.options.preview.is_some() {
+            status.put("preview", self.wants_preview());
+            if let Some(backup) = self.backup_path() {
+                status.put("backup", backup);
+            }
         }
         if let Some(Value::Object(mut last)) = last {
             // What a window or a phone is shown of the record is what the contract names; `back` is this computer's own.
@@ -212,6 +280,70 @@ impl AppUpdates {
             status.put("last", Value::Object(last));
         }
         Value::Object(status)
+    }
+
+    fn wants_preview(&self) -> bool {
+        self.options.preview.as_ref().is_some_and(|preview| preview.get())
+    }
+
+    fn backup_path(&self) -> Option<String> {
+        self.options.backup_path.as_ref().and_then(|path| path()).filter(|path| !path.is_empty())
+    }
+
+    /// Switches preview builds on or off, and looks again at once. Refused on a copy that takes none.
+    pub fn set_preview(self: &Arc<Self>, on: &Value) -> Result<Value> {
+        let Some(preview) = &self.options.preview else { refuse!("This copy of Botkins doesn't take preview builds.") };
+        let Some(on) = on.as_bool() else { refuse!("Say on or off.") };
+        preview.set(on);
+        self.look_again();
+        Ok(self.status())
+    }
+
+    /// The switch was changed: what was found answers the old choice.
+    pub fn look_again(self: &Arc<Self>) {
+        if self.installing.lock().is_some() || self.status_is("restarting") {
+            return;
+        }
+        self.stop_auto();
+        self.look_soon();
+    }
+
+    /// Starts a check, unless one is under way. Whoever asked is shown at once that it is being looked at.
+    fn look_soon(self: &Arc<Self>) {
+        if self.checking.lock().is_none() {
+            *self.state.lock() = self.checking_state();
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let _ = this.check().await;
+        });
+    }
+
+    fn checking_state(&self) -> Map {
+        let mut state = idle_state(&self.options.current);
+        state.put("status", "checking");
+        state
+    }
+
+    /// Before the first preview goes on: a copy of the data, or no preview.
+    async fn save_first(&self, to: &str) -> std::result::Result<(), InstallError> {
+        let Some(backup) = self.options.backup.as_ref().filter(|_| is_preview(to) && !is_preview(&self.options.current)) else { return Ok(()) };
+        backup(self.options.current.clone(), to.to_owned()).await.map(drop).map_err(|error| {
+            InstallError::said(format!("Botkins couldn't save a copy of your data first, so the preview wasn't installed: {}", error.message()))
+        })
+    }
+
+    /// Where the offered release is downloaded by hand. A preview taken by hand gets the same copy
+    /// of the data first.
+    pub async fn release_page(&self) -> Result<String> {
+        let version = {
+            let state = self.state.lock();
+            state.at("back").text("version").or_else(|| state.text("latest").filter(|_| state.text("status") == Some("available"))).map(str::to_owned)
+        };
+        if let Some(version) = &version {
+            self.save_first(version).await.map_err(|error| Error::new(error.message))?;
+        }
+        Ok(release_url(version.as_deref()))
     }
 
     /// How the last install ended, while it still says something about the copy that runs: an
@@ -246,10 +378,7 @@ impl AppUpdates {
         if on {
             self.auto_install();
             if ["idle", "current", "error"].iter().any(|status| self.status_is(status)) {
-                let this = self.clone();
-                tokio::spawn(async move {
-                    let _ = this.check().await;
-                });
+                self.look_soon();
             }
         } else {
             self.stop_auto();
@@ -356,9 +485,7 @@ impl AppUpdates {
     }
 
     async fn discover(self: &Arc<Self>) -> Result<Map> {
-        let mut checking = idle_state(&self.options.current);
-        checking.put("status", "checking");
-        *self.state.lock() = checking;
+        *self.state.lock() = self.checking_state();
         match self.find().await {
             Ok(state) => {
                 self.auto_install();
@@ -376,27 +503,38 @@ impl AppUpdates {
 
     async fn find(self: &Arc<Self>) -> Result<Map, String> {
         let options = &self.options;
-        let Release { version, assets } = self.updater.latest().await?;
-        let newer = greater(&version, &options.current)?;
-        let has = |name: &str| assets.iter().any(|asset| asset == name);
-        let mac_compatible = [options.arch.as_str(), "universal"].iter().any(|arch| has(&format!("Botkins-{version}-{arch}-mac.zip"))) && has("latest-mac.yml");
-        let mac_blocker = if options.mac && newer && mac_compatible { self.updater.install_blocker().await.filter(|words| !words.is_empty()) } else { None };
-        let linux_compatible = has(&self.updater.linux_asset(&version, &options.arch));
-        let unit_ready = if options.linux { self.updater.linux_unit_available().await } else { false };
-        let mut state = Map::new();
-        state.put("status", if newer { "available" } else { "current" });
-        state.put("current", options.current.as_str());
-        state.put("latest", version.as_str());
-        state.put("canInstall", newer && ((options.mac && mac_compatible && mac_blocker.is_none()) || (options.linux && linux_compatible && unit_ready)));
-        if options.linux && linux_compatible {
-            state.put("installer", "linux-tarball");
-        }
-        if let Some(blocker) = &mac_blocker {
-            state.put("message", blocker.as_str());
-        }
-        if options.linux && newer && linux_compatible && !unit_ready {
-            state.put("message", self.unit_missing.lock().as_str());
-        }
+        let (state, version, newer) = loop {
+            let wanted = self.wants_preview();
+            let stable = self.updater.latest().await?;
+            let (Release { version, assets }, note) = if wanted {
+                with_preview(stable.clone(), &options.current, |after| self.updater.previews(after, self.files())).await
+            } else {
+                (stable.clone(), None)
+            };
+            let newer = greater(&version, &options.current)?;
+            // An older updater on Linux can neither install a preview nor update from one.
+            let kind = (is_preview(&version) || is_preview(&options.current)).then_some(Kind::Preview);
+            let offer = self.installable(&version, &assets, newer, kind).await;
+            // Switched off on a preview: the latest stable release is older, and going back to it is offered.
+            let behind = !wanted && options.preview.is_some() && is_preview(&options.current) && greater(&options.current, &stable.version)?;
+            let back = if behind { Some(self.back_offer(&stable).await) } else { None };
+            // The switch was turned while this was looking: what it found answers the old choice.
+            if self.wants_preview() != wanted {
+                continue;
+            }
+            let mut state = Map::new();
+            state.put("status", if newer { "available" } else { "current" });
+            state.put("current", options.current.as_str());
+            state.put("latest", version.as_str());
+            state.extend(offer);
+            if let Some(note) = note {
+                state.put("previewNote", note);
+            }
+            if let Some(back) = back {
+                state.put("back", Value::Object(back));
+            }
+            break (state, version, newer);
+        };
         *self.state.lock() = state.clone();
         if newer && self.announced.lock().as_deref() != Some(version.as_str()) {
             *self.announced.lock() = Some(version.clone());
@@ -414,11 +552,74 @@ impl AppUpdates {
         Ok(state)
     }
 
+    /// What a preview must hold to be a build for this copy.
+    fn files(&self) -> Files {
+        if let Some(files) = &self.options.files {
+            return files.clone();
+        }
+        let (mac, arch, updater) = (self.options.mac, self.options.arch.clone(), self.updater.clone());
+        Arc::new(move |version| {
+            if mac {
+                return [arch.as_str(), "universal"].iter().map(|one| vec![format!("Botkins-{version}-{one}-mac.zip"), "latest-mac.yml".into()]).collect();
+            }
+            vec![vec![updater.linux_asset(version, &arch), "SHA256SUMS".into(), "SHA256SUMS.asc".into()]]
+        })
+    }
+
+    /// What this copy can do with a release: `{ canInstall, installer?, message? }`.
+    async fn installable(&self, version: &str, assets: &[String], wanted: bool, kind: Option<Kind>) -> Map {
+        let options = &self.options;
+        let has = |name: &str| assets.iter().any(|asset| asset == name);
+        let mac_compatible = [options.arch.as_str(), "universal"].iter().any(|arch| has(&format!("Botkins-{version}-{arch}-mac.zip"))) && has("latest-mac.yml");
+        let mac_blocker = if options.mac && wanted && mac_compatible { self.updater.install_blocker().await.filter(|words| !words.is_empty()) } else { None };
+        let linux_compatible = has(&self.updater.linux_asset(version, &options.arch));
+        let unit_ready = if options.linux { self.updater.linux_unit_available(kind).await } else { false };
+        let mut offer = Map::new();
+        offer.put("canInstall", wanted && ((options.mac && mac_compatible && mac_blocker.is_none()) || (options.linux && linux_compatible && unit_ready)));
+        if options.linux && linux_compatible {
+            offer.put("installer", "linux-tarball");
+        }
+        if let Some(blocker) = &mac_blocker {
+            offer.put("message", blocker.as_str());
+        }
+        if options.linux && wanted && linux_compatible && !unit_ready {
+            let newer_unit = options.preview_unit_missing.clone().filter(|_| kind.is_some());
+            offer.put("message", newer_unit.unwrap_or_else(|| self.unit_missing.lock().clone()));
+        }
+        offer
+    }
+
+    /// The way back to the latest stable release: `{ version, canInstall, message?, warning? }`.
+    async fn back_offer(&self, stable: &Release) -> Map {
+        let offer = self.installable(&stable.version, &stable.assets, true, Some(Kind::Back)).await;
+        let mut back = Map::new();
+        back.put("version", stable.version.as_str());
+        back.put("canInstall", offer.yes("canInstall"));
+        if let Some(message) = offer.text("message") {
+            back.put("message", message);
+        }
+        if let Some(warning) =
+            go_back_warning(&self.options.current, &stable.version, self.options.opens_back_to.as_deref(), self.backup_path().as_deref())
+        {
+            back.put("warning", warning);
+        }
+        back
+    }
+
     /// Installs the latest release. `after_turn` is what the restart waits for (a bot's turn that
     /// asked, a reply on its way to a phone). `unasked` is true for an install the host starts by
     /// itself: it is given up, and tried again later, when a turn has started by the time the
     /// restart would be asked for.
     pub async fn install(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>, unasked: bool) -> Result<Value> {
+        self.begin(after_turn, unasked, false).await
+    }
+
+    /// From a preview to the latest stable release, on the person's word. The data is opened as it is.
+    pub async fn go_back(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>) -> Result<Value> {
+        self.begin(after_turn, false, true).await
+    }
+
+    async fn begin(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>, unasked: bool, back: bool) -> Result<Value> {
         if self.status_is("restarting") {
             return Ok(self.state());
         }
@@ -432,7 +633,7 @@ impl AppUpdates {
                     let this = self.clone();
                     // The check starts at once, as the caller's turn goes on.
                     tokio::spawn(async move {
-                        let installed = this.run_install(after_turn, unasked).await;
+                        let installed = this.run_install(after_turn, unasked, back).await;
                         *this.installing.lock() = None;
                         let _ = send.send(Some(installed));
                     });
@@ -443,29 +644,40 @@ impl AppUpdates {
         wait_for(&mut shared).await.map(Value::Object)
     }
 
-    async fn run_install(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>, unasked: bool) -> Result<Map> {
+    async fn run_install(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>, unasked: bool, back: bool) -> Result<Map> {
         let Value::Object(mut info) = self.look().await? else { refuse!("The update service gave no answer.") };
-        if info.text("status") == Some("current") {
+        let offer = if back { info.at("back").as_object().cloned() } else { Some(info.clone()) };
+        let Some(offer) = offer else { refuse!("There is no stable release to go back to from here.") };
+        if !back && info.text("status") == Some("current") {
             return Ok(info);
         }
+        let version = offer.text(if back { "version" } else { "latest" }).unwrap_or_default().to_owned();
         // The reason the check itself found, when it found one, is the one to say.
-        if !info.yes("canInstall") {
-            let words = info.text("message").map(str::to_owned).or_else(|| self.options.cannot_install.clone()).unwrap_or_else(|| {
-                if self.options.linux {
-                    "Linux tarball updates need a matching signed build and the Botkins systemd updater helper. Open GitHub Releases to see its downloads."
-                        .into()
-                } else {
-                    "This release has no compatible in-app installer for this copy. Open GitHub Releases to see its downloads.".into()
+        if !offer.yes("canInstall") {
+            let words = offer.text("message").map(str::to_owned).unwrap_or_else(|| {
+                if back {
+                    return format!("This copy can't go back by itself. Download Botkins {version} from GitHub Releases.");
                 }
+                self.options.cannot_install.clone().unwrap_or_else(|| {
+                    if self.options.linux {
+                        "Linux tarball updates need a matching signed build and the Botkins systemd updater helper. Open GitHub Releases to see its downloads."
+                            .into()
+                    } else {
+                        "This release has no compatible in-app installer for this copy. Open GitHub Releases to see its downloads.".into()
+                    }
+                })
             });
             return Err(Error::new(words));
         }
-        let latest = info.text("latest").unwrap_or_default().to_owned();
         let mut downloading = info.clone();
         downloading.put("status", "downloading");
         downloading.put("canInstall", false);
         *self.state.lock() = downloading;
-        if let Err(error) = self.updater.stage(&latest).await {
+        let ready = match self.save_first(&version).await {
+            Ok(()) => self.updater.stage(&version, back).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = ready {
             self.failed_install(&error);
             let message = self.state.lock().text("message").unwrap_or_default().to_owned();
             return Err(Error::new(message));
@@ -481,13 +693,19 @@ impl AppUpdates {
                 after_turn.await;
             }
             tokio::task::yield_now().await;
+            // A preview the host was about to install by itself, with the switch turned off since.
+            if unasked && is_preview(&version) && !this.wants_preview() {
+                *this.state.lock() = idle_state(&this.options.current);
+                let _ = this.check().await;
+                return;
+            }
             // Looked at again at the last moment: the check and the staging above take time, and a
             // turn that began meanwhile is not cut short for an update nobody asked for just now.
             if unasked && (!this.options.auto.as_ref().is_some_and(|auto| auto.get()) || !this.idle()) {
                 *this.state.lock() = std::mem::take(&mut info);
                 return this.auto_install();
             }
-            if let Err(error) = this.updater.restart(unasked).await {
+            if let Err(error) = this.updater.restart(Restart { unasked, version, back }).await {
                 this.failed_install(&error);
             }
         });
@@ -496,9 +714,9 @@ impl AppUpdates {
 
     /// The install did not go: the state says so, in words that name no path and no header.
     pub fn failed_install(&self, error: &InstallError) {
-        let words = self
-            .updater
-            .install_failure(error)
+        let said = (error.code.as_deref() == Some(SAID) && !error.message.is_empty()).then(|| error.message.clone());
+        let words = said
+            .or_else(|| self.updater.install_failure(error))
             .unwrap_or_else(|| "The update could not be installed. Check your connection and GitHub access, then try again.".into());
         let mut state = self.state.lock();
         state.put("status", "error");

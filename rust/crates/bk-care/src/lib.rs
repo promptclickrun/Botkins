@@ -8,6 +8,7 @@ pub mod feedback;
 pub mod files;
 pub mod perf;
 pub mod platform;
+pub mod preview;
 pub mod prune;
 pub mod release;
 pub mod schedule;

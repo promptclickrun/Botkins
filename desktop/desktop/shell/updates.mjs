@@ -5,7 +5,8 @@
 import { RpcError } from "./ipc.mjs";
 
 const RELEASES = "https://github.com/promptclickrun/Botkins/releases/download/v";
-const VERSION = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/;
+/** A stable release, or a preview build (rust/crates/bk-care/src/preview.rs says when one is taken). */
+const VERSION = /^\d{1,5}\.\d{1,5}\.\d{1,5}(-preview\.\d{1,5})?$/;
 
 /**
  * @param options.getDriver  () → Promise of electron-updater's autoUpdater, loaded when it is first needed.
@@ -23,7 +24,7 @@ export function createUpdates({ getDriver = async () => (await import("electron-
   };
   native?.on("error", fail);
 
-  async function stage(version) {
+  async function stage(version, back) {
     if (typeof version !== "string" || !VERSION.test(version)) throw new RpcError("That isn't a version.", "INVALID");
     try {
       if (!driver) {
@@ -31,11 +32,13 @@ export function createUpdates({ getDriver = async () => (await import("electron-
         loaded.logger = null;
         loaded.autoDownload = false;
         loaded.autoInstallOnAppQuit = false;
-        loaded.allowPrerelease = false;
-        loaded.allowDowngrade = false;
         loaded.on("error", fail);
         driver = loaded;
       }
+      // A preview is a prerelease to the updater, and only going back from one may take a lower
+      // version. Squirrel.Mac checks the signature and the Team ID of either.
+      driver.allowPrerelease = version.includes("-preview.");
+      driver.allowDowngrade = back;
       // The manifest of the release that the host selected, and no other.
       driver.setFeedURL({ provider: "generic", url: RELEASES + version + "/" });
       const result = await driver.checkForUpdates();
@@ -62,8 +65,8 @@ export function createUpdates({ getDriver = async () => (await import("electron-
   }
 
   return {
-    update({ op, version } = {}) {
-      if (op === "stage") return stage(version);
+    update({ op, version, back = false } = {}) {
+      if (op === "stage") return stage(version, back === true);
       if (op === "restart") return restart();
       throw new RpcError(`Unknown update operation: ${op}`, "UNKNOWN_METHOD");
     },

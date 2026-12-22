@@ -13,20 +13,24 @@ use crate::{
     commands::system::{Said, manager, own_command, this_program, uid, wait},
     config::{self, Refused, SETTINGS},
     context::Context,
-    input::{ask, edit},
-    jsv::{get, items, join, show, string},
+    input::{ask, confirm, edit},
+    jsv::{get, items, join, show, string, yes},
     output::{CliError, Exit, Result, table, usage},
 };
 use bk_base::{Value, js, json};
-use bk_care::{release::latest_release, web::Net};
+use bk_care::{
+    preview::{Files, Newest, OPENS_BACK_TO, go_back_warning, is_preview, preview_backup_path, preview_release, save_before_preview, with_preview},
+    release::latest_release,
+    web::Net,
+};
 use bk_service::{
     install::{
-        self, Apply, Latest, Layout, Managed, REQUEST, Refresh, Release, Shape, apply_update, asset_name, current_arch, current_platform, install_layout,
-        is_newer, not_root_owned, not_root_owned_words, take_request, unmanaged, write_last_update,
+        self, Apply, Latest, Layout, Managed, NO_WAY_BACK, Previews, REQUEST, Refresh, Release, Shape, apply_update, asked_back, asset_name, current_arch,
+        current_platform, install_layout, is_newer, not_root_owned, not_root_owned_words, preview_files, take_request, unmanaged, write_last_update,
     },
     manager::Scope,
     release::{Gpgv, Http, RELEASES},
-    rights::Host,
+    rights::{Host, as_owner_of},
 };
 
 /// The commands of `cli/commands/settings.mjs`.
@@ -41,9 +45,9 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                 ("path", Node::leaf("Print where the config file is", "botkins config path", config_path)),
             ])
                 .details("Settings are in config.json in the data folder, checked whole before they are saved. Bots, chats and routines are not here: see `botkins bots` and `botkins routines`.")),
-        ("update", Node::leaf("Install the latest signed release", "botkins update [--check | --apply]", update)
-                .options(vec![Opt::flag("check", "Only say whether there is a newer release"), Opt::flag("apply", "Install now, in this process (what the service's own update job runs)")])
-                .details("An update is taken only from the project's own releases, and only when its checksums carry the Botkins release key's signature (GnuPG checks it). The new version is unpacked beside the old one and the service restarts on it; if it doesn't stay up, the old one is put back. For the whole computer's service, run it as root (with sudo).")),
+        ("update", Node::leaf("Install the latest signed release", "botkins update [--check | --apply] [--back [--yes]]", update)
+                .options(vec![Opt::flag("check", "Only say whether there is a newer release"), Opt::flag("apply", "Install now, in this process (what the service's own update job runs)"), Opt::flag("back", "From a preview build, go back to the latest stable release"), Opt::flag("yes", "Don't ask first. For --back")])
+                .details("An update is taken only from the project's own releases, and only when its checksums carry the Botkins release key's signature (GnuPG checks it). The new version is unpacked beside the old one and the service restarts on it; if it doesn't stay up, the old one is put back. For the whole computer's service, run it as root (with sudo). Preview builds: `botkins config set updates.preview on`. Before the first one, a copy of your data is saved. `--back` opens your data as it is now and restores no copy.")),
     ]
 }
 
@@ -205,11 +209,19 @@ struct FromGithub;
 
 impl Latest for FromGithub {
     fn latest(&self) -> Pin<Box<dyn Future<Output = bk_base::Result<Release>> + Send + '_>> {
-        Box::pin(async {
-            let found = latest_release(&Net::new(), None, false).await.map_err(|cause| bk_base::Error::new(cause.message()))?;
-            Ok(Release { version: found.version, assets: found.assets })
-        })
+        Box::pin(async { latest_release(&Net::new(), None, false).await.map_err(|cause| bk_base::Error::new(cause.message())) })
     }
+
+    fn previews(&self, after: String, files: Files) -> Pin<Box<dyn Future<Output = bk_base::Result<Newest>> + Send + '_>> {
+        Box::pin(async move { preview_release(&Net::new(), None, &after, &files).await.map_err(|cause| bk_base::Error::new(cause.message())) })
+    }
+}
+
+/// The preview builds switch, read with the data folder owner's rights: the root job reads it too.
+/// A config that can't be read switches nothing on.
+fn preview_switch(context: &Context) -> bool {
+    let read = || Ok(config::load(&context.paths.config).ok().and_then(|(value, _)| config::read(&value, "updates.preview").cloned()));
+    as_owner_of(Host::real().identity.as_ref(), &context.paths.root, read).ok().flatten() == Some(json!(true))
 }
 
 /// The new version writes the service's files as it would install them: its own `service refresh`.
@@ -245,59 +257,106 @@ fn system_service(context: &Context, program: &Path) -> bool {
     manager(context, own_command(program), &Said::default(), None).installed().is_some_and(|found| found.scope == Scope::System)
 }
 
-/// What a check finds with no service to ask: the same question, asked from here.
-fn check_here(context: &Context, program: &Path, layout: Option<&Layout>) -> Result<Value> {
-    let found = wait(async { latest_release(&Net::new(), None, false).await })?.map_err(|cause| CliError::new(cause.message()))?;
-    let newer = is_newer(&found.version, &context.version)?;
+/// What there is to install, asked from here when no service is running to ask.
+fn ask_releases(context: &Context, program: &Path, layout: Option<&Layout>) -> Result<Value> {
+    let preview = preview_switch(context);
+    let (stable, release, note) = wait(async {
+        let stable = FromGithub.latest().await?;
+        let (release, note) = if preview {
+            let files = preview_files(current_platform(), current_arch());
+            with_preview(stable.clone(), &context.version, |after| FromGithub.previews(after, files)).await
+        } else {
+            (stable.clone(), None)
+        };
+        Ok::<_, bk_base::Error>((stable, release, note))
+    })?
+    .map_err(|error| CliError::new(error.message()))?;
+    let newer = is_newer(&release.version, &context.version)?;
     // The whole computer's install is updated by root, only into a folder that is root's alone: said here too.
     let unsafe_folder = layout.filter(|_| newer && system_service(context, program)).and_then(|layout| {
         not_root_owned(&layout.install_root, Path::new("/")).map(|found| not_root_owned_words(&found, &layout.install_root.display().to_string()))
     });
+    let behind = !preview && layout.is_some() && is_preview(&context.version) && is_newer(&context.version, &stable.version)?;
+    // No data folder yet: no copy either.
+    let backup = as_owner_of(Host::real().identity.as_ref(), &context.paths.root, || Ok(preview_backup_path(&context.paths.data_dir))).ok().flatten();
     let can_install =
-        newer && layout.is_some() && unsafe_folder.is_none() && found.assets.contains(&asset_name(&found.version, current_platform(), current_arch())?);
+        newer && layout.is_some() && unsafe_folder.is_none() && release.assets.contains(&asset_name(&release.version, current_platform(), current_arch())?);
     let mut state = bk_base::Map::new();
     state.insert("status".into(), json!(if newer { "available" } else { "current" }));
     state.insert("current".into(), json!(context.version));
-    state.insert("latest".into(), json!(found.version));
+    state.insert("latest".into(), json!(release.version));
     state.insert("canInstall".into(), json!(can_install));
-    if let Some(message) = unsafe_folder {
+    if let Some(message) = &unsafe_folder {
         state.insert("message".into(), json!(message));
+    }
+    if layout.is_some() {
+        state.insert("preview".into(), json!(preview));
+    }
+    if let Some(backup) = &backup {
+        state.insert("backup".into(), json!(backup));
+    }
+    if let Some(note) = note {
+        state.insert("previewNote".into(), json!(note));
+    }
+    if behind {
+        let mut back = json!({"version": stable.version, "canInstall": unsafe_folder.is_none()});
+        if let Some(warning) = go_back_warning(&context.version, &stable.version, OPENS_BACK_TO, backup.as_deref()) {
+            back["warning"] = json!(warning);
+        }
+        state.insert("back".into(), back);
     }
     Ok(Value::Object(state))
 }
 
+/// The service's answer, or the same asked from here when no service is running.
+fn update_state(context: &mut Context, program: &Path, layout: Option<&Layout>) -> Result<Value> {
+    match context.call("update.check", []) {
+        Err(error) if error.is("NOT_RUNNING") || error.is("UNSUPPORTED") => ask_releases(context, program, layout),
+        answer => answer,
+    }
+}
+
+/// `botkins update --check`, in words.
+fn offered(state: &Value, layout: Option<&Layout>, image: Option<&str>) -> String {
+    let text = |value: Option<&Value>| value.filter(|value| !value.is_null()).map(js::string);
+    let (latest, current) = (show(get(state, "latest")), show(get(state, "current")));
+    let mut lines = vec![if string(get(state, "status")) == Some("available") {
+        let name = if is_preview(&latest) { format!("Preview {latest}") } else { format!("Botkins {latest}") };
+        let rest = if yes(get(state, "canInstall")) {
+            "Install it with `botkins update`.".to_owned()
+        } else {
+            text(get(state, "message")).unwrap_or_else(|| {
+                if layout.is_some() { "It has no terminal host build this copy can install by itself.".to_owned() } else { unmanaged(image) }
+            })
+        };
+        format!("{name} is available (this is {current}). {rest}")
+    } else {
+        format!("Botkins {current}{}", if is_preview(&current) { " is up to date." } else { " is the latest release." })
+    }];
+    if let Some(note) = text(get(state, "previewNote")).filter(|note| !note.is_empty()) {
+        lines.push(note);
+    }
+    if let Some(back) = get(state, "back").filter(|back| back.is_object()) {
+        lines.push(format!("To go back to {}: `botkins update --back`.", show(get(back, "version"))));
+    }
+    if let Some(backup) = text(get(state, "backup")).filter(|backup| !backup.is_empty()) {
+        lines.push(format!("The copy of your data from before the preview is in {backup}."));
+    }
+    lines.join("\n")
+}
+
 fn check(context: &mut Context, program: &Path, layout: Option<&Layout>) -> Result<i32> {
-    let state = match context.call("update.check", []) {
-        Ok(state) => state,
-        Err(error) if error.is("NOT_RUNNING") || error.is("UNSUPPORTED") => check_here(context, program, layout)?,
-        Err(error) => return Err(error),
-    };
+    let state = update_state(context, program, layout)?;
     if !context.json && state.is_null() {
         return Err(CliError::new("Cannot read properties of null (reading 'status')"));
     }
-    let said = if string(get(&state, "status")) == Some("available") {
-        let rest = if crate::jsv::yes(get(&state, "canInstall")) {
-            " Install it with `botkins update`.".to_owned()
-        } else {
-            let why = get(&state, "message").filter(|message| !message.is_null()).map(js::string).unwrap_or_else(|| {
-                if layout.is_some() {
-                    "It has no terminal host build this copy can install by itself.".to_owned()
-                } else {
-                    unmanaged(context.env.get("BOTKINS_IMAGE"))
-                }
-            });
-            format!(" {why}")
-        };
-        format!("Botkins {} is available (this is {}).{rest}", show(get(&state, "latest")), show(get(&state, "current")))
-    } else {
-        format!("Botkins {} is the latest release.", show(get(&state, "current")))
-    };
+    let said = offered(&state, layout, context.env.get("BOTKINS_IMAGE"));
     context.print(&state, said);
     Ok(Exit::OK)
 }
 
 /// The update, with what it says shown as it goes.
-fn install_latest(context: &mut Context, program: &Path, layout: Option<Layout>, services: Option<&dyn Managed>) -> Result<install::Applied> {
+fn install_latest(context: &mut Context, program: &Path, layout: Option<Layout>, services: Option<&dyn Managed>, back: bool) -> Result<install::Applied> {
     let (tell, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
     let say = move |line: &str| {
         let _ = tell.send(line.to_owned());
@@ -314,6 +373,11 @@ fn install_latest(context: &mut Context, program: &Path, layout: Option<Layout>,
     let refresh = ByTheNewVersion { env: context.env.0.iter().map(|(key, value)| (key.clone(), value.clone())).collect() };
     let shape = Shape::default();
     let scratch: PathBuf = context.env.get_nonempty("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    // The copy of the data is made with the rights of whoever the data is.
+    let paths = context.paths.clone();
+    let save = |from: &str, to: &str| {
+        as_owner_of(host.identity.as_ref(), &paths.root, || save_before_preview(&paths.data_dir, std::slice::from_ref(&paths.config), from, to))
+    };
     let apply = Apply {
         entry: program,
         manager: services,
@@ -334,6 +398,8 @@ fn install_latest(context: &mut Context, program: &Path, layout: Option<Layout>,
         shape: &shape,
         scratch: &scratch,
         key_file: "desktop/linux-service/botkins-release.asc",
+        preview: Some(Previews { on: preview_switch(context), save: &save }),
+        back,
         after: None,
     };
     let done = wait(async {
@@ -361,30 +427,52 @@ fn update(context: &mut Context) -> Result<i32> {
     }
     let services = manager(context, own_command(&program), &Said::default(), None);
     let installed = services.installed();
+    let applying = context.flag("apply");
+    // The service's job has no --back of its own: the request says which was asked for.
+    let back = context.flag("back") || (applying && asked_back(&Host::real(), &context.paths.root, REQUEST));
     // The service's request is taken up: left there, the watch would start this job again. This is the one thing
     // the root job does in the data folder, and it does it as that folder's owner.
-    if context.flag("apply") {
+    if applying {
         take_request(&Host::real(), &context.paths.root, REQUEST);
+    }
+    // Asked by a person: what can't be promised is said before the yes.
+    if back && !applying {
+        let state = update_state(context, &program, layout.as_ref())?;
+        let Some(offer) = get(&state, "back").filter(|offer| offer.is_object()).cloned() else {
+            let words = if yes(get(&state, "preview")) {
+                "Switch preview builds off first: botkins config set updates.preview off.".to_owned()
+            } else {
+                format!("There is no stable release to go back to from Botkins {}.", show(get(&state, "current")))
+            };
+            return Err(CliError::exit(words, Exit::FAILED, Some(NO_WAY_BACK)));
+        };
+        if let Some(warning) = string(get(&offer, "warning")).filter(|warning| !warning.is_empty()) {
+            context.note(warning);
+        }
+        if !confirm(context, &format!("Go back to Botkins {}?", show(get(&offer, "version"))))? {
+            return Ok(Exit::FAILED);
+        }
     }
     if installed.as_ref().is_some_and(|found| found.scope == Scope::System) && uid() != 0 {
         // Not root: the service is asked, and its own root job does the installing.
-        let state = context.call("update.install", [])?;
+        let state = context.call(if back { "update.back" } else { "update.install" }, [])?;
         if !context.json && state.is_null() {
             return Err(CliError::new("Cannot read properties of null (reading 'status')"));
         }
-        let said = if string(get(&state, "status")) == Some("current") {
+        let said = if !back && string(get(&state, "status")) == Some("current") {
             format!("Botkins {} is the latest release.", show(get(&state, "current")))
         } else {
+            let wanted = get(&state, "back").filter(|_| back).and_then(|offer| get(offer, "version"));
             format!(
                 "Botkins {} is being installed by the service's update job. `botkins status` shows the new version once it has restarted.",
-                show(get(&state, "latest"))
+                show(wanted.or_else(|| get(&state, "latest")))
             )
         };
         context.print(&state, said);
         return Ok(Exit::OK);
     }
     let managed: Option<&dyn Managed> = installed.as_ref().map(|_| &services as &dyn Managed);
-    let result = install_latest(context, &program, layout, managed)?;
+    let result = install_latest(context, &program, layout, managed, back)?;
     let value = result.to_value();
     let said = match &result {
         install::Applied::Current { current } => format!("Botkins {current} is the latest release."),

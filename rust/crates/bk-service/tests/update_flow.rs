@@ -74,6 +74,8 @@ async fn apply(
         shape: &Shape::default(),
         scratch: &scratch,
         key_file: "release.asc",
+        preview: None,
+        back: false,
         after,
     })
     .await;
@@ -196,6 +198,8 @@ async fn a_release_without_a_signed_build_for_this_system_is_not_tried() {
         shape: &Shape::default(),
         scratch: &rig.root,
         key_file: "release.asc",
+        preview: None,
+        back: false,
         after: None,
     })
     .await
@@ -473,6 +477,7 @@ async fn switch_to_refuses_what_is_unsafe_to_switch() {
                 host,
                 refresh: &NoRefresh,
                 shape: &Shape::default(),
+                back: false,
                 after: None,
             })
             .await

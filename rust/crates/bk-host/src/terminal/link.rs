@@ -234,4 +234,9 @@ impl Updates for AppUpdate {
         let updates = self.0.clone();
         Box::pin(async move { updates.install(Some(Box::pin(tokio::time::sleep(ANSWERED))), false).await.map(drop) })
     }
+
+    fn go_back(&self) -> BoxFuture<Result<()>> {
+        let updates = self.0.clone();
+        Box::pin(async move { updates.go_back(Some(Box::pin(tokio::time::sleep(ANSWERED)))).await.map(drop) })
+    }
 }

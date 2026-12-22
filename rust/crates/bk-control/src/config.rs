@@ -170,6 +170,13 @@ pub static SETTINGS: &[Setting] = &[
         restart: false,
     },
     Setting {
+        key: "updates.preview",
+        check: flag,
+        default: || json!(false),
+        about: "Preview builds: get new versions before they are finished, so they may have bugs.",
+        restart: false,
+    },
+    Setting {
         key: "telemetry.enabled",
         check: flag,
         default: || json!(true),
@@ -391,6 +398,18 @@ pub fn load_config(file: &Path) -> std::result::Result<Value, Unusable> {
     Ok(config)
 }
 
+/// What the file holds of a config: `updates.preview` only while it is on, because a version from
+/// before it refuses a setting it doesn't know.
+fn written(config: &Value) -> Value {
+    let mut written = config.clone();
+    if let Some(updates) = written.get_mut("updates").and_then(Value::as_object_mut)
+        && updates.get("preview") != Some(&json!(true))
+    {
+        updates.shift_remove("preview");
+    }
+    written
+}
+
 /// Writes the whole config, readable by the host's user only.
 pub fn save_config(file: &Path, config: &Value) -> std::result::Result<Value, Unusable> {
     let Checked { config: whole_config, problems } = validate(config);
@@ -402,6 +421,6 @@ pub fn save_config(file: &Path, config: &Value) -> std::result::Result<Value, Un
         use bk_base::os::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(failed)?;
     }
-    write_atomic(file, format!("{}\n", js::stringify_indented(&whole_config, 2)).as_bytes()).map_err(failed)?;
+    write_atomic(file, format!("{}\n", js::stringify_indented(&written(&whole_config), 2)).as_bytes()).map_err(failed)?;
     Ok(whole_config)
 }

@@ -76,7 +76,7 @@ export function AppUpdates({ name }: { name: string }) {
     }
   };
   const install = () => {
-    const question = installQuestion(name, update?.latest);
+    const question = installQuestion(name, update?.latest, update?.current);
     Alert.alert(question.title, question.message, [
       { text: "Cancel", style: "cancel" },
       {

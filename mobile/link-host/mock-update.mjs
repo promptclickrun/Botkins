@@ -6,12 +6,14 @@
 //   error      checking fails
 //   rollback   a newer version that doesn't stay up: the install ends with the old one back
 //   off        no capability, as an older computer
+//   preview    a preview build is installed with preview builds off, so going back is offered
 // Installing "restarts" the demo's link through `onRestart` (dev-host.mjs stops it for a few
 // seconds), and afterwards `last` says how it went. Nothing is downloaded and nothing restarts.
 
 export const DEMO_VERSION = "0.8.0-demo";
 export const DEMO_LATEST = "0.8.1";
-const MODES = ["current", "available", "cannot", "error", "rollback", "off"];
+export const DEMO_PREVIEW = "0.8.2-preview.1";
+const MODES = ["current", "available", "cannot", "error", "rollback", "off", "preview"];
 const CANNOT = "This copy runs in Docker. Pull the new image to update: docker compose pull && docker compose up -d";
 
 export class DemoUpdates {
@@ -19,7 +21,9 @@ export class DemoUpdates {
   constructor(backend, mode = "current") {
     this.backend = backend;
     this.mode = MODES.includes(mode) ? mode : "current";
-    this.current = DEMO_VERSION;
+    this.current = mode === "preview" ? DEMO_PREVIEW : DEMO_VERSION;
+    // A copy that can't install has neither switch, as a Docker image has none.
+    this.preview = mode === "cannot" ? undefined : false;
     /** dev-host.mjs: () => Promise, stops the link for a moment and starts it again. */
     this.onRestart = async () => {};
     /** dev-host.mjs: (version) => void, tells the paired phones (link.push.updateAvailable). */
@@ -34,6 +38,10 @@ export class DemoUpdates {
   /** What a check finds, or null when there is nothing to find (an error). */
   found() {
     if (this.mode === "error") return null;
+    if (this.mode === "preview" && this.current !== DEMO_LATEST) {
+      if (this.preview) return { status: "current", latest: this.current };
+      return { status: "current", latest: DEMO_LATEST, back: { version: DEMO_LATEST, canInstall: true, warning: "Botkins can't promise that " + DEMO_LATEST + " opens everything " + DEMO_PREVIEW + " saved. Your data stays as it is now: the copy made before the preview is not restored." } };
+    }
     if (this.mode === "current" || this.current === DEMO_LATEST) return { status: "current", latest: this.current };
     if (this.mode === "cannot") return { status: "available", latest: DEMO_LATEST, message: CANNOT };
     return { status: "available", latest: DEMO_LATEST, canInstall: true };
@@ -44,6 +52,7 @@ export class DemoUpdates {
       ...this.state,
       current: this.current,
       ...(this.auto !== undefined && { auto: this.auto }),
+      ...(this.preview !== undefined && { preview: this.preview }),
       ...(this.last && { last: this.last }),
     };
   }
@@ -77,6 +86,26 @@ export class DemoUpdates {
         this.last = { at, from, to, ok: true };
         this.state = { status: "current", latest: to };
       }
+      this.backend.changed();
+    })();
+    return this.status();
+  }
+  setPreview(on) {
+    if (this.preview === undefined) throw new Error("This copy of Botkins doesn't take preview builds.");
+    this.preview = on === true;
+    this.state = this.found() ?? { status: "idle" };
+    return this.status();
+  }
+  goBack() {
+    const to = this.state.back?.version;
+    if (!to) throw new Error("There is no stable release to go back to from here.");
+    const from = this.current;
+    this.state = { status: "restarting", latest: to };
+    void (async () => {
+      await this.onRestart();
+      this.current = to;
+      this.last = { at: new Date().toISOString(), from, to, ok: true };
+      this.state = { status: "current", latest: to };
       this.backend.changed();
     })();
     return this.status();

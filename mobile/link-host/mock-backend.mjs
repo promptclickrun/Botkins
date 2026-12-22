@@ -5422,6 +5422,12 @@ export class MockBackend {
     setAppUpdateAuto(on) {
       return this.updates.setAuto(on);
     },
+    setAppUpdatePreview(on) {
+      return this.updates.setPreview(on);
+    },
+    goBackAppUpdate() {
+      return this.updates.goBack();
+    },
     signIn() {},
     cancelSignIn() {},
     signOut(id) {

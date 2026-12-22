@@ -29,6 +29,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, time};
+use bk_care::preview::{Files, Newest, is_preview, with_preview};
 use regex::Regex;
 
 use crate::{
@@ -39,10 +40,16 @@ use crate::{
 };
 
 pub use crate::BoxFuture;
+pub use bk_care::release::Release;
 
 static STABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$").expect("a fixed pattern"));
 static FOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^botkins-terminal-([0-9]+\.[0-9]+\.[0-9]+)-(linux|macos)-(x64|arm64)$").expect("a fixed pattern"));
+    LazyLock::new(|| Regex::new(r"^botkins-terminal-([0-9]+\.[0-9]+\.[0-9]+(?:-preview\.[1-9][0-9]*)?)-(linux|macos)-(x64|arm64)$").expect("a fixed pattern"));
+
+/// A version this updater knows: stable, or a preview build.
+fn released(version: &str) -> bool {
+    STABLE.is_match(version) || is_preview(version)
+}
 
 /// The name the service's request file has in `<data folder>/run`.
 pub const REQUEST: &str = "update-requested";
@@ -86,7 +93,7 @@ pub fn clean_last_update(record: &Value) -> Option<Value> {
     if js::len(at) > 40 || !AT.is_match(at) || !is_time(at) {
         return None;
     }
-    let version = |name: &str| record.text(name).filter(|text| js::len(text) <= 32 && STABLE.is_match(text));
+    let version = |name: &str| record.text(name).filter(|text| js::len(text) <= 32 && released(text));
     let (from, to) = (version("from")?, version("to")?);
     let ok = record.flag("ok")?;
     let mut clean = Map::new();
@@ -154,6 +161,12 @@ pub fn take_request(host: &Host, root: &Path, name: &str) -> bool {
     as_owner_of(host.identity.as_ref(), root, || Ok(fsx::remove_all(&root.join("run").join(name)).is_ok())).unwrap_or(false)
 }
 
+/// What the service's request asks for: true for "back" (from a preview to stable), else an update.
+/// Read with the data folder owner's rights.
+pub fn asked_back(host: &Host, root: &Path, name: &str) -> bool {
+    as_owner_of(host.identity.as_ref(), root, || Ok(fsx::read_plain(&root.join("run").join(name)))).ok().flatten().is_some_and(|text| js::trim(&text) == "back")
+}
+
 /// `"linux"` or `"macos"`, as a release names the system, from Node's `process.platform`.
 pub fn system_name(platform: &str) -> &'static str {
     if platform == "darwin" { "macos" } else { "linux" }
@@ -175,7 +188,7 @@ pub fn current_arch() -> &'static str {
 
 /// The folder a version is installed in, which is also the one folder inside its tarball.
 pub fn folder_name(version: &str, platform: &str, arch: &str) -> Result<String> {
-    if !STABLE.is_match(version) || !["x64", "arm64"].contains(&arch) || !["linux", "darwin"].contains(&platform) {
+    if !released(version) || !["x64", "arm64"].contains(&arch) || !["linux", "darwin"].contains(&platform) {
         return Err(Error::new(format!("There is no Botkins terminal host release for this system ({platform}/{arch}).")));
     }
     Ok(format!("botkins-terminal-{version}-{}-{arch}", system_name(platform)))
@@ -388,6 +401,8 @@ pub struct Switch<'a> {
     pub host: &'a Host,
     pub refresh: &'a dyn Refresh,
     pub shape: &'a Shape,
+    /// From an installed preview to an older stable release.
+    pub back: bool,
     /// Called after each step; `false` ends the update there, as a process that was killed would.
     pub after: Option<&'a (dyn Fn(Step) -> bool + Send + Sync)>,
 }
@@ -411,24 +426,9 @@ pub struct Switched {
     pub note: Option<String>,
 }
 
-/// Compares two stable versions as `semver.gt` does.
+/// Compares two versions as `semver.gt` does.
 pub fn is_newer(version: &str, than: &str) -> Result<bool> {
-    fn parts(text: &str) -> Result<[u64; 3]> {
-        if js::len(text) > 256 {
-            return Err(Error::new("version is longer than 256 characters"));
-        }
-        let found = STABLE.captures(text).ok_or_else(|| Error::new(format!("Invalid Version: {text}")))?;
-        let mut numbers = [0u64; 3];
-        for (at, name) in ["major", "minor", "patch"].into_iter().enumerate() {
-            numbers[at] = found[at + 1]
-                .parse::<u64>()
-                .ok()
-                .filter(|number| *number <= 9_007_199_254_740_991)
-                .ok_or_else(|| Error::new(format!("Invalid {name} version")))?;
-        }
-        Ok(numbers)
-    }
-    Ok(parts(version)? > parts(than)?)
+    bk_care::version::greater(version, than).map_err(Error::new)
 }
 
 fn keep_going(options: &Switch<'_>, step: Step) -> Result<()> {
@@ -470,10 +470,17 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
     let Some(prior_version) = prior_version.filter(|_| prior.parent() == Some(install_root) && prior_is_folder) else {
         return Err(Error::new("The version in use isn't one this updater installed."));
     };
-    if !is_newer(options.version, &prior_version)? {
+    if options.back {
+        if !is_preview(&prior_version) || is_preview(options.version) || !is_newer(&prior_version, options.version)? {
+            return Err(Error::new("Going back needs an installed preview and an older stable release."));
+        }
+    } else if !is_newer(options.version, &prior_version)? {
         return Err(Error::new(format!("Botkins {} is not newer than the installed {prior_version}.", options.version)));
     }
-    if target.exists() {
+    // Moving between a preview and stable, the version wanted may be the one kept from before.
+    let again = options.back || is_preview(options.version) || is_preview(&prior_version);
+    let kept_before = || target != prior && std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir());
+    if target.exists() && !(again && kept_before()) {
         return Err(Error::new(format!("Botkins {} is already unpacked in {}. Remove that folder to install it again.", options.version, target.display())));
     }
     // Everything in the tarball is inside its one folder, and nothing climbs out of it.
@@ -509,6 +516,10 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
             if run.placed {
                 let _ = fsx::remove_all(&target);
             }
+            let kept = temp.join(KEPT);
+            if std::fs::symlink_metadata(&kept).is_ok() {
+                let _ = std::fs::rename(&kept, &target);
+            }
             Err(if run.switched {
                 let said = format!(
                     "{}{} Botkins {prior_version} was put back.",
@@ -524,6 +535,9 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
     let _ = fsx::remove_all(&temp);
     result
 }
+
+/// The name, in the update's own folder, of the copy of the version wanted that was there from before.
+const KEPT: &str = "kept";
 
 struct Run {
     placed: bool,
@@ -570,6 +584,10 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
     keep_going(options, Step::Unpacked)?;
     std::os::unix::fs::symlink(prior, temp.join("previous"))?;
     std::os::unix::fs::symlink(target, temp.join("next"))?;
+    // The kept copy steps aside for the one just verified, and comes back if that one fails.
+    if std::fs::symlink_metadata(target).is_ok() {
+        std::fs::rename(target, temp.join(KEPT))?;
+    }
     std::fs::rename(&stage, target)?;
     run.placed = true;
     keep_going(options, Step::Placed)?;
@@ -649,16 +667,34 @@ pub const UNMANAGED: &str = "UNMANAGED";
 /// The code of the refusal for a release with no build for this system.
 pub const NO_BUILD: &str = "NO_BUILD";
 
-/// The latest stable release: its version and the names of the files it holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Release {
-    pub version: String,
-    pub assets: Vec<String>,
-}
+/// The code of the refusal of going back where there is nothing to go back to.
+pub const NO_WAY_BACK: &str = "NO_WAY_BACK";
 
 /// Finds the latest release (`latestRelease` of `updates.mjs`; the host gives the one it has).
 pub trait Latest: Send + Sync {
     fn latest(&self) -> BoxFuture<'_, Result<Release>>;
+    /// The newest preview newer than `after` that holds what `files` names (`previewRelease`).
+    fn previews(&self, _after: String, _files: Files) -> BoxFuture<'_, Result<Newest>> {
+        Box::pin(async { Ok(Newest::Nothing) })
+    }
+}
+
+/// What a preview must hold to be a build of the terminal host for this system.
+pub fn preview_files(platform: &str, arch: &str) -> Files {
+    let (platform, arch) = (platform.to_owned(), arch.to_owned());
+    std::sync::Arc::new(move |version| match asset_name(version, &platform, &arch) {
+        Ok(name) => vec![vec![name, "SHA256SUMS".into(), "SHA256SUMS.asc".into()]],
+        Err(_) => Vec::new(),
+    })
+}
+
+/// Saves a copy of the data before the first preview goes on: (from, to) → the folder it is in.
+pub type SaveData<'a> = &'a (dyn Fn(&str, &str) -> Result<PathBuf> + Send + Sync);
+
+/// The preview builds switch, for an update.
+pub struct Previews<'a> {
+    pub on: bool,
+    pub save: SaveData<'a>,
 }
 
 /// What [`apply_update`] is given.
@@ -688,6 +724,10 @@ pub struct Apply<'a> {
     pub scratch: &'a Path,
     /// The key the release's own signature is checked with, relative to the release folder.
     pub key_file: &'a str,
+    /// Left out, only stable releases are taken.
+    pub preview: Option<Previews<'a>>,
+    /// From an installed preview to the latest stable release.
+    pub back: bool,
     pub after: Option<&'a (dyn Fn(Step) -> bool + Send + Sync)>,
 }
 
@@ -813,8 +853,21 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
     if options.check_owner {
         root_owned(options.host, &layout.install_root)?;
     }
-    let Release { version, assets } = options.latest.latest().await?;
-    if !is_newer(&version, &layout.version)? {
+    let mut release = options.latest.latest().await?;
+    if options.back {
+        if !is_preview(&layout.version) || !is_newer(&layout.version, &release.version)? {
+            return Err(Error::coded(NO_WAY_BACK, format!("There is no stable release to go back to from Botkins {}.", layout.version)));
+        }
+    } else if options.preview.as_ref().is_some_and(|preview| preview.on) {
+        let files = preview_files(options.platform, options.arch);
+        let (offered, note) = with_preview(release, &layout.version, |after| options.latest.previews(after, files)).await;
+        release = offered;
+        if let Some(note) = note {
+            (options.say)(&note);
+        }
+    }
+    let Release { version, assets } = release;
+    if !options.back && !is_newer(&version, &layout.version)? {
         return Ok(Applied::Current { current: layout.version.clone() });
     }
     *found = Some(version.clone());
@@ -833,6 +886,17 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
         release::download(options.fetch, &version, &name, &dir, options.base).await?;
         (options.say)("Checking its signature and checksum.");
         release::verify(&dir, &name, &layout.folder.join(options.key_file), options.verifier).await?;
+        // Before the first preview: no copy of the data, no preview.
+        let mut saved = None;
+        if is_preview(&version) && !is_preview(&layout.version) {
+            let copy = options.preview.as_ref().map_or_else(|| Err(Error::new("nothing here can save one.")), |preview| (preview.save)(&layout.version, &version));
+            let folder = copy.map_err(|error| {
+                Error::new(format!("Botkins couldn't save a copy of your data first, so the preview wasn't installed: {}", error.message()))
+            })?;
+            let said = format!("A copy of your data from before the preview is in {}.", folder.display());
+            (options.say)(&said);
+            saved = Some(said);
+        }
         (options.say)(&format!(
             "Installing it beside Botkins {}{}",
             layout.version,
@@ -851,10 +915,12 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
             host: options.host,
             refresh: options.refresh,
             shape: options.shape,
+            back: options.back,
             after: options.after,
         })
         .await?;
-        Ok(Applied::Installed { current: version.clone(), previous: done.previous, note: done.note })
+        let note: Vec<String> = [done.note, saved].into_iter().flatten().filter(|note| !note.is_empty()).collect();
+        Ok(Applied::Installed { current: version.clone(), previous: done.previous, note: (!note.is_empty()).then(|| note.join(" ")) })
     }
     .await;
     let _ = fsx::remove_all(&dir);

@@ -246,6 +246,8 @@ pub trait Updates: Send + Sync {
     fn status(&self) -> Value;
     fn check(&self) -> BoxFuture<Result<()>>;
     fn install(&self) -> BoxFuture<Result<()>>;
+    /// From a preview build to the latest stable release.
+    fn go_back(&self) -> BoxFuture<Result<()>>;
 }
 
 /// The computers this one is paired with (`service.remote`).

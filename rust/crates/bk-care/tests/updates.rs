@@ -13,7 +13,7 @@ use bk_base::{Json, Value};
 use bk_care::{
     release::Release,
     schedule::{Power, Schedule, schedule_update_checks},
-    updates::{AppUpdates, AutoChoice, InstallError, UpdateOptions, Updater},
+    updates::{AppUpdates, AutoChoice, InstallError, Restart, UpdateOptions, Updater},
 };
 use bk_core::BoxFuture;
 use parking_lot::Mutex;
@@ -52,12 +52,12 @@ impl Updater for Fake {
         let answer = self.latest.lock().clone();
         Box::pin(async move { answer })
     }
-    fn stage(&self, version: &str) -> BoxFuture<Result<(), InstallError>> {
+    fn stage(&self, version: &str, _back: bool) -> BoxFuture<Result<(), InstallError>> {
         self.staged.lock().push(version.to_owned());
         Box::pin(async { Ok(()) })
     }
-    fn restart(&self, unasked: bool) -> BoxFuture<Result<(), InstallError>> {
-        self.restarts.lock().push(unasked);
+    fn restart(&self, restart: Restart) -> BoxFuture<Result<(), InstallError>> {
+        self.restarts.lock().push(restart.unasked);
         Box::pin(async { Ok(()) })
     }
     fn notify(&self, _version: &str) {
@@ -198,8 +198,8 @@ async fn a_release_that_was_put_back_is_not_installed_again_by_itself() {
         fn latest(&self) -> BoxFuture<Result<Release, String>> {
             self.0.latest()
         }
-        fn restart(&self, unasked: bool) -> BoxFuture<Result<(), InstallError>> {
-            self.0.restart(unasked)
+        fn restart(&self, restart: Restart) -> BoxFuture<Result<(), InstallError>> {
+            self.0.restart(restart)
         }
         fn last(&self) -> Option<Value> {
             Some(json!({"ok": false, "back": true, "from": "1.0.0", "to": "1.1.0"}))

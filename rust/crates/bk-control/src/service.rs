@@ -463,6 +463,12 @@ pub fn add(api: &mut Api) {
         updates.install().await?;
         Ok(updates.status())
     });
+    // From a preview build to the latest stable release (`botkins update --back`).
+    api.add("update.back", |req| async move {
+        let updates = updates(&req)?;
+        updates.go_back().await?;
+        Ok(updates.status())
+    });
 
     api.add("feedback.send", |req| async move { req.handler("sendFeedback", vec![req.arg(0).clone()]).await });
     api.add("resources", |req| async move { req.handler("hostResources", vec![]).await });

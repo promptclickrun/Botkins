@@ -43,7 +43,7 @@ fn empty_list() -> Value {
 }
 
 /// Every setting, in the order they are listed.
-pub static SETTINGS: [Setting; 16] = [
+pub static SETTINGS: [Setting; 17] = [
     Setting {
         name: "name",
         check: Check::Text(60),
@@ -121,6 +121,13 @@ pub static SETTINGS: [Setting; 16] = [
         check: Check::Flag,
         default: || json!(false),
         about: "Install a new signed release without being asked, once no bot is in the middle of a turn.",
+        restart: false,
+    },
+    Setting {
+        name: "updates.preview",
+        check: Check::Flag,
+        default: || json!(false),
+        about: "Preview builds: get new versions before they are finished, so they may have bugs.",
         restart: false,
     },
     Setting {
@@ -401,7 +408,14 @@ pub fn save(file: &Path, config: &Value) -> Result<Value, Refused> {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(parent).map_err(system)?;
     }
-    write_atomic(file, &(js::stringify_indented(&whole, 2) + "\n")).map_err(system)?;
+    // Written only while on: a version from before it refuses a setting it doesn't know.
+    let mut written = whole.clone();
+    if let Some(updates) = written.get_mut("updates").and_then(Value::as_object_mut)
+        && updates.get("preview") != Some(&json!(true))
+    {
+        updates.shift_remove("preview");
+    }
+    write_atomic(file, &(js::stringify_indented(&written, 2) + "\n")).map_err(system)?;
     Ok(whole)
 }
 

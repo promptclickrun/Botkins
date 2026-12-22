@@ -24,7 +24,7 @@ test("every setting has a default that is valid, and a line that says what it is
   assert.equal(config.link.enabled, true, "a terminal host is there to be reached by phones");
   assert.equal(config.relay.enabled, true);
   assert.equal(config.secrets.source, "auto");
-  assert.deepEqual(config.updates, { check: true, auto: false }, "a host looks for updates, and installs one only when asked, unless told otherwise");
+  assert.deepEqual(config.updates, { check: true, auto: false, preview: false }, "a host looks for updates, installs one only when asked and takes no preview, unless told otherwise");
 });
 
 test("a config names only what it changes, and anything wrong is said one line each", () => {

@@ -8,8 +8,9 @@ use std::{
 
 use bk_base::{Value, json};
 use bk_care::{
+    preview::preview_backup_path,
     release::{Release, latest_release},
-    updates::{AppUpdates, AutoChoice, InstallError, UpdateOptions, Updater, Words},
+    updates::{AppUpdates, AutoChoice, InstallError, Kind, Restart, UpdateOptions, Updater, Words},
     web::Net,
 };
 use bk_control::logs::Log;
@@ -17,9 +18,6 @@ use bk_core::BoxFuture;
 use bk_service::updates::{CHECK_WORDS, GiveUp, INSTALL_WORDS, NO_SERVICE, Setup, TerminalUpdates, UpdateHost};
 
 use super::serve::Service;
-
-/// A failure whose words are the person's to read as they are.
-const SAID: &str = "SAID";
 
 /// What the update service reaches in the host around it.
 struct Around {
@@ -58,7 +56,7 @@ impl UpdateHost for Around {
     fn give_up(&self, how: GiveUp) {
         let Some(updates) = self.updates() else { return };
         match how {
-            GiveUp::Said(message) => updates.failed_install(&InstallError::coded(SAID, message)),
+            GiveUp::Said(message) => updates.failed_install(&InstallError::said(message)),
             GiveUp::Quiet => updates.offer_again(),
         }
     }
@@ -69,37 +67,37 @@ impl UpdateHost for Around {
     }
 }
 
-/// Installing by itself is `updates.auto` of the config.
-struct Chosen(Weak<Service>);
+/// A choice that is a setting of the config: `updates.auto` (installing by itself) and
+/// `updates.preview` (preview builds).
+struct Chosen {
+    service: Weak<Service>,
+    key: &'static str,
+}
 
 impl AutoChoice for Chosen {
     fn get(&self) -> bool {
-        self.0.upgrade().is_some_and(|service| bk_control::config::read(&service.config(), "updates.auto") == Some(&json!(true)))
+        self.service.upgrade().is_some_and(|service| bk_control::config::read(&service.config(), self.key) == Some(&json!(true)))
     }
 
     fn set(&self, on: bool) {
-        let Some(service) = self.0.upgrade() else { return };
-        tokio::spawn(async move {
-            let saved = match bk_control::config::with_setting(&service.config(), "updates.auto", json!(on)) {
-                Ok(next) => service.set_config(next).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = saved {
-                service.log().error(&format!("updates.auto: {}", error.message()));
-            }
-        });
+        if let Some(service) = self.service.upgrade() {
+            service.choose(self.key, on);
+        }
     }
 }
 
 pub(super) struct HeadlessUpdates {
     service: Arc<TerminalUpdates>,
     auto: Arc<dyn AutoChoice>,
+    preview: Arc<dyn AutoChoice>,
+    /// The workspace's own folder, which holds the copy made before the first preview.
+    data: PathBuf,
     log: Arc<Log>,
     state: Arc<OnceLock<Weak<AppUpdates>>>,
 }
 
 impl HeadlessUpdates {
-    pub(super) fn new(service: &Arc<Service>, version: &str, root: PathBuf) -> Arc<Self> {
+    pub(super) fn new(service: &Arc<Service>, version: &str, root: PathBuf, data: PathBuf) -> Arc<Self> {
         let state: Arc<OnceLock<Weak<AppUpdates>>> = Arc::default();
         let log = service.log();
         let around = Around { version: version.to_owned(), root, log: log.clone(), service: Arc::downgrade(service), state: state.clone() };
@@ -115,7 +113,8 @@ impl HeadlessUpdates {
             Arc::new(around),
             Arc::new(move || manager.installed()),
         );
-        Arc::new(Self { service: Arc::new(TerminalUpdates::new(setup)), auto: Arc::new(Chosen(Arc::downgrade(service))), log, state })
+        let choice = |key| Arc::new(Chosen { service: Arc::downgrade(service), key }) as Arc<dyn AutoChoice>;
+        Arc::new(Self { service: Arc::new(TerminalUpdates::new(setup)), auto: choice("updates.auto"), preview: choice("updates.preview"), data, log, state })
     }
 
     /// The state that was made over this: what a failed install is told to.
@@ -162,21 +161,17 @@ impl Updater for HeadlessUpdates {
         Box::pin(async { latest_release(&Net::new(), None, false).await.map_err(|cause| cause.message()) })
     }
 
-    fn restart(&self, unasked: bool) -> BoxFuture<Result<(), InstallError>> {
-        let asked = self.service.restart(unasked).map_err(InstallError::new);
+    fn restart(&self, restart: Restart) -> BoxFuture<Result<(), InstallError>> {
+        let asked = self.service.restart(restart.unasked, restart.back).map_err(InstallError::new);
         Box::pin(async move { asked })
     }
 
-    fn linux_unit_available(&self) -> BoxFuture<bool> {
+    fn linux_unit_available(&self, _kind: Option<Kind>) -> BoxFuture<bool> {
         let (available, words) = self.service.unit_available();
         if let Some(updates) = self.state.get().and_then(Weak::upgrade) {
             updates.set_unit_missing(&words);
         }
         Box::pin(async move { available })
-    }
-
-    fn install_failure(&self, error: &InstallError) -> Option<String> {
-        (error.code.as_deref() == Some(SAID)).then(|| error.message.clone())
     }
 
     fn notify(&self, version: &str) {
@@ -202,6 +197,11 @@ impl Updater for HeadlessUpdates {
         options.unit_missing = NO_SERVICE.to_owned();
         options.cannot_install = Some(self.service.cannot_install());
         options.auto = self.service.auto_choice().then(|| self.auto.clone());
+        options.preview = self.service.auto_choice().then(|| self.preview.clone());
+        // The install job saves the copy: it may be another user's, and it is there when this host is stopped.
+        options.backup = None;
+        let data = self.data.clone();
+        options.backup_path = Some(Arc::new(move || preview_backup_path(&data)));
         options.words = Words { check: CHECK_WORDS.to_owned(), install: INSTALL_WORDS.to_owned() };
     }
 

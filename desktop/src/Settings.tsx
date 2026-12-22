@@ -622,8 +622,24 @@ function About() {
     catch (error) { setProblem(errorText(error)); }
     finally { setWorking(false); }
   }
+  async function change(call: () => Promise<AppUpdate>) {
+    setWorking(true);
+    setProblem("");
+    try { setUpdate(await call()); }
+    catch (error) { setProblem(errorText(error)); }
+    finally { setWorking(false); }
+  }
+  const openRelease = () => void api.openAppRelease().catch((error) => setProblem(errorText(error)));
+  /** From a preview to stable: what can't be promised is in the question, before the yes. */
+  function goBack(back: NonNullable<AppUpdate["back"]>) {
+    if (!back.canInstall) return openRelease();
+    if (!window.confirm("Go back to Botkins " + back.version + " and restart?\n\n" + (back.warning ?? "Your data stays as it is now."))) return;
+    void change(() => api.goBackAppUpdate());
+  }
   const status = update?.status;
-  const label = status === "current" ? "You’re up to date." : status === "available" ? "Version " + update?.latest + " is available."
+  const busy = working || status === "downloading" || status === "restarting";
+  const preview = !!update?.latest?.includes("-preview.");
+  const label = status === "current" ? "You’re up to date." : status === "available" ? (preview ? "Preview " : "Version ") + update?.latest + " is available." + (preview && !update?.current.includes("-preview.") ? " Your data is copied first." : "")
     : status === "checking" ? "Checking GitHub…" : status === "downloading" ? "Downloading update…" : status === "restarting" ? "Restarting after the current request…" : "";
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
@@ -652,7 +668,7 @@ function About() {
         <Row label="Updates" help={problem || update?.message || label || "Botkins checks GitHub Releases automatically."}>
           {(id) => <div className="set-buttons">
             <button id={id} type="button" className="set-button" disabled={working || status === "downloading" || status === "restarting"} onClick={() => void updateAction(!!update?.canInstall)}>{update?.canInstall ? "Update and restart" : "Check for updates"}</button>
-            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={() => void api.openAppRelease()}>Open release</button>}
+            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={openRelease}>Open release</button>}
           </div>}
         </Row>
         {typeof update?.auto === "boolean" && <SwitchRow label="Install updates automatically"
@@ -664,6 +680,13 @@ function About() {
             catch (error) { setProblem(errorText(error)); }
             finally { setWorking(false); }
           }} />}
+        {typeof update?.preview === "boolean" && <SwitchRow label="Preview builds"
+          help={"Get new versions before they are finished, so they may have bugs." + (update.previewNote ? " " + update.previewNote : "")}
+          checked={update.preview} disabled={busy} onChange={(on) => void change(() => api.setAppUpdatePreview(on))} />}
+        {update?.back && <Row label="Go back to stable" help={[update.back.message, update.back.warning].filter(Boolean).join(" ") || "Your data stays as it is now."}>
+          {(id) => <button id={id} type="button" className="set-button" disabled={busy} onClick={() => goBack(update.back!)}>{update.back!.canInstall ? "Go back to " + update.back!.version : "Open release"}</button>}
+        </Row>}
+        {update?.backup && <ValueRow label="Data copy" value="Saved" help={"Your data from before the preview is in " + update.backup} />}
         <ValueRow label="Electron" value={info?.electron ?? "…"} />
         <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
         <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />

@@ -128,6 +128,32 @@ impl AutoChoice for SavedAuto {
     }
 }
 
+/// The "Preview builds" switch, kept in the settings (`settings.previewBuilds`, only there while on).
+pub struct SavedPreview {
+    ws: Arc<Workspace>,
+}
+
+impl SavedPreview {
+    pub fn new(ws: &Arc<Workspace>) -> Arc<Self> {
+        Arc::new(Self { ws: ws.clone() })
+    }
+}
+
+impl AutoChoice for SavedPreview {
+    fn get(&self) -> bool {
+        self.ws.read().settings().at("previewBuilds") == &Value::Bool(true)
+    }
+
+    fn set(&self, on: bool) {
+        let mut state = self.ws.write();
+        if on {
+            state.settings_mut().put("previewBuilds", true);
+        } else {
+            state.settings_mut().drop_field("previewBuilds");
+        }
+    }
+}
+
 /// True when no turn is under way and nothing is closing: the moment an install the host starts by
 /// itself may go ahead.
 pub fn idle(ws: &Workspace) -> bool {
@@ -301,7 +327,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Ar
     ws.add_feature(Arc::new(Care(feature.clone())));
 
     // Updates, for the window and for the owner's phones ("app-update-v1"). None takes a version, an
-    // address or a channel: what is installed is the latest signed release, and nothing else.
+    // address or a channel: what is installed is the latest signed release (or preview), and nothing else.
     let updates = feature.updates.clone();
     {
         let updates = updates.clone();
@@ -335,10 +361,37 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Ar
         let updates = updates.clone();
         registry.answer("setAppUpdateAuto", move |call| updating(&updates)?.set_auto(call.args.at(0)));
     }
-    registry.call("openAppRelease", |call| async move {
-        call.ws.host.open_external(RELEASE_PAGE).await?;
-        Ok(Value::Null)
-    });
+    {
+        // Preview builds, on or off (looks again right away).
+        let updates = updates.clone();
+        registry.answer("setAppUpdatePreview", move |call| updating(&updates)?.set_preview(call.args.at(0)));
+    }
+    {
+        // From a preview back to the latest stable release.
+        let updates = updates.clone();
+        registry.call("goBackAppUpdate", move |_| {
+            let updates = updates.clone();
+            async move {
+                let updates = updating(&updates)?;
+                updates.go_back(Some(Box::pin(tokio::time::sleep(REPLY)))).await?;
+                Ok(updates.status())
+            }
+        });
+    }
+    {
+        let updates = updates.clone();
+        registry.call("openAppRelease", move |call| {
+            let updates = updates.clone();
+            async move {
+                let page = match &updates {
+                    Some(updates) => updates.release_page().await?,
+                    None => RELEASE_PAGE.to_owned(),
+                };
+                call.ws.host.open_external(&page).await?;
+                Ok(Value::Null)
+            }
+        });
+    }
     registry.answer("appInfo", |call| Ok(call.ws.host.info()));
     if let Some(updates) = &updates {
         registry.tools(UpdateTools::new(updates));

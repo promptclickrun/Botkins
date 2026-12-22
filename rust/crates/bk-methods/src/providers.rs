@@ -117,10 +117,10 @@ fn keyed_config(value: A) -> Value {
 
 /// The update calls: nothing at all, or exactly one boolean.
 pub fn app_update_args(method: &str, args: &[Value]) -> Result<Option<Vec<Value>>> {
-    if matches!(method, "appUpdateStatus" | "checkAppUpdate" | "installAppUpdate") {
+    if matches!(method, "appUpdateStatus" | "checkAppUpdate" | "installAppUpdate" | "goBackAppUpdate") {
         return Ok(Some(Vec::new()));
     }
-    if method != "setAppUpdateAuto" {
+    if !matches!(method, "setAppUpdateAuto" | "setAppUpdatePreview") {
         return Ok(None);
     }
     match args {
