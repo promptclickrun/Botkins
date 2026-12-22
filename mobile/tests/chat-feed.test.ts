@@ -374,9 +374,8 @@ test("a turn that folds everything a reader could see takes them to its line; ot
   const open = ["ask", "i1", "i2", "live"], closed = ["ask", "reply"];
   const screen = await mount(draw(open));
   t.after(screen.unmount);
-  Object.assign(list.now, { scroll: 900, content: 3000, viewport: 700 });
+  Object.assign(list.now, { scroll: 2300, content: 3000, viewport: 700 });
   await act(async () => list.now.props.onReady());
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const view = (...keys: string[]) => act(async () => list.now.props.onViewableItemsChanged({ viewableItems: keys.map((key) => ({ key })) }));
   const moves = () => list.calls.toIndex.splice(0);
   moves();
