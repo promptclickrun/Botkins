@@ -7,11 +7,14 @@ import { pooledEntries } from "@/state/link";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { useInboxDay } from "@/state/useInboxDay";
-import { type AttentionCount, type AttentionItem, buildAttention, countAttention } from "../../../../desktop/src/shared/faceAttention";
+import { type AttentionCount, type AttentionItem, buildAttention, countAttention, uncarried } from "../../../../desktop/src/shared/faceAttention";
 
 export type PhoneAttention = AttentionItem<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>;
 type State = ReturnType<typeof useApp.getState>;
 type Attention = ReturnType<typeof build>;
+
+// The desktop window also says which chats it knows, for one it has open. Every request here is already in the list.
+const unlisted: (requests: AgentRequest[], items: PhoneAttention[], known: () => boolean) => AgentRequest[] = uncarried;
 
 function build(state: State) {
   const { parts, pairing } = state;
@@ -38,11 +41,15 @@ function build(state: State) {
   const bots = homeBots(parts.bots ?? [], access);
   const attention = buildAttention<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>(
     { bots, requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats, runs: parts.runs, board: parts.board }, access);
-  return { ...attention, bots };
+  // With no bot on Home (a Node host, or every bot hidden) nothing carries these, so Home lists them itself.
+  // The same rule as the desktop window's bar, over the requests this person may answer.
+  const asked = new Set(unlisted(attention.all.flatMap((item) => item.request ?? []), attention.all, () => true));
+  return { ...attention, bots, loose: attention.all.filter((item) => (item.request ? asked.has(item.request) : !item.botId)) };
 }
 
 // Every band asks. The list is made again only when something it reads has changed.
 let held: { from: readonly unknown[]; value: Attention } | undefined;
+
 export function faceAttention(state: State, day: number): Attention {
   const { parts } = state;
   const from = [day, state.pairing, state.link, state.unified, state.unifiedHosts, parts.meta, parts.team, parts.bots, parts.chats, parts.tasks, parts.workflowRuns, parts.runs, parts.board, parts.live?.requests];
@@ -53,6 +60,12 @@ export function faceAttention(state: State, day: number): Attention {
 export function useFaceAttention(): Attention {
   const day = useInboxDay();
   return useApp((state) => faceAttention(state, day));
+}
+
+/** What no bot on Home carries. Empty while Home shows a bot. */
+export function useLooseAttention(): PhoneAttention[] {
+  const day = useInboxDay();
+  return useApp((state) => faceAttention(state, day).loose);
 }
 
 /** How much waits for one bot. The same amounts are the same object, so a band draws only when they change. */

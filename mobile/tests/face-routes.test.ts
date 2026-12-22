@@ -85,7 +85,7 @@ test("each of the menu's places opens over Home, and the next one takes its plac
 test("a link that starts the app opens its exact page, with Home under it", () => {
   for (const [href, name, params] of [
     ["/chat/abc", "chat/[id]", { id: "abc" }], ["/task/t1", "task/[id]", { id: "t1" }], ["/routine/r1", "routine/[id]", { id: "r1" }],
-    ["/brief", "brief", undefined], ["/chats", "chats", undefined], ["/projects/p1", "projects/[id]/index", { id: "p1" }],
+    ["/inbox-update?id=n1", "inbox-update", { id: "n1" }], ["/face-todos", "face-todos", undefined], ["/chats", "chats", undefined], ["/projects/p1", "projects/[id]/index", { id: "p1" }],
     ["/space/s1", "space/[id]", { id: "s1" }], ["/work/tasks", "work/tasks", undefined], ["/wiki", "wiki/index", undefined],
     ["/settings/usage", "settings/usage", undefined], ["/open/chat/abc", "open/chat/[id]", { id: "abc" }],
   ] as const) {
@@ -118,6 +118,18 @@ test("every address from before Face still opens its page, one step from Home", 
     assert.equal(phone.pages.length, 2, old + " " + phone.pages);
     assert.equal(phone.pages[0], "face");
     phone.back();
+    assert.deepEqual(phone.pages, ["face"], old);
+  }
+});
+
+test("an old Inbox link opens Home itself, however it was written", () => {
+  const redirect = readFileSync(new URL("brief.tsx", app), "utf8");
+  assert.match(redirect, /<Redirect href=\{FACE_HOME as Href\} \/>/);
+  for (const [old, now] of [["/brief", "/face"], ["/place/inbox", oldPlaceRoute("inbox")], ["/all?destination=inbox", oldPlaceRoute("inbox")]] as const) {
+    const phone = launch(old);
+    phone.replace(now);
+    assert.equal(phone.pages.at(-1), "face", old);
+    phone.dismissTo("/face");
     assert.deepEqual(phone.pages, ["face"], old);
   }
 });

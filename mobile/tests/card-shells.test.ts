@@ -1055,7 +1055,7 @@ test("phone Inbox has no queue, Respond or stray wake for a notice beside a sett
   });
   function Queue() {
     const access = shell.useWorkAccess();
-    const needs = shell.useNeeds(useApp(s => s.parts.tasks), bots, access, () => assert.fail("unexpected chat jump"));
+    const needs = shell.useNeeds(useApp(s => s.parts.tasks), bots, access);
     return el(shell.InboxNeedsYou, { needs });
   }
   deliver(notice);
@@ -1163,7 +1163,6 @@ test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts acr
   };
   syncQueue();
 
-  const openedThreads: Array<{ id: string; params?: unknown }> = [];
   const shell = createShellHarness({
     respondImpl: async (id, answer) => {
       const result = fixture.host.respond(id, answer);
@@ -1172,10 +1171,11 @@ test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts acr
     },
   });
 
+  const openedThreads = shell.calls.openChat;
   function QueueShell() {
     const access = shell.useWorkAccess();
     const bots = new Map(fixture.bots.map((b) => [b.id, b]));
-    const needs = shell.useNeeds(useApp((s) => s.parts.tasks), bots, access, (id: string, p?: unknown) => openedThreads.push({ id, params: p }));
+    const needs = shell.useNeeds(useApp((s) => s.parts.tasks), bots, access);
     return el(shell.InboxNeedsYou, { needs });
   }
 
@@ -1201,7 +1201,7 @@ test("InboxUpdates.NeedsYou embeds production RequestPanel, preserves drafts acr
   // Hiding an embedded permission must never answer it, write a receipt, or wake its chat.
   await act(async () => row("Approvals")!.props.onPress());
   assert.ok(allText(tree).includes("Approve build"));
-  await act(async () => button(/^Dismiss from Inbox$/).props.onPress());
+  await act(async () => button(/^Dismiss from this list$/).props.onPress());
   const prompt = shell.calls.alerts.at(-1) as [string, string, { text: string; onPress?: () => void }[]];
   assert.match(prompt[1], /stay open/);
   await act(async () => prompt[2].find(item => item.text === "Dismiss item")!.onPress!());
@@ -1440,10 +1440,10 @@ test("InboxUpdates routes optional cards, tasks, and unread chats accurately, fi
     live: { active: ["chat-busy"], requests: [waitReq, expiredWaitReq] },
   });
 
-  const openedThreads: Array<{ id: string; params?: unknown }> = [];
   const shell = createShellHarness();
+  const openedThreads = shell.calls.openChat;
 
-  function UpdatesShell({ useCustomOpen = true }: { useCustomOpen?: boolean }) {
+  function UpdatesShell() {
     const access = shell.useWorkAccess();
     const bots = new Map(fixture.bots.map((b) => [b.id, b]));
     return el(shell.InboxUpdates, {
@@ -1451,7 +1451,6 @@ test("InboxUpdates routes optional cards, tasks, and unread chats accurately, fi
       tasks: useApp((s) => s.parts.tasks),
       access,
       bots,
-      openThread: useCustomOpen ? (id: string, p?: unknown) => openedThreads.push({ id, params: p }) : undefined,
     });
   }
 
@@ -1492,10 +1491,6 @@ test("InboxUpdates routes optional cards, tasks, and unread chats accurately, fi
     { pathname: "/inbox-update", params: { id: "feed-live" } },
   ]);
 
-  // Verify default Work-tab openChat behavior when openThread prop is omitted.
-  await act(async () => screen.root.update(el(UpdatesShell, { useCustomOpen: false })));
-  taps().find((n) => n.props.accessibilityLabel?.includes("Idle unread thread"))!.props.onPress();
-  assert.deepEqual(shell.calls.openChat, [{ id: "chat-unread", params: undefined }]);
   assert.equal(shell.calls.respond.length, 0, "opening the thread does not answer a request");
 
   // Rerender busy + expiry flips while staying drilled into While you were away.

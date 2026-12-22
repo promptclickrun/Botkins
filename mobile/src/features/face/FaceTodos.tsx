@@ -1,5 +1,5 @@
 // The person's own to-dos, their reminders and this phone's alarms, which Inbox used to hold. They belong
-// to no bot, so the primary bot's profile opens them, and so does a to-do's reminder.
+// to no bot, so the primary bot's profile opens them, and so do Search and a to-do's reminder.
 import { Plus } from "lucide-react-native";
 import { useState } from "react";
 import { InboxAlarms } from "@/features/home/InboxAlarms";
