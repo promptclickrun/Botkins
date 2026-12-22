@@ -38,7 +38,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
     "lucide-react-native": icons,
     "expo-router": { router: { push: (to: unknown) => went.push(to), replace: (to: unknown) => went.push(to) }, useIsFocused: () => true, useNavigation: () => ({ isFocused: () => true }), useLocalSearchParams: () => ({}) },
     "@/ui": {
-      T: "T", Tap: "Tap", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge", Markdown: "Markdown",
+      T: "T", Tap: "Tap", HoldMenu: "HoldMenu", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge", Markdown: "Markdown",
       TwoUp: "TwoUp", EmptyState: "Empty", Loading: "Loading", Skeleton: "Skeleton", IconTile: "Tile", LinkBanner: "Banner",
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 }, radius: { lg: 20, pill: 999 }, useTheme: () => ({ colors: {} }),
       useShape: () => ({ wide: false, left: 0, right: 0, viewport: { insets: { bottom: 0 } } }),
@@ -51,6 +51,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
       useHostCapability: (name: string) => name !== "channel-work-v1" || shared,
     },
     "@/data/botLook": { lookOf: (bot: { id: string }) => ({ head: bot.id, palette: "original" }), colorOf: (bot: { id: string }) => bot.id === "mira" ? "#ff8800" : "#0088ff" },
+    "@/features/chat/readSwipe": { readToggleForChat: (chat: { unread?: boolean }) => ({ actionLabel: chat.unread ? "Mark as read" : "Mark as unread" }) },
     "@/features/chat/navigate": { openChat: (id: string) => went.push(["chat", id]) },
     "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => true, useTopicChannelAccess: () => ({ canEdit: (chat: unknown) => !!chat && !member }) },
     "@/features/face/FaceMenu": { FACE_FONT: "Gabarito" },
@@ -86,7 +87,25 @@ test("the list has each project and topic channel once, latest first, and none o
   assert.match(rows[0].props.accessibilityLabel, /^Website, Mira and 1 more · Pricing page/);
   assert.match(rows[1].props.accessibilityLabel, /^Trip, Patch · Lisbon/);
   rows[0].props.onPress();
-  assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "site" } }]);
+  rows[1].props.onPress();
+  assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "site" } }, ["chat", "trip"]], "a channel without a conversation opens its page");
+});
+
+test("a held row pins, marks, edits and archives its channel, and pinned ones come first", async (t) => {
+  const s = load();
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...trip, unread: true }, { ...trip, id: "letters", title: "Letters", pinned: true, time: 1 }] } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  const menus = root.findAllByType("HoldMenu" as never);
+  const titles = (at: number) => menus[at].props.actions.map((action: { title: string }) => action.title);
+  assert.deepEqual(root.findAllByType("Tap" as never).map((row) => row.props.accessibilityLabel.split(",")[0]), ["Letters", "Website", "Trip"]);
+  assert.deepEqual(titles(0), ["Unpin", "Mark as unread", "Channel details", "Edit channel", "Archive"]);
+  assert.deepEqual(titles(1), ["Channel details"], "a project has no conversation to act on yet");
+  assert.deepEqual(titles(2), ["Pin", "Mark as read", "Channel details", "Edit channel", "Archive"]);
+  for (const event of ["pin", "unread", "archive"]) await act(async () => menus[2].props.onPressAction({ nativeEvent: { event } }));
+  assert.deepEqual(s.calls, [["setChatFlags", "trip", { pinned: true }], ["setChatFlags", "trip", { unread: false }], ["setChatFlags", "trip", { archived: true }]]);
+  await act(async () => menus[2].props.onPressAction({ nativeEvent: { event: "edit" } }));
+  await act(async () => menus[2].props.onPressAction({ nativeEvent: { event: "page" } }));
+  assert.deepEqual(s.went, [{ pathname: "/topic-channel", params: { chatId: "trip" } }, { pathname: "/projects/[id]", params: { id: "trip" } }]);
 });
 
 test("a project's id and a topic channel's id each open the channel, in its Lead's color; a missing one leads back", async (t) => {
