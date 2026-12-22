@@ -1203,10 +1203,6 @@ test("Round 2 Blocker #2: live provider adapter contract uses 1-arg session.on(e
   ws.state.settings.model = "openai/gpt-5-mini";
   const listeners = [];
   let sentArg = null;
-  let usageRecorded = null;
-  ws.recordUsage = (rec) => {
-    usageRecorded = rec;
-  };
   ws.runnerFor = async () => ({
     provider: {
       openSession: async (opts) => {
@@ -1244,8 +1240,10 @@ test("Round 2 Blocker #2: live provider adapter contract uses 1-arg session.on(e
   assert.ok(sentArg && sentArg.prompt.includes('[segment="S1"]'));
   assert.equal(parsed.candidates.length, 1);
   assert.equal(parsed.candidates[0].text, "Uses Linux workstations.");
-  assert.equal(usageRecorded?.usage?.input, 120);
-  assert.equal(usageRecorded?.usage?.output, 40);
+  const runs = ws.state.runs.filter((run) => run.upkeep === "memory-import");
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].usage.input, 120);
+  assert.equal(runs[0].usage.output, 40);
   ws.memoryImport.cancel(botId, parsed.importId);
 });
 

@@ -47,8 +47,9 @@ import {
   readEraseKeyIfPresent,
 } from "./memory-tier.mjs";
 import { billingOf } from "./pricing/index.mjs";
-import { servedRunModel } from "./run-model.mjs";
+import { recordRunUsage, servedRunModel } from "./run-model.mjs";
 import { isRouterChoice } from "./router.mjs";
+import { markRunFailed } from "./upkeep-failure.mjs";
 
 export const MEMORY_IMPORT_CAPABILITY = "memory-import-v1";
 export const MAX_SUMMARY_CHARS = 256 * 1024;
@@ -682,6 +683,7 @@ export class MemoryImporter {
     this.opStates = new Map(); // operationId -> { botId, operationId, status, result?, error?, updatedAt }
     this.uploadChain = Promise.resolve();
     this.activeControllers = new Set();
+    this.unsavedRuns = new Set(); // Ends and saves one model run each, for a close while it runs.
 
     // Startup sweep: clear any orphaned UUID .zip files from previous host runs (never recursive rm).
     this.sweepStartup();
@@ -765,6 +767,12 @@ export class MemoryImporter {
       } catch {}
     }
     this.activeControllers.clear();
+    // The workspace saves for the last time right after this, before the stopped sessions settle.
+    for (const saveStopped of this.unsavedRuns) {
+      try {
+        saveStopped();
+      } catch {} // A full disk must not keep the workspace from closing.
+    }
     this.activeOps.clear();
     this.opStates.clear();
     this.sessions.clear();
@@ -1172,7 +1180,7 @@ export class MemoryImporter {
     const runModel = servedRunModel(runner, model);
     const startedAt = this.now();
     const runRecord = {
-      id: "import-" + randomUUID().slice(0, 8),
+      id: "import-" + randomUUID(),
       botId,
       upkeep: "memory-import",
       title: "Memory import extraction",
@@ -1190,8 +1198,9 @@ export class MemoryImporter {
       },
     };
 
+    const sessionId = "mem-import-" + randomUUID().slice(0, 8);
     const session = await provider.openSession({
-      sessionId: "mem-import-" + randomUUID().slice(0, 8),
+      sessionId,
       established: false,
       hasReplies: false,
       temporary: true,
@@ -1222,6 +1231,9 @@ export class MemoryImporter {
       },
     });
 
+    // The engine that opened can differ from the route's, as in a chat's turn.
+    if (hosted && session?.harnessEngine) runRecord.model.harness = session.harnessEngine;
+
     let closePromise = null;
     const closeSession = () => {
       if (!closePromise) {
@@ -1244,17 +1256,18 @@ export class MemoryImporter {
         const content = event.data?.content ?? event.data?.text ?? "";
         if (typeof content === "string" && content) finalMessage = content;
       } else if (event.type === "assistant.usage" && event.data && typeof event.data === "object") {
-        const d = event.data;
-        const inputTok = Number(d.inputTokens ?? d.input);
-        const outputTok = Number(d.outputTokens ?? d.output);
-        const cacheRead = Number(d.cacheReadTokens ?? d.cacheRead);
-        const cacheWrite = Number(d.cacheWriteTokens ?? d.cacheWrite);
-        if (Number.isFinite(inputTok) && inputTok > 0) runRecord.usage.input += inputTok;
-        if (Number.isFinite(outputTok) && outputTok > 0) runRecord.usage.output += outputTok;
-        if (Number.isFinite(cacheRead) && cacheRead > 0) runRecord.usage.cacheRead += cacheRead;
-        if (Number.isFinite(cacheWrite) && cacheWrite > 0) runRecord.usage.cacheWrite += cacheWrite;
+        recordRunUsage(this.ws, runRecord, event, sessionId);
       }
     };
+
+    // Saved once, however the run ends: done, failed, cancelled, or cut off by a close.
+    const saveRun = (error) => {
+      if (runRecord.finished != null) return;
+      if (error) markRunFailed(runRecord, error, { stopped: signal?.aborted });
+      else runRecord.status = "Done";
+      this.ws.upkeep.recordRun(runRecord);
+    };
+    const saveStopped = () => saveRun(new Error("Import cancelled."));
 
     let unsub = null;
     const onAbort = () => {
@@ -1270,8 +1283,18 @@ export class MemoryImporter {
       }
       if (signal?.aborted) throw new Error("Import cancelled.");
       // Production provider adapter contract: session.send({ prompt }, timeoutMs).
-      const res = await session.send({ prompt }, EXTRACT_TIMEOUT_MS);
-      if (signal?.aborted) throw new Error("Import cancelled.");
+      this.unsavedRuns.add(saveStopped);
+      let res;
+      try {
+        res = await session.send({ prompt }, EXTRACT_TIMEOUT_MS);
+        // Some adapters report usage only with the reply.
+        if (res?.usage && !(runRecord.usage.requests?.length > 0)) onEvent({ type: "assistant.usage", data: res.usage });
+        if (signal?.aborted) throw new Error("Import cancelled.");
+      } catch (error) {
+        saveRun(error);
+        throw error;
+      }
+      saveRun();
       let reply = finalMessage;
       if (!reply) {
         if (typeof res === "string" && res.trim()) reply = res;
@@ -1280,13 +1303,9 @@ export class MemoryImporter {
         else if (res && typeof res.content === "string" && res.content.trim()) reply = res.content;
         else reply = output;
       }
-      runRecord.status = "Done";
-      runRecord.durationMs = this.now() - startedAt;
-      try {
-        this.ws.recordUsage?.(runRecord);
-      } catch {}
       return reply;
     } finally {
+      this.unsavedRuns.delete(saveStopped);
       signal?.removeEventListener?.("abort", onAbort);
       if (typeof unsub === "function") {
         try {

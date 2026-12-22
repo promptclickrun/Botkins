@@ -1,5 +1,7 @@
-// The model a background run records (upkeep.mjs, memory-import.mjs): what answered it, whose it is and
-// the harness it ran in. Usage reads who paid from the provider, so it is the one that served the run.
+// What a background run records (upkeep.mjs, memory-import.mjs): the model that answered it, whose it is,
+// the harness it ran in and the tokens it used. Usage reads who paid from the provider, so it is the one
+// that served the run. Upkeep.recordRun saves the finished run.
+import { recordCanvas } from "./canvas.mjs";
 import { isRouterChoice } from "./router.mjs";
 
 /** A model choice, in any form a setting or a pass holds it, as a run records it. */
@@ -30,4 +32,15 @@ export function normalizeRunModel(rawModel, fallbackId = "") {
 export function servedRunModel(runner, model) {
   const harness = runner?.hosted ? (runner.via ?? "copilot") : runner?.provider?.id;
   return { ...normalizeRunModel(runner?.choice ?? model), ...(harness && { harness }) };
+}
+
+/** Adds one `assistant.usage` event of a background run's own session to the run, priced and billed. */
+export function recordRunUsage(ws, run, event, sessionId) {
+  const data = event.data.model || !run.model.model ? event.data : { ...event.data, model: run.model.model };
+  if (data.model && !run.usage.model) run.usage.model = data.model;
+  if (data.model && !run.model.model) run.model.model = data.model;
+  const wrapped = { ...event, data };
+  const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, run.model) : wrapped;
+  // Its own session, so a plan's speed is never read from another chat's request.
+  recordCanvas(run, { sessionId }, null, enriched);
 }

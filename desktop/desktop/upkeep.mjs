@@ -13,9 +13,9 @@ import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber
 import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
-import { normalizeRunModel, servedRunModel } from "./run-model.mjs";
+import { normalizeRunModel, recordRunUsage, servedRunModel } from "./run-model.mjs";
 import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
-import { failureWords, upkeepFailure } from "./upkeep-failure.mjs";
+import { failureWords, markRunFailed, upkeepFailure } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
 import {
   buildControlledStatusSummary,
@@ -183,13 +183,6 @@ function emptyState() {
     quietRuns: {},
     dailySpend: {},
   };
-}
-
-function persistWorkspaceRun(ws, run) {
-  if (!Array.isArray(ws?.state?.runs)) return;
-  ws.state.runs.push(run);
-  if (typeof ws.saveSoon === "function") ws.saveSoon();
-  else if (typeof ws.save === "function") ws.save();
 }
 
 export class Upkeep {
@@ -382,9 +375,26 @@ export class Upkeep {
     if (!Number.isFinite(usd) || usd <= 0) return;
     const key = botId || OWNER_SCOPE;
     const today = dayKey(now, this.timeZone());
-    // All call sites record spend before persisting the corresponding run.
+    // recordRun records spend before it saves the run.
     this.state.dailySpend[key] = { day: today, usd: dollars(this.dailySpendUsd(botId, now) + usd) };
     this.saveState();
+  }
+
+  /**
+   * Finishes a background run and saves it where Usage reads it: every upkeep run, and a memory import's
+   * (memory-import.mjs). Call it once per run. Returns its API price.
+   */
+  recordRun(run) {
+    run.finished = this.now();
+    const apiCost = runApiCost(run) ?? 0;
+    // Spend first: dailySpendUsd also counts saved runs.
+    if (apiCost > 0) this.recordSpend(run.botId, apiCost, run.finished);
+    if (Array.isArray(this.ws?.state?.runs)) {
+      this.ws.state.runs.push(run);
+      if (typeof this.ws.saveSoon === "function") this.ws.saveSoon();
+      else if (typeof this.ws.save === "function") this.ws.save();
+    }
+    return apiCost;
   }
 
   // ── Model selection (§7.2) ──
@@ -502,20 +512,10 @@ export class Upkeep {
         billing: billingOf({ provider: runModel.provider }),
       },
     });
-    const finish = () => {
-      runRecord.finished = this.now();
-      const apiCost = runApiCost(runRecord) ?? 0;
-      if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
-      persistWorkspaceRun(ws, runRecord);
-      return apiCost;
-    };
     const fail = (error, setup) => {
       runRecord ??= newRun(normalizeRunModel(model));
-      runRecord.ending = ctx.signal?.aborted ? "stopped" : "failed";
-      runRecord.status = ctx.signal?.aborted ? "Stopped" : "Failed";
-      runRecord.reason = ctx.signal?.aborted ? "cancelled" : upkeepFailure(error, setup);
-      runRecord.detail = failureWords[runRecord.reason];
-      finish();
+      markRunFailed(runRecord, error, { stopped: ctx.signal?.aborted, setup });
+      this.recordRun(runRecord);
     };
     const open = () => provider.openSession({
       sessionId,
@@ -565,7 +565,6 @@ export class Upkeep {
       if (runRecord.reason === "provider_setup") throw Object.assign(new Error(runRecord.detail, { cause: error }), { code: "UPKEEP_SETUP_FAILED" });
       throw error;
     }
-    const runModel = runRecord.model;
     let closePromise = null;
     const closeSession = () => {
       if (!closePromise) {
@@ -600,13 +599,7 @@ export class Upkeep {
       // Some adapters report an all-zero usage record for rejected requests.
       if (["inputTokens", "outputTokens", "reasoningTokens", "cacheReadTokens", "cacheWriteTokens", "cost", "apiCost", "costUsd"].some((key) => event.data[key] > 0)) started = true;
       if (!event.agentId) finishReason = event.data.finishReason ?? event.data.stopReason;
-      const data = event.data.model || !runModel.model ? event.data : { ...event.data, model: runModel.model };
-      if (data.model && !runRecord.usage.model) runRecord.usage.model = data.model;
-      if (data.model && !runRecord.model.model) runRecord.model.model = data.model;
-      const wrapped = { ...event, data };
-      const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, runModel) : wrapped;
-      // Its own session, so a plan's speed is never read from another chat's request.
-      recordCanvas(runRecord, { sessionId }, null, enriched);
+      recordRunUsage(ws, runRecord, event, sessionId);
     };
 
     let unsub = null;
@@ -645,7 +638,7 @@ export class Upkeep {
           : (result?.text ?? result?.data?.content ?? result?.content ?? "");
       runRecord.status = ctx.signal?.aborted ? "Stopped" : "Done";
       if (ctx.signal?.aborted) Object.assign(runRecord, { ending: "stopped", reason: "cancelled", detail: failureWords.cancelled });
-      const apiCost = finish();
+      const apiCost = this.recordRun(runRecord);
       const stopReason = safeStopReason(result?.stopReason ?? result?.finishReason ?? result?.data?.finishReason ?? finishReason);
       return { result, text, content: text, stopReason, apiCost, run: runRecord };
     } catch (error) {
@@ -803,7 +796,6 @@ export class Upkeep {
               trigger: "upkeep",
               model: runModel,
               time: this.now(),
-              finished: this.now(),
               status: "Done",
               usage: {
                 ...(modelId && { model: modelId }),
@@ -818,12 +810,8 @@ export class Upkeep {
               type: "assistant.usage",
               data: { ...usageData, ...(modelId ? { model: modelId } : {}) },
             });
-            const cost = runApiCost(run) ?? 0;
-            if (cost > 0) {
-              passCost += cost;
-              this.recordSpend(botId, cost, run.finished);
-            }
-            persistWorkspaceRun(this.ws, run);
+            const cost = this.recordRun(run);
+            passCost += cost;
             return { cost, run };
           },
           askModel: async (opts) => {
