@@ -3548,6 +3548,14 @@ export type AppUpdate = {
   message?: string;
   auto?: boolean;
   last?: { at: string; from: string; to: string; ok: boolean; message?: string };
+  /** The "Preview builds" switch. Left out by a computer that can't take one, or from before them. */
+  preview?: boolean;
+  /** Why no preview is offered, said quietly. */
+  previewNote?: string;
+  /** Where on the computer the copy of the data made before the first preview is. */
+  backup?: string;
+  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 /** Where Apple delivers for this phone. `start` is the token that can start a Live Activity (iOS 17.2 or later). */
 /**
@@ -3919,6 +3927,10 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   installAppUpdate(): AppUpdate;
   /** Installing by itself, on a host that can (`auto` present). Refused elsewhere. */
   setAppUpdateAuto(on: boolean): AppUpdate;
+  /** Preview builds, on or off; on checks right away. Refused where `preview` is absent. */
+  setAppUpdatePreview(on: boolean): AppUpdate;
+  /** Installs `back.version` over an installed preview. The data is opened as it is. */
+  goBackAppUpdate(): AppUpdate;
   addBot(bot: BotInput): string;
   updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null; bubbleColor?: string | null }): void;
   setBotFlags(id: string, flags: Partial<Pick<Bot, "pinned" | "hidden" | "sectionId" | "teamwork">>): void;

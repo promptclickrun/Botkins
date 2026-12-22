@@ -5,10 +5,10 @@
 // a page of that computer's Settings, so it opens only for it. `/settings/desktop` (the old Running
 // page) is this page for the computer Settings is for.
 import { router, useLocalSearchParams } from "expo-router";
-import { Download, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, ScreenShare, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
+import { Archive, Download, FlaskConical, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, ScreenShare, Undo2, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, View } from "react-native";
-import { checkHostUpdate, installHostUpdate, setHostUpdateAuto } from "@/state/fleet";
+import { checkHostUpdate, installHostUpdate, setHostUpdateAuto, setHostUpdatePreview } from "@/state/fleet";
 import { renameComputer, setSettingsHost, unpair, wake } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
@@ -21,7 +21,7 @@ import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./flee
 import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
-import { installQuestion, lastLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
+import { goBackQuestion, installQuestion, lastLine, previewLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
 import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
 
 const messageOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
@@ -82,7 +82,7 @@ export function HostPage({ id }: { id: string }) {
   const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
 
   const install = () => {
-    const question = installQuestion(host.name, update?.latest);
+    const question = installQuestion(host.name, update?.latest, update?.current);
     Alert.alert(question.title, question.message, [
       { text: "Cancel", style: "cancel" },
       { text: "Update and restart", onPress: () => void installHostUpdate(host.id) },
@@ -100,6 +100,15 @@ export function HostPage({ id }: { id: string }) {
     }
   };
   const setAuto = (on: boolean) => void setHostUpdateAuto(host.id, on).catch((error) => setProblem(messageOf(error)));
+  const setPreview = (on: boolean) => void setHostUpdatePreview(host.id, on).catch((error) => setProblem(messageOf(error)));
+  const goBack = () => {
+    if (!update?.back) return;
+    const question = goBackQuestion(host.name, update.back);
+    Alert.alert(question.title, question.message, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Go back", onPress: () => void installHostUpdate(host.id, "goBackAppUpdate") },
+    ]);
+  };
   const forget = () =>
     Alert.alert(host.member ? "Leave this team?" : "Unpair from " + host.name + "?", host.member ? "This phone will be disconnected from the team." : hosts.length > 1 ? "Your other computers stay paired." : undefined, [
       { text: "Cancel", style: "cancel" },
@@ -172,7 +181,13 @@ export function HostPage({ id }: { id: string }) {
                 {typeof update.auto === "boolean" && (
                   <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" subtitle={"Botkins on " + host.name + " installs a new version by itself"} subtitleLines={2} toggled={update.auto} onToggle={setAuto} />
                 )}
+                {typeof update.preview === "boolean" && (
+                  <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Preview builds" subtitle={previewLine(update)} subtitleLines={0} toggled={update.preview} disabled={busy} onToggle={setPreview} />
+                )}
+                {!!update.backup && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Data copy" subtitle={"Your data from before the preview, on " + host.name + ": " + update.backup} subtitleLines={0} />}
+                {!!update.back && !!(update.back.message || update.back.warning) && <Row leading={<IconTile icon={Undo2} color={colors.ink2} />} title="Going back to stable" subtitle={[update.back.message, update.back.warning].filter(Boolean).join(" ")} subtitleLines={0} />}
               </Group>
+              {!!update.back?.canInstall && <Button title={"Go back to " + update.back.version} icon={Undo2} variant="secondary" wide disabled={busy} onPress={goBack} />}
               {update.status !== "available" && <Button title="Check for updates" icon={RefreshCw} variant="secondary" wide loading={working} disabled={busy} onPress={() => void check()} />}
             </View>
           )}

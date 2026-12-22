@@ -85,6 +85,7 @@ import { CredentialGrants } from "./credential-grants.mjs";
 import { RecipientGrants } from "./recipient-grants.mjs";
 import { PERMISSIONS_CAPABILITY } from "./tool-policy.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
+import { previewBackupPath, saveBeforePreview } from "./preview-backup.mjs";
 import { Compute, key as computeKey } from "./compute/host.mjs";
 import { gateway } from "./compute/system.mjs";
 import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
@@ -531,6 +532,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       get: () => workspace?.state.settings.autoInstallUpdates === true,
       set: (on) => { workspace.state.settings.autoInstallUpdates = on; workspace.save(); },
     },
+    // Preview builds (Settings › Updates). The setting is only there while on. A terminal host
+    // keeps its own in config.json (desktop/terminal/updates.mjs).
+    preview: {
+      get: () => workspace?.state.settings.previewBuilds === true,
+      set: (on) => { if (on) workspace.state.settings.previewBuilds = true; else delete workspace.state.settings.previewBuilds; workspace.save(); },
+    },
+    // Saved first, so the copy holds what is on screen now.
+    backup: (from, to) => { workspace.save(); return saveBeforePreview({ dataDir, from, to }); },
+    backupPath: () => previewBackupPath(dataDir),
     idle: () => !!workspace && !workspace.closing && workspace.active.size === 0,
   });
   /** The update service, for a call that needs one. A copy that can't look for updates says so. */
@@ -1956,7 +1966,13 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     // Installing by itself, on a host that has the choice. Refused where it has none.
     setAppUpdateAuto: (on) => updating().setAuto(on),
-    openAppRelease: () => host.shell.openExternal(releasePage),
+    // Preview builds, on or off (checks right away), and from a preview back to the latest stable release.
+    setAppUpdatePreview: (on) => updating().setPreview(on),
+    goBackAppUpdate: async () => {
+      await updating().goBack(new Promise((resolve) => setTimeout(resolve, REPLY_MS)));
+      return updates.status();
+    },
+    openAppRelease: () => (updates ? updates.openRelease((url) => host.shell.openExternal(url)) : host.shell.openExternal(releasePage)),
     appInfo: () => host.info(),
     // Usage and diagnostics ("telemetry-v1"): the switch, and the Object and Device IDs About shows.
     hostResources: async () => {

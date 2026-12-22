@@ -2,14 +2,70 @@
 import { existsSync } from "node:fs";
 import { loadConfig, parseValue, read, saveConfig, SETTINGS, validate, withSetting, changed } from "../../desktop/terminal/config.mjs";
 import { CliError, EXIT, table, usage } from "../output.mjs";
-import { ask, edit } from "./input.mjs";
+import { ask, confirm, edit } from "./input.mjs";
 import { ownCommand } from "./install.mjs";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
-import { latestRelease } from "../../desktop/updates.mjs";
+import { goBackWarning, isPreview, latestRelease, withPreview } from "../../desktop/updates.mjs";
+import { previewBackupPath, saveBeforePreview } from "../../desktop/preview-backup.mjs";
 import { serviceManager } from "../../desktop/terminal/manager.mjs";
-import { applyUpdate, assetName, installLayout, notRootOwned, notRootOwnedWords, takeRequest, unmanaged, writeLastUpdate } from "../../desktop/terminal/update-install.mjs";
+import { applyUpdate, asOwnerOf, assetName, installLayout, notRootOwned, notRootOwnedWords, requestedMode, takeRequest, unmanaged, writeLastUpdate } from "../../desktop/terminal/update-install.mjs";
 import { REQUEST } from "../../desktop/terminal/updates.mjs";
+
+/** The preview builds switch, read with the data folder owner's rights: the root job reads it too. */
+function previewSwitch(context) {
+  try {
+    return asOwnerOf(context.paths.root, () => loadConfig(context.paths.config).updates.preview === true);
+  } catch {
+    // A config that can't be read switches nothing on.
+    return false;
+  }
+}
+
+/** What there is to install, asked from here when no service is running to ask. */
+async function askReleases(context, layout) {
+  const stable = await latestRelease({ token: "" });
+  const preview = previewSwitch(context);
+  const { release, note } = preview
+    ? await withPreview({ stable, current: context.version, files: (version) => [[assetName(version, process.platform, process.arch), "SHA256SUMS", "SHA256SUMS.asc"]] })
+    : { release: stable };
+  const { version, assets } = release;
+  const newer = semver.gt(version, context.version);
+  // The whole computer's install is updated by root, only into a folder that is root's alone: said here too, with nothing running to say it.
+  const unsafe = newer && layout && serviceManager({ command: ownCommand(), env: context.env }).installed()?.scope === "system" ? notRootOwned(layout.installRoot) : null;
+  const behind = !preview && !!layout && isPreview(context.version) && semver.lt(stable.version, context.version);
+  let backup = null;
+  try {
+    backup = asOwnerOf(context.paths.root, () => previewBackupPath(context.paths.dataDir));
+  } catch {
+    // No data folder yet: no copy either.
+  }
+  const warning = behind ? goBackWarning(context.version, stable.version, { backup }) : undefined;
+  return { status: newer ? "available" : "current", current: context.version, latest: version, canInstall: newer && !!layout && !unsafe && assets.includes(assetName(version, process.platform, process.arch)), ...(unsafe && { message: notRootOwnedWords(unsafe, layout.installRoot) }),
+    ...(layout && { preview }), ...(backup && { backup }), ...(note && { previewNote: note }), ...(behind && { back: { version: stable.version, canInstall: !unsafe, ...(warning && { warning }) } }) };
+}
+
+/** The service's answer, or the same asked from here when no service is running. */
+async function updateState(context, layout) {
+  try {
+    return await context.client.call("update.check");
+  } catch (error) {
+    if (error.code !== "NOT_RUNNING" && error.code !== "UNSUPPORTED") throw error;
+    return askReleases(context, layout);
+  }
+}
+
+/** `botkins update --check`, in words. */
+function offered(state, layout, env) {
+  const name = (version) => (isPreview(version) ? "Preview " + version : "Botkins " + version);
+  const lines = [state.status === "available"
+    ? name(state.latest) + " is available (this is " + state.current + ")." + (state.canInstall ? " Install it with `botkins update`." : " " + (state.message ?? (layout ? "It has no terminal host build this copy can install by itself." : unmanaged(env))))
+    : "Botkins " + state.current + (isPreview(state.current) ? " is up to date." : " is the latest release.")];
+  if (state.previewNote) lines.push(state.previewNote);
+  if (state.back) lines.push("To go back to " + state.back.version + ": `botkins update --back`.");
+  if (state.backup) lines.push("The copy of your data from before the preview is in " + state.backup + ".");
+  return lines.join("\n");
+}
 
 /**
  * The config through the running service, or straight from the file when no service holds it.
@@ -109,42 +165,41 @@ export const settings = {
   },
   update: {
     summary: "Install the latest signed release",
-    usage: "botkins update [--check | --apply]",
-    options: { check: { type: "boolean", about: "Only say whether there is a newer release" }, apply: { type: "boolean", about: "Install now, in this process (what the service's own update job runs)" } },
-    details: "An update is taken only from the project's own releases, and only when its checksums carry the Botkins release key's signature (GnuPG checks it). The new version is unpacked beside the old one and the service restarts on it; if it doesn't stay up, the old one is put back. For the whole computer's service, run it as root (with sudo).",
+    usage: "botkins update [--check | --apply] [--back [--yes]]",
+    options: { check: { type: "boolean", about: "Only say whether there is a newer release" }, apply: { type: "boolean", about: "Install now, in this process (what the service's own update job runs)" }, back: { type: "boolean", about: "From a preview build, go back to the latest stable release" }, yes: { type: "boolean", about: "Don't ask first. For --back" } },
+    details: "An update is taken only from the project's own releases, and only when its checksums carry the Botkins release key's signature (GnuPG checks it). The new version is unpacked beside the old one and the service restarts on it; if it doesn't stay up, the old one is put back. For the whole computer's service, run it as root (with sudo). Preview builds: `botkins config set updates.preview on`. Before the first one, a copy of your data is saved. `--back` opens your data as it is now and restores no copy.",
     async run(context) {
       const entry = fileURLToPath(new URL("../botkins.mjs", import.meta.url));
       const layout = installLayout(entry);
       if (context.options.check) {
-        let state;
-        try {
-          state = await context.client.call("update.check");
-        } catch (error) {
-          if (error.code !== "NOT_RUNNING" && error.code !== "UNSUPPORTED") throw error;
-          // No service to ask: the same question, asked from here.
-          const { version, assets } = await latestRelease({ token: "" });
-          const newer = semver.gt(version, context.version);
-          // The whole computer's install is updated by root, only into a folder that is root's alone: said here too, with nothing running to say it.
-          const unsafe = newer && layout && serviceManager({ command: ownCommand(), env: context.env }).installed()?.scope === "system" ? notRootOwned(layout.installRoot) : null;
-          state = { status: newer ? "available" : "current", current: context.version, latest: version, canInstall: newer && !!layout && !unsafe && assets.includes(assetName(version, process.platform, process.arch)), ...(unsafe && { message: notRootOwnedWords(unsafe, layout.installRoot) }) };
-        }
-        context.print(state, state.status === "available" ? "Botkins " + state.latest + " is available (this is " + state.current + ")." + (state.canInstall ? " Install it with `botkins update`." : " " + (state.message ?? (layout ? "It has no terminal host build this copy can install by itself." : unmanaged(context.env)))) : "Botkins " + state.current + " is the latest release.");
+        const state = await updateState(context, layout);
+        context.print(state, offered(state, layout, context.env));
         return;
       }
       const manager = serviceManager({ command: ownCommand(), env: context.env });
       const installed = manager.installed();
+      // The service's job has no --back of its own: the request says which was asked for.
+      const back = context.options.back === true || (context.options.apply === true && requestedMode(context.paths.root, REQUEST) === "back");
       // The service's request is taken up: left there, the watch would start this job again. This
       // is the one thing the root job does in the data folder, and it does it as that folder's owner.
       if (context.options.apply) takeRequest(context.paths.root, REQUEST);
+      // Asked by a person: what can't be promised is said before the yes.
+      if (back && !context.options.apply) {
+        const state = await updateState(context, layout);
+        if (!state.back) throw new CliError(state.preview ? "Switch preview builds off first: botkins config set updates.preview off." : "There is no stable release to go back to from Botkins " + state.current + ".", EXIT.failed, "NO_WAY_BACK");
+        if (state.back.warning) context.note(state.back.warning);
+        if (!(await confirm(context, "Go back to Botkins " + state.back.version + "?"))) return EXIT.failed;
+      }
       if (installed?.scope === "system" && process.getuid?.() !== 0) {
         // Not root: the service is asked, and its own root job does the installing.
-        const state = await context.client.call("update.install");
-        return void context.print(state, state.status === "current" ? "Botkins " + state.current + " is the latest release." : "Botkins " + state.latest + " is being installed by the service's update job. `botkins status` shows the new version once it has restarted.");
+        const state = await context.client.call(back ? "update.back" : "update.install");
+        return void context.print(state, state.status === "current" && !back ? "Botkins " + state.current + " is the latest release." : "Botkins " + (back ? state.back?.version ?? state.latest : state.latest) + " is being installed by the service's update job. `botkins status` shows the new version once it has restarted.");
       }
       let result;
       try {
+        const preview = { on: previewSwitch(context), save: (from, to) => asOwnerOf(context.paths.root, () => saveBeforePreview({ dataDir: context.paths.dataDir, files: [context.paths.config], from, to })) };
         // How it ends is left beside the versions, where the service reads it when it is back, for a phone that asked and for `botkins status`.
-        result = await applyUpdate({ entry, env: context.env, manager: installed ? manager : undefined, say: (line) => context.note(line), report: (record) => void (layout && writeLastUpdate(layout.installRoot, record)) });
+        result = await applyUpdate({ entry, env: context.env, manager: installed ? manager : undefined, preview, back, say: (line) => context.note(line), report: (record) => void (layout && writeLastUpdate(layout.installRoot, record)) });
       } catch (error) {
         throw new CliError(error.message, EXIT.failed, error.code);
       }

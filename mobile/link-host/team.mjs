@@ -77,6 +77,8 @@ const POLICY = {
   checkAppUpdate: "owner",
   installAppUpdate: "owner",
   setAppUpdateAuto: "owner",
+  setAppUpdatePreview: "owner",
+  goBackAppUpdate: "owner",
   hostResources: "owner",
   telemetryStatus: "owner",
   setTelemetry: "owner",

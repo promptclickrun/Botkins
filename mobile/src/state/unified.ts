@@ -991,6 +991,8 @@ export const SETTINGS_HOST_METHODS = new Set([
   "checkAppUpdate",
   "installAppUpdate",
   "setAppUpdateAuto",
+  "setAppUpdatePreview",
+  "goBackAppUpdate",
   "hostResources",
   "telemetryStatus",
   "setTelemetry",

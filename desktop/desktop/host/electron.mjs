@@ -30,7 +30,6 @@ import { hasEarlierKeychain, keyStore, lockedKeys, openWithEarlierKeychain } fro
 import { desktopUpdates } from "../mac-update.mjs";
 import { readClipboardFilePaths } from "../pasted-files.mjs";
 import { screenAdapter } from "../screenshare.mjs";
-import { releasePage } from "../updates.mjs";
 import { checkHost } from "./index.mjs";
 import { electronVideoRecorder } from "./electron-video.mjs";
 
@@ -180,8 +179,8 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       // `adopted`: a key was opened with the earlier entry, so what holds it is saved again under Botkins' own.
       return Object.assign(keyStore(own, earlier), { adopted: earlier.size > 0 });
     },
-    updates({ auto, idle }) {
-      const updates = desktopUpdates({ app, native: autoUpdater, auto, idle, log: (line) => console.log("[updates]", line), notify: version => {
+    updates({ auto, idle, preview, backup, backupPath }) {
+      const updates = desktopUpdates({ app, native: autoUpdater, auto, idle, preview, backup, backupPath, log: (line) => console.log("[updates]", line), notify: version => {
         if (!Notification.isSupported()) return;
         const note = new Notification({ title: "Botkins update available", body: "Version " + version + " is available. Click to review it." });
         note.on("click", async () => {
@@ -191,7 +190,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
             detail: install ? "Download the update and restart Botkins. Active chats resume after restart." : "View the release and its downloads on GitHub.",
             buttons: [install ? "Update and restart" : "Open release", "Later"], cancelId: 1 });
           if (choice.response !== 0) return;
-          if (!install) return shell.openExternal(releasePage);
+          if (!install) return updates.openRelease((url) => shell.openExternal(url)).catch(error => dialog.showErrorBox("Botkins update", error.message));
           try { await updates.install(); } catch (error) { dialog.showErrorBox("Botkins update", error.message); }
         });
         note.show();

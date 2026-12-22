@@ -22,12 +22,14 @@
 // a link under any name (desktop/terminal/update-install.mjs).
 //
 // `updates.auto` (off unless switched on, here or from a phone) installs a new release without
-// being asked, once no bot is in the middle of a turn.
+// being asked, once no bot is in the middle of a turn. `updates.preview` (off too) takes preview
+// builds; from a preview the request can also say "back", to the latest stable release.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppUpdates, latestRelease } from "../updates.mjs";
+import { previewBackupPath } from "../preview-backup.mjs";
 import { serviceManager } from "./manager.mjs";
 import { withSetting } from "./config.mjs";
 import { assetName, installLayout, notRootOwned, notRootOwnedWords, readLastUpdate } from "./update-install.mjs";
@@ -43,7 +45,7 @@ const HEARD_MS = 25 * 60_000;
 /** The update service for `botkins serve` (desktop/terminal/serve.mjs). */
 const NO_SERVICE = "This computer runs Botkins from a terminal, not as a service, so it can't update itself. On the computer, run `botkins service install`, or `botkins update`.";
 
-export function terminalUpdates(service, { entry = ENTRY, platform = process.platform, arch = process.arch, latest = () => latestRelease({ token: "" }), manager = serviceManager({ command: [process.execPath, entry] }), launch = spawn, env = process.env, pollMs = 2000, startedMs = STARTED_MS, heardMs = HEARD_MS, autoPollMs, folder = notRootOwned } = {}) {
+export function terminalUpdates(service, { entry = ENTRY, platform = process.platform, arch = process.arch, latest = () => latestRelease({ token: "" }), previews, opensBackTo, manager = serviceManager({ command: [process.execPath, entry] }), launch = spawn, env = process.env, pollMs = 2000, startedMs = STARTED_MS, heardMs = HEARD_MS, autoPollMs, folder = notRootOwned } = {}) {
   const layout = installLayout(entry);
   const found = () => manager.installed();
   // The last failure that was said: { version, message }.
@@ -58,6 +60,8 @@ export function terminalUpdates(service, { entry = ENTRY, platform = process.pla
     linux: !!layout,
     arch,
     latest,
+    previews,
+    opensBackTo,
     linuxAsset: (version) => assetName(version, platform, arch),
     linuxUnitAvailable: async () => {
       // The whole computer's service is updated by root, and root installs nothing into a folder
@@ -79,6 +83,11 @@ export function terminalUpdates(service, { entry = ENTRY, platform = process.pla
         get: () => service.config().updates.auto === true,
         set: (on) => void Promise.resolve(service.setConfig(withSetting(service.config(), "updates.auto", on))).catch((error) => service.log.error("updates.auto: " + error.message)),
       },
+      preview: {
+        get: () => service.config().updates.preview === true,
+        set: (on) => void Promise.resolve(service.setConfig(withSetting(service.config(), "updates.preview", on))).catch((error) => service.log.error("updates.preview: " + error.message)),
+      },
+      backupPath: () => previewBackupPath(service.paths.dataDir),
     }),
     idle: () => !service.runtime || service.runtime.workspace.active.size === 0,
     last,
@@ -91,17 +100,18 @@ export function terminalUpdates(service, { entry = ENTRY, platform = process.pla
     // The log has it for whoever reads the log; the owner's phones are told by the link (desktop/runtime.mjs).
     notify: (version) => service.log.info("Botkins " + version + " is available (this is " + service.version + "). Install it with `botkins update`, or from a paired phone."),
     stage: async () => {},
-    restart: ({ unasked = false } = {}) => {
+    restart: ({ unasked = false, back = false } = {}) => {
       const scope = found()?.scope;
       const before = last()?.at;
       const request = join(service.paths.runDir, REQUEST);
       // The whole computer's service leaves a request for the root job; anyone else's starts the install itself.
       const asked = scope === "system" && platform !== "darwin";
-      service.log.info("An update was asked for.");
-      if (asked) closeSync(openSync(request, "w", 0o600));
+      service.log.info(back ? "Going back to the latest stable release was asked for." : "An update was asked for.");
+      if (asked) writeFileSync(request, back ? "back\n" : "", { mode: 0o600 });
       else {
         // Its own session, so the service's restart leaves it running; systemd-run where there is one, so the unit's own cleanup does too.
-        const command = platform === "darwin" ? [process.execPath, [entry, "update", "--apply"]] : ["systemd-run", ["--user", "--collect", "--unit=botkins-update", process.execPath, entry, "update", "--apply"]];
+        const apply = [entry, "update", "--apply", ...(back ? ["--back"] : [])];
+        const command = platform === "darwin" ? [process.execPath, apply] : ["systemd-run", ["--user", "--collect", "--unit=botkins-update", process.execPath, ...apply]];
         launch(command[0], command[1], { detached: true, stdio: "ignore", env: { ...env, BOTKINS_DATA_DIR: service.paths.root } }).unref();
       }
       // An install that works restarts this service, and the next one reads how it ended. One

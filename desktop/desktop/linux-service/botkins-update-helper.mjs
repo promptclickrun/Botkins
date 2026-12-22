@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 const repo = "https://github.com/promptclickrun/Botkins";
 const fingerprint = "366DD24D230E9F6BAE3EDE0AEB0AB1B21A7BAA7E";
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+// A preview build, taken only when this job is started as botkins-update@preview.service.
+const preview = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-preview\.[1-9]\d*$/;
+const versionFolder = /^botkins-desktop-(\d+\.\d+\.\d+(?:-preview\.[1-9]\d*)?)(?:-arm64)?$/;
 const fail = message => { throw new Error(message); };
 function rootDirectory(path) {
   for (;;) {
@@ -23,12 +26,17 @@ function rootDirectory(path) {
 }
 
 function directoryName(version, arch) {
-  if (!stable.test(version) || !["arm64","x64"].includes(arch)) fail("Unsupported release version or architecture.");
+  if (!(stable.test(version) || preview.test(version)) || !["arm64","x64"].includes(arch)) fail("Unsupported release version or architecture.");
   return "botkins-desktop-" + version + (arch === "arm64" ? "-arm64" : "");
 }
 
+// Semver order for the two forms taken here: 1.2.3-preview.2 < 1.2.3-preview.10 < 1.2.3.
 function newer(next, current) {
-  const a = next.split(".").map(BigInt), b = current.split(".").map(BigInt);
+  const parts = (version) => {
+    const [core, number] = version.split("-preview.");
+    return [...core.split(".").map(BigInt), number === undefined ? 1n : 0n, BigInt(number ?? 0)];
+  };
+  const a = parts(next), b = parts(current);
   const different = a.findIndex((part, i) => part !== b[i]);
   return different >= 0 && a[different] > b[different];
 }
@@ -43,7 +51,7 @@ export function pruneVersions(installRoot, currentLink, keep) {
   let names;
   try { names = readdirSync(installRoot); } catch { return removed; }
   for (const name of names) {
-    if (!/^botkins-desktop-\d+\.\d+\.\d+(?:-arm64)?$/.test(name) || keep.includes(name) || name === inUse) continue;
+    if (!versionFolder.test(name) || keep.includes(name) || name === inUse) continue;
     try {
       if (!lstatSync(join(installRoot, name)).isDirectory()) continue;
       rmSync(join(installRoot, name), {force:true, recursive:true});
@@ -54,22 +62,27 @@ export function pruneVersions(installRoot, currentLink, keep) {
 }
 
 export function performUpdate({ archive, installRoot, currentLink, service, version, arch = process.arch,
-  execFile = execFileSync, systemctl = "systemctl", verifyOwnership = true, healthWindowMs = 60_000 }) {
+  execFile = execFileSync, systemctl = "systemctl", verifyOwnership = true, healthWindowMs = 60_000, back = false }) {
   if (!isAbsolute(installRoot) || installRoot !== resolve(installRoot) || currentLink !== join(installRoot, "current") ||
       !/^[a-zA-Z0-9][a-zA-Z0-9@_.-]*\.service$/.test(service)) fail("Invalid Botkins systemd install configuration.");
   if (verifyOwnership) rootDirectory(installRoot);
   const top = directoryName(version, arch);
   const target = join(installRoot, top);
   const prior = resolve(installRoot, readlinkSync(currentLink));
-  const oldVersion = basename(prior).match(/^botkins-desktop-(\d+\.\d+\.\d+)(?:-arm64)?$/)?.[1];
-  if (dirname(prior) !== installRoot || !oldVersion || !stable.test(oldVersion) || !lstatSync(prior).isDirectory()) fail("Invalid current Botkins version directory.");
-  if (!newer(version, oldVersion)) fail("The release must be newer than the installed version.");
-  if (existsSync(target)) fail("The requested version directory already exists.");
+  const oldVersion = basename(prior).match(versionFolder)?.[1];
+  if (dirname(prior) !== installRoot || !oldVersion || !lstatSync(prior).isDirectory()) fail("Invalid current Botkins version directory.");
+  if (back) {
+    if (!preview.test(oldVersion) || !stable.test(version) || !newer(oldVersion, version)) fail("Going back needs an installed preview and an older stable release.");
+  } else if (!newer(version, oldVersion)) fail("The release must be newer than the installed version.");
+  // Moving between a preview and stable, the version wanted may be the one kept from before.
+  const again = back || preview.test(version) || preview.test(oldVersion);
+  if (existsSync(target) && !(again && target !== prior && lstatSync(target).isDirectory())) fail("The requested version directory already exists.");
   const names = execFile("tar", ["-tzf", archive], {encoding:"utf8", maxBuffer:32 * 1024 * 1024}).trimEnd().split("\n");
   if (names.some(path => path.split("/")[0] !== top || path.split("/").includes(".."))) fail("Unexpected paths in the signed release.");
   const temp = mkdtempSync(join(installRoot, ".update-"));
   const stage = join(temp, top);
   const restart = () => execFile(systemctl, ["restart", service], {stdio:"ignore", timeout:60_000});
+  const kept = join(temp, "kept");
   let installed = false, switched = false;
   try {
     execFile("tar", ["--no-same-owner","--no-same-permissions","-xzf",archive,"-C",temp], {stdio:"ignore"});
@@ -79,6 +92,8 @@ export function performUpdate({ archive, installRoot, currentLink, service, vers
     chmodSync(sandbox, verifyOwnership ? 0o4755 : 0o755);
     symlinkSync(prior, join(temp,"previous"));
     symlinkSync(target, join(temp,"next"));
+    // The kept copy steps aside for the one just verified, and comes back if that one fails.
+    if (existsSync(target)) renameSync(target, kept);
     renameSync(stage, target);
     installed = true;
     renameSync(join(temp,"next"), currentLink);
@@ -105,23 +120,45 @@ export function performUpdate({ archive, installRoot, currentLink, service, vers
       restart();
     }
     if (installed) rmSync(target, {force:true, recursive:true});
+    if (existsSync(kept)) renameSync(kept, target);
     throw error;
   } finally {
     rmSync(temp, {force:true, recursive:true});
   }
 }
 
-export async function verifyRelease(dir, name, keyring) {
+export async function verifyRelease(dir, name, keyring, trusted = fingerprint) {
   const sums = join(dir, "SHA256SUMS");
   const status = execFileSync("gpgv", ["--homedir",dir,"--status-fd=1","--keyring",keyring,sums+".asc",sums], {encoding:"utf8"});
-  if (!status.split("\n").some(line => line.split(" ").slice(0,3).join(" ") === "[GNUPG:] VALIDSIG " + fingerprint)) fail("Unknown Botkins release signing key.");
+  if (!status.split("\n").some(line => line.split(" ").slice(0,3).join(" ") === "[GNUPG:] VALIDSIG " + trusted)) fail("Unknown Botkins release signing key.");
   const matches = readFileSync(sums,"utf8").split(/\r?\n/).map(line => /^([a-f0-9]{64})  (.+)$/.exec(line)).filter(m => m && m[2] === name);
   const hash = createHash("sha256");
   for await (const bytes of createReadStream(join(dir,name))) hash.update(bytes);
   if (matches.length !== 1 || matches[0][1] !== hash.digest("hex")) fail("The archive does not match its signed checksum.");
 }
 
+/**
+ * The newest preview newer than `after` whose signed checksum list names this computer's tarball,
+ * or nothing. Read from the release feed; what is installed is still decided by the signature.
+ */
+export async function newestPreview({ after, arch = process.arch, fetcher = fetch, headers }) {
+  const feed = await fetcher(repo + "/releases.atom", {headers, signal:AbortSignal.timeout(30_000)});
+  if (!feed.ok) return;
+  const tag = repo + "/releases/tag/v";
+  const found = [...(await feed.text()).matchAll(/href="([^"]+)"/g)]
+    .flatMap(([, href]) => (href.startsWith(tag) ? [href.slice(tag.length)] : []))
+    .filter(version => preview.test(version) && newer(version, after))
+    .sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
+  for (const version of found.slice(0, 5)) {
+    const sums = await fetcher(repo + "/releases/download/v" + version + "/SHA256SUMS", {headers, signal:AbortSignal.timeout(30_000)});
+    if (sums.ok && (await sums.text()).split(/\r?\n/).some(line => line.endsWith("  " + directoryName(version, arch) + ".tar.gz"))) return version;
+  }
+}
+
 async function main() {
+  // No argument: the latest stable release. The template unit passes --preview or --back.
+  const mode = process.argv[2];
+  if (mode !== undefined && mode !== "--preview" && mode !== "--back") fail("Unknown update mode.");
   const configPath = "/etc/botkins/update.json";
   rootDirectory(dirname(configPath));
   for (const file of [configPath, "/etc/botkins/release.gpg"]) {
@@ -137,8 +174,9 @@ async function main() {
   const page = await fetch(repo + "/releases/latest", {headers, redirect:"manual", signal:AbortSignal.timeout(30_000)});
   // Only the project's own address counts as an answer.
   const location = page.headers.get("location") ?? "";
-  const version = location.startsWith(repo + "/releases/tag/") ? /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(location.slice((repo + "/releases/tag/").length))?.[1] : undefined;
-  if (!version) fail("Cannot read the latest public Botkins release. Try again later.");
+  const latest = location.startsWith(repo + "/releases/tag/") ? /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(location.slice((repo + "/releases/tag/").length))?.[1] : undefined;
+  if (!latest) fail("Cannot read the latest public Botkins release. Try again later.");
+  const version = (mode === "--preview" && await newestPreview({after:latest, headers})) || latest;
   const name = directoryName(version,process.arch) + ".tar.gz";
   const dir = mkdtempSync(join(tmpdir(), "botkins-download-"));
   try {
@@ -151,7 +189,7 @@ async function main() {
     }
     await verifyRelease(dir, name, "/etc/botkins/release.gpg");
     const {installRoot,currentLink,service} = config;
-    performUpdate({archive:join(dir,name), installRoot,currentLink,service, version});
+    performUpdate({archive:join(dir,name), installRoot,currentLink,service, version, back: mode === "--back"});
   } finally { rmSync(dir,{recursive:true,force:true}); }
 }
 

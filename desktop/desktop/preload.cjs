@@ -677,6 +677,8 @@ for (const name of [
   "checkAppUpdate",
   "installAppUpdate",
   "setAppUpdateAuto",
+  "setAppUpdatePreview",
+  "goBackAppUpdate",
   "openAppRelease",
   "phoneLink",
   "setPhoneLink",

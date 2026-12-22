@@ -20,7 +20,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color", "Show link previews"],
   computers: [
     "Switch computer", "Computer in use", "Operate all bots in one view", "Pair a new device", "Connect a computer", "Join a team", "Set up a new Botkins",
-    "Check for updates", "Last update", "Install updates automatically", "Name",
+    "Check for updates", "Last update", "Install updates automatically", "Preview builds", "Name",
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…",
   ],
   runtime: [
@@ -43,7 +43,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
 const OWNER_ONLY: Readonly<Record<string, readonly string[]>> = {
   notifications: ["Goal Briefing Letters", "A Botkins update is out", "Replies", "Routines", "Questions and approvals", "Reminders", "Send test"],
   models: ["Harness and tool loading"],
-  computers: ["Pair a new device", "Check for updates", "Last update", "Install updates automatically",
+  computers: ["Pair a new device", "Check for updates", "Last update", "Install updates automatically", "Preview builds",
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…"],
   location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Add place", "Delete place", "When arriving (enter)", "When leaving (exit)", "Active"],
 };
