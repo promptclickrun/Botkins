@@ -15,7 +15,7 @@ import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
 import { normalizeRunModel, recordRunUsage, servedRunModel } from "./run-model.mjs";
 import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
-import { failureWords, markRunFailed, upkeepFailure } from "./upkeep-failure.mjs";
+import { markRunFailed, upkeepFailure } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
 import {
   buildControlledStatusSummary,
@@ -200,6 +200,7 @@ export class Upkeep {
     this.quietTimers = new Map(); // chatId -> timeout handle
     this.debouncedTimers = new Map(); // `${passId}:${scopeKey}` -> timeout handle
     this.waitingForIdle = new Set();
+    this.sentRuns = new Set(); // Runs whose prompt was sent and that recordRun has not saved, for a close.
     this.tickTimer = null;
     this.started = false;
     this.closed = false;
@@ -382,9 +383,15 @@ export class Upkeep {
 
   /**
    * Finishes a background run and saves it where Usage reads it: every upkeep run, and a memory import's
-   * (memory-import.mjs). Call it once per run. Returns its API price.
+   * (memory-import.mjs). `error` ends it as failed, or as stopped with `stopped`. Returns its API price.
+   * Only the first call counts: a close can end a run before its own reply or error arrives. Add the run
+   * to `sentRuns` right before its prompt is sent, so that a close finds it.
    */
-  recordRun(run) {
+  recordRun(run, error, { stopped = false, setup = false } = {}) {
+    this.sentRuns.delete(run);
+    if (run.finished != null) return runApiCost(run) ?? 0;
+    if (error) markRunFailed(run, error, { stopped, setup });
+    else run.status = "Done";
     run.finished = this.now();
     const apiCost = runApiCost(run) ?? 0;
     // Spend first: dailySpendUsd also counts saved runs.
@@ -514,8 +521,7 @@ export class Upkeep {
     });
     const fail = (error, setup) => {
       runRecord ??= newRun(normalizeRunModel(model));
-      markRunFailed(runRecord, error, { stopped: ctx.signal?.aborted, setup });
-      this.recordRun(runRecord);
+      this.recordRun(runRecord, error, { stopped: ctx.signal?.aborted, setup });
     };
     const open = () => provider.openSession({
       sessionId,
@@ -614,6 +620,7 @@ export class Upkeep {
         throw new Error("Upkeep pass cancelled.");
       }
       let result;
+      this.sentRuns.add(runRecord);
       try {
         result = await session.send({ prompt, includeStopReason: true }, Math.min(timeoutMs, UPKEEP_TIMEOUT_MS));
       } catch (error) {
@@ -636,14 +643,12 @@ export class Upkeep {
         typeof result === "string"
           ? result
           : (result?.text ?? result?.data?.content ?? result?.content ?? "");
-      runRecord.status = ctx.signal?.aborted ? "Stopped" : "Done";
-      if (ctx.signal?.aborted) Object.assign(runRecord, { ending: "stopped", reason: "cancelled", detail: failureWords.cancelled });
-      const apiCost = this.recordRun(runRecord);
+      const apiCost = this.recordRun(runRecord, ctx.signal?.aborted ? new Error("Upkeep pass cancelled.") : null, { stopped: true });
       const stopReason = safeStopReason(result?.stopReason ?? result?.finishReason ?? result?.data?.finishReason ?? finishReason);
       return { result, text, content: text, stopReason, apiCost, run: runRecord };
     } catch (error) {
-      // A persistence failure after charging must never charge the call again.
-      if (runRecord.finished == null) fail(error, false);
+      // Does nothing after a persistence failure: that must never charge the call again.
+      fail(error, false);
       throw error;
     } finally {
       ctx.signal?.removeEventListener?.("abort", onAbort);
@@ -1268,7 +1273,7 @@ export class Upkeep {
     }
   }
 
-  /** Shuts down timers and listeners cleanly on workspace close. */
+  /** Shuts down timers and listeners on workspace close, and saves the runs it cuts off, a memory import's too. */
   close() {
     this.closed = true;
     if (this.tickTimer) {
@@ -1283,6 +1288,12 @@ export class Upkeep {
       entry.abort.abort(new Error("Workspace closing."));
     }
     this.activeRuns.clear();
+    // The workspace saves for the last time right after this, before the stopped sessions settle.
+    for (const run of this.sentRuns) {
+      try {
+        this.recordRun(run, new Error("Botkins is closing."), { stopped: true });
+      } catch {} // A full disk must not keep the workspace from closing.
+    }
     this.ws?.events?.off?.("turn", this._onTurnListener);
   }
 
