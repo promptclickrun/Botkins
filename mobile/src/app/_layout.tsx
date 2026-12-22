@@ -30,6 +30,7 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { loadProfile, useProfile } from "@/state/profile";
 import { loadFirstRun, useFirstRun } from "@/state/firstRun";
+import { FaceFlightLayer, useFlying } from "@/features/face/FaceFlight";
 import { openStage, resumesOver } from "@/features/firstRun/logic";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
@@ -197,6 +198,8 @@ export default function RootLayout() {
     statusBarStyle: theme.dark ? "light" : "dark",
   } as const;
   const isIOS = Platform.OS === "ios";
+  // A band flying into its chat, or back, is the whole change (src/features/face/FaceFlight.tsx).
+  const flying = useFlying();
   const leadingRail = railEdges(shape, I18nManager.isRTL).leading;
   const page = ({ route }: { route: { name: string } }) => ({
     ...pageBase,
@@ -267,7 +270,7 @@ export default function RootLayout() {
               <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
               {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
               <Stack.Screen name="face-profile" options={half} />
-              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
+              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, ...(flying ? { animation: "none" as const } : {}) }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
                   presentation: "transparentModal", headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false,
@@ -501,6 +504,7 @@ export default function RootLayout() {
           </DecisionBackdrop>
           </EdgeSwipeHost></DrawerMotion>
           {cover === "off" && (pathname === "/brief" || pathname === "/conversation" || pathname === "/face") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
+          <FaceFlightLayer top={shape.viewport.insets.top} />
           <ScreenShareBar />
           <ToastHost />
           </WindowRegion.Provider>

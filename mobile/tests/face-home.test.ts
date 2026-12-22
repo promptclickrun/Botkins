@@ -1,25 +1,27 @@
 // Face Home on the phone (src/features/face/FaceHome.tsx): the roster keeps the person's order and
 // each bot's band color, a tap opens that bot's Main chat, a hold opens its profile, and the menu
-// button opens the five places. Faces stay still, as in every list.
+// button opens the five places. What moves is in face-roster.test.ts and face-flight.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el } from "react";
-import { faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { act, createElement as el, Fragment } from "react";
+import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
 import { mount, phoneModule } from "./render-phone";
 
 const bots = [
-  { id: "a", name: "Glory", look: { head: "mallow", palette: "original" } },
+  { id: "a", name: "Glory", role: "Coding partner", look: { head: "mallow", palette: "original" } },
   { id: "b", name: "Orbit", look: { head: "orbit", palette: "original" } },
   { id: "c", name: "Clover", look: { head: "clover", palette: "original" } },
 ];
 
-function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } = {}) {
+function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number; rtl?: boolean; more?: boolean; left?: string } = {}) {
   const calls: string[] = [];
+  const reader = !!options.left;
   const bar: string[] = [];
   const blur: (() => void)[] = [];
   const passthrough = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
+  const focus: unknown[] = [];
   const chain = { delay: () => chain, duration: () => chain, easing: () => chain };
-  const { default: FaceHome } = phoneModule("../src/features/face/FaceHome", {
+  const { default: FaceHome, fitName, rosterCells } = phoneModule("../src/features/face/FaceHome", {
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "expo-font": { useFonts: () => [options.font ?? true] },
     "expo-router": {
@@ -29,14 +31,11 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
     "expo-status-bar": { setStatusBarStyle: (style: string) => bar.push(style) },
     "lucide-react-native": { Menu: "MenuIcon" },
     "react-native": {
-      ScrollView: passthrough("ScrollView"), View: passthrough("View"),
-      useWindowDimensions: () => ({ width: 390, height: 844 }),
+      View: "View", I18nManager: { isRTL: options.rtl ?? false },
+      AccessibilityInfo: { sendAccessibilityEvent: (_: unknown, what: string) => focus.push(what) },
+      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: options.fontScale ?? 1 }),
     },
-    "react-native-reanimated": {
-      __esModule: true, default: { View: passthrough("AnimatedView") }, FadeInDown: chain,
-      Easing: { bezier: () => (t: number) => t }, runOnJS: (fn: () => void) => fn,
-      useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (value: number) => value,
-    },
+    "react-native-reanimated": { __esModule: true, default: { View: passthrough("AnimatedView") }, FadeInDown: chain, Easing: { bezier: () => (t: number) => t } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
@@ -49,27 +48,35 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
     "@/state/prefs": { setPrefs: () => {}, usePrefs: { getState: () => ({}) } },
     "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
     "@/ui": {
-      BotAvatar: "BotAvatar", T: "T", useMotion: () => options.motion ?? false,
+      T: "T", useMotion: () => false,
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
+    "./BandFace": { BandFace: "BandFace" },
+    "./FaceFlight": {
+      flyToChat: ({ bot, go }: { bot: { id: string }; go: () => void }) => { calls.push("fly " + bot.id); go(); },
+      revealBand: (id: string) => calls.push("reveal " + id), takeLeft: () => { const id = options.left; options.left = undefined; return id; }, useFlightBand: () => {},
+    },
+    "./RosterWindow": {
+      useScreenReader: () => !!options.left || reader,
+      RosterWindow: ({ cells, render }: { cells: { id: string }[]; render: (cell: unknown, near: boolean) => never }) => el("Roster", { cells }, cells.map((cell) => el(Fragment, { key: cell.id }, render(cell, true)))),
+    },
+    "./tokens": { useMoreContrast: () => options.more ?? false },
   });
-  return { FaceHome, calls, bar, blur };
+  return { FaceHome, calls, bar, blur, focus, fitName, rosterCells };
 }
 
-test("Face Home shows the team in order, in each bot's band, with still faces and one state each", async (t) => {
+test("Face Home shows the team in order, in each bot's band, with one face and one state each", async (t) => {
   const { FaceHome } = load();
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const taps = tree.findAllByType("Tap" as never);
   const working = faceStatus("working", 0, undefined, 0).label;
-  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Glory, Free", "Orbit, 2 new answers", "Clover, " + working]);
+  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Glory, Coding partner, Free", "Orbit, 2 new answers", "Clover, " + working]);
   assert.equal(taps[0].props.style.backgroundColor, faceColors({ head: "mallow", palette: "original" }, "#888888").fill);
   assert.notEqual(taps[0].props.style.backgroundColor, taps[1].props.style.backgroundColor);
-  const avatars = tree.findAllByType("BotAvatar" as never);
-  assert.equal(avatars.length, 3);
-  assert.ok(avatars.every((avatar) => avatar.props.still === true), "faces in the roster do not animate");
+  assert.deepEqual(tree.findAllByType("BandFace" as never).map((face) => face.props.state), ["idle", "idle", "working"]);
 });
 
 test("holding a band opens that bot's profile, and a screen reader opens it without the hold", async (t) => {
@@ -89,13 +96,50 @@ test("holding a band opens that bot's profile, and a screen reader opens it with
   assert.deepEqual(calls, [profile("b"), profile("c")]);
 });
 
-test("tapping a band opens that bot's Main chat; Reduce Motion skips the growing band", async (t) => {
-  const { FaceHome, calls } = load({ motion: false });
+test("tapping a band flies into that bot's Main chat", async (t) => {
+  const { FaceHome, calls } = load();
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const taps = screen.root.root.findAllByType("Tap" as never);
   await act(async () => taps[1].props.onPress());
-  assert.deepEqual(calls, ["home b", "push /main"]);
+  assert.deepEqual(calls, ["fly b", "home b", "push /main"]);
+});
+
+test("text on a band is at full strength, and as strong as it can be with more contrast", async (t) => {
+  for (const more of [false, true]) {
+    const { FaceHome } = load({ more });
+    const screen = await mount(el(FaceHome));
+    t.after(screen.unmount);
+    const { fill } = faceColors({ head: "mallow", palette: "original" }, "#888888");
+    const words = screen.root.root.findAllByType("T" as never).slice(0, 2);
+    for (const word of words) {
+      assert.equal(word.props.style.opacity, undefined);
+      assert.ok(contrast(word.props.style.color, fill) >= (more ? 7 : 4.5));
+    }
+  }
+});
+
+test("larger type makes the bands taller and the roster scroll, and a long name stays inside its room", () => {
+  const { rosterCells, fitName } = load();
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  const usual = rosterCells(ids, 390, 844, 1, false), large = rosterCells(ids, 390, 600, 2, false);
+  assert.equal(usual.height, 844);
+  assert.ok(large.height > 600 && large.cells.every((cell: { paint: { height: number } }) => cell.paint.height >= 160));
+  assert.deepEqual(rosterCells(Array.from({ length: 100 }, (_, i) => "b" + i), 390, 844, 1, false).cells.map((c: { id: string }) => c.id), Array.from({ length: 100 }, (_, i) => "b" + i));
+  // A field of bands reads from the right in right-to-left text.
+  const [first, second] = rosterCells(ids, 860, 400, 1, true).cells;
+  assert.ok(first.paint.x > second.paint.x);
+  assert.equal(fitName("Proof", 40, 300, 1), 40);
+  assert.equal(fitName("Proof", 40, 300, 2), 80);
+  assert.ok(fitName("Donaudampfschifffahrt", 40, 200, 2) < 20);
+});
+
+test("coming back from a chat shows its band and puts a screen reader on it", async (t) => {
+  const { FaceHome, calls, focus } = load({ left: "b" });
+  const screen = await mount(el(FaceHome), { createNodeMock: () => ({}) } as never);
+  t.after(screen.unmount);
+  assert.deepEqual(calls, ["reveal b"]);
+  assert.deepEqual(focus, ["focus"]);
 });
 
 test("the menu button opens the five places and closes again", async (t) => {
@@ -127,7 +171,7 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   const router = { push: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
   const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
     "expo-router": { usePathname: () => at, router },
-    "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router } }),
+    "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
     "expo-font": { useFonts: () => [true] }, "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "react-native": { Modal: "Modal", ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },

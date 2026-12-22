@@ -21,6 +21,7 @@ import type { AvatarState } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { type AvatarFrame, isWorkingState, sampleAvatarFrame, seedFromName, STATE_META, typingDotSize } from "./avatarEngine";
 import { useAvatarMotion } from "./avatarMotion";
+import { faceBlinks, faceMove, firstMove } from "../../../desktop/src/shared/faceMoves";
 import { avatarBeat, avatarCanMove, avatarMotion, schedulePasses, scheduleRestPasses } from "./avatarRest";
 import { useOnShow } from "./useOnShow";
 
@@ -292,6 +293,12 @@ export type BotAvatarProps = {
   animated?: boolean;
   /** Hold the whole portrait still even if the screen or caller asks it to move. */
   still?: boolean;
+  /**
+   * Face Home's quiet way to move (desktop/src/shared/faceMoves.ts): a blink, and one small movement
+   * for what the bot is doing, with no effects and no dots. True while the face may move, which the
+   * caller knows from `useFaceMotion`.
+   */
+  calm?: boolean;
   /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -681,7 +688,72 @@ function AnimatedAvatar({
   return <View style={style}>{figure}</View>;
 }
 
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, still, style }: BotAvatarProps) {
+/** A face that blinks and now and then moves a little. Each pass is one short native animation. */
+function CalmAvatar({ look, clip, eyes, state, inner, style, on }: AvatarRenderProps & { on: boolean }) {
+  const { head, ink } = look;
+  const { left, right, y } = head;
+  const unit = inner / 256;
+  const lids = useAnimatedValue(1);
+  const phase = useAnimatedValue(0);
+  const move = faceMove(state);
+  const { blinkMs, firstBlinkMs } = avatarBeat(head.name);
+  const blinks = faceBlinks(state) && eyes !== "smile" && eyes !== "sleepy";
+  useLayoutEffect(() => {
+    if (!on || (!blinks && !move)) return;
+    const entry = trackResource("animation", "BotAvatar:calm", state);
+    const stops: (() => void)[] = [];
+    const pass = (value: Animated.Value, first: number, every: number, animation: Animated.CompositeAnimation, rest: number) => {
+      const stop = schedulePasses(first, every, () => {
+        entry.bump();
+        value.setValue(rest);
+        animation.start();
+      });
+      stops.push(() => {
+        stop();
+        animation.stop();
+        value.setValue(rest);
+      });
+    };
+    if (blinks) pass(lids, firstBlinkMs, blinkMs, Animated.sequence([
+      Animated.timing(lids, { ...nativeTiming, toValue: 0.09, duration: blinkMs * 0.02, easing: ease }),
+      Animated.timing(lids, { ...nativeTiming, toValue: 0.09, duration: blinkMs * 0.006 }),
+      Animated.timing(lids, { ...nativeTiming, toValue: 1, duration: blinkMs * 0.024, easing: ease }),
+    ]), 1);
+    if (move) pass(phase, firstMove(move, seedFromName(head.name)), move.every, Animated.timing(phase, { ...nativeTiming, toValue: 1, duration: move.duration, easing: Easing.linear }), 0);
+    return () => {
+      for (const stop of stops) stop();
+      entry.release();
+    };
+  }, [on, blinks, move, blinkMs, firstBlinkMs, lids, phase, head.name, state]);
+
+  const moving = useMemo(() => {
+    if (!move) return null;
+    const track = <P extends readonly number[]>(points: readonly P[], value: (point: P) => number | string) =>
+      phase.interpolate({ inputRange: points.map(([at]) => at), outputRange: points.map(value) as number[] });
+    return {
+      head: { transform: [{ translateY: track(move.head, ([, dy]) => dy! * unit) }, { rotate: track(move.head, ([, , turn]) => `${turn}deg`) }] },
+      eyes: { transform: [{ translateX: track(move.eyes, ([, dx]) => dx! * unit) }, { translateY: track(move.eyes, ([, , dy]) => dy! * unit) }, { scaleY: track(move.eyes, ([, , , open]) => open!) }] },
+    };
+  }, [move, phase, unit]);
+
+  const { open, drawn, place } = eyeMarks(look, eyes);
+  if (clip.mouth) drawn.push(<Path key="mouth" transform={`translate(${(left + right) / 2} ${y + 17})`} d={MOUTHS[clip.mouth]} fill={clip.mouth === "laugh" ? ink : "none"} stroke={ink} strokeWidth={3} strokeLinecap="round" />);
+  const eyeLine = { transformOrigin: `50% ${((head.ty + head.scale * y) / 256) * 100}%` };
+  const marks = (what: ReactNode[]) => <Svg width={inner} height={inner} viewBox={BOX} style={fill}><G transform={place}>{what}</G></Svg>;
+  return (
+    <View style={style}>
+      <Animated.View style={[{ width: inner, height: inner, transformOrigin: "50% 67.19%" }, moving?.head]}>
+        <Head look={look} size={inner} />
+        <Animated.View style={[fill, eyeLine, moving?.eyes]} pointerEvents="none">
+          {drawn.length > 0 && marks(drawn)}
+          {open.length > 0 && <Animated.View style={[fill, eyeLine, { transform: [{ scaleY: lids }] }]}>{marks(open)}</Animated.View>}
+        </Animated.View>
+      </Animated.View>
+    </View>
+  );
+}
+
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated: asked, still, calm, style }: BotAvatarProps) {
   const screenMoves = useAvatarMotion();
   const animations = usePrefs((prefs) => prefs.avatarAnimations);
   const installed = useFaces();
@@ -691,10 +763,12 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
   const clip: BotkinClip = CLIPS[CLIP_FOR[state] ?? "idle"];
   const eyes = clip.eyes === "oval" ? look.eyes : clip.eyes;
   const reducedMotion = useReducedMotion();
-  const moves = !still && avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
+  // A sleeping face is still wherever it is drawn.
+  const moves = !still && avatarMotion[state] !== "still" && avatarCanMove(animations, reducedMotion, asked ?? screenMoves);
   const working = isWorkingState(state);
   const dots = working ? typingDotSize(size) : null;
 
+  if (calm !== undefined) return <CalmAvatar look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={null} style={style} on={calm} />;
   const Portrait = moves ? AnimatedAvatar : StillAvatar;
   return <Portrait look={look} clip={clip} eyes={eyes} state={state} inner={size} dots={dots} style={style} />;
 });

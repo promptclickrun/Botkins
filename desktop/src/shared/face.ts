@@ -27,6 +27,8 @@ export const FACE_MOTION = {
   fold: 380,
   reduced: 100,
   ease: "cubic-bezier(.2,.8,.22,1)",
+  /** The same curve for the phone. */
+  bezier: [0.2, 0.8, 0.22, 1],
   /** Holding a band this long opens the bot's profile instead of its chat. */
   hold: 460,
   /** Moving the pointer further than this cancels a hold. */
