@@ -8,8 +8,7 @@
 // bands near the screen are mounted (RosterWindow.tsx). The band you pressed grows into its chat and
 // its face goes to the header (FaceFlight.tsx), unless Animations is off or Reduce Motion is on.
 import { useFonts } from "expo-font";
-import { type Href, router, useFocusEffect } from "expo-router";
-import { setStatusBarStyle } from "expo-status-bar";
+import { type Href, router, Stack, useFocusEffect } from "expo-router";
 import { Menu } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, I18nManager, View, type ViewInstance, useWindowDimensions } from "react-native";
@@ -112,16 +111,17 @@ export default function FaceHome() {
 }
 
 /**
- * The bands keep their colors in dark mode, so the clock and battery take the first band's ink
- * while Home is in front, and the app's own style again when a chat or place covers it.
+ * The bands keep their colors in dark mode, so the clock and battery take the first band's ink. It is
+ * the screen's own option, which wins over the app's style on both platforms and ends with the screen.
  */
 function StatusInk({ ink }: { ink: string }) {
-  const style = contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light";
-  useFocusEffect(useCallback(() => {
-    setStatusBarStyle(style, true);
-    return () => setStatusBarStyle("auto", true);
-  }, [style]));
-  return null;
+  return <Stack.Screen options={{ statusBarStyle: contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
+}
+
+/** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */
+export function HomeInk() {
+  const first = homeBots(useBots(), useWorkAccess())[0];
+  return first ? <StatusInk ink={faceColors(lookOf(first), colorOf(first)).ink} /> : null;
 }
 
 type Cell = RosterCell & { index: number; hero: boolean; /** On the top edge, under the clock. */ first: boolean };

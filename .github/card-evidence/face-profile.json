@@ -6,5 +6,13 @@
     "test": "mobile/tests/face-attention.test.ts",
     "action": "Open the list with a live approval from the host's queue. Press Respond, then press Approve twice in the review sheet. Open the list again with the host's next state.",
     "outcome": "The glance has no approve button. One answer goes out with the original request ID, the chat gets one receipt, the turn continues once, and the list no longer shows the request. Component test only: the native review sheet over Main and over the profile sheet is not yet checked on iOS or Android."
+  },
+  {
+    "source": "mobile/src/features/chat/RequestPanel.tsx",
+    "client": "Phone",
+    "route": "The request card drawn in a page that scrolls, as the bot profile, Main chat's waiting list and a subagent's page draw it > a long question",
+    "test": "mobile/tests/face-profile.test.ts",
+    "action": "Lay out the real request panel by itself with a long summary and a ten-part question, 358 points wide, with 464 points given as the room for its review.",
+    "outcome": "The card grows past 464 points and its Respond button stays inside it. Before the fix the card stopped at 464 points and cut Respond off. Layout test of the panel only: the full pages and the review sheet's height are not yet checked on a device."
   }
 ]
