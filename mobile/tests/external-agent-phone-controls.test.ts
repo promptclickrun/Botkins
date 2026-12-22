@@ -508,6 +508,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
 
   let guarded = false;
   const { default: TaskEditor } = phoneModule("../src/features/work/TaskEditor", {
+    "@/features/bots/FaceScroll": { FaceScroll: "FaceScroll" }, "@/features/face/FacePage": { FacePage: ({ actions, children }) => el("Page", null, actions, children) },
     ...base,
     "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "@/ui/useDraftExit": { useDraftExit: (dirty: boolean) => { guarded = dirty; return { finish: () => { guarded = false; } }; } },
@@ -590,7 +591,7 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
   await act(async () => assigneeAlfie.props.onPress());
   assert.equal(root.findAllByProps({ label: "Juniper (revoked)" }).length, 0);
 
-  await act(async () => root.findByType("Sheet").props.onAction());
+  await act(async () => root.findByProps({ title: "Save" }).props.onPress());
   assert.equal(saved.length, 1);
   const payload = saved[0] as { assignee: sharedTaskViews.TaskActor | null; reviewers: sharedTaskViews.TaskActor[] };
   assert.deepEqual(payload.assignee, { kind: "bot", id: "alfie" });

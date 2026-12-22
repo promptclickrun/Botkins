@@ -1,34 +1,8 @@
-// Pure helpers for the phone bot page: settings group definitions, activity rows, and counts.
+// What a bot's page says it is doing, did and will do.
 // No React Native imports, so mobile/tests/bot-page-groups.test.ts runs it directly under tsx.
-import type { ChatSchedule, ChatSummary, Panel, RunSummary } from "@/link/types";
+import type { ChatSchedule, ChatSummary, RunSummary } from "@/link/types";
 import type { QuietLive } from "@/state/store";
 import { ago, cadenceLabel, upcoming } from "@/state/time";
-
-export type BotPageTab = "activity" | "settings";
-
-export const BOT_PAGE_TABS: { value: BotPageTab; label: string }[] = [
-  { value: "activity", label: "Activity" },
-  { value: "settings", label: "Settings" },
-];
-
-export type BotSettingsGroupId = "brain" | "knowledge" | "actions" | "safety" | "advanced" | "manage";
-
-export type BotSettingsGroupSpec = {
-  id: BotSettingsGroupId;
-  /** Visible section label. Null for the first group, which renders a Brain icon instead of text. */
-  label: string | null;
-  accessibilityLabel: string;
-};
-
-/** Ordered groups for the phone bot Settings segment. Never uses Knows, Does, or Rules. */
-export const BOT_SETTINGS_GROUPS: readonly BotSettingsGroupSpec[] = [
-  { id: "brain", label: null, accessibilityLabel: "Brain" },
-  { id: "knowledge", label: "Knowledge", accessibilityLabel: "Knowledge" },
-  { id: "actions", label: "Actions", accessibilityLabel: "Actions" },
-  { id: "safety", label: "Safety", accessibilityLabel: "Safety" },
-  { id: "advanced", label: "Advanced", accessibilityLabel: "Advanced" },
-  { id: "manage", label: "Manage", accessibilityLabel: "Manage" },
-] as const;
 
 export type BotActivityKind = "active" | "completed" | "upcoming" | "chat";
 
@@ -236,14 +210,4 @@ export function buildBotActivity({
     upcoming: upcomingRows,
     all: [...activeRows, ...trimmedRecent, ...upcomingRows],
   };
-}
-
-/** Count of non-hidden Today panels owned by a bot. */
-export function botPanelCount(panels: readonly Pick<Panel, "botId" | "hidden">[] | undefined, botId: string): number {
-  if (!panels) return 0;
-  let count = 0;
-  for (const panel of panels) {
-    if (panel.botId === botId && !panel.hidden) count++;
-  }
-  return count;
 }

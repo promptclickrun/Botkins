@@ -1,8 +1,7 @@
-// Arranging in Spaces, with no edit mode: dragging pinned spaces in the side menu, dragging a panel
-// to another slot on a space's page, and pulling a panel's corner to Small, Wide or Tall. The order
-// and the sizes are kept on the computer. The pure parts (where things land, what a pull snaps to)
-// are in spaces.ts. Dragging follows useBotDrag.tsx: the browser's own drag
-// and drop, with a line or a slot where it lands.
+// Arranging in Spaces, with no edit mode: dragging a panel to another slot on a space's page, and
+// pulling a panel's corner to Small, Wide or Tall. The order and the sizes are kept on the computer.
+// The pure parts (where things land, what a pull snaps to) are in spaces.ts. Dragging is the browser's
+// own, with a line or a slot where it lands.
 import { useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { panelDrop, PANEL_SIZES, snapSize, stepSize, type PanelSize } from "./spaces";
 

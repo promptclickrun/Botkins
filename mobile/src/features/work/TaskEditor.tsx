@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { A2uiSurface } from "@/features/chat/A2uiSurface";
 import { statusSurface } from "../../../../desktop/src/shared/statusSurface";
 import { panelText } from "../../../../desktop/src/shared/legacyCard";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, type TextInputInstance, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, type TextInputInstance, View } from "react-native";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { documentPickerModule } from "@/features/chat/native";
 import { MAX_FILES, upload } from "@/features/chat/uploads";
@@ -59,12 +59,13 @@ import {
   radius,
   Row,
   Segmented,
-  Sheet,
   space,
   T,
   Tap,
   useTheme,
 } from "@/ui";
+import { FaceScroll } from "@/features/bots/FaceScroll";
+import { FacePage, leaveFacePage } from "@/features/face/FacePage";
 import { STATUS_LABEL, STATUS_TONE } from "./bits";
 import {
   actorDisplayName,
@@ -103,9 +104,11 @@ const REVIEW_RULES: { value: TaskReviewRule; label: string }[] = [
 ];
 
 export default function TaskEditor() {
-  const { id, kind, projectId, parentId } = useLocalSearchParams<{
+  const { id, kind, botId, projectId, parentId } = useLocalSearchParams<{
     id: string;
     kind?: string;
+    /** Whose page New task was pressed on: the task starts as that bot's. */
+    botId?: string;
     projectId?: string;
     parentId?: string;
   }>();
@@ -113,12 +116,13 @@ export default function TaskEditor() {
   const synced = useApp((state) => state.synced);
   const task = tasks?.find((item) => item.id === id);
   if (id !== "new" && !task)
-    return <Sheet title="Task">{synced ? <EmptyState title="This task is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
+    return <FacePage title="Task">{synced ? <EmptyState title="This task is gone" action="Go back" onAction={leaveFacePage} /> : <Loading />}</FacePage>;
   return (
     <Editor
       key={task?.id ?? "new-" + (kind ?? "task") + "-" + (parentId ?? "")}
       task={task}
       initialKind={kind === "epic" ? "epic" : "task"}
+      initialBotId={botId || null}
       initialProjectId={projectId || null}
       initialParentId={parentId || null}
     />
@@ -342,11 +346,13 @@ function ReviewerChips({
 function Editor({
   task,
   initialKind,
+  initialBotId,
   initialProjectId,
   initialParentId,
 }: {
   task?: BotTask;
   initialKind: TaskKind;
+  initialBotId: string | null;
   initialProjectId: string | null;
   initialParentId: string | null;
 }) {
@@ -416,7 +422,7 @@ function Editor({
   const details = useRef<TextInputInstance>(null);
   // Keep existing work and inherited assignments visible. A fresh task starts with the essentials.
   const [moreOptions, setMoreOptions] = useState(!!task || initialKind === "epic" || !!initialParentId || !!initialProjectId);
-  const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : null);
+  const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : initialBotId ? { kind: "bot", id: initialBotId } : null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
     task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
   );
@@ -651,13 +657,12 @@ function Editor({
   );
 
   return (
-    <Sheet
+    <FacePage
       title={task ? `${taskShortKey(task)} · ${isEpic ? "Epic" : "Task"}` : isEpic ? "New epic" : "New task"}
-      action={locked ? undefined : task ? "Save" : "Add"}
-      onAction={() => void save()}
-      actionDisabled={!ready}
-      actionLoading={saving}
+      scroll={false}
+      actions={locked ? undefined : <Button title={task ? "Save" : "Add"} disabled={!ready} loading={saving} onPress={() => void save()} />}
     >
+      <FaceScroll>
       {task && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
           <Badge
@@ -1119,7 +1124,8 @@ function Editor({
 
       {task?.status === "working" && !!task.chatId && <StopExternalTask chatId={task.chatId} />}
       {task && <TaskRows task={task} readOnly={readOnly} exit={exit} />}
-    </Sheet>
+      </FaceScroll>
+    </FacePage>
   );
 }
 

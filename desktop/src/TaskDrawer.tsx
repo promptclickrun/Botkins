@@ -67,6 +67,8 @@ export type TaskDraft = {
   kind?: TaskKind;
   projectId?: string;
   parentId?: string;
+  /** Who a new task goes to at first; the primary bot without one. */
+  botId?: string;
 };
 
 function encodeActor(actor: TaskActor | null | undefined): string {
@@ -217,7 +219,7 @@ export function TaskDrawer({
       setStatus(editing.status);
       setProjectId(editing.projectId ?? parentEpic?.projectId ?? "");
       setParentId(k === "epic" ? "" : (editing.parentId ?? ""));
-      const defaultBot = state.bots[0]?.id;
+      const defaultBot = editing.botId ?? state.bots[0]?.id;
       setAssignee(k === "epic" ? null : (defaultBot ? { kind: "bot", id: defaultBot } : null));
       setOrchestrator(parentEpic ? effectiveOrchestrator(parentEpic) : null);
       setReviewers(null);

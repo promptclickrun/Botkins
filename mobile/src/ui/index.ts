@@ -21,7 +21,7 @@ export { HoldMenu } from "./HoldMenu";
 export { linkChoices, MessageHold, useMessageLink } from "./LinkHold";
 export { prefetchFrame } from "./frameCache";
 export { type FrameState, HtmlFrame } from "./HtmlFrame";
-export { Group, type GroupProps, IconTile, Label, Row, switchColors } from "./List";
+export { Group, type GroupProps, IconTile, Label, PlainRows, Row, switchColors } from "./List";
 export { LOADING_GRID_DELAY_MS, LoadingGrid, type LoadingGridProps } from "./LoadingGrid";
 export { Markdown, type PathLinks } from "./Markdown";
 export { Mascot, MascotPair } from "./Mascot";

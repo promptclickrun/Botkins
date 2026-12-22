@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moveBot } from "../src/moveBot.ts";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
 import { defaultThreadProject, projectRef } from "../src/threadProject.ts";
 import { scopeRemoteSnapshot } from "../desktop/unified-hosts.mjs";
@@ -16,14 +15,6 @@ test("old unpicked Steps defaults become Folded and later explicit choices stay"
   assert.equal(settleChatDisplay({steps:"every", stepsPicked:true}, true).foldFinishedSteps, false);
   assert.equal(settleChatDisplay({steps:"open", stepsPicked:true}, true).steps, "open");
   assert.equal(settleChatDisplay({steps:"open"}, true).foldFinishedSteps, false);
-});
-
-test("a drop keeps the primary and hidden bots, supports both edges and empty sections", () => {
-  const bots = ["p","a","b","hidden","c"].map(id => ({id, hidden:id === "hidden", pinned:id === "c"}));
-  assert.equal(moveBot(bots,"p",{pinned:true,sectionId:null}), null);
-  assert.deepEqual(moveBot(bots,"a",{pinned:true,sectionId:null},"c",true).ids, ["p","b","hidden","c","a"]);
-  assert.deepEqual(moveBot(bots,"c",{pinned:false,sectionId:null},"a",false).ids, ["p","c","a","b","hidden"]);
-  assert.deepEqual(moveBot(bots,"a",{pinned:false,sectionId:"empty"}).flags, {pinned:false,sectionId:"empty"});
 });
 
 test("turn text before a step is kept and cumulative finals do not repeat it", () => {

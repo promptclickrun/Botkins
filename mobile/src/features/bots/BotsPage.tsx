@@ -1,0 +1,252 @@
+// Bots (/bots, the menu's first place): find, make, put in order and manage the person's bots. A tap
+// opens a bot's Main chat, as on Home; Manage opens its space; a hold opens its menu. The order only
+// changes under Edit order, so a scroll or a tap can never move a bot. Faces are still, as in every list.
+import { MenuView } from "@react-native-menu/menu";
+import { router, useNavigation } from "expo-router";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, Pin, PinOff, Plus, SlidersHorizontal } from "lucide-react-native";
+import { memo, useMemo, useRef, useState } from "react";
+import { FlatList, StyleSheet, View } from "react-native";
+import { colorOf, lookOf } from "@/data/botLook";
+import { openBotChat } from "@/features/chat/open";
+import { useAttentionCount } from "@/features/face/useFaceAttention";
+import { openFace } from "@/features/face/FaceHome";
+import { useFaceType } from "@/features/face/tokens";
+import { FacePage } from "@/features/face/FacePage";
+import { BotMenu } from "@/features/home/BotBoard";
+import { canUseChat } from "@/features/home/homeBot";
+import { useHeldOrder } from "@/features/home/useHeldOrder";
+import { useWorkAccess, useWorkViewers } from "@/features/home/useWorkAccess";
+import type { Bot, Section } from "@/link/types";
+import { useBotActivity, useBots, useCan, useCanArrange, useChats, useMember, usePart } from "@/state/hooks";
+import { api, attempt, wake } from "@/state/link";
+import { useApp } from "@/state/store";
+import { BotAvatar, Button, EmptyState, Field, IconButton, LinkBanner, Loading, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { type FaceActivity, faceColors } from "../../../../desktop/src/shared/face";
+import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
+import { useFaceInsets } from "./FaceScroll";
+import { botHref, manageHref } from "./links";
+import { runSectionAction, sectionActions, toggleHidden } from "./menus";
+import { savePrimary, takeovers, usePrimary } from "./primary";
+import { type RosterItem, rosterItems, stepRoster, visibleRoster } from "./roster";
+
+const AVATAR = 56;
+const keyOf = (item: RosterItem) => item.key;
+
+export default function BotsPage() {
+  const all = useBots();
+  const access = useWorkAccess();
+  const { botHosts } = useWorkViewers();
+  const canCreate = botHosts.length > 0;
+  const canArrange = useCanArrange();
+  const member = useMember();
+  const sections = usePart("sections");
+  const chats = useChats();
+  const { shown, carry } = useHeldOrder(all);
+  const [query, setQuery] = useState("");
+  const [asked, setEditing] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const editing = asked && canArrange;
+
+  const visible = useMemo(() => visibleRoster(shown, access), [shown, access]);
+  const hidden = useMemo(() => shown.filter((bot) => bot.hidden), [shown]);
+  const { items, groups } = useMemo(() => rosterItems({ visible, hidden, sections, query, showHidden }), [visible, hidden, sections, query, showHidden]);
+  // Read once for the list: thirty rows must not each go through every chat.
+  const talk = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const chat of chats) {
+      map.set(chat.botId, Math.max(map.get(chat.botId) ?? 0, chat.time));
+    }
+    return map;
+  }, [chats]);
+
+  // Rows keep one set of callbacks, which read the list as it is when they are pressed.
+  const now = useRef({ shown, visible, groups, carry, access });
+  now.current = { shown, visible, groups, carry, access };
+  const [acts] = useState(() => ({
+    open: (bot: Bot) => {
+      const viewer = now.current.access(bot.id);
+      if (!viewer || !canUseChat(viewer)) router.push(botHref(bot.id));
+      // Home never shows a hidden bot, so its chat opens by itself.
+      else if (bot.hidden) void openBotChat(bot.id, "main");
+      else openFace(bot.id);
+    },
+    step: (bot: Bot, by: -1 | 1) => {
+      const { shown, visible, groups, carry } = now.current;
+      const plan = stepRoster(shown, visible, groups, bot, by);
+      if (plan) carry(bot.id, { order: plan.order }, plan.send);
+    },
+    pin: (bot: Bot) => now.current.carry(bot.id, { flags: { pinned: !bot.pinned } }),
+  }));
+
+  const profile = !!useNavigation().getState()?.routeNames.includes("face-profile");
+  const primaryId = all[0]?.id;
+  const searching = !!query.trim();
+  const renderItem = ({ item }: { item: RosterItem }) => {
+    if (item.kind === "head") return <Heading title={item.title} section={item.section} />;
+    if (item.kind === "hidden") return <HiddenRow count={item.count} open={showHidden} toggle={() => setShowHidden(!showHidden)} />;
+    const { bot } = item;
+    const last = talk.get(bot.id);
+    // Moving within a search or among hidden bots would have no place to show.
+    const moves = editing && !searching && !bot.hidden;
+    return (
+      <BotLine bot={bot} last={last} editing={editing} acts={acts}
+        up={moves && !!stepRoster(shown, visible, groups, bot, -1)} down={moves && !!stepRoster(shown, visible, groups, bot, 1)}
+        keepShown={bot.id === primaryId && !member} profile={profile} />
+    );
+  };
+  const insets = useFaceInsets();
+  return (
+    <FacePage title="Bots" scroll={false} actions={<>
+      {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setEditing(!editing)} />}
+      {canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
+    </>}>
+      <FlatList data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
+        initialNumToRender={12} windowSize={7} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="never" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ ...insets, paddingTop: space.sm }}
+        ListHeaderComponent={
+          <View style={{ gap: space.lg, paddingBottom: space.md }}>
+            <LinkBanner />
+            <PrimaryNotice />
+            {all.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Find a bot" accessibilityLabel="Find a bot" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
+          </View>
+        }
+        ListEmptyComponent={<Nobody canCreate={canCreate} searching={searching} clear={() => setQuery("")} />} />
+    </FacePage>
+  );
+}
+
+function Nobody({ canCreate, searching, clear }: { canCreate: boolean; searching: boolean; clear: () => void }) {
+  const synced = useApp((state) => state.synced);
+  const link = useApp((state) => state.link);
+  const computer = useApp((state) => state.pairing?.name) ?? "your computer";
+  const member = useMember();
+  if (searching) return <EmptyState title="No bot matches" action="Clear search" onAction={clear} />;
+  if (link === "revoked") return <EmptyState title={"This phone was removed from " + computer} action="Open settings" onAction={() => router.push("/settings/desktop")} />;
+  if (link === "offline") return <EmptyState title={"Can't reach " + computer} text="Your bots are on it. Check that it is on and Botkins is open." action="Try again" onAction={() => void wake()} />;
+  if (!synced) return <Loading />;
+  if (member && !canCreate) return <EmptyState title="No bots are shared with you" text="Ask the owner to share one." action="Your access" onAction={() => router.push("/settings/team")} />;
+  return <EmptyState title="No bots yet" action={canCreate ? "Create a bot" : undefined} onAction={canCreate ? () => router.push("/bot/new") : undefined} />;
+}
+
+/** The primary bot is gone, or can't be reached. A new one is only ever the person's own choice. */
+function PrimaryNotice() {
+  const { status, kept } = usePrimary();
+  const bots = useBots();
+  const canManage = useCan("agents", "manage");
+  const host = useApp((state) => state.pairing?.serverId ?? null);
+  const [busy, setBusy] = useState<string>();
+  if (!status || !kept) return null;
+  if (status.kind === "away") return <T variant="callout" color="muted">{status.name + " is on " + (status.computer ?? "a computer") + ", which is offline."}</T>;
+  if (status.kind !== "missing") return null;
+  // Someone who can't change the first bot can still say the one the computer put there will do.
+  const choices = canManage ? takeovers(bots, kept.id, host) : bots.filter((bot) => bot.id === status.next);
+  const choose = async (bot: Bot) => {
+    setBusy(bot.id);
+    if (!canManage || (await attempt(api.makePrimary(bot.id).then(() => true), bot.name + " is first now"))) savePrimary(bot);
+    setBusy(undefined);
+  };
+  return (
+    <View accessibilityLiveRegion="polite" style={{ gap: space.sm }}>
+      <T variant="callout" weight="600">{status.name + " isn't here any more. Choose your primary bot."}</T>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+        {choices.map((bot) => (
+          <Button key={bot.id} title={bot.name} variant="secondary" size="sm" style={{ minHeight: 44 }} loading={busy === bot.id} disabled={!!busy} accessibilityLabel={"Make " + bot.name + " primary"} onPress={() => void choose(bot)} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function Heading({ title, section }: { title: string; section?: Section }) {
+  const { colors } = useTheme();
+  const { fontFamily, fontWeight } = useFaceType().display;
+  const prompt = useTextPrompt();
+  const sections = usePart("sections") ?? [];
+  const canManage = useCan("agents", "manage");
+  const member = useMember();
+  return (
+    <View style={{ minHeight: 52, paddingTop: space.sm, flexDirection: "row", alignItems: "center" }}>
+      <T variant="title3" accessibilityRole="header" style={{ flex: 1, fontFamily, fontWeight }}>{title}</T>
+      {section && canManage && !member && (
+        <MenuView title={section.name} actions={sectionActions(sections, section)} onPressAction={({ nativeEvent }) => runSectionAction(sections, section, nativeEvent.event, prompt.ask)}>
+          <View accessible accessibilityRole="button" accessibilityLabel={"Options for section " + section.name} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+            <Ellipsis size={20} color={colors.muted} />
+          </View>
+        </MenuView>
+      )}
+      {prompt.node}
+    </View>
+  );
+}
+
+function HiddenRow({ count, open, toggle }: { count: number; open: boolean; toggle: () => void }) {
+  const { colors } = useTheme();
+  const Fold = open ? ChevronDown : ChevronRight;
+  return (
+    <Tap onPress={toggle} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={"Hidden bots, " + count}
+      style={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+      <T variant="callout" color="muted" style={{ flex: 1 }}>{"Hidden · " + count}</T>
+      <Fold size={20} color={colors.muted} />
+    </Tap>
+  );
+}
+
+type Acts = { open: (bot: Bot) => void; step: (bot: Bot, by: -1 | 1) => void; pin: (bot: Bot) => void };
+
+/** One bot. Its activity hook keeps a working bot's line current without drawing the others again. */
+const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown, profile, acts }: {
+  bot: Bot; last?: number; editing: boolean; up: boolean; down: boolean;
+  /** The owner's primary bot, which the computer refuses to hide. */
+  keepShown: boolean;
+  /** Whether this app has the profile panel. */
+  profile: boolean;
+  acts: Acts;
+}) {
+  const { colors } = useTheme();
+  const activity = useBotActivity(bot.id) as FaceActivity;
+  const unified = useApp((state) => state.unified);
+  // The same words and face as its band on Home.
+  const { status, pose } = attentionStatus(activity, useAttentionCount(bot.id), last, Date.now());
+  const { fill } = useMemo(() => faceColors(lookOf(bot), colorOf(bot)), [bot]);
+  const line = [status.label, bot.role, unified && bot.hostName].filter(Boolean).join(" · ");
+  const body = (
+    <>
+      <View style={{ width: AVATAR, height: AVATAR, borderRadius: 18, backgroundColor: fill, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+        <BotAvatar bot={bot} size={AVATAR - 8} state={pose} still />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <T variant="headline" numberOfLines={2}>{bot.name}</T>
+        <T variant="footnote" color={status.tone === "needs" ? "warning" : "muted"} numberOfLines={2}>{line}</T>
+      </View>
+    </>
+  );
+  const shape = { flex: 1, minWidth: 0, minHeight: 76, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm } as const;
+  const divider = { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line } as const;
+  if (editing)
+    return (
+      <View style={divider}>
+        <View style={shape}>{body}</View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", paddingLeft: AVATAR, paddingBottom: space.sm }}>
+          <IconButton icon={ArrowUp} size={48} label={"Move " + bot.name + " up"} disabled={!up} onPress={() => acts.step(bot, -1)} />
+          <IconButton icon={ArrowDown} size={48} label={"Move " + bot.name + " down"} disabled={!down} onPress={() => acts.step(bot, 1)} />
+          <IconButton icon={bot.pinned ? PinOff : Pin} size={48} label={(bot.pinned ? "Unpin " : "Pin ") + bot.name} onPress={() => acts.pin(bot)} />
+          <IconButton icon={bot.hidden ? Eye : EyeOff} size={48} label={(bot.hidden ? "Show " : "Hide ") + bot.name} disabled={keepShown && !bot.hidden} onPress={() => toggleHidden(bot)} />
+        </View>
+      </View>
+    );
+  return (
+    <View style={{ ...divider, flexDirection: "row", alignItems: "center" }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <BotMenu bot={bot}>
+          <Tap onPress={() => acts.open(bot)} feel="select" sink={0.98} hitSlop={0} accessibilityRole="button" accessibilityLabel={bot.name + ", " + line} accessibilityHint="Opens Main chat. Hold for more." style={shape}>{body}</Tap>
+        </BotMenu>
+      </View>
+      <Tap onPress={() => router.push(manageHref(bot.id, profile))} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Manage " + bot.name}
+        style={{ minHeight: 48, minWidth: 48, paddingLeft: space.md, alignItems: "center", justifyContent: "center", gap: 2 }}>
+        <SlidersHorizontal size={22} color={colors.ink} strokeWidth={1.9} />
+        <T variant="caption" color="muted" maxFontSizeMultiplier={1.4}>Manage</T>
+      </Tap>
+    </View>
+  );
+});

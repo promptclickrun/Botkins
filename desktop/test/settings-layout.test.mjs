@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHILDREN, GROUPS, SECTION_TEXT, botViewFor, searchPages, pageMatches, parentOf, sectionFor, quietRanges } from "../src/settingsLayout.ts";
-import { activityRows, activityWhen, BOT_DETAILS, BOT_GROUPS, detailForView } from "../src/botPageModel.ts";
+import { activityRows, activityWhen, detailForView } from "../src/botPageModel.ts";
 
 const all = GROUPS.flatMap((g) => g.ids);
 const pages = (id) => CHILDREN[id] ?? [id];
@@ -87,12 +87,7 @@ test("Settings.tsx draws no Bots section and no harness in General", () => {
   assert.ok(!general.includes("<ClaudeArtifactsSettings"));
 });
 
-test("the bot page's groups use the owner's words", () => {
-  assert.deepEqual([...BOT_GROUPS], ["Brain", "Knowledge", "Actions", "Safety", "Advanced"]);
-  assert.equal(BOT_DETAILS.apps, "Actions", "Apps & Skills is one row under Actions");
-  assert.equal(BOT_DETAILS.tools, "Advanced", "Tool loading is under Advanced");
-  assert.equal(BOT_DETAILS.memory, "Knowledge");
-  assert.equal(BOT_DETAILS.access, "Safety");
+test("an older Settings view opens its row of Edit bot", () => {
   assert.equal(detailForView("capabilities"), "apps");
   assert.equal(detailForView("tools"), "tools");
   assert.equal(detailForView(undefined), undefined);

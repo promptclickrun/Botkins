@@ -2,7 +2,7 @@
 // as cards (PanelTile: a title and the one thing each says, nothing running) until the person sets
 // the space to Open; then small ones sit two up and an app runs right in its card.
 import { Maximize2 } from "lucide-react-native";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { FeedBriefHeader, ItemCard } from "@/features/today/Today";
 import { FollowingUp } from "@/features/today/FollowingUp";
@@ -13,7 +13,7 @@ import { myself } from "@/features/chat/people";
 import { useBots, useCan, useCapability, usePart } from "@/state/hooks";
 import { ago } from "@/state/time";
 import { offlineComputersNote } from "@/state/unified";
-import { Badge, Blocks, BotAvatar, Button, Dot, EmptyState, lift, Loading, Mascot, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
+import { Badge, Blocks, BotAvatar, Button, Dot, EmptyState, lift, Loading, Mascot, PlainRows, radius, Segmented, space, T, Tap, TwoUp, useShape, useTheme } from "@/ui";
 import { markItemSeen, markSeen, openNewPanel, openPanel, panelState, setSpaceOpen, usePanelSqliteSupported, useSeenMarks, useSpaceContent, useSpaceOpen } from "./data";
 import { changedLine, changedSince, isApp, lastLine, panelRows } from "./logic";
 import { PanelTile } from "./PanelTile";
@@ -26,6 +26,7 @@ const VIEWS: { value: "cards" | "open"; label: string }[] = [
 function Card({ children, highlighted = false }: { children: ReactNode; highlighted?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
+  if (useContext(PlainRows)) return <View style={{ flex: 1, minWidth: 0, paddingVertical: space.lg, gap: space.md, borderBottomWidth: highlighted ? 2 : StyleSheet.hairlineWidth, borderBottomColor: highlighted ? colors.accent : colors.line }}>{children}</View>;
   return (
     <View
       style={[

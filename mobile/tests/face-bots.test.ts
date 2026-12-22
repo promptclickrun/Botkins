@@ -1,0 +1,314 @@
+// The Bots page, a bot's own space, Edit bot and the old links that now lead there (src/features/bots).
+// The store, the roles and the shared rules are real; native views and other features' lists are stubs.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el, type ReactNode } from "react";
+import { can } from "../src/state/team";
+import { useApp } from "../src/state/store";
+import { homeBots } from "../src/features/home/homeBot";
+import { mount, phoneModule } from "./render-phone";
+
+type Any = Record<string, any>;
+const names = (own: Any = {}) => new Proxy(own, { get: (kept, key) => Reflect.get(kept, key) ?? (key === "__esModule" ? undefined : String(key)) });
+const bot = (id: string, extra: Any = {}) => ({ id, name: "Bot " + id, role: "", instructions: "", hostId: "local", ...extra });
+const some = (count: number) => Array.from({ length: count }, (_, index) => bot(String(index + 1)));
+const CAPS = ["main-chat-v1", "artifacts-v1", "spaces-v1", "goal-workspaces-v1", "files-v1", "model-failover-v1", "proactive-v1", "team-people-v1"];
+const viewer = { me: { memberId: "alice", role: { perms: { agents: ["view"], chats: ["view"] } } } };
+
+/** The phone after a sync. `member`: someone who may only look. */
+function sync(parts: Any = {}, { member = false, link = "online", synced = true }: { member?: boolean; link?: string; synced?: boolean } = {}) {
+  act(() => useApp.setState({
+    synced, link, unified: false, unifiedHosts: [], pairing: { serverId: "desk", name: "Studio" },
+    parts: { meta: { serverId: "desk", name: "Studio", capabilities: CAPS, you: member ? { kind: "member", memberId: "alice" } : { kind: "owner" } }, ...(member && { team: viewer }), chats: [], ...parts },
+  } as never));
+}
+
+function phone(params: Any = {}, { routes = ["bots"], kept }: { routes?: string[]; kept?: { id: string; name: string } } = {}) {
+  const went: [string, any][] = [], opened: string[] = [], called: [string, ...any[]][] = [], alerts: any[] = [];
+  let prefs: Any = kept ? { primaries: { [JSON.stringify(["desk", "owner"])]: kept, [JSON.stringify(["desk", "alice"])]: kept } } : {};
+  const go = (how: string) => (to: any) => went.push([how, to]);
+  const api = new Proxy({}, { get: (_, name) => async (...args: any[]) => { called.push([String(name), ...args]); return true; } });
+  const part = (key: string) => useApp((state) => (state.parts as Any)[key]);
+  const base: Any = {
+    "expo-router": { router: { push: go("push"), replace: go("replace"), dismissTo: go("dismissTo"), back: () => go("back")("") }, useLocalSearchParams: () => params, useIsFocused: () => true, useNavigation: () => ({ getState: () => ({ routeNames: routes }) }) },
+    "react-native": names({
+      StyleSheet: { hairlineWidth: 1 }, Alert: { alert: (...args: any[]) => alerts.push(args) },
+      FlatList: ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent }: Any) => el("List" as never, null, ListHeaderComponent, data.length ? data.map((item: any) => el("Item" as never, { key: keyExtractor(item) }, renderItem({ item }))) : ListEmptyComponent),
+    }),
+    "@react-native-menu/menu": names(), "lucide-react-native": names(),
+    "@/state/hooks": {
+      usePart: part, useBots: () => part("bots") ?? [], useBot: (id: string) => part("bots")?.find((one: any) => one.id === id), useChats: () => part("chats") ?? [],
+      useCan: (scope: never, action: string) => useApp((state) => can(state.parts as never, scope, action)), useMember: () => part("meta")?.you.kind === "member",
+      useCanArrange: () => true, useReady: () => useApp((state) => state.synced), useOnline: () => true, useSettings: () => part("settings"), useSkills: () => [], useRoutines: () => part("routines") ?? [],
+      useCapability: (name: string) => CAPS.includes(name), useHostCapability: () => true, useHostMember: () => part("meta")?.you.kind === "member",
+      useBotActivity: () => "idle", useModelsFor: () => ({}), useProvidersFor: () => ({}),
+    },
+    "@/state/link": { api, attempt: async (work: Promise<unknown>) => work, wake: async () => {}, hostView: () => ({ parts: {} }) },
+    "@/state/prefs": { usePrefs: Object.assign((pick: any) => pick(prefs), { getState: () => prefs }), usePrefsReady: () => true, setPrefs: (next: Any) => { prefs = { ...prefs, ...next }; } },
+    "@/ui": names({
+      space: {}, useTheme: () => ({ colors: {} }), useTextPrompt: () => ({ ask() {}, node: null }), useFaceMotion: () => true,
+      FaceViewport: ({ children }: Any) => children({ onScroll() {} }),
+    }),
+    "@/data/botLook": { lookOf: () => ({ head: "orbit", palette: "original" }), colorOf: () => "#888888" },
+    "@/features/face/FacePage": { FacePage: ({ title, actions, children }: Any) => el("Page" as never, { title }, actions, children) },
+    "@/features/face/tokens": { useFaceType: () => ({ display: {} }), FACE_TOUCH: 44 }, "@/features/face/FaceHome": { openFace: (id: string) => opened.push("main " + id) },
+    "@/features/chat/open": { openBotChat: (id: string) => opened.push("chat " + id), newBotChat() {} }, "@/features/chat/navigate": { openChat: (id: string) => opened.push("chat " + id) },
+    "@/features/chat/unread": { isUnreadChat: () => false },
+    "@/features/home/useWorkAccess": {
+      useWorkAccess: () => {
+        const chat = part("meta")?.you.kind === "owner";
+        return () => ({ view: true, chat, createChat: true, viewChats: true });
+      },
+      useWorkViewers: () => ({ botHosts: part("meta")?.you.kind === "owner" ? [{}] : [] }),
+    },
+    "@/features/home/homeBot": { homeBots, canUseChat: (one: any) => one.chat },
+    "@/features/home/useHeldOrder": { useHeldOrder: (bots: any) => ({ shown: bots, carry: (id: string, _: unknown, send: unknown) => called.push(["carry", id, send]) }) },
+    "@/features/home/BotBoard": { BotMenu: ({ children }: Any) => children },
+    "./menus": { toggleHidden: (one: any) => called.push(["hide", one.id]), moveToSection: () => ({}), sectionActions: () => [] },
+  };
+  // The real rules for what waits on the person. Only their list is a stub.
+  base["@/features/face/useFaceAttention"] = phoneModule("../src/features/face/useFaceAttention", {
+    "@/features/home/homeBot": { homeBots: (list: unknown) => list },
+    "@/features/home/briefActivity": phoneModule("../src/features/home/briefActivity", { "@/features/chat/sections": {}, "@/state/team": require("../src/state/team"), "@/state/unified": require("../src/state/unified") }),
+    "@/state/link": { pooledEntries: () => [] }, "@/state/store": { useApp }, "@/state/unified": require("../src/state/unified"),
+    "@/state/useInboxDay": { useInboxDay: () => new Date().setHours(0, 0, 0, 0) },
+  });
+  base["@/features/face/FaceAttention"] = { FaceAttention: "Waiting", openAttention: (item: any) => opened.push("item " + (item.requestId ?? item.itemId)) };
+  const use = (path: string, more: Any = {}) => phoneModule("../src/features/bots/" + path, { ...base, ...more });
+  const scroll = { FaceSection: ({ title, count, onOpen, children }: Any) => el("Section" as never, { title, count, onOpen }, children as ReactNode), FaceScroll: "Scroll", useFaceInsets: () => ({}) };
+  base["./FaceScroll"] = scroll;
+  base["./primary"] = use("primary");
+  base["./removeBot"] = use("removeBot");
+  const kit = () => {
+    const quiet = { ...base, "./BotEdit": { BotEdit: "Edit" }, "./BotActivityItem": names() };
+    return phoneModule("../src/features/bots/BotPage", {
+      ...quiet, "@/features/artifacts/ArtifactBits": names(), "@/features/artifacts/ArtifactList": names(), "@/features/artifacts/data": { useArtifactList: () => ({ loaded: false, items: [] }) },
+      "@/features/spaces/data": { useBotSpaces: () => ({ on: true, spaces: [], count: 0 }) }, "@/features/spaces/icons": {}, "@/features/spaces/logic": {}, "@/features/spaces/Spaces": names(),
+      "@/features/today/GoalWorkspace": { openGoal: (id: string) => opened.push("goal " + id) }, "@/features/today/Today": { BotCards: "Cards", makeSeenSignal: () => ({ scrolled() {} }) },
+      "@/features/work/Activity": names(), "@/features/work/TasksPage": names(), "@/features/work/Work": { TaskRow: "TaskRow", useOwnTasks: () => part("tasks") },
+      "@/state/time": { ago: () => "" },
+    }).default;
+  };
+  const edit = () => use("BotEdit", {
+    "@/features/chat/agentBubble": { isValidHexColor: () => false, bubbleLabelFor: () => "" }, "@/features/models/shared": { describeChoice: () => ({}), defaultProviderOf() {} },
+    "@/state/files": {}, "@/state/push": { usePush: () => ({}), usePushPrefs: () => null }, "@/state/pushPrefs": { isBotMuted: () => false }, "@/state/time": { cadenceLabel: () => "" },
+    "@/features/voice/prefs": { usePhoneVoice() {} }, "@/features/voice/settings/summary": { botVoiceSummary: () => "" }, "@/features/voice/state": { useBotVoiceSupported: () => true, useVoiceSettings: () => undefined },
+    "@/features/credentials/shared": { useSupported: () => true }, "@/features/skills/shared": { botSkills: () => [] }, "@/features/chat/people": { myself: () => "me" },
+    "./projectAccess": { grantSummary: () => "" }, "./proactive": { peopleOf: () => ({}), proactiveStanding: () => "on", PROACTIVE_CAPABILITY: "proactive-v1" }, "./BotTools": { TOOL_POLICY_CAPABILITY: "tools" },
+  }).BotEdit;
+  return { went, opened, called, alerts, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink };
+}
+
+async function show(t: { after(run: () => unknown): void }, element: any) {
+  const screen = await mount(element);
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const all = (type: string) => tree.findAll((node) => node.type === (type as never));
+  return {
+    ...screen, tree, all,
+    labels: (start: string) => tree.findAll((node) => typeof node.type === "string" && [node.props.accessibilityLabel, node.props.label].some((text) => text?.startsWith?.(start))).map((node) => node.props.accessibilityLabel ?? node.props.label),
+    press: (label: string) => act(async () => {
+      const found = tree.findAll((node) => typeof node.type === "string" && !node.props.disabled && !!node.props.onPress && [node.props.accessibilityLabel, node.props.label, node.props.title].some((text) => text === label || text?.startsWith?.(label + ",")));
+      assert.ok(found.length, "nothing to press called " + label);
+      found[0]!.props.onPress();
+    }),
+    can: (label: string) => tree.findAll((node) => typeof node.type === "string" && node.props.label === label)[0]?.props.disabled !== true,
+    rows: () => all("Row").map((row) => row.props.title),
+    texts: () => all("T").map((node) => [node.props.children].flat().filter((part) => typeof part === "string").join("")),
+  };
+}
+
+test("0, 1, 6 and 30 bots: a first step for the owner, a plain word for a member, and every bot listed once", async (t) => {
+  for (const count of [0, 1, 6, 30]) {
+    sync({ bots: some(count) });
+    const page = await show(t, el(phone().Bots()));
+    assert.equal(page.labels("Manage ").length, count);
+    assert.equal(page.all("Button").some((one) => one.props.title === "Edit order"), count > 1, "one bot has no order");
+    assert.equal(page.all("EmptyState")[0]?.props.action, count ? undefined : "Create a bot");
+  }
+  sync({ bots: [] }, { member: true });
+  const nothing = await show(t, el(phone().Bots()));
+  assert.equal(nothing.all("EmptyState")[0]!.props.title, "No bots are shared with you");
+  assert.equal(nothing.labels("Create a bot").length, 0);
+  sync({ bots: undefined }, { synced: false });
+  assert.equal((await show(t, el(phone().Bots()))).all("Loading").length, 1, "before the first sync nothing is said to be missing");
+});
+
+test("a row opens Main chat, Manage the bot's space or its profile panel, and hidden bots wait behind a count", async (t) => {
+  sync({ bots: [...some(3), bot("shy", { name: "Shy", hidden: true })], sections: [] });
+  const app = phone();
+  const page = await show(t, el(app.Bots()));
+  assert.equal(page.labels("Shy").length, 0);
+  await page.press("Bot 2");
+  await page.press("Manage Bot 2");
+  assert.deepEqual(app.opened, ["main 2"]);
+  assert.deepEqual(app.went.at(-1), ["push", { pathname: "/bot/[id]", params: { id: "2" } }]);
+  await page.press("Hidden bots");
+  assert.equal(page.labels("Shy").length, 1);
+  await act(async () => page.all("Field")[0]!.props.onChangeText("bot 3"));
+  assert.deepEqual(page.labels("Manage "), ["Manage Bot 3"]);
+
+  const later = phone({}, { routes: ["bots", "face-profile"] });
+  await (await show(t, el(later.Bots()))).press("Manage Bot 2");
+  assert.deepEqual(later.went, [["push", { pathname: "/face-profile", params: { bot: "2", from: "home" } }]]);
+});
+
+test("a member who may only look opens the bot's space and can't create", async (t) => {
+  sync({ bots: some(2) }, { member: true });
+  const app = phone();
+  const page = await show(t, el(app.Bots()));
+  await page.press("Bot 1");
+  assert.deepEqual([app.opened, app.went], [[], [["push", { pathname: "/bot/[id]", params: { id: "1" } }]]]);
+  assert.equal(page.labels("Create a bot").length, 0);
+});
+
+test("bots move only under Edit order, among their own group, and the primary stays first", async (t) => {
+  sync({ bots: [bot("1"), bot("2"), bot("3"), bot("4", { pinned: true })] });
+  const app = phone();
+  const page = await show(t, el(app.Bots()));
+  assert.equal(page.labels("Move ").length, 0);
+  await page.press("Edit order");
+  assert.equal(page.labels("Manage ").length, 0, "a tap can't open anything while the order is edited");
+  assert.deepEqual(["Move Bot 1 down", "Move Bot 2 up", "Move Bot 3 down", "Move Bot 4 up", "Hide Bot 1"].filter(page.can), []);
+  await page.press("Move Bot 3 up");
+  await page.press("Unpin Bot 4");
+  await page.press("Hide Bot 2");
+  assert.deepEqual(app.called.map((call) => call.slice(0, 2)), [["carry", "3"], ["carry", "4"], ["hide", "2"]]);
+  assert.deepEqual(app.called[0]![2], ["1", "4", "3", "2"], "the whole order as Home shows it, pinned bots after the primary");
+  await page.press("Done");
+  assert.equal(page.labels("Move ").length, 0);
+});
+
+test("a deleted primary is offered a replacement and nothing is chosen until the person does", async (t) => {
+  const kept = { id: "gone", name: "Glory" };
+  sync({ bots: some(3) });
+  const app = phone({}, { kept });
+  const page = await show(t, el(app.Bots()));
+  assert.equal(page.labels("Make ").length, 3);
+  assert.deepEqual([app.called, app.prefs().primaries[JSON.stringify(["desk", "owner"])]], [[], kept]);
+  await page.press("Make Bot 2 primary");
+  assert.deepEqual(app.called, [["makePrimary", "2"]]);
+  assert.equal(app.prefs().primaries[JSON.stringify(["desk", "owner"])].id, "2");
+
+  sync({ bots: some(3) }, { synced: false });
+  assert.equal((await show(t, el(phone({}, { kept }).Bots()))).labels("Make ").length, 0, "decided only once synced");
+  sync({ bots: some(3) }, { link: "offline" });
+  const away = await show(t, el(phone({}, { kept }).Bots()));
+  assert.equal(away.labels("Make ").length, 0);
+  assert.ok(away.texts().includes("Glory is on Studio, which is offline."));
+});
+
+test("deleting the primary asks who takes over first; another bot is only confirmed", async (t) => {
+  const bots = some(3);
+  sync({ bots });
+  const app = phone();
+  const Edit = app.Edit();
+  await (await show(t, el(Edit, { bot: bots[0], accent: "" }))).press("Delete bot");
+  assert.equal(app.went[0]![1].pathname, "/bot/takeover");
+  assert.equal(app.alerts.length, 0);
+  await (await show(t, el(Edit, { bot: bots[1], accent: "" }))).press("Delete bot");
+  assert.equal(app.alerts.length, 1);
+  assert.deepEqual(app.called, []);
+});
+
+test("Edit bot keeps every row of the old bot page for the owner, and only their own for a member", async (t) => {
+  const routines = [{ id: "r", chat: { botId: "2", title: "Brief" }, entry: { name: "Morning brief" } }];
+  const bots = some(2);
+  sync({ bots, sections: [], routines, settings: {} });
+  const owner = (await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }))).rows();
+  assert.deepEqual(owner, [
+    "Character and palette", "Message bubble", "Name and role", "Personality", "Voice", "Instructions",
+    "Model", "Backup model", "Memory", "Wiki", "Profile files", "Self-improvement",
+    "Capabilities", "Morning brief", "New routine", "All routines", "Proactive", "Tool loading",
+    "Channel access", "Computer control", "Credential Vault", "Teamwork",
+    "Pinned", "Section", "Duplicate", "Save as template", "Export template…", "Make primary", "Hide", "Delete bot",
+  ]);
+  sync({ bots, sections: [], routines, settings: {} }, { member: true });
+  const page = await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }));
+  assert.deepEqual(page.rows(), ["Model", "Backup model", "Pinned", "Hide"]);
+  assert.equal(page.all("Row")[0]!.props.onPress, undefined, "a member sees the model but can't change it");
+});
+
+test("a bot's space shows only groups with something in them, no number it doesn't know, and says when its computer is away", async (t) => {
+  const chats = [{ id: "c1", botId: "2", title: "Trip", time: 2 }, { id: "c2", botId: "2", title: "Old", time: 1, archived: true }];
+  sync({ bots: some(2), chats, board: [{ id: "i1", kind: "idea", botId: "2", status: "open", title: "Try it", read: false }], tasks: [], runs: undefined }, { link: "offline" });
+  const app = phone({ id: "2" });
+  const page = await show(t, el(app.Bot()));
+  assert.deepEqual(page.all("Section").map((one) => [one.props.title, one.props.count]), [["Ideas", 1], ["Threads", 1], ["Activity", undefined], ["Files", undefined]]);
+  assert.ok(page.texts().some((text) => text.startsWith("Studio is offline.")));
+
+  sync({ bots: some(2), chats }, { member: true });
+  assert.deepEqual((await show(t, el(phone({ id: "2" }).Bot()))).all("Section").map((one) => one.props.title), ["Threads", "Activity"], "a member isn't told about what they can't open");
+  assert.equal((await show(t, el(phone({ id: "2", view: "files" }).Bot()))).all("EmptyState")[0]!.props.title, "This isn’t shared with you");
+  assert.equal((await show(t, el(phone({ id: "nope" }).Bot()))).all("EmptyState")[0]!.props.title, "This bot isn’t here");
+});
+
+test("what waits on the person is on the page of the bot that asks, and a link to it opens that request once", async (t) => {
+  const request = { id: "ask", kind: "question", botId: "2", chatId: "c1", title: "Which ferry?", time: Date.now() };
+  sync({ bots: some(2), chats: [{ id: "c1", botId: "2", title: "Trip", time: 2 }], tasks: [], board: [], live: { requests: [request], streams: {}, intents: {}, speakers: {} } });
+  const first = (page: Awaited<ReturnType<typeof show>>) => page.all("Section").map((one) => [one.props.title, one.props.count])[0];
+  assert.deepEqual(first(await show(t, el(phone({ id: "2" }).Bot()))), ["Updates", 1]);
+  assert.notEqual(first(await show(t, el(phone({ id: "1" }).Bot())))?.[0], "Updates");
+  const app = phone({ id: "2", view: "updates", item: "ask" });
+  await show(t, el(app.Bot()));
+  assert.deepEqual(app.opened, ["item ask"]);
+});
+
+test("New starts the first task, goal or space of a group that isn't shown while empty", async (t) => {
+  sync({ bots: some(2), tasks: [], board: [] });
+  const app = phone({ id: "2" });
+  const menu = (await show(t, el(app.Bot()))).all("MenuView")[0]!.props;
+  assert.deepEqual(menu.actions.map((one: any) => one.title), ["New chat", "New task", "New goal", "New space"]);
+  for (const event of ["work", "goal"]) act(() => menu.onPressAction({ nativeEvent: { event } }));
+  assert.deepEqual(app.went[0]![1].params, { id: "new", kind: "task", botId: "2" });
+  assert.match(JSON.stringify(app.went[1]), /goal/);
+  sync({ bots: some(2) }, { member: true });
+  assert.equal((await show(t, el(phone({ id: "2" }).Bot()))).all("MenuView").length, 0, "a member who may only look starts nothing");
+});
+
+test("Threads searches, shows Archived on its own, and opens the thread a link names once", async (t) => {
+  const chats = [{ id: "c1", botId: "2", title: "Trip", time: 2 }, { id: "c2", botId: "2", title: "Old plan", time: 1, archived: true }];
+  sync({ bots: some(2), chats });
+  const app = phone({ id: "2", view: "threads", item: "c2" });
+  const page = await show(t, el(app.Bot()));
+  assert.deepEqual(app.opened, ["chat c2"]);
+  assert.equal(page.labels("Trip").length, 1);
+  await act(async () => page.all("Row").find((row) => row.props.title === "Archived")!.props.onToggle(true));
+  assert.deepEqual([page.labels("Trip").length, page.labels("Old plan").length], [0, 1]);
+  await act(async () => page.all("Field")[0]!.props.onChangeText("zzz"));
+  assert.equal(page.all("EmptyState")[0]!.props.title, "No thread matches");
+  assert.equal(app.opened.length, 1);
+});
+
+test("old links wait for the sync, then reach the exact item or say it isn't here", async (t) => {
+  const data = {
+    bots: some(2), projects: [{ id: "p" }],
+    tasks: [{ id: "t1", title: "Mine", status: "ready", botId: "2", createdBy: "owner" }, { id: "t2", title: "Channel's", status: "ready", projectId: "p", createdBy: "owner" }],
+    chats: [{ id: "c1", botId: "2", title: "Trip", time: 1 }], runs: [{ id: "r1", chatId: "c1" }], spaces: [{ id: "s1", name: "Trip" }], panels: [],
+  };
+  const space = (id: string, view: string, item?: string) => ({ pathname: "/bot/[id]", params: { id, view, ...(item && { item }) } });
+  const places: [Any, any][] = [
+    [{ kind: "today" }, space("1", "feed")], [{ kind: "spaces" }, space("1", "spaces")], [{ kind: "files" }, space("1", "files")], [{ kind: "tasks" }, space("1", "work")], [{ kind: "activity" }, space("1", "activity")],
+    [{ kind: "tasks", taskId: "t1" }, space("2", "work", "t1")], [{ kind: "activity", runId: "r1" }, space("2", "activity", "r1")],
+    [{ kind: "tasks", taskId: "t2" }, { pathname: "/work/tasks", params: { project: "p", item: "t2" } }], [{ kind: "tasks", projectId: "p" }, { pathname: "/work/tasks", params: { project: "p" } }],
+  ];
+  for (const [link, place] of places) {
+    sync(data, { synced: false });
+    const app = phone();
+    const page = await show(t, el(app.OldLink(), { title: "Old", link }));
+    assert.deepEqual([app.went, page.all("Loading").length], [[], 1]);
+    await act(async () => sync(data));
+    await act(async () => sync({ ...data, bots: some(3) }));
+    assert.deepEqual(app.went, [["replace", place]], "it leaves once, for " + JSON.stringify(link));
+  }
+  for (const link of [{ kind: "tasks", taskId: "gone" }, { kind: "activity", runId: "gone" }]) {
+    sync(data);
+    const app = phone();
+    assert.equal((await show(t, el(app.OldLink(), { title: "Old", link }))).all("EmptyState")[0]!.props.title, "This isn't here");
+    assert.deepEqual(app.went, []);
+  }
+  // The new place hands the item on.
+  sync(data);
+  const board = (await show(t, el(phone({ id: "2", view: "work", item: "t1" }).Bot()))).all("TaskBoard")[0]!;
+  assert.deepEqual([board.props.botId, board.props.item], ["2", "t1"]);
+});

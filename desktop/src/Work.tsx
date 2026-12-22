@@ -3,7 +3,7 @@ import { BriefcaseBusiness, CalendarClock, ChevronLeft, ChevronRight, MessageSqu
 import { formatFeedWork, formatWorkingDuration } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { IconStack, WorkSteps } from "./ChatActivity";
-import { dateLabel, shortTime, type PageActions } from "./Pages";
+import { shortTime, type PageActions } from "./Pages";
 import { scheduleSummary, upcomingRuns, whenLabel } from "./Routines";
 import type { Run, State } from "./types";
 import { Folded } from "./WorkBar";
@@ -30,7 +30,7 @@ export function workCategory(run: Run, state: Pick<State, "requests">, day = inb
   return "Other";
 }
 
-/** Activity: every request a bot was given, newest first, and what is scheduled next. Opened from Work. */
+/** A bot's Activity: every request it was given, newest first, and what is scheduled next. `state` holds only that bot's part. */
 export function ActivityPage({
   state,
   actions,
@@ -85,7 +85,7 @@ export function ActivityPage({
     if (selectedId && !run) setSelected(undefined);
   }, [selectedId, !!run]);
   const showing = !run ? "list" : narrow ? "run" : "both";
-  const scroller = () => box.current?.closest<HTMLElement>(".content") ?? null;
+  const scroller = () => box.current?.closest<HTMLElement>(".face-page-scroll") ?? null;
   const rows = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("[data-run]") ?? [])];
   const rowOf = (id?: string) => rows().find((el) => el.dataset.run === id);
   const focusDetail = () => requestAnimationFrame(() => runPane.current?.querySelector<HTMLElement>("[data-run-title]")?.focus());
@@ -146,7 +146,6 @@ export function ActivityPage({
   return (
     <div ref={box} className="activity-split" data-showing={showing}>
     <section ref={list} className="page work-page activity-page activity-list" aria-label="Activity" hidden={showing === "run"} onKeyDown={onListKey} onFocus={(e) => e.target instanceof HTMLElement && e.target.dataset.run && setFocusRow(e.target.dataset.run)}>
-      <p className="page-sub">What your bots were asked, newest first, and what's scheduled.</p>
       {workers && <ActivityViews value={view} set={setView} workers={workingCount(state.childWork)} />}
       {workers && view === "workers" ? (
         <WorkersTable state={state} open={openWorker!} />
@@ -201,7 +200,7 @@ export function ActivityPage({
                         </span>
                       )}
                     </span>
-                    <time>{dateLabel(r.time)}</time>
+                    <time>{shortTime(r.time)}</time>
                     {showing !== "both" && <ChevronRight size={15} className="row-chevron" aria-hidden="true" />}
                   </button>
                 );
@@ -217,7 +216,7 @@ export function ActivityPage({
           </span>
           <div>
             <strong>{filter === "All" ? "No activity yet" : "No matching activity"}</strong>
-            <small>Each request you send to a bot appears here.</small>
+            <small>Each request you send appears here.</small>
           </div>
         </div>
       )}

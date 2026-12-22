@@ -557,7 +557,6 @@ button.lg-button.to-latest.shown:active {
 
 :root[data-backdrop]:not([data-backdrop="clean"]) :is(
   .set-card,
-  .botcard,
   .hero,
   .card,
   .live-panel,

@@ -14,6 +14,7 @@ test("one run changing draws one Activity row and hidden working rows stop pulsi
   const { ActivityList } = phoneModule("../src/features/work/Activity", {
     "expo-router": { Stack: { Screen: "Screen" } },
     "react-native": { View: "View" }, "./bits": { RunIcon: "RunIcon" },
+    "@/features/bots/BotActivityItem": {}, "@/features/bots/FaceScroll": {}, "@/features/bots/OldLink": {},
     "@/features/chat/navigate": {},
     "@/features/chat/ActivityWidgets": { ShimmerLabel: "Pulse", IconStack: "Icons" },
     "@/features/chat/CrewCard": {}, "@/features/chat/useElapsedClock": {},

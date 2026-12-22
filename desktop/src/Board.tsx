@@ -9,7 +9,7 @@ import A2uiSurface from "./A2uiSurface";
 import { panelSurface, panelText } from "./shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./shared/feedRanking";
 import { teamCan } from "./teamAccess";
-import type { BoardItem, CardProvenance, ProvenanceSource, State } from "./types";
+import type { BoardItem, Bot, CardProvenance, ProvenanceSource, State } from "./types";
 import type { SpaceSummary } from "./spaces";
 import "./board.css";
 
@@ -34,6 +34,8 @@ const tabs: { kind: Kind; label: string; empty: string; ask: string }[] = [
     ask: "Help me set two or three goals and add them to my Today board with board_post and kind goal. Ask me what matters first.",
   },
 ];
+/** Cards drawn at first; Show more adds as many again. */
+const BOARD_PAGE = 30;
 const reasons = ["Not relevant", "Too frequent", "Already knew", "Wrong timing"];
 export const categories = ["health", "relationships", "finance", "career", "interests", "productivity", "other"];
 const RETIRED_REASONS: Record<string, string> = {
@@ -197,6 +199,11 @@ export default function BoardPanel({
   only,
   showHost,
   targetSpace,
+  bot: ownBot,
+  everyone,
+  focus,
+  startGoal,
+  openCard,
 }: {
   state: State;
   /** Opens a chat: a Following up row's source. */
@@ -209,6 +216,16 @@ export default function BoardPanel({
   showHost?: boolean;
   /** When viewing a merged built-in space, routes empty-state card creation to the host in use (or lets the user pick). */
   targetSpace?: SpaceSummary;
+  /** On a bot's own page: `cards` are this bot's, and what is added here is for it. */
+  bot?: Bot;
+  /** With `bot`: this page also has what belongs to no one bot, the person's topics and Following up. */
+  everyone?: boolean;
+  /** A card to open as the list appears. */
+  focus?: string;
+  /** Starts with the New goal form open. */
+  startGoal?: boolean;
+  /** Opens a card that isn't in this list. */
+  openCard?: (id: string) => void;
   /** Starts a chat with a bot. With `item`, the message carries that Today item, and the chat shows a card for it. */
   startChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
   fail: (e: unknown) => void;
@@ -216,14 +233,16 @@ export default function BoardPanel({
   const [picked, setKind] = useState<Kind>("feed");
   const kind = only ?? picked;
   const board = cards ?? state.board ?? [];
-  const [openId, setOpenId] = useState("");
-  const [selectedGoalId, setSelectedGoalId] = useState("");
-  const [creatingGoal, setCreatingGoal] = useState(false);
+  const focused = focus ? board.find((i) => i.id === focus) : undefined;
+  const [openId, setOpenId] = useState(focused && focused.kind !== "goal" ? focused.id : "");
+  const [selectedGoalId, setSelectedGoalId] = useState(focused?.kind === "goal" ? focused.id : "");
+  const [creatingGoal, setCreatingGoal] = useState(!!startGoal);
   const [newGoalTitle, setNewGoalTitle] = useState("");
   const [newGoalCategory, setNewGoalCategory] = useState("productivity");
   const [savingNewGoal, setSavingNewGoal] = useState(false);
   const [provenanceId, setProvenanceId] = useState("");
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useState(!!focused && focused.status !== "open");
+  const [limit, setLimit] = useState(BOARD_PAGE);
   const [why, setWhy] = useState("");
   const mergedSources = targetSpace?.merged?.sources ?? [];
   const defaultMergedHost =
@@ -247,7 +266,8 @@ export default function BoardPanel({
   const now = Date.now();
   const subgoalsByParent = useMemo(() => {
     const map = new Map<string, BoardItem[]>();
-    for (const item of board) {
+    // A subgoal another bot added still shows under its goal.
+    for (const item of ownBot ? (state.board ?? []) : board) {
       if (item.kind === "goal" && item.parentGoalId) {
         const list = map.get(item.parentGoalId) ?? [];
         list.push(item);
@@ -255,7 +275,7 @@ export default function BoardPanel({
       }
     }
     return map;
-  }, [board]);
+  }, [board, ownBot, state.board]);
 
   const items = useMemo(() => {
     const filtered = board.filter(
@@ -310,10 +330,16 @@ export default function BoardPanel({
     ]),
   );
   const tab = tabs.find((t) => t.kind === kind)!;
-  const primary =
+  const primary = ownBot ??
     (activeMergedHost ? state.bots.find((b) => (b.hostId ?? "local") === activeMergedHost) : undefined) ??
     state.bots[0];
   const canCreateGoal = kind === "goal" && !finished && hasGoalWorkspaces(state) && teamCan(state, "today", "use") && Boolean(primary);
+  // A card opened by a link is read, and in view.
+  useEffect(() => {
+    if (!focused) return;
+    if (!focused.read) void act(focused.id, "read");
+    document.querySelector(".board-item.open")?.scrollIntoView({ block: "nearest" });
+  }, []);
   const act = (id: string, action: Parameters<typeof window.botkins.boardAct>[1], value?: string) => window.botkins.boardAct(id, action, value).catch(fail);
   function toggle(item: BoardItem) {
     setWhy("");
@@ -332,7 +358,7 @@ export default function BoardPanel({
     try {
       const spaceId = mergedSources.find((source) => source.hostId === activeMergedHost)?.spaceId ?? targetSpace?.id;
       const created = await window.botkins.goalCreate({
-        ...(spaceId ? { spaceId } : primary.hostId ? { botId: primary.id } : {}),
+        ...(ownBot ? { botId: ownBot.id } : spaceId ? { spaceId } : primary.hostId ? { botId: primary.id } : {}),
         title,
         category: newGoalCategory,
       });
@@ -385,7 +411,7 @@ export default function BoardPanel({
           )}
         </div>
       </div>
-      {kind === "feed" && hasFeedBrief(state) && <FeedBriefBar state={state} fail={fail} />}
+      {kind === "feed" && (!ownBot || everyone) && hasFeedBrief(state) && <FeedBriefBar state={state} fail={fail} />}
       {creatingGoal && canCreateGoal && !selectedGoal && (
         <form className="goal-create-bar" onSubmit={(e) => void handleCreateGoal(e)}>
           <input
@@ -416,8 +442,8 @@ export default function BoardPanel({
           </button>
         </form>
       )}
-      {kind === "goal" && !finished && !selectedGoal && !showHost && state.improvement && (
-        <FollowingUp state={state} goals={board} openGoal={(id) => setSelectedGoalId(id)} openChat={openChat} fail={fail} />
+      {kind === "goal" && !finished && !selectedGoal && !showHost && (!ownBot || everyone) && state.improvement && (
+        <FollowingUp state={state} goals={ownBot ? (state.board ?? []) : board} openGoal={(id) => (openCard && !board.some((i) => i.id === id) ? openCard(id) : setSelectedGoalId(id))} openChat={openChat} fail={fail} />
       )}
       {selectedGoal ? (
         <GoalWorkspace
@@ -513,8 +539,8 @@ export default function BoardPanel({
           ))}
         </div>
       ) : (
-        <ul className="board-list">
-          {items.slice(0, 30).map((item) => {
+        <><ul className="board-list">
+          {items.slice(0, Math.max(limit, items.findIndex((i) => i.id === focus) + 1)).map((item) => {
             const bot = state.bots.find((b) => b.id === item.botId);
             if (!bot) return null;
             const open = openId === item.id;
@@ -717,6 +743,7 @@ export default function BoardPanel({
             );
           })}
         </ul>
+        {items.length > limit && <button type="button" className="link-button" onClick={() => setLimit(limit + BOARD_PAGE)}>Show more</button>}</>
       )}
     </section>
   );

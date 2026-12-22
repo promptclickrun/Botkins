@@ -39,126 +39,15 @@
   height: 34px;
 }
 
-/* --------------------------------------------------------------- bot rows */
-/* A bot as a row of a card: the avatar, the name in the display face, a quiet line, the time and the
-   unread dot. The ⋯ shows on hover or focus. */
-.bots-section .group.bots {
-  display: block;
-}
-.botcard-wrap.group-row {
-  padding: 0 6px 0 0;
-  gap: 0;
-  --row-inset: 72px;
-}
-.botcard-wrap.group-row:hover {
-  background: var(--hover);
-}
-.botcard-wrap .botcard {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  padding: 10px 6px 10px 16px;
-  border-radius: 0;
-  text-align: left;
-}
-.botcard-wrap .botcard:hover {
-  background: none;
-}
-.botcard-wrap.is-hidden .botcard {
-  opacity: 0.6;
-}
-.botcard-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.botcard-top,
-.botcard-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.botcard-line {
-  align-items: center;
-}
-.botcard-top strong {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-display);
-  font-size: calc(15px * var(--text-scale));
-  font-weight: 700;
-  color: var(--ink);
-}
-.botcard-meta {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 2px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.botcard-meta .botbadge,
-.botcard-top .botbadge {
-  flex: none;
-}
-.botcard-meta .host-chip {
-  max-width: 100%;
-}
-.botcard-flag {
-  flex: none;
-  align-self: center;
-  color: var(--muted);
-}
-.botcard-top time {
-  flex: none;
-  margin-left: auto;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-  white-space: nowrap;
-}
-.botcard-top time.unread {
-  font-weight: 600;
-  color: var(--accent-text);
-}
-.botcard-line small {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: calc(13px * var(--text-scale));
-  color: var(--muted);
-}
-.botcard-line .botcard-status {
-  font-weight: 500;
-  color: var(--success);
-}
-.botcard-line .botcard-status.waiting {
-  color: var(--warning);
-}
-.botcard-wrap > .menu-button,
 .chat-item > .menu-button {
   opacity: 0;
 }
-.botcard-wrap:hover > .menu-button,
-.botcard-wrap:focus-within > .menu-button,
-.botcard-wrap > .menu-button[aria-expanded="true"],
 .chat-item:hover > .menu-button,
 .chat-item:focus-within > .menu-button,
 .chat-item > .menu-button[aria-expanded="true"] {
   opacity: 1;
 }
 @media (hover: none) {
-  .botcard-wrap > .menu-button,
   .chat-item > .menu-button {
     opacity: 1;
   }

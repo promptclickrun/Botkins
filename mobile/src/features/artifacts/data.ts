@@ -99,11 +99,6 @@ export async function reviewRecipeAttachment(artifact: Artifact) {
   }
 }
 
-/** The list of a bot's artifacts (a folder's, when `folder` is set). */
-export function openArtifactList(botId: string) {
-  router.push(("/artifacts?botId=" + encodeURIComponent(botId)) as unknown as Href);
-}
-
 // ---- Lists
 
 type ListState = { items: Artifact[]; cursor: string | null; loaded: boolean; error?: string; loadingMore: boolean };

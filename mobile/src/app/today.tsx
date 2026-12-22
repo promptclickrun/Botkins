@@ -1,1 +1,5 @@
-export { default } from "@/features/today/Today";
+import { OldLink } from "@/features/bots/OldLink";
+
+export default function Today() {
+  return <OldLink title="Today" link={{ kind: "today" }} />;
+}

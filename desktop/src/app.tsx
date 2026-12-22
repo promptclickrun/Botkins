@@ -21,10 +21,15 @@ import { Menu, UserPlus, X } from "lucide-react";
 import { useHasDetailHost, WorkDetail } from "./desk/WorkDetail";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
+import BotsPage from "./face/BotsPage";
 import ChannelsPage from "./face/ChannelsPage";
+import PrimaryNotice from "./face/PrimaryNotice";
+import "./face/faceParts.css";
+import { primaryKey } from "./primaryKept";
+import { placeForOldLink, type OldLink } from "./shared/botSpace";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
-import FacePage, { FaceAction, FaceFrame } from "./face/FacePage";
+import FacePage, { FaceFrame } from "./face/FacePage";
 import FaceProfile from "./face/FaceProfile";
 import { faceColors, modelMaker, type FaceActivity } from "./shared/face";
 import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
@@ -39,9 +44,7 @@ import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
 import { MarkdownFileHost } from "./PlanReview";
 import { useStableFunctions } from "./stable";
-import Today from "./Today";
-import BoardPanel from "./Board";
-import Settings, { openBotViewNext } from "./Settings";
+import Settings from "./Settings";
 import { botViewFor, SECTION_TEXT } from "./settingsLayout";
 import MarketPage from "./MarketPage";
 import RecipeStudio from "./StudioReview";
@@ -56,23 +59,22 @@ import { AvatarAnimations, botActivity } from "./Avatar";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
-import { BotsSection, rowBots, type PageActions } from "./Pages";
+import { rowBots, type PageActions } from "./Pages";
 import LoadingGrid from "./LoadingGrid";
-import { ActivityPage } from "./Work";
 import type { WorkNav } from "./WorkBar";
 import FlowsPage, { type FlowTarget } from "./Flows";
 import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostUnreachable } from "./RemoteHosts";
 import BotForm from "./BotForm";
-import BotProfile from "./BotProfile";
+import BotProfile, { type BotPlace } from "./BotProfile";
 import type { BotPageTarget } from "./access";
-import type { BotDetail } from "./botPageModel";
+import { detailForView } from "./botPageModel";
 import NewChat from "./NewChat";
 import ProjectsPage, { type ProjectsTarget } from "./Projects";
 import { TeamWork, TeamWiki } from "./TeamWork";
 import WikiPage, { type WikiTarget } from "./Wiki";
-import { AllSpaces, SpacePage } from "./SpacePage";
+import { SpacePage } from "./SpacePage";
 import { hasSpaces } from "./spaces";
 import Welcome from "./Welcome";
 import FirstBot from "./FirstBot";
@@ -386,7 +388,7 @@ function App() {
   // The bot whose page opens on the setup steps of its Proactive agent (`actions.proactiveSetup`).
   const [setupId, setSetupId] = useState("");
   // A one-shot detail target for a bot's page (such as opening Self-improvement).
-  const [botTarget, setBotTarget] = useState<(BotPageTarget & { n: number }) | null>(null);
+  const [botTarget, setBotTarget] = useState<(BotPageTarget & BotPlace) | null>(null);
   const botTargetSeq = useRef(0);
   const [settingsBot, setSettingsBot] = useState("");
   function settings(tab: string, botId = "") {
@@ -394,8 +396,7 @@ function App() {
     const view = botViewFor(tab);
     const bot = view && (state?.bots.find((b) => b.id === botId) ?? state?.bots.find((b) => b.id === chat?.botId) ?? state?.bots[0]);
     if (view && bot) {
-      openBotViewNext(view);
-      botPage(bot.id);
+      botPage(bot.id, { detail: detailForView(view) });
       return;
     }
     setSettingsTab(tab);
@@ -426,9 +427,6 @@ function App() {
       sessionStorage.setItem(SETUP_KEY, path);
     } catch {}
   };
-  const [filter, setFilter] = useState("All");
-  /** The run open beside Activity's list, still open after a visit to its chat. */
-  const [activityRun, setActivityRun] = useState<string>();
   // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
   const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** Where Routines opens; `n` remounts the page for each visit. */
@@ -684,9 +682,8 @@ function App() {
   }
   // A starter that suggests Proactive (Chief of Staff, Money manager) opens its setup steps once made, where the computer has them.
   const proactiveTeam = !state?.remote?.using || state.remote.using.capabilities.includes("proactive-team-v1");
-  function botPage(id: string, options?: boolean | { setup?: boolean; detail?: BotDetail }) {
-    const setup = typeof options === "boolean" ? options : options?.setup === true;
-    const detail = typeof options === "object" ? options.detail : undefined;
+  function botPage(id: string, options?: boolean | ({ setup?: boolean } & Omit<BotPlace, "n">)) {
+    const { setup, ...place } = typeof options === "object" ? options : { setup: options === true };
     leave(() => {
       const from = trailTo({ page, profileId: id });
       setChatId("");
@@ -695,7 +692,7 @@ function App() {
       setError("");
       setTrail(from);
       setSetupId(setup ? id : "");
-      setBotTarget(detail ? { botId: id, detail, n: ++botTargetSeq.current } : null);
+      setBotTarget({ botId: id, ...place, n: ++botTargetSeq.current });
       setProfileId(id);
     });
   }
@@ -711,12 +708,27 @@ function App() {
       setProjectTarget((t) => ({ ...target, n: t.n + 1 }));
     });
   }
-  function openTask(taskId?: string, projectId?: string, filter?: TasksTarget["filter"]) {
-    leave(() => {
-      follow("Tasks");
-      setTaskTarget((t) => ({ taskId, projectId, ...(filter && { filter, view: "board" as const }), n: t.n + 1 }));
-    });
+  /**
+   * Opens what a link to the old Today, Spaces, Tasks or Activity meant: the item on its bot's page, or
+   * in its channel (src/shared/botSpace.ts). A list with no item is the primary bot's.
+   */
+  function openOld(link: OldLink, filter?: TasksTarget["filter"]) {
+    if (!state) return;
+    const to = placeForOldLink(link, state);
+    if (to?.to === "bot") return botPage(to.botId, { view: to.view, item: to.itemId });
+    if (to?.to === "space") return openSpace(to.spaceId, to.panel);
+    // A channel's own tasks, and a member's shared ones when no bot is shared with them.
+    if (to || (link.kind === "tasks" && !link.taskId)) {
+      return leave(() => {
+        follow("Tasks");
+        setTaskTarget((t) => ({ ...(to && { taskId: to.taskId, projectId: to.projectId }), ...(filter && { filter, view: "board" as const }), n: t.n + 1 }));
+      });
+    }
+    if (!state.bots.length) return nav("Home");
+    setError("That isn’t here any more, or it isn’t shared with you.");
   }
+  /** One task, or a project's tasks. */
+  const openTask = (taskId?: string, projectId?: string, filter?: TasksTarget["filter"]) => openOld({ kind: "tasks", taskId, projectId }, filter);
   function wiki(path?: string) {
     leave(() => {
       follow("Wiki");
@@ -725,7 +737,11 @@ function App() {
   }
   function openSpace(id: string, panelKey?: string) {
     const source = state?.spaces?.find(s => s.id === id);
-    if (source?.apps && !panelKey && !source.standalone && (!source.builtin || source.builtin === "today")) return follow("AllSpaces");
+    const place = state && placeForOldLink({ kind: "space", id }, state);
+    // The person's own Feed, Ideas and Goals are on their bots' pages.
+    if (place?.to === "bot") return botPage(place.botId, { view: place.view });
+    // A space kept as apps has no page of its own: they are in its bot's Spaces.
+    if (source?.apps && !panelKey && !source.standalone && (!source.builtin || source.builtin === "today") && place?.to === "space" && place.botId) return botPage(place.botId, { view: "spaces" });
     const alreadyOpen = page === "Space" && spaceId === id && !chatId && !profileId;
     leave(() => {
       follow("Space");
@@ -740,12 +756,7 @@ function App() {
       }
     });
   }
-  /** Today: the Today space when the computer has Spaces, else the Today page. */
-  function openToday() {
-    const today = hasSpaces(state!) && (state!.spaces ?? []).find((s) => s.builtin === "today" && s.mine);
-    if (today) openSpace(today.id);
-    else follow("Today");
-  }
+  const openToday = () => openOld({ kind: "today" });
   /** Opens a chat the computer just made, once the window knows it. */
   async function openNew(id: string, place?: ChatPlace) {
     const next = await api.snapshot();
@@ -1217,8 +1228,7 @@ function App() {
   const hadSpace = useRef("");
   useEffect(() => {
     if (!state) return;
-    if (!spaces && (page === "Space" || page === "AllSpaces")) return nav("Home");
-    if (spaces && page === "Today") return openToday();
+    if (!spaces && page === "Space") return nav("Home");
     if (openedSpace) hadSpace.current = openedSpace.id;
     // The open space went away (deleted, or no longer shared): go to the first pinned one.
     else if (page === "Space" && hadSpace.current === spaceId) {
@@ -1355,6 +1365,8 @@ function App() {
     setTrail(trail.from);
   });
   const backTo = trail?.label ?? "Home";
+  const spacePlace = deferredOpenedSpace && placeForOldLink({ kind: "space", id: deferredOpenedSpace.id }, state);
+  const spaceBot = spacePlace && "botId" in spacePlace ? state.bots.find((b) => b.id === spacePlace.botId) : undefined;
   const faceEntry = (b: Bot, now: number): FaceEntry => {
     const activity = botActivity(state, b.id) as FaceActivity;
     const last = state.chats.reduce((t, c) => (c.botId === b.id && c.time > t ? c.time : t), 0) || undefined;
@@ -1464,6 +1476,10 @@ function App() {
       if (id === "Wiki") wiki();
       else if (id === "Projects") projects();
       else if (id === "Routines") routines();
+      else if (id === "Today") openToday();
+      else if (id === "AllSpaces") openOld({ kind: "spaces" });
+      else if (id === "Tasks") openTask();
+      else if (id === "Activity") openOld({ kind: "activity" });
       else nav(id as Page);
       setTrail(undefined);
     });
@@ -1472,7 +1488,7 @@ function App() {
     member: memberHost,
     workflows: teamCan(state, "workflows"),
     routines: teamCan(state, "routines"),
-    tasks: () => follow("Tasks"),
+    tasks: () => openTask(),
   };
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
   // The model for the open chat: in its work pane when a chat is on screen, else in the dialog below.
@@ -1569,7 +1585,7 @@ function App() {
       goalAgent={project ? messageAgent(c) : undefined}
       pending={pending}
       bot={b}
-      threads={project ? undefined : () => botPage(b.id)}
+      threads={project ? undefined : () => botPage(b.id, { view: "threads" })}
       backTo={project || c.main ? undefined : backTo}
       back={project ? () => projects() : c.main ? faceGoHome : goBack}
       botSettings={() => settings("Bot")}
@@ -1617,9 +1633,7 @@ function App() {
       <ChannelsPage key={inboxSession(state)} state={state} actions={actions} open={(id) => open(id)} created={(id) => openNew(id, "Channels")} />
     );
     if (deferredPage === "Bots") return (
-      <FacePage title="Bots" actions={canCreateBot && <FaceAction primary onClick={actions.addBot}><UserPlus size={17} aria-hidden="true" />New bot</FaceAction>}>
-        {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
-      </FacePage>
+      <BotsPage state={state} actions={actions} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })} />
     );
     if (deferredPage === "Routines") return (
       <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
@@ -1642,13 +1656,13 @@ function App() {
       </FacePage>
     );
     if (deferredPage === "Space") return deferredOpenedSpace ? (
-      <FacePage title={deferredOpenedSpace.name} fill quiet>
         <SpacePage
           key={host + ":" + (spacePanelTarget?.panel && deferredOpenedSpace.apps ? spacePanelTarget.spaceId + ":" + spacePanelTarget.panel : deferredOpenedSpace.id)}
           state={state}
           space={deferredOpenedSpace}
           openApp={openSpace}
           back={goBack}
+          accent={spaceBot && faceColorsOf(spaceBot)}
           focusPanel={spacePanelTarget?.spaceId === deferredOpenedSpace.id ? { key: spacePanelTarget.panel, n: spacePanelTarget.n } : undefined}
           open={(id) => open(id)}
           openNew={(id) => void openNew(id).catch(fail)}
@@ -1656,43 +1670,18 @@ function App() {
           boardChat={boardChat}
           removed={() => {
             hadSpace.current = "";
-            const first = state.spaces?.find((s) => s.pinned && s.id !== deferredOpenedSpace.id);
-            if (first) openSpace(first.id);
-            else nav("Home");
+            goBack();
           }}
           fail={fail}
         />
-      </FacePage>
     ) : <FacePage title="Space"><p>This space isn’t available.</p></FacePage>;
-    if (deferredPage === "AllSpaces") return (
-      <FacePage title="Spaces" quiet><AllSpaces state={state} openSpace={openSpace} openNew={id => void openNew(id).catch(fail)} fail={fail} /></FacePage>
-    );
-    if (deferredPage === "Today") return (
-      <FacePage title="Today" quiet>
-        <Today
-          state={state}
-          open={(id) => open(id)}
-          fail={fail}
-          request={async (botId, text) => {
-            const id = await newChat(botId);
-            await api.send(id, "/today-panel " + text);
-          }}
-          board={<BoardPanel state={state} fail={fail} startChat={boardChat} openChat={(id) => open(id)} />}
-        />
-      </FacePage>
-    );
-    if (deferredPage === "Activity") return (
-      <FacePage title="Activity" fill>
-        <ActivityPage state={state} actions={actions} filter={filter} setFilter={setFilter} routines={routines} selected={activityRun} select={setActivityRun} openWorker={openWorker} />
-      </FacePage>
-    );
     if (deferredPage === "Usage") return (
       <FacePage title="Usage">
         {memberHost ? <p>Usage belongs to the owner of this computer.</p> : <Usage runCount={state.runs.length} openChat={(id) => open(id)} canRedeemResetCredits={canRedeemBankedResets(state)} />}
       </FacePage>
     );
     if (memberHost && (deferredPage === "Projects" || deferredPage === "Tasks")) return (
-      <FacePage title={deferredPage}><TeamWork key={host + ":" + member?.me.memberId} tab={deferredPage} state={state} work={work} openChat={(id) => open(id)} /></FacePage>
+      <FacePage title={deferredPage}><div className="face-parts"><TeamWork key={host + ":" + member?.me.memberId + ":" + taskTarget.n} tab={deferredPage} state={state} projectId={deferredPage === "Tasks" ? taskTarget.projectId : undefined} openChat={(id) => open(id)} /></div></FacePage>
     );
     if (deferredPage === "Projects") return (
       <FacePage title="Projects">
@@ -1712,7 +1701,7 @@ function App() {
         />
       </FacePage>
     );
-    if (deferredPage === "Tasks") return <FacePage title="Tasks" wide><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} work={work} fail={fail} /></FacePage>;
+    if (deferredPage === "Tasks") return <FacePage title="Tasks" wide><div className="face-parts"><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} fail={fail} /></div></FacePage>;
     return (
       <FacePage title="Inbox" fill quiet>
         {canInbox && <Inbox
@@ -1720,7 +1709,7 @@ function App() {
           openChat={(id, at) => open(id, at)}
           openTask={(task) => openTask(task.id, task.projectId)}
           openProject={(id) => projects({ projectId: id })}
-          openActivity={() => follow("Activity")}
+          openActivity={() => openOld({ kind: "activity" })}
           openMain={(b) => botChat(b)}
           search={() => setPalette(true)}
           allBots={canViewAgents && state.bots.length ? () => follow("Bots") : undefined}
@@ -1796,19 +1785,31 @@ function App() {
             {chatView(deferredChat, deferredBot)}
           </div>
         ) : deferredProfileBot ? (
-          <FacePage key={deferredProfileBot.id} title={deferredProfileBot.name} accent={faceColorsOf(deferredProfileBot)} quiet>
-            <BotProfile
-              state={state}
-              bot={deferredProfileBot}
-              actions={actions}
-              proactiveSetup={setupId === deferredProfileBot.id}
-              target={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
-              routines={routines}
-            />
-          </FacePage>
+          <BotProfile
+            key={deferredProfileBot.id}
+            state={state}
+            bot={deferredProfileBot}
+            actions={actions}
+            removed={() => nav("Bots")}
+            proactiveSetup={setupId === deferredProfileBot.id}
+            place={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
+            routines={routines}
+            status={faceEntry(deferredProfileBot, Date.now()).status}
+            waiting={{ count: attention?.attentionFor(deferredProfileBot.id).length ?? 0, list: faceWaiting(deferredProfileBot) }}
+            openSpace={openSpace}
+            openNew={(id) => void openNew(id).catch(fail)}
+            openWorker={openWorker}
+            openCard={(id) => openOld({ kind: "card", id })}
+            boardChat={boardChat}
+            requestPanel={async (botId, text) => {
+              const id = await newChat(botId);
+              await api.send(id, "/today-panel " + text);
+            }}
+          />
         ) : pageView()}
         </FaceFrame.Provider>
       </main>
+      {!hostDown && canViewAgents && <PrimaryNotice key={primaryKey(state)} storageKey={primaryKey(state)} state={state} show={!deferredChat && !deferredProfileBot && (deferredPage === "Home" || deferredPage === "Bots")} fail={fail} />}
       {/* An open app is a modal dialog, so the menu it opens is drawn inside it. */}
       {faceMenu && createPortal(
         <FaceMenu
@@ -1844,9 +1845,10 @@ function App() {
             openChat={faceProfile.from === "home" ? () => { close(); faceMain(b); } : undefined}
             attention={faceWaiting(b)}
             todos={roster[0]?.id === b.id ? () => { close(); setTodoSheet(true); } : undefined}
-            edit={canViewAgents ? () => { close(); botPage(b.id); } : undefined}
+            edit={canViewAgents ? () => { close(); botPage(b.id, { view: "edit" }); } : undefined}
+            space={canViewAgents ? () => { close(); botPage(b.id); } : undefined}
             defaults={teamCan(state, "agents", "manage") ? () => { close(); settings("Bot", b.id); } : undefined}
-            activity={placeAllowed("Activity") ? () => { close(); follow("Activity"); } : undefined}
+            activity={placeAllowed("Activity") ? () => { close(); botPage(b.id, { view: "activity" }); } : undefined}
           />
         );
       })()}

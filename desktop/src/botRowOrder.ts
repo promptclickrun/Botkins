@@ -1,5 +1,6 @@
 // Pure carousel ordering helpers for BotRow.tsx (no React/CSS so Node tests can run them directly).
 import { applyCanonicalCarouselOrder, canonicalBotRef } from "../desktop/link/settings-sync.mjs";
+import { wholeOrder } from "./shared/botSpace.ts";
 import type { Bot, State } from "./types";
 
 const SCOPED_PREFIX = "rh~";
@@ -39,4 +40,22 @@ export function orderedRowBots<B extends Pick<Bot, "id" | "hostId">>(
   const saved = state.settings?.carouselOrder;
   if (!saved?.length || base.length < 2) return base;
   return applyCanonicalCarouselOrder(base, saved, (b) => desktopBotRefs(b, state), !state.remote?.unified);
+}
+
+/**
+ * What to save when the person puts the visible bots in this order: the order this device's other
+ * windows and phones follow, and, on one computer, the computer's own list too. Hidden bots keep
+ * their places in it.
+ */
+export function rosterOrder(state: Pick<State, "bots"> & Partial<Pick<State, "settings" | "remote">>, visible: readonly string[]): { carouselOrder: string[]; bots?: string[] } {
+  const refs = visible.flatMap((id) => {
+    const bot = state.bots.find((one) => one.id === id);
+    return bot ? [desktopCarouselRef(bot, state as Pick<State, "remote">)] : [];
+  });
+  const known = new Set(refs);
+  let at = 0;
+  const carouselOrder = [...(state.settings?.carouselOrder ?? []).map((id) => (known.has(id) ? refs[at++] : id)), ...refs.slice(at)];
+  if (state.remote?.unified) return { carouselOrder };
+  const bots = wholeOrder(state.bots, visible);
+  return { carouselOrder, ...(bots.some((id, i) => id !== state.bots[i].id) && { bots }) };
 }

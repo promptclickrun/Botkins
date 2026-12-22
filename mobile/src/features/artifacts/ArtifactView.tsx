@@ -1,10 +1,10 @@
 // One artifact, shown by its type: a picture to pinch and zoom, video and sound in a player, text
 // and code (the first 512 KB), Markdown in the Plan reader (whole, editable, saved back to the
 // file), a PDF, or its name and size with Share. Share, Save to
-// Photos (pictures and video) and Open chat sit in the bar.
+// Photos (pictures and video) and Open chat sit beside the name.
 import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { AppWindow, CircleAlert, Code, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -22,6 +22,8 @@ import { markdownTarget, readMarkdownArtifact, saveMarkdownArtifact } from "@/st
 import { showToast, useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { Button, EmptyState, HtmlFrame, IconButton, Loading, Page, radius, space, T, Tap, useTheme } from "@/ui";
+import { useFaceInsets } from "@/features/bots/FaceScroll";
+import { FacePage } from "@/features/face/FacePage";
 import { ArtifactThumb } from "./ArtifactBits";
 // Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
 import { CodeView } from "@/features/files/CodeView";
@@ -99,6 +101,11 @@ function AddToProject({ artifact }: { artifact: Artifact }) {
   );
 }
 
+/** The room under a Face page's title, for a preview that fills it. */
+function useFaceRoom() {
+  return { ...useFaceInsets(), flex: 1, gap: space.md };
+}
+
 export default function ArtifactView() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   return <FileDetail id={id} embedded={false} />;
@@ -111,6 +118,7 @@ export function FileDetail({ id, embedded = true }: { id: string; embedded?: boo
 }
 
 function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
+  const room = useFaceRoom();
   const can = useCapability("artifacts-v1");
   const online = useOnline();
   const revision = usePart("revs")?.artifacts;
@@ -152,21 +160,24 @@ function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
     const changed = !!pinned && (!!failed || (!!current && artifactKey(current) !== key));
     return <FileViewer key={key} artifact={artifact} kind={kind} pdf={{ changed, onDirty: dirty => setDraft(dirty ? artifact : undefined) }} />;
   }
+  // Beside a list the preview is a part of that page; opened by itself it is a page.
+  const Frame = embedded ? Page : FacePage;
+  const title = artifact?.name ?? "File";
   const markdown = kind === "markdown";
   if (!can && !(pinned && markdown))
     return (
-      <Page>
+      <Frame title={title}>
         <EmptyState icon={Package} title="Update the app on your computer" />
-      </Page>
+      </Frame>
     );
   if (failed && !(pinned && markdown))
     return (
-      <Page>
+      <Frame title={title}>
         <EmptyState icon={CircleAlert} title="Couldn't open this file" text={failed} action="Try again" onAction={() => setTries((n) => n + 1)} />
-      </Page>
+      </Frame>
     );
   if (!artifact || !kind || (!embedded && kind === "folder"))
-    return <Page>{online ? <Loading /> : <EmptyState icon={Package} title="Can't reach your computer" />}</Page>;
+    return <Frame title={title}>{online ? <Loading /> : <EmptyState icon={Package} title="Can't reach your computer" />}</Frame>;
 
   // Switching rows must never discard an editor draft. Keep editing and full actions on the route.
   if (embedded) {
@@ -187,79 +198,56 @@ function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
     );
   }
 
-  const bar = (
-    <Stack.Screen
-      options={{
-        headerRight: () => (
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            {!!artifact.url && <IconButton icon={ExternalLink} label="Open on claude.ai" size={44} onPress={() => openLink(artifact.url!)} />}
-            {!!artifact.chatId && <IconButton icon={MessageCircle} label="Open chat" size={44} onPress={() => openChat(artifact)} />}
-            <AddToProject artifact={artifact} />
-            {canSaveToPhotos(kind) && <IconButton icon={ImageDown} label="Save to Photos" size={44} onPress={() => void saveArtifact(artifact)} />}
-            {!markdown && <IconButton icon={Share} label="Share" size={44} onPress={() => void shareArtifact(artifact)} />}
-          </View>
-        ),
-      }}
-    />
+  const actions = (
+    <>
+      {!!artifact.url && <IconButton icon={ExternalLink} label="Open on claude.ai" size={44} onPress={() => openLink(artifact.url!)} />}
+      {!!artifact.chatId && <IconButton icon={MessageCircle} label="Open chat" size={44} onPress={() => openChat(artifact)} />}
+      <AddToProject artifact={artifact} />
+      {canSaveToPhotos(kind) && <IconButton icon={ImageDown} label="Save to Photos" size={44} onPress={() => void saveArtifact(artifact)} />}
+      {!markdown && <IconButton icon={Share} label="Share" size={44} onPress={() => void shareArtifact(artifact)} />}
+    </>
   );
-  const head = (
-    <View style={{ gap: 2 }}>
-      <T variant="title2" accessibilityRole="header" numberOfLines={2}>
-        {artifact.name}
-      </T>
-      <T variant="footnote" color="muted" numberOfLines={1}>
-        {rowLine(artifact)}
-      </T>
-    </View>
-  );
+  const head = <T variant="footnote" color="muted" numberOfLines={1}>{rowLine(artifact)}</T>;
 
   // A web page: drawn rendered in a view's sandbox, its source a toggle away.
   if (textView(artifact) === "page")
     return (
-      <Page scroll={false}>
-        {bar}
+      <FacePage title={title} actions={actions} scroll={false}><View style={room}>
         {head}
         <PagePreview key={key} artifact={artifact} />
-      </Page>
+      </View></FacePage>
     );
   if (markdown)
     return (
-      <Page>
-        {bar}
+      <FacePage title={title} actions={actions}>
         {head}
         <MarkdownFile artifact={artifact} pin={setDraft} />
-      </Page>
+      </FacePage>
     );
   if (isTextPreview(kind))
     return (
-      <Page>
-        {bar}
+      <FacePage title={title} actions={actions}>
         {head}
         <TextPreview key={key} artifact={artifact} kind={kind} />
-      </Page>
+      </FacePage>
     );
   if (kind === "other")
     return (
-      <Page>
-        {bar}
+      <FacePage title={title} actions={actions}>
         <View style={{ alignItems: "center", gap: space.md, paddingTop: space.huge }}>
           <ArtifactThumb artifact={artifact} size={72} />
-          <T variant="title3" center numberOfLines={3}>
-            {artifact.name}
-          </T>
           <T variant="subhead" color="muted" center>
             {sizeWords(artifact.size) || "Size unknown"}
           </T>
           <Button title="Share" icon={Share} onPress={() => void shareArtifact(artifact)} style={{ alignSelf: "stretch", marginTop: space.md }} />
         </View>
-      </Page>
+      </FacePage>
     );
   return (
-    <Page scroll={false}>
-      {bar}
+    <FacePage title={title} actions={actions} scroll={false}><View style={room}>
       {head}
       <FileViewer key={key} artifact={artifact} kind={kind} />
-    </Page>
+    </View></FacePage>
   );
 }
 
@@ -429,6 +417,7 @@ function TextBody({ text, cut, kind, name, size }: { text: string; cut?: boolean
 // ---- Pictures, video, sound and PDF: the whole file, downloaded to the phone first
 
 function FileViewer({ artifact, kind, pdf }: { artifact: Artifact; kind: PreviewKind; pdf?: { changed: boolean; onDirty: (dirty: boolean) => void } }) {
+  const room = useFaceRoom();
   const state = useDownload(artifact);
   const [opened, setOpened] = useState<string>();
   const big = isBig(artifact);
@@ -457,7 +446,7 @@ function FileViewer({ artifact, kind, pdf }: { artifact: Artifact; kind: Preview
           : <EmptyState icon={CircleAlert} title="Couldn't download this file" text={state?.error} action="Try again" onAction={() => setTries((n) => n + 1)} />}
       </View>
     ) : <Fetching artifact={artifact} progress={state?.progress ?? 0} />;
-    return pdf ? <Page title={artifact.name} scroll={false}>{pending}</Page> : pending;
+    return pdf ? <FacePage title={artifact.name} scroll={false}><View style={room}>{pending}</View></FacePage> : pending;
   }
   if (kind === "image") return <Zoomable uri={state.uri} name={artifact.name} />;
   if (kind === "video") {

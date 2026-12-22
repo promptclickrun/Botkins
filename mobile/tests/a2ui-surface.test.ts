@@ -624,6 +624,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   const { ItemCard } = phoneModule("../src/features/today/Today", {
     ...imports, "@/features/bots/AlertActions": alertModule, "@/state/sessionActivity": {}, "@react-native-menu/menu": { MenuView: "MenuView" },
     "@/features/chat/open": { discussBoardItem: async (item: { id: string }) => drafts.push(item.id) },
+    "@/ui": { ...imports["@/ui"], PlainRows: createContext(false) },
     "@/state/prefs": { usePrefs: () => false }, "@/state/time": { ago: () => "now" }, "@/features/work/cron": {}, "./GoalWorkspace": {}, "./FollowingUp": {},
   });
   const props = { botId: "agent", title: "Flight change", body: "Check the new times.", alert: { runId: "r1", offer: "Find flights", alternative: "Check gates" } };

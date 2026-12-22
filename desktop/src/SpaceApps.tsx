@@ -57,12 +57,15 @@ export function useAppShare(state: State, fail: Fail) {
   return { share, node };
 }
 
-export function Gallery({ state, open, fail, create }: { state: State; open: Open; fail: Fail; create?: () => void }) {
+/** The apps in `spaces`, a bot's own when `botId` is given (one no bot here keeps is on the first bot's page). */
+export function Gallery({ state, spaces, botId, open, fail, create }: { state: State; spaces: SpaceSummary[]; botId?: string; open: Open; fail: Fail; create?: () => void }) {
   const menu = useMenu();
-  const { ids, entries, toggle, dialogs } = useAppPins(state, fail);
+  const { ids, entries: every, toggle, dialogs } = useAppPins(state, fail);
+  const keeper = new Map(state.panels.map((panel) => [panel.id, state.bots.some((b) => b.id === panel.botId) ? panel.botId : undefined]));
+  const entries = botId ? every.filter(({ app }) => (keeper.get(app.id) ?? state.bots[0]?.id) === botId) : every;
   const share = useAppShare(state, fail);
   return <div className="page wide all-spaces">
-    <div className="page-head"><h1 className="page-title">Spaces</h1>
+    <div className="page-head">
       {create && teamCan(state, "today", "create") && <button className="btn soft" aria-label="New space" onClick={create}><Plus size={18} />New space</button>}
     </div>
     {!entries.length && <p className="page-sub">No spaces yet</p>}
@@ -90,7 +93,7 @@ export function Gallery({ state, open, fail, create }: { state: State; open: Ope
         })}</div>
       </section> : null;
     })}
-    <div className="chip-row">{state.spaces?.filter(s => !s.apps || (s.builtin && s.builtin !== "today" && (s.mine || s.count > 0))).map(s => <button key={s.id} className="chip" onClick={() => open(s.id)}>{s.name}</button>)}</div>
+    <div className="chip-row">{spaces.filter(s => !s.apps || (s.builtin && s.builtin !== "today" && (s.mine || s.count > 0))).map(s => <button key={s.id} className="chip" onClick={() => open(s.id)}>{s.name}</button>)}</div>
     {menu.node}{dialogs.node}{share.node}
   </div>;
 }

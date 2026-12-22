@@ -122,7 +122,7 @@ function screens(pool = [], inboxPinView = "half") {
     DecisionModal: ({ children, actions, ...props }) => el("DecisionModal", props, children, actions),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
-    "./InboxAlarms": { InboxAlarms: () => null },
+    "./InboxAlarms": { InboxAlarms: () => null }, "@/features/bots/FaceScroll": {},
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open }, useIsFocused: () => true },
     "@/state/useAppActive": { useAppActive: enabled => enabled },
@@ -607,7 +607,7 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   assert.deepEqual(opened.at(-1), "/bots");
 });
 
-test("All bots pushes the list from the solo row without editing pins or anything saved", async t => {
+test("All bots opens the Bots page from the solo row without editing pins or switching the start tab", async t => {
   const previous = useApp.getState();
   const { loadBrief, opened, usePrefs } = screens();
   const before = usePrefs.getState();

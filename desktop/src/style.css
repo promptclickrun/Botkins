@@ -266,32 +266,6 @@ section + section,
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 4px 12px;
 }
-/* A bot in the grid: its bare avatar, its name in the serif and its role. Hover gives the soft fill. */
-.botcard {
-  flex: 1;
-  min-width: 0;
-  padding: 8px;
-  border-radius: var(--radius);
-  display: flex;
-  align-items: center;
-  justify-content: start;
-  gap: 12px;
-  text-align: left;
-}
-.botcard-text {
-  min-width: 0;
-}
-.botcard strong {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: calc(15px * var(--text-scale));
-}
-.botcard strong,
-.botcard small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .row,
 .empty {
   display: flex;

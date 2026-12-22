@@ -20,6 +20,12 @@ export function Label({ children, style }: { children: string; style?: StyleProp
   );
 }
 
+/**
+ * On a Face page every group's rows sit on the page with hairlines between them, and icons are line
+ * drawings with no tile, whoever drew the rows (features/bots/FaceScroll.tsx sets it).
+ */
+export const PlainRows = createContext(false);
+
 export type GroupProps = {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -35,7 +41,9 @@ export type GroupProps = {
 };
 
 /** Rows that belong together: on a quiet card (or frosted glass over a backdrop), or flat on the page. */
-export function Group({ children, style, flush, flat, inset = space.lg }: GroupProps) {
+export function Group({ children, style, flush, flat: asked, inset = space.lg }: GroupProps) {
+  const plainRows = useContext(PlainRows);
+  const flat = asked || plainRows;
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const items = Children.toArray(children).filter(isValidElement);
@@ -82,6 +90,10 @@ export function IconTile({ icon: Icon, color, size = 32 }: { icon: LucideIcon; c
   const { success, warning, danger, info } = theme.colors;
   const plain = theme.mono && !(color && [success, warning, danger, info].includes(color));
   const main = plain ? theme.colors.ink : (color ?? theme.colors.accent);
+  if (useContext(PlainRows)) {
+    const status = !!color && [success, warning, danger, info].includes(color);
+    return <View style={{ width: size, alignItems: "center" }}><Icon size={24} color={status ? main : theme.colors.ink} strokeWidth={1.9} /></View>;
+  }
   return (
     <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: plain ? theme.colors.sunken : tint(main, theme.dark ? 0.24 : 0.14), alignItems: "center", justifyContent: "center" }}>
       <Icon size={Math.round(size * 0.56)} color={main} strokeWidth={2.2} />

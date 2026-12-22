@@ -1,5 +1,5 @@
-// The bot page's plain logic: its Activity rows (work under way, upcoming routines, recent finished
-// work) and its Settings groups, in the owner's words (Brain, Knowledge, Actions, Safety, Advanced).
+// The bot page's plain logic: its Activity rows (work under way, upcoming flows, recent finished
+// work) and the parts of Edit bot. Everything both apps share is in shared/botSpace.ts.
 // No React or DOM, so test/bot-page-model.test.mjs reads it as it is. src/BotProfile.tsx draws it.
 
 export type ActivityKind = "working" | "upcoming" | "done" | "failed";
@@ -53,27 +53,12 @@ export function activityWhen(time: number, now = Date.now()): string {
   return new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** The bot page's Settings groups, in order. The first is drawn with a Brain icon, not a word. */
-export const BOT_GROUPS = ["Brain", "Knowledge", "Actions", "Safety", "Advanced"] as const;
-export type BotGroup = (typeof BOT_GROUPS)[number];
-
-/** Each detail one click deeper, and the group its row sits in. */
-export const BOT_DETAILS = {
-  model: "Brain",
-  voice: "Brain",
-  look: "Brain",
-  vault: "Brain",
-  instructions: "Knowledge",
-  memory: "Knowledge",
-  files: "Knowledge",
-  apps: "Actions",
-  routines: "Actions",
-  proactive: "Actions",
-  access: "Safety",
-  tools: "Advanced",
-  learning: "Advanced",
-} as const satisfies Record<string, BotGroup>;
-export type BotDetail = keyof typeof BOT_DETAILS;
+/** What Edit bot can have open, one row deep (src/BotEdit.tsx). */
+export type BotDetail =
+  | "look" | "identity" | "personality" | "voice" | "instructions"
+  | "model" | "memory" | "files" | "learning"
+  | "apps" | "routines" | "proactive" | "tools"
+  | "access" | "vault";
 
 /** The detail an older Settings view name opens ("capabilities", "tools", "memory", "profile", "model"). */
 export function detailForView(view: string | undefined): BotDetail | undefined {
