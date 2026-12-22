@@ -1,19 +1,18 @@
 // Project subpage: Chats (search, Active / This week / Earlier groups, 20-item paging,
 // hold menu & swipe left to remove from project, + header button to add existing chats).
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
 import { MessagesSquare, Plus } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
 import { Alert, I18nManager, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import { openChat } from "@/features/chat/navigate";
 import type { Bot, ChatSummary, Project } from "@/link/types";
 import { useBots, useChats, usePart } from "@/state/hooks";
 import { useProjectLive } from "./useProjectLive";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import {
   Badge,
@@ -29,8 +28,6 @@ import {
   IconButton,
   isInEdgeZone,
   Label,
-  Loading,
-  Page,
   radius,
   Row,
   space,
@@ -103,7 +100,7 @@ function SwipeableProjectChatRow({
   }));
 
   // A worktree thread's branch, and a thread the coordinator started ("project-coordinator-v1").
-  const subtitle = [chat.thread?.by === "coordinator" ? "Coordinator" : undefined, bot?.name, chat.job?.branch ?? (chat.job?.where === "checkout" ? "Your checkout" : undefined), ago(chat.time)].filter(Boolean).join(" · ");
+  const subtitle = [chat.thread?.by === "coordinator" ? "From the Lead" : undefined, bot?.name, chat.job?.branch ?? (chat.job?.where === "checkout" ? "Your checkout" : undefined), ago(chat.time)].filter(Boolean).join(" · ");
   const badge =
     status === "needs-you" ? (
       <Badge label="Needs you" tone="warning" />
@@ -117,7 +114,7 @@ function SwipeableProjectChatRow({
 
   return (
     <HoldMenu
-      actions={[{ id: "remove", title: "Remove from project", image: "folder.badge.minus" }]}
+      actions={[{ id: "remove", title: "Remove from channel", image: "folder.badge.minus" }]}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "remove") onRemove();
       }}
@@ -161,7 +158,6 @@ export function ProjectChatsContent({ project }: { project: Project }) {
   const live = useProjectLive(usePart("live"));
   const allBots = useBots();
   const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [revealedId, setRevealedId] = useState<string | null>(null);
@@ -190,7 +186,7 @@ export function ProjectChatsContent({ project }: { project: Project }) {
     const label = chat.title || bots.get(chat.botId)?.name || "this chat";
     Alert.alert(
       "Remove from " + project.name + "?",
-      label + " stays in Chats, outside this project.",
+      label + " stays in Chats, outside this channel.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -207,30 +203,18 @@ export function ProjectChatsContent({ project }: { project: Project }) {
 
   const caption =
     all.length === 0
-      ? "None in this project"
+      ? "None in this channel"
       : all.length === 1
-        ? "1 in this project"
-        : `${all.length} in this project`;
+        ? "1 in this channel"
+        : `${all.length} in this channel`;
 
   return (
-    <Page title="Chats" caption={caption} keyboard>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <IconButton
-              icon={Plus}
-              label="Add a chat"
-              variant={hasBackdrop ? "glass" : "soft"}
-              onPress={openAdd}
-            />
-          ),
-        }}
-      />
+    <ChannelFrame project={project} title="Chats" caption={caption} actions={<IconButton icon={Plus} label="Add a chat" variant="soft" size={48} onPress={openAdd} />}>
 
       {all.length === 0 ? (
         <EmptyState
           icon={MessagesSquare}
-          title="No chats in this project"
+          title="No chats in this channel"
           text="Add an existing chat or start a new one with a bot."
           action="Add a chat"
           onAction={openAdd}
@@ -292,21 +276,10 @@ export function ProjectChatsContent({ project }: { project: Project }) {
           )}
         </View>
       )}
-
-    </Page>
+    </ChannelFrame>
   );
 }
 
 export default function ProjectChatsPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  if (!project) {
-    return (
-      <Page>
-        {synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}
-      </Page>
-    );
-  }
-  return <ProjectChatsContent project={project} />;
+  return <ChannelRoute title="Chats">{(project) => <ProjectChatsContent project={project} />}</ChannelRoute>;
 }

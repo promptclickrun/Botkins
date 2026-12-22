@@ -1,3 +1,4 @@
+// What a channel has to do next: decisions waiting for the person, then its first open to-dos, each with the bot on it.
 import { ChevronRight, Circle, CircleCheck, Plus } from "lucide-react-native";
 import { View } from "react-native";
 import { NeedsYou } from "@/features/home/NeedsYou";
@@ -6,20 +7,21 @@ import type { Bot, BotTask, Project } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { BotAvatar, IconButton, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
-import { orderedTodos } from "./logic";
-import type { StudioDecision } from "./studio";
-import { StudioPages } from "./StudioPages";
+import { orderedTodos } from "@/features/projects/logic";
+import { Section } from "./bits";
+import { Pages } from "./Pages";
+import type { ChannelDecision } from "./work";
 
-type PlanProps = {
+type UpNextProps = {
   project: Project;
   bots: Bot[];
   tasks: BotTask[];
-  waiting: StudioDecision[];
+  waiting: ChannelDecision[];
   synced: boolean;
   onTodos: () => void;
 };
 
-export function StudioPlan({ project, bots, tasks, waiting, synced, onTodos }: PlanProps) {
+export function UpNext({ project, bots, tasks, waiting, synced, onTodos }: UpNextProps) {
   const { colors, control } = useTheme();
   const prompt = useTextPrompt();
   const { open, done } = orderedTodos(project.todos);
@@ -30,16 +32,13 @@ export function StudioPlan({ project, bots, tasks, waiting, synced, onTodos }: P
     onSubmit: (text) => void attempt(api.addTodo(project.id, text)),
   });
   return (
-    <View>
+    <Section title={open.length || waiting.length ? "Up next" : done.length ? "Completed" : "To-dos"} style={{ gap: 0 }}
+      action={<IconButton icon={Plus} label="Add a to-do" size={48} color={colors.accentText} disabled={!synced} onPress={add} />}>
       {prompt.node}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <T variant="title3" accessibilityRole="header" style={{ flex: 1 }}>{open.length || waiting.length ? "Up next" : done.length ? "Completed" : "To-dos"}</T>
-        <IconButton icon={Plus} label="Add a to-do" size={44} color={colors.accentText} disabled={!synced} onPress={add} />
-      </View>
       {waiting.length > 0 && (
-        <StudioPages items={waiting} size={3}>
+        <Pages items={waiting} size={3}>
           {(page) => page.map(({ request, todo }) => <NeedsYou key={request.id} request={request} todo={todo?.text} bot={bots.find((bot) => bot.id === request.botId)} />)}
-        </StudioPages>
+        </Pages>
       )}
       {preview.map((todo) => {
         const Icon = todo.done ? CircleCheck : Circle;
@@ -80,6 +79,6 @@ export function StudioPlan({ project, bots, tasks, waiting, synced, onTodos }: P
         {!!done.length && <T variant="footnote" color="muted">{done.length + " done"}</T>}
         <ChevronRight size={17} color={colors.muted} strokeWidth={2.2} />
       </Tap>
-    </View>
+    </Section>
   );
 }

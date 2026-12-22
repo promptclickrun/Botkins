@@ -22,8 +22,8 @@ export function accessVia(settings: Pick<Preferences, "access"> | undefined, bot
 /** The desktop's words for each way. */
 export const ACCESS_REASON: Record<ReturnType<typeof accessVia>, string> = {
   everyone: "All bots have access",
-  all: "Has all projects",
-  project: "Granted for this project",
+  all: "Has all channels",
+  project: "Granted for this channel",
   "": "No access",
 };
 
@@ -94,7 +94,7 @@ export function folderLabel(path: string): string {
 export function folderActions(project: Pick<Project, "folder" | "folders">, value?: string) {
   const selected = value && project.folders?.includes(value) ? value : project.folder;
   return (project.folders ?? []).map(path => ({
-    id: "folder:" + path, title: path, subtitle: path === project.folder ? "Project default" : undefined,
+    id: "folder:" + path, title: path, subtitle: path === project.folder ? "Channel default" : undefined,
     state: path === selected ? "on" as const : "off" as const,
   }));
 }
@@ -400,7 +400,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
   const coordinatorBot = features.coordinator && project.coordinator ? bots.find((bot) => bot.id === project.coordinator!.botId) : undefined;
   const settingsRows: ProjectIndexRow[] = [
     ...(features.coordinator
-      ? [{ key: "coordinator" as const, group: "settings" as const, title: "Coordinator", subtitle: project.coordinator ? (coordinatorBot?.name ?? "A removed bot") : "None" }]
+      ? [{ key: "coordinator" as const, group: "settings" as const, title: "Lead", subtitle: project.coordinator ? (coordinatorBot?.name ?? "A removed bot") : "None" }]
       : []),
     {
       key: "access",

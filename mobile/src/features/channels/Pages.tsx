@@ -3,8 +3,8 @@ import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 import { IconButton, space, T } from "@/ui";
 
-/** Replace the current page instead of mounting another batch of rows inside Page's ScrollView. */
-export function StudioPages<Item>({ items, size, children }: { items: Item[]; size: number; children: (page: Item[]) => ReactNode }) {
+/** Replace the current page instead of mounting another batch of rows inside the page's scroller. */
+export function Pages<Item>({ items, size, children }: { items: Item[]; size: number; children: (page: Item[]) => ReactNode }) {
   const [page, setPage] = useState(0);
   const count = Math.ceil(items.length / size);
   const current = Math.max(0, Math.min(page, count - 1));

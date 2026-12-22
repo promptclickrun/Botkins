@@ -28,7 +28,7 @@ export default function AttachArtifacts() {
   if (!project || !capable)
     return (
       <Sheet title="Attach artifacts">
-        <EmptyState title={project ? "Update the app on your computer" : "This project is gone"} />
+        <EmptyState title={project ? "Update the app on your computer" : "This channel is no longer here"} />
       </Sheet>
     );
   const attach = async (artifactId: string) => {

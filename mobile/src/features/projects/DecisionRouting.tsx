@@ -190,7 +190,7 @@ export function CoordinatorRoutingSection({ project, current, save, busy }: { pr
   const live = online && !busy;
   const modelSubtitle =
     routing.model === "off"
-      ? "Off for this project"
+      ? "Off for this channel"
       : routing.model
         ? nameIn(list, routing.model)
         : global
@@ -207,7 +207,7 @@ export function CoordinatorRoutingSection({ project, current, save, busy }: { pr
             title="Decision model"
             actions={[
               { id: "", title: global ? "From Settings (" + nameIn(list, global) + ")" : "From Settings (off)", state: !value ? "on" : "off" },
-              { id: "off", title: "Off for this project", state: value === "off" ? "on" : "off" },
+              { id: "off", title: "Off for this channel", state: value === "off" ? "on" : "off" },
               ...decisionMenuActions(list, value),
             ]}
             onPressAction={({ nativeEvent }) => void update({ model: nativeEvent.event === "off" ? "off" : parseDecisionMenuKey(nativeEvent.event) ?? undefined })}
@@ -264,7 +264,7 @@ function TestRouting({ project }: { project: Project }) {
             <View key={o.botId} style={{ paddingHorizontal: space.lg, paddingVertical: space.xs, gap: 4 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <T variant="subhead" color={o.botId === result.botId ? undefined : "muted"}>
-                  {o.name + (o.coordinator ? " (coordinator)" : "")}
+                  {o.name + (o.coordinator ? " (Lead)" : "")}
                 </T>
                 <T variant="subhead" color={o.botId === result.botId ? undefined : "muted"}>
                   {o.percent + "%"}

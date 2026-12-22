@@ -1180,7 +1180,7 @@ export function scopeProjectChannel(p: any, s: (id: string) => string) {
 /** What a channel call answers, with its computer's bots and chats scoped. */
 export function scopeChannelAnswer(method: string, result: any, s: (id: string) => string): any {
   if (typeof result === "string") return s(result);
-  if (Array.isArray(result)) return result.map((e: any) => ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
+  if (Array.isArray(result)) return result.map((e: any) => typeof e === "string" ? e : ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
   if (!result || typeof result !== "object") return result;
   if (result.conflict) return { conflict: { current: scopeChannelAnswer(method, result.conflict.current, s) } };
   if (method === "channelWork.update") return channelBots(result, s);
