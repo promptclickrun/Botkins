@@ -47,6 +47,7 @@ function Plugins() {
   const [tries, setTries] = useState(0);
   const [listing, setListing] = useState<Listing>();
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshed, setRefreshed] = useState(0);
 
   useEffect(() => {
     if (online) void loadMarketplaces();
@@ -95,6 +96,7 @@ function Plugins() {
   const reload = async () => {
     if (!online) return;
     setRefreshing(true);
+    setRefreshed((n) => n + 1);
     const at = shown;
     const filter = { ...(current.marketplace && { marketplace: current.marketplace }), ...(asked && { query: asked }) };
     await attempt(
@@ -181,7 +183,7 @@ function Plugins() {
         ))}
       </ScrollView>
       {body}
-      {current.key === "installed" && <InstalledPiPackages />}
+      {current.key === "installed" && <InstalledPiPackages refreshed={refreshed} />}
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.xs }}>
         {canManage && <Button title="Add a marketplace" icon={Store} variant="ghost" size="sm" disabled={!online} onPress={() => router.push(addMarketplaceHref)} />}
         {canManage && folders && <Button title="Add from your computer" icon={FolderPlus} variant="ghost" size="sm" disabled={!online} onPress={() => router.push(addFolderHref)} />}

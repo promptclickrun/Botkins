@@ -954,6 +954,8 @@ const RECIPE_DRAFT_METHODS = new Set(["market.recipeDraftPreview", "market.recip
 const PLUGIN_METHODS = new Set([
   "plugins.marketplaces", "plugins.addMarketplace", "plugins.removeMarketplace", "plugins.refresh", "plugins.browse", "plugins.preview",
   "plugins.install", "plugins.addFolder", "plugins.configure", "plugins.setBots", "plugins.setEnabled", "plugins.update", "plugins.uninstall",
+  // Shown among that computer's plugins, so they are read and changed there too.
+  "piPackages.list", "piPackages.setEnabled", "piPackages.remove",
 ]);
 export const INSTALL_METHODS = new Set([
   "saveSkill", "skills.upload", "addSkillFolderAt", "market.skillInstall", "market.packInstall",

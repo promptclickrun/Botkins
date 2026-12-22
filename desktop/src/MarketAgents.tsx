@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Plus, ShieldAlert, Sparkles } from "lucide-react";
 import { SearchField } from "glisse";
 import { BotAvatar } from "./Avatar";
@@ -39,7 +39,7 @@ const HERO_FACE = 120;
 const INSTRUCTION_LINES = 4;
 
 /** Marketplace › Bots: agent templates from the marketplaces. Add opens Create a bot, filled in. */
-export default function MarketAgents({ state, createBot, refreshed = 0 }: { state: State; createBot?: (template: MarketAgentTemplate) => void; /** Counts the Marketplace's refreshes: each one reads the list again, keeping the one shown. */ refreshed?: number }) {
+export default function MarketAgents({ state, createBot, refreshed = 0, children }: { state: State; /** Shown under the list, and not on one bot's page. */ children?: ReactNode; createBot?: (template: MarketAgentTemplate) => void; /** Counts the Marketplace's refreshes: each one reads the list again, keeping the one shown. */ refreshed?: number }) {
   const supported = supportsAgentTemplates(state.remote);
   const allowed = teamCan(state, "agents", "create");
   const [query, setQuery] = useState("");
@@ -122,6 +122,7 @@ export default function MarketAgents({ state, createBot, refreshed = 0 }: { stat
           <p className="set-foot">Add fills in Create a bot. Change anything before you save.</p>
         </>
       )}
+      {children}
     </>
   );
 }
