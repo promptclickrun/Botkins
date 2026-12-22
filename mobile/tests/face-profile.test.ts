@@ -20,7 +20,7 @@ const quiet = { streams: {}, intents: {}, speakers: {}, requests: [] };
 type Options = {
   bot?: string; from?: string; bots?: object[]; chats?: object[]; context?: object; view?: object; running?: object;
   workers?: object[]; usage?: object[]; can?: string[]; places?: string[]; member?: boolean; arrange?: boolean; viewer?: object | null; ready?: boolean;
-  live?: object; runs?: object[]; model?: object; panel?: unknown;
+  live?: object; runs?: object[]; model?: object; panel?: unknown; props?: object;
 };
 
 async function open(t: TestContext, options: Options = {}) {
@@ -70,7 +70,7 @@ async function open(t: TestContext, options: Options = {}) {
     },
     "./tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }), useFaceRoles: () => ({ accent: "#b0305a" }) },
   });
-  const screen = await mount(el(FaceProfile));
+  const screen = await mount(el(FaceProfile, options.props));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const all = (type: string) => screen.root.root.findAllByType(type as never);
@@ -99,6 +99,32 @@ test("from Home it offers Main chat; from the chat it doesn't", async (t) => {
   const chat = await open(t, { from: "chat" });
   assert.equal(chat.row("Main chat"), undefined);
   assert.ok(chat.row("Orbit’s space"));
+});
+
+test("in a chat's pane it uses the bot, chat and way out it is given, not the route", async (t) => {
+  const closed: string[] = [];
+  const chats = [mainOf("b", { title: "Main chat" }), { id: "side", botId: "b", title: "Book the ferry", time: 2 }];
+  const pane = (chatId: string) => ({ bot: "a", from: "chat", chats, context: { current: 84_000, limit: 200_000 }, workers: [worker("1", "running")], props: { botId: "b", chatId, close: () => closed.push("closed") } });
+  const page = await open(t, pane("main-b"));
+  assert.ok(page.texts.includes("Orbit"), "the bot it was given, not the route's");
+  assert.equal(page.row("Main chat"), undefined, "Main chat is already beside it");
+  await act(async () => page.all("Sheet")[0].props.onClose());
+  assert.equal(closed.splice(0).length, 1);
+  assert.deepEqual(await page.press("Orbit’s space"), ['push {"pathname":"/bot/[id]","params":{"id":"b"}}'], "no router.back: that would leave the chat");
+  assert.deepEqual(await page.press("Worker 1"), ["worker 1"]);
+  await page.press("Delete bot");
+  await act(async () => page.alerts[0].buttons[1].onPress!());
+  assert.deepEqual(page.calls, ['deleteBot ["b"]']);
+  assert.equal(closed.length, 3, "each way out closes the pane once");
+  const side = await open(t, pane("side"));
+  assert.ok(side.texts.includes("Book the ferry"), "the reading is the chat's beside it");
+  assert.ok(side.row("Main chat"));
+  await act(async () => side.all("Tap")[0].props.onPress());
+  assert.deepEqual(side.calls, ['push {"pathname":"/chat/context","params":{"id":"side"}}']);
+  const gone = await open(t, { props: { botId: "gone", close: () => closed.push("closed") } });
+  await act(async () => gone.all("EmptyState")[0].props.onAction());
+  assert.equal(closed.length, 4);
+  assert.deepEqual(gone.calls, []);
 });
 
 test("each door opens its own place", async (t) => {

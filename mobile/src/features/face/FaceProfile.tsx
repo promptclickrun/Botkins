@@ -4,9 +4,10 @@
 // then what it is working on. Under them are its Main chat's context and todos, its helpers at work,
 // the plans it draws on, and the doors to the rest. It is a door to one bot's work, not a second
 // dashboard: empty groups are left out, and a reading nobody gave is unknown, never zero.
+// Beside a chat in its second pane it is the same component, told its bot, chat and way out by props.
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Activity, Bookmark, Copy, Eye, EyeOff, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
-import { type ReactNode, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { Alert, useWindowDimensions, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { usePlaces } from "@/features/all/usePlaces";
@@ -40,21 +41,42 @@ const TODOS = 6;
 const PLANS = 3;
 const WINDOWS = 2;
 
-export default function FaceProfile() {
-  const { bot: id, from } = useLocalSearchParams<{ bot: string; from?: string }>();
-  const bot = useBot(id);
-  const ready = useReady();
-  if (!bot) return <Sheet title="Bot profile">{ready ? <EmptyState title="This bot is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
-  return <Profile key={bot.id} bot={bot} fromChat={from === "chat"} />;
-}
+/** What closes the profile: the pane it is in, or else the sheet's own way back. */
+const Close = createContext(() => router.back());
 
 /** The profile closes before a page opens, so the page isn't under it. */
-const leave = (open: () => void) => {
-  router.back();
-  open();
+function useLeave() {
+  const close = useContext(Close);
+  return (open: () => void) => {
+    close();
+    open();
+  };
+}
+
+export type FaceProfileProps = {
+  /** In a chat's pane, which has no route of its own: the bot, the chat beside it and what closes the pane. */
+  botId?: string;
+  chatId?: string;
+  close?: () => void;
 };
 
-function Profile({ bot, fromChat }: { bot: Bot; fromChat: boolean }) {
+export default function FaceProfile({ botId, chatId, close }: FaceProfileProps) {
+  const params = useLocalSearchParams<{ bot: string; from?: string }>();
+  const bot = useBot(botId ?? params.bot);
+  const ready = useReady();
+  const back = close ?? (() => router.back());
+  return (
+    <Close.Provider value={back}>
+      <Sheet title="Bot profile" onClose={close}>
+        {bot ? <Profile key={bot.id} bot={bot} chatId={chatId} fromChat={!botId && params.from === "chat"} />
+          : ready ? <EmptyState title="This bot is gone" action="Close" onAction={back} /> : <Loading />}
+      </Sheet>
+    </Close.Provider>
+  );
+}
+
+function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromChat: boolean }) {
+  const leave = useLeave();
   const type = useFaceType();
   const { status, pose, colors } = useFaceState(bot);
   const { accent } = useFaceRoles(colors);
@@ -67,8 +89,11 @@ function Profile({ bot, fromChat }: { bot: Bot; fromChat: boolean }) {
     () => (viewer?.viewChats ? chatForTap(chats.filter((chat) => !chat.archived), bot.id, "main", viewer.personId)?.id : undefined),
     [chats, bot.id, viewer?.viewChats, viewer?.personId],
   );
+  // Beside another chat of the bot's own, the reading is that chat's.
+  const beside = viewer?.viewChats ? chats.find((chat) => chat.id === chatId && chat.botId === bot.id && !chat.botIds) : undefined;
+  const shown = beside?.id ?? main;
   return (
-    <Sheet title="Bot profile">
+    <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.fill }}>
         <BotAvatar bot={bot} state={pose} size={84} animated />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -80,19 +105,19 @@ function Profile({ bot, fromChat }: { bot: Bot; fromChat: boolean }) {
 
       <Decisions bot={bot} />
       <Assignment bot={bot} accent={accent} />
-      {!!main && <MainChat chatId={main} accent={accent} />}
+      {!!shown && <ChatGlance key={shown} chatId={shown} title={beside && !beside.main ? beside.title : "Main chat"} accent={accent} />}
       <Helpers bot={bot} />
       <Plans bot={bot} accent={accent} />
 
       <Group>
-        {!fromChat && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" subtitle={"Continue with " + bot.name} chevron onPress={() => leave(() => openFace(bot.id))} />}
+        {!fromChat && !(chatId && chatId === main) && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" subtitle={"Continue with " + bot.name} chevron onPress={() => leave(() => openFace(bot.id))} />}
         <Row leading={<IconTile icon={Bookmark} />} title={bot.name + "’s space"} subtitle="Updates, feed, ideas and goals" chevron onPress={() => leave(() => router.push({ pathname: "/bot/[id]", params: { id: bot.id } }))} />
         {canManage && <Row leading={<IconTile icon={SlidersHorizontal} />} title="Bot defaults" subtitle="Model and reasoning" chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } })} />}
         {activity && <Row leading={<IconTile icon={Activity} />} title="Activity" subtitle="Recent runs and their steps" chevron onPress={() => leave(() => router.push("/work/activity" as Href))} />}
       </Group>
 
       <Manage bot={bot} />
-    </Sheet>
+    </>
   );
 }
 
@@ -135,6 +160,7 @@ function Decisions({ bot }: { bot: Bot }) {
 
 /** What the bot is doing now, in every chat it answers. A row opens that turn's own activity. */
 function Assignment({ bot, accent }: { bot: Bot; accent: string }) {
+  const leave = useLeave();
   const live = usePart("live");
   const runs = usePart("runs");
   const chats = useChats();
@@ -158,8 +184,8 @@ function Assignment({ bot, accent }: { bot: Bot; accent: string }) {
   );
 }
 
-/** The bot's Main chat at a glance. It follows the chat while the profile is on show, so an open profile keeps up. */
-function MainChat({ chatId, accent }: { chatId: string; accent: string }) {
+/** One chat at a glance: the Main chat, or the one the profile is beside. It follows the chat while the profile is on show, so an open profile keeps up. */
+function ChatGlance({ chatId, title, accent }: { chatId: string; title: string; accent: string }) {
   const view = useWatchedChat(chatId);
   const running = useApp((state) => state.running[chatId]);
   const context = useApp((state) => chatContext(state, state.parts.chats?.find((chat) => chat.id === chatId)));
@@ -171,7 +197,7 @@ function MainChat({ chatId, accent }: { chatId: string; accent: string }) {
       {known && (
         <Section label="Context">
           <Group>
-            <ContextRing accent={accent} percent={contextPercent(context)} used={tokens(context.current)} window={tokens(context.limit)} open={() => router.push({ pathname: "/chat/context", params: { id: chatId } })} />
+            <ContextRing title={title} accent={accent} percent={contextPercent(context)} used={tokens(context.current)} window={tokens(context.limit)} open={() => router.push({ pathname: "/chat/context", params: { id: chatId } })} />
           </Group>
         </Section>
       )}
@@ -189,7 +215,7 @@ function MainChat({ chatId, accent }: { chatId: string; accent: string }) {
 }
 
 /** Input held over the window this chat really has, both said beside the ring. */
-function ContextRing({ accent, percent, used, window, open }: { accent: string; percent: number; used: string; window: string; open: () => void }) {
+function ContextRing({ title, accent, percent, used, window, open }: { title: string; accent: string; percent: number; used: string; window: string; open: () => void }) {
   const { colors } = useTheme();
   const length = 2 * Math.PI * 32;
   const tone = contextTone(percent);
@@ -205,7 +231,7 @@ function ContextRing({ accent, percent, used, window, open }: { accent: string; 
       </View>
       <View style={{ flexGrow: 1, flexShrink: 1, gap: 2 }}>
         <T variant="callout" weight="500" style={{ fontVariant: ["tabular-nums"] }}>{used + " of " + window + " used"}</T>
-        <T variant="footnote" color="muted">Main chat</T>
+        <T variant="footnote" color="muted" numberOfLines={2}>{title}</T>
       </View>
     </Tap>
   );
@@ -224,6 +250,7 @@ function Helpers({ bot }: { bot: Bot }) {
 
 /** Its own component: only these rows are drawn again as the clock ticks. */
 function HelperRows({ rows }: { rows: ChildWorkRow[] }) {
+  const leave = useLeave();
   const bots = useBots();
   const now = useElapsedClock(true);
   return (
@@ -304,6 +331,7 @@ function PlanWindow({ name, plan, limit, accent }: { name: string; plan: Provide
 
 /** What the bot's held menu offers elsewhere (BotMenu in features/home/BotBoard.tsx), with the same permissions. */
 function Manage({ bot }: { bot: Bot }) {
+  const leave = useLeave();
   const { colors } = useTheme();
   const bots = useBots();
   const member = useMember();
