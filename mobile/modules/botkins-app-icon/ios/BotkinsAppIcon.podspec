@@ -5,8 +5,8 @@ package = JSON.parse(File.read(File.join(__dir__, '..', 'package.json')))
 Pod::Spec.new do |s|
   s.name           = 'BotkinsAppIcon'
   s.version        = package['version']
-  s.summary        = 'Reads and changes the app's icon on the Home Screen.'
-  s.description    = 'Reads and changes the app's icon on the Home Screen.'
+  s.summary        = 'Reads and changes the icon of the app on the Home Screen.'
+  s.description    = 'Reads and changes the icon of the app on the Home Screen.'
   s.license        = package['license']
   s.author         = 'Botkins'
   s.homepage       = 'https://botkins.app'
