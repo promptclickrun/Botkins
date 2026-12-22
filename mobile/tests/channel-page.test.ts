@@ -32,8 +32,8 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const base: Record<string, unknown> = {
     "react-native": {
       View: "View", ScrollView: "ScrollView", Alert: { alert: (title: string, _: string, buttons: { onPress?: () => unknown }[]) => alerts.push({ title, run: buttons[1]?.onPress }) },
-      FlatList: ({ data, renderItem, ListEmptyComponent }: { data: object[]; renderItem: (row: object) => ReactNode; ListEmptyComponent: ReactNode }) =>
-        el("List", null, ...(data.length ? data.map((item) => renderItem({ item })) : [ListEmptyComponent])),
+      FlatList: ({ data, renderItem, ListEmptyComponent, ListFooterComponent }: { data: object[]; renderItem: (row: object) => ReactNode; ListEmptyComponent: ReactNode; ListFooterComponent: ReactNode }) =>
+        el("List", null, ...(data.length ? data.map((item) => renderItem({ item })) : [ListEmptyComponent]), ListFooterComponent),
     },
     "lucide-react-native": icons,
     "expo-router": { router: { push: (to: unknown) => went.push(to), replace: (to: unknown) => went.push(to) }, useIsFocused: () => true, useNavigation: () => ({ isFocused: () => true }), useLocalSearchParams: () => ({}) },
@@ -41,7 +41,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
       T: "T", Tap: "Tap", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge", Markdown: "Markdown",
       TwoUp: "TwoUp", EmptyState: "Empty", Loading: "Loading", Skeleton: "Skeleton", IconTile: "Tile", LinkBanner: "Banner",
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 }, radius: { lg: 20, pill: 999 }, useTheme: () => ({ colors: {} }),
-      useShape: () => ({ wide: false, left: 0, right: 0, tabRoom: 0, viewport: { insets: { bottom: 0 } } }),
+      useShape: () => ({ wide: false, left: 0, right: 0, viewport: { insets: { bottom: 0 } } }),
     },
     "@/ui/useDraftExit": { useDraftExit() {} },
     "@/state/link": { api, attempt: async (work: Promise<unknown>) => work.catch(() => undefined) },
@@ -53,7 +53,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
     "@/data/botLook": { lookOf: (bot: { id: string }) => ({ head: bot.id, palette: "original" }), colorOf: (bot: { id: string }) => bot.id === "mira" ? "#ff8800" : "#0088ff" },
     "@/features/chat/navigate": { openChat: (id: string) => went.push(["chat", id]) },
     "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => true, useTopicChannelAccess: () => ({ canEdit: (chat: unknown) => !!chat && !member }) },
-    "@/features/face/FaceMenu": { useFaceFont: () => undefined },
+    "@/features/face/FaceMenu": { FACE_FONT: "Gabarito" },
     "@/features/face/FacePage": { FacePage: ({ title, accent, actions, children }: Record<string, ReactNode>) => el("Page", { title, accent } as never, actions, children) },
     "@/features/face/guests/GuestInvite": { GuestInvite: pass("GuestInvite"), useChannelGuests: (id: string) => { asked.push(id); return [{ id: "g", name: "Sam", access: "write" }]; } },
     "@/features/face/tokens": { FACE_TOUCH: 48, useFaceRoles: () => ({}) },
@@ -104,7 +104,18 @@ test("a project's id and a topic channel's id each open the channel, in its Lead
   assert.equal(page(byChat).title, "Website");
   const gone = await show(t, el(s.ChannelPage, { channelId: "old" }));
   gone.root.findByType("Empty" as never).props.onAction();
-  assert.equal(s.went.at(-1), "/projects");
+  assert.equal(s.went.at(-1), "/channels");
+});
+
+test("archived channels wait under the list, and open the same page", async (t) => {
+  const s = load();
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [trip, { ...trip, id: "old", title: "Old plans", archived: true }] } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  const row = (title: string) => root.findAllByType("Row" as never).find((node) => node.props.title === title);
+  assert.equal(row("Old plans"), undefined);
+  await press(row("Archived (1)")!);
+  await press(row("Old plans")!);
+  assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "old" } }]);
 });
 
 test("members show the Lead and guests, and the invite slot is the owner's", async (t) => {

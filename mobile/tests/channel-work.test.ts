@@ -62,7 +62,7 @@ function parts(answers: Record<string, unknown> = {}) {
   const ui = { Badge: "Badge", Button: "Button", Field: "Field", Group: wrap("Group"), IconButton: "IconButton", Markdown: "Markdown", Row: "Row", Skeleton: "Skeleton", T: "T", Tap: "Tap",
     radius: {}, space: {}, useTheme: () => ({ colors: {} }) };
   const native = { View: "View", Alert: { alert: (_title: string, _text: string, buttons: AlertButton[]) => alerts.push(buttons) } };
-  const bits = phoneModule("../src/features/channels/bits", { "react-native": native, "@/ui": ui, "@/features/face/FaceMenu": { useFaceFont: () => undefined } });
+  const bits = phoneModule("../src/features/channels/bits", { "react-native": native, "@/ui": ui, "@/features/face/FaceMenu": { FACE_FONT: "Gabarito" } });
   const shared = { "react-native": native, "lucide-react-native": icons, "@/ui": ui, "@/ui/useDraftExit": { useDraftExit() {} }, "@/state/link": { api }, "@/state/time": { ago: () => "2m", past: () => "earlier" },
     "@/features/chat/navigate": { openChat: (id: string) => opened.push(id) }, "./bits": bits };
   return {

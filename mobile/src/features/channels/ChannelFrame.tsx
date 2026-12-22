@@ -35,7 +35,7 @@ export function ChannelRoute({ title, children }: { title: string; children: (pr
     <FacePage title={title}>
       {!synced ? <Loading /> : channel
         ? <EmptyState title="Nothing here yet" text="Add shared work from the channel’s page first." action="Open channel" onAction={() => router.replace({ pathname: "/projects/[id]", params: { id: channel.id } })} />
-        : <EmptyState title="This channel is no longer here" action="Channels" onAction={() => router.replace("/projects")} />}
+        : <EmptyState title="This channel is no longer here" action="Channels" onAction={() => router.replace("/channels")} />}
     </FacePage>
   );
 }

@@ -1,8 +1,7 @@
-import { Redirect, useLocalSearchParams } from "expo-router";
-import ChannelsPage from "@/features/channels/ChannelsPage";
+import { type Href, Redirect, useLocalSearchParams } from "expo-router";
 
-/** Every channel. An old "New project" link (`?new=1`) opens the New channel form. */
-export default function Channels() {
+/** Before Face, the Projects list. A project is a channel now, and an old "New project" link (`?new=1`) opens New channel. */
+export default function Projects() {
   const { new: fresh } = useLocalSearchParams<{ new?: string }>();
-  return fresh === "1" ? <Redirect href="/topic-channel" /> : <ChannelsPage />;
+  return <Redirect href={(fresh === "1" ? "/topic-channel" : "/channels") as Href} />;
 }

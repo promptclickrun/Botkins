@@ -1,6 +1,5 @@
-// The first tab shows the chosen bot, last used bot or first available bot.
+// The bot /main shows: the one last opened from Home, or the first available one.
 import type { Bot, ChatSummary } from "@/link/types";
-import type { Prefs } from "@/state/prefs";
 import type { AccessFor } from "./briefActivity";
 import { chatForTap } from "@/features/chat/habits";
 
@@ -10,15 +9,8 @@ export function canUseChat(viewer: ReturnType<AccessFor>) {
   return !!viewer && viewer.view && viewer.chat && viewer.createChat && viewer.viewChats;
 }
 
-/** The drawer must target the same Chat layout as the first tab, even with a fixed startup bot. */
-export function showsBotList(look: Prefs["mainChat"], fixed: boolean, targetId: string | null, bots: readonly Listed[], access: AccessFor) {
-  if (look === "list") return true;
-  if (!fixed) return look === "brief";
-  return !targetId || !bots.some(bot => bot.id === targetId && !bot.hidden) || !canUseChat(access(targetId));
-}
-
 /**
- * The bots the first tab offers, in order: the primary bot, the pinned ones, then the rest as the
+ * The bots Home offers, in order: the primary bot, the pinned ones, then the rest as the
  * computer keeps them. Hidden bots are left out, so a hidden primary hands over to the next bot.
  */
 export function homeBots<B extends Listed>(bots: readonly B[], access?: AccessFor): B[] {
@@ -63,11 +55,11 @@ export function pickHomeBot<B extends Listed>(shown: readonly B[], saved: string
   return shown.find((bot) => bot.id === saved) ?? shown[0];
 }
 
-/** How long the first tab waits for the saved bot's computer before it shows the first bot instead. */
+/** How long /main waits for the saved bot's computer before it shows the first bot instead. */
 export const HOME_BOT_WAIT_MS = 2500;
 
 /**
- * Whether the first tab should wait for the saved bot instead of falling back to the first one. Only
+ * Whether /main should wait for the saved bot instead of falling back to the first one. Only
  * in unified view, where a fast computer can sync before the one that holds the saved bot: without
  * the wait the tab opens the wrong bot's chat and then jumps. Wait only for the selected computer
  * when known, for HOME_BOT_WAIT_MS at most.

@@ -56,7 +56,7 @@ function renderer() {
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@/features/channels/bits": { Clash: "Clash", Wrong: "Wrong" }, "@/features/channels/data": data,
     "@/features/channels/ChannelRepo": { RepoField: "RepoField", attachRepo: (...args: unknown[]) => { calls.push(["attach", ...args]); return host.attach(); } },
-    "@/state/homeTarget": { homeSelection: () => undefined, useHomeId: () => host.active }, "@/state/prefs": { usePrefs: () => undefined },
+    "@/state/prefs": { usePrefs: (read: (prefs: object) => unknown) => read({ homeBot: host.active }) },
     "@/ui": {
       Sheet: ({ children, footer }: Record<string, unknown>) => el("Sheet", {}, children as never, footer as never),
       T: "T", Group: "Group", Row: "Row", BotAvatar: "Avatar", Button: "Button", Field: "Field", EmptyState: "Empty",

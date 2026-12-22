@@ -1,5 +1,4 @@
-// Putting a list in order by hand: the spaces of the Spaces tab and the tabs of Settings ›
-// Appearance › Tabs (rows, top to bottom). Hold one, then move, and it lifts and follows the finger;
+// Putting a list in order by hand, such as the sections of Threads (rows, top to bottom). Hold one, then move, and it lifts and follows the finger;
 // the others make room, and the page scrolls near an edge. A list can also run side by side
 // (`across`, chips), as in the Inbox row of bots. Hold still and whatever a hold did
 // before still happens. The hold-then-move rule, its numbers and the slot math are Home's

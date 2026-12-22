@@ -2,15 +2,14 @@
 // words, and the choice between two versions of the same thing.
 import { useState, type ReactNode } from "react";
 import { type StyleProp, View, type ViewStyle } from "react-native";
-import { useFaceFont } from "@/features/face/FaceMenu";
+import { FACE_FONT } from "@/features/face/FaceMenu";
 import { Button, Group, radius, space, T, useTheme } from "@/ui";
 
 export function Section({ title, action, children, style }: { title: string; action?: ReactNode; children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const font = useFaceFont();
   return (
     <View style={[{ gap: space.sm }, style]}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, minHeight: 44 }}>
-        <T variant="title3" accessibilityRole="header" style={{ flexGrow: 1, flexShrink: 1, fontFamily: font, fontWeight: font ? undefined : "800" }}>{title}</T>
+        <T variant="title3" accessibilityRole="header" style={{ flexGrow: 1, flexShrink: 1, fontFamily: FACE_FONT }}>{title}</T>
         {action}
       </View>
       {children}

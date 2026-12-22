@@ -39,7 +39,7 @@ function daybreak(reading: { status: string; weather: InboxWeather | null }) {
     "@/state/hooks": { usePart: () => undefined },
     "@/state/profile": { useProfile: () => "Alex" },
     "@/state/useAppActive": { useAppActive: enabled => enabled },
-    "@/ui": { ...theme, useTheme, Sheet: "Sheet", Group, PhoneMenu: "PhoneMenu", Button: "Button", T: "Text", Tap: "Tap" },
+    "@/ui": { ...theme, useTheme, Sheet: "Sheet", Group, IconButton: "IconButton", Button: "Button", T: "Text", Tap: "Tap" },
     "@/ui/useMotion": { useMotion: enabled => enabled && device.motion },
     "./InboxCoast": { InboxCoast: "Coast" },
     "./useInboxWeather": { useInboxWeather: (active, visible = true) => {

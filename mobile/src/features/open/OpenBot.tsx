@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { openLiveVoice } from "@/features/voice/api";
 import { attempt, startBotThread } from "@/state/link";
 import { Loading } from "@/ui";
-import { type BotOpens, lastOrNewChat, showChat, switchToHost, whenSynced } from "./opening";
+import { type BotOpens, lastOrNewChat, showChat, showStart, switchToHost, whenSynced } from "./opening";
 
 export default function OpenBot() {
   const { id, host, opens } = useLocalSearchParams<{ id: string; host?: string; opens?: BotOpens }>();
@@ -14,7 +14,8 @@ export default function OpenBot() {
       await switchToHost(host);
       await whenSynced();
       const chat = opens === "new" ? await attempt(startBotThread(id)) : await lastOrNewChat(id);
-      if (!chat) return;
+      // A bot that is gone, or a chat that couldn't be made, must not leave this empty screen up.
+      if (!chat) return showStart();
       showChat(chat);
       if (opens === "talk") openLiveVoice(chat, id);
     })();

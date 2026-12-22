@@ -15,8 +15,6 @@ import { runMarkSpacesRead } from "@/features/chat/unread";
 import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { FrameState } from "@/ui";
 import { type PanelPin, setPrefs, usePrefs } from "@/state/prefs";
-import { appTab, type AppTab, isAppTab } from "@/state/tabs";
-import { galleryApps, type SpaceApp } from "../../../../desktop/src/shared/spaceApps";
 import { applyArrangement, type Arrangement, MAX_PANEL_PINS, snapshotConfirmBody, spaceRoute, withPanelPin, withPin } from "./logic";
 
 const NONE: SpaceSummary[] = [];
@@ -240,38 +238,23 @@ export function setSpaceOpen(id: string, open: boolean) {
   setPrefs({ openSpaces: open ? [...rest, id].slice(-200) : rest });
 }
 
-/** Whether a panel is pinned to Home, and the way to pin it or take it off. Kept on this phone. */
+/** Whether a panel is pinned, and the way to pin it or take it off. Kept on this phone. */
 export const usePanelPinned = (_spaceId: string, panelId: string) => usePrefs(prefs => prefs.homePanels.some(p => p.panelId === panelId));
 
-export function useAppShortcuts() {
-  const spaces = useSpaces();
-  const saved = usePrefs(p => p.homePanels);
-  return useMemo(() => {
-    const all = new Map(galleryApps(spaces).filter(({ app }) => !app.hidden).map(entry => [entry.app.id, entry]));
-    const pins = new Map<AppTab, { space: SpaceSummary; app: SpaceApp }>();
-    for (const pin of saved) {
-      const entry = all.get(pin.panelId);
-      if (entry) pins.set(appTab(pin.panelId), entry);
-    }
-    return pins;
-  }, [spaces, saved]);
-}
 /** `quiet`: nothing is said (a panel that is gone takes its pin with it). */
 export function setPanelPinned(pin: PanelPin, on: boolean, quiet = false) {
   const save = () => {
-    const { homePanels, bar, barLayout } = usePrefs.getState();
+    const { homePanels } = usePrefs.getState();
     if (on && homePanels.length >= MAX_PANEL_PINS && !homePanels.some(p => p.panelId === pin.panelId)) {
-      showToast("Unpin a Space before adding another shortcut.", "error");
+      showToast("Unpin an app before pinning another.", "error");
       return;
     }
     const next = withPanelPin(homePanels.filter(p => p.panelId !== pin.panelId), pin, on);
-    const kept = new Set(next.map(p => appTab(p.panelId)));
-    const retain = (id: string) => !isAppTab(id) || kept.has(id);
-    setPrefs({ homePanels: next, bar: bar.filter(retain), barLayout: barLayout.filter(retain) });
-    if (!quiet) showToast(on ? "Pinned to More" : "Unpinned from Home", "success");
+    setPrefs({ homePanels: next });
+    if (!quiet) showToast(on ? "Pinned in Spaces" : "Unpinned", "success");
   };
   if (on || quiet) save();
-  else Alert.alert("Unpin from Home?", "This removes the shortcut from your menu and tabs. The app stays in Spaces.", [{ text: "Cancel", style: "cancel" }, { text: "Unpin", style: "destructive", onPress: save }]);
+  else Alert.alert("Unpin this app?", "It leaves your pinned apps. The app itself stays in its space.", [{ text: "Cancel", style: "cancel" }, { text: "Unpin", style: "destructive", onPress: save }]);
 }
 
 export function shareApp(space: SpaceSummary, panelId: string) {

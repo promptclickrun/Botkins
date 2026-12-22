@@ -1,5 +1,5 @@
 // Live Safari-style forward history store and root navigation tracker.
-// Clears on computer switch, tab change, or any new navigation, and skips deleted items.
+// Clears on computer switch or any new navigation, and skips deleted items.
 import { type Href, router, type useNavigationContainerRef } from "expo-router";
 import { useEffect } from "react";
 import { create } from "zustand";

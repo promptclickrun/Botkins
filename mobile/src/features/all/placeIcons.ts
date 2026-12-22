@@ -1,8 +1,9 @@
-import { Activity, ChartColumn, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Activity, ChartColumn, Clock, FolderClosed, Images, Inbox, Layers, LibraryBig, ListChecks, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
 import type { PlaceId } from "./places";
 
 export const PLACE_ICONS: Record<PlaceId, LucideIcon> = {
   chats: MessagesSquare,
+  inbox: Inbox,
   work: Zap,
   spaces: Layers,
   market: Store,

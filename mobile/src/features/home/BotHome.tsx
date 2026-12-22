@@ -1,6 +1,4 @@
-// The first tab, where the app opens: the chat with the person's bot. It starts on the primary bot
-// (the first in the computer's order), the last one used, or the chosen startup bot.
-import { useIsFocused } from "expo-router";
+// A bot's Main chat, opened from Home (route /main): the bot last chosen there, or the primary one.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { ChatPane } from "@/features/chat/ChatScreen";
@@ -10,7 +8,7 @@ import type { Bot } from "@/link/types";
 import { useBots, useCan, useCapability, useChats, useOnline, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { useWorkAccess } from "./useWorkAccess";
-import { BotAvatar, EmptyState, LinkBanner, Loading, openDrawer, space, useEdgePaneRegistration, useShape } from "@/ui";
+import { BotAvatar, EmptyState, LinkBanner, Loading, space, useShape } from "@/ui";
 import Home from "./Home";
 import { homeChat } from "./homeBot";
 import { rowTop } from "./strip";
@@ -28,15 +26,14 @@ function Waiting({ bot, children }: { bot?: Bot; children: ReactNode }) {
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm }}>
         <LinkBanner />
       </View>
-      <View style={{ flex: 1, justifyContent: "center", paddingBottom: shape.tabRoom }}>{children}</View>
+      <View style={{ flex: 1, justifyContent: "center" }}>{children}</View>
     </View>
     </FaceChatPage>
   );
 }
 
-export default function BotHome({ page }: { /** Opened over Home, as a page: a back swipe or Android's Back returns there. */ page?: boolean } = {}) {
+export default function BotHome() {
   const shape = useShape();
-  const focused = useIsFocused();
   const synced = useReady();
   const bots = useBots();
   const chats = useChats();
@@ -48,7 +45,6 @@ export default function BotHome({ page }: { /** Opened over Home, as a page: a b
   const botId = bot?.id;
   const viewer = botId && unified ? access(botId) : undefined;
   const canChat = unified ? !!viewer : canCreate;
-  useEdgePaneRegistration({ active: focused && !page && !!bot && canChat, leading: { open: openDrawer, label: "Menu", chat: true } });
   const want = botId && canChat ? homeChat(chats, botId, viewer?.main ?? main, viewer?.personId ?? person) : undefined;
   const canMake = unified ? viewer?.live : online && canCreate;
   const chatId = want && "id" in want ? want.id : undefined;
@@ -79,7 +75,7 @@ export default function BotHome({ page }: { /** Opened over Home, as a page: a b
       </Waiting>
     );
   // No bots yet, or a role that may not chat: Home has the first steps and the bots' pages.
-  if (!bot || !canChat) return <Home back={page} />;
+  if (!bot || !canChat) return <Home back />;
 
   if (chatId)
     return (

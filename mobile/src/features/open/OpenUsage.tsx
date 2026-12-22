@@ -2,14 +2,14 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
 import { Loading } from "@/ui";
-import { switchToHost } from "./opening";
+import { showStart, switchToHost } from "./opening";
 
 export default function OpenUsage() {
   const { host } = useLocalSearchParams<{ host?: string }>();
   useEffect(() => {
     void (async () => {
       await switchToHost(host);
-      router.replace("/");
+      showStart();
       router.push("/settings/limits");
     })();
   }, [host]);

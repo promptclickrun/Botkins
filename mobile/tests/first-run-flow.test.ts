@@ -26,7 +26,7 @@ type World = {
 
 async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Next") {
   const pushes: unknown[] = [];
-  const replaces: unknown[] = [];
+  const homes: unknown[] = [];
   const toasts: string[] = [];
   const reloads: string[] = [];
   // Setup ending unanswered records skip (src/features/firstRun/LearningQuestion.tsx).
@@ -67,7 +67,7 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
     return world;
   };
   const module = phoneModule("../src/features/firstRun/FirstRun", {
-    "expo-router": { router: { push: (h: unknown) => pushes.push(h), replace: (h: unknown) => replaces.push(h) } },
+    "expo-router": { router: { push: (h: unknown) => pushes.push(h), dismissTo: (h: unknown) => homes.push(h) } },
     "lucide-react-native": new Proxy({}, { get: () => () => null }),
     "react-native": { View: host("View"), ScrollView: host("ScrollView") },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
@@ -77,7 +77,6 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
       useProvidersFor: () => { useWorld(); return { value: world.providers, error: undefined, loading: false, reload: async () => void reloads.push("providers") }; },
       useModelsFor: () => { useWorld(); return { value: world.models, error: world.modelsError, loading: false, reload: async () => void reloads.push("models") }; },
     },
-    "@/state/prefs": { startPath: () => "/", usePrefs: { getState: () => ({}) } },
     "@/state/store": { showToast: (t: string) => toasts.push(t), useApp: (pick: (s: unknown) => unknown) => pick({ link: "online", synced: true, pairing: { serverId: "mac", name: "Studio Mac" } }) },
     "@/state/link": { wake: () => {} },
     "@/ui": ui,
@@ -96,7 +95,7 @@ async function render(world: World, screen: "Next" | "Access" | "FirstRun" = "Ne
   const find = (type: string, pred: (p: Record<string, unknown>) => boolean = () => true) => view.root.root.findAll((n) => (n.type as unknown) === type && pred(n.props))[0];
   const press = (type: string, pred: (p: Record<string, unknown>) => boolean) => act(async () => { await (find(type, pred).props.onPress as () => unknown)(); });
   const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
-  return { ...view, pushes, replaces, toasts, reloads, writes, ended, store, change, find, press, settle };
+  return { ...view, pushes, homes, toasts, reloads, writes, ended, store, change, find, press, settle };
 }
 
 const owner = (extra: Partial<World> = {}): World => ({ personId: "owner", bots: 0, providers: [{ id: "codex", enabled: true, connected: true }], models: [{ id: "gpt", provider: "codex", available: true }], ...extra });
@@ -158,14 +157,14 @@ test("a member without a model gets owner help and a way home, never provider se
   await v.press("Button", (p) => p.title === "Go to home");
   await v.settle();
   assert.deepEqual(v.writes, [{ stage: "done", ok: true }]);
-  assert.deepEqual(v.replaces, ["/"]);
+  assert.deepEqual(v.homes, ["/face"]);
   await v.unmount();
 });
 
 test("existing bots go home once, with the owner's repair note when no provider works", async () => {
   const v = await render(owner({ bots: 2, providers: [{ id: "codex", enabled: true, connected: false }], models: [] }));
   await v.settle();
-  assert.deepEqual(v.replaces, ["/"]);
+  assert.deepEqual(v.homes, ["/face"]);
   assert.deepEqual(v.ended, [], "the learning question was never shown, so nothing is recorded as skipped");
   assert.equal(v.toasts.length, 1);
   assert.match(v.toasts[0], /model provider/);
@@ -208,7 +207,7 @@ test("Try again on a failed finish saves done (not next) and goes home once", as
   const v = await render(owner({ bots: 1, keychain: false }), "FirstRun");
   await v.settle();
   assert.deepEqual(v.writes, [{ stage: "done", ok: false }]);
-  assert.deepEqual(v.replaces, [], "no navigation while unsaved");
+  assert.deepEqual(v.homes, [], "no navigation while unsaved");
   assert.equal(v.store.useFirstRun.getState().stage, "next");
   const retry = () => v.find("Button", (p) => p.title === "Try again");
   assert.ok(retry(), "Try again is shown");
@@ -218,7 +217,7 @@ test("Try again on a failed finish saves done (not next) and goes home once", as
   assert.deepEqual(v.writes, [{ stage: "done", ok: false }, { stage: "done", ok: true }]);
   assert.equal(v.store.useFirstRun.getState().stage, "done");
   assert.equal(v.store.useFirstRun.getState().unsaved, false);
-  assert.deepEqual(v.replaces, ["/"], "home once, with no competing replace");
+  assert.deepEqual(v.homes, ["/face"], "home once, with nothing competing");
   await v.unmount();
 });
 
@@ -343,6 +342,6 @@ test("the first-bot step asks the learning question once, on the computer the ph
   await v.press("Button", (p) => p.title === "Not now" && p.variant === "ghost");
   await v.settle();
   assert.deepEqual(v.ended, ["mac"], "only that computer's question may be skipped");
-  assert.deepEqual(v.replaces, ["/"]);
+  assert.deepEqual(v.homes, ["/face"]);
   await v.unmount();
 });

@@ -9,7 +9,7 @@ import { isNodeJobRequest } from "@/state/pushRouting";
 import { Loading } from "@/ui";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
-import { showChat, showRequest, switchToHost, whenSynced } from "./opening";
+import { showChat, showRequest, showStart, switchToHost, whenSynced } from "./opening";
 import { mustBeRead } from "./review";
 
 export default function OpenAnswer() {
@@ -21,11 +21,11 @@ export default function OpenAnswer() {
       const synced = await whenSynced();
       const current = useApp.getState();
       const primary = current.pairing?.serverId ?? null;
-      if (host && (hostOfId(request, primary) !== host || hostOfId(chat, primary) !== host)) return router.replace("/");
+      if (host && (hostOfId(request, primary) !== host || hostOfId(chat, primary) !== host)) return showStart();
       const requests = current.parts.live?.requests;
       const pending = requests?.find((item) => item.chatId === chat && item.id === request && (!item.expiresAt || item.expiresAt > Date.now()));
       if (isNodeJobRequest({ chatId: chat, nodeJob: pending?.nodeJob })) {
-        router.replace("/");
+        showStart();
         router.push({ pathname: "/node-approval", params: { ...(request && { request }), ...(chat && { chat }), ...(host && { host }) } });
         return;
       }

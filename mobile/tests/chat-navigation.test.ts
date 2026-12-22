@@ -26,7 +26,7 @@ const { StackRouter } = require("../node_modules/expo-router/build/react-navigat
 /** Minimal real expo-router StackRouter harness configured the same way `_layout.tsx` configures `chat/[id]`. */
 function createStackHarness(initialRoutes: { name: string; params?: Record<string, unknown> }[]) {
   const router = StackRouter({});
-  const routeNames = ["(tabs)", "place/[id]", "chat/[id]", "chat/context", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
+  const routeNames = ["face", "chats", "chat/[id]", "chat/context", "bot/[id]/index", "open/chat/[id]", "artifacts/view"];
   const options = {
     routeNames,
     routeParamList: {},
@@ -57,13 +57,13 @@ function createStackHarness(initialRoutes: { name: string; params?: Record<strin
       calls.push({ op: "replace", arg: href });
       dispatch({ type: "REPLACE", payload: { name: href.pathname.slice(1), params: href.params } });
     },
-    push(href: ChatHref | { pathname: "/place/[id]"; params: { id: string } }) {
+    push(href: ChatHref) {
       calls.push({ op: "push", arg: href });
       dispatch({ type: "PUSH", payload: { name: href.pathname.slice(1), params: href.params } });
     },
-    dismissTo(href: ChatHref | "/conversation" | "/brief" | { pathname: "/place/[id]"; params: { id: string } }) {
+    dismissTo(href: ChatHref | "/face" | "/chats") {
       calls.push({ op: "dismissTo", arg: href });
-      if (typeof href === "string") dispatch({ type: "POP_TO", payload: { name: "(tabs)" } });
+      if (typeof href === "string") dispatch({ type: "POP_TO", payload: { name: href.slice(1) } });
       else dispatch({ type: "POP_TO", payload: { name: href.pathname.slice(1), params: href.params } });
     },
     setParams(params: Record<string, string | undefined>) {
@@ -98,21 +98,21 @@ function createStackHarness(initialRoutes: { name: string; params?: Record<strin
   };
 }
 
-test("a side thread reuses the unpinned Threads page instead of stacking another above the old chat", () => {
+test("a side thread reuses the open Threads page instead of stacking another above the old chat", () => {
   const stack = createStackHarness([
-    { name: "(tabs)" }, { name: "place/[id]", params: { id: "chats" } }, { name: "chat/[id]", params: { id: "old" } },
+    { name: "face" }, { name: "chats" }, { name: "chat/[id]", params: { id: "old" } },
   ]);
   const held = stack.state.routes[1]!.key;
   const { showThreads } = phoneModule("../src/features/all/open", {
-    "expo-router": { router: stack.nav }, "@/state/prefs": { usePrefs: { getState: () => ({ bar: [] }) } },
+    "expo-router": { router: stack.nav },
   });
-  showThreads(false, stack.state);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "place/[id]"]);
+  showThreads();
+  assert.deepEqual(stack.routeIds(), ["face", "chats"]);
   assert.equal(stack.state.routes[1]!.key, held);
   stack.nav.pushScreen("chat/[id]", { id: "new" });
   stack.nav.goBack();
   stack.nav.goBack();
-  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  assert.deepEqual(stack.routeIds(), ["face"]);
 });
 
 function response(identifier: string, actionIdentifier = "expo.modules.notifications.actions.DEFAULT"): NotificationResponseLike {
@@ -127,7 +127,7 @@ test("chatRouteId keys chat/[id] by params.id", () => {
 
 for (const child of [false, true]) {
   test(`openChat reuses a sheet ${child ? "below context" : "on top"} through Expo's __root wrapper`, () => {
-    const stack = createStackHarness([{ name: "(tabs)" }, { name: "chat/[id]", params: { id: "c1", sheet: "1" } }]);
+    const stack = createStackHarness([{ name: "face" }, { name: "chat/[id]", params: { id: "c1", sheet: "1" } }]);
     const held = stack.state.routes[1];
     const navigationRef = {
       isReady: () => true,
@@ -135,13 +135,13 @@ for (const child of [false, true]) {
     };
     const { openChat } = phoneModule("../src/features/chat/navigate", {
       "expo-router": { router: stack.nav }, "expo-router/build/global-state/navigationRef": { navigationRef },
-      "@/features/all/open": {}, "./split": {},
+      "@/features/all/open": { threadsOpen: () => false }, "./split": {},
       "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
     });
     if (child) stack.nav.pushScreen("chat/context");
     openChat("c1");
     assert.deepEqual(stack.calls.map(c => c.op), child ? ["dismissTo"] : []);
-    assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:c1"]);
+    assert.deepEqual(stack.routeIds(), ["face", "chat:c1"]);
     assert.deepEqual(stack.state.routes[1], held);
     if (child) stack.nav.pushScreen("chat/context");
     openChat("c1", { at: "12", pin: "pin" });
@@ -149,15 +149,15 @@ for (const child of [false, true]) {
     assert.equal(stack.state.routes[1].key, held.key);
     assert.deepEqual(stack.state.routes[1].params, { id: "c1", sheet: "1", at: "12", pin: "pin" });
     stack.nav.goBack();
-    assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+    assert.deepEqual(stack.routeIds(), ["face"]);
   });
 }
 
 test("a full Inbox pin opens one expanded sheet and keeps it on return from a child", () => {
-  const stack = createStackHarness([{ name: "(tabs)" }]);
+  const stack = createStackHarness([{ name: "face" }]);
   const { openChat } = phoneModule("../src/features/chat/navigate", {
     "expo-router": { router: stack.nav },
-    "@/features/all/open": {}, "./split": {},
+    "@/features/all/open": { threadsOpen: () => false }, "./split": {},
     "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => true, getRootState: () => stack.state } },
     "@/features/spaces/logic": {}, "@/state/link": { primeChat() {} },
   });
@@ -168,12 +168,12 @@ test("a full Inbox pin opens one expanded sheet and keeps it on return from a ch
   openChat("c");
   assert.deepEqual(stack.state.routes[1].params, params);
   stack.nav.goBack();
-  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  assert.deepEqual(stack.routeIds(), ["face"]);
 });
 
 test("Inbox presentation is an initial choice only. Returning to a chat preserves its route and presentation", () => {
   for (const sheet of [undefined, "1"] as const) {
-    const stack = createStackHarness([{ name: "(tabs)" }]);
+    const stack = createStackHarness([{ name: "face" }]);
     const initial = sheet ? { id: "c", sheet } : { id: "c" };
     navigateToChat(initial, stack.nav, stack.state);
     const key = stack.state.routes[1].key;
@@ -184,28 +184,28 @@ test("Inbox presentation is an initial choice only. Returning to a chat preserve
     assert.equal(stack.state.routes[1].key, key);
     assert.equal(stack.state.routes[1].params?.sheet, sheet);
     stack.nav.goBack();
-    assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+    assert.deepEqual(stack.routeIds(), ["face"]);
   }
 });
 
 test("navigateToChat: same chat already on top is a no-op (or updates extra params in place)", () => {
-  const stack = createStackHarness([{ name: "(tabs)" }, { name: "chat/[id]", params: { id: "alfie" } }]);
+  const stack = createStackHarness([{ name: "face" }, { name: "chat/[id]", params: { id: "alfie" } }]);
   const result = navigateToChat({ id: "alfie" }, stack.nav, stack.state);
   assert.equal(result, "noop");
   assert.equal(stack.calls.length, 0);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 
   // Updating extra params (e.g. jump to message `at`) updates params without stacking a copy.
   const withAt = navigateToChat({ id: "alfie", at: "42" }, stack.nav, stack.state);
   assert.equal(withAt, "params");
   assert.deepEqual(stack.calls, [{ op: "setParams", arg: { at: "42" } }]);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
   assert.equal(stack.state.routes[1].params?.at, "42");
 });
 
 test("navigateToChat: chat already in the stack under another screen pops back to it instead of stacking", () => {
   const stack = createStackHarness([
-    { name: "(tabs)" },
+    { name: "face" },
     { name: "chat/[id]", params: { id: "alfie" } },
     { name: "bot/[id]/index", params: { id: "bot-alfie" } },
   ]);
@@ -214,16 +214,16 @@ test("navigateToChat: chat already in the stack under another screen pops back t
   const result = navigateToChat({ id: "alfie" }, stack.nav, stack.state);
   assert.equal(result, "dismissTo");
   assert.equal(stack.calls[0]?.op, "dismissTo");
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 
   // One back press now leaves the chat straight to Home.
   stack.nav.goBack();
-  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  assert.deepEqual(stack.routeIds(), ["face"]);
 });
 
 test("Threads → chat → chat returns to the same Threads list with one Back", () => {
   for (const pinned of [true, false]) {
-    const stack = createStackHarness([{ name: "(tabs)" }, ...(pinned ? [] : [{ name: "place/[id]", params: { id: "chats" } }])]);
+    const stack = createStackHarness([{ name: "face" }, ...(pinned ? [] : [{ name: "chats" }])]);
     const list = stack.state.routes.at(-1);
     navigateToChat({ id: "alfie", draft: "unsent" }, stack.nav, stack.state);
     for (const id of ["gordie", "alfie", "next"]) {
@@ -236,23 +236,23 @@ test("Threads → chat → chat returns to the same Threads list with one Back",
 });
 
 test("dangerouslySingular on StackRouter prevents duplicates even when stack state is unavailable during transition", () => {
-  const stack = createStackHarness([{ name: "(tabs)" }, { name: "chat/[id]", params: { id: "alfie" } }]);
+  const stack = createStackHarness([{ name: "face" }, { name: "chat/[id]", params: { id: "alfie" } }]);
   // Simulate calling navigateToChat without stack state (e.g. navigationRef not yet ready or race).
   const first = navigateToChat({ id: "alfie" }, stack.nav, undefined);
   const second = navigateToChat({ id: "alfie" }, stack.nav, undefined);
   assert.equal(first, "push");
   assert.equal(second, "push");
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 });
 
 test("another chat in an Inbox sheet keeps a closeable header and closes straight to Inbox", () => {
   for (const expanded of [false, true]) {
-    const stack = createStackHarness([{ name: "(tabs)" }]);
+    const stack = createStackHarness([{ name: "face" }]);
     navigateToChat({ id: "first", sheet: "1", ...(expanded && { expanded: "1" }) }, stack.nav, stack.state);
     navigateToChat({ id: "second" }, stack.nav, stack.state);
     assert.deepEqual(stack.state.routes[1].params, { id: "second", sheet: "1", expanded: "1" });
     stack.nav.goBack();
-    assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+    assert.deepEqual(stack.routeIds(), ["face"]);
   }
 });
 
@@ -270,7 +270,7 @@ test("notification response deduper handles each (identifier, actionIdentifier) 
 
 test("notification tap on cold start: getLastNotificationResponse + listener fire for the same tap -> one navigation", () => {
   const deduper = createResponseDeduper();
-  const stack = createStackHarness([{ name: "(tabs)" }]);
+  const stack = createStackHarness([{ name: "face" }]);
   const tap = response("routine-alfie-1");
 
   const openFrom = (res: NotificationResponseLike | null, chatId: string) => {
@@ -283,13 +283,13 @@ test("notification tap on cold start: getLastNotificationResponse + listener fir
   openFrom(tap, "alfie");
 
   assert.equal(stack.calls.length, 1);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 });
 
 test("notification tap on warm start: tapping repeated routine notifications for Alfie never stacks", () => {
   const deduper = createResponseDeduper();
   const stack = createStackHarness([
-    { name: "(tabs)" },
+    { name: "face" },
     { name: "chat/[id]", params: { id: "alfie" } },
     { name: "artifacts/view", params: { id: "art-1" } },
   ]);
@@ -301,42 +301,42 @@ test("notification tap on warm start: tapping repeated routine notifications for
 
   // Routine 1 notification arrives while user is on an artifact opened from Alfie's chat.
   openFrom(response("routine-1"), "alfie");
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 
   // Routine 2 notification arrives while Alfie's chat is already on top.
   openFrom(response("routine-2"), "alfie");
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
 
   // One back press returns straight to Home.
   stack.nav.goBack();
-  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  assert.deepEqual(stack.routeIds(), ["face"]);
 });
 
 test("deep link resetToHome over existing chat clears /open/chat/[id] without duplicating Home or chat", () => {
   const stack = createStackHarness([
-    { name: "(tabs)" },
+    { name: "face" },
     { name: "chat/[id]", params: { id: "alfie" } },
     { name: "open/chat/[id]", params: { id: "alfie" } },
   ]);
 
   // showChat(id) calls navigateToChat({ id }, router, state, { resetToHome: true }).
-  const result = navigateToChat({ id: "alfie" }, stack.nav, { ...stack.state, activeTab: "brief" }, { resetToHome: true });
+  const result = navigateToChat({ id: "alfie" }, stack.nav, stack.state, { resetToHome: true });
   assert.equal(result, "push");
-  assert.equal(stack.calls[0].arg, "/brief");
+  assert.equal(stack.calls[0].arg, "/face");
   assert.deepEqual(stack.calls.map((c) => c.op), ["dismissTo", "push"]);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
   stack.nav.goBack();
-  assert.deepEqual(stack.routeIds(), ["(tabs)"]);
+  assert.deepEqual(stack.routeIds(), ["face"]);
 });
 
 test("two pins in one chat open separate targets, including a second tap while the chat is open", () => {
-  const stack = createStackHarness([{ name: "(tabs)" }]);
+  const stack = createStackHarness([{ name: "face" }]);
   const first = messagePinKey({ index: 0 });
   const second = messagePinKey({ index: 48 });
   assert.equal(navigateToChat({ id: "alfie", pin: first }, stack.nav, stack.state), "push");
   assert.equal(navigateToChat({ id: "alfie", pin: second }, stack.nav, stack.state), "params");
   assert.equal(stack.state.routes[1].params?.pin, second);
-  assert.deepEqual(stack.routeIds(), ["(tabs)", "chat:alfie"]);
+  assert.deepEqual(stack.routeIds(), ["face", "chat:alfie"]);
   assert.notEqual(first, messagePinKey({ index: 0, fork: "older" }));
 });
 

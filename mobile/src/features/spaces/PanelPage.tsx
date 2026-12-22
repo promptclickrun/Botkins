@@ -1,20 +1,18 @@
 // A panel opened as a full-screen app: zero header bar, edge-to-edge canvas, and floating glass
 // corner controls. The gallery is one tap away even from a shortcut or a deep link.
 import { MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { ChevronLeft, Ellipsis, Menu, Pin, PinOff, StickyNote } from "lucide-react-native";
+import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
+import { ChevronLeft, Ellipsis, Pin, PinOff, StickyNote } from "lucide-react-native";
 import { useEffect } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { DrawerCanvas } from "@/ui/drawerOffset";
 import { usePageInsets } from "@/ui/windowRegion";
 import { openChat } from "@/features/chat/navigate";
-import { onBar } from "@/features/all/open";
 import { useApp } from "@/state/store";
 import type { PanelView, SpaceSummary } from "@/link/types";
 import { useCan, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Blocks, EmptyState, Glass, Loading, slopFor, space as gap, T, Tap, useEdgePaneRegistration, useTheme } from "@/ui";
+import { Blocks, EmptyState, Glass, Loading, slopFor, space as gap, T, Tap, useTheme } from "@/ui";
 import { markItemSeen, openVersions, panelState, setPanelPinned, shareApp, sharePanelSnapshot, usePanelPinned, usePanelSqliteSupported, useSpaces, useSpaceContent } from "./data";
 import { isApp, noteBadge, panelLayout } from "./logic";
 
@@ -107,22 +105,15 @@ function NotesButton({ count, onPress }: { count: number; onPress: () => void })
 }
 
 function goBack() {
-  router.dismissTo(onBar("spaces") ? "/spaces" : "/place/spaces");
+  router.dismissTo("/spaces" as Href);
 }
 
 function PanelBack({ top }: { top: number }) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const { left, right } = usePageInsets(useSafeAreaInsets());
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const focused = useIsFocused();
-  const openMenu = () => router.push({ pathname: "/drawer", params: { app: id } } as Href);
-  useEdgePaneRegistration({ active: focused, leading: { open: openMenu, label: "Menu" } });
   return (
     <View style={{ position: "absolute", top, left: left + gap.md, zIndex: 10, flexDirection: "row", gap: gap.sm }}>
-      <Tap onPress={openMenu} sink={0.92} accessibilityLabel="Menu" accessibilityRole="button">
-        <Glass interactive style={{ width: GLASS_SIZE, height: GLASS_SIZE, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}><Menu size={21} color={colors.ink} /></Glass>
-      </Tap>
       <Tap onPress={goBack} sink={0.92} hitSlop={slopFor(GLASS_SIZE)} accessibilityLabel="Back to Spaces" accessibilityRole="button">
         <View pointerEvents="none">
           <Glass interactive style={{ minWidth: GLASS_SIZE, height: GLASS_SIZE, flexDirection: "row", paddingHorizontal: gap.sm, borderRadius: GLASS_SIZE / 2, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -147,7 +138,7 @@ function FloatingControls({ panel, space, first, last, notes, top }: { panel: Pa
           onPress={() => setPanelPinned({ spaceId: space.id, panelId: panel.id }, !pinned)}
           sink={0.9}
           hitSlop={slopFor(GLASS_ITEM)}
-          accessibilityLabel={pinned ? "Unpin from Home" : "Pin to Home"}
+          accessibilityLabel={pinned ? "Unpin" : "Pin in Spaces"}
           accessibilityRole="button"
           style={{ width: GLASS_ITEM, height: GLASS_ITEM, alignItems: "center", justifyContent: "center" }}
         >
@@ -197,7 +188,7 @@ export default function PanelPage() {
   const acts = space.can === "own" || space.can === "edit";
   const layout = panelLayout(panel, acts);
   return (
-    <DrawerCanvas><View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
+    <View onAccessibilityEscape={goBack} style={{ flex: 1, backgroundColor: colors.canvas }}>
       <PanelBack top={controlsTop} />
       <Stack.Screen options={{ headerShown: false }} />
       {layout.fill ? (
@@ -213,6 +204,6 @@ export default function PanelPage() {
         </ScrollView>
       )}
       <FloatingControls panel={panel} space={space} first={index === 0} last={index === panels.length - 1} notes={layout.notesButton} top={controlsTop} />
-    </View></DrawerCanvas>
+    </View>
   );
 }

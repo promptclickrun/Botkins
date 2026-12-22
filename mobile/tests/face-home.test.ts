@@ -44,11 +44,7 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
     "@/state/hooks": { useBots: () => now((s) => s.bots), useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
-    "@/state/homeTarget": {
-      browseHome: (id: string) => calls.push("home " + id),
-      homeSelection: () => ({}),
-    },
-    "@/state/prefs": { setPrefs: () => {}, usePrefs: { getState: () => ({}) } },
+    "@/state/prefs": { setPrefs: (patch: { homeBot: string }) => calls.push("home " + patch.homeBot) },
     "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
     "@/ui": {
       T: "T", useMotion: () => options.motion ?? false,
@@ -198,31 +194,31 @@ test("the menu button opens the five places and closes again", async (t) => {
   assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
 });
 
-test("Face is the phone's start screen unless the person chose another", () => {
-  const { readPrefs, startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
-  assert.equal(startPath({ mainChat: "face" }), "/face");
-  assert.equal(startPath({ mainChat: "brief" }), "/brief");
-  assert.equal(readPrefs({}).mainChat, "face");
-  assert.equal(readPrefs({ mainChat: "brief" }).mainChat, "brief");
-  assert.equal(readPrefs({ mainChat: "carousel" }).mainChat, "carousel");
-  assert.equal(readPrefs({ mainChat: "face" }).mainChat, "face");
+test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {
+  const { readPrefs } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
+  for (const mainChat of ["face", "brief", "carousel", "list"]) {
+    const prefs = readPrefs({ mainChat, bar: ["work"], startPromptSeen: false, homeBot: "b", homePanels: [{ panelId: "p", spaceId: "s" }] });
+    for (const old of ["mainChat", "bar", "barLayout", "startPromptSeen", "startBot"]) assert.ok(!(old in prefs), old);
+    assert.equal(prefs.homeBot, "b");
+    assert.equal(prefs.homePanels.length, 1);
+  }
 });
 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
   const opened: string[] = [];
-  const router = { push: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
-  const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
+  const router = { push: (path: string) => opened.push(path), navigate: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
+  const load = (places: string[], bots = true, at = "/face", OS: "ios" | "android" = "ios") => phoneModule("../src/features/face/FaceMenu", {
     "expo-router": { usePathname: () => at, router },
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
-    "expo-font": { useFonts: () => [true] }, "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
+    "./tokens": { useFaceType: () => ({ display: {} }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "react-native": { Modal: "Modal", ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
+    "react-native": { Modal: "Modal", Platform: { OS }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
-    "@/features/all/open": { openAllBots: () => opened.push("all bots"), openPlace: (id: string) => opened.push("place " + id) },
+    "@/features/all/open": { openAllBots: () => opened.push("all bots"), openChannels: () => opened.push("channels"), openPlace: (id: string) => opened.push("place " + id), openSearch: () => opened.push("search") },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },
     "@/ui": { FaceCover: ({ children }: { children: never }) => children, Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
-  }).FaceMenu;
+  }, OS).FaceMenu;
   let closed = 0;
   const FaceMenu = load(["chats", "routines", "market", "projects"]);
   const screen = await mount(el(FaceMenu, { visible: true, close: () => closed++ }));
@@ -230,7 +226,7 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(rows().map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
   for (const row of rows()) await act(async () => row.props.onPress());
-  assert.deepEqual(opened, ["all bots", "place projects", "place routines", "place market", "/settings"]);
+  assert.deepEqual(opened, ["all bots", "channels", "place routines", "place market", "/settings"]);
   assert.equal(closed, 5, "choosing a place closes the menu");
 
   const Limited = load(["chats"], false);
@@ -246,23 +242,32 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   assert.deepEqual(away.map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "away from Home the menu leads back to it");
   await act(async () => away[0].props.onPress());
   assert.equal(opened.at(-1), "back to /face");
+
+  // Search is the way to the places the menu leaves out. On iOS its sheet waits for the menu to be gone.
+  for (const OS of ["ios", "android"] as const) {
+    opened.length = 0;
+    const Menu = load(["chats"], true, "/face", OS);
+    const menu = await mount(el(Menu, { visible: true, close: () => opened.push("closed") }));
+    t.after(menu.unmount);
+    const search = menu.root.root.findAll((node) => node.type === ("IconButton" as never) && node.props.label === "Search")[0];
+    await act(async () => search.props.onPress());
+    assert.deepEqual(opened, OS === "ios" ? ["closed"] : ["closed", "search"], OS);
+    await act(async () => menu.root.root.findByType("Modal" as never).props.onDismiss());
+    assert.deepEqual(opened, ["closed", "search"], OS);
+  }
 });
 
 test("setup ends on Face Home with the new bot, without opening its chat over it", async () => {
-  for (const mainChat of ["face", "carousel"]) {
-    const calls: string[] = [];
-    const { openFirstChat } = phoneModule("../src/features/firstRun/finish", {
-      "expo-router": { router: { replace: (path: string) => calls.push("home " + path) } },
-      "@/features/chat/open": { openBotChat: async (id: string) => { calls.push("chat " + id); } },
-      "@/state/firstRun": { finishFirstRun: async () => { calls.push("done"); } },
-      "./LearningQuestion": { endSetupUnanswered: async () => {} },
-      "@/features/bots/upkeep": { learningHost: () => null },
-      "@/state/prefs": { startPath: (prefs: { mainChat: string }) => (prefs.mainChat === "face" ? "/face" : "/conversation"), usePrefs: { getState: () => ({ mainChat }) } },
-      "@/state/store": { showToast: () => {}, useApp: { getState: () => ({}) } },
-    });
-    await openFirstChat("nova");
-    assert.deepEqual(calls, mainChat === "face" ? ["done", "home /face"] : ["done", "home /conversation", "chat nova"]);
-  }
+  const calls: string[] = [];
+  const { openFirstChat } = phoneModule("../src/features/firstRun/finish", {
+    "expo-router": { router: { dismissTo: (path: string) => calls.push("home " + path) } },
+    "@/state/firstRun": { finishFirstRun: async () => { calls.push("done"); } },
+    "./LearningQuestion": { endSetupUnanswered: async () => {} },
+    "@/features/bots/upkeep": { learningHost: () => null },
+    "@/state/store": { useApp: { getState: () => ({}) } },
+  });
+  await openFirstChat("nova");
+  assert.deepEqual(calls, ["done", "home /face"]);
 });
 
 test("names wait for Gabarito without keeping the system font, and the status bar takes the first band's ink", async (t) => {

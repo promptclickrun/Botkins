@@ -19,7 +19,6 @@ import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
-import { homeSelection, startBotId } from "./homeTarget";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
@@ -908,12 +907,7 @@ function forgetCached(serverId: string) {
 // is shown at once when opened again and is let go from memory once left for a while.
 
 function startupChatId(state: ReturnType<typeof useApp.getState>) {
-  const prefs = usePrefs.getState();
-  const target = homeSelection(prefs);
-  if (target === "primary") return homeChatIdOf(state.parts, null);
-  const id = target ? startBotId(state, target) : prefs.homeBot;
-  if (target && !id) return undefined;
-  return homeChatIdOf(state.parts, id, target && id ? target.person : undefined);
+  return homeChatIdOf(state.parts, usePrefs.getState().homeBot);
 }
 
 /** True while the chat cache lets go of chats it holds on the device (not a deletion). */

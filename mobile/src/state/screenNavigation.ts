@@ -9,9 +9,9 @@ type StackOverride = NonNullable<ComponentProps<typeof Stack>["UNSTABLE_router"]
 type Page = { name: string; params?: object };
 
 // A push from inside another feature still has a parent (e.g. Project → Tasks).
-// Selecting a destination in the drawer uses navigate and starts at the tab instead.
+// Selecting a place uses navigate and starts at Home instead.
 const destinations = new Set([
-  "main", "projects/index", "work/tasks", "work/activity", "work/routines",
+  "main", "bots", "channels", "chats", "spaces", "work/index", "market/index", "brief", "projects/index", "work/tasks", "work/activity", "work/routines",
   "artifacts/index", "wiki/index", "settings/usage", "settings/index",
   "space/[id]", "space/panel", "settings/desktop", "settings/computers", "settings/channels/[id]",
 ]);
@@ -34,7 +34,7 @@ const siblings = [
     "settings/notifications", "settings/general", "settings/people", "settings/connections",
     "settings/safety", "settings/devices", "settings/advanced",
   ],
-  ["settings/tabs", "settings/window", "settings/thinking-style"],
+  ["settings/window", "settings/thinking-style"],
   ["settings/voice/dictation", "settings/voice/reading", "settings/voice/live", "settings/voice/keys", "settings/voice/models/index"],
   ["settings/computers", "settings/location", "settings/watch"],
   ["settings/runtime", "settings/storage", "settings/experimental", "settings/feedback", "settings/about"],
@@ -67,9 +67,10 @@ function selectionIndex(pages: readonly Page[], target: Page, global: boolean) {
     // A double tap should never open the identical sheet a second time.
     return pages[current]?.name === name && sameParams(pages[current].params, target.params) ? current : -1;
   }
-  if (name === "place/[id]" || (global && destinations.has(name))) {
-    const tabs = pages.findIndex(page => page.name === "(tabs)");
-    if (tabs >= 0) return tabs < current ? tabs + 1 : -1;
+  // A place opens over Home, in place of whatever was open there.
+  if (global && destinations.has(name)) {
+    const home = pages.findIndex(page => page.name === "face");
+    if (home >= 0) return home < current ? home + 1 : -1;
   }
   const index = pages.findIndex(page => page.name === name);
   // An epic opens its children (including "Add child") in the same editor.
@@ -104,11 +105,11 @@ export const screenNavigation: StackOverride = original => ({
     if (previous.name === page.name) {
       const unchanged = sameParams(previous.params, page.params);
       // Pop to the exact position. A child and its parent may share a route name.
-      if (unchanged && index < state.index && page.name !== "(tabs)") {
+      if (unchanged && index < state.index) {
         return original.getStateForAction(state, { ...action, type: "POP", payload: { count: state.index - index } }, options);
       }
-      // Reuse the mounted screen and let Expo apply updated tab state or chat link parameters.
-      if (unchanged || page.name === "(tabs)" || (page.name === "chat/[id]" && idOf(previous) === idOf(page))) {
+      // Reuse the mounted screen and let Expo apply updated chat link parameters.
+      if (unchanged || (page.name === "chat/[id]" && idOf(previous) === idOf(page))) {
         return original.getStateForAction(state, { ...action, type: "POP_TO" }, options);
       }
     }

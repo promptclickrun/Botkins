@@ -254,7 +254,7 @@ function ProjectShelf({ chats, bots }: { chats: ChatSummary[]; bots: Map<string,
   const sorted = useMemo(() => [...(projects ?? [])].sort((a, b) => b.lastUsed - a.lastUsed), [projects]);
   return (
     <View>
-      <PartHead title="Channels" more={sorted.length ? "See all " + sorted.length : undefined} onMore={() => router.push("/projects")} />
+      <PartHead title="Channels" more={sorted.length ? "See all " + sorted.length : undefined} onMore={() => router.push("/channels")} />
       {sorted.length === 0 ? (
         <Group>
           <Row leading={<IconTile icon={FolderClosed} />} title="Start a channel" subtitle="Its chats, to-dos and files in one place" chevron onPress={() => router.push("/topic-channel")} />
@@ -480,7 +480,7 @@ const WorkContent = memo(function WorkContent({
       <NeedsYou key={primary} needs={needs} />
       <InboxUpdates chats={chats} tasks={allTasks} access={access} bots={bots} />
       {member && (projects || workflows) && <Group>
-        {projects && <Row title="Channels" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/projects")} />}
+        {projects && <Row title="Channels" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/channels")} />}
         {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
         {workflows && <Row title="Flows" chevron onPress={() => router.push("/work/routines" as Href)} />}
       </Group>}
@@ -513,7 +513,7 @@ export default function Work() {
   });
   return (
     <TaskPage
-      tab
+      destination
       keyboard
       title="Work"
       actions={

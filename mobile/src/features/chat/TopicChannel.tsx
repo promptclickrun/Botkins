@@ -10,10 +10,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Clash, Wrong } from "@/features/channels/bits";
 import { attachRepo, RepoField } from "@/features/channels/ChannelRepo";
 import { useChannel, useChannelHost } from "@/features/channels/data";
+import { homeBots, pickHomeBot } from "@/features/home/homeBot";
 import { matchScore } from "@/features/home/searchModel";
 import type { Bot, ChatSummary, Project } from "@/link/types";
 import { useBots, useChat, usePart } from "@/state/hooks";
-import { homeSelection, useHomeId } from "@/state/homeTarget";
 import { boundApi } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { sameComputer } from "@/state/threadProjects";
@@ -205,7 +205,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
   const close = () => {
     allowRemove();
     if (router.canGoBack()) router.back();
-    else router.replace("/projects");
+    else router.replace("/channels");
   };
   const show = (id: string) => {
     allowRemove();
@@ -319,7 +319,9 @@ export default function TopicChannel() {
   const channel = useChannel(chatId);
   const chat = useChat(channel?.chatId);
   const project = usePart("projects")?.find(item => item.id === channel?.projectId);
-  const shown = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
+  // The bot that was in front on Home last.
+  const saved = usePrefs(prefs => prefs.homeBot);
+  const shown = pickHomeBot(homeBots(useBots()), saved)?.id ?? null;
   if (primary !== access.primary || (chatId !== undefined && !channel)) {
     return <Sheet title="Channel"><EmptyState title="Channel unavailable" text="Close this sheet and try again from the original computer." /></Sheet>;
   }

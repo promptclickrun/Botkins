@@ -21,16 +21,15 @@ import { canUseChat } from "@/features/home/homeBot";
 import { paletteResults } from "@/features/home/searchModel";
 import { useCanStartThread, useWorkAccess } from "@/features/home/useWorkAccess";
 import { primaryMainChatId } from "@/state/homeTarget";
-import { type AppState, useApp } from "@/state/store";
+import { useApp } from "@/state/store";
 import { useInboxDay } from "@/state/useInboxDay";
 import { useAppActive } from "@/state/useAppActive";
 import { isTablet } from "@/ui/shape";
 import { SearchDock } from "@/ui/SearchDock";
-import { BackdropLayer, BotAvatar, CompactHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, FaceHeader, EmptyState, foldGap, Glass, IconButton, LinkBanner, listWidth, Loading, Mascot, radius, space, T, Tap, tint, useBackLayer, useEdgePaneRegistration, useFrozenWhenHidden, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { ChatBoard, type ChatBoardFrame, useDropHold } from "./ChatBoard";
 import { conversationGroups, isChannel } from "./channelRows";
 import { useCanCreateTopicChannel } from "./useTopicChannelAccess";
-import { useThreadsTabPress } from "./threadsTab";
 import { ChatPane } from "./ChatScreen";
 import { workersByChat } from "./childWork";
 import { IPadThreadsSplit } from "./IPadThreadsDrawer";
@@ -40,7 +39,7 @@ import { openFromList, setChatListShown, toggleChatListShown, useChatSplit } fro
 import { messagePinKey, pinnedMessageRows } from "./messagePins";
 import { useMessagePins } from "./useMessagePins";
 import { ChatChips } from "./ChatChips";
-import { arrangeChatsFlat, chatChips, type ChatFilter, chatsForFilter, runningFromKey, runningKey } from "./sections";
+import { arrangeChatsFlat, chatChips, type ChatFilter, chatsForFilter, runningFromKey, selectRunning } from "./sections";
 import { chatHaystack, createThreadItems, type ThreadEnv, type ThreadItem } from "./threadItems";
 import { orderThreads } from "./threadsOrder";
 import { chatsPageUnreadChats, isChatsPageArchived, isChatsPageChat } from "./unread";
@@ -158,19 +157,6 @@ const openSections = () => router.push("/chat/sections");
 const openBookList = () => setChatListShown(true);
 const closeList = () => setChatListShown(false);
 
-// The chats with a turn under way, as one string: the screen hears of a turn starting or ending, and
-// of nothing else `live` carries. Worked out once per `live`, whoever asks.
-let keyedLive: AppState["parts"]["live"];
-let keyOfLive = "";
-function selectRunning(state: AppState): string {
-  const live = state.parts.live;
-  if (live !== keyedLive) {
-    keyedLive = live;
-    keyOfLive = runningKey(live);
-  }
-  return keyOfLive;
-}
-
 const ChatListSidebar = memo(function ChatListSidebar({
   ready,
   active,
@@ -217,7 +203,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
+  // Beside the side rail on iPhone Duo.
   const shape = useShape();
   const { insets } = shape.viewport;
   const frame = useMemo<ChatBoardFrame>(
@@ -365,9 +351,8 @@ const ChatListSidebar = memo(function ChatListSidebar({
   const routineChip = online && canView && (hasRoutineChats || showRoutineChats);
 
   const bar = (
-    <CompactHeader
+    <FaceHeader
       title="Threads"
-      embedded={inner}
       top={insets.top}
       left={frame.left}
       right={frame.right}
@@ -421,7 +406,7 @@ const ChatListSidebar = memo(function ChatListSidebar({
         <SearchDock value={query} onChangeText={changeQuery} left={frame.left} right={frame.right} enabled={shown}
           placeholder={canStart && !inner && !hasChannels ? "Search threads or bots" : searchLabel}
           accessibilityLabel={canStart ? searchLabel + " or type a bot name to start a new thread" : searchLabel} />
-      ) : <View style={{ height: shape.tabRoom + insets.bottom }} />}
+      ) : <View style={{ height: insets.bottom }} />}
     </View>
   );
 });
@@ -480,11 +465,6 @@ function ChatListScreen({ ready }: { ready: boolean }) {
   const showDock = useCallback(() => setCollapsed(false), []);
   const backToThreads = useCallback(() => setMainList(true), []);
   const reveal = flat ? showDock : room ? openBookList : backToThreads;
-  useThreadsTabPress(() => {
-    if (!split || !paneId) return;
-    if (tablet) setChatListShown(true);
-    else reveal();
-  });
   useEdgePaneRegistration({
     active: focused && toggled && !visible && !workBeside,
     leading: { open: reveal, label: "Threads", chat: true },

@@ -24,8 +24,6 @@ export type LaunchFacts = {
   hydrated: boolean;
   synced: boolean;
   link: LinkState;
-  /** Unified view: the saved Home bot's computer is still connecting (waitingForHomeBot). */
-  waitingHome?: boolean;
   /** Time since the cover went up. */
   elapsedMs: number;
 };
@@ -44,8 +42,7 @@ export function launchHolds(facts: LaunchFacts): boolean {
   if (!facts.paired || facts.hydrated) return false;
   if (facts.link === "offline" || facts.link === "revoked") return false;
   if (facts.elapsedMs >= LAUNCH_TIMEOUT_MS) return false;
-  if (facts.synced) return !!facts.waitingHome;
-  return true;
+  return !facts.synced;
 }
 
 /** The cover's quiet status line, or nothing while a quick connect may still finish. */

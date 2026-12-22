@@ -4,6 +4,7 @@
 // imports, so tests/chat-sections.test.ts runs it.
 import type { ChatSummary, Section } from "@/link/types";
 import { dayBucket } from "@/state/time";
+import type { AppState } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { isChatsPageUnread } from "./unread";
 import { chipAt, chipMoved, completedOf, inChipOrder, mergedChipOrder, threadComparator } from "./threadsOrder";
@@ -83,6 +84,18 @@ export function runningChatIds(live: { active?: readonly string[]; streams?: Rea
  */
 export function runningKey(live: Parameters<typeof runningChatIds>[0]): string {
   return [...runningChatIds(live)].sort().join("\n");
+}
+// Worked out once per `live`, whoever asks.
+let keyedLive: AppState["parts"]["live"];
+let keyOfLive = "";
+/** A store selector for `runningKey`: a list hears of a turn starting or ending, and of nothing else `live` carries. */
+export function selectRunning(state: Pick<AppState, "parts">): string {
+  const live = state.parts.live;
+  if (live !== keyedLive) {
+    keyedLive = live;
+    keyOfLive = runningKey(live);
+  }
+  return keyOfLive;
 }
 export const runningFromKey = (key: string): Set<string> => new Set(key ? key.split("\n") : []);
 

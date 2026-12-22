@@ -5,7 +5,7 @@
 // another place or group (BotBoard.tsx), into Pinned to pin it; a still hold opens its menu.
 import { type Href, router, useScrollToTop } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { ChevronDown, ChevronUp, GalleryHorizontalEnd, Plus, Settings, Sunrise } from "lucide-react-native";
+import { ChevronDown, ChevronLeft, ChevronUp, Menu, Plus, Settings, Sunrise } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
@@ -17,6 +17,8 @@ import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useSpaces, useSpacesOn } from "@/features/spaces/data";
+import { FaceMenu } from "@/features/face/FaceMenu";
+import { leaveFacePage } from "@/features/face/navigation";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
 import { addable } from "@/features/bots/agents";
@@ -30,7 +32,7 @@ import { setPrefs, usePrefs } from "@/state/prefs";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
 import { useProfileHosts } from "@/state/profile";
-import { BackdropLayer, badgeColors, BotAvatar, Button, Dot, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Mascot, PhoneMenu, Row, space, T, Tap, useFrozenWhenHidden, useShape, useTheme } from "@/ui";
+import { BackdropLayer, badgeColors, BotAvatar, Button, Dot, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Mascot, Row, space, T, Tap, useFrozenWhenHidden, useShape, useTheme } from "@/ui";
 import { computerActions } from "@/state/computers";
 import { arrangeBots, type BotFilter, filterBots, filterLabels, todayRow } from "./arrange";
 import { AVATAR, BotBoard, type BoardScroll, BotMenu, BotRow } from "./BotBoard";
@@ -177,7 +179,7 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
+  // Beside the side rail on iPhone Duo.
   const shape = useShape();
   const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
@@ -185,8 +187,8 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
   const told = useSharedValue(0);
   const { edges, offset, max } = scroll;
   useEffect(() => {
-    edges.value = { top: insets.top, bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, shape.margins?.marginBottom]);
+    edges.value = { top: insets.top, bottom: height - (shape.margins?.marginBottom ?? 0) - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, shape.margins?.marginBottom]);
   // The offset on the UI thread for the drag; Today hears of a scroll a few times a second at most.
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -204,7 +206,7 @@ function HomeFrame({ children, scroll, scrollEnabled, onScrolled, quietLink }: {
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: space.xl + shape.right, paddingTop: insets.top + space.xs, paddingBottom: shape.tabRoom + insets.bottom + space.xxl, gap: space.xl }}
+        contentContainerStyle={{ paddingLeft: space.xl + shape.left, paddingRight: space.xl + shape.right, paddingTop: insets.top + space.xs, paddingBottom: insets.bottom + space.xxl, gap: space.xl }}
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -403,7 +405,7 @@ const HomeBody = memo(function HomeBody({
   );
 });
 
-export default function Home({ onMain, back }: { onMain?: () => void; back?: boolean } = {}) {
+export default function Home({ back }: { back?: boolean } = {}) {
   const { colors } = useTheme();
   // The computer's bots, or a drop's new order while the computer catches up.
   const order = useDropOrder(useBots());
@@ -448,6 +450,7 @@ export default function Home({ onMain, back }: { onMain?: () => void; back?: boo
     sections: rawSections,
   });
 
+  const [menu, setMenu] = useState(false);
   // The page, for scrolling it under a dragged bot; and whether a drag is under way, which stops its own scrolling.
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useSharedValue(0);
@@ -464,8 +467,7 @@ export default function Home({ onMain, back }: { onMain?: () => void; back?: boo
     <HomeFrame scroll={scroll} scrollEnabled={!dragging} onScrolled={seen.scrolled} quietLink={link !== "revoked"}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <PhoneMenu back={back} />
-          {onMain && <IconButton icon={GalleryHorizontalEnd} label="Main chat" variant="soft" size={44} onPress={onMain} />}
+          <IconButton icon={back ? ChevronLeft : Menu} label={back ? "Back" : "Menu"} variant="soft" size={48} onPress={back ? leaveFacePage : () => setMenu(true)} />
           {/* A tap opens the computer's page; a hold opens the switcher. */}
           <HoldMenu title="Computers" actions={computerActions(computers, inUse, directoryHosts, computerOrder, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)} style={{ flexShrink: 1 }}>
             <Tap
@@ -510,6 +512,7 @@ export default function Home({ onMain, back }: { onMain?: () => void; back?: boo
         setDragging={setDragging}
         seen={seen}
       />
+      {!back && <FaceMenu visible={menu} close={() => setMenu(false)} />}
     </HomeFrame>
   );
 }

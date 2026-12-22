@@ -46,7 +46,7 @@ export function ChannelPage(props: ChannelPageProps) {
   const synced = useApp((state) => state.synced);
   if (!channel) return (
     <FacePage title="Channel">
-      {synced ? <EmptyState title="This channel is no longer here" action="Channels" onAction={() => router.replace("/projects")} /> : <Loading />}
+      {synced ? <EmptyState title="This channel is no longer here" action="Channels" onAction={() => router.replace("/channels")} /> : <Loading />}
     </FacePage>
   );
   // Keyed by the id it was opened with: a topic channel that grows into a project stays the same page.
