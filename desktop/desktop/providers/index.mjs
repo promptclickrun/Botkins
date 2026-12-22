@@ -89,7 +89,7 @@ export class Providers {
   cached(cache, id, fresh, load) {
     const entry = cache.get(id);
     if (entry && (entry.loading || Date.now() - entry.time < fresh)) return entry;
-    const next = { time: entry?.time ?? 0, value: entry?.value, error: undefined };
+    const next = { time: entry?.time ?? 0, value: entry?.value, error: undefined, last: entry };
     next.loading = load()
       .then(
         (value) => Object.assign(next, { value, error: undefined }),
@@ -98,23 +98,34 @@ export class Providers {
       .finally(() => {
         next.time = Date.now();
         next.loading = null;
+        next.last = undefined;
       });
     cache.set(id, next);
     return next;
+  }
+  /**
+   * The entry to read when a session is `opening` (its model selection): the last settled answer
+   * while a newer one loads, so a turn doesn't wait for every provider's program each time the
+   * answers age. A first answer, or one asked for again (invalidate(), `refresh`), is still waited
+   * for, and so is the turn's own provider when its last answer isn't `usable`.
+   */
+  opened(entry, id, opening, usable) {
+    if (!opening || !entry.loading || !entry.last) return entry;
+    return id !== this.for(opening).id || (!entry.last.error && usable(entry.last.value)) ? entry.last : entry;
   }
   /**
    * Every provider as Settings shows it: { id, name, description, enabled, default, ...status() }.
    * A provider that is switched off is not asked anything. One that fails is reported with `error`;
    * one that takes too long is reported with `starting` and asked about again when it answers.
    */
-  async statuses({ refresh = false } = {}) {
+  async statuses({ refresh = false, opening } = {}) {
     if (refresh) this.statusCache.clear();
     return Promise.all(
       this.list.map(async (provider) => {
         const base = { id: provider.id, name: provider.name, description: provider.description, enabled: this.isEnabled(provider), default: provider === this.default };
         // A provider that is off is asked nothing, except for what it can say without a call (a key provider's settings).
         if (!base.enabled) return { ...base, installed: true, connected: false, signIn: null, signOut: false, ...provider.dormant?.() };
-        const entry = this.cached(this.statusCache, provider.id, STATUS_FRESH, () => provider.status());
+        const entry = this.opened(this.cached(this.statusCache, provider.id, STATUS_FRESH, () => provider.status()), provider.id, opening, (value) => value?.connected);
         if (entry.loading) {
           const done = await within(entry.loading, this.statusWait, WAITING);
           if (done === WAITING) {
@@ -154,8 +165,11 @@ export class Providers {
    * providers), runs each target's `refreshModels()` hook, fetches fresh lists, and calls
    * `this.changed()` once complete so `providerRevision` bumps across windows and phones.
    * When a targeted single-provider refresh fails on that provider, its error surfaces directly.
+   *
+   * With `opening` (the model selection of a session about to open or already running), what each
+   * provider last said is used at once and refreshed in the background (`opened`).
    */
-  async models({ refresh = false, provider } = {}) {
+  async models({ refresh = false, provider, opening } = {}) {
     let target = null;
     if (provider !== undefined && provider !== null) {
       if (typeof provider !== "string" || !provider.trim()) throw new Error("Unknown model provider");
@@ -181,7 +195,7 @@ export class Providers {
         }),
       );
     }
-    const statuses = await this.statuses();
+    const statuses = await this.statuses({ opening });
     const errors = [];
     const refreshErrors = [];
     let targetError = null;
@@ -195,7 +209,7 @@ export class Providers {
         if (!status.connected && !status.error) return [];
         const targeted = isTarget(p.id);
         if (targeted) refreshedTargets++;
-        const entry = this.cached(this.modelCache, p.id, MODELS_FRESH, () => p.models());
+        const entry = this.opened(this.cached(this.modelCache, p.id, MODELS_FRESH, () => p.models()), p.id, opening, (value) => value?.some((model) => model.id === opening.model));
         if (entry.loading) {
           const done = await within(entry.loading, this.modelsWait, WAITING);
           if (done === WAITING) entry.loading?.then(() => this.changed());
