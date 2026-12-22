@@ -17,7 +17,7 @@ export type Level = { state: State; key: string };
  * in view. tests/onshow.test.ts fails when this list and that file differ.
  */
 export const SHEETS = new Set([
-  "inbox-update", "demo",
+  "inbox-update", "demo", "face-profile",
   "chat/request",
   "open/share",
   "chat/new", "topic-channel", "search", "chat/section", "chat/sections", "chat/model", "node-approval", "chat/activity", "chat/route", "chat/helper", "chat/command", "chat/context", "chat/people", "chat/changes", "chat/pane", "chat/model-info", "chat/message", "chat/todos",

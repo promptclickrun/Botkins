@@ -252,17 +252,39 @@ export function nameSize(shortSide: number, primary: boolean): number {
 
 /* ------------------------------------------------------------------ model mark */
 
+/** Who makes a model. `mark` is a key of providerMarks; a maker without one gets a generic mark and its name. */
+export type ModelMaker = { name: string; mark?: string };
+const MAKERS: readonly [RegExp, ModelMaker][] = [
+  [/claude|anthropic|(^|[^a-z])(opus|sonnet|haiku|fable)/, { name: "Anthropic", mark: "claude" }],
+  // Before OpenAI and Meta: "deepseek-r1-distill-llama" is DeepSeek's.
+  [/deepseek/, { name: "DeepSeek" }],
+  [/(^|[^a-z])(gpt|o[1-9]|codex|chatgpt|openai)/, { name: "OpenAI", mark: "codex" }],
+  [/grok|(^|[^a-z])(xai|x-ai)([^a-z]|$)/, { name: "xAI", mark: "grok" }],
+  [/gemini|gemma|(^|[^a-z])google/, { name: "Google" }],
+  [/llama|(^|[^a-z])meta/, { name: "Meta" }],
+  [/mistral|mixtral|codestral|devstral|magistral/, { name: "Mistral AI" }],
+  [/qwen|qwq/, { name: "Alibaba" }],
+  [/kimi|moonshot/, { name: "Moonshot AI" }],
+  [/(^|[^a-z])(glm|zai|z-ai)/, { name: "Z.ai" }],
+  [/minimax/, { name: "MiniMax" }],
+  [/nemotron|nvidia/, { name: "NVIDIA" }],
+  [/(^|[^a-z])(phi|mai)-|microsoft/, { name: "Microsoft" }],
+  [/(^|[^a-z])composer-/, { name: "Cursor", mark: "cursor" }],
+];
+
 /**
- * The family a model belongs to, for the mark in the chat's header: the model's maker, not the
- * subscription it is billed through. Falls back to the provider's own mark.
+ * The maker of a model, never the plan or provider paying for it: Gemini through Copilot is Google's.
+ * Undefined when the name says nothing of its maker ("auto", a deployment's own name).
  */
-export function modelFamily(model: string | undefined, provider: string | undefined): string | undefined {
+export function modelMaker(model: string | undefined, provider?: string): ModelMaker | undefined {
+  // Botkins Router is Botkins' own: it has no maker until it picks a model.
+  if (provider === "botkins-router") return { name: "Botkins Router", mark: "botkins" };
   const name = (model ?? "").toLowerCase();
-  if (/claude|opus|sonnet|haiku|fable/.test(name)) return "claude";
-  if (/(^|[^a-z])(gpt|o[1-9]|codex|chatgpt)/.test(name)) return "codex";
-  if (/grok/.test(name)) return "grok";
-  return provider;
+  return MAKERS.find(([words]) => words.test(name))?.[1];
 }
+
+/** The mark of a model's maker, or undefined when it has none: draw a labeled generic mark then (ModelMark on each app). */
+export const modelFamily = (model: string | undefined, provider?: string): string | undefined => modelMaker(model, provider)?.mark;
 
 /* ------------------------------------------------------------------ todos */
 

@@ -1,0 +1,10 @@
+[
+  {
+    "source": "mobile/src/features/face/FaceProfile.tsx",
+    "client": "Phone",
+    "route": "Face Home or a bot's chat > the bot's profile, while the bot waits on a request",
+    "test": "mobile/tests/face-profile.test.ts",
+    "action": "Open the profile with a live approval from the host's queue. Press Respond, then press Approve twice in the review sheet. Reopen the profile with the host's next state.",
+    "outcome": "The request comes first, under Needs you, with its chat's name. The glance has no approve button. One answer goes out with the original request ID, the chat gets one receipt, the turn continues once, and the profile no longer shows the request. Component test only: the native review sheet over the profile sheet is not yet checked on iOS or Android."
+  }
+]
