@@ -149,12 +149,12 @@ test("Unified availability stays unknown or partial until an online member's vie
   const member = { pairing: { serverId: "h", member: true }, synced: true, link: "online",
     parts: { meta: { serverId: "h" }, team: { team: { name: "Team" } } } };
   const pool = [member];
-  const { useWorkAccess, useWaitingAvailability, useWaitingCount } = phoneModule("../src/features/home/useWorkAccess", {
+  const { useWorkViewers } = phoneModule("../src/features/home/useWorkAccess", {
     "@/state/link": { pooledEntries: () => pool },
   });
   function Probe() {
-    const access = useWorkAccess();
-    return el("Probe", { viewer: access("q")?.personId, availability: useWaitingAvailability(), count: useWaitingCount() });
+    const { access, status } = useWorkViewers();
+    return el("Probe", { viewer: access("q")?.personId, availability: status, count: needsYou(useApp.getState().parts, access) });
   }
   function publish() {
     const hosts = buildUnifiedHostsStatus(pool.map(e => e.pairing), "h", [], new Map(pool.map(e => [e.pairing.serverId, e])));

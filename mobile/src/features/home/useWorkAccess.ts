@@ -1,15 +1,12 @@
 import { useMemo } from "react";
 import type { Parts } from "@/link/types";
 import { pooledEntries } from "@/state/link";
-import { needsYou } from "@/state/sessionActivity";
 import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { hostOfId } from "@/state/unified";
 import { availability } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, workAccess } from "./briefActivity";
 import { canUseChat } from "./homeBot";
-import { useInboxDay } from "@/state/useInboxDay";
-import type { Prefs } from "@/state/prefs";
 
 /** Creation is a computer permission, even when that computer has no bots yet. */
 function botTarget(id: string, name: string, viewer: ReturnType<typeof workAccess>, parts: Partial<Pick<Parts, "meta" | "team">>) {
@@ -67,18 +64,3 @@ export function useCanStartThread(localCreate: boolean) {
   }) : localCreate;
 }
 
-/** A zero badge isn't an all-clear while one of the included computers is missing. */
-export function useWaitingAvailability() {
-  return useWorkViewers().status;
-}
-
-export function useWaitingCount(dismissed?: Prefs["inboxDismissed"]) {
-  const day = useInboxDay();
-  const access = useWorkAccess();
-  const requests = useApp((state) => state.parts.live?.requests);
-  const tasks = useApp((state) => state.parts.tasks);
-  const chats = useApp((state) => state.parts.chats);
-  const workflowRuns = useApp((state) => state.parts.workflowRuns);
-  const hidden = useMemo(() => dismissed?.day === day ? new Set(dismissed.refs) : undefined, [dismissed, day]);
-  return useMemo(() => needsYou({ live: requests && { requests }, tasks, chats, workflowRuns }, access, day, hidden), [requests, tasks, chats, workflowRuns, access, day, hidden]);
-}

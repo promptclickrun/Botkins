@@ -3,15 +3,15 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { runningChatIds } from "@/features/chat/sections";
 import { isUnreadChat } from "@/features/chat/unread";
-import type { Bot, ChatSummary, Run, RunSummary } from "@/link/types";
+import type { Bot, ChatSummary } from "@/link/types";
 import type { PhoneParts, QuietLive } from "@/state/store";
-import { hostOfId, parseScopedId, scopeId, unscopeId } from "@/state/unified";
+import { parseScopedId, scopeId, unscopeId } from "@/state/unified";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
 import { isSilent } from "../../../link-host/silent-reply.mjs";
 import { inboxDay, inboxTaskResult } from "../../../../desktop/src/shared/inboxUpdates";
 import { decisionItems, isOptionalCard } from "../../../../desktop/src/shared/inboxDecisions";
 import { type AccessFor, chatBotId, decisionFingerprint, waitingChatIds } from "./briefActivity";
-import { canUseChat, carouselOrder } from "./homeBot";
+import { canUseChat } from "./homeBot";
 
 export function inboxChatChoices(bots: Bot[], access: AccessFor) {
   const counts = new Map<string | undefined, number>();
@@ -22,36 +22,6 @@ export function inboxChatChoices(bots: Bot[], access: AccessFor) {
     return true;
   });
   return { one, group: one.filter(bot => (counts.get(bot.hostId) ?? 0) > 1) };
-}
-
-export const PIN_SIZE = 96;
-
-export function inboxPinLayout(width: number, count: number) {
-  const visible = Math.max(1, Math.min(count, Math.floor(width / (PIN_SIZE + 4))));
-  const steps = Math.max(0, count - visible);
-  // Equal insets keep a full group at both ends and leave a glimpse of the next face.
-  const cell = steps ? Math.max(PIN_SIZE, Math.floor(width / (visible + 0.65))) : Math.min(134, width / visible);
-  return { cell, steps, middle: (visible - 1) / 2, inset: Math.max(0, (width - visible * cell) / 2) };
-}
-
-export function inboxRoster(bots: Bot[], chats: ChatSummary[], access: AccessFor, primary: string, saved?: string[]) {
-  const held = new Set(chats.filter(chat => chat.main && !chat.archived && !chat.hostDispatch && !chat.botIds && !chat.panelId &&
-    !chat.schedules?.some(schedule => schedule.routine) && (chat.createdBy ?? "owner") === access(chat.id)?.personId).map(chat => chat.botId));
-  const entries = bots.flatMap(bot => {
-    const viewer = access(bot.id);
-    const host = bot.hostId ?? hostOfId(bot.id, primary);
-    if (!host || bot.hidden || !viewer?.view || !viewer.chat || !viewer.viewChats) return [];
-    if (!held.has(bot.id) && !(viewer.main && viewer.createChat)) return [];
-    return [{ bot, viewer, host, id: JSON.stringify([host, viewer.personId, unscopeId(bot.id)]) }];
-  });
-  const pinned = entries.filter(entry => entry.bot.pinned);
-  const seen = new Set<string>();
-  const shown = pinned.length ? pinned : entries.filter(({ host, viewer }) => {
-    if (!viewer.live || seen.has(host)) return false;
-    seen.add(host);
-    return true;
-  });
-  return { entries, roster: carouselOrder(shown, saved, false) };
 }
 
 export type InboxUpdate = {
@@ -133,15 +103,4 @@ export function inboxUpdates({ chats, tasks, live, board, day }: UpdateParts, ac
     rows.push({ key, kind: "feed", id: item.id, time: item.createdAt, title: item.title, detail: preview(item.body) ?? "", botId: item.botId, hostName: item.hostName });
   }
   return rows.sort((a, b) => b.time - a.time);
-}
-
-export function progressText(run?: RunSummary | Run | null) {
-  if (run?.status !== "Working") return;
-  const todos = "todos" in run && run.todos;
-  if (todos && todos.length) {
-    const done = todos.filter(todo => todo.status === "done").length;
-    return [`${done} of ${todos.length} done`, todos.find(todo => todo.status === "in_progress")?.title].filter(Boolean).join(" · ");
-  }
-  const count = run.stepCount ?? ("steps" in run ? run.steps?.length : undefined);
-  return count ? `${count} ${count === 1 ? "step" : "steps"}` : undefined;
 }

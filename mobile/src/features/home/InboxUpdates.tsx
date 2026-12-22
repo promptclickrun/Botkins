@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { Circle, CircleCheck, X } from "lucide-react-native";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Alert, I18nManager, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -159,14 +159,14 @@ export function NeedsYou({ needs: queue }: { needs: Need[] }) {
   </View>;
 }
 
-function open(row: InboxUpdate, openThread = openInboxChat) {
+function open(row: InboxUpdate) {
   if (row.kind === "task") router.push({ pathname: "/task/[id]", params: { id: row.id } });
-  else if (row.kind === "card") openThread(row.id, row.at === undefined ? undefined : { at: String(row.at) });
-  else if (row.kind === "chat") openThread(row.id);
+  else if (row.kind === "card") openInboxChat(row.id, row.at === undefined ? undefined : { at: String(row.at) });
+  else if (row.kind === "chat") openInboxChat(row.id);
   else router.push({ pathname: "/inbox-update", params: { id: row.id } });
 }
 
-function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot?: Bot; art?: ReactNode; clear: () => void; openThread?: typeof openInboxChat }) {
+function UpdateRow({ row, bot, clear }: { row: InboxUpdate; bot?: Bot; clear: () => void }) {
   const { colors } = useTheme();
   const clearLabel = row.kind === "card" ? "Clear card" : "Clear update";
   const offset = useSharedValue(0);
@@ -197,14 +197,13 @@ function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot
       </Animated.View>
       <GestureDetector gesture={pan}>
         <Animated.View style={[{ paddingVertical: space.sm }, slide]}>
-          <Tap hitSlop={0} onPress={() => open(row, openThread)} accessibilityLabel={[row.title, caption, row.detail].filter(Boolean).join(", ")}
+          <Tap hitSlop={0} onPress={() => open(row)} accessibilityLabel={[row.title, caption, row.detail].filter(Boolean).join(", ")}
             accessibilityActions={[{ name: "dismiss", label: clearLabel }]}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === "dismiss") clear(); }}>
-            {art}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingEnd: 44, marginTop: art ? space.md : 0, minHeight: 48 }}>
-              {!art && (bot ? <BotAvatar bot={bot} still size={40} /> : <IconTile icon={CircleCheck} size={40} />)}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingEnd: 44, minHeight: 48 }}>
+              {bot ? <BotAvatar bot={bot} still size={40} /> : <IconTile icon={CircleCheck} size={40} />}
               <View style={{ flex: 1, gap: 2 }}>
-                <T variant={art ? "title3" : "headline"} numberOfLines={2}>{row.title}</T>
+                <T variant="headline" numberOfLines={2}>{row.title}</T>
                 {!!row.detail && <T variant="subhead" color="ink2" numberOfLines={2}>{row.detail}</T>}
                 <T variant="footnote" color="muted" numberOfLines={1}>{caption}</T>
               </View>
@@ -218,9 +217,9 @@ function UpdateRow({ row, bot, art, clear, openThread }: { row: InboxUpdate; bot
   );
 }
 
-type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot>; renderUpdateArt?: (row: InboxUpdate) => ReactNode; openThread?: typeof openInboxChat };
+type Props = { chats: ChatSummary[]; tasks?: BotTask[]; access: AccessFor; bots: Map<string, Bot> };
 
-export function useInboxUpdateGroups({ chats, tasks, access }: Pick<Props, "chats" | "tasks" | "access">) {
+function useInboxUpdateGroups({ chats, tasks, access }: Pick<Props, "chats" | "tasks" | "access">) {
   const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const active = useApp(state => state.parts.live?.active);
   const streams = useApp(state => state.parts.live?.streams);
@@ -240,12 +239,12 @@ export function useInboxUpdateGroups({ chats, tasks, access }: Pick<Props, "chat
   return { primary, rows, hidden, visible, cards, updates, moved, day };
 }
 
-export function InboxUpdates({ bots, renderUpdateArt, openThread, ...parts }: Props) {
+export function InboxUpdates({ bots, ...parts }: Props) {
   const groups = useInboxUpdateGroups(parts);
-  return <OptionalItems key={groups.primary} groups={groups} bots={bots} renderUpdateArt={renderUpdateArt} openThread={openThread} />;
+  return <OptionalItems key={groups.primary} groups={groups} bots={bots} />;
 }
 
-function OptionalItems({ groups, bots, renderUpdateArt, openThread }: Pick<Props, "bots" | "renderUpdateArt" | "openThread"> & { groups: ReturnType<typeof useInboxUpdateGroups> }) {
+function OptionalItems({ groups, bots }: Pick<Props, "bots"> & { groups: ReturnType<typeof useInboxUpdateGroups> }) {
   const { colors } = useTheme();
   const { rows, hidden, visible, cards, updates, moved, day } = groups;
   const [undo, setUndo] = useState<string[]>([]);
@@ -292,7 +291,7 @@ function OptionalItems({ groups, bots, renderUpdateArt, openThread }: Pick<Props
       </View>}
       {group && detail.length > 0 && <InlineCard>{detail.map((row, index) => (
         <View key={row.key} style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.line }}>
-          <UpdateRow row={row} bot={row.botId ? bots.get(row.botId) : undefined} art={index === 0 && row.kind !== "card" && renderUpdateArt?.(row)} clear={() => clear([row])} openThread={openThread} />
+          <UpdateRow row={row} bot={row.botId ? bots.get(row.botId) : undefined} clear={() => clear([row])} />
         </View>
       ))}</InlineCard>}
     </View>

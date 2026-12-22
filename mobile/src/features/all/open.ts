@@ -30,7 +30,7 @@ export const openChannels = () => router.navigate("/channels" as Href);
 
 /**
  * Search, from the Face menu. With no tabs or drawer it is the way to everything the menu leaves out:
- * Threads, Inbox, Work, Projects, Tasks, Spaces, Files, Wiki, one thread, one message.
+ * Threads, Work, Projects, Tasks, Spaces, Files, Wiki, My to-dos, one thread, one message.
  */
 export const openSearch = () => router.push("/search" as Href);
 

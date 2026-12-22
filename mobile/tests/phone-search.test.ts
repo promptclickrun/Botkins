@@ -26,14 +26,13 @@ test("@bot prompt starts a thread, only for a person who may chat", () => {
   assert.deepEqual(paletteResults("@a", source).map((i) => i.target), ["a"]);
 });
 
-for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from ${inbox ? "Inbox" : "other screens"}`, async t => {
+test("Search opens the selected chat, bot or page", async t => {
   const opened = [];
   const Search = phoneModule("../src/features/home/Search", {
-    "expo-router": { useLocalSearchParams: () => ({ inbox }), router: { back: () => opened.push("back"), push: route => opened.push(route), navigate: route => opened.push(route) } },
+    "expo-router": { router: { back: () => opened.push("back"), push: route => opened.push(route), navigate: route => opened.push(route) } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => key }),
     "react-native": { TextInput: "Input", View: "View", ScrollView: "ScrollView" },
     "@/features/all/placeIcons": { PLACE_ICONS: {} }, "@/features/all/open": {}, "@/features/chat/navigate": { openChat: id => opened.push(id) },
-    "@/features/chat/open": { openBotChat: (id, _tap, _viewer, open) => open(id), openInboxChat: id => opened.push(`inbox:${id}`) },
     "./useWorkAccess": { useWorkAccess: () => id => ({ view: true, chat: true, createChat: id !== "a", viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
     "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
@@ -59,7 +58,7 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   await type("relay");
   assert.deepEqual(labels(), ["Threads", "Projects"]);
   list.findAllByType("Row")[0].props.onPress();
-  assert.deepEqual(opened.splice(0), ["back", inbox ? "inbox:c" : "c"]);
+  assert.deepEqual(opened.splice(0), ["back", "c"]);
   await type("@glory hi");
   assert.equal(list.findByType("Row").props.title, "Ask Glory");
   await act(async () => list.findByType("Row").props.onPress());
@@ -69,10 +68,8 @@ for (const inbox of [undefined, "1"]) test(`Search opens the selected chat from 
   assert.deepEqual(labels(), ["Recent threads", "Go to"]);
   await type("glory");
   list.findByType("Row").props.onPress();
-  assert.deepEqual(opened.splice(0), inbox ? ["back", "inbox:g"] : ["back", { homeBot: "g" }, "/main"]);
-  if (!inbox) {
-    await type("alfie");
-    list.findByType("Row").props.onPress();
-    assert.deepEqual(opened, ["back", { pathname: "/bot/[id]", params: { id: "a" } }], "a view-only bot opens its page, not a chat");
-  }
+  assert.deepEqual(opened.splice(0), ["back", { homeBot: "g" }, "/main"]);
+  await type("alfie");
+  list.findByType("Row").props.onPress();
+  assert.deepEqual(opened, ["back", { pathname: "/bot/[id]", params: { id: "a" } }], "a view-only bot opens its page, not a chat");
 });

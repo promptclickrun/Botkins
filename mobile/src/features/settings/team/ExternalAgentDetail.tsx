@@ -430,7 +430,7 @@ function AgentDetailBody({
               <Group>
                 {thread.items.map(item => (
                   <Row key={item.eventId} title={`${item.actor} · ${ago(item.at)}`}
-                    subtitle={[item.text, ...item.attachments.map(name => `Attachment: ${name}`), item.decision && "Answer in Inbox."].filter(Boolean).join("\n")}
+                    subtitle={[item.text, ...item.attachments.map(name => `Attachment: ${name}`), item.decision && "Answer it with the bot it asked."].filter(Boolean).join("\n")}
                     subtitleLines={0} trailing={<Badge label={activityLabel(item)} tone="neutral" />} />
                 ))}
               </Group>

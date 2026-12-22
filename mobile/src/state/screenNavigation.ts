@@ -11,8 +11,8 @@ type Page = { name: string; params?: object };
 // A push from inside another feature still has a parent (e.g. Project → Tasks).
 // Selecting a place uses navigate and starts at Home instead.
 const destinations = new Set([
-  "main", "bots", "channels", "chats", "spaces", "work/index", "market/index", "brief", "projects/index", "work/tasks", "work/activity", "work/routines",
-  "artifacts/index", "wiki/index", "settings/usage", "settings/index",
+  "main", "bots", "channels", "chats", "spaces", "work/index", "market/index", "projects/index", "work/tasks", "work/activity", "work/routines",
+  "artifacts/index", "wiki/index", "settings/usage", "settings/index", "face-todos",
   "space/[id]", "space/panel", "settings/desktop", "settings/computers", "settings/channels/[id]",
 ]);
 
