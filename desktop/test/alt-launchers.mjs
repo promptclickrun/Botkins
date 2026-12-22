@@ -304,6 +304,7 @@ async function createFullAppSession({
           taskNotes: async () => [],
           "composio.cardOpen": (chatId, cardId) => invoke("composio.cardOpen", chatId, cardId),
           "composio.cardCheck": (chatId, cardId) => invoke("composio.cardCheck", chatId, cardId),
+          "composio.cardDismiss": (chatId, cardId) => invoke("composio.cardDismiss", chatId, cardId),
           "chat.cardAction": (chatId, cardId, action) => invoke("chat.cardAction", chatId, cardId, action),
           openLink: (url) => invoke("openLink", url),
         },
@@ -1857,6 +1858,11 @@ try {
             if (card) card.status = "connected";
             return { state, result: { card: cardId, app: "GitHub", status: "connected", url: "https://example.invalid/oauth" } };
           },
+          "composio.cardDismiss": async ([chatId, cardId], state) => {
+            const card = state.runs.find((x) => x.chatId === chatId).connects.find((c) => c.id === cardId);
+            Object.assign(card, { status: "dismissed", note: "Dismissed" });
+            return { state, result: { card: cardId, app: "github", status: "unavailable", closed: "dismissed" } };
+          },
           openLink: async ([url]) => ({ result: { opened: url } }),
           "chat.cardAction": async ([chatId, cardId, action], state) => {
             const c = state.chats.find((x) => x.id === chatId);
@@ -1876,7 +1882,7 @@ try {
       await p.getByRole("button", { name: /Card hosts/ }).first().click();
       await p.locator(".chat-main").first().waitFor();
 
-      // 14a: ConnectCard FrostCard launcher + fail/retry + openLink + transitions to inline Connected card
+      // 14a: ConnectCard FrostCard launcher + failure + Not now + connect after all + transitions to inline Connected card
       const connLauncher = p.locator(".frost-launcher").filter({ hasText: "Connect GitHub" });
       await expect(p.getByText('Fixture count',{exact:true})).toHaveCount(1);
       await expect(p.getByText('Legacy projection only',{exact:true})).toHaveCount(0);
@@ -1886,12 +1892,22 @@ try {
       const dialog = p.locator("dialog.frost-sheet[open]");
       r.connectDialog = (await checkDialog(p, r)).dialog;
       await shot("connect-open");
+      await expect(dialog.locator(".connect-card")).toHaveCSS("border-top-width", "0px");
+      await expect(dialog.locator(".connect-card")).toHaveCSS("box-shadow", "none");
       const connBtn = dialog.getByRole("button", { name: "Connect", exact: true });
       await connBtn.click();
       await dialog.getByText(/Fixture offline/).waitFor();
-      await connBtn.click();
+      await dialog.getByRole("button", { name: "Not now", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await expect(connLauncher).toHaveCount(0);
+      const closed = p.locator(".connect-closed");
+      await expect(closed.getByRole("status")).toHaveText("GitHub Dismissed");
+      await expect(closed.getByRole("button")).toHaveCount(1);
+      await shot("connect-dismissed");
+      assert.deepEqual(r.calls.find((c) => c.method === "composio.cardDismiss")?.args, ["cards-chat", "conn-1"]);
+      r.connectDismissed = true;
+      await closed.getByRole("button", { name: "Connect after all", exact: true }).click();
+      await expect(closed).toHaveCount(0);
       await p.locator(".connect-card .a2ui-badge").getByText("Connected", { exact: true }).waitFor();
       r.connectResolved = true;
 

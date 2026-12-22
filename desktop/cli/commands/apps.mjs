@@ -51,7 +51,7 @@ async function waitForAccount(context, started, known) {
   return null;
 }
 
-const CARD_WORDS = { connected: "is connected. The chat goes on.", needed: "isn't connected yet.", failed: "wasn't connected.", expired: "wasn't connected: the page expired.", sign_in: "can't be connected until Composio is signed in.", unavailable: "can't be connected: this chat's bot can't use Composio." };
+const CARD_WORDS = { connected: "is connected. The chat goes on.", needed: "isn't connected yet.", failed: "wasn't connected.", expired: "wasn't connected: the page expired.", sign_in: "can't be connected until Composio is signed in.", unavailable: "can't be connected: this chat's bot can't use Composio.", dismissed: "wasn't connected: the card was dismissed.", withdrawn: "is no longer needed: the bot took its card back." };
 
 /** `apps connect <app> --chat <chat>`: presses Connect on the chat's card, and with --wait follows it until it settles. */
 async function connectCard(context) {
@@ -169,6 +169,19 @@ const appsGroup = {
         if (!fresh) throw new CliError(name + " wasn't connected.", EXIT.failed, "NOT_CONNECTED");
         if (context.json) context.line({ slug: started.slug, connected: fresh }, "");
         else context.stdout.write(name + " is connected" + (fresh.label ? " as " + safe(fresh.label) : "") + ".\n");
+      },
+    },
+    dismiss: {
+      summary: "Dismiss the card a bot showed to connect an app",
+      usage: "botkins apps dismiss <app> --chat <chat>",
+      arguments: [{ name: "app", required: true }],
+      options: { chat: { type: "string", value: "chat", about: "The chat that shows the card (`botkins chat list` gives its id)" } },
+      details: "This is Not now on the chat's Connect card, for the window and every phone. The bot is told with your next message. An app that is already connected stays connected. `botkins apps connect <app> --chat <chat>` connects it after all.",
+      async run(context) {
+        if (context.args.length !== 1) throw usage("Give the app whose card to dismiss (see `botkins apps list`).");
+        if (!context.options.chat) throw usage("Give the chat that shows the card with --chat.");
+        const view = await context.client.call("apps.dismiss", context.args[0], context.options.chat);
+        context.print(view, () => (view.status === "dismissed" ? "Dismissed the card to connect " + safe(view.name) + "." : safe(view.name) + " " + (CARD_WORDS[view.status] ?? "has no open card.")));
       },
     },
     remove: {

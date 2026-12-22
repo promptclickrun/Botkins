@@ -765,6 +765,17 @@ Personal accounts take precedence in private chats. Shared chats use only permit
 
 Search and preview need the team's Skills read permission. Upload and install need create permission, and confirming replacement also needs manage permission. Phones use the link for every file and catalog operation.
 
+## Dismissing a Connect card (`connect-dismiss-v1`)
+
+A bot's request to connect a Composio app is a card on its run (`run.connects`). Before it is connected, the owner can dismiss it and the bot that made it can take it back.
+
+- `composio.cardDismiss(chatId, cardId)` is owner-only and returns `ConnectCardState`. It is idempotent. A connected card stays connected. It never starts a turn or removes an account.
+- A closed card is sent as `status: "unavailable"` with `closed: "dismissed" | "withdrawn"` and a `note`, in a run, in a page of messages and in the answer to every `composio.card*` call. An app without this capability draws the note and no button. The host saves the real state and never sends it as `status`.
+- `composio.cardOpen` on a dismissed card connects after all. On a withdrawn card it changes nothing and gives no `url`.
+- `composio.cardCheck` never changes a closed card.
+- Closing a card ends the app's sign-in attempt only when no other card uses it. A sign-in that finishes later leaves the card closed and does not continue its chat.
+- A closed card has no `inboxActions` entry.
+
 ## My to-dos (`inbox-todos-v1`)
 
 Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.
