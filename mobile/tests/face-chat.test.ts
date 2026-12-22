@@ -67,7 +67,7 @@ test("the header is a menu, the bot's face and the model's mark, each a full tou
   await act(async () => mark.props.onPress());
   assert.deepEqual(picks, ["model"]);
   await act(async () => tree.findByProps({ testID: "face-avatar" }).props.onPress());
-  assert.deepEqual(pushed, ["/face-profile?bot=rh~mini~a&from=chat"]);
+  assert.deepEqual(pushed, [{ pathname: "/face-profile", params: { bot: "rh~mini~a", from: "chat" } }]);
 
   const small = await mount(el(load({ height: 390, touch: 48 }).FaceChatHeader, { bot }));
   t.after(small.unmount);

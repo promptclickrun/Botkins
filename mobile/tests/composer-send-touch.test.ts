@@ -57,13 +57,14 @@ function loadComposer(overrides: {
   wide?: boolean;
   body?: { ink: string; fontSize: number };
   drafts?: Map<string, unknown>;
+  kept?: Record<string, unknown>;
   suggestions?: Record<string, unknown>;
   picker?: object;
   upload?: (uri: string, name: string) => Promise<{ path: string }>;
 } = {}) {
   const hapticCalls = { tap: 0, select: 0 };
 
-  const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
+  const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {}, ...(overrides.kept && { "@/state/keptChats": overrides.kept }) });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const imports = {
     "./GifMedia": { LocalGif: "LocalGif", MediaInView: createContext(true) },
@@ -73,6 +74,7 @@ function loadComposer(overrides: {
     "lucide-react-native": iconProxy,
     "react-native": {
       Alert: { alert() {} },
+      AppState: { currentState: "active" },
       Image: "Image",
       Linking: { openURL() {} },
       Platform: { OS: overrides.platform ?? "ios", isPad: false },
@@ -195,7 +197,7 @@ function loadComposer(overrides: {
   }, overrides.platform);
   const ComposerMod = phoneModule("../src/features/chat/Composer", { ...imports, "./MessageEditor": editor }, overrides.platform);
 
-  return { ComposerMod, hapticCalls, drafts: split.drafts };
+  return { ComposerMod, hapticCalls, drafts: split.drafts, split };
 }
 
 test("the attach menu holds only Camera, Photos, Files and Draw, with visible icons and Camera on top", async t => {
@@ -251,6 +253,22 @@ test("Photo library sends a photo, video and animated GIF together and restores 
   const actions = menu().actions as { id: string; attributes?: { disabled: boolean } }[];
   assert.ok(actions.every(action => action.attributes?.disabled));
   assert.equal(drafts.get("gif").files.length, 4);
+});
+
+test("a draft kept on the phone that arrives late adds its files to the box on screen", async (t) => {
+  const file = (key: string) => ({ key, name: key + ".gif", uri: `file:///${key}.gif`, status: "done", kind: "image", path: "/uploads/" + key });
+  let known = false, arrive = () => {};
+  const { ComposerMod, drafts, split } = loadComposer({ drafts: new Map([["late", { files: [file("new")] }]]), kept: {
+    readKept: () => known ? { draft: { files: [file("saved")] } } : "unknown", saveKept() {}, resetKept() {}, whenPersonKnown: (_: string, run: () => void) => { arrive = run; },
+  } });
+  split.loadKept("late");
+  const screen = await mount(el(ComposerMod.Composer, { chatId: "late", bots: new Map(), model: { name: "Model" }, value: "", onChange() {}, inputRef: createRef(), onSend: async () => true, keyboardProgress: { value: 0 } }));
+  t.after(screen.unmount);
+  const shown = () => screen.root.root.findAllByType("LocalGif" as never).map((node) => node.props.uri);
+  assert.deepEqual(shown(), ["file:///new.gif"]);
+  await act(async () => { known = true; arrive(); });
+  assert.deepEqual(shown(), ["file:///saved.gif", "file:///new.gif"]);
+  assert.deepEqual(drafts.get("late").files.map((one: { key: string }) => one.key), ["saved", "new"]);
 });
 
 test("text-only group chats cannot open the photo library or sketch picker", async t => {

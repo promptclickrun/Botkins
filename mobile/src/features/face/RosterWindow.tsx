@@ -9,7 +9,7 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { FaceViewport } from "@/ui";
 import type { Rect } from "@/ui/shape";
 import { away, useFlight, useFlightReveal } from "./FaceFlight";
-import { exitOf, windowOf } from "./flightPath";
+import { exitOf, overlaps, windowOf } from "./flightPath";
 
 let reading = false;
 let subscription: { remove(): void } | undefined;
@@ -48,7 +48,12 @@ export type RosterWindowProps<C extends RosterCell> = {
   style?: StyleProp<ViewStyle>;
   /** Every scroll position, for a caller that keeps it. */
   onOffset?: (y: number) => void;
-  ref?: Ref<{ scrollTo: (y: number) => void }>;
+  ref?: Ref<RosterHandle>;
+};
+export type RosterHandle = {
+  scrollTo: (y: number) => void;
+  /** Asks again which bands are on screen, after they moved with no scroll. */
+  check: () => void;
 };
 
 export function RosterWindow<C extends RosterCell>({ frame, height, cells, render, style, onOffset, ref }: RosterWindowProps<C>) {
@@ -73,7 +78,8 @@ export function RosterWindow<C extends RosterCell>({ frame, height, cells, rende
     onOffset?.(offset.current);
     look();
   };
-  useImperativeHandle(ref, () => ({ scrollTo: to }));
+  const check = useRef(() => {});
+  useImperativeHandle(ref, () => ({ scrollTo: to, check: () => check.current() }));
   const latest = useRef(to);
   useEffect(() => { latest.current = to; });
   useFlightReveal((id) => {
@@ -84,10 +90,13 @@ export function RosterWindow<C extends RosterCell>({ frame, height, cells, rende
     latest.current(y - (frame.height - tall) / 2);
     return true;
   });
-  const page = flight && flight.page;
+  // Only the page the band grows over makes way. The other side of a fold stays as it is.
+  const page = flight && overlaps(frame, flight.page) ? flight.page : null;
   return (
     <FaceViewport style={style}>
-      {(handlers) => (
+      {(handlers) => {
+        check.current = handlers.onScroll;
+        return (
         <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ height: Math.max(height, frame.height) }}
           scrollEnabled={scrolls} bounces={scrolls} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never"
           {...handlers}
@@ -106,7 +115,8 @@ export function RosterWindow<C extends RosterCell>({ frame, height, cells, rende
             return <Cell key={cell.id} paint={paint} width={frame.width} x={exit?.x ?? 0} y={exit?.y ?? 0}>{render(cell, near)}</Cell>;
           })}
         </ScrollView>
-      )}
+        );
+      }}
     </FaceViewport>
   );
 }

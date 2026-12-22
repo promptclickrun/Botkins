@@ -1,7 +1,7 @@
 // The end of a turn under way: the typing bubble and, opened, the log above it. The dots stay mounted
 // as the log opens and closes. The finished turn's line (FoldRow.tsx) has the same key, so a log
 // opened by hand stays open when the turn ends.
-import { router } from "expo-router";
+import { openActivity } from "@/features/face/layout/beside";
 import { type ReactNode, useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -61,7 +61,7 @@ export function LiveWork({ chatId, ripple, status }: {
             {!active.length && !!intent && <T variant="subhead" color="muted" style={{ fontSize: 14, lineHeight: 20, paddingVertical: 12 }}>{intent}</T>}
           </TrailList>
           <Tap
-            onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } })}
+            onPress={() => openActivity(chatId, run.id)}
             feel="select"
             accessibilityRole="button"
             accessibilityLabel="Log"

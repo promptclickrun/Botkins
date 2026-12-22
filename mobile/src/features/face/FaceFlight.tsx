@@ -7,6 +7,9 @@
 // With Animations off or Reduce Motion on there is no flight, and the page changes as it always does.
 // Leaving the app ends it at once: coming back shows where it was going.
 //
+// The color fills what the chat's own color does. Nothing is drawn across a fold: a band on the other
+// side of one stays where it is, and the color and the face fade in on the chat's page.
+//
 // - A band on Home registers with `useFlightBand(id, band, face)`.
 // - The chat's header wraps its face in `<FlightTarget bot={id}>`.
 // - `flyToChat` and `flyHome` start one. Both always run `go`, with or without a flight.
@@ -19,19 +22,14 @@ import { BotAvatar, FaceCover, useMotion, useOnShow, useTheme } from "@/ui";
 import type { Rect } from "@/ui/shape";
 import { FACE_MOTION, type FaceColors } from "../../../../desktop/src/shared/face";
 import { FLIGHT, type FlightPose, headerGuess } from "./flightPath";
+import { carry } from "./layout/geometry";
 
 type Place = "home" | "chat";
 type Refs = { band?: RefObject<ViewInstance | null>; face: RefObject<ViewInstance | null> };
 /** `state` is the pose the face had when it left, which it keeps on the way. */
 type Looks = { bot: Bot; state?: AvatarState; colors: Pick<FaceColors, "fill" | "wash" | "washDark"> };
 type Flight = Looks & { to: Place; band: Rect; page: Rect; size: number };
-export type ChatFlight = Looks & {
-  /** The page the chat opens on, when that is not the whole window. */
-  page?: Rect;
-  /** The pressed band is across a fold from that page: the color fades in there and crosses nothing. */
-  apart?: boolean;
-  go: () => void;
-};
+export type ChatFlight = Looks & { go: () => void };
 
 const CURVE = Easing.bezier(...FACE_MOTION.bezier);
 /** Up and down move on a slower start than sideways, which bends the path. */
@@ -55,7 +53,7 @@ let generation = 0;
 /** The page change that was asked for and hasn't happened. However a flight ends, it does. */
 let owed: (() => void) | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
-let stage: { width: number; height: number; top: number; moves: boolean } | null = null;
+let stage: { /** What a chat's color fills. */ page: Rect; /** Its part clear of a rail and cutouts, for the header. */ safe: Rect; fold: Rect | null; top: number; moves: boolean } | null = null;
 const listeners = new Set<() => void>();
 const anchors = new Map<string, Refs>();
 const reveals = new Set<(id: string) => boolean>();
@@ -121,6 +119,10 @@ function travel({ sheet, face, wash }: Partial<FlightPose>, ms: number, delay = 
 }
 const squared = ({ x, y, width }: Rect) => ({ x, y, size: width });
 
+/** Whether a band has the fold between it and the chat's page. A point of slack, for a phone that rounds. */
+const apartFrom = (band: Rect, page: Rect, fold: Rect | null) =>
+  carry({ x: band.x + 1, y: band.y + 1, width: band.width - 2, height: band.height - 2 }, page, fold).fade;
+
 /** Drops the steps still to come, so what is on screen stays until something moves it. */
 function hold() {
   for (const timer of timers) clearTimeout(timer);
@@ -147,7 +149,7 @@ export function settle() {
 }
 
 /** Opens a bot's chat out of its band. `go` changes the page. */
-export async function flyToChat({ bot, state, colors, page: given, apart, go }: ChatFlight): Promise<void> {
+export async function flyToChat({ bot, state, colors, go }: ChatFlight): Promise<void> {
   // Already on the way into a chat: a second tap changes nothing.
   if (heading === "chat") return;
   // On the way back from another bot's: that one lands now.
@@ -160,8 +162,9 @@ export async function flyToChat({ bot, state, colors, page: given, apart, go }: 
   const [band, face] = at?.moves ? await Promise.all([measure(from?.band), measure(from?.face)]) : [null, null];
   if (mine !== generation) return;
   if (!at || !band || !face) return settle();
-  const page = given ?? { x: 0, y: 0, width: at.width, height: at.height };
-  const guess = headerGuess(page, at.top);
+  const { page } = at;
+  const apart = apartFrom(band, page, at.fold);
+  const guess = headerGuess(at.safe, at.top);
   const fresh = !flight;
   setFlight({ bot, state, colors, to: "chat", band, page, size: Math.max(face.width, FLIGHT.size) });
   if (fresh) {
@@ -219,15 +222,16 @@ export async function flyHome(go: () => void): Promise<void> {
   const home = anchors.get(key(id, "home"));
   const [from, band, face] = await Promise.all([measure(chat?.[1].face), measure(home?.band), measure(home?.face)]);
   if (mine !== generation) return;
-  const page = going?.page ?? { x: 0, y: 0, width: at.width, height: at.height };
+  const page = going?.page ?? at.page;
   // The band has gone, or never was: nothing to go back to.
   if (!band || !face || (!going && !from)) return settle();
   setFlight({ ...looks, to: "home", band, page, size: Math.max(face.width, FLIGHT.size) });
   const lift = going ? 0 : FLIGHT.lift - 20;
+  const apart = apartFrom(band, page, at.fold);
   if (!going) {
     place({ sheet: page, face: squared(from!), wash: 1 });
     pose.opacity.value = 0;
-    away.value = 1;
+    away.value = apart ? 0 : 1;
   }
   pose.opacity.value = withTiming(1, { duration: lift });
   // The wash covers the chat, then Home is under it.
@@ -236,6 +240,8 @@ export async function flyHome(go: () => void): Promise<void> {
     owed = null;
     go();
   }
+  // Across a fold the color goes where it is, once Home is under it.
+  if (apart) return after(lift + 32, handOver);
   travel({ sheet: band, face: squared(face), wash: 0 }, FLIGHT.home - lift, lift);
   away.value = withDelay(lift, withTiming(0, { duration: FLIGHT.home - lift, easing: CURVE }));
   after(FLIGHT.home + 16, handOver);
@@ -297,17 +303,27 @@ export function FlightTarget({ bot, state, colors, children }: { bot?: Bot; stat
 }
 
 /** Drawn once, over the navigator (src/app/_layout.tsx). It is only a picture: nothing on it can be pressed or read out. */
-export function FaceFlightLayer({ top }: { /** The safe area over the page. */ top: number }) {
+export function FaceFlightLayer({ top, page: given, safe, fold = null }: {
+  /** The safe area over the page. */
+  top: number;
+  /** What a chat's color fills, when that is not the whole window, and the fold beside it. */
+  page?: Rect;
+  /** That page without a rail and cutouts: its header is in the middle of this. */
+  safe?: Rect;
+  fold?: Rect | null;
+}) {
   const { width, height } = useWindowDimensions();
   // Leaving the app, Reduce Motion or Animations off ends a flight where it was going.
   const moves = useMotion();
   const now = useFlight();
+  const page = given ?? { x: 0, y: 0, width, height };
   useLayoutEffect(() => {
-    stage = { width, height, top, moves };
+    stage = { page, safe: safe ?? page, fold, top, moves };
     return () => { stage = null; };
-  }, [width, height, top, moves]);
-  // A fold or a turn moves both ends of the path: the page is already right underneath.
-  useEffect(() => settle, [width, height, moves]);
+  });
+  // A fold or a turn moves both ends of the path: the page is already right underneath. A fold can keep the window's size.
+  const where = [width, height, page.x, page.y, page.width, page.height, fold?.x, fold?.y].join();
+  useEffect(() => settle, [where, moves]);
   return now && <Picture flight={now} />;
 }
 

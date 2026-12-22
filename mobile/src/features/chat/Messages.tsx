@@ -1,5 +1,6 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
+import { openActivity } from "@/features/face/layout/beside";
 import { routedLabel } from "@/features/projects/coordinator";
 import { routerLabel } from "@/features/models/modelRouter";
 import { ChatDivider, TurnTag } from "./TurnRoute";
@@ -233,7 +234,7 @@ function DoubleTap({ id, children }: { id: string; children: ReactNode }) {
 
 function activityFor(chatId: string, run?: Run) {
   const summary = run && runActivityMenuSummary(run);
-  return run && summary ? { ...summary, run: () => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } }) } : undefined;
+  return run && summary ? { ...summary, run: () => openActivity(chatId, run.id) } : undefined;
 }
 
 /** Keep both wrappers mounted while the final message supplies its copy, save and activity actions. */

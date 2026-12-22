@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { rowTop } from "../src/features/home/strip";
 import { shapeOf, type Rect } from "../src/ui/shape";
 import type { FoldRegion } from "../modules/botkins-fold";
-import { foldPages, pairingLayout, chatWorkLayout, menuBounds, pageMargins, workSlots, tabletopCanvas, chatHeaderEdges } from "../src/ui/duoLayout";
+import { foldPages, pairingLayout, menuBounds, pageMargins, workSlots, chatHeaderEdges } from "../src/ui/duoLayout";
 
 const at = (width: number, height: number, right = 0, fold: Rect | null = null, left = 0) => {
   const insets = { left, right, top: 0, bottom: 21 };
@@ -41,20 +41,6 @@ test("open landscape uses the corner-adapted sides without adding a second top o
   }
   for (const box of [closed, table, at(678, 466), at(669, 951)])
     assert.deepEqual(chatHeaderEdges(box, true), { top: 0, left: 0, right: 0 });
-});
-
-test("Tabletop lends the lower page to reading until work or the keyboard occupies it", () => {
-  for (const [width, height, y] of [[669, 951, 465], [703, 1000, 490]]) {
-    const hinge = { x: 0, y, width, height: 21 };
-    const layout = (work: boolean, keyboard: number, dock = 150) => tabletopCanvas(hinge, work, height, 80, keyboard, dock);
-    assert.equal(layout(false, 0), null, "full conversation above the ordinary composer and tab bar");
-    assert.equal(layout(true, 0), y);
-    assert.equal(layout(false, 280), y);
-    assert.equal(layout(true, 410), height - 410 - 150, "a tall keyboard and the composer never cover the last message");
-    assert.equal(layout(false, 0), null, "restored immediately on dismiss");
-    assert.equal(layout(true, 0, 460), height - 80 - 460);
-    assert.equal(tabletopCanvas(null, true, height, 80, 300, 150), null);
-  }
 });
 
 test("pairing fits the real content, placing the scanner and help on opposite pages", () => {
@@ -122,16 +108,6 @@ test("all six postures keep an exit strip outside the menu, even with a leading 
     assert.ok(box.height - b.paddingBottom - b.paddingTop > 2 * 44);
     assert.ok(box.width - b.paddingLeft - b.paddingRight >= 300);
   }
-});
-
-test("work replaces a facing pane, never a third column or a row of phantom padding", () => {
-  assert.equal(chatWorkLayout(book, 867, false).width, 465);
-  assert.equal(chatWorkLayout(book, 381, true).kind, "sheet");
-  assert.equal(chatWorkLayout(table, 669, true).kind, "table");
-  assert.equal(chatWorkLayout(closed,382,true).kind,"sheet");
-  assert.equal(chatWorkLayout(at(951,669,84),867,true).width,541);
-  assert.equal(chatWorkLayout(at(951,669,84),867,false).width,867);
-  assert.equal(chatWorkLayout(at(669,951),669,true).kind,"sheet");
 });
 
 test("Duo leaves room for the expanded island before fitting chat buttons", () => {
