@@ -451,6 +451,10 @@ test("the hamburger opens the chosen destination on native tabs and the compact 
       await act(async () => row("More destinations").props.onPress());
       assert.equal(row("More destinations").props.accessibilityState.expanded, false);
       assert.equal(menu.root.root.findAllByProps({ accessibilityLabel: "Tasks" }).length, 0);
+      // All bots sits right under Inbox, so collapsing More leaves it in reach.
+      const labels = menu.root.root.findAll(node => typeof node.type === "string" && !!node.props.accessibilityLabel)
+        .map(node => node.props.accessibilityLabel);
+      assert.equal(labels[labels.indexOf("Inbox") + 1], "All bots");
       row("Trip ideas, Pip, Unread").props.onPress();
       t.mock.timers.tick(0);
       assert.deepEqual(visited.splice(0), ["back", "c1"]);

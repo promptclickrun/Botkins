@@ -322,7 +322,10 @@ export default function Drawer() {
                   </Tap> : route("index", "Chat", MessageCircle, openMain)}
                   {tabs.map(id => {
                     if (isAppTab(id)) return shortcut(id);
-                    if (id === "inbox") return route(id, "Inbox", Inbox, () => router.navigate("/brief"));
+                    if (id === "inbox") return [
+                      route(id, "Inbox", Inbox, () => router.navigate("/brief")),
+                      route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel")),
+                    ];
                     if (id === "index" || id === "all") return null;
                     return route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id));
                   })}
@@ -362,7 +365,6 @@ export default function Drawer() {
                     {places.includes("spaces") && [...pins.keys()].filter(id => !tabs.includes(id)).map(shortcut)}
                     {more.map(id => route(id, placeTitle(id), PLACE_ICONS[id], () => openPlace(id)))}
                     {today && canCreateSpace && canChatHere && route("new", "Create a space", Plus, () => openNewPanel(today.id, true))}
-                    {route("bots", "All bots", House, () => listHome ? router.navigate("/conversation" as Href) : openOtherMain("carousel"))}
                     {places.includes("spaces") && spaces.filter(s => s.mine && s.builtin && s.builtin !== "today")
                       .map(s => route(s.id, s.name, spaceIcon(s), () => router.navigate(spaceRoute(s.id) as Href)))}
                   </>}
