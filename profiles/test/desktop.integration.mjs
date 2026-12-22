@@ -10,7 +10,7 @@ import { setup, signup, passkey } from "./support.mjs";
 import { ORIGIN, random } from "../src/common.mjs";
 import { LinkHost } from "../../desktop/desktop/link/index.mjs";
 import { seedApp } from "../../desktop/test/starter.mjs";
-import { passAccess, signedInAs } from "../../desktop/test/welcome-helper.mjs";
+import { passAccess, signedInAs, stubModels } from "../../desktop/test/welcome-helper.mjs";
 
 const { _electron, expect } = createRequire(new URL("../../desktop/package.json", import.meta.url))(
   "@playwright/test",
@@ -70,10 +70,11 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
         await page.getByText("Pip", { exact: true }).first().waitFor();
         assert.equal(await access.count(), 0);
       } else {
-        // Then a provider (a stand-in sign-in), this computer's access, and the first bot.
+        // Then a provider (a stand-in sign-in and chat model), this computer's access, and the first bot.
         await signedInAs(app);
+        await stubModels(app, [{ id: "stub-chat", name: "Stub chat", provider: "copilot", providerName: "GitHub Copilot", efforts: [], available: true }]);
         await page.reload();
-        await page.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 30000 });
+        await page.getByRole("button", { name: "Continue", exact: true }).click();
         const rows = await page.evaluate(() => window.botkins.computerAccess());
         assert.equal(await passAccess(page), rows.length > 0, "the access step shows when something applies here");
         await page.getByRole("heading", { name: /Create your first bot|Bring in your agents/ }).first().waitFor();
