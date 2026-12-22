@@ -185,6 +185,8 @@ export function isPrivateChatOf(ws, chat, person) {
   if (!chat || typeof chat !== "object" || !person) return false;
   if ((chat.createdBy ?? "owner") !== person) return false;
   if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
+  // A guest wrote here once (desktop/guests.mjs). Their words stay in it, so nothing learns from it or treats it as private again.
+  if (chat.hadGuest) return false;
   const people = liveChatPeople(ws, chat);
   if (!people || people.createdBy !== person || people.invited.length > 0) return false;
   return true;

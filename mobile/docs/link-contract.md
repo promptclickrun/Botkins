@@ -725,6 +725,37 @@ A project's working notes in one view: what bots left each other on its tasks an
 - A note's `id` is its own on its computer, named with its project. With several computers, a note's `botId` and `task.id` come scoped like any other id; the project id picks the computer, never a note's words.
 - **Only the owner** reads and writes the notebook: notes can come from work nobody watched. A member's call is refused with "Only the owner can do that." The link cuts each call to a project id (200 characters), a note id (80) and a reason (200). The computer's sentences include "Unknown project" and "There is no note with that id.".
 
+## A channel's guests (`channel-guests-v1`)
+
+Someone without Botkins opens a private link and reads, or reads and writes, one channel in a browser. The computer's app names the capability. The shapes are shared: `desktop/src/shared/guests.ts`. A channel is named by its project's id or its topic channel's chat id.
+
+| Call (the owner's own devices only, never a gadget) | Answer |
+| --- | --- |
+| `guestLinks(channel)` | `{ links: GuestLink[], ready }`; `ready` is false while the relay is off |
+| `createGuestLink(channel, { name?, access?, expiresAt? })` | `{ link, url }`. Default: `write`, 7 days, at most 90. `url` is in this answer alone |
+| `updateGuestLink(channel, id, patch)` | the link |
+| `renewGuestLink(channel, id)` | `{ link, url }`: a new secret for the same guests, also for a link that still works; the old address and its open pages end |
+| `turnOffGuestLink(channel, id)` | the link, off. Open pages end at once, waiting messages and a running answer are dropped |
+| `previewGuests(channel)` | the view a guest gets |
+
+A link a bot made for the owner has `waiting: true` and no address yet. `renewGuestLink` gives the owner one, so the secret is in no model request, tool result or chat history.
+
+**The address** is `<relay>/g#<link id>.<secret>.<computer's link key>.<relay room>`. The part after `#` reaches no server. The computer keeps SHA-256 of `"botkins-guest-v1\0" + secret`, never the secret.
+
+**A guest's message** is `role: "user"` with `from: { kind: "guest", id, linkId, name }`. The link adds `author: { memberId: "guest:<id>", name: "<name> (guest)" }`, so an older app shows another person and never the owner. `from.at` is when the guest sent it; a message that waits for its turn keeps that time in each view. A bot's answer to a guest carries `toGuest: true`. `chatPeople(chat).invited` holds `guest:<link id>` while a link is on.
+
+**The browser's side of the wire** needs no change to the relay. A request is a `profile` request with this JSON body, taken only over the relay (404 on any other path):
+
+- Open: `{ guest: 1, l, e, box }`. `e` is a one-time X25519 key. `box` is sealed with `HKDF(agree(e, computer), salt e, "botkins/guest/open/v1")`, AAD `guest-open:<l>`, and holds `{ s: secret, name?, visitor? }`. The answer is `{ guest: 1, e, box }`; `box` uses `HKDF(agree(e, computer) + agree(e, e'), salt e + e', "botkins/guest/answer/v1")` and holds `{ ok: { ask, channel, access, suggested } }`, `{ ok: { session, visitor? } }` or `{ refused, message? }`.
+- Call: `{ guest: 1, s: session, n, box }`, sealed with the key for `botkins/guest/c2s/v1` (answers: `botkins/guest/s2c/v1`), the nonce of `n`, AAD `guest:<session>`. `n` only grows. `box` holds `{ op, args }`; `op` is `view`, `page`, `file`, `send` or `upload`.
+- `{ guest: 1, lost: true }` asks for a new opening and `{ guest: 1, slow: true }` for a pause. `refused` is `off`, `expired`, `archived`, `gone`, `files` (upload them again), `full`, `name`, `read`, `slow`, `busy` or `bad`.
+
+**For another host (the Rust port).** The workspace checks each request itself, in this order: the link exists and its channel does, it is not off, it has not expired, the channel is not archived, the session's `epoch` is the link's, the guest is in the link. Ids in a view are `SHA-256(link id, kind, id)` handles, looked up among the channel's own things only. A guest's turn opens no harness session: it is one model request with no tools, holding only that guest's view. Kept in `guest-links.json` (0600) and `guests/<link id>/`. `off`, `expired`, `archived` and `gone` end the session; an archived channel's links work again when it is back.
+
+- **Uploads.** A file nobody sent is deleted after 30 minutes without a request that names it, when its link is turned off, and at the next start (`pending` in `guest-links.json` lists their folders, written before the file is). A refused `send` keeps its uploads. Room counts the files sent (`bytes`) plus those still waiting, and a guest has at most 10 waiting.
+- **Memory.** A chat a guest wrote in keeps `hadGuest`, also in each member bot's view of it. It is never a private chat again, so nothing learns from it.
+- **Approvals are the chat's own.** A guest changes nothing about them: Approve all, YOLO and saved approvals hold in the owner's turns. Only work that carries a guest's `agentOrigin` asks each time, as an outside agent's does. The bot tools that make or change a link use the same permission request as other tools.
+
 ## Image generation (`image-gen-v1`)
 
 A bot makes pictures with the `generate_image` tool, on the provider the owner chose (Settings › Advanced › Image generation, on the computer and on the phone). The computer's app names the capability. A computer without it sends no `images`; a phone then shows nothing new.
@@ -870,7 +901,7 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
   - Only the person the alert was for has it: anyone else is told "This alert is no longer available." An alert is acted on once (`chosen`).
 - **More signals**, with no model: a routine or task run that failed in the last 24 hours, and a turn that stopped with steps of its plan left (`run.stoppedOpen === true` and `run.plan.open`, both optional), while it is the last thing that happened in its chat.
 - **Notifications.** An alert's notification is titled with the bot's name alone, and its text is the alert's first line. The managed routine's name is never a title. A sealed alert that offers something also carries `a: { b: botId, r: runId }`, and the phone shows one button, "Take care of it"; a tap opens the alert. A check that failed sends nothing.
-- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
+- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. A reminder about an open request also carries its id as `r`, like the request's own alert, so a tap opens that request. A to-do's reminder has neither `c` nor `r`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
 
 ## Phone alarms (`phone-alarms-v1`)
 

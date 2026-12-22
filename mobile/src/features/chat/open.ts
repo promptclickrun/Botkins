@@ -6,7 +6,7 @@ import { byId } from "@/state/byId";
 import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread } from "@/state/link";
 import { hostOfId, parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
-import { useChatPrefs } from "@/state/chatPrefs";
+import type { BotTap } from "./habits";
 import { primaryMainChatId } from "@/state/homeTarget";
 import { showToast, useApp } from "@/state/store";
 import { boardMessage } from "./compose";
@@ -50,10 +50,10 @@ export async function markChatsPageRead() {
 }
 
 /**
- * Selecting a bot opens Main chat by default. It can open the latest chat or a new one, as the person
- * chose in Settings › Chat ("When you select a bot"; chatForTap in habits.ts has the rule).
+ * Selecting a bot opens its Main chat. An older saved choice for this ("When you select a bot") stays
+ * on the phone unread.
  */
-export async function openBotChat(botId: string, tap = useChatPrefs.getState().botTap, viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }, openThread = openChat) {
+export async function openBotChat(botId: string, tap: BotTap = "main", viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }, openThread = openChat) {
   const { chats = [], meta } = useApp.getState().parts;
   // In the unified Inbox the merged meta can belong to an entirely different computer.
   const main = viewer?.main ?? meta?.capabilities.includes("main-chat-v1");
@@ -68,22 +68,17 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   }
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
-  void markBotRead(botId, { quiet: true });
   const wantsMain = tap === "main" && main;
+  // Main lists what waits in the bot's other threads (FaceAttention.tsx), so they stay unread until shown.
+  if (!wantsMain) void markBotRead(botId, { quiet: true });
   const id = held?.id ?? (await attempt(wantsMain ? api.mainChat(botId) : startBotThread(botId)));
   if (!id) return;
   if (wantsMain) openThread(id, undefined, { main: true });
   else openThread(id);
 }
 
-/** Only Main uses the preferred Inbox sheet, including a Main created before the next sync. */
-function inboxChatParams() {
-  return useChatPrefs.getState().inboxPinView === "full"
-    ? { sheet: "1", expanded: "1" } as const : { sheet: "1" } as const;
-}
-
 function openMainSheet(id: string, extra?: { at?: string }) {
-  openChat(id, { ...extra, ...inboxChatParams() });
+  openChat(id, { ...extra, sheet: "1" });
 }
 
 export function openInboxChat(id: string, extra?: { at?: string }, options?: { main?: boolean }) {

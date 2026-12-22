@@ -148,6 +148,7 @@ import { UPKEEP_CAPABILITY } from "./upkeep.mjs";
 import { BOT_PROFILE_FILES, botProfileView, setBotProfileFile } from "./bot-profile-files.mjs";
 import { personalities, setPersonality } from "./personalities.mjs";
 import { BOT_VOICE_CONTEXT } from "./voice-context.mjs";
+import { GUEST_METHODS, GUESTS } from "./link/guests.mjs";
 import { SPACES } from "./spaces.mjs";
 import { HeldCut, teamFromCut } from "./headless/team-cut.mjs";
 import { LoginLookups } from "./headless/login-lookups.mjs";
@@ -293,6 +294,8 @@ if (followingEnabled()) CAPABILITIES.push(IMPROVEMENT.capability);
 if (learningPolicyEnabled()) CAPABILITIES.push(LEARNING_POLICY_CAP);
 // A project's notebook: its working notes in one view, and the owner's own note and resolve (desktop/notes.mjs).
 CAPABILITIES.push(PROJECT_NOTEBOOK, CHANNEL_WORK);
+// People without Botkins in one channel, by a link (desktop/guests.mjs).
+CAPABILITIES.push(GUESTS);
 CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, MARKDOWN_FILES, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
@@ -320,6 +323,7 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== IMPROVEMENT.capability || FOLLOWING_METHODS.every(call => methods.has(call))) &&
     (name !== LEARNING_POLICY_CAP || ["learningPolicy", "setLearningPolicy"].every(call => methods.has(call))) &&
     (name !== CHANNEL_WORK || CHANNEL_WORK_METHODS.every(call => methods.has(call))) &&
+    (name !== GUESTS || GUEST_METHODS.every(call => methods.has(call))) &&
     (name !== PROJECT_NOTEBOOK || NOTEBOOK_METHODS.every(call => methods.has(call))) &&
     (![HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS].includes(name) || methods.has("chat.saveWidget")) &&
     (name !== EXTERNAL_AGENTS_CAPABILITY || EXTERNAL_AGENT_METHODS.every(call => methods.has(call))) &&
@@ -683,6 +687,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     focused: () => host.window.focused(),
     open: (chatId, requestId) => host.window.openChat(chatId, requestId),
     openSettings: (tab) => host.window.openSettings(tab),
+    openItem: (item) => host.window.openItem(item),
     // A proactive alert's buttons on the computer's own notification: the computer's notifications are the owner's.
     act: ({ botId, runId }, action) => {
       const { turn, ...result } = workspace.proactive.act(botId, runId, action, "owner");
@@ -1633,6 +1638,13 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     projectNotebook: (projectId, query) => workspace.notes.notebook(projectId, query),
     saveProjectNote: (projectId, input) => workspace.notes.saveForOwner(projectId, input),
     resolveProjectNote: (projectId, noteId, reason) => workspace.notes.resolveForOwner(projectId, noteId, reason),
+    // A channel's guest links ("channel-guests-v1", desktop/guests.mjs), the owner's alone (link/team.mjs).
+    guestLinks: (channel) => workspace.guests.list(channel),
+    createGuestLink: (channel, input) => workspace.guests.create(channel, input),
+    updateGuestLink: (channel, id, patch) => workspace.guests.update(channel, id, patch),
+    renewGuestLink: (channel, id) => workspace.guests.renew(channel, id),
+    turnOffGuestLink: (channel, id) => workspace.guests.turnOff(channel, id),
+    previewGuests: (channel) => workspace.guests.preview(channel),
     addTodo: (projectId, text) => workspace.projects.addTodo(projectId, text).id,
     updateTodo: (projectId, todoId, patch) => void workspace.projects.updateTodo(projectId, todoId, patch),
     deleteTodo: (projectId, todoId) => workspace.projects.deleteTodo(projectId, todoId),
@@ -2319,6 +2331,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     ...(heldTeam && { teamCut: heldTeam, loginLookups }),
     // What people did in a space since the link's last look (the two-container host only).
     ...(spaceEvents && { takeSpaceEvents: spaceEvents.take }),
+    // What a guest's browser asked through the link (link/guests.mjs). Never a device's call.
+    guests: (action, ...args) => workspace.guests.door(action, ...args),
     spaces: {
       ensure: (person) => Object.fromEntries(Object.entries(workspace.spaces.ensure(person)).map(([builtin, space]) => [builtin, space.id])),
       // A space that is gone has no copy: null, and the link takes its copy back.

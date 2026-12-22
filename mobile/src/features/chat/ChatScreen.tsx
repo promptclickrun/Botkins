@@ -19,6 +19,8 @@ import { isCompactCommand } from "./compactionModel";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { canUseChat, homeBots } from "@/features/home/homeBot";
+import { FaceAttention } from "@/features/face/FaceAttention";
+import { openFace } from "@/features/face/FaceHome";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { openPlace } from "@/features/all/open";
 import { ChatOptions } from "./ChatOptions";
@@ -294,6 +296,16 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   );
 }
 
+/** What waits outside this Main chat, over its messages. It scrolls, so the messages keep more than half the screen. */
+function MainAttention({ bot, chatId }: { bot: Bot; chatId: string }) {
+  const { height } = useWindowDimensions();
+  return (
+    <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.42 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.xs }} keyboardShouldPersistTaps="handled">
+      <FaceAttention key={bot.id} bot={bot} mainId={chatId} openBot={openFace} />
+    </ScrollView>
+  );
+}
+
 function RoutineBanner({ chat }: { chat: ChatSummary }) {
   const { colors } = useTheme();
   const routine = chat.schedules?.find((schedule) => schedule.routine);
@@ -320,7 +332,9 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
   const { colors } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const { height } = useWindowDimensions();
-  const cards = items.some(item => item.from || item.handoffFrom);
+  // A guest of the channel writes like any person; only a bot's delivery is a card.
+  const handed = (item: QueuedMessage) => (!!item.from && item.from.kind !== "guest") || !!item.handoffFrom;
+  const cards = items.some(handed);
   return (
     <ScrollView horizontal={!cards} style={cards ? { maxHeight: height * 0.4 } : undefined} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       {items.map((item) => {
@@ -329,7 +343,7 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
         const inner = (
           <>
             <T variant="subhead" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }} accessibilityLabel={"Queued: " + label}>
-              {item.from || item.handoffFrom ? "Queued" : label}
+              {handed(item) ? "Queued" : item.from?.kind === "guest" ? item.from.name + " (guest): " + label : label}
             </T>
             <Tap onPress={() => void attempt(api.sendNow(chatId, item.id))} feel="select" hitSlop={{ top: 4, bottom: 4 }} accessibilityLabel={actionLabel} style={{ height: 40, justifyContent: "center", paddingLeft: space.md, paddingRight: space.xs }}>
               <T variant="footnote" weight="700" color="accentText">
@@ -348,7 +362,7 @@ function Queued({ chatId, items, steerable, working, bots, calledBotId }: { chat
             </Tap>
           </>
         );
-        if (item.from || item.handoffFrom) return <View key={item.id}>
+        if (handed(item)) return <View key={item.id}>
           <QueuedHandoff item={item} chatId={chatId} bots={bots} calledBotId={calledBotId} />
           <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>{inner}</View>
         </View>;
@@ -1691,6 +1705,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           )}
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
+          {chat.main && !sheet && !viewsOpen && !!bot && <MainAttention bot={bot} chatId={chatId} />}
           <View style={{ paddingHorizontal: space.lg }}>
             <LinkBanner />
           </View>

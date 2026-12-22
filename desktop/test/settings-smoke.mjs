@@ -24,6 +24,7 @@ const entry = `
   import '/src/redo.css';
   import '/src/face/face.css';
   import '/src/desk/desktop.css';
+  import '/src/face/face.css';
   const root = createRoot(document.querySelector('.settings-host'));
   window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
   window.render = () => {
@@ -59,7 +60,7 @@ try {
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/icon.png") return route.fulfill({ path: "public/icon.png", contentType: "image/png" });
     if (url.pathname === "/settings") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div role="dialog" aria-modal="true" class="settings-host"></div>' });
-    const file = output.find(item => "/" + item.fileName === url.pathname);
+    const file = output.find(item => url.pathname.endsWith("/" + item.fileName.split("/").pop()));
     if (!file) return route.abort();
     return route.fulfill({ contentType: file.code ? "application/javascript" : "application/octet-stream", body: file.code ?? Buffer.from(file.source) });
   });
@@ -79,6 +80,7 @@ try {
       remote: { localName: "Test computer", hosts: [] }, team: { name: "Test team", requests: [], members: [], roles: [], groups: [], invites: [] } };
     window.writes = [];
     window.botkins = {
+      learningPolicy: async () => ({ v: 1, available: false }),
       subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
       models: async () => [{ id: model.model, provider: "codex", providerName: "ChatGPT", name: "GPT-5", available: true, contextWindow: 400000, efforts: ["minimal", "low", "medium", "high"], defaultEffort: "medium" }],
       providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }],
@@ -119,7 +121,7 @@ try {
     await page.keyboard.press("Control+k");
     await search.fill(name);
     await search.press("Enter");
-    await page.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
+    await page.getByRole("heading", { name: name, exact: true, level: 2 }).first().waitFor();
   };
   await page.locator(".set-row-link", { hasText: "Reasoning" }).first().waitFor();
   await page.getByText("Default for 4 bots").waitFor();
@@ -208,7 +210,7 @@ try {
   assert.deepEqual(overflow, []);
   await page.setViewportSize({ width: 760, height: 560 });
   await go("Appearance");
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).waitFor();
   const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
   await advanced.scrollIntoViewIfNeeded();
   await advanced.click();
@@ -270,12 +272,15 @@ try {
     data.remote.settingsView.settings = {};
     window.render();
   });
-  await page.getByRole("heading", { name: "Team settings" }).waitFor();
+  await page.getByRole("heading", { name: "Overview", exact: true, level: 2 }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
   await go("Appearance");
   assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
-  await page.getByRole("heading", { name: "Side menu", exact: true, level: 2 }).waitFor();
+  // Settings for screens that are gone are gone from the page and from search.
+  assert.equal(await page.getByText(/Side menu|Start screen/).count(), 0);
+  await search.fill("side menu");
+  await page.getByText("No settings found.").waitFor();
+  await search.press("Escape");
   await go("Thinking style");
   await search.fill("vault");
   await page.getByText("No settings found.").waitFor();

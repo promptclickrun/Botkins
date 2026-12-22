@@ -9,10 +9,10 @@
 
 export const OWNER = "owner";
 
-type Said = { role: string; author?: { memberId: string }; from?: { kind: string }; handoffFrom?: { via: string }; interim?: boolean; receipt?: boolean };
+type Said = { role: string; author?: { memberId: string }; from?: { kind: string; id?: string }; handoffFrom?: { via: string }; interim?: boolean; receipt?: boolean };
 
-/** Who wrote a person's message: "owner" or a member's id. */
-export const authorOf = (message: Said) => message.author?.memberId ?? OWNER;
+/** Who wrote a person's message: "owner", a member's id, or a channel's guest (shared/guests.ts), who is never the viewer. */
+export const authorOf = (message: Said) => message.from?.kind === "guest" ? "guest:" + message.from.id : message.author?.memberId ?? OWNER;
 
 /** "mine" on the right, "person" for someone else on the left, "other" for a bot, an agent outside Botkins, or the computer. A message another bot or an outside agent sent carries no author, and no author means the owner, so without this it would sit on the right as the owner's own. */
 export function messageSide(message: Said, viewer: string): "mine" | "person" | "other" {

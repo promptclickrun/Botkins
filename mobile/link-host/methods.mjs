@@ -19,6 +19,7 @@
 // mentioned file is inside the chat's own folders (the bot's workspace and the project folder).
 // This file checks the shape of a mention, that its path never climbs with "..", that a wiki page is
 // named from the wiki's own top, and what a message may attach (see remoteArgs).
+import { GUEST_METHODS, guestArgs } from "./guests.mjs";
 import { basename } from "node:path";
 import { parseWebUrl } from "./domain-match.mjs";
 import { normalizeRecordTypes } from "./proactive-rules.mjs";
@@ -348,6 +349,8 @@ export const REMOTE_METHODS = new Set([
   ...NOTEBOOK_METHODS,
   // A channel's shared work ("channel-work-v1"): its bots and Lead, goals, Brief, history and repository.
   ...CHANNEL_WORK_METHODS,
+  // A channel's guest links ("channel-guests-v1"; guests.mjs).
+  ...GUEST_METHODS,
   // Jobs from a project's page ("project-jobs-v1"): a prompt per bot, each in a chat and a git worktree of its own.
   ...JOB_METHODS,
   // A project's Coordinator, Brief and threads ("project-coordinator-v1").
@@ -1728,7 +1731,7 @@ export function remoteArgs(method, args, context = {}) {
     if (!botId || !runId) throw new Error("Choose a bot and proactive run.");
     return [botId, runId];
   }
-  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? channelWorkArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
+  return nodeArgs(method, args) ?? fileArgs(method, args) ?? pluginArgs(method, args) ?? marketArgs(method, args) ?? marketV2Args(method, args) ?? recipeMarketArgs(method, args) ?? catalogArgs(method, args) ?? mcpAppArgs(method, args) ?? claudeArtifactArgs(method, args) ?? imageArgs(method, args) ?? upkeepArgs(method, args) ?? goalArgs(method, args) ?? continuityMemoryArgs(method, args) ?? memoryImportArgs(method, args) ?? peopleArgs(method, args) ?? simulatorArgs(method, args) ?? providerArgs(method, args) ?? appUpdateArgs(method, args) ?? projectArtifactArgs(method, args) ?? notebookArgs(method, args) ?? channelWorkArgs(method, args) ?? guestArgs(method, args) ?? jobArgs(method, args) ?? coordinatorArgs(method, args) ?? decisionArgs(method, args) ?? routerArgs(method, args) ?? pipelineArgs(method, args) ?? spaceArgs(method, args) ?? args;
 }
 
 /**

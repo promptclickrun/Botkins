@@ -1,6 +1,6 @@
-import DestinationEditor from "@/features/all/All";
-import { PageRoot } from "@/ui";
+import { Redirect } from "expo-router";
 
-export default function Destinations() {
-  return <PageRoot><DestinationEditor /></PageRoot>;
+// The tab bar is gone. An older link opens the nearest settings.
+export default function OldTabs() {
+  return <Redirect href="/settings/appearance" />;
 }

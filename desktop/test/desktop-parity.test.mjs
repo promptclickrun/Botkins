@@ -87,18 +87,11 @@ test("helper steps carry only an explicitly associated helper id", async () => {
   assert.equal(run.agents[0].prompt,"Read the file");
 });
 
-test("Inbox pins open half chat unless this device chose full chat", () => {
-  assert.equal(settleChatDisplay({ inboxPinView: "full", botTap: "new" }).inboxPinView, "full");
-  for (const inboxPinView of ["half", "unexpected", null, 1, undefined]) {
-    assert.equal(settleChatDisplay({ inboxPinView }).inboxPinView, "half");
+test("choosing a bot opens its Main chat; the older choices for that and for the Inbox are ignored", () => {
+  for (const value of ["new", "latest", "full", "", null, 1, undefined]) {
+    assert.equal(settleChatDisplay({ botTap: value }).botTap, "main", String(value));
+    assert.equal(settleChatDisplay({ inboxPinView: value }).inboxPinView, "half", String(value));
   }
-});
-
-test("selecting a bot opens its latest chat unless this device chose a new chat", () => {
-  assert.equal(settleChatDisplay({}).botTap, "main");
-  assert.equal(settleChatDisplay({ botTap: "new" }).botTap, "new");
-  assert.equal(settleChatDisplay({ botTap: "latest" }).botTap, "latest");
-  for (const value of ["", "New", null, 1, undefined]) assert.equal(settleChatDisplay({ botTap: value }).botTap, "main", String(value));
 });
 
 test("a chat nobody wrote in is archived when it is left; every other chat is kept", () => {

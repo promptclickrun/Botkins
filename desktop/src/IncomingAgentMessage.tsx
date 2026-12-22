@@ -9,7 +9,7 @@ import type { Bot, Message } from "./types";
 
 export function IncomingAgentMessage({ message, bots, calledBotId, files, id, onToggle }: { message: Message; bots: Bot[]; calledBotId?: string; files?: ChatFiles; id?: string; onToggle?: () => void }) {
   const from = message.from ?? message.handoffFrom;
-  if (!from) return null;
+  if (!from || from.kind === "guest") return null;
   const outside = from.kind === "agent";
   const stamp = message.time ? new Date(message.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : undefined;
   const { title, label, caption } = handoffHeader(from, calledBotId, bots, stamp, message.steeredRunId);

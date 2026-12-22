@@ -1471,6 +1471,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "projectNotebook", "saveProjectNote", "resolveProjectNote",
   // A channel's shared work ("channel-work-v1"): the channel picks the computer, never its words.
   ...CHANNEL_WORK_METHODS,
+  // A channel's guest links ("channel-guests-v1"): the channel picks the computer.
+  "guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests",
 ]);
 
 /**

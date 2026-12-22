@@ -405,8 +405,8 @@ test("replayLastGithubEvent refuses when trigger filters changed and payloadJson
   assert.throws(() => workflows.replayLastGithubEvent(wf.id, "t1"), /baseBranch/);
 });
 
-test("Workflows.tsx starter template uses valid {{state}} field (not broken {{status}})", () => {
-  const src = readFileSync(new URL("../src/Workflows.tsx", import.meta.url), "utf8");
+test("the ready-made flows use the valid {{state}} field (not broken {{status}})", () => {
+  const src = readFileSync(new URL("../src/shared/flowTemplates.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /\{\{status\}\}/);
   assert.match(src, /destination:\s*"chat"/);
 });

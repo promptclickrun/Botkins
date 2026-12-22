@@ -27,9 +27,11 @@ import SkillsSettings from "./SkillsSettings";
 import McpSettings, { CredentialsSettings } from "./McpSettings";
 import PhoneSettings from "./PhoneSettings";
 import VoiceSettings from "./VoiceSettings";
+import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
+import InstalledPi from "./InstalledPi";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -52,6 +54,7 @@ import ProviderLimits from "./ProviderLimits";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import "./settings.css";
 import "./settingsStudy.css";
+import "./settingsFace.css";
 
 const api = window.botkins;
 
@@ -98,7 +101,7 @@ export default function Settings(props: SettingsProps) {
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
       <button type="button" className="set-button" onClick={() => void api.setSettingsHost("local").catch((e) => setProblem(errorText(e)))}>Use this computer</button>
-      <button type="button" className="set-button" onClick={props.close}>Back to chat</button>
+      <button type="button" className="set-button" onClick={props.close}>Back</button>
     </div>
   </div>;
   return <HostSettings {...props} state={state} windowState={props.state} key={settingsHostId(state)} page={page} setSection={setPage} />;
@@ -224,7 +227,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
-            <h2>{section === "overview" ? "Team settings" : SECTION_TEXT[section].label}</h2>
+            <h2>{SECTION_TEXT[section].label}</h2>
             {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
               {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
               {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
@@ -293,7 +296,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
-          {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
           {section === "advanced" && <>
             {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
             {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
@@ -327,6 +330,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                   persist={state.settings.nativeBrowserPersist !== false}
                 />
               </div>
+              {teamCan(state, "plugins") && <InstalledPi key={host} state={state} />}
               {supports("claude-artifacts-v1") && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
@@ -415,7 +419,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "hooks" && <HooksSettings key={host} state={state} />}
-          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
+          {section === "marketplace" && <PluginsSettings openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
           {section === "mcp" && <McpSettings state={state} credentials={() => setSection("credentials")} />}
           {section === "credentials" && <CredentialsSettings state={state} mcp={() => setSection("mcp")} />}
           {section === "teamwork" && (

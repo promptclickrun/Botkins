@@ -450,7 +450,7 @@ function ChatViewBody({
    * the menu at the leading edge, the live face centered (it opens the bot's profile) and the
    * model's family mark trailing, before the chat's own tools.
    */
-  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void };
+  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void; /** What waits elsewhere, over Main's messages (src/face/FaceAttention.tsx). */ waiting?: ReactNode };
   updates: WindowState;
   /** Key of the window's stream store, not the computer used to resolve a file. */
   workspace: string;
@@ -553,6 +553,7 @@ function ChatViewBody({
   const { people: chatPeopleList, directory: mentions } = useMentionDirectory(chatPersons(state, chat), group ? members : [bot], mentionBotFace);
   const personOfMessage = (m: Message): ChatPerson => {
     const id = authorOf(m);
+    if (m.from?.kind === "guest") return { id, name: m.from.name + " (guest)" };
     return chatPeopleList.find((person) => person.id === id) ?? { id, name: m.author ? authorName(state, m.author) : "Owner" };
   };
   const messageClass = (message: Message, list: readonly Message[], index: number) =>
@@ -2377,6 +2378,7 @@ function ChatViewBody({
         </div>
       </div>
       <div className="messages-wrap">
+        {faceHead?.waiting}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails
             chat={chat}
@@ -2692,13 +2694,13 @@ function ChatViewBody({
           {canControl && queued.length > 0 && (
             <section className="queued" aria-label="Queued messages">
               {queued.map((q) => (
-                <div className={q.from || q.handoffFrom ? "queued-row queued-handoff" : "queued-row"} key={q.id}>
+                <div className={(q.from && q.from.kind !== "guest") || q.handoffFrom ? "queued-row queued-handoff" : "queued-row"} key={q.id}>
                   <Clock size={14} />
-                  {q.from || q.handoffFrom ? <>
+                  {(q.from && q.from.kind !== "guest") || q.handoffFrom ? <>
                     <small>Queued</small>
                     <IncomingAgentMessage id={`queued-${q.id}`} message={{ ...q, role: "user" }} bots={state.bots} calledBotId={chat.botId} files={files} onToggle={disclosed} />
                   </> : <span className="queued-text">
-                    <small>Queued</small>
+                    <small>{q.from?.kind === "guest" ? "Queued from " + q.from.name + " (guest)" : "Queued"}</small>
                     {isAnswerReceipt({ role: "user", text: q.text }) ? answerReceiptLabel(q) : q.text}
                     {!!q.attachments?.length && (
                       <small>

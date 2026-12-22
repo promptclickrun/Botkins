@@ -9,6 +9,7 @@ import { openChat } from "@/features/chat/navigate";
 import { myPlace, myself, OWNER, starterOf } from "@/features/chat/people";
 import { useTopicChannelAccess } from "@/features/chat/useTopicChannelAccess";
 import { FacePage } from "@/features/face/FacePage";
+import { GuestInvite, useChannelGuests } from "@/features/face/guests/GuestInvite";
 import { FACE_TOUCH, useFaceRoles } from "@/features/face/tokens";
 import { briefByline } from "@/features/projects/coordinator";
 import { PROJECT_CHAT } from "@/features/projects/projectChat";
@@ -49,7 +50,16 @@ export function ChannelPage(props: ChannelPageProps) {
     </FacePage>
   );
   // Keyed by the id it was opened with: a topic channel that grows into a project stays the same page.
-  return <Channel key={props.channelId} {...props} channel={channel} />;
+  return <ChannelFor key={props.channelId} {...props} channel={channel} />;
+}
+/** Guest links are the owner's: a teammate's page doesn't ask for them. */
+function ChannelFor(props: ChannelPageProps & { channel: ChannelView }) {
+  return useChannelHost(props.channel.id).member ? <Channel {...props} /> : <OwnersChannel {...props} />;
+}
+function OwnersChannel(props: ChannelPageProps & { channel: ChannelView }) {
+  const { id, title } = props.channel;
+  const guests = useChannelGuests(id);
+  return <Channel {...props} guests={props.guests ?? guests} invite={props.invite ?? <GuestInvite channel={{ id, name: title }} />} />;
 }
 
 function Channel({ channel, tab: first, guests, invite }: ChannelPageProps & { channel: ChannelView }) {

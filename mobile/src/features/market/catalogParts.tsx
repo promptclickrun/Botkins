@@ -1,18 +1,17 @@
 // Pieces of the new Market: a section heading with "See all", an app of the direct catalog as a
-// tile, as a row and as a card, a bot template as a card and as a starter, and a featured skill as a card and as a row.
+// tile, as a row and as a card, a bot template as a card and as a starter.
 import { type Href, router } from "expo-router";
 import { memo, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
-import type { FeaturedSkill, MarketAgent, McpCatalogEntry } from "@/link/types";
+import type { MarketAgent, McpCatalogEntry } from "@/link/types";
 import { Badge, Button, radius, space, T, Tap, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt, BrandIcon, useBrandTint } from "./art";
-import { appBadge, asksFirst, cardLine, deliverableLine, entryLine, entryPlan, entryState, featuredLine, jobLine } from "./catalog";
+import { appBadge, asksFirst, cardLine, deliverableLine, entryLine, entryPlan, entryState, jobLine } from "./catalog";
 import { CheckBadge } from "./parts";
 
 // Ids are opaque and may hold any character, so they travel as query parameters.
 export const toolHref = (id: string) => ("/market/tool?id=" + encodeURIComponent(id)) as unknown as Href;
-export const skillsHref = (query?: string) => ("/market/skills" + (query ? "?q=" + encodeURIComponent(query) : "")) as unknown as Href;
 export const addTemplate = (id: string) => router.push({ pathname: "/bot/new", params: { template: id } });
 
 /** A heading over a section, with an optional link at its right. */
@@ -247,47 +246,5 @@ export const StarterCard = memo(function StarterCard({ agent, width = CARD.start
         <Button title="Add" wide accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
       </View>
     </View>
-  );
-});
-
-/** A featured skill on a shelf: its name, what it does, its license and author. */
-export const SkillCard = memo(function SkillCard({ skill, onPress, width = 220 }: { skill: FeaturedSkill; onPress: () => void; width?: number }) {
-  const { colors } = useTheme();
-  const line = featuredLine(skill);
-  return (
-    <Tap onPress={onPress} sink={0.96} hitSlop={0} accessibilityLabel={[skill.name, skill.summary, line, skill.installed && "Installed"].filter(Boolean).join(", ")} style={{ width, padding: space.md, gap: 4, borderRadius: radius.lg, backgroundColor: colors.surface }}>
-      <T variant="callout" weight="600" numberOfLines={1}>
-        {skill.name}
-      </T>
-      <T variant="footnote" color="ink2" numberOfLines={3} style={{ minHeight: 54 }}>
-        {skill.summary}
-      </T>
-      <T variant="caption" color="muted" numberOfLines={1}>
-        {[skill.installed && "Installed", line].filter(Boolean).join(" · ")}
-      </T>
-    </Tap>
-  );
-});
-
-/** A featured skill as a row: its name, what it does, then its license and author. */
-export const SkillRow = memo(function SkillRow({ skill, onPress, disabled }: { skill: FeaturedSkill; onPress: () => void; disabled?: boolean }) {
-  const { control } = useTheme();
-  const line = [skill.installed && "Installed", featuredLine(skill)].filter(Boolean).join(" · ");
-  return (
-    <Tap onPress={onPress} disabled={disabled} sink={1} feel="select" hitSlop={0} accessibilityLabel={[skill.name, skill.summary, line].filter(Boolean).join(", ")}>
-      <View style={{ minHeight: control.row, paddingHorizontal: space.lg, paddingVertical: 10, gap: 1 }}>
-        <T variant="callout" weight="500" numberOfLines={1}>
-          {skill.name}
-        </T>
-        {!!skill.summary && (
-          <T variant="footnote" color="ink2" numberOfLines={2}>
-            {skill.summary}
-          </T>
-        )}
-        <T variant="footnote" color="muted" numberOfLines={1}>
-          {line}
-        </T>
-      </View>
-    </Tap>
   );
 });

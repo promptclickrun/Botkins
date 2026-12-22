@@ -10,7 +10,7 @@ import { openAllBots, openPlace } from "@/features/all/open";
 import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useCan } from "@/state/hooks";
-import { Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { FaceCover, Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
 import { goFaceHome } from "./navigation";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
@@ -54,6 +54,8 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   return (
     <Modal transparent visible={visible} animationType={motion ? "fade" : "none"} onRequestClose={close}
       supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
+      {/* The faces behind it rest while it is open. */}
+      <FaceCover>
       <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, flexDirection: "row" }}>
         <Glass style={{ width: "86%", maxWidth: 380, height: "100%", borderTopRightRadius: 32, borderBottomRightRadius: 32, overflow: "hidden",
           backgroundColor: tint(colors.surface, 0.96) }}>
@@ -72,6 +74,7 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
         <Tap accessibilityLabel="Close menu" onPress={close} feel="none" sink={1} hitSlop={0}
           style={[StyleSheet.absoluteFill, { left: "86%", backgroundColor: "rgba(0,0,0,0.28)" }]} />
       </View>
+      </FaceCover>
     </Modal>
   );
 }

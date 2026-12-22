@@ -34,7 +34,7 @@ test("everyday words lead to the right settings, with the same visibility rules 
   for (const term of ["bigger text", "vibration", "buttons", "background color"]) assert.equal(first(term), "/settings/appearance");
   for (const term of ["conversations", "new message", "keyboard", "emoji reactions"]) assert.equal(first(term), "/settings/chat");
   assert.equal(first("mute notifications"), "/settings/notifications");
-  assert.equal(first("reorder tabs"), "/settings/tabs");
+  assert.equal(first("reorder tabs"), undefined);
   assert.equal(first("voice typing"), "/settings/voice/dictation");
   assert.deepEqual(settingsResults(directory({ ...owner, chat: false }), "emoji reactions"), []);
   assert.deepEqual(settingsResults(directory({ ...owner, hostedDemo: true }), "mute notifications"), []);

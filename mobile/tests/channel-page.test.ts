@@ -21,6 +21,7 @@ type Options = { member?: boolean; shared?: boolean; answers?: Record<string, (.
 function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const calls: unknown[][] = [];
   const went: unknown[] = [];
+  const asked: string[] = [];
   const alerts: { title: string; run?: () => unknown }[] = [];
   const api = new Proxy({}, { get: (_, method: string) => async (...args: unknown[]) => {
     calls.push([method, ...args]);
@@ -54,6 +55,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
     "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => true, useTopicChannelAccess: () => ({ canEdit: (chat: unknown) => !!chat && !member }) },
     "@/features/face/FaceMenu": { useFaceFont: () => undefined },
     "@/features/face/FacePage": { FacePage: ({ title, accent, actions, children }: Record<string, ReactNode>) => el("Page", { title, accent } as never, actions, children) },
+    "@/features/face/guests/GuestInvite": { GuestInvite: pass("GuestInvite"), useChannelGuests: (id: string) => { asked.push(id); return [{ id: "g", name: "Sam", access: "write" }]; } },
     "@/features/face/tokens": { FACE_TOUCH: 48, useFaceRoles: () => ({}) },
     "@/features/work/TeamWork": { Checklist: pass("Checklist"), SharedTasks: pass("SharedTasks") },
     "./ChannelShared": { ChannelShared: pass("Shared") },
@@ -64,7 +66,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const page = phone("ChannelPage", { "./data": data, "./bits": bits, "./ChannelGoals": goals });
   const list = phone("ChannelsPage", { "./data": data });
   useApp.setState({ synced: true, link: "online", unified: false, pairing: { serverId: "mac" }, parts: { bots, projects: [site], chats: [trip, plain], meta: { you: { kind: "owner" } } } } as never);
-  return { calls, went, alerts, ...goals, ...repository, ...page, ChannelsPage: list.default };
+  return { calls, went, alerts, asked, ...goals, ...repository, ...page, ChannelsPage: list.default };
 }
 const press = (node: ReactTestInstance) => act(async () => { await node.props.onPress(); });
 const words = (root: ReactTestInstance) => root.findAllByType("T" as never).map((node) => [node.props.children].flat().join("")).join("\n");
@@ -122,6 +124,17 @@ test("members show the Lead and guests, and the invite slot is the owner's", asy
   assert.equal(theirs.root.findAllByType("Invite" as never).length, 0);
   assert.deepEqual(theirs.root.findAllByProps({ accessibilityRole: "tab" }).map((tab) => tab.props.accessibilityLabel), ["About", "Work"]);
   assert.equal(theirs.root.findAllByProps({ label: "Edit channel" }).length, 0);
+});
+
+test("the owner's page has the channel's guest links and guests; a teammate's never asks for them", async (t) => {
+  const s = load();
+  const { root } = await show(t, el(s.ChannelPage, { channelId: "site" }));
+  assert.deepEqual(root.findByType("GuestInvite" as never).props.channel, { id: "site", name: "Website" });
+  assert.equal(root.findAllByType("Row" as never).find((node) => node.props.title === "Sam")!.props.subtitle, "Can write");
+  const member = load({ member: true });
+  const theirs = await show(t, el(member.ChannelPage, { channelId: "site" }));
+  assert.equal(theirs.root.findAllByType("GuestInvite" as never).length, 0);
+  assert.deepEqual(member.asked, []);
 });
 
 test("a topic channel gets a place for shared work only when asked, and an older computer says to update", async (t) => {

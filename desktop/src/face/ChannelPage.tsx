@@ -33,6 +33,7 @@ import { ChannelForm, hasChannelWork, said } from "./ChannelForm";
 import { ChannelBrief, ChannelGoals, ChannelHistory } from "./ChannelGoals";
 import { ChannelRepo } from "./ChannelRepo";
 import FacePage, { FaceAction } from "./FacePage";
+import { GuestInvite, useChannelGuests } from "./GuestInvite";
 import "./channel.css";
 
 export type ChannelTab = "about" | "chats" | "work" | "notes" | "files" | "settings";
@@ -70,7 +71,15 @@ export default function ChannelPage(props: ChannelPageProps) {
   const { state, channelId, back } = props;
   const channel = findChannel(channelId, state.projects ?? [], state.chats, state.bots);
   if (!channel) return <FacePage title="Channel" back={{ label: "Channels", go: back }}><p>This channel is no longer here.</p></FacePage>;
-  return <Channel key={channel.chatId ?? channel.id} {...props} channel={channel} />;
+  // Guest links are the owner's: a teammate's page doesn't ask for them.
+  const member = !!memberTeam(state) || state.remote?.using?.member === true;
+  const Page = member ? Channel : OwnersChannel;
+  return <Page key={channel.chatId ?? channel.id} {...props} channel={channel} />;
+}
+function OwnersChannel(props: ChannelPageProps & { channel: ChannelView }) {
+  const { id, title } = props.channel;
+  const guests = useChannelGuests(id);
+  return <Channel {...props} guests={props.guests ?? guests} invite={props.invite ?? <GuestInvite channel={{ id, name: title }} />} />;
 }
 
 function Channel({ state, channel, tab: first, actions, work, back, openChat, openMain, openTask, openWiki, openSpace, openNew, guests, invite, fail }: ChannelPageProps & { channel: ChannelView }) {

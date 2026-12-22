@@ -18,8 +18,9 @@ import {
 test("only working states loop, resting states pause, and outcomes play once", () => {
   for (const state of ["thinking", "planning", "browsing", "coding", "working", "retrying", "talking", "listening"] as const)
     assert.equal(avatarMotion[state], "loop", state);
-  for (const state of ["idle", "waiting", "needs-input", "pending", "sleeping"] as const)
+  for (const state of ["idle", "waiting", "needs-input", "pending"] as const)
     assert.equal(avatarMotion[state], "rest", state);
+  assert.equal(avatarMotion.sleeping, "still", "a sleeping face doesn't move");
   for (const state of ["completed", "happy", "error", "like", "love", "laugh", "sad", "wave"] as const)
     assert.equal(avatarMotion[state], "once", state);
 });
@@ -110,6 +111,8 @@ test("a rest pass that starts a little late still plays", (t) => {
 });
 
 // The owner's rule (2026-11-24, after OpenBot): the agent you're with moves; lists hold still.
+// Face Home is the exception the signed Face spec makes (page 38, 2026-12-22): a face in view there is
+// `calm`, which only blinks and moves a little (BandFace.tsx, face-roster.test.ts).
 // Only these places may ask for motion. Everything else (Home, the Chats list, Work, Spaces, Market,
 // pickers, message and reply rows) holds its state's pose. Add a place only with the owner's word.
 const MOVING_SCREENS = ["src/features/bots/BotPage.tsx"];

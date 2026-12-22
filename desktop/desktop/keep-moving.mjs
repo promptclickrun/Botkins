@@ -153,6 +153,7 @@ export function nextMove({ text, todos, chain, blocked }) {
  */
 export function senderKey(item) {
   const origin = agentOriginOf(item);
+  if (origin?.kind === "guest") return "guest:" + origin.linkId + ":" + origin.id;
   if (origin) return (item.from?.kind === "agent" ? "agent:" : "delegated:") + (origin.agentId ?? "");
   return item?.author?.memberId ? "member:" + item.author.memberId : "owner";
 }

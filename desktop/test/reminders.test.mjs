@@ -111,7 +111,7 @@ test("one reminder for each thing, to the person it waits on, with quiet hours, 
 
   // The computer's own notification is the owner's, titled with the bot's name.
   const note = desktopNote({ type: "reminder", reminder: sent.find((r) => r.person === "owner"), bot: ws.bot("patch") }, { settings: ws.state.settings, focused: true, mine: true });
-  assert.deepEqual(note, { title: "Patch is waiting on your answer", body: "Which branch?", chatId: mine });
+  assert.deepEqual(note, { title: "Patch is waiting on your answer", body: "Which branch?", chatId: mine, requestId: "q1" });
 
   // Quiet hours hold a reminder back; it is sent when they are over.
   ask(ws, [{ id: "q3", kind: "question", title: "Later?", chatId: mine, botId: "patch", time: now - 20 * MIN }]);

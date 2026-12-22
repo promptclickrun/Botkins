@@ -466,6 +466,13 @@ const POLICY = {
   "channelWork.syncRepo": "owner",
   "channelWork.resolveConflict": "owner",
   resolveProjectNote: "owner",
+  // Who from outside may read a channel ("channel-guests-v1"): the owner decides.
+  guestLinks: "owner",
+  createGuestLink: "owner",
+  updateGuestLink: "owner",
+  renewGuestLink: "owner",
+  turnOffGuestLink: "owner",
+  previewGuests: "owner",
   updateTodo: ["projects", "contribute"],
   deleteTodo: ["projects", "deleteTodo"],
   moveTodo: ["projects", "contribute"],
@@ -1741,6 +1748,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
+  // A guest link is an open door to a channel, and its address is only ever shown once.
+  "guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests",
   // A hook is a command that runs on this computer: made, changed, tried and installed from the owner's phone or computer, never a gadget.
   "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool

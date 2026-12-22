@@ -61,7 +61,7 @@ function updates(text: string) {
 }
 
 /** Only interpret board envelopes. A person quoting the same text must keep an ordinary message. */
-export function taskChatCard(m: TaskMessageFields & { role: string; text: string; from?: { via: string; name: string } }): TaskChatCard | null {
+export function taskChatCard(m: TaskMessageFields & { role: string; text: string; from?: { via?: string; name: string } }): TaskChatCard | null {
   const result = m.taskResult;
   if (m.role === "assistant" && m.taskSpec?.title && m.text.trim()) {
     return { ...m.taskSpec, label: "Spec sent", sections: [section("Spec", m.text, true)] };

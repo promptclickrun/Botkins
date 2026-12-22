@@ -11,6 +11,7 @@ import { useMenu, type MenuItem } from "./Pages";
 import RequestPanel from "./RequestPanel";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
+import { WorkflowDecision } from "./WorkflowDecision";
 import { FrostSheet } from "./FrostSheet";
 import { canOpenActivity, inboxAvailability, inboxRows, type InboxRow } from "./inboxQueue";
 import { decisionText } from "./pluginStarts";
@@ -527,26 +528,5 @@ function Daybreak({ state, openChat, openTask, openProject, fail, back, openActi
       {undoable.length} {undoable.length === 1 ? "item" : "items"} {undo.decisions ? "dismissed" : "cleared"}
       <button type="button" className="inbox-link" onClick={restore}>Undo</button>
     </div>}
-  </div>;
-}
-
-function WorkflowDecision({ run, fail }: { run: NonNullable<InboxRow["workflow"]>; fail: Props["fail"] }) {
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pending = run.pendingApproval;
-  if (!pending) return null;
-  const decide = async (decision: "approved" | "rejected") => {
-    if (busy) return;
-    setBusy(true);
-    try { await window.botkins.workflowRespondApproval(run.id, pending.nodeId, decision, note.trim()); }
-    catch (error) { fail(error); setBusy(false); }
-  };
-  return <div className="inbox-review">
-    <A2uiSurface chatId="" surface={statusSurface({ id: `workflow-${run.id}`, title: pending.label, caption: workflowLabel(run), summary: pending.message })} />
-    <textarea aria-label="Decision note" placeholder="Optional note" value={note} onChange={e => setNote(e.target.value)} />
-    <div className="inbox-actions">
-      <button type="button" disabled={busy} className="btn soft" onClick={() => void decide("rejected")}>Reject</button>
-      <button type="button" disabled={busy} className="btn primary" onClick={() => void decide("approved")}>Approve</button>
-    </div>
   </div>;
 }

@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { contrast, faceColors, FACE_BANDS, FACE_MOTION, mix } from "../src/shared/face.ts";
-import { FACE_CONTRAST, faceMayMove, FACE_RADIUS, faceRoles, faceRoleVars, FACE_SPACE, FACE_TARGET, FACE_TYPE } from "../src/shared/faceTokens.ts";
+import { bandInk, FACE_CONTRAST, faceMayMove, FACE_RADIUS, faceRoles, faceRoleVars, FACE_SPACE, FACE_TARGET, FACE_TYPE } from "../src/shared/faceTokens.ts";
 
 const kit = readFileSync(new URL("../design/botkins-kit/customize.js", import.meta.url), "utf8");
 const palettes = vm.runInNewContext(kit + "\nBotkins.palettes");
@@ -73,7 +73,12 @@ test("text on glass holds over the worst backdrop, and glass turns solid when as
 });
 
 test("the band's ink reads at 4.5:1 for any look, at full strength", () => {
-  for (const [name, colors] of looks) assert.ok(contrast(colors.ink, colors.fill) >= 4.5, `${name}: ${contrast(colors.ink, colors.fill).toFixed(2)}`);
+  for (const [name, colors] of looks) {
+    assert.ok(contrast(colors.ink, colors.fill) >= 4.5, `${name}: ${contrast(colors.ink, colors.fill).toFixed(2)}`);
+    // Not every color can reach 7:1. More contrast then means black or white, whichever is stronger.
+    const best = Math.max(contrast("#000000", colors.fill), contrast("#ffffff", colors.fill));
+    assert.ok(contrast(bandInk(colors, true), colors.fill) >= Math.min(7, best) - 0.01, name);
+  }
 });
 
 test("one rule decides whether anything may move", () => {

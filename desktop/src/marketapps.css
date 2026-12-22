@@ -353,35 +353,6 @@
 .market-app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 .market-app-grid .app-card { flex: none; }
 .market-app-grid .app-featured-card { grid-column: span 2; }
-.market-skill-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.market-skill {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  row-gap: 2px;
-  align-items: start;
-  padding: 14px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-  text-align: left;
-  font: inherit;
-}
-.market-skill:hover { background: var(--hover); filter: none; }
-.market-skill .icon-tile { grid-row: span 3; }
-.market-skill strong { font-size: calc(14px * var(--text-scale)); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.market-skill small {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: calc(12.5px * var(--text-scale));
-  line-height: 1.4;
-}
-.market-skill .app-badge { justify-self: start; margin-top: 4px; }
 @media (max-width: 760px) {
   .market-hero { grid-template-columns: 1fr; }
   .market-app-grid .app-featured-card { grid-column: auto; }

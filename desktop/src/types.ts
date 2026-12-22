@@ -34,6 +34,7 @@ export type {
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
 import type { ChannelWorkCalls, ProjectChannel } from "./shared/channel";
+import type { GuestLink, GuestLinks, GuestPatch, GuestPreview, MadeGuestLink } from "./shared/guests";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 import type { TaskMessageFields } from "./shared/taskChatCard";
@@ -410,7 +411,11 @@ export type AgentMessageFrom = {
   via: "external";
 };
 /** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
-export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** Someone who opened a channel's guest link ("channel-guests-v1"). `id` is theirs in that link alone. */
+export type GuestMessageFrom = { kind: "guest"; id: string; linkId: string; name: string };
+/** What nobody typed: a bot's or an outside agent's message. */
+export type DeliveredFrom = BotMessageFrom | AgentMessageFrom;
+export type MessageFrom = DeliveredFrom | GuestMessageFrom;
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
@@ -1188,6 +1193,9 @@ export interface WorkflowRun {
   context: Record<string, unknown>;
   steps: Record<string, WorkflowStepRun>;
 }
+
+/** What a notification without a chat opens (desktop/notify.mjs). */
+export type NotificationItem = { kind: "workflow" | "goal"; id: string } | { kind: "todos" };
 
 /** One request from a bot to a teammate, and what came of it. */
 export type TeamAsk = {
@@ -2510,6 +2518,13 @@ declare global {
       "channelWork.syncRepo"(...args: Parameters<ChannelWorkCalls["channelWork.syncRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.syncRepo"]>>;
       "channelWork.resolveConflict"(...args: Parameters<ChannelWorkCalls["channelWork.resolveConflict"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.resolveConflict"]>>;
       resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
+      /** A channel's guest links ("channel-guests-v1", shared/guests.ts): the owner's alone. */
+      guestLinks(channel: string): Promise<GuestLinks>;
+      createGuestLink(channel: string, input?: GuestPatch): Promise<MadeGuestLink>;
+      updateGuestLink(channel: string, id: string, patch: GuestPatch): Promise<GuestLink>;
+      renewGuestLink(channel: string, id: string): Promise<MadeGuestLink>;
+      turnOffGuestLink(channel: string, id: string): Promise<GuestLink>;
+      previewGuests(channel: string): Promise<GuestPreview>;
       addTodo(projectId: string, text: string): Promise<string>;
       updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): Promise<void>;
       deleteTodo(projectId: string, todoId: string): Promise<void>;
@@ -3423,6 +3438,8 @@ declare global {
       /** A notification click asks to open a chat. */
       onOpenChat(fn: (chatId: string, requestId?: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
+      /** A notification about something without a chat was clicked. */
+      onOpenItem?(fn: (item: NotificationItem) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
       onQuickChatFocus(fn: () => void): () => void;

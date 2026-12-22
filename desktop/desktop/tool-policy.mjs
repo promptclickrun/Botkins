@@ -269,6 +269,10 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["wiki_write", "wiki"],
   ["wiki_edit", "wiki"],
   ["wiki_organize", "wiki"],
+  // A channel's guests (desktop/guests.mjs)
+  ["guest_links", "projects"],
+  ["guest_invite", "projects"],
+  ["guest_change", "projects"],
   // notes
   ["note_list", "notes"],
   ["note_add", "notes"],

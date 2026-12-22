@@ -78,6 +78,12 @@ A computer can put out a sealed copy of a space, and anyone with the link reads 
 
 `test/space-page.test.mjs` runs the page's script with a document of its own: it opens a sealed copy as a browser would, and shows that markup and `javascript:` links in a copy stay text. `mobile/tests/space-page.test.ts` keeps the frame's policy and the page's colors the same as the phone's.
 
+## Guest links
+
+`GET /g` is the page a guest link opens (`https://relay.botkins.app/g#<link>.<secret>.<key>.<room>`). It is the same for everyone and holds no secret: the part after `#` stays in the browser. The page connects to the computer's room as a phone does and sends sealed `profile` requests, so the relay needs no new route on its sockets, stores nothing and cannot tell a guest from a phone being recognized. The protocol is in `mobile/docs/link-contract.md` ("A channel's guests").
+
+The page's sources are in `guest/`. After a change there run `node scripts/build-guest-page.mjs` in `mobile/`, which writes `src/guest-page.js.txt`. `--check` fails when that file is out of date.
+
 ## Run and test on this machine
 
 ```sh

@@ -469,7 +469,11 @@ export type AgentMessageFrom = {
   via: "external";
 };
 /** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
-export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** Someone who opened a channel's guest link ("channel-guests-v1"). `id` is theirs in that link alone. */
+export type GuestMessageFrom = { kind: "guest"; id: string; linkId: string; name: string };
+/** What nobody typed: a bot's or an outside agent's message. */
+export type DeliveredFrom = BotMessageFrom | AgentMessageFrom;
+export type MessageFrom = DeliveredFrom | GuestMessageFrom;
 /** A project's thread and task states, as the coordinator's thread_status reads them. */
 export type ProjectThreadStatus = {
   project: { id: string; name: string };
@@ -3906,7 +3910,7 @@ export type MarketRecipeUninstallResult = {
 export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_NOT_TRACK" | "BOTKINS_TELEMETRY" | "config" | null; objectId: string; deviceId: string; source: "desktop" | "host"; trial?: boolean };
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
-export type Calls = {
+export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
