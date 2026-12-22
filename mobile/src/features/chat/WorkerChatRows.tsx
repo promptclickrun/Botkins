@@ -1,7 +1,6 @@
 // The rows of a worker's own chat (WorkerThread.tsx; "worker-message-v1"), drawn as the parent
 // chat draws them: a message with its speaker, the person's bubble, a stretch of work folded into
-// the chat's own line (FoldRow.tsx's trail, by the Work in chat setting), Ripple below the action
-// under way, and the message box that steers a subagent or continues it.
+// the chat's own line (FoldRow.tsx's trail, by the Work in chat setting), the typing bubble, and the message box that steers a subagent or continues it.
 import { ArrowUp, ChevronDown, ChevronRight, Clock, CornerUpRight } from "lucide-react-native";
 import { type ReactNode, useMemo, useState } from "react";
 import { MessageEditor } from "./MessageEditor";
@@ -11,13 +10,15 @@ import type { Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { Glass, Label, Markdown, space, T, Tap, useTheme } from "@/ui";
 import { workLine } from "../../../../desktop/src/shared/workStory";
-import { activeThoughtHeadline, storySteps } from "./activityStory";
+import { storySteps } from "./activityStory";
 import { workWidth } from "./bits";
 import { previewWords, workerComposerWords, type ChildWorkRow, type ChildWorkStepView, type WorkerChatItem } from "./childWork";
 import { ChatMotion } from "@/ui/chatMotion";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
-import { LiveStatus } from "./LiveStatus";
+import { useBots } from "@/state/hooks";
+import { LiveBubble, liveTools } from "./LiveBubble";
+import { activeCalls } from "./liveMark";
 import { Ripple } from "./Ripple";
 
 type Work = Extract<WorkerChatItem, { kind: "work" }>;
@@ -109,7 +110,7 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
   const times = [...item.steps.map((step) => step.started), ...item.thoughts.map((thought) => thought.started)].filter((at): at is number => !!at);
   const ends = [...item.steps.map((step) => step.finished), ...item.thoughts.map((thought) => thought.finished)].filter((at): at is number => !!at);
   const took = times.length && ends.length ? Math.max(...ends) - Math.min(...times) : undefined;
-  const said = workLine({ took, steps: steps.length, failed: steps.filter((step) => step.status === "Failed").length, onlyThinking: !steps.length });
+  const said = workLine({ took, actions: steps.length, updates: 0, failed: steps.filter((step) => step.status === "Failed").length });
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <View style={workWidth}>
@@ -118,13 +119,13 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
         feel="select"
         sink={0.99}
         accessibilityRole="button"
-        accessibilityLabel={said.spoken.replace(/^Worked /, "Worked for ")}
+        accessibilityLabel={said.spoken}
         accessibilityHint={open ? "Hides the work" : "Shows the work"}
         accessibilityState={{ expanded: open }}
         style={{ alignSelf: "flex-start", minHeight: WORK_LINE, flexDirection: "row", alignItems: "center", gap: 5 }}
       >
         <T variant="subhead" color="muted" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] }}>
-          {said.lead.replace(/^Worked /, "Worked for ") || said.count || "Show work"}
+          {said.lead}
           {!!said.failed && (
             <T variant="subhead" color="danger" style={{ fontSize: 15, lineHeight: 20 }}>
               {" · " + said.failed}
@@ -138,37 +139,29 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
   );
 }
 
-/** The same status and disclosure as the parent chat. A waiting decision takes priority. */
+/** The same bubble and log as the parent chat. A worker that waits says for what. */
 export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Work; inView: StoreApi<boolean> }) {
   const thinking = useChatPrefs(prefs => prefs.showThinking);
   const tools = useChatPrefs(prefs => prefs.tools);
   const work = useChatPrefs(prefs => prefs.work);
-  const key = (work === "full" ? "worker-live-full:" : "worker-live:") + row.id + ":" + item.key;
-  const current = tools && work !== "off" ? item.steps.findLast(step => step.status === "Running") : undefined;
-  const expandable = (tools && item.steps.length > 0) || (thinking && item.thoughts.some(entry => /\S/.test(entry.text)));
-  const open = useFoldOpen(key, work === "full") && expandable && work !== "off";
+  const key = "worker:" + row.id + ":" + item.key;
+  const waiting = row.status === "waiting";
+  const expandable = work !== "off" && ((tools && item.steps.length > 0) || (thinking && item.thoughts.some(entry => /\S/.test(entry.text))));
+  const open = useFoldOpen(key, work === "full") && expandable;
+  const active = useMemo(() => tools && work !== "off" && !waiting ? activeCalls(item.steps.map(toStep)) : [], [item.steps, tools, work, waiting]);
   const trail = useMemo(() => {
     if (!open) return null;
     const { entries, steps } = stretchEntries(item, { thinking, tools });
     return { lines: foldStory(entries), steps: new Map(steps.map(step => [step.id, step])) };
   }, [open, item, thinking, tools]);
-  const thought = work !== "off" && thinking ? activeThoughtHeadline(item.thoughts.filter(entry => !entry.finished), undefined, current?.started) : "";
-  const waiting = row.status === "waiting";
+  const bots = useBots();
+  const now = liveTools(active, undefined, bots);
   return (
     <ChatMotion active={!waiting} inView={inView}>
       <View>
         {trail && <TrailList live chatId={row.chatId} runId={row.runId} lines={trail.lines} steps={trail.steps} rows={[]} />}
-        {work !== "off" && (
-          <LiveStatus
-            headline={thought}
-            step={current ? toStep(current) : undefined}
-            fallback={waiting ? previewWords(row) : current?.label || (tools ? previewWords(row) : row.intent || "Working")}
-            waiting={waiting}
-            open={open}
-            toggle={expandable ? () => flipFold(key, open) : undefined}
-          />
-        )}
-        <Ripple />
+        {waiting && <T variant="subhead" color="warning" style={{ ...workWidth, paddingVertical: 10 }}>{previewWords(row)}</T>}
+        <LiveBubble marks={now.marks} bots={bots} words={now.words || (work !== "off" && row.intent) || "Working"} open={open} toggle={expandable ? () => flipFold(key, open) : undefined}><Ripple /></LiveBubble>
       </View>
     </ChatMotion>
   );

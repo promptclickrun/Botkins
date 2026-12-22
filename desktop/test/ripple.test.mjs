@@ -258,7 +258,9 @@ test("ChatView puts one Ripple under the working turn and chat.css draws the bub
   assert.match(rule, /gap: 5px;/);
   assert.match(css, /\.ripple > i \{[^}]*width: 8px;[^}]*height: 8px;/);
   assert.match(css, /\.ripple\[data-moving\] > i \{[^}]*animation: ripple-wave 1\.2s ease-in-out infinite;/);
-  // The interim arc has no clock of its own: it turns only while the dots do.
-  const canvas = readFileSync(new URL("canvas.css", new URL(srcDir, "file:")), "utf8");
-  assert.deepEqual(canvas.match(/^.*\{\s*\n\s*animation: interim-arc-spin/gm)?.map((rule) => rule.split(" {")[0]), [".messages:has(.ripple[data-moving]) .interim-arc"]);
+  // The marks have no clock of their own: they move only while the dots do.
+  const marks = readFileSync(new URL("live-tool.css", new URL(srcDir, "file:")), "utf8");
+  const moving = [...marks.matchAll(/^([^\n{}]+) \{[^}]*\b(?:animation|transition):/gm)].map((match) => match[1]);
+  assert.equal(moving.length, 3);
+  for (const selector of moving) assert.match(selector, /^\.ripple\[data-moving\]/);
 });

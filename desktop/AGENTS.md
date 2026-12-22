@@ -42,7 +42,7 @@ A worker opens in the chat pane as a chat of its own (`src/WorkerChat.tsx`, `wor
 
 Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `src/chatDisplay.ts` and [the Link contract](desktop/link/CONTRACT.md).
 
-- Keep the typing dots in every live mode. Lines shows one expandable status above them and the newest interim update. Full opens the same history as work arrives. Off shows just the dots. Preserve helpers in Agents and background commands in Crew.
+- The typing bubble is the only live indicator (`LiveSegment.tsx`, `Ripple.tsx`, `shared/liveMark.ts`). It shows the calls under way beside its dots and opens the log. Lines keeps the log closed until asked, Full opens it, Off shows just the dots. A turn folds only once it closes. Preserve helpers in Agents and background commands in Crew.
 - When the answer starts, fold the work into one collapsed line above the reply in every mode. Keep failure counts in the danger color, stopped duration, errors and Try again.
 - Use `src/shared/workStory.ts` to group timed steps between thoughts, updates and steering. Give each failed step its own line. Open the relevant steps in Activity and the whole turn in Log. See `test/work-story.test.mjs`.
 

@@ -112,9 +112,9 @@ test("a routine's destination: No output only where the computer takes it, and n
   // No output never notifies.
   assert.equal(canNotify("none"), false);
   assert.equal(canNotify("routine"), true);
-  assert.equal(notifyLine("none", true), "No-output routines never publish or notify");
+  assert.equal(notifyLine("none", true), "With no output, it never publishes or notifies");
   assert.equal(notifyLine("chat", true), "When a run finishes");
-  assert.equal(notifyLine("chat", false), "This routine is quiet");
+  assert.equal(notifyLine("chat", false), "This flow is quiet");
 });
 
 test("a routine's chat uses its own model, then the Default routines model, then its bot's and the default", async () => {

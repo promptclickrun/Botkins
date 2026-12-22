@@ -265,6 +265,8 @@ export default function RootLayout() {
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
               {/* Face Home, the roster of bots (src/features/face). A chat opens over it as /main. */}
               <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
+              {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
+              <Stack.Screen name="face-profile" options={half} />
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
@@ -346,10 +348,13 @@ export default function RootLayout() {
               <Stack.Screen name="space/ask" options={half} />
               <Stack.Screen name="space/notes" options={half} />
               <Stack.Screen name="space/versions" options={half} />
-              <Stack.Screen name="routine/[id]" options={tall} />
-              <Stack.Screen name="routine/run" />
+              {/* Flows (Face): each page draws its own frame. */}
+              <Stack.Screen name="routine/[id]" options={destination} />
+              <Stack.Screen name="routine/edit" options={destination} />
+              <Stack.Screen name="routine/run" options={destination} />
               {/* A full page, not a sheet: the canvas fills a tablet or a phone on its side. */}
-              <Stack.Screen name="workflow/[id]" />
+              <Stack.Screen name="workflow/edit" options={destination} />
+              <Stack.Screen name="workflow/[id]" options={destination} />
               <Stack.Screen name="task/[id]" options={tall} />
               <Stack.Screen name="tools/index" />
               <Stack.Screen name="tools/[id]" options={tall} />

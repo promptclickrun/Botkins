@@ -489,7 +489,7 @@ test("legacy destination links recheck access and never reopen the card menu", a
     "@/features/market/Market": "Market", "@/features/projects/Projects": { ProjectsTab: "Projects" },
     "@/features/settings/Usage": "Usage", "@/features/spaces/Spaces": "Spaces", "@/features/wiki/Wiki": "Wiki",
     "@/features/work/Activity": "Activity", "@/features/work/TasksPage": "OwnerTasks", "@/features/work/TeamWork": "Shared",
-    "@/features/work/Work": { RoutinesPage: "Routines" },
+    "@/features/work/Work": {}, "@/features/workflows/Flows": { FlowsPage: "Flows" },
   }).default;
   const go = (destination?: string) => {
     state = tabs.getStateForAction(state, { type: "NAVIGATE", payload: { name: "all", params: destination ? { destination } : {} } }, config).state;

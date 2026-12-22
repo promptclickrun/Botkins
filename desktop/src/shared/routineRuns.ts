@@ -112,5 +112,5 @@ export function runModelLabel(run: RoutineRunRow): { value: string; note: string
 export function runDeliveryLabel(run: RoutineRunRow): string {
   if (run.delivery) return PLACES[run.delivery] ?? run.delivery;
   if (run.outcome === "quiet") return "Nowhere";
-  return "Routine chat";
+  return "Its own chat";
 }

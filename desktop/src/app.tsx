@@ -17,7 +17,7 @@ import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { Menu, Sparkles, UserPlus, X } from "lucide-react";
+import { Menu, UserPlus, X } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import Inbox from "./InboxPage";
 import ChannelsPage from "./face/ChannelsPage";
@@ -25,7 +25,7 @@ import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FacePage, { FaceAction, FaceFrame } from "./face/FacePage";
 import FaceProfile from "./face/FaceProfile";
-import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./shared/face";
+import { faceColors, faceStatus, homePose, modelMaker, type FaceActivity } from "./shared/face";
 import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
 import { lookOf, colorOf, type AvatarState } from "./botkins";
 import { FaceEscape, faceVars } from "./face/FaceChat";
@@ -45,9 +45,10 @@ import { botViewFor, SECTION_TEXT } from "./settingsLayout";
 import MarketPage from "./MarketPage";
 import RecipeStudio from "./StudioReview";
 import { warmMarketCache } from "./marketCache";
+import { ModelMark } from "./ModelMark";
+import { modelName } from "./providers";
 import ModelPicker, { chatDefault, isRoutineChat, modelLabel } from "./ModelPicker";
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
-import ProviderIcon from "./ProviderIcon";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
@@ -58,7 +59,7 @@ import { BotsSection, rowBots, type PageActions } from "./Pages";
 import LoadingGrid from "./LoadingGrid";
 import { ActivityPage } from "./Work";
 import type { WorkNav } from "./WorkBar";
-import RoutinesPage from "./Routines";
+import FlowsPage, { type FlowTarget } from "./Flows";
 import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostUnreachable } from "./RemoteHosts";
@@ -417,7 +418,7 @@ function App() {
   // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
   const [worker, setWorker] = useState<{ id: string; chatId: string }>();
   /** Where Routines opens; `n` remounts the page for each visit. */
-  const [routineTarget, setRoutineTarget] = useState<{ id?: string; botId?: string; create?: boolean; n: number }>({ n: 0 });
+  const [routineTarget, setRoutineTarget] = useState<FlowTarget & { n: number }>({ n: 0 });
   // Where Projects opens; `n` remounts the page for each visit (src/Projects.tsx).
   const [projectTarget, setProjectTarget] = useState<ProjectsTarget>({ n: 0 });
   const [visibleProjectChat, setVisibleProjectChat] = useState<string>();
@@ -654,7 +655,7 @@ function App() {
     void api.takePrefill().then((p) => p && place(p)).catch(() => {});
     return api.onPrefill(place);
   }, []);
-  function routines(target: { id?: string; botId?: string; create?: boolean } = {}) {
+  function routines(target: FlowTarget = {}) {
     leave(() => {
       follow("Routines");
       setRoutineTarget((t) => ({ ...target, n: t.n + 1 }));
@@ -1283,9 +1284,11 @@ function App() {
   const faceMark = (c: Chat, b: Bot) => {
     const agent = c.projectChat ? agentOf(c) ?? b : b;
     const choice = (c.projectChat ? agentPicks[c.id]?.model : c.model) ?? chatDefault(state.settings, c.projectChat ? undefined : c, agent);
-    const label = "Model: " + modelLabel(choice, chatModels, chatProviderDefault);
-    const family = modelFamily(choice.model, choice.provider ?? chatProviderDefault);
-    const icon = family ? <ProviderIcon provider={family} size={20} /> : <Sparkles size={19} aria-hidden="true" />;
+    const name = modelName(choice, chatModels, chatProviderDefault);
+    const maker = modelMaker(choice.model, choice.provider) ?? modelMaker(name);
+    // A maker without a mark of its own is named in words.
+    const label = "Model: " + modelLabel(choice, chatModels, chatProviderDefault) + (maker && !maker.mark ? ", made by " + maker.name : "");
+    const icon = <ModelMark model={choice.model} name={name} provider={choice.provider} size={20} />;
     return teamCan(state, "agents", "manage")
       ? <button type="button" className="face-round face-model" aria-label={label} title={label} onClick={() => setModal("model")}>{icon}</button>
       : <span className="face-round face-model" role="img" aria-label={label} title={label}>{icon}</span>;
@@ -1512,9 +1515,7 @@ function App() {
       </FacePage>
     );
     if (deferredPage === "Routines") return (
-      <FacePage title="Flows" fill>
-        <RoutinesPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} work={work} openToday={openToday} />
-      </FacePage>
+      <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
     );
     if (deferredPage === "Market") return <FacePage title="Marketplace" quiet><MarketPage state={state} bots={state.bots} createBot={createBot} /></FacePage>;
     if (deferredPage === "Wiki") return (
@@ -1757,7 +1758,7 @@ function App() {
           requestDialogClose();
         }}
       >
-        {modal !== "settings" && <div className="sectionhead">
+        {modal !== "settings" && modal !== "model" && <div className="sectionhead">
           <h2>
             {modal === "bot"
               ? "New bot"
@@ -1766,9 +1767,7 @@ function App() {
                 ? chatProject
                   ? "New chat in " + (state.projects?.find((p) => p.id === chatProject)?.name ?? "project")
                   : "New chat"
-                : modal === "model"
-                  ? "Model"
-                  : ""}
+                : ""}
           </h2>
           <button aria-label="Close dialog" onClick={requestDialogClose}>
             <X size={19} />
@@ -1805,15 +1804,11 @@ function App() {
               value={chat.model}
               speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
               inherited={chatDefault(state.settings, chat, bot)}
-              inheritLabel={isRoutineChat(chat) ? "Use the routines default" : undefined}
               bot={bot}
               hostId={listHost(state, chat.hostId)}
               done={() => setModal("")}
               openProviders={() => settings("Account")}
             />
-            {stream !== undefined && (
-              <small>Changes apply to the next turn.</small>
-            )}
           </>
         )}
         {(modal === "chat" || modal === "group") && canStart && (

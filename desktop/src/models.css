@@ -42,67 +42,6 @@
 .model-badge-effort::before {
   content: "· ";
 }
-
-/* ------------------------------------------------------------ the picker */
-.model-picker .mp-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: -6px;
-}
-.mp-head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex: none;
-  min-width: 0;
-}
-.model-picker {
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  container-type: inline-size;
-}
-.mp-summary {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 3px;
-  overflow-wrap: anywhere;
-}
-.mp-summary .model-badge {
-  font-weight: 600;
-  font-size: calc(15px * var(--text-scale));
-  flex-wrap: wrap;
-}
-.mp-summary .model-badge-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.mp-scope {
-  display: flex;
-  background: var(--rail);
-  border-radius: 12px;
-  padding: 3px;
-}
-.mp-scope button {
-  min-width: 0;
-  min-height: 34px;
-  flex: 1;
-  padding: 4px;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.mp-scope button[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 1px 4px var(--line);
-}
 .mp-model-line {
   display: flex;
   align-items: center;
@@ -122,45 +61,16 @@
   height: 36px;
   padding: 0;
 }
-.mp-star:hover, .mp-star:focus-visible, .mp-scope button:hover {
+.mp-star:hover, .mp-star:focus-visible {
   background: var(--hover);
   color: var(--ink);
 }
 .mp-star[aria-pressed="true"] { color: var(--accent-text); }
-.model-picker .model-save { justify-self: end; justify-content: flex-end; }
 .model-picker .mp-find-line > svg { top: 10px; }
 @media (prefers-reduced-motion: no-preference) {
   .mp-refreshing { animation: model-refresh 1s linear infinite; }
 }
 @keyframes model-refresh { to { transform: rotate(360deg); } }
-.mp-fold-all {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.mp-fold-all:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.mp-fold-all:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.mp-label {
-  flex: none;
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-}
 .mp-search {
   position: relative;
   flex: 1;
@@ -477,9 +387,6 @@
 .mp-more .mp-name {
   font-size: calc(13px * var(--text-scale));
 }
-.mp-inherit {
-  margin-top: 4px;
-}
 .mp-lead {
   flex: none;
   display: grid;
@@ -564,98 +471,6 @@ p.mp-providers {
   margin: 0;
   font-size: calc(13px * var(--text-scale));
   color: var(--danger);
-}
-
-/* ------------------------------------------------------------ thinking slider & fast dock */
-.mp-dock {
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  display: grid;
-  gap: 8px;
-}
-.mp-controls-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-}
-.mp-thinking-col {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 7px;
-}
-.mp-fast-wrap {
-  flex: none;
-  display: grid;
-  gap: 7px;
-  justify-items: center;
-}
-.mp-controls-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 18px;
-}
-.mp-fast-head {
-  justify-content: center;
-}
-.mp-controls-title {
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-}
-.mp-controls-val {
-  display: flex;
-  margin-left: auto;
-  align-items: center;
-  min-height: 24px;
-  gap: 3px;
-  text-align: right;
-  overflow-wrap: anywhere;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--accent-text);
-}
-.mp-effort-reset {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.mp-effort-reset:hover,
-.mp-effort-reset:focus-visible {
-  color: var(--ink);
-  background: var(--hover);
-}
-.mp-thinking-auto {
-  height: 54px;
-  display: flex;
-  align-items: center;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 75%, var(--canvas));
-  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  font-size: calc(13px * var(--text-scale));
-  color: var(--muted);
-}
-.mp-speed-note {
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.35;
-  color: var(--muted);
-}
-.mp-speed-note.warn {
-  color: var(--warning);
 }
 
 .ts-preview {
@@ -850,50 +665,12 @@ p.mp-providers {
     max-width: 150px;
   }
 }
-
-/* Short windows can scroll the dialog as well as the catalog. */
-dialog:is(.model-dialog, .set-model-dialog)[open] {
-  width: min(clamp(640px, 82vw, 980px), 100vw - 24px);
-  max-height: min(clamp(640px, 84dvh, 840px), 100dvh - 24px);
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-dialog:is(.model-dialog, .set-model-dialog) > .model-picker {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-}
-dialog:is(.model-dialog, .set-model-dialog) .mp-panel {
-  flex: 1 1 auto;
-  min-height: 150px;
-}
-dialog:is(.model-dialog, .set-model-dialog) .mp-list {
-  flex: 1 1 auto;
-  min-height: 110px;
-  max-height: none;
-}
 @container (max-width: 350px) {
-  .model-picker .mp-label { font-size: calc(12px * var(--text-scale)); }
-  .model-picker .mp-summary .model-badge { font-size: calc(13px * var(--text-scale)); }
-  .model-picker .mp-summary .model-badge-effort { display: none; }
-  .model-picker .mp-scope button { min-height: 40px; padding: 3px; font-size: calc(12px * var(--text-scale)); }
   .model-picker .mp-name-text { white-space: normal; overflow-wrap: anywhere; }
   .model-picker .mp-group-head, .model-picker .mp-name { flex-wrap: wrap; }
-  .model-picker .mp-controls-row { gap: 6px; }
   .model-picker .ts-stop { white-space: normal; overflow-wrap: anywhere; padding: 2px 0; }
-  .model-picker .mp-dock { padding: 6px; }
   .model-picker .mp-find { padding: 3px 5px 0; }
   .model-picker .mp-option { padding-inline: 5px; }
-}
-@media (max-width: 420px) {
-  dialog:is(.model-dialog, .set-model-dialog)[open] { padding: 12px; }
-  dialog:is(.model-dialog, .set-model-dialog)[open] > .model-picker { gap: 8px; }
-  dialog:is(.model-dialog, .set-model-dialog)[open] .mp-panel { min-height: 160px; }
-  dialog:is(.model-dialog, .set-model-dialog)[open] .mp-list { min-height: 0; }
 }
 
 /* ------------------------------------------------------------ the side menu's Models line */
@@ -1370,19 +1147,6 @@ small.error-text {
 @media (max-height: 640px) {
   .mp-list {
     max-height: 24vh;
-  }
-  dialog.model-dialog {
-    padding-top: 18px;
-    padding-bottom: 18px;
-  }
-  dialog.model-dialog > p {
-    margin: 2px 0 8px;
-  }
-  .model-picker {
-    gap: 10px;
-  }
-  .mp-dock {
-    padding: 10px 12px;
   }
 }
 @media (max-width: 900px) {

@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import type { Cadence } from "@/link/types";
 import { api } from "@/state/link";
+import { Heading } from "@/features/workflows/flowKit";
 import { clockLabel, upcoming } from "@/state/time";
-import { Chip, Field, Group, IconTile, Label, Row, space, T, Tap, useTheme } from "@/ui";
+import { Chip, Field, Group, IconTile, Row, space, T, Tap, useTheme } from "@/ui";
 import { dateToDay, dateToTime, dayLabel, dayToDate, InlinePicker, openAndroidPicker, timeToDate } from "./bits";
 
 export type Kind = Cadence["kind"];
@@ -112,7 +113,7 @@ export function CadenceFields({ draft, onChange, preview, allowOnce = true, allo
   const hasTime = draft.kind !== "custom" && draft.kind !== "geofence";
   return (
     <View style={{ gap: space.md }}>
-      <Label style={{ marginBottom: 0 }}>{label}</Label>
+      <Heading>{label}</Heading>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.sm }}>
         {KINDS.filter((kind) => (allowOnce || kind.value !== "once") && (allowGeofence || draft.kind === "geofence" || kind.value !== "geofence")).map((kind) => (
           <Chip
@@ -191,7 +192,7 @@ export function CadenceFields({ draft, onChange, preview, allowOnce = true, allo
           hint="Minute, hour, day, month, weekday"
         />
       ) : (
-        <Group>
+        <Group flat>
           {draft.kind === "once" && <Row key="date" leading={<IconTile icon={CalendarDays} color={colors.ink2} />} title="Date" value={dayLabel(draft.date)} onPress={() => pick("date")} />}
           {draft.kind === "once" && picker === "date" && <InlinePicker key="date-picker" mode="date" value={dayToDate(draft.date)} onChange={(date) => onChange({ date: dateToDay(date) })} />}
           {hasTime && <Row key="time" leading={<IconTile icon={Clock} color={colors.ink2} />} title="Time" value={clockLabel(draft.time)} onPress={() => pick("time")} />}

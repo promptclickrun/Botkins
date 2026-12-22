@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, CircleX, CornerDownRight, Lightbulb, Message
 import { classifyStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { KindIcon, StepDetailBody } from "./ChatActivity";
-import { updateWords, errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, type WorkEnding, workDuration, workLine } from "./shared/workStory";
+import { updateWords, errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, stuckSteps, type WorkEnding, workDuration, workLine } from "./shared/workStory";
 import type { Run, Step } from "./types";
 import { runningJobs, WorkJobs, type WorkJob } from "./WorkJobs";
 
@@ -20,15 +20,16 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-function useLineOpen(key: string, byDefault: boolean): [boolean, () => void] {
+export function setLineOpen(key: string, open: boolean) {
+  opened.set(key, open);
+  for (const listener of listeners) listener();
+}
+/** A turn's log, opened or closed by hand. The live log and the finished line share it, so an open log stays open. */
+export function useLineOpen(key: string, byDefault: boolean): [boolean, () => void] {
   const read = () => opened.get(key);
   const chosen = useSyncExternalStore(subscribe, read, read);
   const open = chosen ?? byDefault;
-  const flip = () => {
-    opened.set(key, !open);
-    for (const listener of listeners) listener();
-  };
-  return [open, flip];
+  return [open, () => setLineOpen(key, !open)];
 }
 
 /* ------------------------------------------------------------------ the story */
@@ -54,7 +55,7 @@ export function storyStep(step: Step): StoryWorkStep {
 
 /**
  * A finished turn's story lines: its thoughts, its updates, where the person steered or answered,
- * and its own steps by time. `exclude` leaves out the action beside Ripple.
+ * and its own steps by time. `exclude` leaves out the calls under way.
  * `visibility` filters thoughts and tool steps independently for Settings › Chat switches.
  */
 export function turnStory(
@@ -117,7 +118,7 @@ function NoteRow({ line }: { line: Extract<StoryLine, { kind: "thought" | "said"
 
 type DetailTarget = { run: Run; open: (key?: string) => void };
 
-function WorkCall({ step, run, open }: DetailTarget & { step: Step }) {
+export function WorkCall({ step, run, open }: DetailTarget & { step: Step }) {
   const [shown, setShown] = useState(false);
   return <div className="work-call">
     <button type="button" className="work-story-work" aria-expanded={shown} onClick={() => setShown(!shown)}>
@@ -168,7 +169,6 @@ export function WorkStory({
   updates,
   persons,
   open,
-  byDefault = false,
   showThinking = true,
   showTools = true,
   jobs = [],
@@ -181,8 +181,6 @@ export function WorkStory({
   updates: readonly StoryNote[];
   persons: readonly StoryNote[];
   open: (key?: string) => void;
-  /** Work in chat Full: open until the person closes it. */
-  byDefault?: boolean;
   /** Settings › Chat › Thinking switch. */
   showThinking?: boolean;
   /** Settings › Chat › Tool calls switch. */
@@ -194,15 +192,21 @@ export function WorkStory({
   /** Under the opened list: an older record's summary and tool names, which have no steps. */
   more?: React.ReactNode;
 }) {
-  const [shown, flip] = useLineOpen(chatId + ":" + run.id, byDefault);
+  const [shown, flip] = useLineOpen(chatId + ":" + run.id, false);
   const own = useMemo(() => showTools ? storySteps(run.steps, run) : [], [run, showTools]);
   const running = showTools ? runningJobs(jobs) : 0;
   const extra = running ? `${running} still running` : undefined;
   const ending = runEnding(run);
   const took = workDuration(run, own);
-  const onlyThinking = !own.length && !(showTools && jobs.length) && !updates.length && showThinking && !!run.reasoning?.length;
-  const said = workLine({ took, steps: own.length, failed: own.filter((step) => step.status === "Failed").length, ending, onlyThinking, extra });
-  const head = said.lead.replace(/^Worked /, "Worked for ") || "Show work";
+  const said = workLine({
+    took, ending, extra,
+    // An ask to another bot is an action too, though its divider draws it.
+    actions: showTools ? storySteps(run.steps).length : 0,
+    updates: updates.length,
+    failed: own.filter((step) => step.status === "Failed").length,
+    attention: jobs.some(job => job.status === "waiting" || job.status === "failed"),
+  });
+  const stuck = useMemo(() => shown ? [] : stuckSteps(storySteps(run.steps, run), ending), [shown, run, ending]);
   const story = useMemo(() => shown ? turnStory(run, updates, persons, undefined, { thinking: showThinking, tools: showTools }) : null, [shown, run, updates, persons, showThinking, showTools]);
   const toggle = () => {
     onToggle?.();
@@ -211,10 +215,10 @@ export function WorkStory({
   return (
     <section className={"work-story" + (ending ? " ended" : "")} aria-label="Turn activity">
       <div className="work-story-head">
-          <button type="button" className="work-story-line" aria-expanded={shown} aria-label={said.spoken.replace(/^Worked /, "Worked for ")} onClick={toggle}>
+          <button type="button" className="work-story-line" aria-expanded={shown} aria-label={said.spoken} onClick={toggle}>
             {ending && <TriangleAlert size={13} className="work-story-ended" aria-hidden="true" />}
             <span className="work-story-words">
-              {head}
+              {said.lead}
               {said.failed && <span className="work-story-failed"> · {said.failed}</span>}
               {extra && " · " + extra}
             </span>
@@ -226,6 +230,15 @@ export function WorkStory({
             </button>
           )}
       </div>
+      {stuck.map(step => (
+        <div key={step.id} role="status" className="work-notice" data-status="failed">
+          <button type="button" className="work-story-work" onClick={() => open("step-" + step.id)}>
+            <TriangleAlert size={15} aria-hidden="true" />
+            <span>{stepHeadline(step)} failed</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        </div>
+      ))}
       {story && <div className="work-story-details">
         <WorkHistory story={story} run={run} open={open} />
         {showTools && openJob && <WorkJobs jobs={jobs} open={openJob} />}

@@ -70,6 +70,7 @@ function chatSummary(chat) {
     ...(Array.isArray(chat.pane?.panels) && chat.pane.panels.length > 0 && { panes: chat.pane.panels.length }),
     ...(chat.fastMode && { fastMode: chat.fastMode }),
     ...(chat.model && { model: chat.model }),
+    ...(chat.modelKept && { modelKept: true }),
     ...(chat.main && { main: true, activeFork: chat.activeFork, forks: chat.forks, canvasClear: chat.canvasClear ?? null }),
     ...(chat.forkedFrom && { forkedFrom: chat.forkedFrom }),
     ...(chat.context && { context: chat.context }),

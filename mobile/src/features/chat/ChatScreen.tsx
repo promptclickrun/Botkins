@@ -114,9 +114,9 @@ import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
-// The turn under way: its one action above Ripple, its work above the dots.
+// The turn under way: the typing bubble, and its log above it.
 import { McpAppViewport } from "./McpAppCard";
-import { LiveWork } from "./LiveSegment";
+import { LiveWork, Reconnecting } from "./LiveSegment";
 import { EndedNote, KeptNote, McpAppRow, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
 import { buildMessageReminderInput, formatReminderConfirmation } from "./messageReminder";
@@ -490,7 +490,7 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   ) : item.kind === "message" ? (
     <MessageRow replyRef={replyRef} item={item} chatId={chatId} group={group} bots={bots} onSend={sendText} onDraft={draftText} onOpenChat={openChat} actions={messageActions} holdFold={holdFold} continues={continues} highlightSeq={isUserBubble ? highlightSeq : 0} />
   ) : item.kind === "text" ? (
-    <TurnText chatId={chatId} item={item} />
+    <TurnText chatId={chatId} bot={bot} group={group} bots={bots} item={item} />
   ) : item.kind === "screen" ? (
     <ScreenCard chatId={chatId} panel={item.panel} inView={inView} onOpen={() => openPanel(item.panel.id)} />
   ) : item.kind === "image" ? (
@@ -524,10 +524,8 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
 const NO_MEDIA: never[] = [];
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, background, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
   ripple?: ChatFeedProps["ripple"];
-  /** Say above Ripple how much runs in the background (not on Duo, whose Touch Bar counts the agents). */
-  background: boolean;
   dismissRail: RefObject<(() => void) | null>;
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
@@ -730,13 +728,13 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, b
     <TimelineRow item={item} chatId={chatId} group={group} bot={bot} bots={bots} sendText={sendText}
       draftText={draftText} messageActions={messageActions} openPanel={openPanel} openChat={openChat} holdFold={holdFold} viewport={viewport} continues={continues}
       replyRef={item.kind === "message" && item.latest && item.message.role === "assistant" ? latestReply : undefined}
-      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working") || (item.kind === "fold" && !!item.live)
+      active={live && (item.kind === "screen" || item.kind === "live" || (item.kind === "image" && item.status === "working")
         || item.kind === "mcp-app"
         || (item.kind === "text" && /MEDIA:/i.test(item.text))
         || ((item.kind === "message" || item.kind === "pending") && (!!item.message.attachments?.length || /MEDIA:/i.test(item.message.text))))} />
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   // The footer reads the growing thought directly so streaming it never redraws the list.
-  const work = useCallback((dots: ReactNode) => <LiveWork chatId={chatId} ripple={dots} background={background} status={rowsOf.status} writing={rowsOf.writing} />, [chatId, background, rowsOf.status, rowsOf.writing]);
+  const work = useCallback((dots: ReactNode) => ripple === "offline" ? <Reconnecting /> : <LiveWork chatId={chatId} ripple={dots} status={rowsOf.status} />, [chatId, ripple, rowsOf.status]);
   if (emptyView) return emptyView;
   const transcript = (
     <View style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
@@ -1508,7 +1506,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const workSurface = workBody && showWork ? <WorkSurface box={box} modal={!!sheet || workLayout.kind === "sheet"} close={closeWork}>{workBody}</WorkSurface> : null;
   // A reply or a tool can finish before the turn. Only the turn owns the working bubble.
   const turnWaits = routedRequests.some(request => !request.detached);
-  const showingTurn = working && online && !chat?.waitingForOwner && !turnWaits;
+  const showingTurn = working && !chat?.waitingForOwner && !turnWaits;
   const chatUncovered = !decisionOpen && !optionsOpen && !showingGoal && !viewsOpen
     && !(workSurface && (sheet || workLayout.kind === "sheet"));
   const chatVisible = foreground && windowFocused && chatUncovered;
@@ -1661,8 +1659,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail}
-              ripple={showingTurn ? (chatVisible ? "active" : "still") : undefined}
-              background={!workEnabled}
+              ripple={showingTurn ? (!online ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <BotSwipe style={{ flex: 1 }}><Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings}

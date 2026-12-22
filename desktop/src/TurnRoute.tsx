@@ -16,10 +16,10 @@ type Name = (model: string) => string;
  * ("Claude Sonnet 4.5 → GPT-6.2 Sol"), an agent call. One component for every divider, so they all look alike.
  * Never sent to a model or copied: it is not a message. `spoken` is what a screen reader says when it differs.
  */
-export function ChatDivider({ text, live = false, spoken, id }: { text: string; live?: boolean; spoken?: string; id?: string }) {
+export function ChatDivider({ text, note, live = false, spoken, id }: { text: string; /** A quieter second line. */ note?: string; live?: boolean; spoken?: string; id?: string }) {
   return (
     <div id={id} className={"handoff-divider" + (live ? " live" : "")} role="note" aria-label={spoken}>
-      <span>{text}</span>
+      <span>{text}{note && <small>{note}</small>}</span>
     </div>
   );
 }

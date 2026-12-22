@@ -51,8 +51,10 @@ const brief = (c) => ({ model: c.model, ...(c.provider && { provider: c.provider
 /**
  * The divider message for a switch from `from` to `to`, or null when nothing changed. `cause` says what made it:
  * "picker", "command" (/model) or "router" (a sticky-parent switch). Older messages can also say "bot-default".
+ * `scope` is the setting the new model comes from (Workspace.modelScope), and `next` marks a change made during a
+ * reply, which keeps its model: the new one starts with the next message.
  */
-export function modelSwitchMessage(from, to, { catalog = [], cause = "picker", time = Date.now() } = {}) {
+export function modelSwitchMessage(from, to, { catalog = [], cause = "picker", time = Date.now(), scope, next } = {}) {
   if (!from?.model || !to?.model || sameChoice(from, to)) return null;
   const labels = modelSwitchLabels(from, to, catalog);
   return {
@@ -60,7 +62,7 @@ export function modelSwitchMessage(from, to, { catalog = [], cause = "picker", t
     plain: true,
     time,
     text: labels.from + " → " + labels.to,
-    modelSwitch: { from: { ...brief(from), label: labels.from }, to: { ...brief(to), label: labels.to }, cause },
+    modelSwitch: { from: { ...brief(from), label: labels.from }, to: { ...brief(to), label: labels.to }, cause, ...(scope && { scope }), ...(next && { next: true }) },
   };
 }
 
