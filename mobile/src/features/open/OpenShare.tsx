@@ -292,6 +292,7 @@ export default function OpenShare() {
           </T>
         )}
 
+        <AIOffLine />
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <View style={{ flex: 1 }}>
             <Button title="Cancel" variant="secondary" disabled={!canCancel} onPress={() => void dismiss()} />

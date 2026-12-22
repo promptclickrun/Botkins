@@ -123,6 +123,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
+    // The choice and the permissions are this window's own, whoever the computer in use belongs to.
+    if (id === "device" || id === "permissions") return true;
     if (id === "skills") return teamCan(state, "skills");
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (id === "mcp") return teamCan(state, "mcp");

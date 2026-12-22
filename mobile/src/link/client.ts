@@ -1581,7 +1581,9 @@ export class LinkClient {
   }
 
   async callWithSignal<T>(method: string, signal: AbortSignal | undefined, ...args: unknown[]): Promise<T> {
-    await this.options.permit?.(method, args);
+    // Waits only when the call is held, so an allowed one starts at once.
+    const held = this.options.permit?.(method, args);
+    if (held) await held;
     const lifetime = this.lifetime;
     const replayable = REPLAYABLE_READS.has(method);
     const part = args[0];
