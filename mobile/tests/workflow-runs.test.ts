@@ -1,7 +1,7 @@
 // RunsView mounts with React Compiler enabled, including runs without pendingApproval.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createContext, createElement as el } from "react";
+import { act, createElement as el } from "react";
 import type { Workflow, WorkflowNode, WorkflowRun } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
 import { decisionKit } from "./decision-kit";
@@ -166,57 +166,6 @@ test("RunsView renders realistic completed, failed, and waiting_approval runs wi
   assert.ok(retryButton, "Retry button is rendered when failed run is expanded");
   await act(async () => retryButton.props.onPress());
   assert.deepEqual(apiCalls.retry, [["run-failed", "a1"]]);
-});
-
-test("New workflow waits for a choice, then pins just the selected script and creates once, paused", async t => {
-  const saves: Workflow[] = [], routes: unknown[] = [];
-  const bot = { id: "b", name: "Harper" };
-  const chats = ["one", "two"].map(id => ({ id, botId: bot.id, schedules: [{ name: id, routine: true, script: "echo changed" }] }));
-  const { WorkflowDesigner } = phoneModule("../src/features/workflows/Designer", {
-    "expo-router": { Stack: { Screen: "Screen" }, router: { replace: (route: unknown) => routes.push(route) } },
-    "expo-router/react-navigation": { HeaderHeightContext: createContext(0) }, "expo-screen-orientation": {},
-    "react-native": { ScrollView: "ScrollView", View: "View" }, "react-native-safe-area-context": {},
-    "lucide-react-native": {}, "@react-native-menu/menu": {}, "@/features/chat/navigate": {},
-    "@/state/hooks": { useCan: () => true, useBots: () => [bot], useChats: () => chats },
-    "@/state/link": { api: { workflowCreate: async (wf: Workflow) => { saves.push(wf); return { id: "new-id" }; } }, attempt: (p: unknown) => p },
-    "@/state/store": { useApp: (pick: (s: unknown) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },
-    "@/state/prefs": {}, "@/ui": { space: {}, T: "T", Label: "Label", Group: "Group", Row: "Row", Loading: "Loading" },
-    "./parts": {}, "./Canvas": {}, "./StepSheet": {}, "./Runs": {},
-  });
-  const screen = await mount(el(WorkflowDesigner, { id: "new" }));
-  t.after(screen.unmount);
-  assert.equal(saves.length, 0);
-  const pick = screen.root.root.findByProps({ title: "two" }).props.onPress;
-  await act(async () => { pick(); pick(); });
-  assert.equal(saves.length, 1);
-  assert.equal(saves[0].enabled, false);
-  assert.equal(saves[0].nodes[0].config.routineChatId, "two");
-  assert.equal(saves[0].edges[1].branch, "yes");
-  assert.deepEqual(routes, [{ pathname: "/workflow/[id]", params: { id: "new-id" } }]);
-});
-
-test("a workflow link with a run id opens Runs, not Design, with the member's actual rights", async (t) => {
-  const run = makeRun({ id: "older", status: "waiting_approval", pendingApproval: { nodeId: "ap1", label: "Release", message: "Ship?" } });
-  const parts = { meta: { you: { kind: "member", memberId: "m" } }, team: { me: { role: { perms: { today: ["view", "use"] } } } } };
-  const { WorkflowDesigner } = phoneModule("../src/features/workflows/Designer", {
-    "expo-router": { Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({ runId: run.id }), usePreventRemove() {} },
-    "expo-router/react-navigation": { HeaderHeightContext: createContext(0) }, "expo-screen-orientation": {},
-    "react-native": { Platform: { OS: "ios" }, useWindowDimensions: () => ({ height: 800, width: 390 }), View: "View", Modal: "Modal" },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) },
-    "lucide-react-native": { KeyRound: "KeyRound" }, "@react-native-menu/menu": {}, "@/features/chat/navigate": {},
-    "@/state/hooks": { useWorkflows: () => [workflow], useWorkflowRuns: () => [run], useBots: () => [], useCapability: () => false },
-    "@/state/link": {}, "@/state/store": { useApp: (pick) => pick({ parts, synced: true, link: "online" }) },
-    "@/state/prefs": { usePrefs: () => "clean" },
-    "@/ui": { useTheme: () => ({ colors: {} }), useShape: () => ({}), useTextPrompt: () => ({}), space: {}, T: "T", Group: "Group", Sheet: "Sheet", Row: "Row", Segmented: "Segmented", Loading: "Loading" },
-    "./parts": { useKindColor: () => () => "", iconFor: () => "Icon" }, "./Canvas": {}, "./StepSheet": { StepSheet: "StepSheet" }, "./Runs": { RunsView: "RunsView" },
-  });
-  const screen = await mount(el(WorkflowDesigner, { id: workflow.id }));
-  t.after(screen.unmount);
-  const props = screen.root.root.findByType("RunsView" as never).props;
-  assert.equal(props.runId, "older");
-  assert.equal(props.canUse, true);
-  assert.equal(props.canManage, false);
-  assert.equal(props.isOwner, false);
 });
 
 test("an approval opens only the requested run, even past the recent cut, and never substitutes another", async (t) => {

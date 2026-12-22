@@ -99,15 +99,12 @@ export type Prefs = {
   threadsMenuMode: "auto-close" | "sticky";
   /** Saved user-dragged width (in points) for the Threads side menu on iPad; null uses the default width. */
   threadsMenuWidth: number | null;
-  /** Which view opens by default on the Automations page: Routines or Workflows. */
-  automationsDefault: AutomationsView;
   /** The Botkin that Start session on the Apple Watch talks to, for each computer (serverId → bot id). Missing: the first visible bot. */
   watchPrimary: Record<string, string>;
 };
-export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "face", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "face", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -203,7 +200,6 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       typeof saved.threadsMenuWidth === "number" && Number.isFinite(saved.threadsMenuWidth) && saved.threadsMenuWidth > 0
         ? Math.round(Math.max(200, Math.min(600, saved.threadsMenuWidth)))
         : defaults.threadsMenuWidth,
-    automationsDefault: saved.automationsDefault === "workflows" ? "workflows" : defaults.automationsDefault,
     watchPrimary: saved.watchPrimary && typeof saved.watchPrimary === "object" && !Array.isArray(saved.watchPrimary)
       ? Object.fromEntries(Object.entries(saved.watchPrimary).filter(([host, bot]) => isId(host) && isId(bot)).slice(0, 50)) as Record<string, string>
       : {},

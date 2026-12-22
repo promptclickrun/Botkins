@@ -1,8 +1,9 @@
 import { useLocalSearchParams } from "expo-router";
-import { WorkflowDesigner } from "@/features/workflows/Designer";
+import { FlowDetail } from "@/features/workflows/FlowDetail";
+import { NewFlow } from "@/features/workflows/NewFlow";
 
-/** A workflow's designer and runs, as a full page so the canvas can fill a tablet or a phone on its side. `new` makes one first. */
+/** A flow kept as a workflow, by the ID it always had. `runId` opens it on that run. */
 export default function WorkflowScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  return <WorkflowDesigner id={id} />;
+  return id === "new" ? <NewFlow /> : <FlowDetail id={id} />;
 }

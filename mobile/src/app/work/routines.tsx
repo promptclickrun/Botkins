@@ -1,1 +1,1 @@
-export { RoutinesPage as default } from "@/features/work/Work";
+export { FlowsPage as default } from "@/features/workflows/Flows";

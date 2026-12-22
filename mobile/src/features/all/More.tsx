@@ -9,7 +9,8 @@ import Wiki from "@/features/wiki/Wiki";
 import Activity from "@/features/work/Activity";
 import TasksPage from "@/features/work/TasksPage";
 import TeamWork from "@/features/work/TeamWork";
-import Work, { RoutinesPage } from "@/features/work/Work";
+import Work from "@/features/work/Work";
+import { FlowsPage } from "@/features/workflows/Flows";
 import { useMember } from "@/state/hooks";
 import { useShape } from "@/ui";
 import { usePlaces } from "./usePlaces";
@@ -30,7 +31,7 @@ export default function More() {
     case "market": return <Market />;
     case "usage": return <Usage dock />;
     case "tasks": return member ? <TeamWork dock tasks /> : <TasksPage dock />;
-    case "routines": return <RoutinesPage dock />;
+    case "routines": return <FlowsPage dock />;
     case "activity": return <Activity dock />;
     case "files": return <ArtifactList dock />;
     case "wiki": return <Wiki dock />;
