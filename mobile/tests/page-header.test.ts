@@ -47,7 +47,7 @@ function screens(backdrop: string, { KeyboardAwareScrollView = "KeyboardScroll",
     "react-native-keyboard-controller": { KeyboardAwareScrollView },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
     "./useShape": shape,
-    "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
+    "./List": { WrapRows: createContext(false), useHeadingFace: () => ({}) }, "./Backdrop": { BackdropLayer: "Backdrop" },
     "./theme": theme,
     "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
     "lucide-react-native": { X: "X" }, "./Glass": {}, "./LoadingGrid": {}, "./Tap": { Tap: "Tap" }, "./backHandler": {},
@@ -112,6 +112,13 @@ test("the stack's header draws a page's own title, buttons and Cancel in place o
   assert.equal(plain.root.root.findByType("Text").props.children, "Tools");
   assert.equal(plain.root.root.findByType("IconButton").props.label, "Back");
   assert.equal(plain.root.root.findAllByType("Add").length, 1);
+  // Opened from a sheet it is inside it, below the status bar already.
+  const top = (screen: typeof plain) => screen.root.root.findAllByType("View")[0].props.style.paddingTop;
+  const routes = [{ key: "a", name: "bot/[id]/edit" }, { key: "b", name: "bot/[id]/tools/index" }];
+  const inside = await mount(el(FaceStackHeader, { options: { title: "Tools" }, route: routes[1], navigation: { getState: () => ({ routes }) } }));
+  t.after(inside.unmount);
+  assert.ok(top(plain) > top(inside));
+  assert.equal(top(inside), 4);
   const editor = await mount(el(FaceStackHeader, { options: { title: "Edit", headerLeft: () => el("Cancel"), headerTitle: () => el("Picker") } }));
   t.after(editor.unmount);
   assert.equal(editor.root.root.findAllByType("IconButton").length, 0);

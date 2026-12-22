@@ -17,9 +17,12 @@
 /* The messages start under it, so they fade at its edge rather than under the header. */
 .face-chat .messages-wrap:has(> .face-attention) .messages {
   padding-top: 20px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 20px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
 }
+/* On a bot's page it is one of the groups, at their edges. */
+.bot-space-group > .face-attention,
+.face-page .face-attention { width: 100%; margin: 0; }
 .face-profile-body > .face-attention { width: 100%; margin: 12px 0; padding: 0; border: 0; }
 .face-attention ul {
   display: grid;

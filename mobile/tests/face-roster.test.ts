@@ -42,6 +42,7 @@ async function roster(t: TestContext, count: number, options: { reader?: boolean
   const flight = { away: { value: 0 }, useFlight: () => null, useFlightReveal: (run: (id: string) => boolean) => { reveal = run; } };
   let reveal: (id: string) => boolean = () => false;
   const { RosterWindow } = phoneModule("../src/features/face/RosterWindow", {
+    "@/ui/EdgeFree": { EdgeFree: ({ children }: { children: unknown }) => children },
     "react-native": native, "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useAnimatedStyle: () => ({}) },
     "@/ui": ui, "./FaceFlight": flight,
   });

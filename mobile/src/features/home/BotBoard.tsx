@@ -27,7 +27,7 @@ import { activityLabel, useBotActivity, useBots, useCan, useChats, usePart, useC
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useHeadingFace, useTextPrompt, useTheme } from "@/ui";
 import { edgeSafeHitSlop } from "@/ui/edgeSwipe";
 import { arrangeBots } from "./arrange";
 import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, shiftOf, stepSlot, type Zone, zoneOfSection } from "./drag";
@@ -152,6 +152,7 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
   const canManage = useCan("agents", "manage");
   const prompt = useTextPrompt();
   const Fold = open ? ChevronDown : ChevronRight;
+  const face = useHeadingFace();
   return (
     <View>
       <View style={{ flexDirection: "row", alignItems: "center", marginBottom: note ? 0 : -space.sm }}>
@@ -162,7 +163,7 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
           accessibilityState={{ expanded: open }}
           style={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}
         >
-          <T variant="label" color="muted" numberOfLines={1} style={{ textTransform: "uppercase", flexShrink: 1 }} accessibilityRole="header">
+          <T variant="title3" numberOfLines={1} style={[{ flexShrink: 1 }, face]} accessibilityRole="header">
             {section.name}
           </T>
           <T variant="label" color="faint">
@@ -190,9 +191,10 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
 
 /** A plain heading in the list ("Pinned", "Other bots"). */
 export function ListHead({ title }: { title: string }) {
+  const face = useHeadingFace();
   return (
     <View style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: -space.sm }}>
-      <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
+      <T variant="title3" style={face} accessibilityRole="header">
         {title}
       </T>
     </View>

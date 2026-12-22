@@ -361,7 +361,7 @@
   white-space: nowrap;
 }
 /* Back, work and ⋯ are drawn as the menu beside them. */
-:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button) {
+:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button:not(.worker-agents)) {
   display: grid;
   place-items: center;
   width: 44px;
@@ -373,7 +373,7 @@
   background: color-mix(in srgb, var(--raised) 82%, transparent);
   box-shadow: 0 1px 1px rgb(0 0 0 / .04), 0 6px 18px rgb(0 0 0 / .07), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
 }
-:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button):hover {
+:root .conversation .chathead.face-head :is(.chathead-back, .chathead-icon, .chathead-menu > button:not(.worker-agents)):hover {
   background: var(--raised);
 }
 :root .conversation .chathead.face-head .chathead-icon[aria-pressed="true"],
@@ -451,6 +451,22 @@
   min-width: 0;
   clip-path: none;
 }
+/* The agents menu and Stop have words, so they are pills beside the round buttons. */
+:root .face-head.worker-head .chathead-tools :is(.worker-agents, button.secondary) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  box-shadow: 0 1px 1px rgb(0 0 0 / .04), 0 6px 18px rgb(0 0 0 / .07), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+  font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
+}
 /* The Studio's task review, in the header's own shape. */
 .face-head .studio-review-button {
   display: inline-flex;
@@ -511,8 +527,9 @@
 }
 .face-chat .messages-wrap .messages {
   padding-top: 96px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
-  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
+  /* The foot of the list is under the message box, and nothing shows again below it. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px, #000 calc(100% - 44px), transparent calc(100% - 18px));
+  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px, #000 calc(100% - 44px), transparent calc(100% - 18px));
 }
 /* Your own bubbles, sent and sending, take the bot's accent; another person's keep theirs. The article
    is the bubble, and its links, names and tags read these variables. */
@@ -630,9 +647,10 @@
 @keyframes face-fade-out {
   to { opacity: 0; }
 }
+/* The title keeps the middle: Search and Close stand after it, and as much room is left before it. */
 .face-menu header {
   display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  grid-template-columns: 88px minmax(0, 1fr) 44px 44px;
   align-items: center;
   margin-bottom: 10px;
 }
@@ -645,13 +663,15 @@
 }
 .face-menu-close {
   all: unset;
-  grid-column: 3;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   border-radius: 50%;
   cursor: pointer;
+}
+.face-menu-close:last-child {
+  grid-column: 4;
 }
 .face-menu-close:hover,
 .face-menu-row:hover {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { type Level, onShow, SHEETS } from "../src/ui/onShow";
+import { inSheet, type Level, onShow, SHEETS } from "../src/ui/onShow";
 
 const tabs = {
   type: "tab", key: "tab-nav", index: 0,
@@ -64,4 +64,10 @@ test("the agent you're with stops moving when a page covers it, and keeps moving
   assert.equal(onShow([stack(1, "(tabs)", "bot/[id]/index", "bot/[id]/edit")]), true);
   assert.equal(onShow([stack(1, "(tabs)", "chat/[id]", "chat/activity")]), true);
   assert.equal(onShow([work, stack(0, "(tabs)")]), false, "a screen in a tab that is not selected");
+});
+
+test("a page pushed from a sheet opens inside it; a sheet, and a page with none under it, does not", () => {
+  const routes = [{ key: "1", name: "face" }, { key: "2", name: "bot/[id]/edit" }, { key: "3", name: "bot/[id]/capabilities" }, { key: "4", name: "bot/[id]/look" }];
+  assert.deepEqual(routes.map((route) => inSheet(routes, route.key)), [false, false, true, false]);
+  assert.equal(inSheet(routes, "gone"), false);
 });

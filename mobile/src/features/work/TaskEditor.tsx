@@ -708,7 +708,7 @@ function Editor({
         <View style={{ padding: space.lg, gap: space.sm, borderRadius: radius.lg, backgroundColor: colors.dangerSoft }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <CircleAlert size={15} color={colors.danger} strokeWidth={2.4} />
-            <T variant="label" color="danger" style={{ textTransform: "uppercase" }}>
+            <T variant="label" color="danger">
               Problem
             </T>
           </View>
