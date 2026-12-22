@@ -273,7 +273,7 @@ export const PROVIDER_CLI_SETUP = "provider-cli-setup-v1";
 /** Owner relationships graph (people/ and groups/) and domain profiles ("people-graph-v1"). */
 export const PEOPLE_GRAPH_CAPABILITY = "people-graph-v1";
 export const CAPABILITIES = ["main-chat-v1", "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "models-v2", MODELS_REFRESH, PROVIDER_CLI_UPDATE, "fast-mode-v1", LOOKS_CAPABILITY, ...headCapabilities, SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, BOT_VOICE, WORKING_SOUND, ROUTINE_DELIVERY, "routine-no-output-v1", ROUTINE_OWNER, ROUTINE_SCRIPTS, ROUTINE_MODELS, ROUTINE_SILENT, ROUTINE_NOTIFY_TARGETS, ROUTINE_SELF_DESTRUCT, ROUTINE_LIGHT_CONTEXT, ROUTINE_RUNS, SUBAGENT_MODELS, MODEL_FAILOVER, COMPACTION_MODELS, WORKFLOWS, CHANNELS, CHANNEL_NOTIFY, A2UI_CAPABILITY, A2UI_CATALOG_CAPABILITY, RECIPE_MARKET_CAPABILITY, WORKSPACE_PRUNE, TOOL_POLICY, PERMISSIONS_CAPABILITY, PAYMENTS, SIMULATORS_CAPABILITY, NODE_REMOTE, FEED_BRIEF, GOAL_WORKSPACES, PANEL_SQLITE, PROACTIVE, PROACTIVE_LEARNING, PROACTIVE_TEAM, PROACTIVE_TRACES_CAPABILITY, BACKGROUND_SYNC_CAPABILITY, SELF_IMPROVEMENT, UPKEEP_CAPABILITY, CONTINUITY_CAPABILITY, MEMORY_IMPORT_CAPABILITY, TIMEZONES_CAPABILITY, PEOPLE_GRAPH_CAPABILITY, BOT_PROFILE_FILES, BOT_VOICE_CONTEXT, BOARD_MENTIONS, PROVIDER_USAGE, CHATGPT_BANKED_RESETS, SIDE_PANE, REMOTE_HOSTS, FILES, FOLDERS, ARTIFACTS, PROJECT_ARTIFACTS, PROJECT_CHAT, PROJECT_COORDINATOR, DECISION_ROUTING, MODEL_ROUTER, TASK_ROLES_CAPABILITY, TASK_INTERJECT_CAPABILITY, TASK_PIPELINES_CAPABILITY, TASK_FACTORY_CAPABILITY, "project-folders-v1", WORKSPACE_FILES, "project-mode-v1", "project-clone-v1", PROJECT_JOBS, "secure-input-v1", "native-browser-v1", "turn-timeline-v1", PLUGINS, PLUGIN_STARTS, HOOKS_CAPABILITY, HOOKS_MARKET_CAPABILITY, PROVIDER_SIGNIN, SPACES, AGENT_TEMPLATES, "agent-template-bundles-v1", COMPOSIO_APPS, MARKET_REFRESH, MCP_APPS, "pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", MARKETPLACE_V2, SCRIPT_COMMANDS_CAPABILITY, MCP_CATALOG_CAPABILITY, APP_ACCOUNTS_CAPABILITY, CHAT_TITLE_REGENERATION, CHAT_EXPORT, AGENT_SENDER_CAPABILITY, MARK_CHATS_READ, STOP_HELPER, CHILD_WORK, WORKER_MESSAGE, KEYED_PROVIDERS, CLAUDE_ARTIFACTS_CAPABILITY, IMAGE_GEN_CAPABILITY, USAGE_EXPORT, USAGE_COST, USAGE_RANGE];
-CAPABILITIES.push(PROACTIVE_HOURS, "personalities-v1", "generated-avatars-v1", AVATAR_MODEL_CAP, PROVIDER_CLI_SETUP);
+CAPABILITIES.push("stop-submission-v1", PROACTIVE_HOURS, "personalities-v1", "generated-avatars-v1", AVATAR_MODEL_CAP, PROVIDER_CLI_SETUP);
 export const INBOX_TODOS = "inbox-todos-v1";
 export const HOME_WIDGETS = "home-widgets-v1";
 const WIDGET_ICONS = "widget-icons-v1";
@@ -1752,7 +1752,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       if (typeof text === "string" && GOAL_COMMAND.test(text.trim()) && !from) return turn;
       turn?.catch((err) => console.error("Workspace turn:", err.message));
     },
-    stop: (id, externalTaskRequestId) => workspace.stop(id, { externalTaskRequestId }),
+    stop: (id, target) => workspace.stop(id, typeof target === "object" && target !== null ? { submission: target } : { externalTaskRequestId: target }),
     stopHelper: (id, helperId) => workspace.stopHelper(id, helperId),
     changeChatGoal: (id, change) => workspace.changeChatGoal(id, change),
     // One subagent or teammate worker in full, for its Open view ("child-work-v1"). Stop is stopHelper.

@@ -3070,6 +3070,8 @@ export class Workspace {
     // A new turn counts the plugins' blocks again from none. A recovery or a retry of the same turn comes through here
     // too (recovering is true), and it goes on with the count it had.
     if (!recovering) this.plugins.turnStarted?.(chatId);
+    // A steer or a retry does not own the original Send's cancellation handle.
+    if (!recovering && message.runId === run.id) Object.assign(task, clientMessageTag(message.clientMessageId));
     this.active.set(chatId, task);
     this.save();
     task.done = this.turn(chat, bot, prompt, run, task);
@@ -9682,8 +9684,19 @@ export class Workspace {
     return null;
   }
 
-  async stop(chatId, { releaseQueueItemId, externalTaskRequestId, discardPrivateOutput = false } = {}) {
-    if (externalTaskRequestId !== undefined || (!this.active.has(chatId) && !releaseQueueItemId)) {
+  async stop(chatId, { releaseQueueItemId, externalTaskRequestId, submission, discardPrivateOutput = false } = {}) {
+    if (submission !== undefined) {
+      const id = clientMessageTag(submission?.clientMessageId).clientMessageId;
+      if (!id) return false;
+      const current = this.active.get(chatId);
+      if (current?.clientMessageId !== id) {
+        const item = this.queues.get(chatId)?.find(q => q.clientMessageId === id);
+        if (!item || current?.delivering === item.id) return false;
+        this.unqueue(chatId, item.id);
+        return "unqueued";
+      }
+      if (current.stopped) return true;
+    } else if (externalTaskRequestId !== undefined || (!this.active.has(chatId) && !releaseQueueItemId)) {
       const external = this.tasks.activeExternalTasks().get(chatId);
       if (externalTaskRequestId !== undefined && external?.externalDispatch.requestId !== externalTaskRequestId) return;
       if (external) {
@@ -9691,7 +9704,7 @@ export class Workspace {
         return;
       }
     }
-    if (this.hostDispatch.stop(chatId)) return;
+    if (submission === undefined && this.hostDispatch.stop(chatId)) return;
     const task = this.active.get(chatId);
     if (task) {
       task.stopped = true;
@@ -9717,7 +9730,7 @@ export class Workspace {
       const sessionAlive = !task.session || (typeof task.session.isAlive === "function" ? task.session.isAlive() : !task.session.closed);
       if (task.session && !sessionAlive) {
         this.forceEndRun(chatId, task.run, { status: "Stopped", ending: "stopped" });
-        return;
+        return submission ? true : undefined;
       }
       // Arm a safety timer so Stop always completes even if the provider ignores abort().
       clearTimeout(task.forceStopTimer);
@@ -9739,7 +9752,7 @@ export class Workspace {
       if (!task.session && task.run?.status === "Working" && !task.ended) {
         this.forceEndRun(chatId, task.run, { status: "Stopped", ending: "stopped" });
       }
-      return;
+      return submission ? true : undefined;
     }
     // No active task in memory: clean up any orphaned Working run(s) for this chat directly.
     const orphans = this.state.runs.filter((r) => r.chatId === chatId && r.status === "Working");

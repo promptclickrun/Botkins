@@ -515,6 +515,7 @@ export function Composer({
   onGoal,
   onShareScreen,
   working,
+  pendingStop,
   placeholder,
   model,
   agent,
@@ -546,10 +547,11 @@ export function Composer({
   onChange: (text: string, source?: "keyboard") => void;
   /** Resolves to false when the message didn't go, so the attachments and references come back. */
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
-  onStop: () => void;
+  onStop: (clientMessageId?: string) => void;
   onGoal?: () => void;
   onShareScreen?: () => void;
   working: boolean;
+  pendingStop?: string;
   placeholder: string;
   model: ModelPill;
   /** In a project chat: who the next message goes to, drawn before the model ("project-chat-v1"). */
@@ -1003,8 +1005,8 @@ export function Composer({
   const empty = !value.trim() && ready.length === 0 && !pinned;
   // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
   // is written and the computer can talk, else Send.
-  const stop = mayStop && working && empty && files.length === 0;
-  const voice = !working && empty && files.length === 0 && canVoice;
+  const stop = mayStop && (working || !!pendingStop) && empty && files.length === 0;
+  const voice = !stop && !working && empty && files.length === 0 && canVoice;
   // While a talk is under way and the bot is not working, the button ends the talk.
   const endVoice = voice && talking;
   const sendDisabled = !stop && !voice && (empty || uploading);
@@ -1016,14 +1018,17 @@ export function Composer({
   const preferred = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
   const activeBusyDelivery = !mayStop && preferred === "interrupt" ? "queue" : preferred;
   const deliveries = mayStop ? DELIVERIES : DELIVERIES.filter(option => option.id !== "interrupt");
-  const submitting = useRef(false);
+  // Guard repeated taps on this draft, not a new draft typed before the RPC returns.
+  const submitting = useRef<symbol | null>(null);
+  useLayoutEffect(() => { if (empty) submitting.current = null; }, [empty]);
   const submit = async (delivery?: Delivery) => {
     if (preview || submitting.current || empty || uploading) return;
     if (files.length && attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
     if (ready.length !== files.length) return showToast("Remove the failed attachment before sending.", "error");
     if (files.length > MAX_FILES) return showToast(`Remove files until you have ${MAX_FILES} or fewer.`, "error");
     stopTyping();
-    submitting.current = true;
+    const submission = Symbol();
+    submitting.current = submission;
     editor?.close();
     const sentMentions = activeMentions;
     const sentRefs = activeRefs;
@@ -1038,7 +1043,7 @@ export function Composer({
       ...(sentRefs.length ? { refs: sentRefs } : {}),
       ...(ready.length ? { attachments: ready.map((file) => ({ name: file.name, path: file.path! })) } : {}),
       ...(sentDelivery ? { delivery: sentDelivery } : {}),
-    }, sentMentions).finally(() => { submitting.current = false; });
+    }, sentMentions).finally(() => { if (submitting.current === submission) submitting.current = null; });
     if (!ok) {
       setMentions(current => [...sentMentions, ...current.filter(m => !sentMentions.some(old => mentionKey(old) === mentionKey(m)))]);
       setRefs(current => [...sentRefs, ...current.filter(r => !sentRefs.some(old => refKey(old) === refKey(r)))]);
@@ -1114,8 +1119,8 @@ export function Composer({
         stop
           ? () => {
               // Stopping the bot also ends a talk: the person took over.
-              if (talking) endTalk();
-              onStop();
+              if (talking && !pendingStop) endTalk();
+              onStop(pendingStop);
             }
           : endVoice
             ? endTalk

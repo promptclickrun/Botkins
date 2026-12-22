@@ -6,7 +6,8 @@
 // 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { act, createContext, createElement as el, createRef, Profiler, useState } from "react";
+import { act, createContext, createElement as el, createRef, Profiler, useState, useSyncExternalStore } from "react";
+import { PendingSends } from "../link-host/pending-sends";
 import * as compose from "../src/features/chat/compose";
 import { composerOutsideTap } from "../src/features/chat/composerOutsideTap";
 import * as rail from "../src/features/chat/rail";
@@ -738,6 +739,61 @@ test("Send button uses an unclipped >=44x44 native Touchable with zero model-but
   });
   assert.deepEqual(sent, ["Hello Alfie"]);
   assert.equal(hapticCalls.tap, 1);
+});
+
+test("#1326: Stop targets the submission before host acknowledgement and preserves new drafts", async t => {
+  mockFrames(t);
+  const { ComposerMod } = loadComposer({ canVoice: true });
+  const pending = new PendingSends<{ text: string; clientMessageId: string }>();
+  const ack = Promise.withResolvers<void>();
+  const stops: string[] = [];
+  const ref = createRef();
+  const sends: string[] = [];
+  function Chat({ working }: { working: boolean }) {
+    const { store } = ComposerMod.useComposerDraft("delay");
+    const rows = useSyncExternalStore(pending.subscribe, () => pending.rows("delay"));
+    return el(ComposerMod.ComposerWithDraft, {
+      draft: store, chatId: "delay", botId: "test", working, pendingStop: rows.at(-1)?.clientMessageId, bots: new Map(),
+      onStop: (id?: string) => stops.push(id ?? "active"),
+      model: { name: "Model", provider: "copilot" }, inputRef: ref, keyboardProgress: { value: 1 },
+      onSend: async (text: string) => {
+        sends.push(text);
+        store.setState("");
+        await pending.send("delay", { text, clientMessageId: text }, () => ack.promise);
+        return true;
+      },
+    });
+  }
+  const screen = await mount(el(Chat, { working: false }));
+  t.after(screen.unmount);
+  const button = () => screen.root.root.find(n => typeof n.type === "string" && /^composer-(send|voice)$/.test(n.props.testID));
+  const type = (text: string) => act(async () => screen.root.root.findByProps({ testID: "composer-input" }).props.onChangeText(text));
+  assert.equal(button().props.testID, "composer-voice");
+  await type("first");
+  const slot = button();
+  await act(async () => slot.props.onPress());
+  assert.equal(button().props.accessibilityLabel, "Stop");
+  assert.equal(button(), slot);
+  assert.equal(button().props.disabled, false);
+  await act(async () => button().props.onPress());
+  assert.deepEqual(stops, ["first"]);
+  await type("next");
+  assert.equal(button().props.accessibilityLabel, "Send");
+  await act(async () => button().props.onPress());
+  assert.deepEqual(sends, ["first", "next"], "a new draft can send before the previous RPC returns");
+  await act(async () => ack.resolve());
+  assert.equal(button().props.accessibilityLabel, "Stop");
+  await act(async () => screen.root.update(el(Chat, { working: true })));
+  assert.equal(button().props.accessibilityLabel, "Stop");
+  assert.equal(button().props.disabled, false);
+  await type("steer");
+  assert.equal(button().props.accessibilityLabel, "Steer reply");
+  await act(async () => button().props.onPress());
+  assert.deepEqual(sends, ["first", "next", "steer"]);
+  await act(async () => pending.observe("delay", 0, ["first", "steer"].map(text => ({ role: "user", text, clientMessageId: text })),
+    [{ id: "q", text: "next", clientMessageId: "next" }]));
+  await act(async () => screen.root.update(el(Chat, { working: false })));
+  assert.equal(button().props.testID, "composer-voice");
 });
 
 test("SendButton disables on empty draft and handles Stop and Voice states", async (t) => {

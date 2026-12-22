@@ -1695,7 +1695,7 @@ export class MockBackend {
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
     this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
-    this.capabilities.push("chat-goal-v1", "markdown-files-v1");
+    this.capabilities.push("stop-submission-v1", "chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
       this.onGeofence = (payload, meta) => {
@@ -2708,7 +2708,7 @@ export class MockBackend {
   async timelineTurn(chat, run, prompt) {
     const id = chat.id;
     const timeline = this.timeline;
-    const turn = { stopped: false, steers: [] };
+    const turn = { stopped: false, steers: [], runId: run.id };
     this.turns.set(id, turn);
     const live = () => !turn.stopped;
     const kind = /long turn/i.test(prompt) ? "long" : /trip to austin/i.test(prompt) ? "trip" : /ask midway/i.test(prompt) ? "ask" : /interrupt me/i.test(prompt) ? "interrupt" : "timeout";
@@ -2928,7 +2928,7 @@ export class MockBackend {
   async turn(chat, run, prompt) {
     if (TIMELINE_TURN.test(prompt)) return this.timelineTurn(chat, run, prompt);
     const id = chat.id;
-    const turn = { stopped: false };
+    const turn = { stopped: false, runId: run.id };
     this.turns.set(id, turn);
     const live = () => !turn.stopped;
     this.state.streams[id] = "";
@@ -5043,6 +5043,19 @@ export class MockBackend {
       this.changed();
     },
     stop(id, externalTaskRequestId) {
+      if (externalTaskRequestId && typeof externalTaskRequestId === "object") {
+        const key = externalTaskRequestId.clientMessageId;
+        if (typeof key !== "string" || !key) return false;
+        const item = this.state.queued[id]?.find(q => q.clientMessageId === key);
+        if (item) {
+          this.handlers.unqueue.call(this, id, item.id);
+          return "unqueued";
+        }
+        const turn = this.turns.get(id);
+        if (!turn || !this.state.chats.find(c => c.id === id)?.messages.some(m => m.runId === turn.runId && m.clientMessageId === key)) return false;
+        this.handlers.stop.call(this, id);
+        return true;
+      }
       if (externalTaskRequestId !== undefined) {
         const chat = this.state.chats.find(c => c.id === id);
         if (chat?.externalTaskRequestId !== externalTaskRequestId) return;

@@ -948,6 +948,17 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     return () => { blur.remove(); focus.remove(); };
   }, []);
   const meta = usePart("meta");
+  const sendCaps = picker.access.capabilities;
+  const stopTarget = pending.at(-1);
+  const pendingStop = stopTarget?.stopOnSend && sendCaps?.includes("stop-submission-v1") ? stopTarget.clientMessageId : undefined;
+  const stopEpoch = computerEpoch();
+  const stopComposer = (id?: string) => {
+    if (stopEpoch !== computerEpoch()) return;
+    if (!id) return void attempt(api.stop(chatId));
+    void attempt(pendingSends.stop(chatId, id, async clientMessageId => {
+      if (stopEpoch === computerEpoch()) return api.stop(chatId, { clientMessageId });
+    }));
+  };
   const member = picker.access.member;
   const openGoal = canChat && !member && picker.access.capabilities?.includes("chat-goal-v1") && (chat?.canGoal || chat?.chatGoal)
     ? () => { Keyboard.dismiss(); setGoalChat(chatId); } : undefined;
@@ -1231,10 +1242,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     markWrote(chatId);
     followLatest();
     const clientMessageId = randomUUID();
-    const withIds = meta?.capabilities.includes("client-message-id-v1");
+    const withIds = sendCaps?.includes("client-message-id-v1");
     const before = { length: view?.total ?? chat?.count ?? 0, waiting: waitingCopies(message, queued), clientMessageId: withIds ? clientMessageId : undefined };
     const agent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
     const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted, ...(agent && { agent }),
+      stopOnSend: !!withIds && !working && fromComposer,
       promptTags: sent?.promptTags,
       mentions: card && boardMentions ? [{ kind: "board" as const, id: card.id, label: card.title, body: card.body, board: card.kind }, ...mentions].slice(0, MAX_MENTIONS) : mentions };
     const legacy = withIds ? undefined : { from: before.length, queued: new Set(queued?.map(q => q.id)) };
@@ -1887,9 +1899,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                     onUnquote={() => setQuote("")}
                     draft={draftStore}
                     onSend={(text, options, mentions) => send(text, options, true, mentions)}
-                    onStop={() => void attempt(api.stop(chatId))}
+                    onStop={stopComposer}
                     onGoal={openGoal}
                     working={working}
+                    pendingStop={pendingStop}
                     placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
                     model={model}
                     agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}

@@ -4084,7 +4084,7 @@ export type Calls = {
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
   setMyAvatar(image: string | null): { avatar?: string };
   catalog(botId: string, chatId?: string, refresh?: boolean): Catalog;
-  stop(chatId: string, externalTaskRequestId?: string): void;
+  stop(chatId: string, target?: string | { clientMessageId: string }): void | boolean | "unqueued";
   /** Stops one helper or background command of the chat's turn, by its id (a helper's id is the id of the step that started it). "stop-helper-v1". */
   stopHelper(chatId: string, id: string): void;
   changeChatGoal(chatId: string, change: ChatGoalChange): void;
