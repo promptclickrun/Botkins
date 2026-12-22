@@ -335,10 +335,10 @@ test("a phone pairs from the QR link, then follows and changes the computer", as
   const lookOf = () => (parts.bots as Looked[]).find((bot) => bot.id === id)?.look;
   assert.equal(lookOf()?.palette, "original", "a new bot is given a character");
   assert.equal(new Set((parts.bots as Looked[]).map((bot) => bot.look?.head)).size, (parts.bots as Looked[]).length, "a small team is all different");
-  await client.call("link.setLook", id, { head: "sprig", palette: "honey" });
+  await client.call("link.setLook", id, { head: "clover", palette: "honey" });
   await until(() => lookOf()?.palette === "honey", "the bot's new look");
-  assert.deepEqual(lookOf(), { head: "sprig", palette: "honey" });
-  await assert.rejects(client.call("link.setLook", "no-such-bot", { head: "sprig", palette: "honey" }), /no longer exists/);
+  assert.deepEqual(lookOf(), { head: "clover", palette: "honey" });
+  await assert.rejects(client.call("link.setLook", "no-such-bot", { head: "clover", palette: "honey" }), /no longer exists/);
   await assert.rejects(client.call("link.setLook", id, { head: "../x", palette: "honey" }), /can't be saved/);
   await assert.rejects(client.call("openLink", "https://example.com"), (error: unknown) => error instanceof LinkError && error.code === "remote" && /phone/.test(error.message));
   await assert.rejects(client.call("addBot", { name: "", role: "", instructions: "", face: "idle" }), /name/);

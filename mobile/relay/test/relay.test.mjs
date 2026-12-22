@@ -1141,11 +1141,15 @@ describe(NODE_RELAY ? "relay (node)" : "relay (wrangler dev)", { timeout: 300_00
   });
 
   it("serves a Botkin's picture for the page, and nothing else from that folder", async () => {
-    const picture = await fetch(base + "/s/botkin/beacon-original.webp");
+    // An older computer's copy still names a retired character: it gets the kept one's picture.
+    const old = await fetch(base + "/s/botkin/beacon-original.webp");
+    assert.equal(old.status, 200);
+    assert.match(old.headers.get("content-type"), /^image\/webp/);
+    const picture = await fetch(base + "/s/botkin/ripple-fern.webp");
     assert.equal(picture.status, 200);
     assert.match(picture.headers.get("content-type"), /^image\/webp/);
     assert.equal(Buffer.from(await picture.arrayBuffer()).subarray(8, 12).toString("latin1"), "WEBP");
-    for (const p of ["/s/botkin/layers/beacon-accent.webp", "/s/botkin/nobody-original.webp", "/s/botkin/.assetsignore", "/s/botkin/"]) {
+    for (const p of ["/s/botkin/layers/ripple-accent.webp", "/s/botkin/nobody-original.webp", "/s/botkin/.assetsignore", "/s/botkin/"]) {
       const answer = await rawGet(p);
       assert.ok(answer.status === 404 || !/^image\//.test(answer.headers["content-type"] ?? ""), p);
     }

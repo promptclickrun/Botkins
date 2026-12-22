@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { b64u, newKeyPair, random, unb64u } from "./crypto.mjs";
 import { DEFAULT_RELAY_URL, newRelayKey, validRelayKey } from "./relay.mjs";
 import { cleanAvatars, defaultTeam, expandedRole } from "./team.mjs";
-import { headIds as HEADS } from "./botkin-heads.mjs";
+import { headIds as HEADS, isRetiredHead, keptLook } from "./botkin-heads.mjs";
 
 export const DEFAULT_PORT = 47610;
 /** Who set the screen's level from a phone, as it is saved: { deviceId, name, at }, or null when it is not that. */
@@ -70,7 +70,9 @@ export const LOOK_EYES = ["oval", "button", "smile", "sleepy", "wink", "curious"
  *   { head, palette: "custom", colors }       its own colors: [shell, accent, faceplate, eyes], each "#rrggbb"
  * `colors` is kept only with the palette "custom", and "custom" always has it.
  */
-export function cleanLook(look) {
+export function cleanLook(given) {
+  // A retired character, from an older app or an old file, is saved as the one drawn in its place.
+  const look = keptLook(given);
   const id = (value) => (typeof value === "string" && /^[a-z0-9-]{1,40}$/.test(value) ? value : null);
   const head = isFaceId(look?.head) ? look.head : id(look?.head);
   const palette = id(look?.palette);
@@ -137,6 +139,8 @@ export class LinkStore {
           // A device paired before kinds were kept has none: it gets the one its platform makes it.
           devices: Array.isArray(saved.devices) ? saved.devices.filter((d) => d?.id && d.publicKey).map((d) => ({ ...d, kind: deviceKind(d.kind, d.platform), ...(typeof d.memberId === "string" && d.memberId ? { memberId: d.memberId } : {}) })) : [],
           looks: saved.looks && typeof saved.looks === "object" ? saved.looks : {},
+          // What bots had before their retired characters were replaced (syncLooks). Nothing draws it.
+          ...(saved.oldLooks && typeof saved.oldLooks === "object" && { oldLooks: saved.oldLooks }),
           screen: SCREEN_MODES.includes(saved.screen) ? saved.screen : "off",
           // The phone that last set the level from afar (a headless host), or nothing when it was set here.
           screenSetBy: setBy(saved.screenSetBy),
@@ -226,7 +230,7 @@ export class LinkStore {
   save() {
     // A store that couldn't open its key never overwrites the file it failed to read.
     if (this.data.locked) return;
-    const { keys, serverId, port, enabled, name, devices, looks, screen, screenSetBy, relay, push, sources, profiles, team } = this.data;
+    const { keys, serverId, port, enabled, name, devices, looks, oldLooks, screen, screenSetBy, relay, push, sources, profiles, team } = this.data;
     const secret = b64u(keys.privateKey);
     const body = {
       version: 1,
@@ -239,6 +243,7 @@ export class LinkStore {
       name,
       devices,
       looks,
+      ...(oldLooks && { oldLooks }),
       screen,
       ...(screenSetBy && { screenSetBy }),
       push,
@@ -430,8 +435,12 @@ export class LinkStore {
     const looks = { ...this.data.looks };
     let changed = false;
     for (const id of Object.keys(looks)) {
-      if (known.has(id)) continue;
-      delete looks[id];
+      if (!known.has(id)) delete looks[id];
+      else if (isRetiredHead(looks[id]?.head)) {
+        // Replaced once. What the bot had is kept, undrawn.
+        this.data.oldLooks = { ...this.data.oldLooks, [id]: this.data.oldLooks?.[id] ?? looks[id] };
+        looks[id] = keptLook(looks[id]);
+      } else continue;
       changed = true;
     }
     for (const id of botIds) {

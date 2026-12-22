@@ -11,7 +11,7 @@ import { askDetail, askOf, BOT_NAME_MAX, botCard, CARD_ENVELOPE, CARD_HEARTBEAT_
 import { buildPushKeyEntries, collectPushPairings } from "../src/state/pushKeys";
 import { newKeyPair, b64u } from "../src/link/crypto";
 import { pushKeyOf } from "../src/link/client";
-import { originalHeadIds } from "../link-host/botkin-heads.mjs";
+import { defaultLook as appsLook } from "../link-host/botkin-heads.mjs";
 import { baseParts } from "../link-host/parts.mjs";
 import { scopePartsForHost } from "../src/state/unified";
 import { looksDangerous } from "../src/features/chat/request/logic";
@@ -675,11 +675,9 @@ test("a member's phone never gets the owner's private chats: not as a row, a tit
 });
 
 test("the cards' default look is the apps' own (src/data/botLook.ts, defaultLook)", () => {
-  // The apps' rule, written out: src/data/botLook.ts loads pictures, so a Node test can't import it.
-  const hash = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
-  for (const id of ["patch", "mira", "b-1", ""]) assert.deepEqual(defaultLook(id), { head: originalHeadIds[hash(id) % originalHeadIds.length], palette: "original" });
+  assert.equal(defaultLook, appsLook);
   const source = readFileSync(new URL("../src/data/botLook.ts", import.meta.url), "utf8");
-  assert.ok(source.includes("(sum * 31 + char.charCodeAt(0)) >>> 0, 7)") && source.includes("originalHeadIds[hash(botId) % originalHeadIds.length]"), "the apps' rule is still this one");
+  assert.match(source, /import \{ defaultLook, [^}]*\} from "\.\.\/\.\.\/link-host\/botkin-heads\.mjs";/, "the apps take the same rule");
 });
 
 // ── What the widget extension decodes (targets/widgets) ────────────────────────────────────────

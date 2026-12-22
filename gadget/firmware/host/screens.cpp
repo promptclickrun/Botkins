@@ -101,9 +101,9 @@ int main(int argc, char** argv) {
   }
 
   const FaceSet tidepool = load_faces(faces_dir + "/tidepool");
-  const FaceSet spool = load_faces(faces_dir + "/spool");
+  const FaceSet dune = load_faces(faces_dir + "/dune");
   const FaceSet partial = load_faces(faces_dir + "/tidepool", {"listening", "working"});
-  if (tidepool->size() != 7 || spool->empty()) {
+  if (tidepool->size() != 7 || dune->empty()) {
     std::fprintf(stderr, "faces missing in %s\n", faces_dir.c_str());
     return 1;
   }
@@ -172,8 +172,8 @@ int main(int argc, char** argv) {
   // Faces.
   add("missing-face", [&](View& v) { v.faces = partial; v.look = "tidepool-partial"; v.listening = true; });
   add("no-faces", [](View& v) { v.faces = nullptr; v.look.clear(); });
-  add("spool-ready", [&](View& v) { v.bot = "Spool"; v.look = "spool"; v.faces = spool; });
-  add("spool-speaking", [&](View& v) { v.bot = "Spool"; v.look = "spool"; v.faces = spool; v.speaking = true; v.text = "Your mix is ready: three tracks, forty minutes, no repeats."; });
+  add("dune-ready", [&](View& v) { v.bot = "Dune"; v.look = "dune"; v.faces = dune; });
+  add("dune-speaking", [&](View& v) { v.bot = "Dune"; v.look = "dune"; v.faces = dune; v.speaking = true; v.text = "Your mix is ready: three tracks, forty minutes, no repeats."; });
   HomeOptions dim;
   dim.dimmed = true;
   add("dimmed", [](View&) {}, dim);

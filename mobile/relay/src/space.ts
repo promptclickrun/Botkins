@@ -7,6 +7,18 @@
 // copy in the browser with the key in the link's fragment, which a browser never sends anywhere.
 
 import { hex } from "./pure.ts";
+import { keptLook } from "../../link-host/botkin-heads.mjs";
+
+/**
+ * The picture under `/s/botkin/` for one an older computer's copy still asks for by a retired
+ * character's name: the kept character's file. Null for any other name.
+ */
+export function keptPicture(name: string): string | null {
+  const match = /^([a-z]+)-([a-z]+)\.webp$/.exec(name);
+  const look = match && { head: match[1]!, palette: match[2]! };
+  const kept = look && keptLook(look);
+  return kept && kept !== look ? `${kept.head}-${kept.palette}.webp` : null;
+}
 
 /**
  * What a custom view may do. The same policy the phone gives one (FRAME_CSP in mobile/src/ui/frame.ts;

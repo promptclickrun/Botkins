@@ -9,6 +9,7 @@ import type { ReactNode, Ref } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { isConnected, useProviders } from "./providers";
 import "./firstrun.css";
+import { BrandTrio } from "./BrandBots";
 
 /** The other ways to use Botkins here, as src/SetupChoice.tsx names them. */
 export type OtherPath = "phone" | "computer" | "team" | "node";
@@ -86,7 +87,10 @@ export function FirstRunFrame({
               );
             })}
           </ol>
-          <img className="firstrun-art" src="./welcome.jpg" alt="" />
+          <div className="firstrun-art" aria-hidden="true">
+            <BrandTrio heads={["wisp", "dune", "ripple"]} size={64} />
+            <BrandTrio heads={["orbit", "mallow", "clover"]} size={96} />
+          </div>
         </aside>
         <section className="firstrun-main">
           <header className="firstrun-panel-head">
