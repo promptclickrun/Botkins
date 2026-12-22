@@ -3,18 +3,21 @@
 import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 import type { InstalledPiPackage } from "@/link/types";
-import { useCan, useCapability, useOnline } from "@/state/hooks";
+import { useHostView } from "@/features/settings/useFleet";
+import { useCan, useHostCapability } from "@/state/hooks";
 import { api } from "@/state/link";
 import { useApp } from "@/state/store";
+import { installHost } from "@/state/unified";
 import { Button, Group, Label, Row, T, useOnShow } from "@/ui";
 import { shownText } from "@/ui/shownText";
 
-export function InstalledPiPackages() {
-  const pairing = useApp((state) => state.pairing);
-  const supported = useCapability("pi-packages-v1");
-  const online = useOnline();
-  if (!online || !supported || !pairing) return null;
-  return <Packages key={pairing.serverId} host={pairing.serverId} hostName={pairing.name} />;
+/** `refreshed` counts the page's pull downs: each one reads the list again. The computer is the one the page's plugins are on. */
+export function InstalledPiPackages({ refreshed }: { refreshed: number }) {
+  const host = useApp(installHost);
+  const { parts, link } = useHostView(host ?? "");
+  const supported = useHostCapability("pi-packages-v1", host);
+  if (!host || link !== "online" || !supported) return null;
+  return <Packages key={host} host={host} hostName={parts.meta?.name?.trim() || "your computer"} refreshed={refreshed} />;
 }
 
 const confirmed = (title: string, text: string, action: string, destructive = false) =>
@@ -30,19 +33,21 @@ const confirmed = (title: string, text: string, action: string, destructive = fa
     ),
   );
 
-function Packages({ host, hostName }: { host: string; hostName: string }) {
+function Packages({ host, hostName, refreshed }: { host: string; hostName: string; refreshed: number }) {
   const shown = useOnShow();
   const canManage = useCan("plugins", "manage");
   const canUninstall = useCan("plugins", "uninstall");
-  const removable = useCapability("pi-packages-remove-v1");
+  const removable = useHostCapability("pi-packages-remove-v1", host);
   const [revision, setRevision] = useState(0);
   const [installed, setInstalled] = useState<InstalledPiPackage[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const sameHost = () => useApp.getState().pairing?.serverId === host && useApp.getState().link === "online";
+  // The computer can change while a question is open: the answer was about this one.
+  const sameHost = () => installHost(useApp.getState()) === host;
   useEffect(() => {
     if (!shown) return;
     let live = true;
+    setError("");
     api["piPackages.list"]().then(
       (next) => {
         if (live) setInstalled(next);
@@ -54,7 +59,7 @@ function Packages({ host, hostName }: { host: string; hostName: string }) {
     return () => {
       live = false;
     };
-  }, [shown, revision]);
+  }, [shown, revision, refreshed]);
   async function run(pkg: InstalledPiPackage, ask: (() => Promise<boolean>) | undefined, act: () => Promise<unknown>) {
     setBusy(pkg.name);
     setError("");

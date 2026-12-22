@@ -30,6 +30,7 @@ export default function PiPackages({ state, refreshed }: { state: State; refresh
   useEffect(() => {
     if (!supported) return;
     let live = true;
+    setError("");
     api["piPackages.list"]().then(
       (next) => {
         if (live) setInstalled(next);
