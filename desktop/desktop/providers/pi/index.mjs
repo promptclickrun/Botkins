@@ -1349,7 +1349,7 @@ export class PiProvider extends ModelProvider {
     this.plans = new Map();
     // Botkins session id → { rpc, ref, key, file, folder, session, timer, plan, state }: one process per conversation.
     this.live = new Map();
-    this.packages = packages ?? new PiPackages({ dataDir: this.dataDir, install: (source, dir) => this.installPackage(source, dir) });
+    this.packages = packages ?? new PiPackages({ dataDir: this.dataDir });
     this.cliResolver = new ProviderCli({
       command: this.program.binary, dataDir, env, launcher, override: () => this.binary,
       bundled: () => this.bundled === undefined ? bundledPi() : this.bundled,
@@ -1388,18 +1388,6 @@ export class PiProvider extends ModelProvider {
       this.tmpReady = true;
     }
     return process.platform === "win32" ? { TMP: tmp, TEMP: tmp } : { TMPDIR: tmp };
-  }
-  async installPackage(source, dir) {
-    const file = await this.locate();
-    if (!file) throw new Error("Install Pi on this computer in Settings › General › Harness first.");
-    const env = await this.cliResolver.environment({
-      ...this.tmpEnv(), PI_CODING_AGENT_DIR: dir, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
-      // Older Pi versions can ask npm for a global install. Keep that prefix inside staging too.
-      npm_config_prefix: join(dir, "npm"), npm_config_registry: "https://registry.npmjs.org",
-    });
-    const start = launcher(file, ["install", source, "--no-approve"]);
-    const result = await run(start.file, start.args, { cwd: dir, env: { ...env, ...start.env }, timeoutMs: 120000 });
-    if (result.code !== 0) throw new Error("Pi couldn't install the package. " + (result.stderr || result.stdout).trim().slice(-600));
   }
   /**
    * Where the program is: the copy of Pi that ships with Botkins, which this adapter is built and
