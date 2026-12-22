@@ -22,7 +22,6 @@ export function AttachRepo({ channelId, value, change, branches, follow, busy }:
   branches?: string[]; follow?: (branch: string) => void;
 }) {
   const [offered, setOffered] = useState<string[]>([]);
-  const [base, setBase] = useState("");
   useEffect(() => {
     let live = true;
     // Without a sign-in there is nothing to offer, and a typed name still works.
@@ -36,23 +35,31 @@ export function AttachRepo({ channelId, value, change, branches, follow, busy }:
         <input list="channel-repositories" value={value} disabled={busy} placeholder="owner/repo or a GitHub link" maxLength={512} spellCheck={false} onChange={(e) => change(e.target.value)} />
       </label>
       <datalist id="channel-repositories">{offered.map((name) => <option key={name} value={name} />)}</datalist>
-      {branches ? (
-        <>
-          <p className="channel-hint" role="alert">{branches.length
-            ? "This repository has no main branch, so the channel can’t follow it the usual way. Choose the branch it should stay current with."
-            : "This repository has no branches yet. Push a first commit, then connect it."}</p>
-          {branches.length > 0 && (
-            <span className="channel-line">
-              <select aria-label="Branch to follow" value={base} disabled={busy} onChange={(e) => setBase(e.target.value)}>
-                <option value="" disabled>Choose a branch</option>
-                {branches.map((name) => <option key={name}>{name}</option>)}
-              </select>
-              <button type="button" className="face-pill" data-primary="" disabled={busy || !base} onClick={() => follow?.(base)}>Follow {base || "branch"}</button>
-            </span>
-          )}
-        </>
-      ) : <p className="channel-hint">{REPO_POLICY}</p>}
+      {branches ? <BranchChoice branches={branches} busy={busy} follow={(branch) => follow?.(branch)} /> : <p className="channel-hint">{REPO_POLICY}</p>}
     </div>
+  );
+}
+
+/** A repository without the branch to follow: the owner names another one, which nothing here picks for them. */
+function BranchChoice({ branches, busy, follow, missing = "main" }: { branches: string[]; busy: boolean; follow: (branch: string) => void; missing?: string }) {
+  const [base, setBase] = useState("");
+  // The branch chosen for one repository says nothing about the next.
+  const chosen = branches.includes(base) ? base : "";
+  return (
+    <>
+      <p className="channel-hint" role="alert">{branches.length
+        ? "This repository has no " + missing + " branch, so the channel can’t follow it the usual way. Choose the branch it should stay current with."
+        : "This repository has no branches yet. Push a first commit, then connect it."}</p>
+      {branches.length > 0 && (
+        <span className="channel-line">
+          <select aria-label="Branch to follow" value={chosen} disabled={busy} onChange={(e) => setBase(e.target.value)}>
+            <option value="" disabled>Choose a branch</option>
+            {branches.map((name) => <option key={name}>{name}</option>)}
+          </select>
+          <button type="button" className="face-pill" data-primary="" disabled={busy || !chosen} onClick={() => follow(chosen)}>Follow {chosen || "branch"}</button>
+        </span>
+      )}
+    </>
   );
 }
 
@@ -79,6 +86,8 @@ export function ChannelRepo({ channelId, repo, lead, openChat }: { channelId: st
     try { await what(); } catch (e) { setError(said(e)); } finally { setBusy(false); }
   };
   const connect = (base?: string) => run(async () => setBranches(await attach(channelId, name.trim(), base)));
+  // The base is gone, or the checkout is: connecting again names the branches there are, or makes the checkout anew.
+  const again = (base: string) => run(async () => setBranches(await attach(channelId, repo!.repository, base)));
   const status = repo && repoStatus(repo);
   const syncing = repo?.state === "syncing";
   return (
@@ -113,6 +122,9 @@ export function ChannelRepo({ channelId, repo, lead, openChat }: { channelId: st
               if (await dialogs.ask({ title: "Accept the new history?", body: "The commits made in this channel move onto the new origin/" + repo.base + ". Each branch as it was is kept.", confirm: "Accept new history" }))
                 void run(() => api["channelWork.syncRepo"](channelId, true));
             }}>Accept new history</button>}
+            {repo.pause.reason === "base" && (branches ? <BranchChoice branches={branches} busy={busy || syncing} missing={repo.base} follow={(branch) => void again(branch)} />
+              : <button type="button" className="face-pill" disabled={busy || syncing} onClick={() => void again(repo.base)}>Choose a branch</button>)}
+            {repo.pause.reason === "missing" && <button type="button" className="face-pill" disabled={busy || syncing} onClick={() => void again(repo.base)}>Connect again</button>}
           </Pause>}
           <p className="channel-quiet">{REPO_POLICY}</p>
           <span className="channel-buttons">

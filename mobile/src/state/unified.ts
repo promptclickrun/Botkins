@@ -1179,6 +1179,8 @@ export function scopeProjectChannel(p: any, s: (id: string) => string) {
 }
 /** What a channel call answers, with its computer's bots and chats scoped. */
 export function scopeChannelAnswer(method: string, result: any, s: (id: string) => string): any {
+  // The names of repositories are no ids of that computer.
+  if (method === "channelWork.repositories") return result;
   if (typeof result === "string") return s(result);
   if (Array.isArray(result)) return result.map((e: any) => typeof e === "string" ? e : ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
   if (!result || typeof result !== "object") return result;
@@ -1663,6 +1665,7 @@ export function routeMobileCall(
 export function rescopeMobileResult<T>(method: string, result: T, hostId: string, primaryId: string | null): T {
   if (!result || hostId === primaryId) return result;
   const s = (id: string) => idForHost(hostId, id, primaryId);
+  if (CHANNEL_WORK_METHODS.includes(method)) return scopeChannelAnswer(method, result, s) as T;
   if (typeof result === "string") {
     return (STRING_ID_METHODS.has(method) ? s(result) : result) as unknown as T;
   }
@@ -1736,7 +1739,6 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
     if (Array.isArray(res.notes)) return Object.assign({}, result, { notes: res.notes.map(scopeNote) },
       Array.isArray(res.related) ? { related: res.related.map(scopeNote) } : {});
   }
-  if (CHANNEL_WORK_METHODS.includes(method)) return scopeChannelAnswer(method, result, s) as T;
   if (method === "saveProjectNote" || method === "resolveProjectNote") return scopeNote(result) as T;
   if (method === "artifacts.list" || method === "artifacts.resolve" || method === "projectArtifacts") {
     const res = result as Record<string, unknown>;

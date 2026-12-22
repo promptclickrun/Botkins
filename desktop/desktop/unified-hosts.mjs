@@ -35,6 +35,8 @@ export function scopeProjectChannel(p, s) {
 }
 /** What a channel call answers, with its computer's bots and chats scoped. */
 export function scopeChannelAnswer(method, result, s) {
+  // The names of repositories are no ids of that computer.
+  if (method === "channelWork.repositories") return result;
   if (typeof result === "string") return s(result);
   if (Array.isArray(result)) return result.map((e) => ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
   if (!result || typeof result !== "object") return result;

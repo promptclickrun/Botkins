@@ -275,6 +275,9 @@ test("with several computers, a channel's calls go to its own and come back with
   assert.deepEqual(routeUnifiedCall("channelWork.saveGoal", [channel, { text }]).args, ["p1", { text }], "its words choose no computer");
   const repo = rescopeResult("channelWork.syncRepo", "srv-a", { repository: "acme/site", base: "main", branches: [{ chatId: "c1", botId: "b1", branch: "x", state: "synced" }] });
   assert.equal(repo.branches[0].chatId, scopeId("srv-a", "c1"));
+  assert.deepEqual(rescopeResult("channelWork.repositories", "srv-a", ["acme/site"]), ["acme/site"], "repository names stay names");
+  const [entry] = rescopeResult("channelWork.history", "srv-a", [{ id: "h", what: "details", author: { kind: "bot", id: "b1", name: "Nova" }, before: { leadId: "b2" }, after: { leadId: "b1" } }]);
+  assert.deepEqual([entry.author.id, entry.after.leadId, entry.id], [scopeId("srv-a", "b1"), scopeId("srv-a", "b1"), "h"]);
 });
 
 test("members are bots, people and guests, each its own kind", () => {

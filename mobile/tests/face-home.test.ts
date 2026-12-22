@@ -130,7 +130,7 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(rows().map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
   for (const row of rows()) await act(async () => row.props.onPress());
-  assert.deepEqual(opened, ["all bots", "place chats", "place routines", "place market", "/settings"]);
+  assert.deepEqual(opened, ["all bots", "place projects", "place routines", "place market", "/settings"]);
   assert.equal(closed, 5, "choosing a place closes the menu");
 
   const Limited = load(["chats"], false);

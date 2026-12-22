@@ -486,7 +486,7 @@ test("legacy destination links recheck access and never reopen the card menu", a
     "expo-router": { Redirect: "Redirect", useLocalSearchParams: () => state.routes[state.index].params ?? {} },
     "@/ui": { useShape: () => ({ phoneDock: true }) }, "@/state/hooks": hooks, "./usePlaces": places,
     "./All": "Editor", "@/features/artifacts/ArtifactList": "Files", "@/features/chat/ChatList": "Threads",
-    "@/features/market/Market": "Market", "@/features/projects/Projects": { ProjectsTab: "Projects" },
+    "@/features/market/Market": "Market", "@/features/channels/ChannelsPage": "Projects",
     "@/features/settings/Usage": "Usage", "@/features/spaces/Spaces": "Spaces", "@/features/wiki/Wiki": "Wiki",
     "@/features/work/Activity": "Activity", "@/features/work/TasksPage": "OwnerTasks", "@/features/work/TeamWork": "Shared",
     "@/features/work/Work": { RoutinesPage: "Routines" },

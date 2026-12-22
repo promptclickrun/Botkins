@@ -415,6 +415,7 @@ function makePhoneTestEnv(options: {
       useTheme: () => ({ colors: { info: "#0aa", accent: "#36f" } }),
     },
     "./ProjectFolders": { FolderChoice: () => null },
+    "@/features/channels/ChannelFrame": { ChannelFrame: stub("ChannelFrame"), ChannelRoute: stub("ChannelRoute") },
   };
 
   return { imports, alerts, apiCalls, getLastPan: () => lastPanConfig };
