@@ -1,6 +1,6 @@
 // Every affected renderer needs a changed proof record. Approval belongs to the PR head,
 // not a flag a contributor can put in that record. Run from the repository root.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
@@ -73,4 +73,25 @@ export async function checkPullRequest(changed) {
     "Waiting for Alfie / card review on this exact head. Re-run Tests after review.",
   );
   return true;
+}
+
+/**
+ * Runs every script, also after one fails, and says which failed and why. `each` and `total` are in
+ * milliseconds: a script that hangs is stopped, so the ones after it still get their turn.
+ */
+export function runScripts(scripts, { each, total, env }) {
+  const end = Date.now() + total;
+  const failed = [];
+  for (const script of scripts) {
+    const started = Date.now();
+    if (started >= end) {
+      failed.push(script + " (not run: out of time)");
+      continue;
+    }
+    const { status, signal, error } = spawnSync(process.execPath, [script], { stdio: "inherit", timeout: Math.min(each, end - started), killSignal: "SIGKILL", env: env(script) });
+    const seconds = Math.round((Date.now() - started) / 1000);
+    console.log(`${script}: ${status === 0 ? "passed" : "failed"} in ${seconds} s`);
+    if (status !== 0) failed.push(`${script} (${error?.code === "ETIMEDOUT" ? `stopped after ${seconds} s` : signal ?? `exit ${status}`})`);
+  }
+  return failed;
 }
