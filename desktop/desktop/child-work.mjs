@@ -2,7 +2,10 @@ import { onToolResponse } from "./tool-delivery.mjs";
 import { canonicalModelId } from "./model-ids.mjs";
 
 // The validated outside request follows the work, independently of the bot that wrote a handoff.
-export const agentOriginOf = (turn) => turn?.agentOrigin ?? (turn?.from?.kind === "agent" ? turn.from : undefined);
+// A guest of a channel (desktop/guests.mjs) is an outside request too: every limit on one holds for the other.
+export const agentOriginOf = (turn) => turn?.agentOrigin ?? (turn?.from?.kind === "agent" || turn?.from?.kind === "guest" ? turn.from : undefined);
+/** The guest whose message started this turn, or undefined. */
+export const guestOf = (turn) => { const from = agentOriginOf(turn); return from?.kind === "guest" ? from : undefined; };
 
 // A chat owns child work. Provider sessions and stop handles never enter the workspace file.
 export class ChildWork {

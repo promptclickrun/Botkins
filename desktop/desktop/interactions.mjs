@@ -262,6 +262,16 @@ export class Interactions {
       this.entries.set(view.id, { chat, task: null, view: { ...restoredQuestion(view), detached: true }, resolve() {}, detached: true });
     }
   }
+  /** Something a guest asked for (desktop/guests.mjs): the owner's to decide. It waits like any question whose turn is over. */
+  guestAsk(chat, view) {
+    const id = randomUUID();
+    const entry = { chat, task: null, view: { ...view, id, time: Date.now(), detached: true }, resolve() {}, detached: true };
+    this.entries.set(id, entry);
+    this.ws.save();
+    this.ws.notify();
+    this.ws.events?.emit("request", entry.view);
+    return id;
+  }
   /** The requests still open that were asked in a turn, a detached question among them. */
   openFor(task) {
     return [...this.entries.values()].filter((entry) => entry.task === task).map((entry) => entry.view);
@@ -421,7 +431,8 @@ export class Interactions {
     if (entry.detached) {
       // Its turn is over: a dismissal just closes the card, and an answer is the person's next message, quoting the question.
       // The answer is delivered before the card goes, so one that can't be sent leaves the question open.
-      if (answer.action !== "cancel") this.ws.answerDetached(view, answer.value, person);
+      if (view.guestAsk && person !== "owner") throw new Error("Only the owner can answer what a guest asked for.");
+      if (answer.action !== "cancel" && !(view.guestAsk && answer.value === "Not now")) this.ws.answerDetached(view, answer.value, person);
       this.entries.delete(id);
       this.ws.save();
       return;
@@ -550,7 +561,7 @@ export class Interactions {
       (mode === "all" ||
         // YOLO is per chat: only a coding chat set to YOLO, whose folder still exists, runs without asking.
         // External channel chats never auto-approve via YOLO. A request to leave or loosen the sandbox still asks.
-        (!chat.channel && chat.mode === "yolo" && !!this.ws.projects?.folderFor(chat) && !request.sandboxEscape) ||
+        (!chat.channel && chat.mode === "yolo" && !this.ws.guests?.tainted(chat) && !!this.ws.projects?.folderFor(chat) && !request.sandboxEscape) ||
         (mode === "read" && request.readOnly && !request.sandboxEscape) ||
         (key && chat.approvals?.includes(key)))
     )

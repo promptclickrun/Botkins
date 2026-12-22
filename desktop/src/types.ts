@@ -33,6 +33,7 @@ export type {
   ExternalSetupPrefs,
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { GuestLink, GuestLinks, GuestPatch, GuestPreview, MadeGuestLink } from "./shared/guests";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 import type { TaskMessageFields } from "./shared/taskChatCard";
@@ -409,7 +410,11 @@ export type AgentMessageFrom = {
   via: "external";
 };
 /** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
-export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** Someone who opened a channel's guest link ("channel-guests-v1"). `id` is theirs in that link alone. */
+export type GuestMessageFrom = { kind: "guest"; id: string; linkId: string; name: string };
+/** What nobody typed: a bot's or an outside agent's message. */
+export type DeliveredFrom = BotMessageFrom | AgentMessageFrom;
+export type MessageFrom = DeliveredFrom | GuestMessageFrom;
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
@@ -2496,6 +2501,13 @@ declare global {
       /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
       saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
       resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
+      /** A channel's guest links ("channel-guests-v1", shared/guests.ts): the owner's alone. */
+      guestLinks(channel: string): Promise<GuestLinks>;
+      createGuestLink(channel: string, input?: GuestPatch): Promise<MadeGuestLink>;
+      updateGuestLink(channel: string, id: string, patch: GuestPatch): Promise<GuestLink>;
+      renewGuestLink(channel: string, id: string): Promise<MadeGuestLink>;
+      turnOffGuestLink(channel: string, id: string): Promise<GuestLink>;
+      previewGuests(channel: string): Promise<GuestPreview>;
       addTodo(projectId: string, text: string): Promise<string>;
       updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): Promise<void>;
       deleteTodo(projectId: string, todoId: string): Promise<void>;

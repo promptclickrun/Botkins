@@ -187,9 +187,13 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   if (client && state.pairing?.serverId === serverId) return { pairing: state.pairing, link: state.link, route: state.route, parts: state.parts as Partial<Parts> };
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
+const GUEST_CALLS = new Set(["guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests"]);
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
   if ((method === "createTopicChannel" || method === "updateTopicChannel") && !caps?.includes("topic-channel-v1")) {
     return { args, reject: new LinkError("remote", "Update Botkins on that computer to use channels.") };
+  }
+  if (GUEST_CALLS.has(method) && !caps?.includes("channel-guests-v1")) {
+    return { args, reject: new LinkError("remote", "Update Botkins on that computer to invite guests.") };
   }
   if (PERSONALITY_CALLS.has(method) && !caps?.includes("personalities-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to use personalities.") };
