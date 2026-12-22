@@ -3,7 +3,7 @@
 // sign-in that is interrupted and resumed, and removal. Light and dark, wide and narrow.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
 
@@ -129,7 +129,12 @@ try {
   await chooser.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(await calls(), []);
   await issues.getByRole("button", { name: "Choose bots" }).click();
-  await chooser.getByText("Moss", { exact: true }).click();
+  // Everyone has it, so the bots are listed once "All bots" is off.
+  await expect(chooser.getByRole("checkbox", { name: /^All bots/ })).toBeChecked();
+  await chooser.getByRole("checkbox", { name: /^All bots/ }).uncheck();
+  await chooser.getByRole("checkbox", { name: "Violet", exact: true }).check();
+  await chooser.getByRole("checkbox", { name: "Bay", exact: true }).check();
+  await expect(chooser.getByRole("checkbox", { name: "Moss", exact: true })).not.toBeChecked();
   await chooser.getByRole("button", { name: "Save" }).click();
   await issues.getByText("Violet and Bay").first().waitFor();
   assert.deepEqual(await calls(), [["bot", "moss", { mcpOff: ["issues"] }]]);

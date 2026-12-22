@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspaceText, seedApp } from "./starter.mjs";
 import { atHome, home } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-secure-ui-"));
@@ -68,7 +68,7 @@ try {
   }, url), true);
   await expect(panel).toHaveCount(0);
   await expect(page.locator("article.user").getByText("Website login · Provided Username, Password")).toBeVisible();
-  assert.doesNotMatch(readFileSync(join(data, "data/workspace.json"), "utf8"), /smoke-only-(user|password)/);
+  assert.doesNotMatch(readPersistedWorkspaceText(join(data, "data")), /smoke-only-(user|password)/);
   console.log("Secure desktop prompt, submission, actual guest inputs and label-only receipt passed.");
 } finally {
   await app?.close();

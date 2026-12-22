@@ -13,12 +13,11 @@
   letter-spacing: -.029em;
 }
 :root :is(.page,.chat-side,.set-page,.md-sheet,.agent-menu,dialog) .group-label,:root .settings-page.settings-study .set-group-label {
-  font-family: var(--font-body);
-  font-weight: 560;
-  color: var(--muted);
-  letter-spacing: -.006em;
-  font-size: .87rem;
-  text-transform: none;
+  font-family: var(--face-display);
+  font-weight: 660;
+  color: var(--ink);
+  letter-spacing: -.01em;
+  font-size: .94rem;
 }
 :root .set-page .set-group > h3, :root .page .page-section > .group-label,
 :root .page .int-grouphead, :root .project-page .group-label {

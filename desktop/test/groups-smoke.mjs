@@ -7,7 +7,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, goHome, home, openBotPage, search } from "./welcome-helper.mjs";
+import { atHome, goHome, home, search } from "./welcome-helper.mjs";
+import { openBotPart } from "./spaces-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-groups-ui-"));
@@ -218,10 +219,10 @@ try {
         "Questions cancelled: " + JSON.stringify(cancelled.map((t) => String(t).slice(0, 80))),
     );
     // A bot's page lists its chats, with the coding chat's folder and a group's members.
-    await openBotPage(page, "Patch");
-    await expect(page.locator(".profile-chats .row-folder").first()).toContainText("repo");
-    await openBotPage(page, "Pip");
-    await expect(page.locator(".profile-chats .row .group-avatars")).toHaveCount(1);
+    await openBotPart(page, "Patch", "Threads");
+    await expect(page.locator(".bot-view-threads .row-folder").first()).toContainText("repo");
+    await openBotPart(page, "Pip", "Threads");
+    await expect(page.locator(".bot-view-threads .group-avatars")).toHaveCount(1);
     await shot("chats-list");
   }
   assert.equal(errors.length, 0, errors.join("\n"));

@@ -140,7 +140,7 @@ try {
   await heading("Create your first bot").waitFor();
   await button("Open Bot Studio").click();
   const studio = page.getByRole("dialog", { name: "Bot Studio" });
-  await studio.getByRole("radio", { name: /^(Pip|Wisp)$/, checked: false }).first().click();
+  await studio.getByRole("radio", { name: /^(Drip|Wisp)$/, checked: false }).first().click();
   await studio.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: /^Start from From scratch/ }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
@@ -229,6 +229,11 @@ try {
   await start("no-agents", "empty-home");
   await heading("Welcome to Botkins").waitFor();
   await setUpHere(page);
+  if (!model) {
+    await stubModels(app, [{ id: "stub-chat", name: "Stub chat", provider: "copilot", providerName: "GitHub Copilot", efforts: [], available: true }]);
+    await page.reload();
+    await setUpHere(page);
+  }
   await button("Continue").click();
   await heading("Create your first bot").waitFor();
   await expect(page.locator(".face-home")).toHaveCount(0);

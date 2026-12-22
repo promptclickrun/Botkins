@@ -81,14 +81,18 @@ export async function home(app, login = "octocat") {
   return page;
 }
 
+// The roster in the window itself. While a face flies to its chat, an inert copy of Home lies over the
+// window (src/face/faceMotion.ts), with the same classes: it is not Home.
+const homeView = (page) => page.locator(".shell").locator(".face-home, .face-page-empty");
+
 /** Home as this window shows it: the roster of bots, or the page that offers a first bot. */
-export const atHome = (page) => page.locator(".face-home, .face-page-empty").first().waitFor({ timeout: 30000 });
+export const atHome = (page) => homeView(page).first().waitFor({ timeout: 30000 });
 
 /** Home, from wherever the window is: the menu has it everywhere else. */
 export async function goHome(page) {
   // Home and every page draw the menu with their content, so a window still opening isn't taken for a page.
   await menuButton(page).waitFor({ timeout: 30000 });
-  if (!(await page.locator(".face-home, .face-page-empty").count())) {
+  if (!(await homeView(page).count())) {
     await openMenu(page);
     await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
   }
@@ -115,7 +119,7 @@ export async function search(page, name) {
   await palette.locator("[role=option]", { has: page.getByText(name, { exact: true }) }).first().click();
 }
 
-const band = (page, name) => page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) });
+const band = (page, name) => page.locator(".shell .face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) });
 
 /** A bot's Main chat, from its band on Home. */
 export async function openBot(page, name) {
