@@ -142,6 +142,12 @@ try {
   await issues.waitFor({ state: "detached" });
   assert.deepEqual(await calls(), [["remove", "issues"]]);
 
+  // A change made somewhere else, as in chat, reads the same here.
+  await line("File Search").getByText("Off", { exact: true }).first().waitFor();
+  await page.evaluate(() => { data.mcpServers.find((item) => item.id === "files").enabled = true; data.bots[1].mcpOff = ["files"]; window.render(); });
+  await line("File Search").getByText("On", { exact: true }).first().waitFor();
+  await line("File Search").getByText("Violet and Moss").first().waitFor();
+
   // A ready-made flow for the chosen bot. One that needs a choice starts paused.
   await tab("Flows").click();
   await page.getByLabel("Who runs it").selectOption("bay");

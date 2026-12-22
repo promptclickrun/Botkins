@@ -192,7 +192,7 @@ export default function MarketAdded({ state, plugins, pluginActions, openSkill, 
       {kinds.map((entry) => <button type="button" key={entry.id} className={kind === entry.id ? "selected" : ""} aria-pressed={kind === entry.id} onClick={() => setKind(entry.id)}>{entry.label}</button>)}
     </div>}
     {!!waiting.length && <Group title="Needs you">{waiting.map(row)}</Group>}
-    {!!rest.length && <Group title={waiting.length ? "Working" : "Added"}>{rest.map(row)}</Group>}
+    {!!rest.length && <Group title="Added">{rest.map(row)}</Group>}
     {!shown.length && <Group><div className="int-empty"><strong>Nothing added yet</strong><p>Bots, skills, apps, plugins and flows you add are listed here.</p><button type="button" className="set-button primary" onClick={browse}>Browse the Marketplace</button></div></Group>}
     {dialogs.node}
     {choosing && <ChooseBots item={choosing} state={state} plugin={choosing.kind === "plugin" ? plugin(choosing) : undefined} close={() => setChoosing(undefined)} save={(scope) => void give(choosing, scope)} />}

@@ -37,7 +37,7 @@
 .market-stuck strong { font: 680 calc(16px * var(--text-scale))/1.25 var(--face-display); }
 .market-stuck small { font-size: calc(13px * var(--text-scale)); overflow-wrap: anywhere; }
 .market-face .flow-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 14px; margin-top: 18px; }
-.market-face .flow-card { display: flex; flex-direction: column; gap: 10px; padding: 20px; border-radius: 22px; background: var(--sunken); }
+.market-face .flow-card { margin: 0; display: flex; flex-direction: column; gap: 10px; padding: 20px; border-radius: 22px; background: var(--sunken); }
 .market-face .flow-card h3 { margin: 0; font: 720 calc(20px * var(--text-scale))/1.15 var(--face-display); letter-spacing: -.02em; }
 .market-face .flow-card p { margin: 0; color: var(--ink-2); }
 .market-face .flow-card ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: calc(12.5px * var(--text-scale)); color: var(--muted); }
