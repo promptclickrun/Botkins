@@ -129,6 +129,11 @@ export class ChannelRepos {
 
   // ── Attaching ──────────────────────────────────────────────────────────────────────────────
 
+  /** The repositories this computer's GitHub sign-in can open, latest first, for a picker. */
+  async available() {
+    const said = await this.ws.jobs?.gh?.(["api", "user/repos?per_page=100&sort=pushed", "--jq", ".[].full_name"], { cwd: this.ws.dir }).catch(() => null);
+    return said?.code === 0 ? said.stdout.split("\n").filter((name) => /^[\w.-]+\/[\w.-]+$/.test(name)) : [];
+  }
   /** The remote's branches. Throws a SyncPause when it can't be read. */
   async branches(repository, url = this.urlOf(repository), cwd = this.ws.dir) {
     try {

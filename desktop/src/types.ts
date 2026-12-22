@@ -2495,6 +2495,7 @@ declare global {
       /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
       saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
       // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs).
+      "channelWork.repositories"(...args: Parameters<ChannelWorkCalls["channelWork.repositories"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.repositories"]>>;
       "channelWork.grow"(...args: Parameters<ChannelWorkCalls["channelWork.grow"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.grow"]>>;
       "channelWork.update"(...args: Parameters<ChannelWorkCalls["channelWork.update"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.update"]>>;
       "channelWork.saveGoal"(...args: Parameters<ChannelWorkCalls["channelWork.saveGoal"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.saveGoal"]>>;

@@ -4325,6 +4325,7 @@ export type Calls = {
   /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
   saveProjectNote(projectId: string, input: NotebookInput): NotebookNote;
   // A channel's shared work ("channel-work-v1"). The first argument is a project's id or a topic channel's.
+  "channelWork.repositories": ChannelWorkCalls["channelWork.repositories"];
   "channelWork.grow": ChannelWorkCalls["channelWork.grow"];
   "channelWork.update": ChannelWorkCalls["channelWork.update"];
   "channelWork.saveGoal": ChannelWorkCalls["channelWork.saveGoal"];

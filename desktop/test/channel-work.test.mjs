@@ -208,16 +208,16 @@ test("the link carries every channel call, the owner's stay the owner's, and a m
   const role = { id: "r", perms: { projects: ["view", "contribute"], agents: ["view"] }, projects: ["p1"], bots: "all" };
   const team = { roles: [role], groups: [{ id: "g1", roleId: "r" }], members: [{ id: "m1", name: "Mira", groupId: "g1" }], chats: {} };
   const member = { kind: "member", memberId: "m1" };
-  const lookups = { projects: [{ id: "p1" }], chats: [], bots: [], tasks: [] };
+  const lookups = { project: [{ id: "p1" }] };
   for (const method of CHANNEL_WORK_METHODS) {
-    const refused = authorize(member, method, ["p1", method.endsWith("Goal") ? { text: "x" } : {}], team, lookups);
+    const refused = authorize(member, team, method, ["p1", method.endsWith("Goal") ? { text: "x" } : {}], lookups);
     if (method === "channelWork.saveGoal" || method === "channelWork.removeGoal") continue;
     assert.ok(refused, method + " is the owner's");
   }
   for (const method of ["channelWork.saveGoal", "channelWork.removeGoal"]) {
-    assert.ok(!authorize(member, method, ["p1", { text: "x" }], team, lookups), method + " in their project");
-    assert.ok(authorize(member, method, ["p2", { text: "x" }], team, lookups), method + " in another project");
-    assert.ok(authorize(member, method, ["topic-chat", { text: "x" }], team, lookups), method + " may not turn a topic channel into a project");
+    assert.equal(authorize(member, team, method, ["p1", { text: "x" }], lookups), "", method + " in their project");
+    assert.ok(authorize(member, team, method, ["p2", { text: "x" }], lookups), method + " in another project");
+    assert.ok(authorize(member, team, method, ["topic-chat", { text: "x" }], lookups), method + " may not turn a topic channel into a project");
   }
   const project = {
     id: "p1", name: "Site", todos: [], goals: [{ id: "g", text: "Ship" }], channelHistory: [1], folder: "/home/me/site", folders: ["/home/me/site"],

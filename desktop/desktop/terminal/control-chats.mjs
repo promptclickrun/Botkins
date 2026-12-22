@@ -802,11 +802,12 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
         case "history": return handlers["channelWork.history"](id);
         case "restore": return handlers["channelWork.restore"](id, input.version);
         case "repo": return project ? workspace.channelRepos.view(project) : null;
+        case "repositories": return handlers["channelWork.repositories"](id);
         case "repo-attach": return handlers["channelWork.attachRepo"](id, { repository: input.repository, ...(input.base !== undefined && { base: input.base }) });
         case "repo-detach": return handlers["channelWork.detachRepo"](id);
         case "repo-sync": return handlers["channelWork.syncRepo"](id, input.accept === true);
         case "repo-resolve": return { chat: await handlers["channelWork.resolveConflict"](id, input.thread) };
-        default: throw new ControlError("Choose goals, goal, goal-remove, lead, brief, history, restore, repo, repo-attach, repo-detach, repo-sync or repo-resolve.", "BAD_ARGUMENT");
+        default: throw new ControlError("Choose goals, goal, goal-remove, lead, brief, history, restore, repo, repo-attach, repo-detach, repo-sync, repo-resolve or repositories.", "BAD_ARGUMENT");
       }
     },
     /** A group chat of 2 to 6 bots, each named once. */

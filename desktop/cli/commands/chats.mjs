@@ -570,7 +570,7 @@ export const chatsCommands = {
           work: {
             summary: "A channel's goals, Lead, Brief, history and GitHub repository",
             usage: "botkins chats channel work <channel> <action> [<value>] [--text <text>] [--done] [--base <branch>] [--accept]",
-            details: "Actions: goals, goal [<goal>], goal-remove <goal>, lead <bot>, brief, history, restore <version>, repo, repo-attach <owner/repo>, repo-detach, repo-sync, repo-resolve <thread id>.",
+            details: "Actions: goals, goal [<goal>], goal-remove <goal>, lead <bot>, brief, history, restore <version>, repo, repositories, repo-attach <owner/repo>, repo-detach, repo-sync, repo-resolve <thread id>.",
             options: {
               text: { type: "string", value: "text", about: "The goal's or the Brief's words" },
               done: { type: "boolean", about: "The goal is reached" },

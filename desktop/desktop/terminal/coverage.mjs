@@ -142,6 +142,7 @@ export const WORKSPACE = {
   setChatProject: cmd("chats project"),
   createTopicChannel: cmd("chats channel create"),
   updateTopicChannel: cmd("chats channel edit"),
+  "channelWork.repositories": cmd("chats channel work"),
   "channelWork.grow": cmd("chats channel work"),
   "channelWork.update": cmd("chats channel work"),
   "channelWork.saveGoal": cmd("chats channel work"),

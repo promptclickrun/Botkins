@@ -48,6 +48,8 @@ export const isConflict = <T,>(answer: unknown): answer is Conflict<T> => !!answ
 
 /** The calls, the same on both apps. `ref` is a channel's id. */
 export type ChannelWorkCalls = {
+  /** The repositories this computer's GitHub sign-in can open, latest first. Empty when it isn't signed in. */
+  "channelWork.repositories"(ref: string): string[];
   "channelWork.grow"(ref: string): string;
   "channelWork.update"(ref: string, patch: Partial<ChannelDetails>, base?: Partial<ChannelDetails>): ChannelDetails | Conflict<ChannelDetails>;
   "channelWork.saveGoal"(ref: string, input: { id?: string; text?: string; done?: boolean; base?: number }): ChannelGoal | Conflict<ChannelGoal>;

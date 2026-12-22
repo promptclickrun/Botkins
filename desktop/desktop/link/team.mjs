@@ -455,6 +455,7 @@ const POLICY = {
   // A channel's shared work ("channel-work-v1"): its goals like a project's to-dos, the rest the owner's.
   "channelWork.saveGoal": ["projects", "contribute"],
   "channelWork.removeGoal": ["projects", "contribute"],
+  "channelWork.repositories": "owner",
   "channelWork.grow": "owner",
   "channelWork.update": "owner",
   "channelWork.saveBrief": "owner",

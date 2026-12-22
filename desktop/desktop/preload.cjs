@@ -314,6 +314,7 @@ for (const name of [
   "projectArtifacts",
   "projectNotebook",
   "saveProjectNote",
+  "channelWork.repositories",
   "channelWork.grow",
   "channelWork.update",
   "channelWork.saveGoal",

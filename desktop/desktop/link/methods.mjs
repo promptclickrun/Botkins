@@ -125,11 +125,11 @@ export const PIPELINE_METHODS = ["taskPipelines", "saveTaskPipeline", "deleteTas
 export const PROJECT_NOTEBOOK = "project-notebook-v1";
 /**
  * The shared work of a channel ("channel-work-v1"; desktop/channel-work.mjs). The first argument is always the channel:
- * a project's id, or a topic channel's chat id. A change that started from something else than what is there now
+ * a project's id, or a topic channel's chat id (for `repositories`, which has no channel yet, any id of that computer). A change that started from something else than what is there now
  * answers `{ conflict: { current } }` and writes nothing.
  */
 export const CHANNEL_WORK = "channel-work-v1";
-export const CHANNEL_WORK_METHODS = ["grow", "update", "saveGoal", "removeGoal", "saveBrief", "history", "restore", "attachRepo", "detachRepo", "syncRepo", "resolveConflict"].map((name) => "channelWork." + name);
+export const CHANNEL_WORK_METHODS = ["repositories", "grow", "update", "saveGoal", "removeGoal", "saveBrief", "history", "restore", "attachRepo", "detachRepo", "syncRepo", "resolveConflict"].map((name) => "channelWork." + name);
 export const NOTEBOOK_METHODS = ["projectNotebook", "saveProjectNote", "resolveProjectNote"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];

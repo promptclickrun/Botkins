@@ -1616,6 +1616,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     removeProjectArtifact: (projectId, artifactId) => workspace.projects.removeArtifact(projectId, artifactId),
     projectArtifacts: (projectId) => workspace.projects.artifacts(projectId),
     // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs). `person` is who a paired device calls for.
+    "channelWork.repositories": () => workspace.channelRepos.available(),
     "channelWork.grow": (ref) => workspace.channelWork.grow(ref),
     "channelWork.update": (ref, patch, base, person = "owner") => workspace.channelWork.update(ref, patch, base, person),
     "channelWork.saveGoal": (ref, input, person = "owner") => workspace.channelWork.saveGoal(ref, input, person),
