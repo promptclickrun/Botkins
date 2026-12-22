@@ -28,7 +28,7 @@ export const FRAME_CSP = [
   "object-src 'none'",
 ].join("; ");
 
-const PAGE_HEADERS = {
+export const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",

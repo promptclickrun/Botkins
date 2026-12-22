@@ -20,7 +20,7 @@ function load({ canGoBack = true, font = true } = {}) {
       useTheme: () => ({ colors: { accent: "#111111" }, dark: false }),
     },
     "./FaceMenu": { FaceMenu: "FaceMenu", useFaceFont: () => font ? "Gabarito-ExtraBold" : undefined },
-    "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router } }),
+    "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
   });
   return { FacePage, went };
 }

@@ -370,6 +370,12 @@ export const WORKSPACE = {
   deleteNote: cmd("notes remove"),
   projectNotebook: cmd("notes notebook"),
   saveProjectNote: cmd("notes add"),
+  guestLinks: no("window"),
+  createGuestLink: no("window"), // its address is shown once, to the person
+  updateGuestLink: no("window"),
+  renewGuestLink: no("window"),
+  turnOffGuestLink: no("window"),
+  previewGuests: no("window"),
   resolveProjectNote: cmd("notes resolve"),
   wikiTree: cmd("wiki tree"),
   wikiPage: cmd("wiki show"),

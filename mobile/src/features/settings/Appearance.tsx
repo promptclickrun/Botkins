@@ -1,8 +1,8 @@
 // How this phone draws the app: light or dark, which theme for each, the backdrop, font, text size, control size.
-// Start screen has its own preview. Other choices apply at once.
+// Every choice applies at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Monitor, Moon, PanelBottom, Sun, Vibrate } from "lucide-react-native";
+import { Check, ChevronsUpDown, Monitor, Moon, Sun, Vibrate } from "lucide-react-native";
 import { useContext, useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { WrapRows } from "@/ui/List";
@@ -13,7 +13,6 @@ import { ANIMATIONS_TITLE, animationsSubtitle } from "@/state/avatarPrefs";
 import { type Prefs, usePrefs } from "@/state/prefs";
 import { changeAppearance as setPrefs } from "./changes";
 import { ChoiceRow } from "./shared";
-import { StartScreenSetting } from "@/features/home/StartScreen";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
@@ -637,13 +636,11 @@ export default function Appearance() {
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />
         <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
-        <StartScreenSetting />
-        <Row leading={<IconTile icon={PanelBottom} color={brand.rose} />} title="Tabs" subtitle="Their order in the bar" chevron onPress={() => router.push("/settings/tabs" as Href)} />
       </Group>
 
       {paired && owner && (
         <Group>
-          <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title={(computerName || "Your computer") + "'s app"} subtitle="Its theme, text and side menu" chevron onPress={() => router.push("/settings/window" as Href)} />
+          <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title={(computerName || "Your computer") + "'s app"} subtitle="Its theme and text" chevron onPress={() => router.push("/settings/window" as Href)} />
         </Group>
       )}
     </Page>

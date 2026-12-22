@@ -5,21 +5,31 @@
 // profile instead. The roster keeps the person's order whatever the window's shape (shared/face's
 // rosterPlan), and arrow keys walk the same single list.
 //
-// Faces hold their state's still pose, the way lists do everywhere in Botkins (test/avatar-motion):
-// only the bot you're with animates. The one under the pointer or keyboard focus wakes from a doze
-// and glances toward the pointer, and only while visible.
+// A face in view blinks and makes one small movement for what its bot is doing (shared/faceMoves);
+// one that is off screen, behind a window or under a sheet has no timer at all. Every band of a long
+// roster stays in the page, so arrow keys, find and screen readers reach all of it in order, but only
+// the ones near the window hold a drawing. The face under the pointer or keyboard focus wakes from a
+// doze and glances toward the pointer.
 
 import { Menu } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
-import { FACE_MOTION, nameSize, rosterPlan, type FaceColors, type FaceStatus, type RosterPlan } from "../shared/face";
+import { FACE_MOTION, nameSize, rosterPlan, type FaceColors, type FaceStatus, type RosterPlan, wordEms } from "../shared/face";
+import { faceBusy, SMILE_MS } from "../shared/faceMoves";
+import { bandInk } from "../shared/faceTokens";
 import { flying, motionAllowed } from "./faceMotion";
+import { useFaceMotion } from "./useFaceMotion";
 import type { Bot } from "../types";
 
 export type FaceEntry = { bot: Bot; colors: FaceColors; status: FaceStatus; pose: AvatarState };
 
 type Size = { w: number; h: number };
+
+/** Bands that hold a drawing before the window has said which ones are near it. */
+const FIRST = 12;
+/** Where Home was scrolled when it was last left, so a chat's way back lands on the same band. */
+let left = 0;
 
 export default function FaceHome({ entries, open, profile, menu, focusBot, focusKey }: {
   /** The roster in the person's order; the first is the primary. */
@@ -57,15 +67,55 @@ export default function FaceHome({ entries, open, profile, menu, focusBot, focus
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Out of the front window or under a sheet, whatever was still sliding into place is there.
+  const front = useFaceMotion(root);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!front || !el) return;
+    return () => {
+      for (const animation of el.getAnimations({ subtree: true })) if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish();
+    };
+  }, [front]);
+
   const ids = useMemo(() => entries.map((e) => e.bot.id), [entries]);
   const plan: RosterPlan = useMemo(() => rosterPlan(ids, size.w || 1200, size.h || 800), [ids.join("\n"), size.w, size.h]);
   const byId = useMemo(() => new Map(entries.map((e) => [e.bot.id, e])), [entries]);
 
+  // Back where it was, before the return flight looks for its band.
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el || !size.h) return;
+    el.scrollTop = left;
+    return () => {
+      left = el.scrollTop;
+    };
+  }, [!size.h]);
+
   // Return focus to the band of the bot whose chat was just left.
+  useLayoutEffect(() => {
+    if (!focusBot || !size.h) return;
+    const band = root.current?.querySelector<HTMLElement>(`[data-face-band="${CSS.escape(focusBot)}"]`);
+    band?.focus({ preventScroll: true });
+    band?.scrollIntoView({ block: "nearest" });
+  }, [focusBot, focusKey, !size.h]);
+
+  // The bands within a window's height of being seen.
+  const [near, setNear] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
-    if (!focusBot) return;
-    root.current?.querySelector<HTMLElement>(`[data-face-band="${CSS.escape(focusBot)}"]`)?.focus({ preventScroll: true });
-  }, [focusBot, focusKey]);
+    const el = root.current;
+    if (!el || !plan.scrolls) return setNear(null);
+    const seen = new Set<string>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const id = (entry.target as HTMLElement).dataset.faceBand!;
+        if (entry.isIntersecting) seen.add(id);
+        else seen.delete(id);
+      }
+      setNear(new Set(seen));
+    }, { root: el, rootMargin: "100% 0px" });
+    for (const band of el.querySelectorAll("[data-face-band]")) observer.observe(band);
+    return () => observer.disconnect();
+  }, [plan]);
 
   // One rAF-coalesced pointer listener moves the glance of the band under the pointer.
   const glance = useRef<{ frame: number; band: HTMLElement | null; x: number; y: number }>({ frame: 0, band: null, x: 0, y: 0 });
@@ -125,7 +175,7 @@ export default function FaceHome({ entries, open, profile, menu, focusBot, focus
               const entry = byId.get(id)!;
               const primary = gi === 0 && id === ids[0] && ids.length > 1;
               return (
-                <FaceBand key={id} entry={entry} primary={primary || ids.length === 1} index={ids.indexOf(id)}
+                <FaceBand key={id} entry={entry} drawn={!plan.scrolls || (near ? near.has(id) : ids.indexOf(id) < FIRST)} primary={primary || ids.length === 1} index={ids.indexOf(id)}
                   name={nameSize(shortSide(group.grow, group.ids.length, totalGrow), primary || ids.length === 1)}
                   open={open} profile={profile} move={move} />
               );
@@ -135,7 +185,7 @@ export default function FaceHome({ entries, open, profile, menu, focusBot, focus
       </div>
       {entries[0] && (
         <button type="button" className="face-menu-trigger" aria-label="Menu" title="Menu" aria-haspopup="dialog"
-          style={{ "--band-ink": entries[0].colors.ink } as CSSProperties}
+          style={{ "--band-ink": entries[0].colors.ink, "--band-ink-more": bandInk(entries[0].colors, true) } as CSSProperties}
           onClick={(e) => menu(e.currentTarget)}>
           <Menu size={22} aria-hidden="true" />
         </button>
@@ -144,8 +194,26 @@ export default function FaceHome({ entries, open, profile, menu, focusBot, focus
   );
 }
 
-const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, profile, move }: {
+/** What the face shows: a brief smile when its bot finishes while it is being watched, else its state. */
+function usePose(pose: AvatarState, watched: boolean): AvatarState {
+  const [was, setWas] = useState(pose);
+  const [smiling, setSmiling] = useState(false);
+  if (was !== pose) {
+    setWas(pose);
+    setSmiling(watched && faceBusy(was) && pose === "idle");
+  } else if (smiling && !watched) setSmiling(false);
+  useEffect(() => {
+    if (!smiling) return;
+    const timer = window.setTimeout(() => setSmiling(false), SMILE_MS);
+    return () => window.clearTimeout(timer);
+  }, [smiling]);
+  return smiling ? "completed" : pose;
+}
+
+const FaceBand = memo(function FaceBand({ entry, drawn, primary, index, name, open, profile, move }: {
   entry: FaceEntry;
+  /** Near enough to the window to hold a drawing. */
+  drawn: boolean;
   primary: boolean;
   index: number;
   name: number;
@@ -158,6 +226,8 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
   const face = useRef<HTMLSpanElement>(null);
   const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
   const [alive, setAlive] = useState(false);
+  const moves = useFaceMotion(face, drawn);
+  const shown = usePose(pose, moves);
   // The pointer whose press was a hold or a drag, not a tap: the click that ends it opens nothing.
   // That click may never come (the release can land on the profile), so it is told by its pointer,
   // and a click from the keyboard, which has none, always opens the chat.
@@ -221,13 +291,13 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
   };
 
   return (
-    <div role="listitem" className="face-cell" style={{ "--i": index } as CSSProperties}>
+    <div role="listitem" className="face-cell" style={{ "--i": Math.min(index, FIRST) } as CSSProperties}>
     <button ref={band} type="button" className={"face-band tone-" + status.tone + (primary ? " hero" : "")}
       data-face-band={bot.id}
-      aria-label={bot.name + ", " + status.label}
+      aria-label={[bot.name, bot.role, status.label].filter(Boolean).join(", ")}
       aria-description="Opens Main chat. Hold, or press Shift+Enter, for the profile."
       aria-keyshortcuts="Shift+Enter"
-      style={{ "--band": colors.fill, "--band-ink": colors.ink, "--band-soft": colors.soft, "--name-size": name + "px" } as CSSProperties}
+      style={{ "--band": colors.fill, "--band-ink": colors.ink, "--band-ink-more": bandInk(colors, true), "--band-soft": colors.soft, "--name-size": name + "px", "--name-ems": wordEms(bot.name) } as CSSProperties}
       onPointerDown={start} onPointerMove={track} onPointerUp={cancelHold} onPointerCancel={cancelHold}
       onPointerEnter={() => setAlive(true)} onPointerLeave={() => { cancelHold(); setAlive(false); }}
       onFocus={() => setAlive(true)} onBlur={() => setAlive(false)}
@@ -239,7 +309,7 @@ const FaceBand = memo(function FaceBand({ entry, primary, index, name, open, pro
       }}>
       <span className="face-band-light" aria-hidden="true" />
       <span className="face-art" ref={face} data-face-art aria-hidden="true">
-        <BotAvatar bot={bot} state={alive && pose === "sleeping" ? "idle" : pose} size={primary ? 360 : 220} />
+        {drawn && <BotAvatar bot={bot} state={alive && shown === "sleeping" ? "idle" : shown} size={primary ? 360 : 220} calm={moves} />}
       </span>
       <span className="face-words">
         <span className="face-name">{bot.name}</span>

@@ -15,6 +15,7 @@ These modules let a paired phone running Botkins use a desktop app over the loca
 | `totp.mjs` | Pure RFC 6238 / RFC 4226 TOTP generator and `otpauth://` URI parser for 2FA delivery under credential grants. |
 | `managers.mjs` | The password-manager drivers: 1Password (`op`), Bitwarden (`bw`) and Proton Pass (`pass-cli`), including site URLs and TOTP reads. |
 | `screen.mjs` | Showing the screen to a phone: frames with change numbers, who is watching, and clicks and typing when the person allows them. |
+| `guests.mjs` | `GuestDoor`: sealed requests from a browser that opened a guest link to one channel (`channel-guests-v1`). It reaches no call of the link; the app's `backend.guests` answers or refuses each one. |
 | `grant.mjs` | On a headless host only: a phone sets what phones may do with the screen (`screen-grant-v1`). A ticket, the phone's signature made after Face ID or the passcode, a direct connection, a phone. A server behind its own relay (`relay.own`) takes the calls through that relay too (`screen-grant-relay-v1`). The file's header has the rules. |
 | `input.mjs` | Checks what a phone sends to control the screen, and posts it on macOS, Windows and Linux. |
 | `prs.mjs` | Pull requests of a chat's project, read with the GitHub CLI (`gh`). |

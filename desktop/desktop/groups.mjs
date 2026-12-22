@@ -157,11 +157,12 @@ export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
   const member = chat.members?.[bot.id];
   const lines = [];
   for (const m of typeof since === "number" ? chat.messages.slice(since) : unseenMessages(chat, member?.seen ?? 0, member?.cardSeen)) {
-    if (m.role === "assistant" && m.botId === bot.id && since === undefined) continue;
+    // What a bot told a guest (desktop/guests.mjs) was said outside its session, so it reads that too.
+    if (m.role === "assistant" && m.botId === bot.id && since === undefined && !m.toGuest) continue;
     if (m.role === "command" || (!m.text && !m.attachments?.length)) continue;
     // A project's result card (desktop/coordinator.mjs) is Botkins' notice about other bots' work: data, not a speaker.
     // An outside agent is named as the agent, whoever was asked to name the people.
-    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot");
+    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot") + (m.toGuest ? " (to a guest)" : "");
     const quote = m.quote ? "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" : "";
     const attached = m.role === "user" && m.attachments?.length
       ? "\n[Attached: " + m.attachments.map((a) => (a.name ? a.name + " (" + a.path + ")" : a.path)).join(", ") + "]"

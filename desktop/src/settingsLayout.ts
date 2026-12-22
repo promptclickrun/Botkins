@@ -4,6 +4,8 @@
 //
 // Top-level entries and drill-downs use stable ids, independent of the words on the screen.
 
+import { CONTROLS } from "./settingsControls.ts";
+
 export type SectionId =
   | "overview"
   | "history"
@@ -59,8 +61,9 @@ export type SectionGroup = { title?: string; ids: SectionId[] };
 export const GROUPS: SectionGroup[] = [
   { ids: ["overview"] },
   { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
-  { title: "Personal", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
-  { title: "Workspace", ids: ["roster", "tools", "permissions", "this", "advanced"] },
+  { title: "You", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
+  { title: "Bots and people", ids: ["roster", "tools", "permissions"] },
+  { title: "This setup", ids: ["this", "advanced"] },
 ];
 
 /**
@@ -97,14 +100,14 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   tools: { label: "Apps & skills", about: "Connections for your bots.", words: "tools connections integrations connected apps" },
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
-  appearance: { label: "Appearance", about: "Start screen, theme, color, font, and backdrop.", words: "start screen inbox carousel list accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
-  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project new thread pinned bots chats in inbox half chat full chat" },
+  appearance: { label: "Appearance", about: "Light and dark, color, text size and motion.", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
+  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project" },
   notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
   hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
-  marketplace: { label: "Marketplace", about: "Bots, apps, skills, and more.", words: "market apps plugins agents bots pi packages recipes composio" },
+  marketplace: { label: "Marketplace", about: "Bots, apps, plugins and flows.", words: "market apps plugins agents bots flows recipes composio" },
   mcp: { label: "MCP servers", about: "Model Context Protocol tool servers.", words: "mcp server tools oauth catalog" },
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
@@ -126,7 +129,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   harness: {
     label: "Runtime",
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    words: "harness pi packages botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
   router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
@@ -144,7 +147,7 @@ export function parentOf(id: SectionId): SectionId {
 /** Search public labels only, never profile data, secrets or the contents of a form. */
 export function searchText(id: SectionId): string {
   const s = SECTION_TEXT[id];
-  return (s.label + " " + (s.words ?? "") + " " + (id === parentOf(id) ? "" : SECTION_TEXT[parentOf(id)].label)).toLowerCase();
+  return (s.label + " " + (s.words ?? "") + " " + (CONTROLS[id]?.join(" ") ?? "") + " " + (id === parentOf(id) ? "" : SECTION_TEXT[parentOf(id)].label)).toLowerCase();
 }
 
 /** Whether a page answers to a search: every word typed is in its text. Every page answers to an empty one. */
@@ -159,7 +162,7 @@ export function searchPages(query: string, allowed: SectionId[]): SectionId[] {
   const rank = (id: SectionId) => {
     const label = SECTION_TEXT[id].label.toLowerCase();
     if (label === q) return 0;
-    if (label.includes(q)) return 1;
+    if (label.includes(q) || CONTROLS[id]?.some((name) => name.toLowerCase() === q)) return 1;
     return SECTION_TEXT[id].words?.includes(q) ? 2 : 3;
   };
   return GROUPS.flatMap(({ ids }) => ids.flatMap((id) => [id, ...(CHILDREN[id] ?? [])]))
@@ -223,7 +226,12 @@ export function sectionFor(tab: string): SectionId {
     vault: "credentials",
     keys: "credentials",
     credentials: "credentials",
+    // Settings that went away with the screens they were for. Their links open the nearest page.
     "side menu": "appearance",
+    sidebar: "appearance",
+    "start screen": "appearance",
+    accessibility: "appearance",
+    motion: "appearance",
     behavior: "chats",
     "chats & approvals": "chats",
     approvals: "chats",

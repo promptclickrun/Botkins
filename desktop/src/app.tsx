@@ -766,6 +766,14 @@ function App() {
     window.addEventListener("botkins-open-settings", show);
     return () => window.removeEventListener("botkins-open-settings", show);
   }, []);
+  // Marketplace opens a flow by its id.
+  const flowRef = useRef<(id: string) => void>(() => {});
+  flowRef.current = (id) => routines({ id });
+  useEffect(() => {
+    const show = (e: Event) => flowRef.current((e as CustomEvent<string>).detail);
+    window.addEventListener("botkins-open-flow", show);
+    return () => window.removeEventListener("botkins-open-flow", show);
+  }, []);
   // The bot page's Knowledge › Wiki row opens the Wiki.
   const wikiRef = useRef<() => void>(() => {});
   useEffect(() => {
@@ -1517,7 +1525,7 @@ function App() {
     if (deferredPage === "Routines") return (
       <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
     );
-    if (deferredPage === "Market") return <FacePage title="Marketplace" quiet><MarketPage state={state} bots={state.bots} createBot={createBot} /></FacePage>;
+    if (deferredPage === "Market") return <MarketPage state={state} bots={state.bots} createBot={createBot} />;
     if (deferredPage === "Wiki") return (
       <FacePage title="Wiki" fill quiet>
         {memberHost ? (
