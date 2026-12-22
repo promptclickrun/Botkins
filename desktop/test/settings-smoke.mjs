@@ -119,7 +119,7 @@ try {
     await page.keyboard.press("Control+k");
     await search.fill(name);
     await search.press("Enter");
-    await page.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
+    await page.getByRole("heading", { name: name === "Overview" ? "Settings" : name, exact: true, level: 2 }).first().waitFor();
   };
   await page.locator(".set-row-link", { hasText: "Reasoning" }).first().waitFor();
   await page.getByText("Default for 4 bots").waitFor();
@@ -208,7 +208,7 @@ try {
   assert.deepEqual(overflow, []);
   await page.setViewportSize({ width: 760, height: 560 });
   await go("Appearance");
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).waitFor();
   const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
   await advanced.scrollIntoViewIfNeeded();
   await advanced.click();
@@ -270,12 +270,15 @@ try {
     data.remote.settingsView.settings = {};
     window.render();
   });
-  await page.getByRole("heading", { name: "Team settings" }).waitFor();
+  await page.getByRole("heading", { name: "Settings", exact: true, level: 2 }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
   await go("Appearance");
   assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
-  await page.getByRole("heading", { name: "Side menu", exact: true, level: 2 }).waitFor();
+  // Settings for screens that are gone are gone from the page and from search.
+  assert.equal(await page.getByText(/Side menu|Start screen/).count(), 0);
+  await search.fill("side menu");
+  await page.getByText("No settings found.").waitFor();
+  await search.press("Escape");
   await go("Thinking style");
   await search.fill("vault");
   await page.getByText("No settings found.").waitFor();

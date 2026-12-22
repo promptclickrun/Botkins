@@ -291,7 +291,7 @@ test("phone Market top-level categories lead with Bots, Apps, Skills and group P
   assert.deepEqual(
     full.more.map((item) => [item.id, item.label, item.route]),
     [
-      ["plugins", "Plugins", "/market/plugins"],
+      ["personalities", "Personalities", "/market/personalities"],
       ["recipes", "Recipes", "/market/recipes"],
       ["pi", "Pi packages", "/market/pi"],
     ],
