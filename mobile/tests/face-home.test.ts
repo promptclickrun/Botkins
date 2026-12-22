@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, Fragment } from "react";
 import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 
 const bots = [
@@ -13,8 +14,10 @@ const bots = [
   { id: "c", name: "Clover", look: { head: "clover", palette: "original" } },
 ];
 
-function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number; rtl?: boolean; more?: boolean; left?: string } = {}) {
+function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number; rtl?: boolean; more?: boolean; left?: string; motion?: boolean } = {}) {
   const calls: string[] = [];
+  /** The bots so far, the ones scrolled out of the window, and whether a band is flying into its chat. */
+  const now = create(() => ({ bots: options.bots ?? bots, gone: [] as string[], opening: false }));
   const reader = !!options.left;
   const bar: string[] = [];
   const blur: (() => void)[] = [];
@@ -40,7 +43,7 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
     "@/features/chat/unread": { botUnreadChats: (_: unknown, id: string) => (id === "b" ? [{}, {}] : []) },
-    "@/state/hooks": { useBots: () => options.bots ?? bots, useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
+    "@/state/hooks": { useBots: () => now((s) => s.bots), useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
     "@/state/homeTarget": {
       browseHome: (id: string) => calls.push("home " + id),
       homeSelection: () => ({}),
@@ -48,22 +51,26 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "@/state/prefs": { setPrefs: () => {}, usePrefs: { getState: () => ({}) } },
     "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
     "@/ui": {
-      T: "T", useMotion: () => false,
+      T: "T", useMotion: () => options.motion ?? false,
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
     "./BandFace": { BandFace: "BandFace" },
     "./FaceFlight": {
+      openingChat: () => now.getState().opening,
       flyToChat: ({ bot, go }: { bot: { id: string }; go: () => void }) => { calls.push("fly " + bot.id); go(); },
       revealBand: (id: string) => calls.push("reveal " + id), takeLeft: () => { const id = options.left; options.left = undefined; return id; }, useFlightBand: () => {},
     },
     "./RosterWindow": {
       useScreenReader: () => !!options.left || reader,
-      RosterWindow: ({ cells, render }: { cells: { id: string }[]; render: (cell: unknown, near: boolean) => never }) => el("Roster", { cells }, cells.map((cell) => el(Fragment, { key: cell.id }, render(cell, true)))),
+      RosterWindow: ({ cells, render }: { cells: { id: string }[]; render: (cell: unknown, near: boolean) => never }) => {
+        const gone = now((s) => s.gone);
+        return el("Roster", { cells }, cells.filter((cell) => !gone.includes(cell.id)).map((cell) => el(Fragment, { key: cell.id }, render(cell, true))));
+      },
     },
     "./tokens": { useMoreContrast: () => options.more ?? false },
   });
-  return { FaceHome, calls, bar, blur, focus, fitName, rosterCells };
+  return { now, FaceHome, calls, bar, blur, focus, fitName, rosterCells };
 }
 
 test("Face Home shows the team in order, in each bot's band, with one face and one state each", async (t) => {
@@ -94,6 +101,40 @@ test("holding a band opens that bot's profile, and a screen reader opens it with
   }
   await act(async () => taps[2].props.onAccessibilityAction({ nativeEvent: { actionName: "profile" } }));
   assert.deepEqual(calls, [profile("b"), profile("c")]);
+});
+
+test("a band already flying into its chat ignores a hold", async (t) => {
+  const { FaceHome, calls, now } = load();
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const tap = () => screen.root.root.findAllByType("Tap" as never)[1].props;
+  now.setState({ opening: true });
+  await act(async () => tap().onLongPress());
+  await act(async () => tap().onAccessibilityAction({ nativeEvent: { actionName: "profile" } }));
+  assert.deepEqual(calls, []);
+  now.setState({ opening: false });
+  await act(async () => tap().onLongPress());
+  assert.equal(calls.length, 1);
+});
+
+test("the bands rise in once, when the first bots arrive, and never again when one is mounted later", async (t) => {
+  const { FaceHome, now } = load({ motion: true, bots: [] });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const rising = () => screen.root.root.findAllByType("AnimatedView" as never).map((view) => !!view.props.entering);
+  assert.deepEqual(rising(), []);
+  await act(async () => now.setState({ bots }));
+  assert.deepEqual(rising(), [true, true, true], "the bots loaded after Home was drawn");
+  await act(async () => now.setState({ gone: ["a"] }));
+  assert.deepEqual(rising(), [true, true], "the end of the arrival cuts nothing short");
+  await act(async () => now.setState({ gone: [] }));
+  assert.deepEqual(rising(), [false, true, true], "scrolled back to, it is simply there");
+  await act(async () => now.setState({ bots: [...bots, { ...bots[0]!, id: "d", name: "Dune" }] }));
+  assert.deepEqual(rising(), [false, true, true, false]);
+
+  const still = await mount(el(load({ motion: false }).FaceHome));
+  t.after(still.unmount);
+  assert.ok(still.root.root.findAllByType("AnimatedView" as never).every((view) => !view.props.entering), "Reduce Motion");
 });
 
 test("tapping a band flies into that bot's Main chat", async (t) => {

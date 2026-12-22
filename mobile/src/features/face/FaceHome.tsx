@@ -27,7 +27,7 @@ import { colorOf, lookOf } from "@/data/botLook";
 import { BAND_MIN, contrast, faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { bandInk } from "../../../../desktop/src/shared/faceTokens";
 import { BandFace } from "./BandFace";
-import { flyToChat, revealBand, takeLeft, useFlightBand } from "./FaceFlight";
+import { flyToChat, openingChat, revealBand, takeLeft, useFlightBand } from "./FaceFlight";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
 import { type RosterCell, RosterWindow, useScreenReader } from "./RosterWindow";
 import { useMoreContrast } from "./tokens";
@@ -71,6 +71,11 @@ export default function FaceHome() {
   const roster = useMemo(() => rosterCells(bots.map((b) => b.id), width, height, fontScale), [bots, width, height, fontScale]);
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
 
+  // The bands rise in once, when Home first has bots to show. One mounted after that is simply there.
+  const [arrived, setArrived] = useState(false);
+  const some = bots.length > 0;
+  useEffect(() => { if (some) setArrived(true); }, [some]);
+
   // Back from a chat: its band is in view, and a screen reader is on it.
   const [reading, setReading] = useState<string>();
   useFocusEffect(useCallback(() => {
@@ -93,7 +98,7 @@ export default function FaceHome() {
       <View accessibilityRole="list" accessibilityLabel="Your bots" style={{ flex: 1 }}>
         <RosterWindow frame={{ x: 0, y: 0, width, height }} height={roster.height} cells={roster.cells} style={{ flex: 1 }}
           render={(cell, near) => <FaceBand bot={byId.get(cell.id)!} hero={cell.hero} index={cell.index} width={cell.paint.width} height={cell.paint.height} near={near}
-            font={fontReady ? FACE_FONT : undefined} scale={fontScale} more={more} top={cell.first ? insets.top : 0} motion={motion} open={open}
+            font={fontReady ? FACE_FONT : undefined} scale={fontScale} more={more} top={cell.first ? insets.top : 0} rises={motion && !arrived} open={open}
             focus={reading === cell.id} focused={setReading} />} />
       </View>
       <View style={{ position: "absolute", top: insets.top + 4, start: insets.left + 6 }}>
@@ -150,12 +155,13 @@ export const fitName = (name: string, size: number, room: number, fontScale: num
 const PROFILE_ACTION = [{ name: "profile", label: "Open profile" }];
 /** A band already growing into its chat is past holding. */
 const profile = (id: string) => {
+  if (openingChat()) return;
   haptic.tap();
   openFaceProfile(id, "home");
 };
 
 /** One bot's band. Its activity hook keeps a working bot's state current without re-rendering the rest. */
-const FaceBand = memo(function FaceBand({ bot, hero, index, width, height, near, font, scale, more, top, motion, open, focus, focused }: {
+const FaceBand = memo(function FaceBand({ bot, hero, index, width, height, near, font, scale, more, top, rises, open, focus, focused }: {
   bot: Bot;
   hero: boolean;
   index: number;
@@ -171,7 +177,8 @@ const FaceBand = memo(function FaceBand({ bot, hero, index, width, height, near,
   more: boolean;
   /** Room above the first band's content for the clock and the menu button. */
   top: number;
-  motion: boolean;
+  /** Home is arriving, so a band mounted now rises in. */
+  rises: boolean;
   open: (bot: Bot, state: FaceActivity, colors: FaceColors) => void;
   /** Put a screen reader on this band, and say when that is done. */
   focus: boolean;
@@ -192,8 +199,8 @@ const FaceBand = memo(function FaceBand({ bot, hero, index, width, height, near,
   // The words keep to their side of the face.
   const room = Math.max(96, width - 20 - art * 0.92);
   const size = fitName(bot.name, nameSize(short, hero), room, scale);
-  // Only the bands that open Home rise in; one scrolled to is simply there.
-  const [entering] = useState(motion && index < 9);
+  // Decided as it mounts, so the end of the arrival doesn't cut it short.
+  const [entering] = useState(rises && index < 9);
   return (
     <Animated.View entering={entering ? FadeInDown.delay(index * 45).duration(FACE_MOTION.home).easing(Easing.bezier(...FACE_MOTION.bezier)) : undefined} style={{ flex: 1 }}>
       <Tap onPress={() => open(bot, pose, colors)} feel="select" sink={0.98}

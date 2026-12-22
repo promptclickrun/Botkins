@@ -46,6 +46,10 @@ const pose = {
 export const away = makeMutable(0);
 
 let flight: Flight | null = null;
+/** Where the person asked to go, from the tap until it lands: `flight` starts only once the ends are measured. */
+let heading: Place | null = null;
+/** Whether a band is already on its way into its chat, so holding one no longer opens a profile. */
+export const openingChat = () => heading === "chat";
 /** Counts flights. A step of an older one does nothing. */
 let generation = 0;
 /** The page change that was asked for and hasn't happened. However a flight ends, it does. */
@@ -131,6 +135,7 @@ function handOver() {
 /** Ends any flight at its true state. */
 export function settle() {
   hold();
+  heading = null;
   const go = owed;
   owed = null;
   cancelAnimation(pose.opacity);
@@ -144,9 +149,10 @@ export function settle() {
 /** Opens a bot's chat out of its band. `go` changes the page. */
 export async function flyToChat({ bot, state, colors, page: given, apart, go }: ChatFlight): Promise<void> {
   // Already on the way into a chat: a second tap changes nothing.
-  if (flight?.to === "chat") return;
+  if (heading === "chat") return;
   // On the way back from another bot's: that one lands now.
   if (flight && flight.bot.id !== bot.id) settle();
+  heading = "chat";
   const from = anchors.get(key(bot.id, "home"));
   const at = stage;
   const mine = hold();
@@ -192,6 +198,8 @@ export async function flyToChat({ bot, state, colors, page: given, apart, go }: 
 
 /** Goes back to Home, onto the band of the bot whose chat is on show. `go` changes the page. */
 export async function flyHome(go: () => void): Promise<void> {
+  // Already on the way: a second press changes nothing.
+  if (heading === "home") return;
   const at = stage;
   // Halfway into a chat, turn round. Otherwise start from the face in the header.
   const going = flight?.to === "chat" ? flight : null;
@@ -203,6 +211,7 @@ export async function flyHome(go: () => void): Promise<void> {
     return settle();
   }
   const mine = hold();
+  heading = "home";
   // It takes the place of a chat that had yet to open.
   owed = go;
   // A roster that had to scroll needs a moment to draw the band.

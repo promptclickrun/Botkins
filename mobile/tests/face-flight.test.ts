@@ -59,7 +59,7 @@ async function stage(t: TestContext, moves = true) {
   const calls: string[] = [];
   const [x, y, w, h, faceX, faceY, size, , opacity] = values;
   return {
-    calls, motion, away: flight.away, settle: flight.settle,
+    calls, motion, away: flight.away, settle: flight.settle, openingChat: flight.openingChat,
     flying: () => screen.root.root.findAllByType("BotAvatar" as never).length === 1,
     sheet: () => ({ x: x!.value, y: y!.value, width: w!.value, height: h!.value }),
     face: () => ({ x: faceX!.value, y: faceY!.value, size: size!.value }),
@@ -70,7 +70,10 @@ async function stage(t: TestContext, moves = true) {
       const flown = flight.flyToChat({ bot: bot as never, colors, go: () => { calls.push("chat"); motion.setState({ chat: true }); } });
       if (wait) await flown;
     }),
-    home: () => act(async () => { await flight.flyHome(() => { calls.push("home"); motion.setState({ chat: false }); }); }),
+    home: (wait = true) => act(async () => {
+      const flown = flight.flyHome(() => { calls.push("home"); motion.setState({ chat: false }); });
+      if (wait) await flown;
+    }),
     tick: (ms: number) => act(async () => { t.mock.timers.tick(ms); }),
   };
 }
@@ -107,6 +110,55 @@ test("Home brings the face back to its band", async (t) => {
   await s.tick(FLIGHT.home);
   await s.tick(FLIGHT.handover);
   assert.equal(s.flying(), false);
+});
+
+test("a second Home press changes nothing, before the flight starts or during it", async (t) => {
+  const s = await stage(t);
+  await act(async () => s.motion.setState({ chat: true }));
+  s.slow();
+  await s.home(false);
+  await s.home(false);
+  await s.answer();
+  await s.tick(150);
+  assert.deepEqual(s.calls, ["home"]);
+  await s.home();
+  assert.equal(s.flying(), true, "the picture carries on");
+  assert.deepEqual(s.sheet(), band);
+  await s.tick(FLIGHT.home - 151);
+  assert.equal(s.flying(), true);
+  await s.tick(20);
+  await s.tick(FLIGHT.handover);
+  assert.equal(s.flying(), false);
+  assert.deepEqual(s.calls, ["home"], "the page changed once");
+  await act(async () => s.motion.setState({ chat: true }));
+  await s.home();
+  await s.tick(FLIGHT.lift);
+  assert.deepEqual(s.calls, ["home", "home"], "and the next visit goes Home again");
+});
+
+test("a band is on its way into its chat from the tap until it lands, or until Home turns it round", async (t) => {
+  const s = await stage(t);
+  assert.equal(s.openingChat(), false);
+  s.slow();
+  await s.open(false);
+  assert.equal(s.openingChat(), true, "while the phone is still measuring");
+  await s.open(false);
+  await s.answer();
+  assert.equal(s.openingChat(), true);
+  await s.tick(FLIGHT.covered);
+  assert.deepEqual(s.calls, ["chat"], "a second tap while measuring opens nothing more");
+  await s.tick(40);
+  await s.tick(FLIGHT.enter);
+  await s.tick(FLIGHT.handover);
+  assert.equal(s.openingChat(), false);
+  await s.home();
+  assert.equal(s.openingChat(), false);
+  await s.tick(FLIGHT.home + 20);
+  await s.tick(FLIGHT.handover);
+  await s.open();
+  assert.equal(s.openingChat(), true);
+  await s.home();
+  assert.equal(s.openingChat(), false);
 });
 
 test("Home pressed halfway turns the flight round, also before the chat has opened", async (t) => {
