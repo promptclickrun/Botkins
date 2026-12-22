@@ -134,6 +134,16 @@ test("a tap still opens the chat when the flight is stopped before it begins", a
   assert.equal(s.flying(), false);
 });
 
+test("a view that never says where it is doesn't hold up the chat", async (t) => {
+  const s = await stage(t);
+  s.slow();
+  await s.open(false);
+  assert.deepEqual(s.calls, []);
+  await s.tick(FLIGHT.answer);
+  assert.deepEqual(s.calls, ["chat"]);
+  assert.equal(s.flying(), false);
+});
+
 test("leaving the app ends a flight where it was going, and Reduce Motion has none", async (t) => {
   const s = await stage(t);
   await s.open();

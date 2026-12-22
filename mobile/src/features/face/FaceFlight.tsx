@@ -69,10 +69,15 @@ export const useFlight = () => useSyncExternalStore(subscribe, () => flight, () 
 /** Whether the page under a flight should change with no animation of its own. */
 export const useFlying = () => useSyncExternalStore(subscribe, () => flight !== null, () => false);
 
+/** Where a view is, or null when it isn't on screen or the phone doesn't say in time: a tap never waits on a picture. */
 const measure = (ref: RefObject<ViewInstance | null> | undefined): Promise<Rect | null> => new Promise((done) => {
   const node = ref?.current;
   if (!node) return done(null);
-  node.measureInWindow((x, y, width, height) => done(width > 0 && height > 0 ? { x, y, width, height } : null));
+  const late = setTimeout(done, FLIGHT.answer, null);
+  node.measureInWindow((x, y, width, height) => {
+    clearTimeout(late);
+    done(width > 0 && height > 0 ? { x, y, width, height } : null);
+  });
 });
 const after = (ms: number, run: () => void) => {
   const mine = generation;

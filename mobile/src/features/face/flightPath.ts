@@ -25,6 +25,8 @@ export const FLIGHT = {
   handover: 120,
   /** The longest to wait for the chat's header to say where its face is. */
   patience: 900,
+  /** The longest to wait for a view to say where it is. After that the page just changes. */
+  answer: 150,
   /** The size and the place of the header's face until the header has said. */
   size: 60,
 } as const;
