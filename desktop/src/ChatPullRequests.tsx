@@ -147,7 +147,7 @@ function LinkPreview({ root, enabled }: { root: HTMLElement | null; enabled: boo
   const decision = pull && reviewDecisionOf(pull.review);
   const checks = pull && checksStateOf(pull.checks);
   return createPortal(
-    <div className="pr-preview" ref={card} style={style} role="tooltip" onMouseLeave={() => setShown(undefined)}>
+    <div className="pr-preview" data-escape ref={card} style={style} role="tooltip" onMouseLeave={() => setShown(undefined)}>
       <div className="pr-preview-row">{pull && <LookPill look={stateLookOf(pull)} />}<span>{target.repository} #{target.number}</span></div>
       <div className="pr-preview-title">{pull?.title ?? "Loading…"}</div>
       {pull && (
@@ -223,7 +223,7 @@ export function ChatPullRequests({ messages, host, showPill, open }: {
       </button>}
       {shown && (
         // A row is a link the chat opens in the side pane; the list then gets out of the way.
-        <section className="pr-card" ref={card} aria-label="Pull requests in this chat">
+        <section className="pr-card" data-escape ref={card} aria-label="Pull requests in this chat">
           <p className="pr-card-head">Pull requests in this chat</p>
           {rows.length > 0 ? <ul>{rows.map((url) => <Row key={url} url={url} answer={answers[url]} />)}</ul> : <p className="pr-card-none">This computer can't read them. Check that the GitHub CLI is signed in.</p>}
         </section>

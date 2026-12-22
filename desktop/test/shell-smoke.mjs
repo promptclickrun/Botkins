@@ -1,7 +1,8 @@
 // The window without a side menu (src/app.tsx) in the production renderer with an isolated workspace.
 // It opens every place from the menu and search, every kind of link and notification, and checks each
 // time that no old menu is there, that the page has a heading and a way out, and that the way out
-// ends at Home. Drafts and a message being sent survive the trips. No live provider is used.
+// ends at Home. Drafts, a message being sent and a running turn survive the trips. No live provider
+// is used.
 //
 //   xvfb-run -a node test/shell-smoke.mjs
 //   BOTKINS_SHELL_SHOTS=/tmp/shell xvfb-run -a node test/shell-smoke.mjs   also saves light and dark screenshots
@@ -42,6 +43,11 @@ let space;
   seeded.panels.write("gordie", "main-gordie", { key: "issue-desk", title: "Issue desk", blocks: [{ type: "markdown", text: "Six stories are in." }] }, { id: "seed" });
   const panel = seeded.state.panels.find((p) => p.key === "issue-desk");
   space = { space: seeded.spaces.of(panel).id, panel: panel.id };
+  // A message that names a task and a project, for the links in a chat.
+  const project = seeded.projects.create({ name: "Harbor guide" });
+  const task = seeded.tasks.save({ title: "Check the ferry table", botId: "glory", status: "later", projectId: project });
+  seeded.state.chats.find((c) => c.id === "thread-ferry").messages[0].mentions = [
+    { kind: "task", id: task, label: "Check the ferry table" }, { kind: "project", id: project, label: "Harbor guide" }];
   seeded.save();
   await seeded.close?.();
 }
@@ -198,6 +204,29 @@ try {
     await menuHome("Space");
   }
 
+  // Links inside a chat: the task's own drawer and the project's own page, and Back returns to the chat.
+  await send("open-chat", "thread-ferry");
+  await page.locator(".mention-open", { hasText: "Check the ferry table" }).click();
+  await expect(page.getByRole("region", { name: "Tasks", exact: true }).first()).toBeAttached();
+  // The drawer holds the task's title in a field.
+  await expect.poll(() => page.locator(".task-drawer :is(input, textarea)").evaluateAll((fields) => fields.map((f) => f.value))).toContain("Check the ferry table");
+  checked.push("Link › task");
+  // Escape closes the task first, and only then the page.
+  await blur();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".task-drawer")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Tasks", exact: true }).first()).toBeVisible();
+  await sound("Link › task, closed");
+  await page.getByRole("button", { name: "Back to Ferry times" }).click();
+  await expect(page.locator("#message-thread-ferry-1")).toBeVisible();
+  await page.locator(".mention-open", { hasText: "Harbor guide" }).click();
+  await expect(page.locator(".shell main").getByRole("heading", { name: "Harbor guide" }).first()).toBeVisible();
+  await sound("Link › project");
+  await shot("link-project");
+  await page.getByRole("button", { name: "Back to Ferry times" }).click();
+  await expect(page.locator("#message-thread-ferry-1")).toBeVisible();
+  await escapeHome("Links in a chat");
+
   // Drafts stay with their chat across places, and a message on its way out isn't lost by leaving.
   await send("open-chat", "thread-ferry");
   await composer().fill("Half a thought");
@@ -229,6 +258,51 @@ try {
   await expect(page.getByRole("dialog").first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(roster()).toBeVisible();
+
+  // A turn that is running, with a worker: leaving and coming back finds both still going.
+  const fixture = await page.evaluate(() => window.botkins.snapshot());
+  const time = Date.now();
+  const run = { id: "run-ferry", chatId: "thread-ferry", title: "Ferry times", time, status: "Working", detail: "", steps: [] };
+  const live = { ...fixture, seq: 1e9, runs: [run, ...fixture.runs], streams: { ...fixture.streams, "thread-ferry": "The first boat leaves at" },
+    childWork: [{ id: "worker-1", kind: "subagent", label: "Timetable reader", runId: run.id, chatId: "thread-ferry", botId: "glory", started: time, status: "running", steps: 0 }] };
+  const publish = (snapshot) => app.evaluate(({ ipcMain, BrowserWindow }, snapshot) => {
+    ipcMain.removeHandler("snapshot");
+    ipcMain.handle("snapshot", () => snapshot);
+    BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot);
+  }, snapshot);
+  await publish(live);
+  await send("open-chat", "thread-ferry");
+  await expect(page.locator(".face-chat")).toContainText("The first boat leaves at");
+  await menuHome("Running turn");
+  await publish({ ...live, seq: live.seq + 1, streams: { "thread-ferry": "The first boat leaves at 7:40." } });
+  await send("open-chat", "thread-ferry");
+  await expect(page.locator(".face-chat")).toContainText("The first boat leaves at 7:40.");
+  await menuHome("Running turn, again");
+  // The worker's own chat, from Activity. Back goes to its parent chat, then to Activity, then Home.
+  await search(page, "Activity");
+  await page.getByRole("tab", { name: "Workers" }).or(page.getByRole("button", { name: "Workers", exact: true })).first().click();
+  await page.locator(".shell main").getByText("Timetable reader").first().click();
+  await expect(page.locator(".face-chat .worker-head h2")).toHaveText("Timetable reader");
+  await sound("Worker");
+  await shot("chat-worker");
+  await page.locator(".worker-head").getByRole("button", { name: "Back to Ferry times" }).click();
+  await expect(page.locator(".worker-head")).toHaveCount(0);
+  await expect(page.locator("#message-thread-ferry-1")).toBeVisible();
+  await page.getByRole("button", { name: "Back to Activity" }).click();
+  await expect(page.getByRole("region", { name: "Activity", exact: true })).toBeVisible();
+  await escapeHome("Worker");
+
+  // The computer in use stops answering: one line says so, over Home and over a chat, and leads to Settings.
+  const studio = { id: "studio", name: "Studio Mac", state: "offline", capabilities: [] };
+  await publish({ ...live, seq: live.seq + 2, remote: { ...live.remote, using: studio, hosts: [studio] } });
+  const line = page.locator(".host-banner");
+  await expect(line).toContainText("Studio Mac");
+  await shot("computer-offline");
+  await publish({ ...live, seq: live.seq + 3, bots: [], chats: [], runs: [], childWork: [], remote: { ...live.remote, using: studio, hosts: [studio] } });
+  await expect(page.getByRole("heading", { name: "Studio Mac can't be reached" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use this computer instead" })).toBeVisible();
+  await sound("Computer that can't be reached");
+  await shot("computer-unreachable");
 
   assert.deepEqual(errors, []);
   console.log("shell smoke: ok, " + checked.length + " places: " + checked.join(", "));

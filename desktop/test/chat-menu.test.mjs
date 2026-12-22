@@ -209,8 +209,8 @@ test("grouped menu keeps Main actions gated and Reset last", () => {
   const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run,
     controls: { clearCanvas: run, compact: run, reset: run } };
   const labels = main => renderChatOptions({ ...props, chat: makeChat({main}) }).menu.items.map(i => i.label ?? i);
-  assert.deepEqual(labels(true), ["Find in chat", "Threads", "Clear chat", "Archive", "separator", "Details and model", "Compact context", "More", "separator", "Reset context"]);
-  assert.deepEqual(labels(false), ["Find in chat", "Threads", "Archive", "separator", "Details and model", "Compact context", "More"]);
+  assert.deepEqual(labels(true), ["Find in chat", "All threads", "Clear chat", "Archive", "separator", "Details and model", "Compact context", "More", "separator", "Reset context"]);
+  assert.deepEqual(labels(false), ["Find in chat", "All threads", "Archive", "separator", "Details and model", "Compact context", "More"]);
 });
 
 test("Clear, Archive and Reset wait for approval; only Reset is destructive", async () => {
