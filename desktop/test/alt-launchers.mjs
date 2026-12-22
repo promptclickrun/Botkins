@@ -490,12 +490,13 @@ try {
       await go.click();
       await expect(p.locator(".face-head-name")).toHaveText("Layout check");
 
-      // Put aside here for today: gone from the channel, Main and Home, and nobody is told.
+      // Put aside here for today: gone from the channel, Main and Home, and nobody is told. Its row is named after the thread.
       await openAtlas(p);
-      await asked.getByRole("button", { name: "Dismiss Keep this layout? for today" }).click();
+      await asked.getByRole("button", { name: "Dismiss Layout check for today" }).click();
       await expect(asked).toHaveCount(0);
       await goHome(p);
-      await expect(band).toHaveAccessibleName("Scout, Planner, Free");
+      // The bot itself still waits, and its band says so without asking for the person.
+      await expect(band).toHaveAccessibleName("Scout, Planner, Waiting on something");
       await openAtlas(p);
       await needs.getByRole("button", { name: /^(Undo|Restore dismissed \(1\))$/ }).click();
       await expect(asked).toHaveCount(1);
@@ -908,6 +909,8 @@ try {
 
       const compact = p.locator("section.cw-thread.compact");
       await compact.waitFor();
+      // The worker's own record arrives a moment after its page and moves the request down.
+      await compact.locator("li.cw-ev.task").waitFor();
       const launcher = compact.locator("li.cw-ev.request .frost-launcher").first();
       await launcher.waitFor();
       r.launcher = await measure(launcher);
