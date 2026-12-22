@@ -62,3 +62,24 @@ test("a press something else handled on its way up stays", () => {
   win.dispatch(press());
   assert.equal(left, 0);
 });
+
+test("the work pane closes on its own press, and the chat behind it waits for the next one", () => {
+  // The pane as a sheet is a dialog itself, and the model picker in it is a list.
+  const list = { role: "listbox", checkVisibility: () => true };
+  const pane = { role: "dialog", checkVisibility: () => true, contains: (el) => el === list };
+  const view = { layers: [pane, list], querySelector: () => null, querySelectorAll() { return this.layers; } };
+  assert.equal(freeEscape(press(), view), false, "to the chat, the sheet is a layer");
+  assert.equal(freeEscape(press(), view, pane), true);
+  assert.equal(freeEscape(press({ target: { closest: () => list } }), view, pane), true, "from a row of its own list");
+  assert.equal(freeEscape(press({ target: { closest: () => ({ role: "textbox" }) } }), view, pane), false, "typing in it");
+  view.layers = [pane, layer("menu")];
+  assert.equal(freeEscape(press(), view, pane), false, "a menu over the pane goes first");
+
+  // The document hears a press before the window does, as in the page.
+  const win = fakeWindow(), closed = [];
+  view.layers = [];
+  onFreeEscape(() => closed.push("pane"), win, view, () => pane);
+  onFreeEscape(() => closed.push("chat"), win, view);
+  win.dispatch(press());
+  assert.deepEqual(closed, ["pane"]);
+});

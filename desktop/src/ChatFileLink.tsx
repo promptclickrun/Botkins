@@ -125,7 +125,7 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
     {error && <small role="alert">{error}</small>}
     {menu && createPortal(<div className="chat-file-menu" ref={menuRef} role="menu" style={pos ?? { left: menu.x, top: menu.y }}>
       {!scope.remote && <button type="button" role="menuitem" onClick={() => void act("reveal")}>Show in folder</button>}
-      <button type="button" role="menuitem" onClick={() => void act("preview")}>Preview in Artifacts</button>
+      <button type="button" role="menuitem" onClick={() => void act("preview")}>Preview here</button>
       <button type="button" role="menuitem" onClick={() => void act("copy")}>Copy path</button>
     </div>, document.body)}
   </>;

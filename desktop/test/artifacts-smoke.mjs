@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileDetails } from "../desktop/artifact-files.mjs";
 import { seedApp } from "./starter.mjs";
 import { atHome, home } from "./welcome-helper.mjs";
+import { closeWork, openWork } from "./work-pane-helper.mjs";
 
 /** A small picture of one colour, as a PNG file's bytes. */
 function png(width, height, [r, g, b]) {
@@ -98,9 +99,7 @@ try {
   await atHome(page);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chat.id);
   // The side pane is hidden until opened.
-  await page.locator(".chathead-details").click();
-  await expect(page.locator("aside.side-pane")).toBeVisible();
-  await page.getByRole("tab", { name: /^Artifacts/ }).click();
+  await openWork(page, "Artifacts");
   await expect(page.locator(".artifact-list")).toContainText("artifact-preview.txt");
   const written = page.getByRole("button", { name: /artifact-preview\.txt.*Written/ });
   const sent = page.getByRole("button", { name: /artifact-preview\.txt.*Sent/ });
@@ -109,9 +108,14 @@ try {
   await written.click();
   await expect(page.locator(".artifact-text")).toContainText("Artifacts preview fixture");
   // "Add to a project…" is offered once there is a project, and puts the artifact on that project's list.
-  await expect(page.getByRole("button", { name: "Add to a project…" })).toHaveCount(0);
+  const more = page.locator(".work-pane").getByRole("button", { name: "More for artifact-preview.txt" });
+  await more.click();
+  await expect(page.getByRole("menuitem", { name: "Show in folder" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Add to a project…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   const projectId = await page.evaluate(() => window.botkins.createProject({ name: "Field notes" }));
-  await page.getByRole("button", { name: "Add to a project…" }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Add to a project…" }).click();
   const toProject = page.getByRole("dialog", { name: "Add to a project" });
   await expect(toProject).toContainText("artifact-preview.txt");
   await expect(toProject.getByRole("list", { name: "Projects" }).getByRole("listitem")).toHaveText([/Field notes.*Nothing attached yet\./]);
@@ -120,7 +124,8 @@ try {
   await toProject.getByRole("button", { name: "Done", exact: true }).click();
   await expect(toProject).toBeHidden();
   assert.deepEqual((await page.evaluate(() => window.botkins.snapshot())).projects.find((p) => p.id === projectId).artifacts, ["smoke-artifact"]);
-  // The same from the right-click menu.
+  // The same from the right-click menu of the list under it.
+  await page.locator(".work-close").click();
   await sent.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Add to a project…" }).click();
   await toProject.getByRole("button", { name: "Add to Field notes" }).click();
@@ -135,19 +140,22 @@ try {
       await page.screenshot({ path: join(process.env.BOTKINS_QA_DIR, "artifact-preview-" + theme + ".png") });
     }
   }
-  await page.getByRole("button", { name: "Go to message" }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Go to message" }).click();
   const firstMessage = page.locator(`#message-${chat.id}-0`);
   const sentMessage = page.locator(`#message-${chat.id}-${sentIndex}`);
   await expect(firstMessage).toBeInViewport();
   await expect(sentMessage).not.toBeInViewport();
-  await page.getByRole("tab", { name: /^Artifacts/ }).click();
+  await closeWork(page);
+  await openWork(page, "Artifacts");
   await sent.click();
-  await page.getByRole("button", { name: "Go to message" }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Go to message" }).click();
   await expect(sentMessage).toBeInViewport();
   await expect(firstMessage).not.toBeInViewport();
   const unindexedLink = page.getByRole("link", { name: unindexed });
   await unindexedLink.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Preview in Artifacts" }).click();
+  await page.getByRole("menuitem", { name: "Preview here" }).click();
   await expect(page.locator(".artifact-text")).toContainText("Unindexed local preview fixture");
   const resolved = await page.evaluate((input) => window.botkins["artifacts.resolve"](input), { chatId: chat.id, paths: [fixture] });
   assert.ok(resolved.items[0], JSON.stringify(resolved));
@@ -186,7 +194,7 @@ try {
   if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: join(process.env.BOTKINS_QA_DIR, "chat-media.png") });
   // A click opens the picture in Artifacts.
   await pictures.first().click();
-  await expect(page.locator("aside.side-pane")).toContainText("01-anatomy.png");
+  await expect(page.locator(".work-pane")).toContainText("01-anatomy.png");
   // An older reply whose only line is a MEDIA: file is the chip alone.
   await expect(sentMessage.locator(".chat-media-chip")).toHaveText(/artifact-preview\.txt/);
   assert.ok(!(await sentMessage.innerText()).includes("MEDIA:"));

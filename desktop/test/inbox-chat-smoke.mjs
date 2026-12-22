@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { closeWork, openWork } from "./work-pane-helper.mjs";
 
 const { output } = await build({ logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -196,7 +197,7 @@ async function exercise(mode) {
   await expect(page.locator(".conversation")).toHaveCount(1);
   await expect(page.locator(".conversation")).toContainText("Live answer continues");
   if (mode === "regular") {
-    await button("Open Studio").click();
+    await openWork(page, "Artifacts");
     await button("Clear chat").click();
     await page.locator(".ask-dialog").getByRole("button", { name: "Clear chat" }).click();
     const messages = page.locator(".conversation .messages");
@@ -212,7 +213,7 @@ async function exercise(mode) {
     await button("Show earlier messages").click();
     await expect(messages).toContainText("In Main");
     await expect(composer).toHaveValue("Next draft");
-    await button("Hide Studio").click();
+    await closeWork(page);
   }
   await page.locator(".team-inbox").click();
   await page.setViewportSize({ width: 760, height: 560 });

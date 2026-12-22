@@ -554,8 +554,8 @@ function openWindow() {
   win = new BrowserWindow({
     width: 1190,
     height: 830,
-    minWidth: 760,
-    minHeight: 560,
+    minWidth: 480,
+    minHeight: 400,
     title: APP_NAME,
     // The theme's own paper, so the window never flashes another color while its page loads.
     backgroundColor: canvasColor(workspace?.state.settings.appearance, nativeTheme.shouldUseDarkColors),

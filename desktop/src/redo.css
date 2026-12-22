@@ -21,45 +21,6 @@
   font-size: calc(17px * var(--text-scale));
   font-weight: 700;
 }
-
-/* ---- The bot's card: the pane beside a chat (SidePane.tsx, ChatSide.tsx) ----------------------- */
-/* A soft card set into the sheet, with no line between it and the chat. */
-:root .side-pane {
-  width: 316px;
-  margin: 10px 10px 10px 0;
-  border-left: 0;
-  border-radius: 16px;
-  background: var(--surface);
-  overflow: hidden;
-}
-:root .side-pane.wide {
-  width: clamp(380px, 40vw, 680px);
-}
-:root .side-pane.device-full {
-  width: clamp(420px, 48vw, 760px);
-  margin: 0;
-  border-radius: 0;
-  height: 100%;
-}
-:root .side-pane.drawer,
-:root .side-pane.drawer.wide {
-  margin: 0;
-  border-radius: 16px 0 0 16px;
-  width: min(560px, calc(100% - 48px));
-}
-:root .side-pane.drawer.device-full {
-  border-radius: 0;
-  width: min(640px, 100%);
-}
-:root .side-pane .pane-head {
-  border-bottom: 0;
-  padding: 8px 8px 0 8px;
-}
-:root .side-pane .chat-side {
-  background: transparent;
-  padding: 12px 14px 18px;
-  gap: 20px;
-}
 .chat-side-card {
   display: grid;
   gap: 12px;
@@ -202,14 +163,6 @@
 }
 .chat-side-computer small.ok i {
   background: var(--success);
-}
-:root .side-pane .chat-side .group {
-  background: var(--raised);
-  box-shadow: none;
-  border-radius: 12px;
-}
-:root .side-pane .chat-side .group-label {
-  padding-left: 4px;
 }
 .chat-side-next {
   flex: none;

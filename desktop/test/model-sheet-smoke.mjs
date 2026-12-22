@@ -78,7 +78,7 @@ try {
   await expect(button.locator('[data-maker="Google"]')).toHaveCount(1);
   await expect(button).toHaveAccessibleName(/Gemini 3 Pro.*made by Google/);
 
-  const sheet = page.getByRole("dialog", { name: "Model", exact: true });
+  const sheet = page.locator(".work-pane"); // beside the chat (src/desk/WorkDetail.tsx)
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
   await expect(sheet).toContainText("Inherited from the global default");

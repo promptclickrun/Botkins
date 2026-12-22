@@ -946,7 +946,7 @@ try {
       assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
       await p.locator('.chathead-tools').getByRole("button", {name: "Chat options"}).click();
       await p.getByRole("menuitem", {name: "Agents", exact: true}).click();
-      const workerBtn = p.locator(".side-pane button").filter({ hasText: "Diagnostic worker" }).first();
+      const workerBtn = p.locator(".work-pane button").filter({ hasText: "Diagnostic worker" }).first();
       await workerBtn.waitFor();
       await workerBtn.click();
 

@@ -1,5 +1,5 @@
 // The rail over the message box: one glass capsule with a segment for each thing attached to the
-// chat now (its side pane, its agents; more as features register them), a hairline between
+// chat now (its agents; more as features register them), a hairline between
 // segments, and nothing at all when there is none. Adapted from T3 Code's floating working control
 // (apps/mobile/src/features/threads/floating-working-control.tsx, MIT; see THIRD-PARTY-NOTICES.txt).
 // Which segments show and their words are plain logic in src/shared/contextRail.ts (shared with
@@ -14,8 +14,8 @@
 // Register at module load (an import with side effects): a rail reads the list once when it
 // mounts, so its hooks run in the same order on every render.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AppWindow, Brain, Monitor, Smartphone, Users, type LucideIcon } from "lucide-react";
-import { paneRailSegment, railFit, railSegments, type RailSegmentWords } from "./shared/contextRail";
+import { AppWindow, Brain, Users, type LucideIcon } from "lucide-react";
+import { railFit, railSegments, type RailSegmentWords } from "./shared/contextRail";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { Chat, State } from "./types";
 
@@ -27,9 +27,7 @@ export type RailChat = {
   chatId: string;
   chat: Chat;
   state: State;
-  /** The side pane shows now (beside the chat, or as a drawer). */
-  paneShown: boolean;
-  /** Opens the side pane, on one tab when given. */
+  /** Opens the work pane, on one item when given. */
   openPane: (panelId?: string) => void;
 };
 
@@ -45,9 +43,7 @@ export function registerRailSegment(key: string, use: RailSegmentHook) {
 
 /* ------------------------------------------------------------------ what the chat's view publishes */
 
-type Published = Omit<RailChat, "paneShown">;
-const published = new Map<string, Published>();
-const panesShown = new Map<string, number>();
+const published = new Map<string, RailChat>();
 const listeners = new Set<() => void>();
 let lastChat: string | undefined;
 const emit = () => {
@@ -59,7 +55,7 @@ const subscribe = (listener: () => void) => {
 };
 
 /**
- * The chat's view publishes its chat, the window's state and how to open the side pane, so the
+ * The chat's view publishes its chat, the window's state and how to open the work pane, so the
  * rail and its segments can read them without new props (SidePane.tsx's usePaneAsk calls this).
  */
 export function usePublishRailChat(state: State, chat: Chat, openPane: (panelId?: string) => void) {
@@ -82,48 +78,19 @@ export function usePublishRailChat(state: State, chat: Chat, openPane: (panelId?
   );
 }
 
-/** The side pane says while it is mounted that it shows (SidePane.tsx). */
-export function useMarkPaneShown(chatId: string) {
-  useEffect(() => {
-    panesShown.set(chatId, (panesShown.get(chatId) ?? 0) + 1);
-    emit();
-    return () => {
-      const left = (panesShown.get(chatId) ?? 1) - 1;
-      if (left > 0) panesShown.set(chatId, left);
-      else panesShown.delete(chatId);
-      emit();
-    };
-  }, [chatId]);
-}
-
 /** The chat a rail sits in, as published; the last chat published when `chatId` is not known. */
 export function useRailChat(chatId: string | undefined): RailChat | undefined {
   const readId = () => chatId ?? lastChat;
   const id = useSyncExternalStore(subscribe, readId, readId);
   const readFacts = () => (id ? published.get(id) : undefined);
   const facts = useSyncExternalStore(subscribe, readFacts, readFacts);
-  const readShown = () => (id ? panesShown.has(id) : false);
-  const shown = useSyncExternalStore(subscribe, readShown, readShown);
-  if (!facts) return undefined;
-  return { ...facts, paneShown: shown };
-}
-
-/* ------------------------------------------------------------------ the side pane's segment */
-
-const PANE_ICONS: Record<string, LucideIcon> = { screen: Monitor, device: Smartphone, panel: AppWindow };
-
-function usePaneSegment(chat: RailChat | undefined): RailSegment | null {
-  const words = paneRailSegment(chat?.chat.pane?.panels, !!chat?.paneShown);
-  if (!chat || !words) return null;
-  const newest = chat.chat.pane?.panels.at(-1);
-  return { ...words, spoken: words.spoken.replace("Side pane", "Studio"),
-    hint: chat.paneShown ? "Studio is open" : "Open in Studio", Icon: PANE_ICONS[words.icon] ?? AppWindow, onPress: () => chat.openPane(newest?.id) };
+  return facts;
 }
 
 /* ------------------------------------------------------------------ drawing */
 
 /** Icons for the rail's own words; a segment may bring its own `Icon`. */
-const ICONS: Record<string, LucideIcon> = { agents: Users, ...PANE_ICONS };
+const ICONS: Record<string, LucideIcon> = { agents: Users };
 const LEAVE_MS = 120;
 
 /** A segment that left stays a moment, fading, so the capsule's width follows it out. */
@@ -193,15 +160,14 @@ function Segment({ segment, fit }: { segment: RailSegment & { leaving?: boolean 
 }
 
 /**
- * The rail: its own segments (`own`: the Agents segment), the side pane's, and every registered
- * one, in their order. Nothing is drawn when none shows.
+ * The rail: its own segments (`own`: the Agents segment) and every registered one, in their order.
+ * Work beside the chat has the header's button (ChatView.tsx). Nothing is drawn when none shows.
  */
 export function ContextRail({ chatId, own }: { chatId?: string; own: readonly (RailSegment | null)[] }) {
   const chat = useRailChat(chatId);
   const [entries] = useState(() => [...registry]);
-  const pane = usePaneSegment(chat);
   const extra = entries.map((entry) => entry.use(chat));
-  const segments = useLeaving(railSegments([pane, ...own, ...extra]));
+  const segments = useLeaving(railSegments([...own, ...extra]));
   const rail = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState({ width: 0, em: 12 });
   const shown = segments.length > 0;

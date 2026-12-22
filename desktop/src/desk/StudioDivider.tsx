@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { studioSize, type Split } from "./studioSize";
+import { studioSize } from "./studioSize";
 
 type Drag = { id: number; x: number; start: number; current: number };
 
 // Only the divider and its CSS variable update during a drag. Keep the chat,
 // live previews and device sessions mounted, even while crossing an iframe.
-export function StudioDivider({ split, drawer }: { split: Split; drawer: boolean }) {
-  const key = "botkins.width.v1." + split + (drawer ? ".drawer" : ".split");
+export function StudioDivider({ drawer }: { drawer: boolean }) {
+  const key = "botkins.width.v1.project" + (drawer ? ".drawer" : ".split");
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [space, measure] = useState(0);
@@ -14,7 +14,7 @@ export function StudioDivider({ split, drawer }: { split: Split; drawer: boolean
     try { return Number(localStorage.getItem(key)) || undefined; } catch { return; }
   });
   const [preview, resize] = useState<number>();
-  const { min, max, width, available, clamp } = studioSize(space, split, drawer, fraction);
+  const { min, max, width, available, clamp } = studioSize(space, drawer, fraction);
   const actual = clamp(preview ?? width);
 
   useLayoutEffect(() => {
@@ -75,7 +75,7 @@ export function StudioDivider({ split, drawer }: { split: Split; drawer: boolean
     e.stopPropagation();
   }
   return <div ref={handle} className="studio-divider" role="separator" aria-orientation="vertical"
-    aria-label={split === "project" ? "Resize project chat" : "Resize Studio"}
+    aria-label="Resize project chat"
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={actual} aria-valuetext={actual + " pixels"}
     title="Drag or use the arrow keys to resize. Double-click or press Home to reset."
     tabIndex={min === max ? -1 : 0} data-resizing={preview !== undefined}
