@@ -204,7 +204,7 @@ export function deviceCall({ workspace, handlers, folders }) {
         const server = workspace.integrations.servers.find((item) => item.id === checked[0]);
         if (!server || server.person !== member.memberId) throw new Error("Only its owner can change that tool.");
       }
-      const names = name === "removeSkill" || name === "setSkillEnabled" ? [checked[0]] : name === "skills.upload" ? checked[0]?.replace : name === "skillsCatalog.install" ? checked[1] : [];
+      const names = name === "removeSkill" || name === "setSkillEnabled" ? [checked[0]] : name === "skills.upload" ? checked[0]?.replace : [];
       const scripts = workspace.state.skills?.scripts ?? {};
       if (Array.isArray(names) && names.some((skill) => typeof skill === "string" && Object.hasOwn(scripts, skill))) throw new Error("Only the owner can remove, turn off or replace a script command.");
     }

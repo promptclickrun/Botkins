@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Pricer, parseRateTable } from "../desktop/pricing/index.mjs";
-import { backfillRunPrices } from "../desktop/pricing/backfill.mjs";
+import { backfillRunPrices, repairProviderlessBilling } from "../desktop/pricing/backfill.mjs";
 
 const price = new Pricer({ table: parseRateTable({ "claude-opus-5-5": { input_cost_per_token: 4e-6, output_cost_per_token: 2e-5, cache_read_input_token_cost: 2e-7, cache_creation_input_token_cost: 5e-6 } }) });
 const usage = (extra) => ({ input: 1_000_000, output: 100_000, cacheRead: 1_000_000, cacheWrite: 0, ...extra });
@@ -32,4 +32,22 @@ test("priced, pre-cache-counting and unknown-model runs are handled without gues
   assert.equal(noProvider.usage.billing, undefined, "billing stays unknown without a provider");
   assert.equal(noProvider.usage.apiCost, 6.2);
   assert.equal(backfillRunPrices([priced, unknown, noProvider], price), 0, "runs once");
+});
+
+test("runs billed as an API key with no provider become unknown and lose the charge, once (#1347)", () => {
+  const stored = () => ({ upkeep: "dream", model: { model: "gpt-x" }, usage: usage({ model: "gpt-x", billing: "api", apiCost: 0.4, priced: true, cost: 0.4 }) });
+  const broken = stored();
+  const noModel = { ...stored(), model: undefined };
+  const key = { ...stored(), model: { model: "gpt-x", provider: "openrouter" } };
+  const credits = { model: { model: "gpt-x" }, usage: usage({ billing: "credits", cost: 0.02, aiCredits: 2 }) };
+  const before = structuredClone([key, credits]);
+  assert.equal(repairProviderlessBilling([broken, noModel, key, credits, { usage: null }, null]), 2);
+  for (const run of [broken, noModel]) {
+    assert.equal(run.usage.billing, "unknown");
+    assert.equal("cost" in run.usage, false);
+    assert.equal(run.usage.apiCost, 0.4, "the API price stays as an estimate");
+  }
+  assert.equal(broken.model.provider, undefined, "a provider is never guessed from the model's name");
+  assert.deepEqual([key, credits], before);
+  assert.equal(repairProviderlessBilling([broken, noModel, key, credits]), 0, "runs once");
 });

@@ -1252,10 +1252,6 @@ const HOST_SCOPED_CALLS = new Set([
   "simulators.install",
   "simulators.hosts",
   "simulators.list",
-  "skillsCatalog.search",
-  "skillsCatalog.preview",
-  "skillsCatalog.install",
-  "skillsCatalog.featured",
   "mcpCatalog.list",
   "mcpCatalog.add",
   "mcpCatalog.addMail",
@@ -1424,7 +1420,7 @@ const HOST_SCOPED_CALLS = new Set([
 
 // Host-level settings route before scanning arguments. Names and form values are never routes.
 const SETTINGS_ONLY = new Set([
-  "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
+  "saveSkill", "addSkillFolder", "addSkillFolderAt", "skills.upload", "market.skillInstall", "market.packInstall",
   "saveMcpServer", "importMcpServers", "importMcpServerFile", "mcpCatalog.add", "mcpCatalog.addMail", "mcpCatalog.removeAccount",
   "market.recipeDraftPreview", "market.recipeDraftInstall", "market.recipeDraftExport",
   "externalAgentsOverview", "externalAgentDetail", "externalAgentCreateInvitation", "externalAgentRevokeInvitation",

@@ -47,6 +47,7 @@ import {
   readEraseKeyIfPresent,
 } from "./memory-tier.mjs";
 import { billingOf } from "./pricing/index.mjs";
+import { recordRunUsage, servedRunModel } from "./run-model.mjs";
 import { isRouterChoice } from "./router.mjs";
 
 export const MEMORY_IMPORT_CAPABILITY = "memory-import-v1";
@@ -89,24 +90,6 @@ const EXTRACTION_INSTRUCTIONS = [
   'Return STRICT JSON ONLY with shape: {"candidates":[{"group":"facts"|"people"|"preferences"|"projects","kind":"world"|"opinion"|"rule"|"experience"|"person","text":"...","segmentId":"S1","sensitivity":"normal"|"sensitive","person":{"name":"...","relation":"...","aliases":[]},"domain":"optional"}]}',
   'If no durable non-sensitive items appear in this chunk, return {"candidates":[]}.',
 ].join("\n");
-
-function normalizeRunModel(rawModel, fallbackId = "") {
-  if (typeof rawModel === "string") {
-    const slash = rawModel.indexOf("/");
-    if (slash > 0 && slash < rawModel.length - 1) {
-      return { provider: rawModel.slice(0, slash), model: rawModel.slice(slash + 1) };
-    }
-    return { model: rawModel || fallbackId };
-  }
-  if (rawModel && typeof rawModel === "object") {
-    const modelId = rawModel.model || rawModel.id || fallbackId || "";
-    const out = { model: modelId };
-    if (typeof rawModel.provider === "string" && rawModel.provider) out.provider = rawModel.provider;
-    if (typeof rawModel.harness === "string" && rawModel.harness) out.harness = rawModel.harness;
-    return out;
-  }
-  return { model: fallbackId || "" };
-}
 
 /**
  * Scrub secrets, restricted identifiers (Luhn cards, SSNs, government/bank IDs), hidden characters,
@@ -1179,16 +1162,17 @@ export class MemoryImporter {
     }
     if (signal?.aborted) throw new Error("Import cancelled.");
 
-    const { provider, hosted } = await this.ws.runnerFor(model);
+    const runner = await this.ws.runnerFor(model);
+    const { provider, hosted } = runner;
     if (signal?.aborted) throw new Error("Import cancelled.");
 
     const folder = join(this.workspaceRoot, "upkeep", ".session");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
 
-    const runModel = normalizeRunModel(hosted?.model ?? model);
+    const runModel = servedRunModel(runner, model);
     const startedAt = this.now();
     const runRecord = {
-      id: "import-" + randomUUID().slice(0, 8),
+      id: "import-" + randomUUID(),
       botId,
       upkeep: "memory-import",
       title: "Memory import extraction",
@@ -1206,8 +1190,9 @@ export class MemoryImporter {
       },
     };
 
+    const sessionId = "mem-import-" + randomUUID().slice(0, 8);
     const session = await provider.openSession({
-      sessionId: "mem-import-" + randomUUID().slice(0, 8),
+      sessionId,
       established: false,
       hasReplies: false,
       temporary: true,
@@ -1238,6 +1223,9 @@ export class MemoryImporter {
       },
     });
 
+    // The engine that opened can differ from the route's, as in a chat's turn.
+    if (hosted && session?.harnessEngine) runRecord.model.harness = session.harnessEngine;
+
     let closePromise = null;
     const closeSession = () => {
       if (!closePromise) {
@@ -1260,15 +1248,7 @@ export class MemoryImporter {
         const content = event.data?.content ?? event.data?.text ?? "";
         if (typeof content === "string" && content) finalMessage = content;
       } else if (event.type === "assistant.usage" && event.data && typeof event.data === "object") {
-        const d = event.data;
-        const inputTok = Number(d.inputTokens ?? d.input);
-        const outputTok = Number(d.outputTokens ?? d.output);
-        const cacheRead = Number(d.cacheReadTokens ?? d.cacheRead);
-        const cacheWrite = Number(d.cacheWriteTokens ?? d.cacheWrite);
-        if (Number.isFinite(inputTok) && inputTok > 0) runRecord.usage.input += inputTok;
-        if (Number.isFinite(outputTok) && outputTok > 0) runRecord.usage.output += outputTok;
-        if (Number.isFinite(cacheRead) && cacheRead > 0) runRecord.usage.cacheRead += cacheRead;
-        if (Number.isFinite(cacheWrite) && cacheWrite > 0) runRecord.usage.cacheWrite += cacheWrite;
+        recordRunUsage(this.ws, runRecord, event, sessionId);
       }
     };
 
@@ -1286,8 +1266,18 @@ export class MemoryImporter {
       }
       if (signal?.aborted) throw new Error("Import cancelled.");
       // Production provider adapter contract: session.send({ prompt }, timeoutMs).
-      const res = await session.send({ prompt }, EXTRACT_TIMEOUT_MS);
-      if (signal?.aborted) throw new Error("Import cancelled.");
+      this.ws.upkeep.sentRuns.add(runRecord);
+      let res;
+      try {
+        res = await session.send({ prompt }, EXTRACT_TIMEOUT_MS);
+        // Some adapters report usage only with the reply.
+        if (res?.usage && !(runRecord.usage.requests?.length > 0)) onEvent({ type: "assistant.usage", data: res.usage });
+        if (signal?.aborted) throw new Error("Import cancelled.");
+      } catch (error) {
+        this.ws.upkeep.recordRun(runRecord, error, { stopped: signal?.aborted });
+        throw error;
+      }
+      this.ws.upkeep.recordRun(runRecord);
       let reply = finalMessage;
       if (!reply) {
         if (typeof res === "string" && res.trim()) reply = res;
@@ -1296,11 +1286,6 @@ export class MemoryImporter {
         else if (res && typeof res.content === "string" && res.content.trim()) reply = res.content;
         else reply = output;
       }
-      runRecord.status = "Done";
-      runRecord.durationMs = this.now() - startedAt;
-      try {
-        this.ws.recordUsage?.(runRecord);
-      } catch {}
       return reply;
     } finally {
       signal?.removeEventListener?.("abort", onAbort);

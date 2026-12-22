@@ -377,7 +377,7 @@ import { enrichUsageBreakdown, specContextBreakdown, toolSchemaField } from "./t
 import { ordered, turnClock, writeTiming } from "./turn-timing.mjs";
 import { backfillChatTimes } from "./chat-times.mjs";
 import { PriceRefresh } from "./pricing/refresh.mjs";
-import { backfillRunPrices } from "./pricing/backfill.mjs";
+import { backfillRunPrices, repairProviderlessBilling } from "./pricing/backfill.mjs";
 import { costText, firstPromptTokens, runApiCost } from "./usage.mjs";
 import { meterOn } from "./providers/botkins/capabilities/meter.capability.mjs";
 import { usageTools } from "./usage-tool.mjs";
@@ -1208,6 +1208,7 @@ export class Workspace {
     this.prices.apply(this.state.settings.pricing?.overrides);
     // Runs from before pricing get their API price once (desktop/pricing/backfill.mjs).
     backfillRunPrices(this.state.runs);
+    repairProviderlessBilling(this.state.runs);
     if (options?.refreshPrices !== false && options?.watchdogIntervalMs !== 0) {
       const refresh = () => void this.prices.refresh();
       this.priceTimer = setInterval(refresh, 6 * 3_600_000);
@@ -6751,7 +6752,8 @@ export class Workspace {
   /**
    * What runs a turn on a model choice: `provider` opens the session, and `hosted` is set when a
    * harness (Botkins, Copilot SDK or Pi) runs the turn and the model's own plan answers it. `via` is
-   * the harness route (this.harness.via); a recovered turn passes the one it ran on.
+   * the harness route (this.harness.via); a recovered turn passes the one it ran on. `choice` is the
+   * model that really runs, with its provider's id: `hosted.model` names only the harness's connection.
    */
   async runnerFor(choice, via, { sessionId = null, catalog } = {}) {
     // Normalize bare string choices (e.g. legacy "model" or "provider/model") to a selection object
@@ -6783,7 +6785,7 @@ export class Workspace {
       throw new Error(owner.name + " is switched off. Choose another model for this chat, or switch " + owner.name + " on in Settings › Model providers.");
     const runner = via ? this.harness.runner(choice, via) : null;
     const hosted = runner ? await this.harness.session(choice, via, { sessionId, catalog }) : null;
-    return { provider: runner ?? owner, hosted, via };
+    return { provider: runner ?? owner, hosted, via, choice: this.withProvider(choice) };
   }
   /**
    * Opens a chat's session ahead of its next message, so the reply starts at once. Called when

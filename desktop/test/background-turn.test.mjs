@@ -2,18 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withRuntime } from "./fixtures/parity-runtime.mjs";
 import { BotkinsEngine, BotkinsSession } from "../desktop/providers/botkins/default/index.mjs";
+import { OpenCodeSession } from "../desktop/providers/opencode/index.mjs";
+import { until } from "./quiet-turns.mjs";
 
 const file = process.env.BOTKINS_ENGINE_BINARY;
-function native(name, body) {
+function native(name, body, options) {
+  let engine;
   test(name, { skip: !file && "Set BOTKINS_ENGINE_BINARY to the pinned engine", timeout: 30000 }, () =>
     withRuntime("botkins", async ctx => {
+      ctx.engine = engine;
       const { ws, chat } = ctx;
       ws.events.on("request", view => {
         if (view.chatId === chat.id && view.kind === "permission")
           queueMicrotask(() => ws.interactions.respond(view.id, { action: "approve", reviewed: true }));
       });
       await body(ctx);
-    }, { mainEngine: ({ dataDir, env, bridge }) => new BotkinsEngine({ dataDir, baseEnv: env, bridge, install: { locate: async () => ({ ok: true, file }) } }) }));
+    }, { mainEngine: ({ dataDir, env, bridge }) => (engine = new BotkinsEngine({ dataDir, baseEnv: env, bridge, install: { locate: async () => ({ ok: true, file }) }, ...options })) }));
 }
 
 function plan(req, status) {
@@ -89,6 +93,85 @@ native("a command that times out into the background wakes a silent chat, includ
   assert.equal(chat.messages.at(-1).text, "The check failed with exit 7.");
   assert.equal(chat.messages.some(m => m.text.includes("[SILENT]")), false);
 });
+
+/**
+ * #1362: steers the reply `steers` times while the model is writing it, then runs `command`, which
+ * says nothing for many quiet checks. `checks` counts the checks that found the turn alive.
+ */
+function steerThenQuietTool(ctx, { steers = 1, command = "sleep 2 && echo passed" } = {}) {
+  const { ws, chat, engine, requests } = ctx;
+  const held = [];
+  const seen = { running: false, checks: 0 };
+  ctx.background = req => {
+    const at = requests.length;
+    if (at <= steers) {
+      const blocked = Promise.withResolvers();
+      held.push(blocked);
+      queueMicrotask(() => ws.submit(chat.id, "Correction " + at, { delivery: "steer" }));
+      return blocked.promise;
+    }
+    if (at === steers + 1) return { text: "Running the tests now.", name: "shell", arguments: { command } };
+    return { text: "The tests passed." };
+  };
+  const dispatch = engine.dispatch.bind(engine);
+  engine.dispatch = event => {
+    if (event?.type === "session.tool.called") seen.running = true;
+    if (event?.type === "session.tool.success" || event?.type === "session.tool.failed") seen.running = false;
+    return ctx.lose?.(event) ? undefined : dispatch(event);
+  };
+  const sent = ws.send(chat.id, "Run the tests.");
+  // The engine can take a while to start on a busy computer.
+  void until(() => engine.open.size && [...engine.open.values()][0].turn, "the turn to start", 20000).then(() => {
+    const [session] = engine.open.values();
+    const alive = session.alive.bind(session);
+    session.alive = () => alive().finally(() => { if (seen.running && session.turn && !session.turn.ended) seen.checks++; });
+  });
+  return { sent, seen, release: () => held.forEach(blocked => blocked.resolve({ text: "Stale answer" })) };
+}
+
+for (const steers of [1, 2]) native(`a quiet tool after ${steers} steer(s) never ends the turn with its progress line`, async ctx => {
+  const { ws, chat, requests } = ctx;
+  const { sent, seen, release } = steerThenQuietTool(ctx, { steers });
+  try {
+    await sent;
+    assert.equal(chat.messages.at(-1).text.endsWith("The tests passed."), true, chat.messages.at(-1).text);
+    assert.equal(ws.state.runs.length, 1);
+    assert.equal(ws.state.runs[0].status, "Completed");
+    assert.ok(seen.checks >= 3, "the tool was quiet for many checks: " + seen.checks);
+    assert.equal(requests.length, steers + 2);
+  } finally { release(); }
+}, { quietCheckMs: 100 });
+
+native("a steered turn whose end was never heard is still finished with its stored reply", async ctx => {
+  const { ws, chat } = ctx;
+  let lost = 0;
+  ctx.lose = event => event?.type === "session.execution.succeeded" && ++lost;
+  const { sent, release } = steerThenQuietTool(ctx, { command: "sleep 1 && echo passed" });
+  try {
+    await sent;
+    assert.equal(lost, 1);
+    assert.equal(ws.state.runs[0].status, "Completed");
+    assert.equal(chat.messages.at(-1).text.endsWith("The tests passed."), true, chat.messages.at(-1).text);
+  } finally { release(); }
+}, { quietCheckMs: 100 });
+
+native("Stop ends a steered turn while its tool is quiet, even when the ending is never heard", async ctx => {
+  const { ws, chat, requests } = ctx;
+  let stopping = false;
+  ctx.lose = event => stopping && event?.type === "session.execution.interrupted";
+  const { sent, seen, release } = steerThenQuietTool(ctx, { command: "sleep 20 && echo passed" });
+  try {
+    await until(() => seen.checks >= 2, "quiet checks during the tool", 20000);
+    assert.equal(ws.active.has(chat.id), true, "the turn is still open");
+    const at = Date.now();
+    stopping = true;
+    await ws.stop(chat.id);
+    await sent;
+    assert.ok(Date.now() - at < 5000);
+    assert.equal(ws.state.runs[0].status, "Stopped");
+    assert.equal(requests.length, 2, "nothing goes on after Stop");
+  } finally { release(); }
+}, { quietCheckMs: 100 });
 
 // Event-level tests run without an engine binary in ordinary PR CI.
 function fixture() {
@@ -270,4 +353,80 @@ test("reconnect uses a stored answer only after the matching native result was d
   await session.resync({ strict: true });
   assert.equal(finishes(), 1);
   assert.deepEqual(session.turn.text, ["Verified"]);
+});
+
+// #1362. What OpenCode stores for a session: `busy` is its last start, `idle` its last end.
+for (const Session of [BotkinsSession, OpenCodeSession]) {
+  const running = { type: "tool", id: "t", name: "shell", state: { status: "running" } };
+  const says = (text, created, ...parts) => ({ type: "assistant", time: { created }, content: [{ type: "text", text }, ...parts] });
+  const stored = (time, messages, outcome = "interrupted") => {
+    const { emit, finishes, session: botkins } = fixture();
+    const session = Session === BotkinsSession ? botkins : Object.assign(new OpenCodeSession(botkins.provider, botkins.spec), { sessionId: "s", turn: botkins.turn });
+    session.plan = { rows: [] };
+    const info = { id: "s", time, outcome };
+    session.provider.serverIfRunning = async () => ({ get: async path => ({ data: path.includes("/message?") ? messages : info }), post: async () => ({}) });
+    return { session, info, messages, finishes, emit: (type, data = {}) => session === botkins ? emit(type, data) : session.received({ type: "session." + type, data: { sessionID: "s", ...data } }) };
+  };
+
+  test(Session.name + ": an idle time from before the session went on is not the turn's end", async () => {
+    // Steered at 150 and at 170, each time busy again at once. The tool is quiet.
+    const { session, info, messages, finishes } = stored({ busy: 156, idle: 150 }, [says("Running the tests.", 160, running)]);
+    assert.equal(await session.alive(), true);
+    Object.assign(info.time, { idle: 170, busy: 176 });
+    messages.unshift(says("Running them again.", 180, running));
+    assert.equal(await session.alive(), true);
+    // Busy with no tool: the model is thinking.
+    messages[0].content.pop();
+    assert.equal(await session.alive(), true);
+    await session.resync();
+    assert.equal(finishes(), 0);
+    assert.deepEqual(session.turn.text, ["Checking."]);
+    // It really ends, and the event is lost.
+    messages.unshift(says("All passed.", 190));
+    Object.assign(info, { outcome: "succeeded" }).time.idle = 200;
+    await session.alive();
+    assert.equal(finishes(), 1);
+    assert.deepEqual(session.turn.text, ["All passed."]);
+  });
+
+  test(Session.name + ": without a busy time, a running tool keeps the turn open", async () => {
+    const { session, messages, finishes } = stored({ idle: 150 }, [says("Running the tests.", 160, running)]);
+    assert.equal(await session.alive(), true);
+    assert.equal(finishes(), 0);
+    messages[0].content[1].state.status = "completed";
+    await session.alive();
+    assert.equal(finishes(), 1);
+  });
+
+  test(Session.name + ": a failure from before the session went on does not fail the turn", async () => {
+    const { session, finishes } = stored({ busy: 156, idle: 150 }, [says("Trying again.", 160)], "failed");
+    session.turn.reject = assert.fail;
+    assert.equal(await session.alive(), true);
+    assert.equal(finishes(), 0);
+    assert.notEqual(session.turn.ended, true);
+  });
+
+  test(Session.name + ": Stop during the quiet tool ends the turn", async () => {
+    const { session, emit, finishes } = stored({ busy: 156, idle: 150 }, [says("Running the tests.", 160, running)]);
+    assert.equal(await session.alive(), true);
+    await session.abort();
+    emit("execution.interrupted", { reason: "user" });
+    assert.equal(finishes(), 1);
+    assert.equal(session.turn.stopReason, "interrupted");
+  });
+}
+
+test("a server left running does not let a steer's idle time end the turn", async () => {
+  const { session, launch, finishes } = fixture();
+  session.plan.rows = [];
+  launch("server");
+  const info = { id: "s", time: { idle: 150, busy: 156 }, outcome: "interrupted" };
+  const messages = [{ type: "assistant", time: { created: 140 }, content: [{ type: "text", text: "Preview is running." }] }];
+  session.provider.serverIfRunning = async () => ({ get: async path => ({ data: path.includes("/message?") ? messages : info }) });
+  assert.equal(await session.alive(), true);
+  assert.equal(finishes(), 0);
+  Object.assign(info, { outcome: "succeeded" }).time.idle = 180;
+  await session.alive();
+  assert.equal(finishes(), 1);
+  assert.deepEqual(session.turn.text, ["Preview is running."]);
 });

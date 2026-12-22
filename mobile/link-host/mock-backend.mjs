@@ -20,7 +20,7 @@ import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { MockHooks } from "./mock-hooks.mjs";
 import { channelHandlers, demoChannel } from "./mock-channels.mjs";
-import { DEMO_FEATURED, demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
+import { demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
 import { botSkillRows } from "./bot-skills.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
@@ -156,7 +156,6 @@ class DemoProtonPass {
 // Every place the computer's side menu can show, in the usual order (the desktop's desktop/preferences.mjs).
 const SIDEBAR = ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"];
 const OWNER_NAME = "Alex";
-const DESIGN_SKILL = "---\nname: design-review\ndescription: Review a design.\n---\nCheck readability and contrast.";
 const BUILTIN_SPACES = [["today", "Today"], ["feed", "Feed"], ["ideas", "Ideas"], ["goals", "Goals"]];
 const CARD_SPACE = { feed: "feed", idea: "ideas", goal: "goals" };
 const SPACE_LIMIT = { spaces: 60, panels: 40, notes: 50 };
@@ -1761,7 +1760,7 @@ export class MockBackend {
     // A chat's workspace files ("workspace-files-v1"): BOTKINS_DEV_FILES=off is a computer from before them.
     if (process.env.BOTKINS_DEV_FILES !== "off") this.capabilities.push(WORKSPACE_FILES);
     // "plugins-v1" (docs/plugins.md): made-up catalogs and installs. One plugin starts installed.
-    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "skills-catalog-v1", "skills-featured-v1", "script-commands-v1", "mcp-catalog-v1", "install-bots-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
+    this.capabilities.push("pi-packages-v1", "pi-packages-remove-v1", "skill-upload-v1", "script-commands-v1", "mcp-catalog-v1", "install-bots-v1", "a2ui-catalog-v3", "a2ui-recipes-market-v1");
     this.demoRecipesInstalled = new Map();
     this.demoRecipeTokens = new Map();
     this.capabilities.push("a2ui-recipe-drafts-v1", "a2ui-recipe-workflows-v1");
@@ -1807,8 +1806,6 @@ export class MockBackend {
     this.channelSecrets = new Map();
     this.channelAudit = this.seedChannelAudit();
     if (!Array.isArray(this.state.channels)) this.state.channels = this.seedChannels();
-    this.catalogToken = "";
-    this.demoSkill = {id:"demo/skills/design-review", source:"demo/skills", skillId:"design-review", name:"design-review", installs:240, available:true};
 
     this.piPackages = new Map();
     this.pluginsOn = process.env.BOTKINS_DEV_PLUGINS !== "off";
@@ -7179,18 +7176,9 @@ export class MockBackend {
             this.skillList.unshift({...skill, path: "/skills/" + slug(skill.name), origin: "botkins", enabled: true, editable: true});
             if (fresh.includes(skill.name)) this.handlers.setSkillEnabled.call(this, skill.name, true);
           }
-          if (added.includes(this.demoSkill.name)) this.demoInstalled = false;
           return {added, conflicts: []};
         },
       }, file);
-    },
-    "skillsCatalog.search"(query) {
-      if (typeof query !== "string" || query.trim().length < 2) throw new Error("Enter at least two characters.");
-      const installed = this.demoInstalled && this.skillList.some(s => s.name === this.demoSkill.name);
-      return this.demoSkill.name.includes(query.trim().toLowerCase()) ? [{...this.demoSkill, installed: installed ? this.demoSkill.name : undefined}] : [];
-    },
-    "skillsCatalog.featured"() {
-      return DEMO_FEATURED.map((item) => ({ ...item, ...(this.skillList.some((s) => s.name === item.name) && { installed: item.name }) }));
     },
     // The direct apps catalog (mock-catalog.mjs): the demo's own tool servers say where each entry stands.
     "mcpCatalog.list"() {
@@ -7198,28 +7186,6 @@ export class MockBackend {
     },
     "mcpCatalog.add"(id, options) {
       return demoCatalogAdd(this, id, options);
-    },
-    "skillsCatalog.preview"(id) {
-      const item = DEMO_FEATURED.find((f) => f.id === id);
-      if (item) {
-        this.catalogToken = randomUUID();
-        this.catalogFeatured = item;
-        const { id: _id, name, summary, group, installed, ...source } = item;
-        return { name, description: summary, text: "---\nname: " + name + "\ndescription: " + JSON.stringify(summary) + "\n---\n\nA demo copy of " + name + " from " + item.repo + ".\n", token: this.catalogToken, source, files: ["SKILL.md", "LICENSE"] };
-      }
-      if (id !== this.demoSkill.id) throw new Error("Unknown demo skill.");
-      this.catalogFeatured = null;
-      this.catalogToken = randomUUID();
-      return {name: this.demoSkill.name, description: "Review a design.", text: DESIGN_SKILL, token: this.catalogToken};
-    },
-    async "skillsCatalog.install"(token, replace, options) {
-      if (!token || token !== this.catalogToken) throw new Error("Open the preview again.");
-      const item = this.catalogFeatured;
-      const text = item ? "---\nname: " + item.name + "\ndescription: " + JSON.stringify(item.summary) + "\n---\n\nA demo copy.\n" : DESIGN_SKILL;
-      const data = Buffer.from(text).toString("base64");
-      const result = await this.handlers["skills.upload"].call(this, {filename: (item?.name ?? "design-review") + ".md", data, replace, bots: options?.bots});
-      if (result.added.length) this.demoInstalled = true;
-      return result;
     },
     "market.recipeDraftPreview"(json) {
       return this.draftReviews.preview(json);
