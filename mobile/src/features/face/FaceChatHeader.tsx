@@ -15,12 +15,14 @@ import type { Bot } from "@/link/types";
 import { type AvatarState, useBot, useCapability, useChat, usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { BackdropLayer, BotAvatar, Glass, IconButton, ProviderIcon, radius, space, T, Tap, tint, useFaceMotion, useShape, useTheme } from "@/ui";
+import { avatarMotion } from "@/ui/avatarRest";
 import { ChatAccent } from "@/ui/theme";
 import { BotTurn } from "@/ui/touchTargets";
 import { faceColors } from "../../../../desktop/src/shared/face";
 import type { todoProgress } from "../../../link-host/session-todos";
 import { BotSwipe } from "./BotSwipe";
 import { faceChatColors, GLOW } from "./faceChat";
+import { FlightTarget } from "./FaceFlight";
 import { FaceMenu } from "./FaceMenu";
 import { FACE_TOUCH as SIDE, useFaceType } from "./tokens";
 
@@ -121,6 +123,9 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
   const size = title || viewport.height < 500 ? SIDE : 60;
   const avatar = useRef<ViewInstance>(null);
   const live = useFaceMotion(avatar, active && !menu && !docked);
+  // A reaction or an outcome is played in full, once. Whatever goes on is one small movement at a time.
+  const reacting = !!state && avatarMotion[state] === "once";
+  const flight = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
   const type = useFaceType();
   // The face stays in the middle, so each side has half of what is left.
   const room = Math.max(0, (width - 2 * space.md - size - (title ? NAME : 0)) / 2 - SIDE - space.xs);
@@ -145,7 +150,10 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
             accessibilityActions={actions} onAccessibilityAction={({ nativeEvent }) => act(nativeEvent.actionName)}>
             <View ref={avatar} collapsable={false}>
               <VoiceAvatarAnchor place="home" size={size}>
-                <BotAvatar bot={bot} state={state} size={size} animated={live} still={!live} />
+                {/* A face beside a channel's name, or on the voice dock, is not where a band flies to. */}
+                <FlightTarget bot={title || docked ? undefined : bot} state={state} colors={flight}>
+                  {reacting ? <BotAvatar bot={bot} state={state} size={size} animated={live} still={!live} /> : <BotAvatar bot={bot} state={state} size={size} calm={live} />}
+                </FlightTarget>
               </VoiceAvatarAnchor>
             </View>
           </Tap>

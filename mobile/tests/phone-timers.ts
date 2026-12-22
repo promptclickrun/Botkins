@@ -10,7 +10,7 @@ export function countPhoneTimers(t: TestContext) {
     const schedule = globalThis[start];
     const cancel = globalThis[stop];
     globalThis[start] = function (callback, ms, ...args) {
-      const owner = new Error().stack?.match(/\/(?:mobile\/(?:src\/([^:\s)]+)|link-host\/)|desktop\/src\/(shared\/ripple\.ts))/)?.slice(1).find(Boolean);
+      const owner = new Error().stack?.match(/\/(?:mobile\/(?:src\/([^:\s)]+)|link-host\/)|desktop\/src\/(shared\/(?:ripple|avatarRest)\.ts))/)?.slice(1).find(Boolean);
       if (!owner) return schedule(callback, ms, ...args);
       const handle = schedule((...values) => {
         if (start === "setTimeout") active.delete(handle);

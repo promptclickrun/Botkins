@@ -64,7 +64,8 @@
   background: currentColor;
   opacity: 0.36;
   animation: botkin-dot-wave 1.15s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
 }
 .botkin-typing-dot:nth-child(2) { animation-delay: 0.16s; }
 .botkin-typing-dot:nth-child(3) { animation-delay: 0.32s; }

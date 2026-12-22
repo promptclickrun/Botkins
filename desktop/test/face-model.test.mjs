@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, mix, modelFamily, modelMaker, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
+import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, mix, modelFamily, modelMaker, nameSize, rosterPlan, wordEms, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
 
 const ids = ["gordie", "glory", "alfie", "proof", "chirp", "warren"];
 const order = (plan) => plan.groups.flatMap((g) => g.ids);
@@ -77,6 +77,14 @@ test("names scale with the band and the hero is larger", () => {
   assert.ok(nameSize(500, true) > nameSize(500, false));
   assert.ok(nameSize(120, false) >= 18);
   assert.ok(nameSize(2000, true) <= 120);
+});
+
+test("a name is sized to its longest word, not its whole length", () => {
+  assert.equal(wordEms("Proof"), 3);
+  assert.equal(wordEms("Chirp the Writer"), wordEms("Writer"));
+  assert.ok(wordEms("Donaudampfschifffahrt") > 12);
+  assert.equal(wordEms("研究助手の小さな仲間"), 4, "Chinese and Japanese wrap anywhere");
+  assert.equal(wordEms(""), 1);
 });
 
 test("the header mark names the model's maker, never the plan paying for it", () => {

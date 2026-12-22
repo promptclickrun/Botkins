@@ -38,6 +38,7 @@ function load({ height = 844, touch = 44, motion = true, state = {} as Record<st
     "@/ui/theme": { ChatAccent: createContext(null) },
     "@/ui/touchTargets": touchTargets,
     "./BotSwipe": { BotSwipe: "BotSwipe" },
+    "./FaceFlight": { FlightTarget: "FlightTarget" },
     "./FaceMenu": { FaceMenu: "FaceMenu" },
     "./tokens": { FACE_TOUCH: touch, useFaceType: () => ({ label: { fontSize: 14 } }) },
   });
@@ -136,7 +137,7 @@ test("the face moves only while the chat is in front with nothing over it", asyn
   const screen = await mount(el(FaceChatHeader, { bot, state: "thinking" }));
   t.after(screen.unmount);
   const tree = screen.root.root;
-  const moves = () => { const { animated, still } = tree.findByType("Avatar").props; assert.equal(still, !animated); return animated; };
+  const moves = () => tree.findByType("Avatar").props.calm;
   assert.equal(moves(), true);
   await act(async () => tree.findByProps({ label: "Menu" }).props.onPress());
   assert.equal(tree.findByType("FaceMenu").props.visible, true);
@@ -151,7 +152,32 @@ test("the face moves only while the chat is in front with nothing over it", asyn
   assert.deepEqual(pushed, [], "a second tap while the profile opens does nothing");
   const still = await mount(el(load({ motion: false }).FaceChatHeader, { bot }));
   t.after(still.unmount);
-  assert.equal(still.root.root.findByType("Avatar").props.animated, false, "Reduce Motion");
+  assert.equal(still.root.root.findByType("Avatar").props.calm, false, "Reduce Motion");
+});
+
+test("ongoing work is a small movement, and a reaction plays in full", async t => {
+  const { FaceChatHeader } = load();
+  const screen = await mount(el(FaceChatHeader, { bot, state: "working" }));
+  t.after(screen.unmount);
+  const face = () => screen.root.root.findByType("Avatar").props;
+  assert.deepEqual([face().calm, face().animated], [true, undefined]);
+  for (const state of ["love", "completed"]) {
+    await act(async () => screen.root.update(el(FaceChatHeader, { bot, state })));
+    assert.deepEqual([face().calm, face().animated, face().still], [undefined, true, false], state);
+  }
+});
+
+test("a band lands on a bot's own chat, not on a channel's Lead or a face on the voice dock", async t => {
+  const { FaceChatHeader } = load();
+  const screen = await mount(el(FaceChatHeader, { bot }));
+  t.after(screen.unmount);
+  const target = () => screen.root.root.findByType("FlightTarget").props;
+  assert.equal(target().bot, bot);
+  assert.match(target().colors.fill, /^#[0-9a-f]{6}$/);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, title: "Launch" })));
+  assert.equal(target().bot, undefined);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, docked: true })));
+  assert.equal(target().bot, undefined);
 });
 
 test("the chat's work sits beside the model while there is room, and otherwise in the options", async t => {
