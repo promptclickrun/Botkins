@@ -769,7 +769,8 @@ function App() {
   async function wikiChat(text: string, wikiPage?: { path: string; title: string }) {
     const id = await newThread(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
-    setDrafts((prev) => ({ ...prev, [id]: text }));
+    // The message box keeps a mention only while its tag is in the text.
+    setDrafts((prev) => ({ ...prev, [id]: mention ? "#" + mention.label + " " + text : text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
