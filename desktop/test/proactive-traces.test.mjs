@@ -1255,6 +1255,9 @@ test("non-owner member proactive runs never write into the owner's memory/<botId
 });
 
 test("an audit cannot substitute a different alert for the agent's choice or persist source quotes", async (t) => {
+  // The trace has its own timestamps, so a live clock could write the event's time without a leak.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-11T08:30:00Z") });
+  const eventStart = "2026-12-11T09:00:00Z";
   const { ws, seen } = setup(t);
   stubVerifier(ws, (_, i) => i < 2 ? { unsupported: "title" } : { domain: "billing", quote: "500" });
   ws.setPreferences({ proactive: { enabled: true } });
@@ -1268,7 +1271,7 @@ test("an audit cannot substitute a different alert for the agent's choice or per
       handler: async () => ({
         id: "ev_design_1",
         summary: "Design review",
-        start: { dateTime: "2026-12-11T09:00:00Z" },
+        start: { dateTime: eventStart },
         end: { dateTime: "2026-12-11T10:00:00Z" },
         status: "confirmed",
       }),
@@ -1341,7 +1344,9 @@ test("an audit cannot substitute a different alert for the agent's choice or per
   );
   const rawTrace = readTracesRaw(ws, "pip");
   assert.equal(rawTrace.includes("Design review"), false, "event subject must never enter traces.jsonl");
-  assert.equal(rawTrace.includes("09:00"), false, "event time must never enter traces.jsonl");
+  for (const time of [eventStart, "09:00", String(Date.parse(eventStart))]) {
+    assert.equal(rawTrace.includes(time), false, "event time must never enter traces.jsonl: " + time);
+  }
   assert.equal(rawTrace.includes("$5.00"), false, "formatted amount must never enter traces.jsonl");
   assert.equal(rawTrace.includes("amount_due"), false, "field name must never enter traces.jsonl");
 });

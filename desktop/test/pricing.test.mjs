@@ -147,6 +147,9 @@ test("billing kinds: plan via any harness, api on a key, Copilot credits, local"
   assert.equal(billingOf({ provider: "copilot" }), "credits");
   assert.equal(billingOf({ provider: "openrouter" }), "api");
   assert.equal(billingOf({ provider: "openai-api", local: true }), "local");
+  for (const provider of [undefined, null, ""]) assert.equal(billingOf({ provider }), "unknown", "no provider is never an API key");
+  assert.equal(billingOf(), "unknown");
+  assert.equal(billingOf({ metered: true }), "unknown");
   setProviderBilling("openai-api", { local: true });
   setProviderBilling("claude", { metered: true });
   try {

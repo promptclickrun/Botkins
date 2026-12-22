@@ -310,7 +310,7 @@ export function priceInfo(model, price = pricer(), overrides = {}) {
 // ─── Billing ──────────────────────────────────────────────────────────────────
 
 /** Billing kinds of a turn. Totals of different kinds are never added into one spend. */
-export const BILLING = Object.freeze({ plan: "plan", api: "api", credits: "credits", local: "local" });
+export const BILLING = Object.freeze({ plan: "plan", api: "api", credits: "credits", local: "local", unknown: "unknown" });
 
 /**
  * What a provider knows about how it is paid, for the turns of any harness that runs its models:
@@ -336,6 +336,7 @@ const PLAN_PROVIDERS = new Set(["codex", "claude"]);
  *   local      the model runs on this computer or the private network
  *   credits    the Copilot runtime reported AI credits for the request
  * A plan turn stays "plan" whichever harness runs it, the Copilot one through the gateway included.
+ * Without a provider nobody can say who paid: "unknown", never "api", which would show it as spend.
  */
 export function billingOf({ provider, metered = false, local = false, credits = false } = {}) {
   const hint = providerHints.get(provider);
@@ -344,7 +345,7 @@ export function billingOf({ provider, metered = false, local = false, credits = 
   // Credits are only GitHub's for its own models; a plan's request the runtime sent on is the plan's.
   if (provider === "copilot" || (credits && !PLAN_PROVIDERS.has(provider))) return BILLING.credits;
   if (PLAN_PROVIDERS.has(provider)) return metered ? BILLING.api : BILLING.plan;
-  return BILLING.api;
+  return provider ? BILLING.api : BILLING.unknown;
 }
 
 // ─── What the gateway really used ─────────────────────────────────────────────

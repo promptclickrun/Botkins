@@ -1357,7 +1357,7 @@ export class RemoteHosts {
         throw new Error("Reconnect to the original computer to use Following up.");
       }
     }
-    if (["saveSkill", "addSkillFolderAt", "skills.upload", "skillsCatalog.install", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail"].includes(name) &&
+    if (["saveSkill", "addSkillFolderAt", "skills.upload", "market.skillInstall", "market.packInstall", "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail"].includes(name) &&
         args.some(arg => arg?.bots !== undefined) && !parts.meta?.capabilities?.includes("install-bots-v1")) throw new Error(updateHost(host.name));
     const stillActive = () => (slot ? this.pool.get(hostId)?.client === client : this.client === client && this.current === hostId);
     // The people in a chat: the other computer's link keeps them, and each chat it sends says who was invited.

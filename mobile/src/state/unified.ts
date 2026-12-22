@@ -956,7 +956,7 @@ const PLUGIN_METHODS = new Set([
   "plugins.install", "plugins.addFolder", "plugins.configure", "plugins.setBots", "plugins.setEnabled", "plugins.update", "plugins.uninstall",
 ]);
 export const INSTALL_METHODS = new Set([
-  "saveSkill", "skills.upload", "addSkillFolderAt", "skillsCatalog.install", "market.skillInstall", "market.packInstall",
+  "saveSkill", "skills.upload", "addSkillFolderAt", "market.skillInstall", "market.packInstall",
   "saveMcpServer", "importMcpServers", "mcpCatalog.add", "mcpCatalog.addMail",
 ]);
 /** Standalone hooks ("hooks-v1") and Market hooks ("hooks-market-v1"): the owner's, on the computer Settings is for. A command's text is never a route. */
@@ -971,7 +971,7 @@ export const LEARNING_POLICY_METHODS = new Set(["learningPolicy", "setLearningPo
 export const SETTINGS_HOST_METHODS = new Set([
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
-  "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder", "skillsCatalog.preview", "skillsCatalog.search", "skillsCatalog.featured",
+  "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder",
   "mcpCatalog.list", "mcpCatalog.removeAccount", "setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "link.adoptMcpSignIn",
   ...RECIPE_DRAFT_METHODS,
   ...HOOK_METHODS,

@@ -3,12 +3,6 @@
 
 export type SkillUpload = { filename: string; data: string; replace?: string[] };
 export type SkillImportResult = { added: string[]; conflicts: string[] };
-export type CatalogSkill = { id: string; source: string; skillId: string; name: string; installs: number; available: boolean; installed?: string };
-/** Where a featured skill comes from: its repository at a pinned commit, its license and who wrote it. */
-export type SkillSource = { author: string; license: string; repo: string; commit: string; path: string; url: string; pack?: string };
-export type CatalogPreview = { name: string; description: string; text: string; token: string; installed?: string; /** A featured skill's source. */ source?: SkillSource; /** A featured skill's files, the license among them. */ files?: string[] };
-/** A skill on the featured shelf ("skills-featured-v1"). Its id is `owner/repo/skill@commit7`: preview and install it as a catalog skill. */
-export type FeaturedSkill = SkillSource & { id: string; name: string; summary: string; group: string; installed?: string };
 
 /** How an app of the direct apps catalog signs in ("mcp-catalog-v1"). */
 export type McpCatalogAuth = "none" | "oauth" | "key";
@@ -1390,7 +1384,7 @@ export type UsageFilter = { harness?: string; /** A custom range ("usage-range-v
  * `plugins` and the calls `plugins.*`; docs/plugins.md).
  * "agent-templates-v1" (the app's: agent templates from the plugin marketplaces, to start a bot
  * from: `agents.browse` and `agents.template`; docs/agent-templates.md).
- * "skill-upload-v1" accepts Markdown and zip files. "skills-catalog-v1" searches, previews and installs skills.
+ * "skill-upload-v1" accepts Markdown and zip files.
  * "market-refresh-v1" (the app's: `plugins.refresh` reads every marketplace again now, so new
  * plugins and agent templates show without waiting for the hour; docs/plugins.md).
  */
@@ -2186,11 +2180,6 @@ export type Calls = {
   // ---- Agent templates ("agent-templates-v1", docs/agent-templates.md)
   /** In the catalogs' own order. `query` (at most 200 characters) matches name, role, summary, category and keywords. `categories` counts what the other filters leave. */
   "skills.upload"(file: SkillUpload): SkillImportResult;
-  "skillsCatalog.search"(query: string): CatalogSkill[];
-  "skillsCatalog.preview"(id: string): CatalogPreview;
-  "skillsCatalog.install"(token: string, replace?: string[]): SkillImportResult;
-  /** The featured shelf ("skills-featured-v1"): upstream skills pinned to a commit. Preview and install them by id. */
-  "skillsCatalog.featured"(): FeaturedSkill[];
   /** The direct apps catalog ("mcp-catalog-v1"). */
   "mcpCatalog.list"(): McpCatalog;
   /** Adds an app as a tool server, or sets its keys again. A stdio app needs `confirm`: its exact `command`. Owner only. */

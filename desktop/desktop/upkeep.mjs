@@ -13,8 +13,9 @@ import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber
 import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
+import { normalizeRunModel, recordRunUsage, servedRunModel } from "./run-model.mjs";
 import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
-import { failureWords, upkeepFailure } from "./upkeep-failure.mjs";
+import { markRunFailed, upkeepFailure } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
 import {
   buildControlledStatusSummary,
@@ -184,31 +185,6 @@ function emptyState() {
   };
 }
 
-function normalizeRunModel(rawModel, fallbackId = "") {
-  if (typeof rawModel === "string") {
-    const slash = rawModel.indexOf("/");
-    if (slash > 0 && slash < rawModel.length - 1) {
-      return { provider: rawModel.slice(0, slash), model: rawModel.slice(slash + 1) };
-    }
-    return { model: rawModel || fallbackId };
-  }
-  if (rawModel && typeof rawModel === "object") {
-    const modelId = rawModel.model || rawModel.id || fallbackId || "";
-    const out = { model: modelId };
-    if (typeof rawModel.provider === "string" && rawModel.provider) out.provider = rawModel.provider;
-    if (typeof rawModel.harness === "string" && rawModel.harness) out.harness = rawModel.harness;
-    return out;
-  }
-  return { model: fallbackId || "" };
-}
-
-function persistWorkspaceRun(ws, run) {
-  if (!Array.isArray(ws?.state?.runs)) return;
-  ws.state.runs.push(run);
-  if (typeof ws.saveSoon === "function") ws.saveSoon();
-  else if (typeof ws.save === "function") ws.save();
-}
-
 export class Upkeep {
   /**
    * @param {import('./workspace.mjs').Workspace} ws
@@ -224,6 +200,7 @@ export class Upkeep {
     this.quietTimers = new Map(); // chatId -> timeout handle
     this.debouncedTimers = new Map(); // `${passId}:${scopeKey}` -> timeout handle
     this.waitingForIdle = new Set();
+    this.sentRuns = new Set(); // Runs whose prompt was sent and that recordRun has not saved, for a close.
     this.tickTimer = null;
     this.started = false;
     this.closed = false;
@@ -399,9 +376,32 @@ export class Upkeep {
     if (!Number.isFinite(usd) || usd <= 0) return;
     const key = botId || OWNER_SCOPE;
     const today = dayKey(now, this.timeZone());
-    // All call sites record spend before persisting the corresponding run.
+    // recordRun records spend before it saves the run.
     this.state.dailySpend[key] = { day: today, usd: dollars(this.dailySpendUsd(botId, now) + usd) };
     this.saveState();
+  }
+
+  /**
+   * Finishes a background run and saves it where Usage reads it: every upkeep run, and a memory import's
+   * (memory-import.mjs). `error` ends it as failed, or as stopped with `stopped`. Returns its API price.
+   * Only the first call counts: a close can end a run before its own reply or error arrives. Add the run
+   * to `sentRuns` right before its prompt is sent, so that a close finds it.
+   */
+  recordRun(run, error, { stopped = false, setup = false } = {}) {
+    this.sentRuns.delete(run);
+    if (run.finished != null) return runApiCost(run) ?? 0;
+    if (error) markRunFailed(run, error, { stopped, setup });
+    else run.status = "Done";
+    run.finished = this.now();
+    const apiCost = runApiCost(run) ?? 0;
+    // Spend first: dailySpendUsd also counts saved runs.
+    if (apiCost > 0) this.recordSpend(run.botId, apiCost, run.finished);
+    if (Array.isArray(this.ws?.state?.runs)) {
+      this.ws.state.runs.push(run);
+      if (typeof this.ws.saveSoon === "function") this.ws.saveSoon();
+      else if (typeof this.ws.save === "function") this.ws.save();
+    }
+    return apiCost;
   }
 
   // ── Model selection (§7.2) ──
@@ -499,6 +499,7 @@ export class Upkeep {
     let turn, options;
     const folder = join(ws.dir, "upkeep", ".session");
     const startedAt = this.now();
+    const sessionId = "upkeep-" + ctx.pass.id + "-" + randomUUID().slice(0, 8);
     let hosted, provider, session, runRecord;
     const newRun = (runModel) => ({
       id: "upkeep-" + randomUUID(),
@@ -518,23 +519,12 @@ export class Upkeep {
         billing: billingOf({ provider: runModel.provider }),
       },
     });
-    const finish = () => {
-      runRecord.finished = this.now();
-      const apiCost = runApiCost(runRecord) ?? 0;
-      if (apiCost > 0) this.recordSpend(ctx.botId, apiCost, runRecord.finished);
-      persistWorkspaceRun(ws, runRecord);
-      return apiCost;
-    };
     const fail = (error, setup) => {
       runRecord ??= newRun(normalizeRunModel(model));
-      runRecord.ending = ctx.signal?.aborted ? "stopped" : "failed";
-      runRecord.status = ctx.signal?.aborted ? "Stopped" : "Failed";
-      runRecord.reason = ctx.signal?.aborted ? "cancelled" : upkeepFailure(error, setup);
-      runRecord.detail = failureWords[runRecord.reason];
-      finish();
+      this.recordRun(runRecord, error, { stopped: ctx.signal?.aborted, setup });
     };
     const open = () => provider.openSession({
-      sessionId: "upkeep-" + ctx.pass.id + "-" + randomUUID().slice(0, 8),
+      sessionId,
       established: false,
       hasReplies: false,
       temporary: true,
@@ -562,23 +552,25 @@ export class Upkeep {
     });
 
     try {
-      ({ provider, hosted } = await ws.runnerFor(model));
+      const runner = await ws.runnerFor(model);
+      ({ provider, hosted } = runner);
       if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      runRecord = newRun(normalizeRunModel(hosted?.model ?? model));
+      runRecord = newRun(servedRunModel(runner, model));
       if (ctx.botId && (tools.length || ctx.pass.tools === "routine")) {
         turn = ws.backgroundTurn(ctx.botId, runRecord.id, { upkeep: ctx.pass.id });
         options = await ws.backgroundSession(ws.bot(ctx.botId), turn.chat, turn.run, turn.task, provider, { extras: tools });
         if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
       }
       session = await open();
+      // The engine that opened can differ from the route's, as in a chat's turn.
+      if (hosted && session?.harnessEngine) runRecord.model.harness = session.harnessEngine;
     } catch (error) {
       turn?.close();
       fail(error, true);
       if (runRecord.reason === "provider_setup") throw Object.assign(new Error(runRecord.detail, { cause: error }), { code: "UPKEEP_SETUP_FAILED" });
       throw error;
     }
-    const runModel = runRecord.model;
     let closePromise = null;
     const closeSession = () => {
       if (!closePromise) {
@@ -613,12 +605,7 @@ export class Upkeep {
       // Some adapters report an all-zero usage record for rejected requests.
       if (["inputTokens", "outputTokens", "reasoningTokens", "cacheReadTokens", "cacheWriteTokens", "cost", "apiCost", "costUsd"].some((key) => event.data[key] > 0)) started = true;
       if (!event.agentId) finishReason = event.data.finishReason ?? event.data.stopReason;
-      const data = event.data.model || !runModel.model ? event.data : { ...event.data, model: runModel.model };
-      if (data.model && !runRecord.usage.model) runRecord.usage.model = data.model;
-      if (data.model && !runRecord.model.model) runRecord.model.model = data.model;
-      const wrapped = { ...event, data };
-      const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, runModel) : wrapped;
-      recordCanvas(runRecord, null, null, enriched);
+      recordRunUsage(ws, runRecord, event, sessionId);
     };
 
     let unsub = null;
@@ -633,6 +620,7 @@ export class Upkeep {
         throw new Error("Upkeep pass cancelled.");
       }
       let result;
+      this.sentRuns.add(runRecord);
       try {
         result = await session.send({ prompt, includeStopReason: true }, Math.min(timeoutMs, UPKEEP_TIMEOUT_MS));
       } catch (error) {
@@ -655,14 +643,12 @@ export class Upkeep {
         typeof result === "string"
           ? result
           : (result?.text ?? result?.data?.content ?? result?.content ?? "");
-      runRecord.status = ctx.signal?.aborted ? "Stopped" : "Done";
-      if (ctx.signal?.aborted) Object.assign(runRecord, { ending: "stopped", reason: "cancelled", detail: failureWords.cancelled });
-      const apiCost = finish();
+      const apiCost = this.recordRun(runRecord, ctx.signal?.aborted ? new Error("Upkeep pass cancelled.") : null, { stopped: true });
       const stopReason = safeStopReason(result?.stopReason ?? result?.finishReason ?? result?.data?.finishReason ?? finishReason);
       return { result, text, content: text, stopReason, apiCost, run: runRecord };
     } catch (error) {
-      // A persistence failure after charging must never charge the call again.
-      if (runRecord.finished == null) fail(error, false);
+      // Does nothing after a persistence failure: that must never charge the call again.
+      fail(error, false);
       throw error;
     } finally {
       ctx.signal?.removeEventListener?.("abort", onAbort);
@@ -803,11 +789,10 @@ export class Upkeep {
           canSend: allowed,
           budget: pass.budget ?? {},
           recordApiUsage: (usageData) => {
-            const runModel = normalizeRunModel(model, usageData?.model || "");
-            const modelId = usageData?.model || runModel.model || "";
-            if (modelId && !runModel.model) runModel.model = modelId;
-            const provider = usageData?.provider || runModel.provider;
-            if (provider && !runModel.provider) runModel.provider = provider;
+            const chosen = normalizeRunModel(model, usageData?.model || "");
+            const modelId = usageData?.model || chosen.model || "";
+            // A request another provider answered is that provider's, whatever the pass chose.
+            const runModel = usageData?.provider && usageData.provider !== chosen.provider ? { model: modelId, provider: usageData.provider } : chosen;
             const run = {
               id: "upkeep-" + randomUUID(),
               botId,
@@ -816,7 +801,6 @@ export class Upkeep {
               trigger: "upkeep",
               model: runModel,
               time: this.now(),
-              finished: this.now(),
               status: "Done",
               usage: {
                 ...(modelId && { model: modelId }),
@@ -831,12 +815,8 @@ export class Upkeep {
               type: "assistant.usage",
               data: { ...usageData, ...(modelId ? { model: modelId } : {}) },
             });
-            const cost = runApiCost(run) ?? 0;
-            if (cost > 0) {
-              passCost += cost;
-              this.recordSpend(botId, cost, run.finished);
-            }
-            persistWorkspaceRun(this.ws, run);
+            const cost = this.recordRun(run);
+            passCost += cost;
             return { cost, run };
           },
           askModel: async (opts) => {
@@ -1293,7 +1273,7 @@ export class Upkeep {
     }
   }
 
-  /** Shuts down timers and listeners cleanly on workspace close. */
+  /** Shuts down timers and listeners on workspace close, and saves the runs it cuts off, a memory import's too. */
   close() {
     this.closed = true;
     if (this.tickTimer) {
@@ -1308,6 +1288,12 @@ export class Upkeep {
       entry.abort.abort(new Error("Workspace closing."));
     }
     this.activeRuns.clear();
+    // The workspace saves for the last time right after this, before the stopped sessions settle.
+    for (const run of this.sentRuns) {
+      try {
+        this.recordRun(run, new Error("Botkins is closing."), { stopped: true });
+      } catch {} // A full disk must not keep the workspace from closing.
+    }
     this.ws?.events?.off?.("turn", this._onTurnListener);
   }
 

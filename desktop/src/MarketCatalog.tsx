@@ -7,9 +7,9 @@ import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type Install
 import { useMarketV2Catalog } from "./marketCache";
 import "./plugins.css";
 
-// The "Botkins" shelf of Marketplace › Skills (marketplace format version 2, desktop/catalog-v2.mjs):
-// the skills, packs and bot templates the marketplaces list, each read at its catalog's commit. Every
-// install opens one review first, with everything it installs.
+// The packs (under Plugins) and bot templates (under Bots) the marketplaces list in format version 2
+// (desktop/catalog-v2.mjs), each read at its catalog's commit. Every install opens one review first,
+// with everything it installs. Single skills have no shelf: Settings › Skills manages installed ones.
 
 const api = window.botkins;
 export const MARKETPLACE_V2 = "marketplace-v2-v1";
@@ -26,14 +26,13 @@ export function supportsMarketV2(remote: State["remote"]) {
 }
 
 type Review =
-  | { kind: "skill"; review: MarketSkillReview; image?: string }
   | { kind: "pack"; review: MarketPackReview }
   | { kind: "template"; review: MarketTemplateReview };
 
 const TOOL_WORDS: Record<string, string> = { shell: "shell", node: "Node", python: "Python", browser: "browser", network: "network" };
 const words = (tools: string[]) => tools.map((tool) => TOOL_WORDS[tool] ?? tool).join(", ");
 
-export default function MarketCatalog({ state, refreshed }: { state: State; refreshed: number }) {
+export default function MarketCatalog({ show, state, refreshed }: { show: "packs" | "templates"; state: State; refreshed: number }) {
   const [open, setOpen] = useState<Review>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,7 +51,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
     setDone("");
     setError("");
   }, [target.hostId]);
-  if (!catalog || (!catalog.skills.length && !catalog.packs.length && !catalog.templates.length)) return null;
+  if (!catalog?.[show].length) return null;
 
   async function act(work: () => Promise<void>) {
     setError("");
@@ -65,14 +64,6 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
       setBusy(false);
     }
   }
-  const openSkill = (id: string, hasPreview: boolean) =>
-    void act(async () => {
-      const review = await api["market.skillPreview"](id);
-      setBots(null);
-      setDone("");
-      setOpen({ kind: "skill", review });
-      if (hasPreview) api["market.skillImage"](id).then((image) => setOpen((was) => (was?.kind === "skill" && was.review.listing.id === id ? { ...was, image } : was)), () => {});
-    });
   const openPack = (id: string) =>
     void act(async () => {
       setBots(null);
@@ -88,20 +79,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
     });
   async function install() {
     if (!open) return;
-    if (open.kind === "skill") {
-      const chosen = validInstallBots(bots, target);
-      if (!chosen) {
-        setError("Choose which bots can use this skill.");
-        return;
-      }
-      let result = await api["market.skillInstall"](open.review.token, { bots: chosen });
-      if (result.conflicts.length) {
-        if (!(await dialogs.ask({ title: "Replace existing skills?", body: result.conflicts.join(", "), confirm: "Replace", danger: true }))) return;
-        result = await api["market.skillInstall"](open.review.token, { bots: chosen, replace: result.conflicts });
-      }
-      if (result.conflicts.length) throw new Error("The skills changed. Open the preview again.");
-      setDone("Installed " + result.added.join(", ") + ".");
-    } else if (open.kind === "pack") {
+    if (open.kind === "pack") {
       const chosen = validInstallBots(bots, target);
       if (!chosen) {
         setError("Choose which bots can use this pack.");
@@ -126,34 +104,15 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
       value={bots}
       onChange={setBots}
       disabled={busy}
-      what={open?.kind === "pack" ? "install packs from here" : "install skills from here"}
+      what="install packs from here"
       grouped
     />
   ) : null;
-  const needsBots = open?.kind === "skill" || open?.kind === "pack";
+  const needsBots = open?.kind === "pack";
   return (
     <>
-      <Group title="Botkins">
-        {catalog.skills.map((skill) => (
-          <div className="set-row" key={skill.id}>
-            <div className="set-label">
-              <strong>{skill.name}</strong>
-              <small>{skill.summary}</small>
-              <small>
-                v{skill.version} · {skill.license}
-                {skill.requires.tools.length ? " · needs " + words(skill.requires.tools) : ""}
-                {skill.update ? " · update available" : skill.installed ? " · installed" : ""}
-              </small>
-              {skill.warnings.map((warning) => (
-                <small key={warning} className="error-text">{warning}</small>
-              ))}
-            </div>
-            <button className="set-button" disabled={busy} onClick={() => openSkill(skill.id, skill.hasPreview)}>
-              {skill.update ? "Update" : "Preview"}
-            </button>
-          </div>
-        ))}
-        {catalog.packs.map((pack) => (
+      <Group title={show === "packs" ? "Packs" : "Bot templates"}>
+        {show === "packs" && catalog.packs.map((pack) => (
           <div className="set-row" key={pack.id}>
             <div className="set-label">
               <strong>{pack.name}</strong>
@@ -163,7 +122,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
             <button className="set-button" disabled={busy} onClick={() => openPack(pack.id)}>Preview</button>
           </div>
         ))}
-        {catalog.templates.map((template) => (
+        {show === "templates" && catalog.templates.map((template) => (
           <div className="set-row" key={template.id}>
             <div className="set-label">
               <strong>{template.name}</strong>
@@ -178,7 +137,7 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
       {open && (
         <Sheet
           wide
-          title={open.kind === "skill" ? open.review.name : open.review.name}
+          title={open.review.name}
           close={() => {
             setOpen(undefined);
             setBots(null);
@@ -192,21 +151,12 @@ export default function MarketCatalog({ state, refreshed }: { state: State; refr
                 <p className="set-status">{done}</p>
               ) : (
                 <button type="button" className="set-button primary" disabled={busy || !canInstall || (needsBots && !selectedBots)} onClick={() => void act(install)}>
-                  {open.kind === "template" ? "Create bot" : open.kind === "skill" && open.review.update ? "Update" : "Install"}
+                  {open.kind === "template" ? "Create bot" : "Install"}
                 </button>
               )}
             </>
           }
         >
-          {open.kind === "skill" && (
-            <>
-              {open.image && <img src={open.image} alt="" style={{ maxWidth: "100%", borderRadius: 8 }} />}
-              <SkillFacts review={open.review} />
-              {open.review.update && <UpdateDiff update={open.review.update} />}
-              {botPicker}
-              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{open.review.text}</pre>
-            </>
-          )}
           {open.kind === "pack" && (
             <>
               <p>{open.review.summary}</p>
@@ -292,22 +242,6 @@ function SkillFacts({ review }: { review: MarketSkillReview }) {
         {listing.warnings.map((warning) => <p key={warning} className="error-text">{warning}</p>)}
         <p className="set-foot">Installing a skill never runs anything.</p>
       </div>
-    </Group>
-  );
-}
-
-function UpdateDiff({ update }: { update: NonNullable<MarketSkillReview["update"]> }) {
-  const rows: [string, string[]][] = [["Added", update.added], ["Changed", update.changed], ["Removed", update.removed]];
-  return (
-    <Group title={"Update " + update.from + " → " + update.to}>
-      {rows.map(([label, files]) =>
-        files.length ? (
-          <div className="set-row stacked" key={label}>
-            <span className="set-name">{label}</span>
-            <span className="plugin-words">{files.map((file) => <span key={file}>{file}</span>)}</span>
-          </div>
-        ) : null,
-      )}
     </Group>
   );
 }
