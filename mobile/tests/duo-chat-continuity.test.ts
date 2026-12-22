@@ -89,7 +89,7 @@ test("Duo: collapse and reopen Threads without losing the chosen chat, also afte
   const tap = async (label: string) => act(async () => view.root().findByProps({ label }).props.onPress());
   await tap("Collapse threads menu");
   assert.equal(chat.props.beside, false);
-  assert.equal(chat.props.listShown, false);
+  assert.equal(ctx.useChatSplit.getState().listShown, false);
   assert.equal(ctx.edges.at(-1)?.active, true);
   await act(async () => chat.props.onWork("c3"));
   await act(async () => chat.props.onWork(null));
@@ -162,12 +162,13 @@ test("Duo: never a third column, and the Threads list overlays the folded chat i
   assert.equal(panes()[0]!.props.beside, false, "book, Threads hidden: work may take the facing page");
   await act(async () => void ctx.useChatSplit.setState({ listShown: true }));
   assert.equal(panes()[0]!.props.beside, true, "book, Threads shown: the chat keeps one page");
-  assert.equal(panes()[0]!.props.listShown, true);
 
   await ctx.setWindow(COVER);
   await ctx.setShape(FOLDED);
-  assert.equal(panes()[0]!.props.compact, true, "the in-place cover header exposes Back to Threads");
+  assert.equal(panes()[0]!.props.covered, false);
+  // Threads in Chat options does this (ChatScreen.tsx).
   await act(async () => void ctx.useChatSplit.setState({ listShown: true }));
+  assert.equal(panes()[0]!.props.covered, true, "the list comes back over the chat");
   assert.equal(slot().props.importantForAccessibility, "no-hide-descendants", "the covered chat is out of reach of VoiceOver");
   assert.ok(view.root().findAll((one) => one.type === ("CompactHeader" as never)).length > 0, "the list is on show");
   assert.ok(ctx.backLayers.at(-1), "Back closes the Threads overlay first");

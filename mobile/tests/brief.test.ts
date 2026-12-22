@@ -1052,7 +1052,8 @@ for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as co
     assert.deepEqual(threads.opened, [id]);
     if (kind === "tablet") assert.ok(view.root().findByType("IPadThreadsSplit" as never));
     if (kind !== "one") return;
-    assert.equal(selected.props.compact, true);
+    assert.equal(selected.props.covered, false);
+    assert.equal(typeof selected.props.onList, "function", "the way back to Threads");
     await picker.update({ live: { ...IDLE_LIVE, active: [id] } });
     await threads.setWindow({ width: 1006, height: 800 });
     await threads.setShape({ wide: true });

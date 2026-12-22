@@ -13,6 +13,7 @@
 import * as Clipboard from "expo-clipboard";
 import { Check, ChevronDown, Copy, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react-native";
 import { Marked, type Token, type Tokens } from "marked";
+import { TouchTargets } from "./touchTargets";
 import { Fragment, memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, type TextStyle, View } from "react-native";
 import { useChatPrefs } from "@/state/chatPrefs";
@@ -270,6 +271,7 @@ function linkedLine(line: string, paths: PathLinks): string | null {
 }
 
 const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap, foldCode, colors, paths }: { code: string; lang?: string; closed: boolean; highlight: boolean; wrap: boolean; foldCode: boolean; colors: Colors; paths?: PathLinks }) {
+  const targets = useContext(TouchTargets);
   const scale = useTheme().type;
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
@@ -356,7 +358,7 @@ const CodeBlock = memo(function CodeBlock({ code, lang, closed, highlight, wrap,
       {wrap ? (
         <View style={{ paddingHorizontal: space.md, paddingBottom: space.md }}>{body}</View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.md }}>
+        <ScrollView horizontal onTouchStart={(event) => targets?.claim(event, { own: true })} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.md, paddingBottom: space.md }}>
           {body}
         </ScrollView>
       )}
@@ -397,6 +399,7 @@ const cellChars = (cell: Tokens.TableCell | undefined) => {
 };
 
 function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: string }) {
+  const targets = useContext(TouchTargets);
   const { colors, scale, base } = ctx;
   // The width the caller gave is used until the table's own layout says otherwise, so a table in a
   // chat is drawn once. Without one it waits, hidden, for its layout (a card, a nested block).
@@ -435,7 +438,7 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
       style={{ alignSelf: "stretch", borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.surface, overflow: "hidden", opacity: room ? 1 : 0 }}
     >
       {scroll ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <ScrollView horizontal onTouchStart={(event) => targets?.claim(event, { own: true })} showsHorizontalScrollIndicator={false}>
           {grid}
         </ScrollView>
       ) : (

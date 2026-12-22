@@ -9,14 +9,14 @@
 // expanded and collapsed chrome never flickers or remounts the native view.
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useMemo, useRef } from "react";
+import { useContext, useEffect, useMemo, useRef } from "react";
 import { Platform, StyleSheet } from "react-native";
 import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { usePrefs } from "@/state/prefs";
 import { backdropBaseColor } from "./backdrops";
 import { buildFrostVeil, FROST_INTENSITY, frostBlurCount, frostBlurHeight } from "./frostBands";
 import { useReduceTransparency } from "./Glass";
-import { tint, useTheme } from "./theme";
+import { ChatAccent, tint, useTheme } from "./theme";
 
 export type FrostProps = {
   edge: "top" | "bottom";
@@ -57,6 +57,7 @@ function FrostBlur({
 
 export function Frost({ edge, whole, end, duration = 180, veilOnly }: FrostProps) {
   const { colors, dark } = useTheme();
+  const chat = useContext(ChatAccent);
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const reduceTransparency = useReduceTransparency();
   const reducedMotion = useReducedMotion();
@@ -88,7 +89,7 @@ export function Frost({ edge, whole, end, duration = 180, veilOnly }: FrostProps
 
   if (safeEnd <= 0) return null;
 
-  const base = backdrop !== "clean" ? backdropBaseColor(backdrop, dark, colors.canvas) : colors.canvas;
+  const base = backdrop !== "clean" ? backdropBaseColor(backdrop, dark, colors.canvas) : (top && chat?.top) || colors.canvas;
   const veilColors = veil.alphas.map((alpha) => tint(base, alpha)) as [string, string, ...string[]];
   const veilLocations = veil.locations as [number, number, ...number[]];
   const blurTint: BlurTint = dark ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight";
