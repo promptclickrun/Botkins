@@ -47,7 +47,7 @@ import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FacePage, { FaceAction, FaceFrame } from "./face/FacePage";
 import FaceProfile from "./face/FaceProfile";
-import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./shared/face";
+import { faceColors, modelFamily, type FaceActivity } from "./shared/face";
 import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
 import { lookOf, colorOf, type AvatarState } from "./botkins";
 import { FaceEscape, faceVars } from "./face/FaceChat";
@@ -109,7 +109,7 @@ import { SetupConnect, SetupNode, SetupPhone, SetupTeam, type SetupPath } from "
 import { ProfileSetupInline } from "./ProfileSettings";
 import RequestPanel from "./RequestPanel";
 import { ProfileMigrationPrompt, useMigrationPrompt } from "./ProfileSettings";
-import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, Project, State } from "./types";
+import type { Attachment, BoardItem, Bot, Chat, MarketAgentTemplate, MentionInput, Message, MessageAgent, ModelChoice, NotificationItem, Project, State } from "./types";
 import ProjectWorkspace, { AgentPicker } from "./ProjectWorkspace";
 import { hasCoordinator } from "./ProjectCoordinator";
 import { nextAgent } from "./shared/projectCoordinator";
@@ -127,6 +127,10 @@ import { chatMentionPeople } from "./peopleView";
 import { leftEmpty, newChatToReuse } from "./emptyChat";
 import { defaultThreadProject, eligibleProject, threadProjects } from "./threadProject";
 import { allUnreadChats, botUnreadChats, keptUnread } from "./unread";
+import { attentionStatus, countAttention, elsewhere, waitingBots } from "./shared/faceAttention";
+import { attentionOf, mainOf, type DesktopAttention } from "./face/attention";
+import { FaceAttention } from "./face/FaceAttention";
+import TodoSheet from "./face/TodoSheet";
 import { chatsPageUnreadChats } from "./chatSections";
 import "glisse/styles.css";
 import "./style.css";
@@ -560,6 +564,11 @@ function App() {
   const needs = useMemo(() => state ? inboxNeeds(state, queueDay) : [], [state?.requests, state?.tasks, state?.workflowRuns, state?.team, state?.remote, state?.inboxMembers, state?.chats, queueDay]);
   const inboxWaiting = useMemo(() => visibleInboxNeeds(needs, dismissed).length, [needs, dismissed]);
   const waiting = needs.length;
+  // Face: what waits on the person, bot by bot (src/shared/faceAttention.ts).
+  const attention = useMemo(() => (state && startScreen === "face" ? attentionOf(state, rowBots(state)) : undefined),
+    [startScreen, queueDay, state?.requests, state?.tasks, state?.workflowRuns, state?.chats, state?.runs, state?.board, state?.bots, state?.sections, state?.settings.carouselOrder, state?.team, state?.remote, state?.inboxMembers]);
+  const [attentionTarget, setAttentionTarget] = useState<{ key: string; n: number }>();
+  const [todoSheet, setTodoSheet] = useState(false);
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
   const [taskTarget, setTaskTarget] = useState<TasksTarget>({ n: 0 });
   // Where the Wiki opens: a page's path, or its home (src/Wiki.tsx).
@@ -817,7 +826,8 @@ function App() {
   // Notification clicks open their chat.
   const openRef = useRef(open);
   openRef.current = open;
-  useEffect(() => api.onOpenChat((id, requestId) => openRef.current(id, undefined, "Chats", requestId)), []);
+  useEffect(() => api.onOpenChat((id, requestId) => openAlert.current(id, requestId)), []);
+  useEffect(() => api.onOpenItem?.((item) => openAlertItem.current(item)), []);
   useEffect(() => {
     if (!requestTarget) return;
     const { id, chatId: requested, host: origin } = requestTarget;
@@ -947,6 +957,35 @@ function App() {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
   // A model picker outside Settings links to Settings › Model providers (src/providers.ts).
+  /** A bot's own thread opens in its Face chat. A group or channel has its own page. */
+  const facePlace = (id: string): ChatPlace => {
+    const chat = state?.chats.find((c) => c.id === id);
+    return chat && !chat.topicChannel && (chat.botIds?.length ?? 0) <= 1 ? "Home" : "Chats";
+  };
+  /** A request without a thread here, such as a node host's job, is answered in the Main of the bot that carries it. */
+  const openAlert = useRef((_id: string, _requestId?: string) => {});
+  openAlert.current = (id, requestId) => {
+    const item = requestId && !state?.chats.some((c) => c.id === id) ? attention?.all.find((entry) => entry.requestId === requestId) : undefined;
+    if (!item) return open(id, undefined, startScreen === "face" ? facePlace(id) : "Chats", requestId);
+    openAttention(item);
+  };
+  /** Opens what a notification without a thread is about. */
+  const openAlertItem = useRef((_item: NotificationItem) => {});
+  openAlertItem.current = (item) => {
+    if (item.kind === "todos") return setTodoSheet(true);
+    const held = item.kind === "workflow" ? attention?.all.find((entry) => entry.workflow?.id === item.id) : undefined;
+    if (held) openAttention(held);
+    else if (item.kind === "workflow") routines();
+    else openToday();
+  };
+  function openAttention(item: DesktopAttention) {
+    const bot = state?.bots.find((b) => b.id === item.botId);
+    if (!bot || !state) return;
+    setAttentionTarget((t) => ({ key: item.key, n: (t?.n ?? 0) + 1 }));
+    const main = mainOf(state, bot);
+    if (main) open(main.id, undefined, "Home");
+    else void mainChat(bot.id, "Home").catch(fail);
+  }
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   useEffect(() => {
@@ -1095,9 +1134,11 @@ function App() {
   function botChat(b: Bot, place: ChatPlace = "Home") {
     leave(() => {
       cancelInboxOpen.current?.();
+      // On Face a thread stays unread until it has been shown (src/face/FaceAttention.tsx).
+      const clear: typeof markBotRead = (...ids) => { if (startScreen !== "face") markBotRead(...ids); };
       // Settings › Chat › When you select a bot: "Main chat", when this computer keeps one.
       if (keepsMain && (state?.settings.botTap ?? "main") === "main" && state && teamCan(state, "chats", "create")) {
-        markBotRead(b.id);
+        clear(b.id);
         void mainChat(b.id, place).catch(fail);
         return;
       }
@@ -1107,7 +1148,7 @@ function App() {
       // when it was left. It is taken out of the archive first, also when it is not shown as
       // archived yet: the archiving of a chat just left may still be on its way.
       if (state?.settings.botTap === "new" && teamCan(state, "chats", "create")) {
-        markBotRead(b.id);
+        clear(b.id);
         const project = defaultThreadProject(state, b.id);
         const blank = newChatToReuse(state.chats, b.id, state, memberTeam(state)?.me.memberId, project);
         if (blank) {
@@ -1127,10 +1168,10 @@ function App() {
         ?? recent.find((c) => c.messages.some((message) => message.role === "user" && !message.runId))
         ?? recent[0];
       if (c) {
-        markBotRead(b.id, c.id);
+        clear(b.id, c.id);
         open(c.id, undefined, c.main ? place : "Chats");
       } else {
-        markBotRead(b.id);
+        clear(b.id);
         if (state && teamCan(state, "chats", "create")) void newThread(b.id).catch(fail);
         else nav("Chats");
       }
@@ -1564,7 +1605,8 @@ function App() {
     );
   const stream = state.streams[chatId];
   const chatIds = chatIdsOf(state.chats);
-  const hostRequests = state.requests.filter((r) => r.nodeJob || !chatIds.has(r.chatId));
+  // Face lists these with the bot that carries them; the bar is for the ones it doesn't.
+  const hostRequests = state.requests.filter((r) => (r.nodeJob || !chatIds.has(r.chatId)) && !attention?.all.some((item) => item.requestId === r.id));
   const profileBot = state.bots.find((b) => b.id === profileId);
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
@@ -1607,10 +1649,27 @@ function App() {
   const faceColorsOf = (b: Bot) => faceColors(lookOf(b), colorOf(b));
   const faceEntry = (b: Bot, now: number): FaceEntry => {
     const activity = botActivity(state, b.id) as FaceActivity;
-    const unread = botUnreadChats(state.chats, b.id).length;
     const last = state.chats.reduce((t, c) => (c.botId === b.id && c.time > t ? c.time : t), 0) || undefined;
-    const status = faceStatus(activity, unread, last, now);
-    return { bot: b, colors: faceColorsOf(b), status, pose: homePose(activity, status) as AvatarState };
+    const { status, pose } = attentionStatus(activity, countAttention(attention?.attentionFor(b.id) ?? []), last, now);
+    return { bot: b, colors: faceColorsOf(b), status, pose: pose as AvatarState };
+  };
+  // A band always opens Main, whatever "When you select a bot" says and whichever thread is waiting: Main
+  // lists what waits elsewhere. Opening it reads nothing but Main itself.
+  const faceMain = (b: Bot) => leave(() => {
+    cancelInboxOpen.current?.();
+    const held = mainOf(state, b);
+    if (held) open(held.id, undefined, "Home");
+    else if (keepsMain && canStart) void mainChat(b.id, "Home").catch(fail);
+    else botChat(b, "Home");
+  });
+  const faceWaiting = (b: Bot, mainId?: string) => {
+    const items = elsewhere(attention?.attentionFor(b.id) ?? [], mainId);
+    const others = mainId ? waitingBots((id) => attention?.attentionFor(id) ?? [], rowBots(state), b.id).map(({ botId, count }) => ({ bot: state.bots.find((x) => x.id === botId)!, count })) : [];
+    if (!items.length && !others.length) return undefined;
+    const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); run(...args); };
+    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} others={others} openBot={faceMain} fail={fail}
+      openThread={go((id, at, requestId) => open(id, at, facePlace(id), requestId))} openTask={go((id) => openTask(id))}
+      openFlow={teamCan(state, "workflows") ? go(() => routines()) : undefined} target={mainId ? attentionTarget : undefined} />;
   };
   // A band opens its bot's Main chat; the face flies to the header while the chat mounts beneath.
   const faceOpen = (b: Bot, band: HTMLElement, face: HTMLElement) => {
@@ -1618,7 +1677,7 @@ function App() {
     const roster = band.closest<HTMLElement>("[data-face-roster]");
     if (roster) flyIntoChat({ roster, band, face, fill: colors.fill, wash: faceDark() ? colors.washDark : colors.wash,
       target: () => document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar") });
-    botChat(b, "Home");
+    faceMain(b);
   };
   // Back to Home: the chat's face returns to its band, and the band gets focus.
   const faceGoHome = () => {
@@ -2094,6 +2153,7 @@ function App() {
                   : <span className="face-round face-model" role="img" aria-label={label} title={label}>{icon}</span>;
               })(),
               profile: (from) => setFaceProfile({ botId: deferredBot.id, from: "chat", trigger: from }),
+              waiting: deferredChat.main ? faceWaiting(deferredBot, deferredChat.id) : undefined,
             } : undefined}
             row={
               !faceChatOpen && deferredPage === "Home" && collapsed && canViewAgents && !deferredChat.topicChannel && (deferredChat.botIds?.length ?? 0) <= 1 ? (
@@ -2371,13 +2431,16 @@ function App() {
             pose={entry.pose}
             close={close}
             returnFocus={faceProfile.trigger}
-            openChat={faceProfile.from === "home" ? () => { close(); botChat(b, "Home"); } : undefined}
+            openChat={faceProfile.from === "home" ? () => { close(); faceMain(b); } : undefined}
+            attention={faceWaiting(b)}
+            todos={rowBots(state)[0]?.id === b.id ? () => { close(); setTodoSheet(true); } : undefined}
             edit={canViewAgents ? () => { close(); botPage(b.id); } : undefined}
             defaults={teamCan(state, "agents", "manage") ? () => { close(); settings("Bot", b.id); } : undefined}
             activity={placeAllowed("Activity") ? () => { close(); nav("Activity"); } : undefined}
           />
         );
       })()}
+      {todoSheet && <TodoSheet state={state} close={() => setTodoSheet(false)} />}
       {paletteSource && (
         <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}

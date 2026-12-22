@@ -456,7 +456,7 @@ function ChatViewBody({
    * the menu at the leading edge, the live face centered (it opens the bot's profile) and the
    * model's family mark trailing, before the chat's own tools.
    */
-  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void };
+  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void; /** What waits elsewhere, over Main's messages (src/face/FaceAttention.tsx). */ waiting?: ReactNode };
   workspaceNavigation?: ReactNode;
   studioRequest?: { chatId: string; panelId?: string };
   studioOpened?: (id: string) => void;
@@ -2417,6 +2417,7 @@ function ChatViewBody({
         </div>
       </div>
       <div className="messages-wrap">
+        {faceHead?.waiting}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails
             chat={chat}

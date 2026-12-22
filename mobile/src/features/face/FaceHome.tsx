@@ -17,15 +17,16 @@ import Animated, { FadeInDown, runOnJS, useAnimatedStyle, useSharedValue, withTi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { homeBots } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
-import { botUnreadChats } from "@/features/chat/unread";
 import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
 import { browseHome, homeSelection } from "@/state/homeTarget";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { BotAvatar, haptic, IconButton, T, Tap, useMotion } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
-import { contrast, faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
+import { contrast, faceColors, FACE_MOTION, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
+import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
+import { useAttentionCount } from "./useFaceAttention";
 
 const BAND_FONT = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
 
@@ -47,11 +48,12 @@ export function openFaceProfile(id: string, from: "home" | "chat") {
 export function useFaceState(bot: Bot) {
   const activity = useBotActivity(bot.id) as FaceActivity;
   const chats = useChats();
-  const unread = useMemo(() => botUnreadChats(chats, bot.id).length, [chats, bot.id]);
+  // The same list Main and the profile show, so a band never says "Needs you" with nothing behind it.
+  const count = useAttentionCount(bot.id);
   const last = useMemo(() => chats.reduce((t, c) => (c.botId === bot.id && c.time > t ? c.time : t), 0) || undefined, [chats, bot.id]);
-  const status = faceStatus(activity, unread, last, Date.now());
+  const { status, pose } = attentionStatus(activity, count, last, Date.now());
   const colors: FaceColors = useMemo(() => faceColors(lookOf(bot), colorOf(bot)), [bot]);
-  return { status, pose: homePose(activity, status), colors };
+  return { status, pose, colors };
 }
 
 export default function FaceHome() {

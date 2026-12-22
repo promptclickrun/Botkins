@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { countAttention } from "../../desktop/src/shared/faceAttention";
 import { mount, phoneModule } from "./render-phone";
 
 const bots = [
@@ -40,7 +41,6 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
-    "@/features/chat/unread": { botUnreadChats: (_: unknown, id: string) => (id === "b" ? [{}, {}] : []) },
     "@/state/hooks": { useBots: () => options.bots ?? bots, useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
     "@/state/homeTarget": {
       browseHome: (id: string) => calls.push("home " + id),
@@ -52,6 +52,7 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
       BotAvatar: "BotAvatar", T: "T", useMotion: () => options.motion ?? false,
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
+    "./useFaceAttention": { useAttentionCount: (id: string) => countAttention(id === "b" ? [{ group: "answer" }, { group: "answer" }] : []) },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
   });
   return { FaceHome, calls, bar, blur };

@@ -19,6 +19,8 @@ import { isCompactCommand } from "./compactionModel";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { canUseChat, homeBots } from "@/features/home/homeBot";
+import { FaceAttention } from "@/features/face/FaceAttention";
+import { openFace } from "@/features/face/FaceHome";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { openPlace } from "@/features/all/open";
 import { ChatOptions } from "./ChatOptions";
@@ -291,6 +293,16 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     />}
     {trigger(() => toggle(true))}
     </>
+  );
+}
+
+/** What waits outside this Main chat, over its messages. It scrolls, so the messages keep more than half the screen. */
+function MainAttention({ bot, chatId }: { bot: Bot; chatId: string }) {
+  const { height } = useWindowDimensions();
+  return (
+    <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.42 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.xs }} keyboardShouldPersistTaps="handled">
+      <FaceAttention key={bot.id} bot={bot} mainId={chatId} openBot={openFace} />
+    </ScrollView>
   );
 }
 
@@ -1694,6 +1706,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           )}
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
+          {chat.main && !sheet && !viewsOpen && !!bot && <MainAttention bot={bot} chatId={chatId} />}
           <View style={{ paddingHorizontal: space.lg }}>
             <LinkBanner />
           </View>

@@ -41,7 +41,7 @@
 //                      focused()            → the person is looking at it
 //                      viewing()            → the chat it shows, or null
 //                      send(channel, value) → tells the page; true when there was a page to tell
-//                      openChat(chatId), openSettings(tab)
+//                      openChat(chatId), openSettings(tab), openItem({ kind, id })
 //                      dictate()            → the system's dictation, into the focused field
 //                      peerToPeer(on)       → lets the page talk peer to peer (a live voice) or not
 //                      fillSecurePage(plan, values, signal) → types saved values into the page a chat shows
@@ -103,6 +103,7 @@ export const HOST_MEMBERS = {
   "window.send": "function",
   "window.openChat": "function",
   "window.openSettings": "function",
+  "window.openItem": "function",
   "window.dictate": "function",
   "window.peerToPeer": "function",
   "window.fillSecurePage": "function",

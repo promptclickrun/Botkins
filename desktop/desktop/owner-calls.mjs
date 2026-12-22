@@ -179,6 +179,7 @@ export const LOCAL_ONLY = {
   subscribeHot: "the window's own streaming updates from this computer's main process",
   onOpenChat: "a notification click on this computer",
   onOpenSettings: "a menu item on this computer",
+  onOpenItem: "a notification click on this computer",
   onOpenSpace: "a deep link opened on this computer",
   onTeamJoin: "a team invite link opened on this computer",
   onPrefill: "a view's answer placed in this window's message box",

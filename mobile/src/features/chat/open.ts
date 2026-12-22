@@ -68,8 +68,9 @@ export async function openBotChat(botId: string, tap = useChatPrefs.getState().b
   }
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
-  void markBotRead(botId, { quiet: true });
   const wantsMain = tap === "main" && main;
+  // Main lists what waits in the bot's other threads (FaceAttention.tsx), so they stay unread until shown.
+  if (!wantsMain) void markBotRead(botId, { quiet: true });
   const id = held?.id ?? (await attempt(wantsMain ? api.mainChat(botId) : startBotThread(botId)));
   if (!id) return;
   if (wantsMain) openThread(id, undefined, { main: true });
