@@ -128,7 +128,7 @@ export default function TabsLayout() {
   }, [gone]);
   // Unpinned Threads still contributes its unread count to More.
   const elsewhere = on("chats") ? 0 : unread.threads;
-  const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Projects", spaces: "Spaces", work: "Work", market: "Market", all: "More" };
+  const titles: Record<TabId, string> = { index: "Chat", inbox: "Inbox", chats: "Threads", projects: "Channels", spaces: "Spaces", work: "Work", market: "Market", all: "More" };
   const counts: Partial<Record<TabId, number>> = { index: unread.chat, chats: unread.threads, inbox: waiting, all: elsewhere };
   const visible = visibleTabs(savedBar, layout, available, [...pins.keys()]);
   const arranged = visible.filter(isRouteTab);

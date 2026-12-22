@@ -19,7 +19,7 @@ const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash,
 /** Where each place opens on the phone, and the existing place it needs to be allowed. */
 const ROUTES: { place: FacePlace; needs?: PlaceId; open: () => void }[] = [
   { place: "Bots", open: openAllBots },
-  { place: "Channels", needs: "chats", open: () => openPlace("chats") },
+  { place: "Channels", needs: "chats", open: () => openPlace("projects") },
   { place: "Flows", needs: "routines", open: () => openPlace("routines") },
   { place: "Marketplace", needs: "market", open: () => openPlace("market") },
   { place: "Settings", open: () => router.push("/settings" as Href) },

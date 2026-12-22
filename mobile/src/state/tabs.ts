@@ -1,11 +1,11 @@
 // Chat, Inbox and More always stay on the bar. Every tab can move.
 
-/** Projects uses the studio route so /projects still opens the standalone list. */
+/** Channels uses the studio route so /projects still opens the standalone list. */
 export const TABS = [
   { id: "index", label: "Chat" },
   { id: "inbox", label: "Inbox" },
   { id: "chats", label: "Threads" },
-  { id: "projects", label: "Projects" },
+  { id: "projects", label: "Channels" },
   { id: "spaces", label: "Spaces" },
   { id: "work", label: "Work" },
   { id: "market", label: "Market" },

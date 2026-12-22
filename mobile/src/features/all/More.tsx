@@ -2,7 +2,7 @@ import { Redirect, useLocalSearchParams } from "expo-router";
 import ArtifactList from "@/features/artifacts/ArtifactList";
 import ChatList from "@/features/chat/ChatList";
 import Market from "@/features/market/Market";
-import { ProjectsTab } from "@/features/projects/Projects";
+import ChannelsPage from "@/features/channels/ChannelsPage";
 import Usage from "@/features/settings/Usage";
 import Spaces from "@/features/spaces/Spaces";
 import Wiki from "@/features/wiki/Wiki";
@@ -23,7 +23,7 @@ export default function More() {
   // Recheck live grants, including after switching computers while the tab is mounted.
   const place = phoneDock ? available.find(id => id === destination) : undefined;
   switch (place) {
-    case "projects": return <ProjectsTab />;
+    case "projects": return <ChannelsPage tab />;
     case "chats": return <ChatList />;
     case "spaces": return <Spaces />;
     case "work": return <Work />;
