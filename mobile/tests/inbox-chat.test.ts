@@ -7,7 +7,7 @@ import { rowTop } from "../src/features/home/strip";
 import { EDGE_SWIPE } from "../src/ui/edgeSwipe";
 import { mount, phoneModule } from "./render-phone";
 
-for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat resolves only this viewer’s Main and does not create offline`, async t => {
+for (const inboxPinView of ["half", "full"]) test(`With ${inboxPinView} chat saved, an inbox chat still opens as a sheet and resolves only this viewer’s Main and does not create offline`, async t => {
   const previous = useApp.getState();
   t.after(() => useApp.setState(previous));
   const events = [];
@@ -30,7 +30,7 @@ for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat re
   await open({ live: false, createChat: false });
   await open({ viewChats: false });
   await open({ chat: false });
-  const presentation = inboxPinView === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
+  const presentation = { sheet: "1" };
   assert.deepEqual(events, [[held.id, presentation]]);
   useApp.setState({ parts: { ...useApp.getState().parts, chats: others } });
   await open({ live: false });
