@@ -82,9 +82,7 @@ export default function MarketAdded({ state, plugins, pluginActions, openSkill, 
       if (newest()) setNote("Signed in to " + item.name + ".");
     } catch (e) {
       if (!newest()) return;
-      const text = errorText(e);
-      if (item.kind === "plugin") setError(item.name + ": " + text);
-      else setChecks((all) => ({ ...all, [serverId]: { error: text, signIn: true } }));
+      setChecks((all) => ({ ...all, [serverId]: { error: errorText(e), signIn: true } }));
     }
   }
   async function check(item: Addon) {

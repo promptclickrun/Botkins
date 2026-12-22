@@ -66,6 +66,18 @@ export function whoGets(bots: readonly AddonBot[], has: (bot: AddonBot) => boole
   return given.length <= 2 ? list(given.map((bot) => bot.name)) : given.length + " of " + shown.length + " bots";
 }
 
+/**
+ * Where a browser sign-in stands, or nothing when it is done. What the computer says comes first: a
+ * failure here is old news once the person signed in from another page, chat or device.
+ */
+function signInStep(auth: NonNullable<AddonServer["auth"]>, serverId: string, check?: AddonCheck): Pick<Addon, "state" | "tone" | "fix"> | undefined {
+  if (auth.signingIn) return { state: "Waiting for you to sign in", tone: "wait", fix: { kind: "waiting", label: "Open sign-in again", serverId } };
+  if (auth.signedIn && !auth.needsSignIn) return undefined;
+  if (check?.signIn && check.error) return { state: "Sign-in didn't finish. " + check.error, tone: "bad", fix: { kind: "sign-in", label: "Resume sign-in", serverId } };
+  if (auth.needsSignIn) return { state: "Sign-in ended", tone: "warn", fix: { kind: "sign-in", label: "Sign in again", serverId } };
+  return { state: "Sign-in isn't finished", tone: "warn", fix: { kind: "sign-in", label: "Resume sign-in", serverId } };
+}
+
 /** A tool server: an app from the catalog, or one added by hand. */
 export function serverAddon(server: AddonServer, bots: readonly AddonBot[], check?: AddonCheck): Addon {
   const auth = server.auth?.type === "oauth" ? server.auth : undefined;
@@ -76,13 +88,11 @@ export function serverAddon(server: AddonServer, bots: readonly AddonBot[], chec
     remove: "Bots lose its tools, and its saved sign-in and keys are deleted from the computer.",
   };
   if (!server.enabled) return { ...base, state: "Off", tone: "off" };
-  if (auth?.signingIn) return { ...base, state: "Waiting for you to sign in", tone: "wait", fix: { kind: "waiting", label: "Open sign-in again", serverId: server.id } };
-  if (check?.signIn && check.error) return { ...base, state: "Sign-in didn't finish. " + check.error, tone: "bad", fix: { kind: "sign-in", label: "Resume sign-in", serverId: server.id } };
-  if (auth?.needsSignIn) return { ...base, state: "Sign-in ended", tone: "warn", fix: { kind: "sign-in", label: "Sign in again", serverId: server.id } };
-  if (auth && !auth.signedIn) return { ...base, state: "Sign-in isn't finished", tone: "warn", fix: { kind: "sign-in", label: "Resume sign-in", serverId: server.id } };
+  const step = auth && signInStep(auth, server.id, check);
+  if (step) return { ...base, ...step };
   // Names only. A credential's value never reaches either app.
   if (server.needs?.length) return { ...base, state: "Needs " + list(server.needs), tone: "warn", fix: { kind: "keys", label: "Enter again" } };
-  if (check?.error) return { ...base, state: "Couldn't connect. " + check.error, tone: "bad", fix: { kind: "check", label: "Try again" } };
+  if (check?.error && !check.signIn) return { ...base, state: "Couldn't connect. " + check.error, tone: "bad", fix: { kind: "check", label: "Try again" } };
   return { ...base, state: check?.tools !== undefined ? "Connected" : auth ? "Signed in" : "On", tone: "ok" };
 }
 
@@ -107,16 +117,23 @@ function pluginAdds(plugin: AddonPlugin): string {
   return parts.length ? list(parts) : plugin.description || "Nothing a bot can use yet";
 }
 
-export function pluginAddon(plugin: AddonPlugin, bots: readonly AddonBot[]): Addon {
-  const serverId = plugin.contents.mcpServers.map((tool) => ("serverId" in tool && typeof tool.serverId === "string" ? tool.serverId : undefined)).find(Boolean);
+export function pluginAddon(plugin: AddonPlugin, bots: readonly AddonBot[], { servers = [], checks = {} }: Pick<AddonSource, "servers" | "checks"> = {}): Addon {
+  // The tool whose sign-in is open: a plugin can have several, some already signed in.
+  const signIns = plugin.contents.mcpServers.flatMap((tool) => ("serverId" in tool && typeof tool.serverId === "string" ? [tool.serverId] : []));
+  const authOf = (id: string) => servers.find((server) => server.id === id)?.auth;
+  const serverId = signIns.find((id) => !authOf(id)?.signedIn || authOf(id)?.needsSignIn) ?? signIns[0];
   const base = {
     key: "plugin:" + plugin.id, kind: "plugin" as const, id: plugin.id, name: plugin.name, on: plugin.enabled, adds: pluginAdds(plugin),
     who: plugin.bots === "all" ? "All bots" : whoGets(bots, (bot) => plugin.bots.includes(bot.rawId ?? bot.id)),
     remove: "Its files, settings and tools are deleted from the computer.",
   };
-  if (plugin.status === "error") return { ...base, state: plugin.detail || "Couldn't load", tone: "bad", fix: plugin.repair ? { kind: "update", label: "Review update" } : { kind: "settings", label: "See why" } };
+  // One that is off and broken can't be turned on: its update comes first.
+  if (plugin.status === "error") return { ...base, on: plugin.enabled || undefined, state: plugin.detail || "Couldn't load", tone: "bad", fix: plugin.repair ? { kind: "update", label: "Review update" } : { kind: "settings", label: "See why" } };
   if (!plugin.enabled) return { ...base, state: plugin.detail || "Off", tone: "off" };
-  if (plugin.status === "needs-sign-in") return { ...base, state: "Sign-in isn't finished", tone: "warn", fix: { kind: "sign-in", label: "Resume sign-in", ...(serverId && { serverId }) } };
+  if (plugin.status === "needs-sign-in") {
+    const step = serverId && signInStep(authOf(serverId) ?? { type: "oauth" }, serverId, checks[serverId]);
+    return { ...base, ...(step || { state: "Sign-in isn't finished", tone: "warn" as const, fix: { kind: "settings" as const, label: "Resume sign-in" } }) };
+  }
   if (plugin.status === "needs-config") return { ...base, state: "Needs settings", tone: "warn", fix: { kind: "settings", label: "Finish setup" } };
   if (plugin.updateAvailable) return { ...base, state: "Update available", tone: "ok", fix: { kind: "update", label: "Review update" } };
   return { ...base, state: "On", tone: "ok" };
@@ -162,7 +179,7 @@ export function addonsOf({ bots, servers = [], skills = [], plugins = [], flows 
     // A plugin's own tool servers are part of the plugin.
     ...servers.filter((server) => !server.id.startsWith("plugin-")).map((server) => serverAddon(server, bots, checks[server.id])),
     ...skills.map((skill) => skillAddon(skill, bots)),
-    ...plugins.map((plugin) => pluginAddon(plugin, bots)),
+    ...plugins.map((plugin) => pluginAddon(plugin, bots, { servers, checks })),
     ...flows.filter((flow) => flow.mode !== "pipeline").map((flow) => flowAddon(flow, bots)),
   ].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }

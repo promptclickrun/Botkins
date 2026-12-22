@@ -44,6 +44,28 @@ test("an interrupted sign-in can always be resumed", () => {
   assert.equal(needsPerson(serverAddon({ ...oauth({}), enabled: false }, bots)), false, "an item that is off asks for nothing");
 });
 
+test("the computer's signed-in state wins over an older failure here", () => {
+  const failed = { error: "The page was closed.", signIn: true };
+  const item = serverAddon(oauth({ signedIn: true }), bots, failed);
+  assert.deepEqual([item.state, item.tone, item.fix, needsPerson(item)], ["Signed in", "ok", undefined, false]);
+  assert.equal(serverAddon(oauth({ signedIn: true, needsSignIn: true }), bots, failed).tone, "bad", "a sign-in that ended still needs the person");
+  assert.equal(pluginAddon(plugin(), bots, { checks: { "plugin-x": failed } }).state, "On");
+});
+
+test("a plugin's sign-in gives its reason, and resumes the tool that is not signed in", () => {
+  const two = plugin({ status: "needs-sign-in", contents: { ...plugin().contents, mcpServers: [{ name: "x", serverId: "plugin-x" }, { name: "y", serverId: "plugin-y" }] } });
+  const servers = [{ ...oauth({ signedIn: true }), id: "plugin-x" }, { ...oauth({}), id: "plugin-y" }];
+  const item = addonsOf({ bots: [], servers, plugins: [two], checks: { "plugin-y": { error: "The page was closed.", signIn: true } } })[0];
+  assert.deepEqual([item.state, item.fix.label, item.fix.serverId], ["Sign-in didn't finish. The page was closed.", "Resume sign-in", "plugin-y"]);
+  const waiting = pluginAddon(two, bots, { servers: [servers[0], { ...oauth({ signingIn: true }), id: "plugin-y" }] });
+  assert.deepEqual([waiting.tone, waiting.fix.kind, waiting.fix.serverId], ["wait", "waiting", "plugin-y"]);
+});
+
+test("a broken plugin that is off has no switch", () => {
+  assert.equal(pluginAddon(plugin({ enabled: false, status: "error", repair: "update" }), bots).on, undefined);
+  assert.equal(pluginAddon(plugin({ status: "error" }), bots).on, true);
+});
+
 test("a missing credential is named and its value never appears", () => {
   const item = serverAddon({ id: "s", name: "Issues", type: "stdio", command: "issues", enabled: true, needs: ["ISSUES_TOKEN"], env: { ISSUES_TOKEN: "do-not-show" } }, bots);
   assert.equal(item.state, "Needs ISSUES_TOKEN");

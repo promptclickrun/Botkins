@@ -4,6 +4,8 @@ import { type Href, router, useLocalSearchParams } from "expo-router";
 import { AppWindow, BookOpen, Bot as BotIcon, Puzzle, Workflow as FlowIcon, type LucideIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
+import { useOlderComputer } from "@/features/market/plugins/calls";
+import { askToRun } from "@/features/market/plugins/PluginPage";
 import { useCan, useOnline, usePart } from "@/state/hooks";
 import { attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Group, IconTile, Label, Page, Row, space, T } from "@/ui";
@@ -62,13 +64,21 @@ function Item({ item }: { item: Addon }) {
   const canManage = useCan(SCOPES[item.kind], "manage");
   const canRemove = useCan(SCOPES[item.kind], REMOVE[item.kind]);
   const bots = useAddonBots();
-  const pluginBots = usePart("plugins")?.find((plugin) => plugin.id === item.id)?.bots;
+  const installed = usePart("plugins");
+  const plugin = item.kind === "plugin" ? installed?.find((entry) => entry.id === item.id) : undefined;
+  const older = useOlderComputer();
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     const ok = await attempt(work().then(() => true), done);
     setBusy(false);
     return ok;
+  };
+  /** Turning a plugin on first says what it starts, as its own page does. */
+  const turn = (on: boolean) => {
+    const go = () => void run(() => setOn(item, on, plugin));
+    if (on && plugin) askToRun(plugin, "turn on", go, older);
+    else go();
   };
   const fix = () => {
     if (item.fix?.kind === "check" || item.fix?.serverId) void run(() => (item.fix?.kind === "check" ? checkConnection(item) : resumeSignIn(item)));
@@ -94,7 +104,7 @@ function Item({ item }: { item: Addon }) {
         </View>
       </Group>
       <Group>
-        {item.on !== undefined && <Row title="On" toggled={item.on} disabled={off} onToggle={(on) => void run(() => setOn(item, on))} />}
+        {item.on !== undefined && <Row title="On" toggled={item.on} disabled={off} onToggle={turn} />}
         {item.kind === "app" && item.on && !item.fix && <Row title="Check connection" tone="accent" disabled={off} onPress={() => void run(() => checkConnection(item))} />}
         <Row title={item.kind === "bot" ? "Open bot" : item.kind === "flow" ? "Open flow" : "Settings"} chevron onPress={() => go(addonHref(item))} />
       </Group>
@@ -103,7 +113,7 @@ function Item({ item }: { item: Addon }) {
           <Label>Which bots get it</Label>
           <Group>
             {bots.map((bot) => <Row key={bot.id} title={bot.name} leading={<BotAvatar bot={bot} size={32} badge={false} />} disabled={off || !item.on}
-              toggled={hasAddon(item, bot, pluginBots)} onToggle={(on) => void run(() => giveBot(item, bot, on, bots, pluginBots))} />)}
+              toggled={hasAddon(item, bot, plugin)} onToggle={(on) => void run(() => giveBot(item, bot, on, bots, plugin))} />)}
           </Group>
         </View>
       )}

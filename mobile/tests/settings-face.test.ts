@@ -2,10 +2,12 @@
 // (desktop/test/fixtures/settings-before-face.json). Whatever is no longer here is in RETIRED with
 // its reason, everything else is found by search, and older links open somewhere useful.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { controlFor, CONTROLS } from "../src/features/settings/controls";
+import { fileURLToPath } from "node:url";
+import { controlFor, CONTROLS, controlsOn } from "../src/features/settings/controls";
 import { allowsRoute, directory, settingsResults } from "../src/features/settings/directory";
+import { controlTitles, scanControls } from "./settings-scan";
 
 const here = (path: string) => new URL("../" + path, import.meta.url);
 const before = JSON.parse(readFileSync(here("../desktop/test/fixtures/settings-before-face.json"), "utf8")).phone as { destinations: Record<string, string>; routes: string[]; controls: Record<string, string[]> };
@@ -17,21 +19,55 @@ const rows = () => directory(owner).flatMap((group) => group.rows);
 const RETIRED = {
   destinations: { tabs: "the tab bar is gone" } as Record<string, string>,
   controls: {
+    "Name tag": "it was drawn on the old chat header; a Face chat names its bot in the header",
+    "Tabs": "the tab bar is gone",
     "When you select a bot": "choosing a bot always opens its Main chat",
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Threads side menu": "the side menu is gone; threads are on the bot's page",
     "Your spaces": "part of the computer's side menu",
+    "Hide the side column": "part of the computer's side menu",
   } as Record<string, string>,
 };
-/** Rows that report something or are a button on another screen. They are not settings to search for. */
-const NOT_SETTINGS = new Set(["Advanced.tsx", "ClaudeArtifacts.tsx", "Diagnostics.tsx", "Energy.tsx", "Feedback.tsx", "GadgetPage.tsx", "General.tsx", "Harness.tsx", "HostComputerUse.tsx", "ImageGen.tsx", "InstallBotsPicker.tsx", "LocationTimeZone.tsx"]);
-const REPORTS = /^No |^Update your computer$|^Bound computer|^Open Settings$/;
+/** Rows that are not a setting, by page. Every other row has to be found by search. */
+const NOT_SETTINGS: Record<string, string[]> = {
+  // What a page says when there is nothing to list, or when something has to happen first.
+  "About.tsx": ["No recent commands."],
+  "ClaudeArtifacts.tsx": ["No bots yet"],
+  "Experimental.tsx": ["No bot yet"],
+  "General.tsx": ["Couldn't load models"],
+  "Github.tsx": ["No installations bound", "No repositories yet"],
+  "HostComputerUse.tsx": ["Choose a Decision model"],
+  "Location.tsx": ["Home and work time zones", "Bound computer is no longer paired", "Background location is off", "Update your computer", "No places yet"],
+  "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
+  "Notifications.tsx": ["Open Settings"],
+  "Storage.tsx": ["Owner only"],
+  // A version, on a page that search finds.
+  "Harness.tsx": ["Installed on your computer"],
+  // What was sent, and a way to send more.
+  "Feedback.tsx": ["Open on GitHub", "Send another"],
+  // The bot list shown while something is installed. It is not on a settings page.
+  "InstallBotsPicker.tsx": ["Clear selection", "All bots", "No bots available"],
+  // Readings. Search finds the page.
+  "Diagnostics.tsx": ["Live Activity decryption", "Notifications on phone", "Push setup note", "Computer", "Probe error", "Host serverId", "Host deviceId", "Key fingerprint", "Open probe with keychain",
+    "BotkinsKeychainGroup", "Keychain status", "No accounts found", "Keychain read error", "Native module unavailable", "No pairings with key material", "App Group", "Match the keychain", "Last outcome",
+    "Widget keychain read", "Matched key", "No widget read yet", "No Live Activities"],
+  "Energy.tsx": ["Nothing started yet", "Day", "CPU time", "GPU time", "Screen brightness", "In front", "In the background", "Wi-Fi", "Cellular", "Signal", "No report yet"],
+};
 
-function controlsNow() {
-  const dir = here("src/features/settings/");
-  return Object.fromEntries(readdirSync(dir).filter((file) => file.endsWith(".tsx")).map((file) => [file,
-    [...readFileSync(new URL(file, dir), "utf8").matchAll(/<(?:Row|ChoiceMenu|Segmented)\b[^>]*?\btitle="([^"]+)"/gs)].map((match) => match[1])]));
-}
+const controlsNow = () => scanControls(fileURLToPath(here("src/features/settings/")));
+
+test("the scan reads a row whatever comes before its title", () => {
+  const source = `const page = <Group>
+    <Row leading={<IconTile icon={Phone} color={a > b ? "x" : "y"} />} title="After an icon" />
+    <Row onToggle={(on) => void set({ on })} title="After a function" toggled />
+    <Row trailing={<Row title="Inside" />} title={"In braces"}>text</Row>
+    <Button title="Not a row" /><Row title={bot.name} subtitle="title=&quot;No&quot;" />
+  </Group>;`;
+  assert.deepEqual(controlTitles(source), ["After an icon", "After a function", "In braces", "Inside"]);
+  const appearance = controlsNow()["Appearance.tsx"];
+  assert.ok(appearance.includes("Haptics"), "a real row with an icon before its title");
+  assert.ok(Object.values(before.controls).flat().includes("Haptics"), "and the list from before has it too");
+});
 
 test("every page from before Face is still listed, or retired for a reason", () => {
   const now = new Map(rows().map((row) => [row.key, row.title]));
@@ -59,14 +95,34 @@ test("search finds every setting that is left, and names it", () => {
   const all = directory(owner);
   const indexed = new Set(Object.values(CONTROLS).flat());
   const titles = new Set(rows().map((row) => row.title));
-  for (const [file, names] of Object.entries(controlsNow())) if (!NOT_SETTINGS.has(file))
-    for (const name of names) if (!REPORTS.test(name)) assert.ok(indexed.has(name) || titles.has(name), name + " in " + file + " is missing from controls.ts");
+  const now = controlsNow();
+  const missing = Object.entries(now).flatMap(([file, names]) => names.filter((name) => !indexed.has(name) && !titles.has(name) && !NOT_SETTINGS[file]?.includes(name)).map((name) => file + ": " + name));
+  assert.deepEqual(missing, [], "each is a setting to add to controls.ts, or a row for NOT_SETTINGS");
+  for (const [file, names] of Object.entries(NOT_SETTINGS)) for (const name of names) assert.ok(now[file]?.includes(name), name + " is no longer in " + file);
   for (const [key, names] of Object.entries(CONTROLS)) for (const name of names) {
     assert.ok(settingsResults(all, name)[0]?.rows.some((row) => row.key === key), name + " finds " + key);
-    assert.ok(controlFor(key, name));
+    assert.ok(controlFor(controlsOn(key, owner), name));
   }
   assert.match(settingsResults(all, "haptics")[0].rows[0].subtitle ?? "", /Haptics$/);
-  for (const words of [...Object.keys(RETIRED.controls), "start screen", "name tag", "tab bar"]) assert.deepEqual(settingsResults(all, words), [], words);
+  for (const words of [...Object.keys(RETIRED.controls), "start screen", "tab bar"])
+    for (const row of settingsResults(all, words).flatMap((group) => group.rows)) {
+      // A page may still hold each word somewhere ("Restart" and "Control screen"), but nothing on it goes by the old name.
+      assert.ok(!row.title.toLowerCase().includes(words.toLowerCase()) && !controlFor(row.controls, words), words + " still finds a setting on " + row.key);
+    }
+});
+
+test("search never names a setting the person can't see on that page", () => {
+  const found = (access: typeof owner, words: string) => settingsResults(directory(access), words).flatMap((group) => group.rows).filter((row) => row.subtitle?.endsWith(" · " + words)).map((row) => row.key);
+  const member = { ...owner, owner: false, manage: false };
+  for (const [key, name] of [["notifications", "Questions and approvals"], ["location", "Home time zone"], ["computers", "Remove gadget…"], ["computers", "Pair a new device"]]) {
+    assert.ok(found(owner, name).includes(key), "the owner is shown " + name);
+    assert.ok(!found(member, name).includes(key), "a member isn't shown " + name);
+  }
+  // A page a member can open may match by its own words. These it doesn't hold at all.
+  for (const words of ["Questions and approvals", "Remove gadget…"]) assert.deepEqual(settingsResults(directory(member), words), [], words);
+  assert.ok(found(member, "Show previews").includes("notifications"), "a member still finds what they do see");
+  const phone = (ios: boolean) => controlsOn("notifications", { owner: true, ios }).includes("Live Activities");
+  assert.deepEqual([phone(true), phone(false)], [true, false]);
 });
 
 test("the Marketplace's list is part of Settings", () => {

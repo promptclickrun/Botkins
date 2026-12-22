@@ -2,12 +2,12 @@
 // (desktop/src/shared/addons.ts), read from the computer the Marketplace is for.
 import { useMemo } from "react";
 import { create } from "zustand";
-import type { InstallBots } from "@/link/types";
+import type { InstalledPlugin } from "@/link/types";
 import { signInTool } from "@/features/tools/signIn";
 import { pluginCalls, pluginHref } from "@/features/market/plugins/calls";
 import { useBots, usePart, useSkills, useWorkflows } from "@/state/hooks";
 import { api } from "@/state/link";
-import { onComputerChange, useApp } from "@/state/store";
+import { onComputerChange, showToast, useApp } from "@/state/store";
 import { hostOfId, installHost, parseScopedId } from "@/state/unified";
 import { type Addon, type AddonCheck, addonsOf } from "../../../../desktop/src/shared/addons";
 
@@ -75,10 +75,11 @@ export async function checkConnection(item: Addon) {
   }
 }
 
-export function setOn(item: Addon, on: boolean): Promise<unknown> {
+/** `plugin`: the one on the screen as the person decided. The computer refuses when it is another one by then. */
+export function setOn(item: Addon, on: boolean, plugin?: InstalledPlugin): Promise<unknown> {
   if (item.kind === "skill") return api.setSkillEnabled(item.id, on);
   if (item.kind === "app") return api.setMcpServerEnabled(item.id, on);
-  if (item.kind === "plugin") return pluginCalls.setEnabled(item.id, on);
+  if (item.kind === "plugin") return pluginCalls.setEnabled(item.id, on, plugin?.revision);
   return on ? api.workflowResume(item.id) : api.workflowPause(item.id);
 }
 
@@ -92,15 +93,18 @@ export function removeAddon(item: Addon): Promise<unknown> {
 type AddonBots = ReturnType<typeof useAddonBots>;
 const offKey = (item: Addon) => (item.kind === "skill" ? "skillsOff" : "mcpOff");
 
-export function hasAddon(item: Addon, bot: AddonBots[number], pluginBots?: InstallBots) {
-  return item.kind === "plugin" ? pluginBots === "all" || !!pluginBots?.includes(bot.rawId) : !bot[offKey(item)]?.includes(item.id);
+export function hasAddon(item: Addon, bot: AddonBots[number], plugin?: InstalledPlugin) {
+  return item.kind === "plugin" ? plugin?.bots === "all" || !!plugin?.bots.includes(bot.rawId) : !bot[offKey(item)]?.includes(item.id);
 }
 
 /** Gives one bot an item, or takes it away: the same switch the bot's own page has. */
-export function giveBot(item: Addon, bot: AddonBots[number], on: boolean, bots: AddonBots, pluginBots?: InstallBots): Promise<unknown> {
+export async function giveBot(item: Addon, bot: AddonBots[number], on: boolean, bots: AddonBots, plugin?: InstalledPlugin): Promise<unknown> {
   if (item.kind === "plugin") {
-    const now = pluginBots === "all" ? bots.map((entry) => entry.rawId) : [...(pluginBots ?? [])];
-    return pluginCalls.setBots(item.id, on ? [...new Set([...now, bot.rawId])] : now.filter((id) => id !== bot.rawId));
+    if (!plugin) return;
+    const now = plugin.bots === "all" ? bots.map((entry) => entry.rawId) : plugin.bots;
+    const next = on ? [...new Set([...now, bot.rawId])] : now.filter((id) => id !== bot.rawId);
+    if (!next.length) return showToast("Choose at least one bot, or turn the plugin off.", "info");
+    return pluginCalls.setBots(item.id, next, plugin.revision);
   }
   const key = offKey(item);
   const off = (bot[key] ?? []).filter((id) => id !== item.id);

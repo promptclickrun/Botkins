@@ -406,14 +406,29 @@
     "Energy readout",
     "Diagnostics"
    ],
+   "Access.tsx": [
+    "This computer"
+   ],
    "Advanced.tsx": [
     "Computer settings"
    ],
+   "AppUpdates.tsx": [
+    "Check for updates",
+    "Last update",
+    "Install updates automatically"
+   ],
    "Appearance.tsx": [
     "Font",
-    "Thinking style"
+    "Thinking style",
+    "Haptics",
+    "Name tag",
+    "Tabs"
+   ],
+   "Approvals.tsx": [
+    "Forget remembered approvals"
    ],
    "Chat.tsx": [
+    "Approvals",
     "Work in chat",
     "Updates",
     "Thinking",
@@ -447,8 +462,26 @@
     "Personal continuity context"
    ],
    "ClaudeArtifacts.tsx": [
+    "Availability",
     "Refresh status",
     "No bots yet"
+   ],
+   "ComputerAlerts.tsx": [
+    "Silence notifications",
+    "Quiet hours",
+    "Replies",
+    "Routines",
+    "Questions and approvals",
+    "Reminders",
+    "Goal Briefing Letters",
+    "Send test"
+   ],
+   "Computers.tsx": [
+    "Operate all bots in one view",
+    "Pair a new device",
+    "Connect a computer",
+    "Join a team",
+    "Set up a new Botkins"
    ],
    "Diagnostics.tsx": [
     "Live Activity decryption",
@@ -533,10 +566,27 @@
     "Stop a tool that runs longer than",
     "Installed on your computer"
    ],
+   "Host.tsx": [
+    "Last update",
+    "Install updates automatically",
+    "Name",
+    "Storage"
+   ],
    "HostComputerUse.tsx": [
+    "Mode",
     "Choose a Decision model"
    ],
+   "HostRunning.tsx": [
+    "Keep running with its window closed",
+    "Start when the computer starts",
+    "Computer use on this computer",
+    "Built-in browser on this computer",
+    "Keep cookies and logins",
+    "Clear built-in browser data"
+   ],
    "ImageGen.tsx": [
+    "ChatGPT sign-in",
+    "Azure resource",
     "Remove key"
    ],
    "InstallBotsPicker.tsx": [
@@ -545,20 +595,39 @@
     "No bots available"
    ],
    "Location.tsx": [
+    "Home time zone",
+    "Work time zone",
+    "Home and work time zones",
+    "Places",
+    "Monitor places on this phone",
     "Bound computer is no longer paired",
+    "Background location is off",
     "Update your computer",
-    "No places yet"
+    "No places yet",
+    "Add place"
    ],
    "LocationPlace.tsx": [
     "When arriving (enter)",
     "When leaving (exit)",
-    "Active"
+    "Active",
+    "Delete place"
    ],
    "LocationTimeZone.tsx": [
+    "Computer unavailable",
+    "Use this phone's time zone",
     "No matching time zones"
    ],
    "Notifications.tsx": [
+    "Notifications",
     "Open Settings",
+    "A bot replies",
+    "A bot needs me",
+    "A routine finishes",
+    "Spaces",
+    "Goal Briefing Letters",
+    "A Botkins update is out",
+    "Show previews",
+    "Live Activities",
     "Send a test"
    ],
    "PermissionsSection.tsx": [
@@ -566,8 +635,24 @@
     "Allow bots to control simulators",
     "All bots can use every project"
    ],
+   "Storage.tsx": [
+    "Owner only",
+    "Workspace size",
+    "Saved runs",
+    "Preview",
+    "Auto-prune workspace",
+    "Browser cache",
+    "Saved capability menus",
+    "Clear cache"
+   ],
    "Teamwork.tsx": [
     "Teamwork"
+   ],
+   "Usage.tsx": [
+    "Context window",
+    "Cache",
+    "Plans & limits",
+    "Full report"
    ],
    "Window.tsx": [
     "Font",
@@ -575,6 +660,9 @@
     "Use the theme's color",
     "Bubble color",
     "Default bubble color",
+    "Show link previews",
+    "Read replies aloud",
+    "Hide the side column",
     "Your spaces"
    ]
   }

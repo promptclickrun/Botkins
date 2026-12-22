@@ -1,4 +1,4 @@
-import { controlFor, CONTROLS } from "./controls";
+import { controlFor, controlsOn } from "./controls";
 import type { Href } from "expo-router";
 import { matchesSetting } from "./search";
 
@@ -31,7 +31,8 @@ export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"
   return { pathname: "/chat/model", params: { scope } } as const;
 }
 
-export type Destination = { key: string; title: string; href: Href; words: string; subtitle?: string };
+/** `controls`: the settings on the page that this person sees, for search. */
+export type Destination = { key: string; title: string; href: Href; words: string; controls: readonly string[]; subtitle?: string };
 export type Section = { label: string; rows: Destination[] };
 
 /** Hidden destinations never enter the search index. Only the first four sections appear on Home. */
@@ -45,7 +46,9 @@ export function directory(a: Access): Section[] {
     const rows: Destination[] = [];
     sections.push({ label, rows });
     return (key: string, title: string, href: Href, words = "", allowed = true) => {
-      if (allowed) rows.push({ key, title, href, words: [words, ...(CONTROLS[key] ?? [])].join(" ") });
+      if (!allowed) return;
+      const controls = controlsOn(key, a);
+      rows.push({ key, title, href, controls, words: [words, ...controls].join(" ") });
     };
   }
   const personal = group("Preferences");
@@ -159,10 +162,10 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
 export function settingsResults(pages: Section[], query: string): Section[] {
   if (!query.trim()) return pages.slice(0, 4).filter(page => page.rows.length);
   const rows = pages.flatMap(page => page.rows.map(row => {
-    const control = controlFor(row.key, query);
+    const control = controlFor(row.controls, query);
     return { ...row, subtitle: page.label + (control && control !== row.title ? " · " + control : "") };
   })).filter(row => matchesSetting(row, query));
   const needle = query.trim().toLowerCase();
-  const rank = (row: Destination) => row.title.toLowerCase() === needle ? 0 : CONTROLS[row.key]?.some(name => name.toLowerCase() === needle) ? 0.5 : row.title.toLowerCase().includes(needle) ? 1 : 2;
+  const rank = (row: Destination) => row.title.toLowerCase() === needle ? 0 : row.controls.some(name => name.toLowerCase() === needle) ? 0.5 : row.title.toLowerCase().includes(needle) ? 1 : 2;
   return rows.length ? [{ label: "Results", rows: rows.sort((a, b) => rank(a) - rank(b)) }] : [];
 }
