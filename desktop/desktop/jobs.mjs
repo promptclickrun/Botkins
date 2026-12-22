@@ -359,6 +359,9 @@ async function commitLeftovers(job, message) {
   await git(job.path, ["commit", "--no-verify", "-m", message]);
 }
 
+/** Where a channel that follows a repository works when no folder is named (desktop/channel-repo.mjs). */
+const repoFolder = (project) => (project.folders?.includes(project.repo?.root) ? project.repo.root : undefined);
+
 /** What a setup that was running when Botkins stopped says. */
 export const SETUP_INTERRUPTED = "The setup was interrupted when Botkins stopped. Start anyway, or remove the job.";
 
@@ -402,6 +405,7 @@ export class Jobs {
   async setupOf(projectId, folder) {
     const project = this.ws.projects.get(projectId);
     if (!project.folder) return { repo: false };
+    folder ??= repoFolder(project);
     const path = this.ws.projects.folderOf(projectId, folder);
     const root = (await git(path, ["rev-parse", "--show-toplevel"], { allowFail: true }))?.trim();
     if (!root) return { repo: false, folder: path };
@@ -444,6 +448,7 @@ export class Jobs {
   async start(projectId, options = {}, author) {
     const prompt = textField(options?.prompt, 32000, "prompt");
     const identity = projectPromptIdentity(options, this.ws.state);
+    if (options?.folder == null) options = { ...options, folder: repoFolder(this.ws.projects.get(projectId)) };
     const botIds = [...new Set(Array.isArray(options?.botIds) ? options.botIds : [])];
     if (!botIds.length || botIds.length > MAX_BOTS || botIds.some((id) => typeof id !== "string")) throw new Error("Choose 1 to " + MAX_BOTS + " bots.");
     const where = options.where === "checkout" ? "checkout" : "worktree";
@@ -460,6 +465,9 @@ export class Jobs {
       if (info.error) throw new Error(info.error);
       if (!info.approved) throw new Error("Look at this project's setup commands and allow them first.");
       folder = info.folder;
+      // A channel that follows a repository starts its work from the base as it is on GitHub now (desktop/channel-repo.mjs).
+      const latest = await this.ws.channelRepos?.beforeStart(project, info.root);
+      if (latest) info = { ...info, ...latest };
     } else {
       folder = project.folder ? this.ws.projects.folderOf(projectId, options.folder) : null;
       if (botIds.length > 1) throw new Error("Jobs in your checkout go one at a time. Choose one bot, or give each its own worktree.");
@@ -645,6 +653,7 @@ export class Jobs {
     if (!job.path || !existsSync(job.path)) throw new Error("This job's worktree is gone.");
     const words = message === undefined || message === null || message === "" ? "Botkins: " + titleOf(job.prompt) : textField(message, 2000, "commit message");
     await commitLeftovers(job, words);
+    await this.ws.channelRepos?.beforeShip(chat);
     const checkout = (await git(job.root, ["symbolic-ref", "--short", "-q", "HEAD"], { allowFail: true }))?.trim() || null;
     if (checkout !== job.base) throw new Error("Your checkout is on " + (checkout ?? "no branch") + ". Switch it to " + job.base + ", then bring the job in.");
     if (((await git(job.root, ["status", "--porcelain=v1", "--untracked-files=no"])) ?? "").trim()) throw new Error("Your checkout has changes that aren't committed. Commit or stash them, then bring the job in.");
@@ -831,6 +840,7 @@ export class Jobs {
     if (!target) throw new Error("This repository has no GitHub remote, or the GitHub CLI isn't signed in.");
     const name = textField(title || titleOf(job.prompt), 200, "title");
     await commitLeftovers(job, "Botkins: " + name);
+    await this.ws.channelRepos?.beforeShip(chat);
     const knownUrl = job.prUrl || prUrl || null;
     const ahead = Number((await git(job.path, ["rev-list", "--count", job.baseSha + ".." + job.branch], { allowFail: true }))?.trim() || 0);
     if (!ahead && !knownUrl) return { ok: true, empty: true };
@@ -839,6 +849,7 @@ export class Jobs {
       const pushed = await gitCode(job.path, ["-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "push", "origin", "refs/heads/" + job.branch + ":refs/heads/" + job.branch]);
       if (pushed.code !== 0) throw new Error("The branch couldn't be pushed: " + lastLine({ stderr: pushed.stderr || pushed.stdout }));
       job.pushedAt = Date.now();
+      this.ws.channelRepos?.shipped(chat);
     }
     const found = await this.gh(["pr", "list", "--repo", target.repo, "--head", job.branch, "--state", "open", "--json", "url", "--jq", ".[0].url // \"\""], { cwd: job.path });
     let url = found.code === 0 ? pullRequestUrlOf(found.stdout) : null;

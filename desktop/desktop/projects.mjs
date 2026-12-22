@@ -210,6 +210,10 @@ export function parseStatus(text) {
 }
 
 const MAX_TODOS = 500;
+/** Its sessions start again at the next message, from the transcript, with what the chat is told now. */
+export function restartChat(chat) {
+  restart(chat);
+}
 function restart(chat) {
   leavePlan(chat);
   for (const fork of Object.values(chat.savedForks ?? {})) restart(fork);
@@ -322,7 +326,7 @@ export class Projects {
   applyFolders(p, folders) {
     const chats = this.chats(p.id);
     if (chats.some((c) => this.ws.active.has(c.id))) throw new Error("Wait for this project's chats to finish before changing its folder.");
-    if (folders.length && chats.some((c) => isGroup(c) && !c.projectChat)) throw new Error("Group chats take text only. Move them before adding a folder.");
+    if (folders.length && chats.some((c) => isGroup(c) && !c.projectChat && !c.topicChannel)) throw new Error("Group chats take text only. Move them before adding a folder.");
     for (const c of chats) {
       const before = c.folder ?? p.folder;
       if (!folders.includes(c.folder) || c.folder === folders[0]) delete c.folder;
@@ -338,7 +342,7 @@ export class Projects {
     const p = this.get(id);
     const next = {};
     for (const [key, value] of Object.entries(patch)) {
-      if (key === "name") next.name = textField(value, 60, "project name");
+      if (key === "name") next.name = textField(value, 120, "project name");
       else if (key === "description") next.description = descriptionField(value);
       else if (key === "color") {
         if (value != null && !PROJECT_COLORS.includes(value)) throw new Error("Unknown project color");
@@ -453,11 +457,15 @@ export class Projects {
   }
   /** The projects as a window sees them: an artifact that is gone is not on a project's list. */
   listed() {
-    if (!this.all.some((p) => p.artifacts)) return this.all;
+    if (!this.all.some((p) => p.artifacts || p.repo || p.channelHistory)) return this.all;
     const known = this.ws.artifacts.known();
     return this.all.map((p) => {
-      if (!p.artifacts) return p;
-      const { artifacts, ...rest } = p;
+      if (!p.artifacts && !p.repo && !p.channelHistory) return p;
+      // Earlier versions are read on their own (channelWork.history). The repository is shown as it is now.
+      const { channelHistory: _history, ...now } = p;
+      if (p.repo) now.repo = this.ws.channelRepos?.view(p) ?? p.repo;
+      if (!p.artifacts) return now;
+      const { artifacts, ...rest } = now;
       const still = artifacts.filter((id) => known(id));
       return still.length ? { ...rest, artifacts: still } : rest;
     });
@@ -478,7 +486,8 @@ export class Projects {
   /** The project's own chat, made the first time it is asked for. `botId` is the agent it starts with. Returns its id. */
   projectChat(projectId, botId) {
     const project = this.get(projectId);
-    const found = this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id);
+    // A channel that grew into this project keeps its own conversation (desktop/channel-work.mjs).
+    const found = this.ws.channelWork?.chatOf(project) ?? this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id);
     if (found) {
       // A project's own chat stays in the lists: one archived (by an older window) comes back.
       if (found.archived) {
@@ -518,7 +527,10 @@ export class Projects {
   projectAgent(chat, botId) {
     const bot = this.ws.bot(botId);
     if (bot.hidden) throw new Error("Choose one of your bots.");
-    assertProject(this.ws.state, bot, this.get(chat.projectId));
+    const project = this.get(chat.projectId);
+    assertProject(this.ws.state, bot, project);
+    // Once a channel's bots were chosen, only those answer in it.
+    if (project.channel?.botIds && !project.channel.botIds.includes(bot.id)) throw new Error(bot.name + " isn't in this channel. Add it under Members first.");
     addProjectMember(chat, bot.id);
     return bot;
   }
@@ -651,6 +663,8 @@ export class Projects {
       todos: { open: p.todos.filter((t) => !t.done).length, done: p.todos.filter((t) => t.done).length },
       ...(p.coordinator && { coordinator: this.ws.state.bots.find((b) => b.id === p.coordinator.botId)?.name ?? null }),
       ...(p.brief?.text && { brief: p.brief.text }),
+      ...(p.goals?.length && { goals: p.goals.map((g) => ({ text: g.text, done: g.done })) }),
+      ...(p.repo && !member && { repository: { name: p.repo.repository, base: p.repo.base, state: this.ws.channelRepos?.view(p).state } }),
     };
   }
   /** todo_list, todo_add, todo_update and project_info, for a chat in a project the bot may use. */

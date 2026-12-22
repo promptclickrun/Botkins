@@ -7,6 +7,7 @@
 // task, run, project, panel, and space carries `hostId` and `hostName` metadata so the UI can
 // badge them cleanly and `api` calls route directly to the right computer without switching hosts.
 import type { LinkState, Pairing } from "@/link/client";
+import { CHANNEL_WORK_METHODS } from "../../link-host/methods.mjs";
 import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall } from "../../link-host/settings-sync.mjs";
 import type {
   AgentRequest,
@@ -427,6 +428,7 @@ export function scopePartsForHost(
         ...p,
         id: s(p.id),
         ...(p.artifacts ? { artifacts: p.artifacts.map((a) => s(a)) } : {}),
+        ...scopeProjectChannel(p, s),
         ...tag,
       }));
     } else if (name === "panels" && Array.isArray(value)) {
@@ -1152,6 +1154,40 @@ export type MobileRouteResult =
   | { kind: "unavailable"; hostId: string; error: string };
 
 export const PERSONALITY_CALLS = new Set(["personalities", "setPersonality", "market.personalityList", "market.personalityPreview"]);
+/**
+ * The bots and chats in a channel's own fields ("channel-work-v1"), each id through `s`. Goals, people and guests keep
+ * theirs: they are named with their channel.
+ */
+// The wire’s values are read by shape here, as in the rest of this file’s scoping.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const channelAuthor = (author: any, s: (id: string) => string) => (author?.kind === "bot" && author.id ? { ...author, id: s(author.id) } : author);
+export function channelBots(part: any, s: (id: string) => string): any {
+  if (!part || typeof part !== "object") return part;
+  return { ...part, ...(Array.isArray(part.botIds) && { botIds: part.botIds.map(s) }), ...(part.leadId && { leadId: s(part.leadId) }) };
+}
+export function scopeRepo(repo: any, s: (id: string) => string) {
+  if (!repo || typeof repo !== "object" || !Array.isArray(repo.branches)) return repo;
+  return { ...repo, branches: repo.branches.map((b: any) => (b && typeof b === "object" ? { ...b, chatId: s(b.chatId), ...(b.botId && { botId: s(b.botId) }) } : b)) };
+}
+const scopeGoal = (goal: any, s: (id: string) => string) => ({ ...goal, author: channelAuthor(goal.author, s), ...(goal.updatedBy && { updatedBy: channelAuthor(goal.updatedBy, s) }) });
+export function scopeProjectChannel(p: any, s: (id: string) => string) {
+  return {
+    ...(p.channel && { channel: { ...p.channel, ...(p.channel.chatId && { chatId: s(p.channel.chatId) }), ...(p.channel.botIds && { botIds: p.channel.botIds.map(s) }) } }),
+    ...(p.goals && { goals: p.goals.map((g: any) => scopeGoal(g, s)) }),
+    ...(p.repo && { repo: scopeRepo(p.repo, s) }),
+  };
+}
+/** What a channel call answers, with its computer's bots and chats scoped. */
+export function scopeChannelAnswer(method: string, result: any, s: (id: string) => string): any {
+  if (typeof result === "string") return s(result);
+  if (Array.isArray(result)) return result.map((e: any) => ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
+  if (!result || typeof result !== "object") return result;
+  if (result.conflict) return { conflict: { current: scopeChannelAnswer(method, result.conflict.current, s) } };
+  if (method === "channelWork.update") return channelBots(result, s);
+  if (method === "channelWork.saveGoal" || method === "channelWork.removeGoal") return scopeGoal(result, s);
+  return scopeRepo(result, s);
+}
+
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "botProfile", "setBotProfile", ...PERSONALITY_CALLS,
   "changeChatGoal",
@@ -1171,6 +1207,8 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.removeNote",
   // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
   "projectNotebook", "saveProjectNote", "resolveProjectNote",
+  // A channel's shared work ("channel-work-v1"): the channel picks the computer, never its words.
+  ...CHANNEL_WORK_METHODS,
 ]);
 
 const SYNCED_PREFERENCE_KEYS = new Set(["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"]);
@@ -1568,6 +1606,8 @@ export function routeMobileCall(
         args = [args[0], { ...change, agent: unscopeValueForHost(change.agent, parsed.hostId) }];
       }
       // A notebook's task filter is a task of the same computer.
+      if (method === "channelWork.update") args = [args[0], ...args.slice(1).map((part) => channelBots(part, unscopeId))];
+      if (method === "channelWork.resolveConflict" && typeof args[1] === "string") args = [args[0], unscopeId(args[1])];
       const task = method === "projectNotebook" && change && typeof change === "object" ? (change as { task?: unknown }).task : undefined;
       if (typeof task === "string" && parseScopedId(task)?.hostId === parsed.hostId) {
         args = [args[0], { ...(change as object), task: unscopeId(task) }];
@@ -1696,6 +1736,7 @@ export function rescopeMobileResult<T>(method: string, result: T, hostId: string
     if (Array.isArray(res.notes)) return Object.assign({}, result, { notes: res.notes.map(scopeNote) },
       Array.isArray(res.related) ? { related: res.related.map(scopeNote) } : {});
   }
+  if (CHANNEL_WORK_METHODS.includes(method)) return scopeChannelAnswer(method, result, s) as T;
   if (method === "saveProjectNote" || method === "resolveProjectNote") return scopeNote(result) as T;
   if (method === "artifacts.list" || method === "artifacts.resolve" || method === "projectArtifacts") {
     const res = result as Record<string, unknown>;

@@ -452,6 +452,18 @@ const POLICY = {
   // A project's notebook ("project-notebook-v1") reads bots' notes from work nobody watched, and writes as the owner: the owner's alone.
   projectNotebook: "owner",
   saveProjectNote: "owner",
+  // A channel's shared work ("channel-work-v1"): its goals like a project's to-dos, the rest the owner's.
+  "channelWork.saveGoal": ["projects", "contribute"],
+  "channelWork.removeGoal": ["projects", "contribute"],
+  "channelWork.grow": "owner",
+  "channelWork.update": "owner",
+  "channelWork.saveBrief": "owner",
+  "channelWork.history": "owner",
+  "channelWork.restore": "owner",
+  "channelWork.attachRepo": "owner",
+  "channelWork.detachRepo": "owner",
+  "channelWork.syncRepo": "owner",
+  "channelWork.resolveConflict": "owner",
   resolveProjectNote: "owner",
   updateTodo: ["projects", "contribute"],
   deleteTodo: ["projects", "deleteTodo"],
@@ -879,7 +891,7 @@ const ISOLATED_CALLS = new Set([
   "link.chat.typing", "link.messages", "link.step", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin",
   "createChat", "mainChat", "send", "stop", "unqueue", "setChatFlags", "markChatsRead", "exportChatText", "mentionables",
   "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
-  "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
+  "addTodo", "updateTodo", "moveTodo", "deleteTodo", "channelWork.saveGoal", "channelWork.removeGoal", "saveTask", "moveTask",
 ]);
 /** The calls on one tool server (its id first) that a member may make only on an account of their own. */
 const MEMBER_SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]);
@@ -2236,9 +2248,12 @@ export function filterParts(parts, principal, team, extra = {}) {
   const waiting = ownerApprovalChats(parts.live);
   const projectIds = new Set();
   if (can("projects")) {
-    out.projects = (parts.projects ?? []).filter((p) => projectAllowed(role, p.id)).map(({ id, name, description, color, todos, createdAt, lastUsed, artifacts }) => {
+    out.projects = (parts.projects ?? []).filter((p) => projectAllowed(role, p.id)).map(({ id, name, description, color, todos, createdAt, lastUsed, artifacts, goals, channel, repo }) => {
       projectIds.add(id);
-      return { id, name, description, color, todos: todos ?? [], createdAt, lastUsed, ...(can("projects", "files") && artifacts && { artifacts }) };
+      return { id, name, description, color, todos: todos ?? [], createdAt, lastUsed, ...(can("projects", "files") && artifacts && { artifacts }),
+        // A channel's shared work: its goals, which conversation it is, and how its repository stands. Never where that is on the computer.
+        ...(goals && { goals }), ...(channel?.chatId && { channel: { chatId: channel.chatId } }),
+        ...(repo && { repo: { repository: repo.repository, base: repo.base, state: repo.state, ...(repo.syncedAt && { syncedAt: repo.syncedAt }) } }) };
     });
     const names = new Map((team?.members ?? []).map((m) => [m.id, m.name]));
     if (can("tasks")) out.tasks = (parts.tasks ?? []).filter((task) => projectIds.has(task.projectId) && taskAllowed(role, task)).map(

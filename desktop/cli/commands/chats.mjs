@@ -567,6 +567,24 @@ export const chatsCommands = {
               context.print(await context.client.call("chats.channel.edit", found.id, edits), chatText);
             },
           },
+          work: {
+            summary: "A channel's goals, Lead, Brief, history and GitHub repository",
+            usage: "botkins chats channel work <channel> <action> [<value>] [--text <text>] [--done] [--base <branch>] [--accept]",
+            details: "Actions: goals, goal [<goal>], goal-remove <goal>, lead <bot>, brief, history, restore <version>, repo, repo-attach <owner/repo>, repo-detach, repo-sync, repo-resolve <thread id>.",
+            options: {
+              text: { type: "string", value: "text", about: "The goal's or the Brief's words" },
+              done: { type: "boolean", about: "The goal is reached" },
+              base: { type: "string", value: "branch", about: "The branch to follow when the repository has no main" },
+              accept: { type: "boolean", about: "Accept a base branch whose history was rewritten" },
+            },
+            async run(context) {
+              const [ref, action, value] = context.args;
+              if (!ref || !action) throw usage("Name a channel, then what to do. See `botkins help chats channel work`.");
+              const { text, done, base, accept } = context.options;
+              const answer = await context.client.call("chats.channel.work", ref, action, { goal: value, bot: value, version: value, repository: value, thread: value, text, done, base, accept });
+              context.print(answer, (result) => JSON.stringify(result ?? null, null, 2));
+            },
+          },
         },
       },
       group: {
