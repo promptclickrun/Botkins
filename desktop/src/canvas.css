@@ -118,18 +118,17 @@ article.live .typing {
 .interim-arc {
   display: block;
   color: color-mix(in srgb, var(--ink) 76%, transparent);
+  transform-origin: center;
+}
+/* It turns only while Ripple's dots move (focus, sheets, Studio and motion settings), and while the
+   arc itself is on screen. */
+.messages:has(.ripple[data-moving]) .interim-arc {
   animation: interim-arc-spin 1.2s linear infinite;
   animation-play-state: var(--visible-animation-state, running);
-  transform-origin: center;
 }
 @keyframes interim-arc-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .interim-arc {
-    animation: none;
-  }
 }
 .interim-body {
   min-width: 0;

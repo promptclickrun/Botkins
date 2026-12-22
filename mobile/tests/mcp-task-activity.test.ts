@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createElement as el, type ReactNode } from 'react';
+import * as feedModel from '../src/features/chat/feedModel';
 import { mount, phoneModule } from './render-phone';
 import * as work from '../src/features/chat/childWork';
 
@@ -24,10 +25,10 @@ test('Activity and worker details confirm an MCP stop before sending its local I
   const { WorkersList } = phoneModule('../src/features/work/Activity', { ...base, '@/features/chat/CrewCard': crew,
     '@/features/chat/navigate': {}, '@/features/chat/ActivityWidgets': {}, '@/features/chat/activityModel': {}, '@/state/time': {},
     '@/features/chat/childWork': work, '@/features/chat/useElapsedClock': clock, '@/features/chat/workers': workers, './bits': {}, './notifyTargets': {} });
-  const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, './CrewCard': crew, './workers': workers,
+  const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, './CrewCard': crew, './workers': workers, './feedModel': feedModel,
     './childWork': work, './navigate': {}, './RequestPanel': {}, './RunActivity': {}, './WorkerChatRows': {}, 'lucide-react-native': { ChevronDown: 'Down', ChevronLeft: 'Back', Wrench: 'Wrench' },
     'expo-router': { router: {}, useLocalSearchParams: () => row }, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    'react-native-keyboard-controller': { KeyboardStickyView: 'Sticky' }, '@react-native-menu/menu': { MenuView: 'Menu' }, '@/state/unified': { hostOfId: () => 'host' },
+    'react-native-keyboard-controller': { KeyboardStickyView: 'Sticky', useKeyboardState: () => 0 }, '@react-native-menu/menu': { MenuView: 'Menu' }, '@/state/unified': { hostOfId: () => 'host' },
     '@legendapp/list/react-native': { LegendList: 'List' } });
   for (const [index, Component] of [WorkersList, WorkerThread].entries()) {
     row = { ...row, intent: 'Exporting', stoppable: true };

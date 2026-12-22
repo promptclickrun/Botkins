@@ -11,9 +11,9 @@ import { LegendList } from "@legendapp/list/react-native";
 import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronDown, ChevronLeft, CircleDashed, Wrench } from "lucide-react-native";
-import { type ReactElement, useEffect, useMemo, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createStore } from "zustand";
 import type { AgentRequest, ChildWorkDetail, ChildWorkStep } from "@/link/types";
@@ -25,6 +25,7 @@ import { hostOfId } from "@/state/unified";
 import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
+import { FEED } from "./feedModel";
 import { openChat } from "./navigate";
 import { RequestPanel } from "./RequestPanel";
 import { StepRow } from "./RunActivity";
@@ -103,9 +104,17 @@ export default function WorkerThread() {
   const [tools, setTools] = useState(false);
   const working = !!row && isWorking(row);
   const siblings = useChatWorkers(chatId);
-  // Ripple moves while the page shows.
-  const inView = useMemo(() => createStore(() => true), []);
-  useEffect(() => inView.setState(onShow, true), [inView, onShow]);
+  // Ripple moves while the page shows and the end of the list, where its dots are, is in view
+  // above the keyboard and the message box it lifts.
+  const covered = useKeyboardState((state) => (state.isVisible ? Math.max(0, state.height - insets.bottom) : 0));
+  const inView = useMemo(() => createStore<boolean>(() => false), []);
+  const [place] = useState(() => ({ offset: 0, viewport: 0, content: 0 }));
+  const checkDots = useCallback((moved?: Partial<typeof place>) => {
+    Object.assign(place, moved);
+    const below = place.content - place.offset - place.viewport + covered;
+    inView.setState(onShow && place.viewport > 0 && below < FEED.RIPPLE_HEIGHT + space.md, true);
+  }, [inView, place, onShow, covered]);
+  useEffect(() => checkDots(), [checkDots]);
   // The computer the parent chat is on takes messages to workers, and this person may write in chats.
   const primary = useApp((state) => state.pairing?.serverId ?? null);
   const host = hostOfId(chatId, primary);
@@ -359,6 +368,10 @@ export default function WorkerThread() {
         recycleItems
         ListHeaderComponent={header}
         showsVerticalScrollIndicator={false}
+        onLayout={(event) => checkDots({ viewport: event.nativeEvent.layout.height })}
+        onContentSizeChange={(_width, content) => checkDots({ content })}
+        onScroll={({ nativeEvent }) => checkDots({ offset: nativeEvent.contentOffset.y, content: nativeEvent.contentSize.height, viewport: nativeEvent.layoutMeasurement.height })}
+        scrollEventThrottle={100}
       />
     </Page>
   );
