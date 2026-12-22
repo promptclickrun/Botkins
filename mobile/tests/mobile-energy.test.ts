@@ -201,7 +201,7 @@ test("the resting action never rescans 500 steps as the dots move", async (t) =>
   useApp.setState({ running: { c: { id: "r", chatId: "c", status: "Working", time: 1000, steps } }, parts: {} } as never);
   const screen = await mount(el(WorkingChat, { chatId: "c" }));
   t.after(screen.unmount);
-  const spoken = () => screen.root.root.findByProps({ testID: "live-action" }).props.accessibilityLabel;
+  const spoken = () => screen.root.root.findAllByProps({ testID: "live-bubble" })[0].props.accessibilityLabel;
   const first = spoken();
   assert.equal(first, "Working");
   assert.ok(scans > 0);

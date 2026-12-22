@@ -630,6 +630,21 @@ export function captureRowAnchor(scroller: HTMLElement): RowAnchor | null {
   return null;
 }
 
+/**
+ * Every row that could hold the reader's place while a turn folds, best first: the first one in view,
+ * those below it, then those above. The fold removes some of them.
+ */
+export function captureRowAnchors(scroller: HTMLElement): RowAnchor[] {
+  const top = scroller.getBoundingClientRect().top;
+  const above: RowAnchor[] = [];
+  const below: RowAnchor[] = [];
+  for (const row of scroller.querySelectorAll<HTMLElement>("[data-mid]")) {
+    const rect = row.getBoundingClientRect();
+    (rect.bottom > top ? below : above).push({ mid: row.getAttribute("data-mid")!, offsetTop: rect.top - top });
+  }
+  return [...below, ...above.reverse()];
+}
+
 /** Restores the viewport scrollTop so the anchored `[data-mid]` row stays at the same screen offset. */
 export function holdRowAnchor(scroller: HTMLElement, anchor: RowAnchor | null): boolean {
   if (!anchor) return false;

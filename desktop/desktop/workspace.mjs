@@ -520,7 +520,8 @@ function canSteerComputer(task, item) {
     !item.attachments?.length && !item.mentions?.length && !item.quote && item.text.length <= 4000;
 }
 function canSteerMessage(task, item) {
-  return (!!task?.deliverSteer || canSteerComputer(task, item)) && !task.stopped && !task.ended && !item.recipeEvent && !item.steerFailed && !item.text.startsWith("/") &&
+  // A reply keeps the model it began on, so words sent after a model change wait for the next turn, which runs on the new one.
+  return ((!!task?.deliverSteer && !task.modelChanged) || canSteerComputer(task, item)) && !task.stopped && !task.ended && !item.recipeEvent && !item.steerFailed && !item.text.startsWith("/") &&
     senderKey(item) === senderKey(task) && matchesSteerTarget(task, item);
 }
 
@@ -1570,9 +1571,12 @@ export class Workspace {
       board: this.board.snapshotItems(this.state.board),
       homeWidgets: this.panels.widgets.views(),
       chats: withInboxActions(this.state.chats.map((chat) => {
-        const retained = chat.botModel && this.chosenModel(chat) === chat.botModel;
+        // `modelKept`: the choice shown is one the chat kept when its bot's default changed, not one set for the chat.
+        const kept = chat.topicChannel ? chat.members?.[chat.botId]?.botModel : chat.botModel;
+        const retained = kept && this.chosenModel(chat) === kept;
         const canGoal = goalsAvailable && supportsGoal(chat);
-        const shown = visibleChat(retained || chat.pendingReactions || canGoal ? { ...chat, ...(canGoal && { canGoal }), ...(retained && { model: chat.botModel }) } : chat);
+        const shown = visibleChat(retained || chat.pendingReactions || chat.turnModel || canGoal ? { ...chat, ...(canGoal && { canGoal }), ...(retained && { model: kept, modelKept: true }) } : chat);
+        if (shown.turnModel) delete shown.turnModel;
         if (shown.pendingReactions) delete shown.pendingReactions;
         const externalTaskRequestId = externalTasks.get(chat.id)?.externalDispatch.requestId;
         const preview = this.active.get(chat.id)?.cachePreview;
@@ -1665,7 +1669,7 @@ export class Workspace {
           .filter(([, task]) => task.thinking)
           .map(([id, task]) => [id, task.thinking]),
       ),
-      steerable: Object.fromEntries(this.shownTurns().map(([id, task]) => [id, !!(task.deliverSteer || task.computerSteer)])),
+      steerable: Object.fromEntries(this.shownTurns().map(([id, task]) => [id, !!((task.deliverSteer && !task.modelChanged) || task.computerSteer)])),
       queued: Object.fromEntries(
         [...this.queues]
           .map(([id, list]) => [
@@ -1677,7 +1681,7 @@ export class Workspace {
               const { text, attachments, clientMessageId, steerFailed, from } = item;
               // Both clients use this flag to offer Interrupt & send instead of Steer now. A mismatched
               // project pick is ineligible for this reply only, so never persist it as a failure.
-              const otherTarget = task?.deliverSteer && !matchesSteerTarget(task, item);
+              const otherTarget = task?.deliverSteer && (!!task.modelChanged || !matchesSteerTarget(task, item));
               return [{
                 ...clientMessageTag(clientMessageId),
                 id: item.id,
@@ -2085,18 +2089,19 @@ export class Workspace {
    * provider, harness and session sees a real model; chosenModel is what the person picked.
    */
   effectiveModel(chat) {
-    let chosen = this.chosenModel(chat);
+    const from = this.turnInputs(chat);
+    let chosen = this.chosenModel(chat, from);
     // A model chosen for the work this chat runs now (task_create's model and reasoning_effort): it wins over the
     // bot's and the workspace's defaults, never over a model the owner chose for this chat. Held only for that run.
     const pinned = this.turnPin(chat, "dispatchModel");
-    if (pinned && !chat.model) chosen = pinned.selection;
+    if (pinned && !from.model) chosen = pinned.selection;
     // A chat that runs routed work under an inherited policy (a task or pipeline stage started from a routed job):
     // the router's pick for it wins over the assignee bot's default and workspace default (Router.policyFor),
     // while never overriding an explicit model on this chat or mutating the bot's own model setting.
-    else if (!isRouterChoice(chosen) && this.turnPin(chat, "routerPolicy") && !chat.model && routerReady(this.state.settings)) chosen = routerChoice(chat.routerPolicy.level);
+    else if (!isRouterChoice(chosen) && this.turnPin(chat, "routerPolicy") && !from.model && routerReady(this.state.settings)) chosen = routerChoice(chat.routerPolicy.level);
     const model = isRouterChoice(chosen) ? this.router.resolve(chosen, chat) ?? chosen : chosen;
     const bot = this.bot(chat.botId);
-    const fastMode = chat.fastMode ?? bot.fastMode ?? this.state.settings.fastMode;
+    const fastMode = from.fastMode ?? bot.fastMode ?? this.state.settings.fastMode;
     return fastMode ? { ...model, fastMode } : model;
   }
   /** A chat's hold for one run (`{ runId, ... }`), while that run still works; a stale one left by a crash is dropped. */
@@ -2107,14 +2112,59 @@ export class Workspace {
     delete chat[key];
     return null;
   }
+  /** Where a chat's model comes from as saved now: its own choice, what it kept from its bots' earlier defaults, and the global default. */
+  modelInputs(chat) {
+    const kept = Object.entries(chat.members ?? {}).filter(([, member]) => member?.botModel).map(([id, member]) => [id, member.botModel]);
+    return { model: chat.model, fastMode: chat.fastMode, botModel: chat.botModel, kept: Object.fromEntries(kept), global: this.state.settings.model };
+  }
+  /** The same for the turn under way: as it was before a change made during the turn, which starts with the next one. */
+  turnInputs(chat) {
+    return this.turnPin(chat, "turnModel") ?? this.modelInputs(chat);
+  }
+  /** Holds every running turn a change reaches to the model it began on. Call before the change; `movedTurns` after it. */
+  holdTurns(scope, id) {
+    const held = [];
+    for (const [chatId, task] of this.active) {
+      if (scope === "chat" ? chatId !== id : scope !== "global") continue;
+      const chat = this.state.chats.find((c) => c.id === chatId);
+      if (!chat || !task.run?.id || task.run.status !== "Working") continue;
+      held.push({ chat, task, before: this.chosenModel(chat) });
+      if (this.turnPin(chat, "turnModel")?.runId !== task.run.id) chat.turnModel = { runId: task.run.id, ...structuredClone(this.modelInputs(chat)) };
+    }
+    return held;
+  }
+  /** Whether each held turn's chat now names another model or speed; a change taken back lets it be steered again. */
+  movedTurns(held) {
+    for (const { chat, task } of held) {
+      const was = this.turnInputs(chat);
+      const then = this.chosenModel(chat, was), now = this.chosenModel(chat);
+      task.modelChanged = !sameChoice(then, now) || then?.source !== now?.source || then?.reasoningEffort !== now?.reasoningEffort || (was.fastMode ?? null) !== (chat.fastMode ?? null);
+    }
+  }
+  /** Which setting a chat's model comes from: "chat", "routines", "kept" (from before a bot default changed), "lead", "bot" or "global". */
+  modelScope(chat) {
+    if (chat.model) return "chat";
+    if (this.state.settings.routineModel && chat.schedules?.some((entry) => entry.routine)) return "routines";
+    if (chat.topicChannel ? chat.members?.[chat.botId]?.botModel : chat.botModel) return "kept";
+    return this.bot(chat.botId)?.model ? (chat.topicChannel ? "lead" : "bot") : "global";
+  }
+  /**
+   * What one speaker of a group runs on when the chat names no model. A channel has one default, its Lead's;
+   * in other groups each bot keeps its own.
+   */
+  speakerDefault(chat, bot, from = this.turnInputs(chat)) {
+    if (!chat.topicChannel) return from.kept?.[bot.id] ?? bot.model;
+    return from.kept?.[chat.botId] ?? this.bot(chat.botId)?.model ?? from.global;
+  }
   /** The model choice a chat names (its own, its routine's default, its bot's, else the default), before the router resolves it. */
-  chosenModel(chat) {
+  chosenModel(chat, from = this.modelInputs(chat)) {
     if (this.state.settings.upkeepModel && chat.schedules?.some((entry) => entry.routine && entry.proactive)) {
       return this.state.settings.upkeepModel;
     }
     const routine = !!this.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
     const bot = this.bot(chat.botId);
-    return chat.model ?? (routine ? this.state.settings.routineModel : undefined) ?? chat.botModel ?? bot.model ?? this.state.settings.model;
+    const kept = chat.topicChannel ? from.kept?.[chat.botId] : from.botModel;
+    return from.model ?? (routine ? this.state.settings.routineModel : undefined) ?? kept ?? bot.model ?? from.global;
   }
   /** Standard and live use the same model. Match its exact catalog ID, never a replacement or alias. */
   async resolveComputerUseModel(chatModel) {
@@ -2223,6 +2273,7 @@ export class Workspace {
             : null;
     if (!target) throw new Error("Unknown model scope");
     const before = scope === "chat" ? this.chosenModel(target) : undefined;
+    const held = this.holdTurns(scope, id);
     if (value !== undefined || fastMode === undefined) {
       if (scope === "bot") this.keepChatDefaults(target, selection);
       if (scope === "chat" && !selection) {
@@ -2236,7 +2287,10 @@ export class Workspace {
     }
     if (fastMode === null) delete target.fastMode;
     else if (fastMode !== undefined) target.fastMode = fastMode;
+    this.movedTurns(held);
     if (scope === "chat") await this.noteModelSwitch(target, before, "picker");
+    // A new global default reaches a chat in the middle of a reply: it says so there, as a change of its own does.
+    else for (const turn of held) await this.noteModelSwitch(turn.chat, turn.before, "picker");
     this.clearCatalogs();
     this.save();
   }
@@ -2258,7 +2312,7 @@ export class Workspace {
     if (!chat.messages?.length || chat.helper || chat.temporary) return;
     const to = this.chosenModel(chat);
     const catalog = await this.models().catch(() => []);
-    const line = modelSwitchMessage(from, to, { catalog, cause });
+    const line = modelSwitchMessage(from, to, { catalog, cause, scope: this.modelScope(chat), next: cause === "picker" && !!this.turnPin(chat, "turnModel") });
     if (!line) return;
     chat.messages.push(line);
     this.recordCacheBreak(chat, "model_switch", { provider: to?.provider, model: to?.model });
@@ -7103,7 +7157,7 @@ export class Workspace {
    */
   menuTarget(bot, chat) {
     // A chat's own model or project changes what its menu shows, so those get their own.
-    const model = chat?.model ?? chat?.members?.[bot.id]?.botModel ?? chat?.botModel;
+    const model = chat?.model ?? (chat?.topicChannel ? this.speakerDefault(chat, bot) : chat?.members?.[bot.id]?.botModel) ?? chat?.botModel;
     const key = bot.id + (chat?.folder ?? "") + (chat?.projectId ? "\n" + chat.projectId : "") + (model ? "\n" + JSON.stringify(model) : "") + (chat?.fastMode ? "\nspeed=" + chat.fastMode : "");
     let target = this.menus.get(key);
     if (!target) {
@@ -8265,7 +8319,8 @@ export class Workspace {
     const policy = (choice, source = "choice") => ({ level: levelOf(choice), job: inherited?.job ?? run.routerPolicy?.job ?? run.id, depth: inherited?.depth ?? 0, source });
     const picked = run.agent?.botId === bot.id ? run.agent.model : undefined;
     const coordinator = !picked && chat.projectChat ? this.projects.projectOf(chat)?.coordinator : undefined;
-    const botModel = chat.members?.[bot.id]?.botModel ?? bot.model;
+    const from = this.turnInputs(chat);
+    const botModel = this.speakerDefault(chat, bot, from);
     const explicit = picked ?? (chat.projectChat ? this.coordinator.defaultModel(this.projects.projectOf(chat), bot.id, botModel) : undefined);
     if (explicit) {
       if (!isRouterChoice(explicit)) return null;
@@ -8274,11 +8329,11 @@ export class Workspace {
       return policy(isRouterChoice(base) ? base : explicit);
     }
     // The chat's own model: the router routes every speaker without a model of its own; a real model is never routed.
-    if (chat.model) return isRouterChoice(chat.model) ? policy(chat.model) : null;
+    if (from.model) return isRouterChoice(from.model) ? policy(from.model) : null;
     if (isRouterChoice(botModel)) return policy(botModel);
     if (inherited) return { ...inherited, source: "inherited" };
     if (botModel) return null;
-    return isRouterChoice(this.state.settings.model) ? policy(this.state.settings.model) : null;
+    return isRouterChoice(from.global) ? policy(from.global) : null;
   }
   /**
    * Routes one speaker of a group or Project turn (desktop/router.mjs prepare, per speaker): a decision call, a sticky
@@ -8402,7 +8457,7 @@ export class Workspace {
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
-      botModel: member.botModel,
+      botModel: this.speakerDefault(chat, bot),
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
       groupInstructions: chat.projectChat ? projectChatInstructions(bot, members, this.projects.projectOf(chat)) + this.coordinator.instructions(bot, chat) : groupInstructions(bot, members, chat),
       projectId: chat.projectId,
@@ -8503,6 +8558,8 @@ export class Workspace {
       const legacyProvider = member.sessionProvider ?? this.providers.default.id;
       member.sessions = { [legacyProvider]: { ...(member.sessionFolder !== undefined && { folder: member.sessionFolder }), through: member.seen ?? 0 } };
     }
+    // Later speakers of a turn keep the model the turn began on.
+    const from = this.turnInputs(chat);
     // The member's view of the chat: the group's id for approvals and requests, its own session,
     // model and instructions. Writes to `established` and `approvals` reach the real records.
     const view = {
@@ -8514,10 +8571,10 @@ export class Workspace {
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
-      fastMode: chat.fastMode,
-      botModel: member.botModel,
+      fastMode: from.fastMode,
+      botModel: this.speakerDefault(chat, bot, from) ?? from.global,
       // A real model chosen for the whole chat: every member without a model of its own for this message runs on it.
-      ...(chat.model && !isRouterChoice(chat.model) && { model: chat.model }),
+      ...(from.model && !isRouterChoice(from.model) && { model: from.model }),
       // In a project chat, the model the person picked for this message (else the bot's own).
       // Else the coordinator's own model and thinking, when this bot coordinates the project (desktop/coordinator.mjs).
       ...(chat.projectChat && await this.projectModel(chat, bot, run)),
@@ -9280,6 +9337,7 @@ export class Workspace {
       // A routed turn's trace and its estimated saving (desktop/router.mjs).
       if (chat.routerPolicy?.runId === run.id) delete chat.routerPolicy;
       if (chat.dispatchModel?.runId === run.id) delete chat.dispatchModel;
+      if (chat.turnModel?.runId === run.id) delete chat.turnModel;
       // A Cascade drafted in its own session and worktree: the chat's own session hears this turn next time, and the
       // worktree goes (nothing of it reached the chat's folder unless it was accepted or repaired).
       if (task.routerSandbox || run.router?.replaced) {

@@ -107,7 +107,7 @@ try {
     // Wait for visible work so the live screenshot shows it.
     await wait(async () => ((await runOf(id, main))?.steps?.length ?? 0) > 0, 180000).toBe(true);
     await expect(page.locator(".live-work .ripple")).toBeVisible();
-    await expect(page.locator(".live-work .work-story-line")).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".live-bubble > button")).toHaveAttribute("aria-expanded", "false");
     await shot("live-turn");
     const run = await done(id, main);
     assert.ok(run.steps.length >= 1, "steps recorded");
@@ -135,7 +135,7 @@ try {
     // Finished turn UI: one quiet line above the reply.
     const trail = page.getByRole("region", { name: "Turn activity" }).first();
     const summary = trail.locator(".work-story-line");
-    await expect(summary).toHaveAccessibleName(/\d+ steps?/);
+    await expect(summary).toHaveAccessibleName(/\d+ actions?/);
     await summary.click();
     // The line opens to its story lines; Log opens the whole story in the side pane.
     await expect(trail.locator(".work-story-list li").first()).toBeVisible();

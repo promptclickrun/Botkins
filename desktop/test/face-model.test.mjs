@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, mix, modelFamily, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
+import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, mix, modelFamily, modelMaker, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
 
 const ids = ["gordie", "glory", "alfie", "proof", "chirp", "warren"];
 const order = (plan) => plan.groups.flatMap((g) => g.ids);
@@ -79,12 +79,18 @@ test("names scale with the band and the hero is larger", () => {
   assert.ok(nameSize(2000, true) <= 120);
 });
 
-test("the header mark names the model family, else the provider", () => {
+test("the header mark names the model's maker, never the plan paying for it", () => {
   assert.equal(modelFamily("claude-opus-5-5", "copilot"), "claude");
   assert.equal(modelFamily("gpt-5.2-codex", "copilot"), "codex");
   assert.equal(modelFamily("grok-4", undefined), "grok");
-  assert.equal(modelFamily("mystery", "gemini"), "gemini");
-  assert.equal(modelFamily(undefined, undefined), undefined);
+  assert.equal(modelFamily("router", "botkins-router"), "botkins");
+  // No mark of their own here: a generic one with the maker's name, not GitHub's.
+  for (const [id, maker] of [["gemini-3-pro", "Google"], ["deepseek-v4", "DeepSeek"], ["deepseek-r1-distill-llama-70b", "DeepSeek"], ["qwen3-coder", "Alibaba"], ["kimi-k3", "Moonshot AI"]]) {
+    assert.equal(modelFamily(id, "copilot"), undefined, id);
+    assert.equal(modelMaker(id, "copilot")?.name, maker);
+  }
+  assert.equal(modelMaker("mystery", "gemini"), undefined);
+  assert.equal(modelMaker(undefined, undefined), undefined);
 });
 
 test("profile todos follow the chat's rule: the latest list, else an unfinished one", async () => {

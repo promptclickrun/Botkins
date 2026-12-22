@@ -14,14 +14,14 @@ const bundle = await build({
     import { backgroundWork, WorkNotices } from './WorkJobs';
     const root = createRoot(document.getElementById('root'));
     const read = id => ({id, name:'read', label:'Read ' + id, started:1, finished:2, status:'Done', output:'Contents of ' + id});
-    window.showTurn = ({live=true, writing=false, worker='running', tools=true, active=true, intent, thinking=true}) => {
+    window.showTurn = ({live=true, worker='running', tools=true, active=true, intent, thinking=true}) => {
       const run = {id:'r1', chatId:'c1', time:0, status:live?'Working':'Completed', finished:live?undefined:42000,
         steps:[read('first'), read('second'),
           {id:'job', label:'Build', name:'bash', status:'Running', background:true, started:3},
           ...(active?[{id:'test', name:'bash', label:'bash', input:JSON.stringify({description:'Testing rotation',command:'do-not-display'}), status:live?'Running':'Done', started:5}]:[])]};
       const jobs = backgroundWork(run,[{id:'w', label:'Glory', runId:'r1', chatId:'c1', status:worker, started:1}]);
       const props = {run,jobs,open:key=>window.opened=key,openJob:job=>window.opened=job.id,showTools:tools,showThinking:thinking,intent};
-      root.render(<>{live ? <LiveSegment {...props} writing={writing}><Ripple animate /></LiveSegment> : <WorkStory {...props} chatId='c1' updates={[]} persons={[]} />}
+      root.render(<>{live ? <LiveSegment {...props} lineKey='c1:r1' bots={[]}><Ripple animate /></LiveSegment> : <WorkStory {...props} chatId='c1' updates={[]} persons={[]} />}
         <WorkNotices jobs={jobs} open={props.openJob}/></>);
     };` },
   write: false, bundle: true, jsx: "automatic", loader: { ".css": "empty" }, define: { "process.env.NODE_ENV": '"production"' },
@@ -47,14 +47,14 @@ try {
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const show = props => page.evaluate(p => window.showTurn(p), props);
   const action = page.locator(".work-story-line");
+  const toggle = page.locator(".live-bubble > button");
   const bubble = page.locator(".ripple");
   await show({});
-  await expect(action).toContainText("Testing rotation");
-  await expect(action).toContainText("2 in background");
+  await expect(toggle).toHaveAccessibleName("Testing rotation, 2 in background");
+  await expect(page.locator('.live-work')).toHaveText('');
   await expect(bubble).toBeVisible();
   const original = await bubble.elementHandle();
-  expect((await bubble.boundingBox()).x).toBeLessThan((await action.boundingBox()).x);
-  await action.click();
+  await toggle.click();
   await expect(page.getByText("Testing rotation")).toHaveCount(1);
   await expect(page.locator("body")).not.toContainText("do-not-display");
   await page.getByRole("button", {name:/Read 2 files/}).click();
@@ -63,31 +63,27 @@ try {
   await expect(page.locator('.step-detail')).toContainText('Contents of second');
   await page.getByRole('button', {name:/Open in Activity/}).click();
   expect(await page.evaluate(() => window.opened)).toBe("step-second");
-  expect((await action.boundingBox()).y).toBeLessThan((await bubble.boundingBox()).y);
+  expect((await page.locator('.live-work-history').boundingBox()).y).toBeLessThan((await bubble.boundingBox()).y);
   await page.getByRole("button", {name:/Glory/}).click();
   expect(await page.evaluate(() => window.opened)).toBe("w");
   await page.getByRole("button", {name:/Build/}).click();
   expect(await page.evaluate(() => window.opened)).toBe("job");
-  await action.click();
-  await show({writing:true, active:false});
-  // ChatView owns the fold above the stream. The footer keeps just the same Ripple.
-  await expect(action).toHaveCount(0);
-  await expect(page.locator('.live-work-label, .live-work-history')).toHaveCount(0);
-  await expect(bubble).toBeVisible();
-  expect(await original.evaluate(el => el.isConnected)).toBe(true);
+  await toggle.click();
+  await expect(page.locator('.live-work-history')).toHaveCount(0);
   await show({active:false});
-  await expect(action).toContainText("Thinking");
+  await expect(toggle).toHaveAccessibleName("Working, 2 in background");
+  await expect(page.locator('.ripple-mark')).toHaveCount(0);
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({tools:false});
-  await expect(action).toHaveCount(0);
+  await expect(toggle).toHaveCount(0);
   await show({tools:false,thinking:false,intent:'Checking   rotation…'});
-  await expect(page.locator('.live-work-label')).toHaveText('Checking rotation');
+  await expect(page.locator('.live-work')).toHaveText('Checking rotation');
   await show({intent:'Other work'});
-  await expect(action).toContainText('Testing rotation');
-  await expect(action).not.toContainText('Other work');
+  await expect(toggle).toHaveAccessibleName(/^Testing rotation/);
   expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({live:false});
   await expect(bubble).toHaveCount(0);
-  await expect(action).toContainText("Worked for 42s · 2 still running");
+  await expect(action).toHaveText(/^Completed · 3 actions · 42s · 2 still running$/);
   await show({live:false, worker:'waiting'});
   await expect(action).toContainText("1 still running");
   await expect(page.locator('.work-notice')).toHaveText('Glory needs you');

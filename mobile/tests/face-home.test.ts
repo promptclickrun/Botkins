@@ -1,10 +1,10 @@
 // Face Home on the phone (src/features/face/FaceHome.tsx): the roster keeps the person's order and
-// each bot's band color, a tap opens that bot's Main chat, a hold reaches its menu, and the menu
+// each bot's band color, a tap opens that bot's Main chat, a hold opens its profile, and the menu
 // button opens the five places. Faces stay still, as in every list.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
-import { faceColors, faceStatus } from "../../desktop/src/shared/face";
+import { faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
 import { mount, phoneModule } from "./render-phone";
 
 const bots = [
@@ -23,7 +23,7 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "expo-font": { useFonts: () => [options.font ?? true] },
     "expo-router": {
-      router: { push: (path: string) => calls.push("push " + path) },
+      router: { push: (path: string | object) => calls.push("push " + (typeof path === "string" ? path : JSON.stringify(path))) },
       useFocusEffect: (run: () => () => void) => { const off = run(); if (off) blur.push(off); },
     },
     "expo-status-bar": { setStatusBarStyle: (style: string) => bar.push(style) },
@@ -38,7 +38,6 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
       useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (value: number) => value,
     },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
-    "@/features/home/BotBoard": { BotMenu: ({ bot, children }: { bot: { id: string }; children: never }) => el("BotMenu", { botId: bot.id }, children) },
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
     "@/features/chat/unread": { botUnreadChats: (_: unknown, id: string) => (id === "b" ? [{}, {}] : []) },
@@ -51,7 +50,7 @@ function load(options: { motion?: boolean; bots?: typeof bots; font?: boolean } 
     "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
     "@/ui": {
       BotAvatar: "BotAvatar", T: "T", useMotion: () => options.motion ?? false,
-      IconButton: "IconButton", Tap: passthrough("Tap"),
+      IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
   });
@@ -71,8 +70,23 @@ test("Face Home shows the team in order, in each bot's band, with still faces an
   const avatars = tree.findAllByType("BotAvatar" as never);
   assert.equal(avatars.length, 3);
   assert.ok(avatars.every((avatar) => avatar.props.still === true), "faces in the roster do not animate");
-  assert.deepEqual(tree.findAllByType("BotMenu" as never).map((menu) => menu.props.botId), ["a", "b", "c"], "holding any band reaches its bot's menu");
-  for (const tap of taps) assert.ok(tap.props.accessibilityHint?.includes("Hold"));
+});
+
+test("holding a band opens that bot's profile, and a screen reader opens it without the hold", async (t) => {
+  const { FaceHome, calls } = load();
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const taps = screen.root.root.findAllByType("Tap" as never);
+  const profile = (id: string) => "push " + JSON.stringify({ pathname: "/face-profile", params: { bot: id, from: "home" } });
+  await act(async () => taps[1].props.onLongPress());
+  assert.deepEqual(calls, [profile("b")]);
+  for (const tap of taps) {
+    assert.equal(tap.props.delayLongPress, FACE_MOTION.hold);
+    assert.match(tap.props.accessibilityHint, /Hold for the bot profile/);
+    assert.deepEqual(tap.props.accessibilityActions, [{ name: "profile", label: "Open profile" }]);
+  }
+  await act(async () => taps[2].props.onAccessibilityAction({ nativeEvent: { actionName: "profile" } }));
+  assert.deepEqual(calls, [profile("b"), profile("c")]);
 });
 
 test("tapping a band opens that bot's Main chat; Reduce Motion skips the growing band", async (t) => {

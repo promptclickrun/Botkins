@@ -9,7 +9,7 @@ import {
   toggleProviderFold,
   writeFoldedProviders,
 } from "../src/modelFold.ts";
-import { pickerTarget, pickerScopes, routerAllowed, pickerChange, favoriteKey, validSelection } from "../src/shared/modelPicker.ts";
+import { levelIssue, pickModel, pickerWords, pickerTarget, pickerScopes, routerAllowed, pickerChange, favoriteKey, validSelection } from "../src/shared/modelPicker.ts";
 
 describe("modelMatchesQuery", () => {
   const sample = {
@@ -107,7 +107,7 @@ test("a refreshed catalog cannot submit a retired effort or Fast mode, but can c
 
 test("composer destinations resolve their own overrides, including a routine chat", () => {
   const here = { settings, bot, chat, routineChat: true };
-  assert.deepEqual(pickerScopes("chat", owner, here), ["chat", "bot", "global"]);
+  assert.deepEqual(pickerScopes("chat", owner, here), ["chat"], "a chat's sheet edits that chat alone");
   const current = pickerTarget("chat", here);
   assert.deepEqual([current.id, current.saved, current.inherited, current.source, current.inheritedSpeed], ["c1", chat.model, settings.routineModel, "Routines default", "off"]);
   assert.deepEqual(pickerChange(current, null, undefined), { scope: "chat", id: "c1", value: null });
@@ -121,7 +121,7 @@ test("composer destinations resolve their own overrides, including a routine cha
 
 test("team access, missing items and Router eligibility are checked for the destination", () => {
   const member = { ...owner, member: true, memberId: "sam", capabilities: ["model-router-v1"] };
-  assert.deepEqual(pickerScopes("chat", member, { chat, bot }), ["chat", "bot", "global"]);
+  assert.deepEqual(pickerScopes("chat", member, { chat, bot }), ["chat"]);
   assert.deepEqual(pickerScopes("chat", { ...member, memberId: "other" }, { chat, bot }), []);
   assert.deepEqual(pickerScopes("chat", owner, { bot }), []);
   assert.deepEqual(pickerScopes("bot", { ...owner, manage: false }, { bot }), []);
@@ -162,4 +162,35 @@ test("the avatar model is the owner's, needs both avatar capabilities, never off
   const saved = pickerTarget("avatar", { settings: { ...settings, avatarModel: choice } });
   assert.deepEqual(pickerChange(saved, { ...choice, reasoningEffort: "high" }), { scope: "avatar", id: null, value: { ...choice, reasoningEffort: "high" } });
   assert.deepEqual(pickerChange(saved, null, "fast"), { scope: "avatar", id: null, value: null }, "Fast never rides along");
+});
+
+test("the sheet names its target, where a value comes from and what clearing goes back to", () => {
+  const words = (scope, here) => pickerWords(pickerTarget(scope, here), "Gordie");
+  const plain = { settings, bot, chat: { id: "c1" } };
+  assert.deepEqual(words("chat", plain), { title: "This chat", apply: "Apply to this chat", clear: "Use bot default", own: "Set for this chat", inherited: "Inherited from Gordie\u2019s default" });
+  const bare = words("chat", { settings, bot: { id: "bot1" }, chat: { id: "c1" } });
+  assert.deepEqual([bare.clear, bare.inherited], ["Use global default", "Inherited from the global default"]);
+  assert.match(words("chat", { ...plain, chat: { id: "c1", model: { model: "old" }, modelKept: true } }).own, /^Kept from before/);
+  const channel = words("chat", { ...plain, chat: { id: "c1", topicChannel: {} } });
+  assert.deepEqual([channel.title, channel.apply, channel.clear, channel.inherited], ["This channel", "Apply to this channel", "Use Lead\u2019s default", "Inherited from the Lead, Gordie"]);
+  const forBot = words("bot", plain);
+  assert.deepEqual([forBot.title, forBot.apply, forBot.clear], ["Gordie\u2019s default", "Apply to Gordie", "Use global default"]);
+  assert.equal(words("global", plain).apply, "Apply everywhere");
+});
+
+test("a level the new model lacks is explained and refused, never swapped or invented", () => {
+  const label = (level) => level[0].toUpperCase() + level.slice(1);
+  const wide = { id: "wide", name: "Wide", provider: "claude", available: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" };
+  const narrow = { id: "narrow", name: "Narrow", provider: "codex", available: true, efforts: ["low", "medium"], defaultEffort: "low" };
+  const plain = { id: "plain", name: "Plain", provider: "codex", available: true, efforts: [] };
+  assert.deepEqual(pickModel(wide, "high", "codex"), { model: "wide", provider: "claude", reasoningEffort: "high" });
+  const draft = pickModel(narrow, "high", "claude");
+  assert.equal(draft.reasoningEffort, "high", "kept until the person chooses");
+  assert.equal(validSelection(draft, undefined, narrow), false);
+  assert.equal(levelIssue(draft, narrow, label), "Narrow has no High reasoning. Choose Low or Medium.");
+  assert.equal(levelIssue({ ...draft, reasoningEffort: "low" }, narrow, label), undefined);
+  assert.deepEqual(pickModel(plain, "high", "claude"), { model: "plain", provider: "codex" }, "a model without levels carries none");
+  const router = { id: "router", name: "Botkins Router", provider: "botkins-router", available: true, efforts: ["lite", "balanced", "ultra"] };
+  assert.equal(pickModel(router, "high", "claude").reasoningEffort, undefined);
+  assert.equal(pickModel(wide, "ultra", "botkins-router").reasoningEffort, undefined);
 });

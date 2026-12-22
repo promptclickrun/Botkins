@@ -2,27 +2,34 @@
 // apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx, ThreadSettingsRows.tsx and the
 // ProviderHeader in ThreadSettingsSheet.tsx. See THIRD-PARTY-NOTICES.txt.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, RefreshCw, Search, Star } from "lucide-react-native";
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, RefreshCw, Search, Star, Undo2 } from "lucide-react-native";
+import { createContext, memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { TextInput, useWindowDimensions, View } from "react-native";
 import type { Bot, FastMode, ModelChoice, ModelInfo } from "@/link/types";
 import { refreshComputerModels, refreshModels, useBot, useChat, useItemListHost, useListHostMeta, useModelsFor, useProvidersFor } from "@/state/hooks";
 import { unscopeId } from "@/state/unified";
-import { favoriteKey, pickerChange, pickerScopes, pickerTarget, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
+import { favoriteKey, levelIssue, pickerChange, pickerScopes, pickerTarget, pickerWords, pickModel, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
 import { usePickerHost } from "./ModelPickerHost";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { attempt, callHost } from "@/state/link";
+import { useApp } from "@/state/store";
 import { setPrefs, usePrefs } from "@/state/prefs";
+import { colorOf, lookOf } from "@/data/botLook";
+import { faceColors, hexToRgb } from "../../../../desktop/src/shared/face";
+import type { FaceRoles } from "../../../../desktop/src/shared/faceTokens";
+import { FACE_TOUCH, useFaceRoles, useFaceType } from "@/features/face/tokens";
 import { chooseModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey } from "@/state/models";
 import { heldMessageModel, releaseMessageModel } from "@/features/projects/projectChat";
 import { heldRoutineModel, releaseRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
-import { Badge, EmptyState, Group, haptic, IconButton, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Badge, EmptyState, haptic, IconButton, Label, Loading, ProviderIcon, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { contextFact } from "./facts";
-import { isRouterChoice, LEVEL_TEXT, ROUTER_LEVELS } from "./modelRouter";
-import { fastCanChange, fastFlip, SLIDER, sliderTarget } from "./thinking";
-import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
+import { isRouterChoice, LEVEL_TEXT } from "./modelRouter";
+import { ModelMark } from "./ModelMark";
+import { ModelSheet } from "./ModelSheet";
+import { ReasoningChoice } from "./ReasoningChoice";
+import { fastCanChange, fastFlip } from "./thinking";
+import { FastSwitch } from "./ThinkingSlider";
 import { limitLine, limitTone, primaryLimit } from "./limits";
 import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pages";
 import { defaultProviderOf, describeChoice } from "./shared";
@@ -30,9 +37,20 @@ import { defaultProviderOf, describeChoice } from "./shared";
 type Section = ModelGroup["sections"][number];
 const isScope = (value: string): value is Scope => Object.hasOwn(scopeNames, value);
 
+/** The sheet's color roles: its bot's, or the theme's for a default that belongs to no bot. */
+const Roles = createContext<FaceRoles | null>(null);
+const useRoles = () => useContext(Roles)!;
+
+/** What happens without a model here, where no one model is inherited. */
+const INHERIT_HELP: Partial<Record<Scope, string>> = {
+  routines: "Each routine runs on its bot's model", subagents: "Whichever model the chat that starts it runs on", computerUse: "Whichever model the chat that asks for computer use runs on",
+  avatar: "A faster model with Low reasoning on your default model's plan, else the default model", compaction: "Whichever model the chat runs on",
+  upkeep: "The cheap model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
+};
+
 /**
- * A row in the list: a model, or "Use default" (T3 Code's model row). A 44pt row with the name and a
- * muted line under it, and a checkmark at its end when chosen. A model's row also has an info button.
+ * A model's row (T3 Code's): the maker's mark, the name with a muted line under it, a checkmark when it is
+ * the one in force, and buttons to star it and read about it.
  */
 function Choice({
   title,
@@ -57,9 +75,10 @@ function Choice({
   favorite?: boolean;
   onStar?: () => void;
 }) {
-  const { colors } = useTheme();
+  const roles = useRoles();
+  const type = useFaceType();
   return (
-    <View style={{ minHeight: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.sm, paddingRight: onInfo ? 0 : space.xs, backgroundColor: selected ? colors.sunken : undefined, borderRadius: radius.md }}>
+    <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: roles.hairline }}>
       <Tap
         onPress={onPress}
         disabled={disabled}
@@ -69,30 +88,30 @@ function Choice({
         accessibilityRole="radio"
         accessibilityLabel={title + (subtitle ? ", " + subtitle : "") + (badge ? ", " + badge : "")}
         accessibilityState={{ checked: selected, disabled: !!disabled }}
-        style={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10 }}
+        style={{ flex: 1, minWidth: 0, minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: 14 }}
       >
         {leading}
         <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
           <View style={{ alignItems: "flex-start", gap: space.xs }}>
-            <T variant="callout" weight="500" numberOfLines={2}>
+            <T numberOfLines={2} style={[type.label, { fontSize: 16, lineHeight: 21, color: disabled ? roles.muted : roles.ink }]}>
               {title}
             </T>
             {!!badge && <Badge label={badge} tone="accent" />}
           </View>
           {!!subtitle && (
-            <T variant="footnote" color="muted" numberOfLines={1}>
+            <T variant="footnote" color={roles.muted} numberOfLines={1}>
               {subtitle}
             </T>
           )}
         </View>
-        {selected && <Check size={16} color={colors.accentText} strokeWidth={2.8} />}
+        {selected && <Check size={20} color={roles.ink} strokeWidth={2.4} />}
       </Tap>
-      {onStar && <Tap onPress={onStar} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Favorite " + title} accessibilityState={{ selected: favorite }} style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-        <Star size={18} color={favorite ? colors.accentText : colors.muted} fill={favorite ? colors.accentText : "none"} />
+      {onStar && <Tap onPress={onStar} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Favorite " + title} accessibilityState={{ selected: favorite }} style={{ width: FACE_TOUCH, minHeight: FACE_TOUCH, alignItems: "center", justifyContent: "center" }}>
+        <Star size={18} color={favorite ? roles.accent : roles.muted} fill={favorite ? roles.accent : "none"} />
       </Tap>}
       {onInfo && (
-        <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-          <Info size={18} color={colors.faint} strokeWidth={2.2} />
+        <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: FACE_TOUCH, minHeight: FACE_TOUCH, alignItems: "center", justifyContent: "center" }}>
+          <Info size={18} color={roles.muted} strokeWidth={2.2} />
         </Tap>
       )}
     </View>
@@ -116,7 +135,7 @@ const ModelRow = memo(function ModelRow({ model, selected, hostId, onPick }: { m
   const favorite = usePrefs((prefs) => prefs.favoriteModels?.includes(key) ?? false);
   return (
     <Choice
-      leading={<ProviderIcon provider={model.provider} name={model.providerName} size={18} />}
+      leading={<ModelMark model={model.id} name={model.name} provider={model.provider} size={22} />}
       favorite={favorite}
       onStar={() => {
         const keys = usePrefs.getState().favoriteModels ?? [];
@@ -135,12 +154,12 @@ const ModelRow = memo(function ModelRow({ model, selected, hostId, onPick }: { m
 
 /** The row under a page of models that draws the next page: "Show 25 more", or "Show the last 3". */
 function MoreRow({ rest, providerName, onPress }: { rest: number; providerName?: string; onPress: () => void }) {
-  const { colors } = useTheme();
+  const roles = useRoles();
   return (
     <Tap onPress={onPress} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={moreAccessibilityLabel(rest, providerName)}>
-      <View style={{ minHeight: 48, paddingHorizontal: space.lg, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
-        <ChevronDown size={18} color={colors.accentText} strokeWidth={2.2} />
-        <T variant="callout" color="accentText" weight="500" style={{ flex: 1 }}>
+      <View style={{ minHeight: 48, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <ChevronDown size={18} color={roles.accent} strokeWidth={2.2} />
+        <T variant="callout" color={roles.accentText} weight="500" style={{ flex: 1 }}>
           {moreLabel(rest)}
         </T>
       </View>
@@ -175,27 +194,28 @@ function Picker({ scope, id }: { scope: Scope; id?: string }) {
   const context = { settings: host.settings, bot, chat, held, coordinator: message?.coordinator, routineChat: chat?.schedules?.some((entry) => entry.routine) };
   const scopes = pickerScopes(scope, host.access, context);
   if (openedOn && openedOn !== host.id) return <Sheet title="Model"><EmptyState title="Computer changed" text="Close this sheet and choose the model again." /></Sheet>;
-  if (!scopes.length) return <Sheet title="Model"><EmptyState title="You can't change this model" /></Sheet>;
-  return <Destination key={JSON.stringify([host.id, host.access.memberId, bot?.id, scopes, host.live])} targets={scopes.map((s) => pickerTarget(s, context))} host={host} itemHost={itemHost} itemHostName={chat?.hostName ?? bot?.hostName} bot={bot} held={held} />;
+  if (!scopes.includes(scope)) return <Sheet title="Model"><EmptyState title="You can't change this model" /></Sheet>;
+  return <Editor key={JSON.stringify([host.id, host.access.memberId, bot?.id, scope, host.live])} target={pickerTarget(scope, context)} host={host} itemHost={itemHost} itemHostName={chat?.hostName ?? bot?.hostName} bot={bot} held={held} chatId={chat?.id} />;
 }
 
-type DestinationProps = {
-  targets: PickerTarget[]; host: ReturnType<typeof usePickerHost>; bot?: Bot;
+type EditorProps = {
+  target: PickerTarget; host: ReturnType<typeof usePickerHost>; bot?: Bot; chatId?: string;
   itemHost?: string; itemHostName?: string; held: ReturnType<typeof heldRoutineModel>;
 };
 
-function Destination(props: DestinationProps) {
-  const [index, setIndex] = useState(0);
-  const target = props.targets[index];
-  return <Editor key={target.scope} {...props} target={target} switchTo={setIndex} />;
-}
-
-function Editor({ targets, target, host, itemHost, itemHostName, bot, held, switchTo }: DestinationProps & { target: PickerTarget; switchTo: (index: number) => void }) {
+function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: EditorProps) {
   const { scope, saved, inherited, source, savedSpeed, inheritedSpeed } = target;
   const { colors } = useTheme();
+  const type = useFaceType();
+  const { fontScale, height } = useWindowDimensions();
+  const owner = bot && ITEM_SCOPES.includes(scope) ? bot : undefined;
+  const tint = useMemo(() => owner ? faceColors(lookOf(owner), colorOf(owner)) : faceColors({ head: "", palette: "" }, hexToRgb(colors.accent) ? colors.accent : "#6f6f78"), [owner, colors.accent]);
+  const roles = useFaceRoles(tint);
+  // A reply is under way in this chat: it keeps the model it began on.
+  const replying = useApp((s) => !!chatId && s.running?.[chatId]?.status === "Working");
+  const words = pickerWords(target, bot?.name);
   const settings = host.settings;
   const speedAllowed = supports(host.access, "fast-mode-v1") && ["chat", "bot", "global"].includes(scope);
-  const insets = useSafeAreaInsets();
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const speed = speedEdit === undefined ? savedSpeed : speedEdit;
   const effectiveSpeed = speed ?? (scope === "global" ? "off" : inheritedSpeed);
@@ -214,10 +234,8 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
     void providersState.reload();
   };
 
-  const inheritTitle = source === "No backup model" || scope === "avatar" ? source : `Use ${scope === "routines" ? "" : "the "}${source.charAt(0).toLowerCase()}${source.slice(1)}`;
   const [edit, setChoice] = useState<ModelChoice | null>();
   const choice = edit === undefined ? saved : edit;
-  const [following, setFollowing] = useState<boolean>();
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const favorites = usePrefs((prefs) => prefs.favoriteModels);
   const [refreshing, setRefreshing] = useState(false);
@@ -253,7 +271,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
   const searching = !!query.trim() || favoritesOnly;
   // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one is
   // always among them. A search pages its matches across every provider.
-  const pinned = choice ? chosen : undefined;
+  const pinned = activeModel;
   const paged = useMemo(() => {
     const isChosen = (model: ModelInfo) => !!pinned && model === pinned;
     return searching
@@ -273,8 +291,7 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
   };
 
   const pick = (model?: ModelInfo) => {
-    setFollowing(!model);
-    setChoice(model ? chooseModel(model, (choice ?? inherited)?.reasoningEffort) : null);
+    setChoice(model ? pickModel(model, (choice ?? inherited)?.reasoningEffort, activeModel?.provider) : null);
     if (speedEdit && speedEdit !== "off" && !(model ?? inheritedModel)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
   };
   const fast = speedAllowed && !!models?.length && !isRouterChoice(activeModel);
@@ -305,101 +322,64 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
     if (done) router.back();
   };
 
-  const fallback = scope !== "global" ? describeChoice(inherited, models, defaultProvider) : undefined;
-  // The level and Fast, side by side under the list. No fill and no line: the sheet's own ground shows through.
-  // Even when the chat or bot is on "Use default", show the inherited model's slider so thinking can be
-  // adjusted right away without picking a model first.
-  const slider = sliderTarget(choice, chosen, inherited, inheritedModel);
-  const routerSlider = !!slider && isRouterChoice(slider.model);
-  const routerLevel = ROUTER_LEVELS.find((level) => level === slider?.level);
+  const levels = activeModel?.available ? activeModel.efforts : [];
+  const level = (choice ?? inherited)?.reasoningEffort ?? "";
+  const routed = isRouterChoice(activeModel);
+  const issue = levelIssue(choice ?? inherited, activeModel, effortLabel);
   const pickLevel = (next: string) => {
-    if (!slider || !slider.levels.includes(next)) return;
-    if (following ?? !saved) {
-      const inheritedEffort = inherited?.reasoningEffort ?? slider.model.defaultEffort;
-      if (next === inheritedEffort) {
-        setChoice(null);
-        return;
-      }
-    }
-    setChoice(chooseModel(slider.model, next === slider.model.defaultEffort ? undefined : next));
+    if (!activeModel || !levels.includes(next)) return;
+    const made = chooseModel(activeModel, next === activeModel.defaultEffort ? undefined : next);
+    // Back on exactly what is inherited, with nothing saved here, is no change at all.
+    const same = !saved && inherited && activeModel === inheritedModel && next === (inherited.reasoningEffort ?? inheritedModel?.defaultEffort);
+    setChoice(same ? null : made);
   };
+  const inheritHelp = inherited ? describeChoice(inherited, models, defaultProvider).label + " · " + source : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : INHERIT_HELP[scope];
   const fastOn = effectiveSpeed !== "off";
   const savedEffective = savedSpeed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const footer = (slider || activeModel || fast) ? (
-    <View style={{ paddingTop: space.md, paddingHorizontal: slider && slider.levels.length >= 5 ? space.md : space.xl, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-      {routerSlider && routerLevel ? (
-        <View style={{ gap: space.sm }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Level</T>
-            <T variant="caption" style={{ flexShrink: 1 }}>
-              {LEVEL_TEXT[routerLevel].label + (slider.inherited || routerLevel === slider.model.defaultEffort ? " · Default" : "")}
-            </T>
-          </View>
-          <ThinkingSlider label="Level" levels={slider.levels} value={routerLevel} usual={slider.model.defaultEffort} bot={scope === "global" ? undefined : bot} onChange={pickLevel} />
-          <T variant="footnote" color="muted">
-            {LEVEL_TEXT[routerLevel].about}
-          </T>
-        </View>
-      ) : (
-        <View style={{ gap: space.sm }}>
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space.sm }}>
-            <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Thinking</T>
-            {!!slider && (
-              <T variant="caption" style={{ flexShrink: 1 }}>
-                {effortLabel(slider.level) + (slider.inherited || slider.level === slider.model.defaultEffort ? " · Default" : "")}
-              </T>
-            )}
-            {fast && (
-              <View style={{ marginLeft: "auto" }}>
-                <FastSwitch
-                  on={fastOn}
-                  name={effortLabel(effectiveSpeed)}
-                  disabled={!fastCanChange(speeds, effectiveSpeed)}
-                  onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))}
-                />
-              </View>
-            )}
-          </View>
-          {slider ? (
-            <ThinkingSlider
-              levels={slider.levels}
-              value={slider.level}
-              usual={slider.model.defaultEffort}
-              bot={scope === "global" ? undefined : bot}
-              onChange={pickLevel}
-            />
-          ) : (
-            <View style={{ minHeight: SLIDER.height, justifyContent: "center" }}>
-              <T variant="subhead" color="muted">{activeModel ? "This model manages its own thinking." : "Follows the default."}</T>
-            </View>
-          )}
-        </View>
-      )}
-      {fast && fastOn && <T variant="footnote" color={speeds?.[effectiveSpeed] ? "warning" : "muted"}>
+  const heading = (text: string) => <T accessibilityRole="header" style={[type.title, { flex: 1, fontSize: 18, lineHeight: 23, letterSpacing: -0.2, color: roles.ink }]}>{text}</T>;
+  const reasoning = !!models?.length && (
+    <View style={{ gap: space.sm }}>
+      <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        {heading(routed ? "Level" : "Reasoning")}
+        {fast && <FastSwitch on={fastOn} name={effortLabel(effectiveSpeed)} disabled={!fastCanChange(speeds, effectiveSpeed)} onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))} />}
+      </View>
+      {levels.length > 0 ? <ReasoningChoice label={routed ? "Level" : "Reasoning"} levels={levels} value={level} defaultEffort={activeModel?.defaultEffort} roles={roles} disabled={busy} onChange={pickLevel} />
+        : <T variant="subhead" color={roles.muted}>{activeModel ? "This model sets its own reasoning." : "Choose a model first."}</T>}
+      {!!issue && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite" accessibilityRole="alert">{issue}</T>}
+      {routed && !issue && level in LEVEL_TEXT && <T variant="footnote" color={roles.muted}>{LEVEL_TEXT[level as keyof typeof LEVEL_TEXT].about}</T>}
+      {fast && fastOn && <T variant="footnote" color={roles.muted}>
         {speeds?.[effectiveSpeed] ? effortLabel(effectiveSpeed) + " uses your plan allowance much faster."
           : effortLabel(effectiveSpeed) + " is unavailable for this model. Turns use standard speed."}
       </T>}
+      {scope !== "global" && (
+        <Tap onPress={() => pick()} disabled={busy} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={[words.clear, inheritHelp].filter(Boolean).join(", ")} accessibilityState={{ selected: !choice, disabled: busy }}
+          style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 14 }}>
+          <Undo2 size={20} color={roles.ink} strokeWidth={2.2} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <T style={[type.label, { fontSize: 16, lineHeight: 21, color: roles.ink }]}>{words.clear}</T>
+            {!!inheritHelp && <T variant="footnote" color={roles.muted} numberOfLines={2}>{inheritHelp}</T>}
+          </View>
+          {!choice && <Check size={20} color={roles.ink} strokeWidth={2.4} />}
+        </Tap>
+      )}
     </View>
-  ) : null;
-
-  const current = describeChoice(choice ?? inherited, models, defaultProvider);
+  );
+  // Reasoning stays in view beside a long list. A short window or large text scrolls it with the rest.
+  const docked = height >= 640 && fontScale <= 1.35;
   return (
-    <Sheet title="Model" action="Apply" onAction={() => void save()} actionDisabled={!canApply} actionLoading={busy} footer={footer} contentStyle={{ gap: space.md, paddingHorizontal: space.lg }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <ProviderIcon provider={current.provider} name={current.providerLabel} size={24} />
-        <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
-          <T variant="headline">{choice || inherited ? current.label : scope === "global" ? "Choose a model" : source}</T>
-          <T variant="footnote" color="muted">{[scopeNames[scope], scope !== "global" && bot?.name, !choice && scope !== "global" && `From: ${source}`, hostMeta.name].filter(Boolean).join(" · ")}</T>
-        </View>
-        <IconButton icon={RefreshCw} label={refreshing ? "Refreshing models" : "Refresh models"} disabled={refreshing || !host.live || busy} size={44} onPress={() => void refresh()} />
+    <Roles.Provider value={roles}>
+    <ModelSheet title={words.title} roles={roles} apply={words.apply} onApply={() => void save()} disabled={!canApply} busy={busy} footer={docked ? reasoning : undefined}>
+      <View style={{ gap: 4 }} accessibilityLiveRegion="polite">
+        <T accessibilityRole="header" style={[type.title, { color: roles.ink }]}>Intelligence</T>
+        <T variant="subhead" color={roles.muted}>{[choice && patch ? "Not applied yet" : choice || scope === "global" ? words.own : words.inherited, hostMeta.name].filter(Boolean).join(" · ")}</T>
+        {scope === "bot" && <T variant="footnote" color={roles.muted}>For new chats. Chats you already have keep their model.</T>}
+        {replying && <T variant="footnote" color={roles.muted}>The reply under way keeps its model. A change starts with your next message.</T>}
       </View>
-      {targets.length > 1 && <View style={{ flexDirection: "row", borderRadius: radius.md, backgroundColor: colors.sunken, padding: 3 }}>
-        {targets.map((item, i) => <Tap key={item.scope} onPress={() => switchTo(i)} feel="select" hitSlop={0} disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: item.scope === scope }} accessibilityLabel={scopeNames[item.scope]}
-          style={{ flex: 1, minHeight: 44, padding: space.xs, justifyContent: "center", borderRadius: radius.md, backgroundColor: scope === item.scope ? colors.surface : undefined }}>
-          <T variant="footnote" weight="600" center color={item.scope === scope ? "ink" : "muted"}>{scopeNames[item.scope]}</T>
-        </Tap>)}
-      </View>}
-      {models && !valid && <T variant="footnote" color="muted" accessibilityLiveRegion="polite">This selection is unavailable. Choose another model or level.</T>}
+      <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        {heading("Model")}
+        <IconButton icon={RefreshCw} label={refreshing ? "Refreshing models" : "Refresh models"} disabled={refreshing || !host.live || busy} size={FACE_TOUCH} onPress={() => void refresh()} />
+      </View>
+      {!!models?.length && !!choice && !issue && !valid && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite">{describeChoice(choice, models, defaultProvider).name + " isn\u2019t available now. Choose another model."}</T>}
       {!models ? (
         modelsState.error && !modelsState.loading ? (
           <EmptyState {...hostListErrorMessage(modelsState.error, hostMeta.name, hostMeta.disconnected)} action="Retry" onAction={retry} />
@@ -420,28 +400,15 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
             </View>
           )}
 
-          {(fallback || savedMissing) && !searching && (
-            <Group>
-              {fallback && (
-                <Choice
-                  leading={<ProviderIcon provider={fallback.provider} name={fallback.providerLabel} size={16} />}
-                  title={inheritTitle}
-                  subtitle={scope === "subagents" ? "Whichever model the chat that starts it runs on" : scope === "computerUse" ? "Whichever model the chat that asks for computer use runs on" : scope === "avatar" ? "A faster model with Low thinking on your default model's plan, else the default model" : scope === "compaction" ? "Whichever model the chat runs on" : scope === "upkeep" ? "The cheap model chosen from each bot's model" : scope === "backup" ? "A turn whose model can't answer ends and says why" : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : fallback.label}
-                  selected={choice === null}
-                  onPress={() => pick()}
-                />
-              )}
-              {savedMissing && saved && (
-                <Choice leading={<ProviderIcon provider={saved.provider ?? defaultProvider} size={16} />} title={saved.model} subtitle="Unavailable" selected={sameChoice(choice, saved)} disabled onPress={() => setChoice(saved)} />
-              )}
-            </Group>
+          {savedMissing && saved && !searching && (
+            <Choice leading={<ModelMark model={saved.model} provider={saved.provider} size={22} />} title={saved.model} subtitle="Unavailable" selected={sameChoice(choice, saved)} disabled onPress={() => setChoice(saved)} />
           )}
 
           {paged.groups.map(({ group, sections, rest }) => {
             const shut = isFolded(group.provider);
             const count = group.sections.reduce((sum, section) => sum + section.models.length, 0);
             // A folded provider still says which of its models is chosen.
-            const holds = !!choice && !!chosen && group.sections.some((section) => section.models.includes(chosen));
+            const holds = !!activeModel && group.sections.some((section) => section.models.includes(activeModel));
             const Fold = shut ? ChevronDown : ChevronUp;
             const usage = limits.of(group.provider);
             const left = limitLine(usage);
@@ -462,40 +429,38 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
                   <ProviderIcon provider={group.provider} name={group.name} size={15} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                      <T variant="subhead" weight="500" color="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      <T variant="subhead" weight="500" color={roles.muted} numberOfLines={1} style={{ flexShrink: 1 }}>
                         {group.name}
                       </T>
-                      <T variant="footnote" color={shut && holds ? "accentText" : "faint"} weight={shut && holds ? "600" : "500"} numberOfLines={1} style={{ flex: 1, textAlign: "right" }}>
-                        {shut ? (holds && chosen ? chosen.name : String(count)) : ""}
+                      <T variant="footnote" color={shut && holds ? roles.accentText : roles.muted} weight={shut && holds ? "600" : "500"} numberOfLines={1} style={{ flex: 1, textAlign: "right" }}>
+                        {shut ? (holds && activeModel ? activeModel.name : String(count)) : ""}
                       </T>
                     </View>
                     {/* What is left of the provider's plan, when it says: "62% of weekly left · resets Mon". */}
                     {!!left && (
-                      <T variant="footnote" color={leftTone === "out" ? "danger" : leftTone === "low" ? "warning" : "muted"} numberOfLines={1}>
+                      <T variant="footnote" color={leftTone === "out" ? "danger" : leftTone === "low" ? "warning" : roles.muted} numberOfLines={1}>
                         {left}
                       </T>
                     )}
                   </View>
-                  {!searching && <Fold size={12} color={colors.faint} strokeWidth={2.6} />}
+                  {!searching && <Fold size={14} color={roles.muted} strokeWidth={2.6} />}
                 </Tap>
                 {!shut && sections.map((section, at) => (
                   <View key={section.title ?? ""}>
                     {!!section.title && group.sections.length > 1 && <Label style={{ marginTop: space.xs }}>{section.title}</Label>}
-                    <Group>
+                    <View>
                       {section.models.map((model) => (
-                        <ModelRow key={modelKey(model)} model={model} selected={!!choice && chosen === model} hostId={host.id} onPick={pick} />
+                        <ModelRow key={modelKey(model)} model={model} selected={activeModel === model} hostId={host.id} onPick={pick} />
                       ))}
                       {at === sections.length - 1 && rest > 0 && <MoreRow key="more" rest={rest} providerName={group.name} onPress={() => more(group.provider)} />}
-                    </Group>
+                    </View>
                   </View>
                 ))}
               </View>
             );
           })}
           {paged.rest > 0 && (
-            <Group>
-              <MoreRow rest={paged.rest} onPress={() => setSearchPages((n) => n + 1)} />
-            </Group>
+            <MoreRow rest={paged.rest} onPress={() => setSearchPages((n) => n + 1)} />
           )}
           {groups.length === 0 && (
             <T variant="subhead" color="muted" center style={{ paddingVertical: space.xl }}>
@@ -503,35 +468,38 @@ function Editor({ targets, target, host, itemHost, itemHostName, bot, held, swit
             </T>
           )}
 
-          <Group>
-            <Row title="Model providers" chevron onPress={() => router.dismissTo("/models")} />
-          </Group>
+          <Tap onPress={() => router.dismissTo("/models")} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel="Model providers" style={{ minHeight: FACE_TOUCH, justifyContent: "center" }}>
+            <T variant="subhead" weight="600" color={roles.accentText}>Model providers</T>
+          </Tap>
         </>
       )}
-    </Sheet>
+      {!docked && reasoning}
+    </ModelSheet>
+    </Roles.Provider>
   );
 }
 
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
-  const { colors, dark, type } = useTheme();
+  const { dark, type } = useTheme();
+  const roles = useRoles();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
-      <Search size={17} color={colors.muted} strokeWidth={2.2} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: FACE_TOUCH, paddingHorizontal: 14, borderRadius: FACE_TOUCH / 2, borderWidth: 1, borderColor: roles.boundary, backgroundColor: roles.surface }}>
+      <Search size={17} color={roles.muted} strokeWidth={2.2} />
       <TextInput
         value={value}
         onChangeText={onChange}
         onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Escape") router.back(); }}
         placeholder="Search"
-        placeholderTextColor={colors.faint}
+        placeholderTextColor={roles.muted}
         keyboardAppearance={dark ? "dark" : "light"}
-        selectionColor={colors.accent}
+        selectionColor={roles.accent}
         autoCorrect={false}
         autoCapitalize="none"
         clearButtonMode="while-editing"
         returnKeyType="search"
         maxFontSizeMultiplier={1.3}
         accessibilityLabel="Search models"
-        style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: 0 }]}
+        style={[type.callout, { flex: 1, color: roles.ink, paddingVertical: 0 }]}
       />
     </View>
   );

@@ -4,13 +4,12 @@ import { createElement as el, Fragment, useState } from "react";
 import { createStore } from "zustand/vanilla";
 import { useApp } from "../src/state/store";
 import { phoneModule } from "./render-phone";
-import { liveStatus } from "./live-status";
 
 const animation = { start() {}, stop() {} };
 const native = {
   Text: "Text", View: "View", StyleSheet: {},
   Animated: { View: "AnimatedView", timing: () => animation, loop: () => animation, sequence: () => animation },
-  Easing: { linear: (t) => t, ease: (t) => t, inOut: (ease) => ease },
+  Easing: { bezier: () => (t) => t, linear: (t) => t, ease: (t) => t, inOut: (ease) => ease },
   AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
   useAnimatedValue: () => useState(() => ({ setValue() {}, interpolate: () => 0 }))[0],
   useWindowDimensions: () => ({ fontScale: 1, height: 800 }),
@@ -28,12 +27,18 @@ const ui = { T: "T", Tap: "Tap", space: { sm: 8, md: 12 }, useTheme: () => ({ co
   useMotion: (active: boolean) => active, useLoopLedger() {} };
 const inView = createStore<boolean>(() => true);
 const motion = phoneModule("../src/ui/chatMotion", { "react-native": native, "./useMotion": ui });
-const { Ripple } = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui, "@/ui/chatMotion": motion });
+const rippleModule = phoneModule("../src/features/chat/Ripple", { "react-native": native, "@/ui": ui, "@/ui/chatMotion": motion });
+const { Ripple } = rippleModule;
+const icons = new Proxy({}, { get: (_target, key) => String(key) });
+const BOTS = [];
+const bubble = phoneModule("../src/features/chat/LiveBubble", {
+  "react-native": native, "lucide-react-native": icons, "@/features/market/art": { BrandIcon: "BrandIcon" },
+  "@/ui": { ...ui, BotAvatar: "BotAvatar" }, "./Ripple": rippleModule, "./WorkRows": { KIND_ICONS: {} },
+});
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
-  "@/ui/Shimmer": { Shimmer: "Shimmer" },
-  "./LiveStatus": liveStatus, "./WorkRows": { StepLine: "StepLine" },
+  "./LiveBubble": bubble, "@/state/hooks": { useBots: () => BOTS }, "./WorkRows": { StepLine: "StepLine" },
   "expo-router": { router: { push() {} } },
-  "react-native": native, "lucide-react-native": { ChevronRight: "ChevronRight" }, "@/ui": ui,
+  "react-native": native, "@/ui": ui,
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines", tools: true }) },
   "./workers": { useChatWorkers: () => [] }, "./FoldRow": { useFoldOpen: () => false },
 });

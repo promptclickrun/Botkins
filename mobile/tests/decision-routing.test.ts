@@ -71,8 +71,8 @@ test("mobile router routes are wired and pool removal confirms before deleting",
   assert.ok(layoutSrc.includes('name="models/router-pool"'), "models/router-pool screen registered");
   assert.ok(routerSrc.includes("Alert.alert("), "removing a pool model asks for confirmation");
   assert.ok(routerSrc.includes('pathname: "/models/router-pool"'), "pool providers drill into router-pool");
-  assert.ok(pickerSrc.includes("isRouterChoice(slider.model)"), "ModelPicker detects Botkins Router for Level control");
-  assert.ok(pickerSrc.includes('<ThinkingSlider label="Level" levels={slider.levels}') && pickerSrc.includes("LEVEL_TEXT[routerLevel].about"), "Router keeps its hint and uses the model's effort stops");
+  assert.ok(pickerSrc.includes("isRouterChoice(activeModel)"), "ModelPicker detects Botkins Router for Level control");
+  assert.ok(pickerSrc.includes('label={routed ? "Level" : "Reasoning"} levels={levels}') && pickerSrc.includes("LEVEL_TEXT[level"), "Router keeps its hint and uses the model's effort stops");
 });
 
 test("routeMobileCall routes testProjectRouting solely by projectId, never inspecting sample text", () => {

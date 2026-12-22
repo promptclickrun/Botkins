@@ -5,7 +5,7 @@ import { reactionWrite } from "./shared/reactionWrites";
 import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
-import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./shared/modelSwitch";
+import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./shared/modelSwitch";
 import { callDividers, dividerSlot } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
@@ -92,10 +92,11 @@ import {
   ReasoningUpdate,
   RunCards,
 } from "./ChatActivity";
-import { updateWords } from "./shared/workStory";
-import { WorkStory, type StoryNote } from "./WorkStory";
+import { stuckSteps, updateWords } from "./shared/workStory";
+import { runEnding, WorkStory, type StoryNote } from "./WorkStory";
 import { backgroundWork, WorkNotices, type WorkJob } from "./WorkJobs";
-import { LiveSegment } from "./LiveSegment";
+import { LiveSegment, Reconnecting } from "./LiveSegment";
+import { KeepPlace } from "./KeepPlace";
 import { ContextRail } from "./ContextRail";
 import { runActivityMenuSummary } from "./island";
 import { activeThoughtHeadline, storySteps } from "./activityStory";
@@ -150,7 +151,7 @@ import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } 
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { TodoControl, TodoPanel } from "./ChatTodos";
 import { keptLine } from "./keep";
-import { chatDisplayEntries, isVoiceTranscriptInterim, latestActiveInterimKey, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
+import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
 import { canvasPage, clearedLabel } from "./shared/chatCanvas";
@@ -832,23 +833,12 @@ function ChatViewBody({
   const inspecting = marker && (searching || (jump.at === marker.at && messageTarget?.chatId === chat.id && messageTarget.index < marker.before));
   const before = inspecting ? 0 : marker?.before;
   const timelineBusy = latest?.status === "Working";
-  // A stream can become an interim update. Return the trail to Ripple if a tool resumes.
   const answering = timelineBusy && !!liveStream && !foregroundStep(latest.steps);
+  // Folding a turn would drop text the person has selected in it, so it waits for the selection.
+  const [openTurn, setOpenTurn] = useState<string>();
+  if (timelineBusy ? openTurn !== latest.id : openTurn && (openTurn !== latest?.id || !selectionActive)) setOpenTurn(timelineBusy ? latest.id : undefined);
+  const heldTurn = !timelineBusy && selectionActive && openTurn === latest?.id ? openTurn : undefined;
   const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
-  // The footer lives outside the virtualized turn. Keep its older notes independent
-  // of streaming tokens and skip attachment-only messages when choosing the latest.
-  const liveMessages = timelineBusy && work !== "off" && showUpdates ? ownedByRun.get(latest.id) : undefined;
-  const progress = useMemo(() => {
-    const notes: StoryNote[] = [];
-    for (const { message, index } of liveMessages ?? []) {
-      if (!message.interim || isSilentMessage(message) || oldTaskCards.has(index)) continue;
-      const text = updateWords(message.text);
-      if (text) notes.push({ key: String(index), at: message.time ?? Infinity, text });
-    }
-    notes.sort((a, b) => a.at - b.at);
-    const newest = notes.pop();
-    return { older: notes, latest: newest?.at };
-  }, [liveMessages, oldTaskCards]);
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
@@ -1763,6 +1753,21 @@ function ChatViewBody({
         : <IncomingAgentMessage id={id} message={m} bots={state.bots} calledBotId={m.agent?.botId ?? chat.botId} onToggle={disclosed} files={files} />}
     </div>;
   };
+  /** An interim message under way: the same name, type and bubble as the reply it streamed as. */
+  const interimReply = (m: Message, index: number) => {
+    const who = speakerOf(m.botId) ?? bot;
+    return (
+      <article className="assistant" data-mid={`${chat.id}-${loadedFrom + index}`}>
+        {(group || m.from?.kind === "agent") && (
+          <b className="speaker">
+            <BotAvatar bot={who} size={22} />
+            <span className="speaker-name">{who.name}</span>
+          </b>
+        )}
+        {renderAssistantBody(who, <AnswerText previews={state.settings.linkPreviews} text={m.text} files={files} mentions={mentions} />)}
+      </article>
+    );
+  };
   const timelineMessage = (m: Message, index: number, footer?: ReactNode, entryIndex?: number) => {
     const card = taskMessage(m);
     if (m.projectCard || (!card && isAgentMessage(m))) return handoffRow(m, loadedFrom + index, entryIndex);
@@ -1847,12 +1852,12 @@ function ChatViewBody({
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
-    // Work display: every finished turn folds to its line.
     const streamingAnswer = live && answering && run.id === latest?.id;
-    const folded = !live || streamingAnswer;
+    // A turn folds to its line once it closes. Until then what the bot says reads as replies.
+    const folded = !live && run.id !== heldTurn;
     const interimUpdateOnCanvas =
       !folded && work !== "off" &&
-      updateInChat({ live, showUpdates, showThinking, thinkingMode, islandMode });
+      updateInChat({ live: true, showUpdates, showThinking, thinkingMode, islandMode });
     const { mediaPaths: seenInterimMedia, surfaceIds: seenInterimSurfaces } = collectReplyMediaAndSurfaces(
       reply.map(({ message }) => message),
     );
@@ -1871,7 +1876,6 @@ function ChatViewBody({
       thinking: showThinking,
       tools: false, // Only WorkHistory draws tools, never standalone transcript rows.
     });
-    const lastActiveInterimKey = latestActiveInterimKey(timelineEvents, live);
     const pushInterimCanvas = (message: Message, index: number, at: number, order: number, hasInlineUpdate: boolean) => {
       const payload = interimCanvasPayload(message, seenInterimMedia, seenInterimSurfaces, {
         includeMedia: !hasInlineUpdate,
@@ -1900,24 +1904,24 @@ function ChatViewBody({
       if (event.kind === "interim" || event.kind === "reasoning") {
         const isReasoning = event.kind === "reasoning";
         const hasTextContent = !!event.value.text.trim();
+        // One with only attachments is drawn as they are (pushInterimCanvas).
+        const inline = interimUpdateOnCanvas && !!updateWords(event.value.text);
         if (isReasoning && !hasTextContent) continue;
         if (!isReasoning && showUpdates && updateWords(event.value.text)) receiptUpdates.push({ key: event.key, at: event.at, text: event.value.text });
         if (hasTextContent) {
-          const isLatestActiveInterim = !isReasoning && live && event.key === lastActiveInterimKey;
           const update = isReasoning
             ? <ReasoningUpdate text={event.value.text} />
-            : <InterimUpdate text={event.value.text} files={files} active={isLatestActiveInterim} />;
-          const settled = isReasoning ? update : <InterimUpdate text={event.value.text} files={files} active={false} />;
+            : <InterimUpdate text={event.value.text} files={files} />;
           events.push({
             kind: event.kind, at: event.at, order: event.order, key: event.key,
-            // Work display: a thought is no row of its own; the newest streams in the live row below.
-            body: isLatestActiveInterim && interimUpdateOnCanvas ? update : null,
-            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? settled : null),
-            details: settled,
+            // A thought is only in the log. An update is a reply until its turn folds.
+            body: !isReasoning && inline ? interimReply(event.value, event.index) : null,
+            fold: isReasoning ? (showThinking && thinkingMode !== "hidden" ? update : null) : (showUpdates ? update : null),
+            details: update,
           });
         }
         if (!isReasoning) {
-          pushInterimCanvas(event.value, event.index, event.at, event.order, event.key === lastActiveInterimKey && interimUpdateOnCanvas);
+          pushInterimCanvas(event.value, event.index, event.at, event.order, inline);
         }
       } else if (event.kind === "reply") {
         const body = timelineMessage(event.value, event.index, undefined, entryIndex);
@@ -1964,7 +1968,7 @@ function ChatViewBody({
     const groupFailure = group && run.failures?.length
       ? run.failures.map((failure) => `${state.bots.find((b) => b.id === failure.botId)?.name ?? "A bot"}: ${failure.detail}`).join(" · ")
       : "";
-    const lastReplyIndex = streamingAnswer ? undefined : reply.at(-1)?.index;
+    const lastReplyIndex = reply.at(-1)?.index;
     // One fold immediately before the last reply, or on its own for a reply-less turn.
     const persons: StoryNote[] = [];
     for (const event of timelineEvents) {
@@ -1977,6 +1981,7 @@ function ChatViewBody({
     const visibleUpdates = showUpdates && receiptUpdates.length > 0;
     const showLine = folded && (
       visibleSteps > 0 ||
+      stuckSteps(storySteps(allSteps, run), runEnding(run)).length > 0 ||
       visibleThoughts ||
       visibleUpdates ||
       !!visibleOlderWork ||
@@ -2065,13 +2070,13 @@ function ChatViewBody({
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, heldTurn, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
     // A model switch: "<previous> → <selected>" as a divider, where it happened.
     if (isModelSwitch(rawM))
-      return <ChatDivider id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} spoken={modelSwitchSpoken(rawM)} />;
+      return <ChatDivider id={`message-${chat.id}-${loadedFrom + i}`} text={modelSwitchLine(rawM)} note={modelSwitchNote(rawM)} spoken={modelSwitchSpoken(rawM)} />;
     const rawInterim = !!rawM.interim && !isVoiceTranscriptInterim(rawM);
     let m = rawM;
     let interim = rawInterim;
@@ -2655,14 +2660,15 @@ function ChatViewBody({
             </article>
           )}
           {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}
-          {!transcriptWindow.hasNewer && rippleShows(latest, busy, turnWaits || !!chat.waitingForOwner) && (!responseHost || responseHost.state === "online") && (
-            <LiveSegment key={target} run={timelineBusy ? latest : undefined} jobs={timelineBusy ? latestJobs : []}
-              work={work} thinking={liveThinking} updates={progress.older} latestUpdate={progress.latest} intent={liveIntent}
+          {!transcriptWindow.hasNewer && rippleShows(latest, busy, turnWaits || !!chat.waitingForOwner) && (responseHost && responseHost.state !== "online" ? <Reconnecting /> : (
+            <LiveSegment key={target} lineKey={chat.id + ":" + (timelineBusy ? latest.id : "")} run={timelineBusy ? latest : undefined} bots={state.bots} jobs={timelineBusy ? latestJobs : []}
+              work={work} thinking={liveThinking} intent={liveIntent}
               open={openerFor(latest?.id ?? "")} openJob={jobOpenerFor(latest?.id ?? "")}
-              writing={answering || (!timelineBusy && hasText && showUpdates)} showThinking={showThinking} showTools={showTools}>
+              showThinking={showThinking} showTools={showTools}>
               <Ripple animate={onScreen && !(paneShown && narrow) && state.settings.appearance.avatarAnimations !== false} />
             </LiveSegment>
-          )}
+          ))}
+          <KeepPlace turn={workingRunId ?? heldTurn} scroller={scroller} released={() => followState.current.mode !== "following"} />
           {panels.filter(panel => panel.kind === "screen").map(panel => (
             <button key={panel.id} className="screen-card" onClick={() => {
               openComputer();

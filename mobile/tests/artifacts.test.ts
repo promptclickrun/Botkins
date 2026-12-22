@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createElement as el } from "react";
+import { createContext, createElement as el } from "react";
 import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } from "../link-host/methods.mjs";
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
@@ -605,7 +605,9 @@ const blendHex = (fg: string, bg: string, alpha: number) => {
 test("MediaCarousel renders a bordered pill bar whose active and inactive dots meet 3:1 contrast in every theme", async () => {
   let currentColors: Colors = THEMES[0].light;
   const icon = () => el("Icon");
+  const TouchTargets = createContext<{ claim: unknown } | null>(null);
   const { MediaCarousel } = phoneModule("../src/features/artifacts/ArtifactBits.tsx", {
+    "@/ui/touchTargets": { TouchTargets },
     "../chat/GifMedia": { useGifMotion: () => ({ visible: true, play: false }) },
     "expo-image": { Image: "Image" },
     "lucide-react-native": { CircleAlert: icon, File: icon, FileCode: icon, FileText: icon, Film: icon, Folder: icon, Image: icon, Maximize2: icon, Music: icon, Package: icon, Play: icon, Share: icon },
@@ -672,6 +674,13 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
     }
   }
   assert.deepEqual(failures, []);
+
+  // In a chat the carousel says a sideways swipe on it is its own, so it never moves between bots.
+  const claims: unknown[] = [];
+  const mounted = await mount(el(TouchTargets, { value: { claim: (_event: unknown, claim: unknown) => void claims.push(claim) } as never }, el(MediaCarousel, { items })));
+  mounted.root.root.findByType("FlatList" as never).props.onTouchStart({ nativeEvent: {} });
+  await mounted.unmount();
+  assert.deepEqual(claims, [{ own: true }]);
 });
 
 test("extended video extensions classify as visual video media and clampVideoRatio bounds aspect ratios", () => {

@@ -24,10 +24,17 @@ export type FeedItems = {
   prefs: TurnPrefs;
   /** A live turn's row is in the list. */
   live: boolean;
-  /** While the dots are visible, the footer owns the current thought until reply text arrives. */
+  /** The live row while the dots are visible: their log reads its thought. */
   status?: Extract<Item, { kind: "live" }>;
-  writing: boolean;
 };
+
+/** The last list, while its rows are the same ones. */
+function useSame<T>(list: readonly T[]): readonly T[] {
+  const [held, setHeld] = useState(list);
+  if (held === list || (held.length === list.length && held.every((row, i) => row === list[i]))) return held;
+  setHeld(list);
+  return list;
+}
 
 export function useFeedItems({ chatId, view, runPart, streaming, group, pending, statusInFooter }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; statusInFooter?: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
   const timeline = useCapability(TIMELINE_V1);
@@ -40,11 +47,9 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
     useShallow((all) => ({ work: all.work, updates: all.updates, showThinking: all.showThinking, tools: all.tools })),
   );
   const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
-  // Subscribe to the boundary, never to the body. A tool resuming moves the trail back
-  // to the footer. Legacy streams include text already cut into earlier rows.
+  // Subscribe to the boundary, never to the body. Legacy streams include text already cut into earlier rows.
   const cut = useMemo(() => timeline || group || !runPart ? 0 : Math.max(0, ...Object.values(markPositions[runPart.id] ?? {})), [timeline, group, runPart, markPositions]);
   const hasAnswer = useApp(state => streamOpen && updates !== false && /\S/.test(state.texts[chatId]?.stream.slice(cut) ?? ""));
-  const writing = useMemo(() => hasAnswer && !foregroundStep(runPart?.steps), [hasAnswer, runPart]);
   const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
   const prefs = useMemo<TurnPrefs>(() => ({ work, updates, showThinking, tools }), [work, updates, showThinking, tools]);
   const chatWorkers = useChatWorkers(chatId);
@@ -57,9 +62,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
   const panels = view.pane?.panels;
   // A new step, steer or page seals the current text into history using the latest snapshot.
   // Body-only changes reach the live row directly and leave this list untouched.
-  const hideHistory = tools === false || work === "off";
-  const requests = useApp(state => hideHistory ? state.parts.live?.requests : undefined);
+  const requests = useApp(state => state.parts.live?.requests);
   const visibleRequests = useMemo(() => requests && new Set(requests.filter(r => r.chatId === chatId).map(r => r.id)), [requests, chatId]);
+  // The same list until one of them changes: a worker that only moves along must not rebuild the chat.
+  const alertWorkers = useSame(useMemo(() => chatWorkers.filter(worker => worker.status === "waiting" || worker.status === "failed"), [chatWorkers]));
   const structural = useMemo(() => {
     const state = useApp.getState();
     const body = state.texts[chatId];
@@ -72,12 +78,11 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
       screens: panesOn ? panels?.filter((panel) => panel.kind === "screen") : undefined,
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off" && prefs.showThinking !== false),
-      ledgerWorkerIds, workerRuns, writing,
-      alertWorkers: hideHistory ? chatWorkers : undefined, visibleRequests,
+      ledgerWorkerIds, workerRuns, alertWorkers, visibleRequests,
       bots,
     });
     return visibleTaskRows(items, messages, from);
-  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, writing, bots, hideHistory, chatWorkers, visibleRequests]);
+  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, bots, alertWorkers, visibleRequests]);
   // The live row is near the end: found from there, not by reading the chat.
   const liveItem = useMemo(() => {
     for (let index = structural.length - 1; index >= 0 && index >= structural.length - 6; index--) {
@@ -86,12 +91,12 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
     }
     return undefined;
   }, [structural]);
-  // Pass the segment, not its growing body. A paused turn without dots keeps its inline thought.
-  // A foreground tool can resume before the previous stream clears. Its history
-  // remains available above the dots during that overlap.
-  const status = statusInFooter && !writing ? liveItem : undefined;
-  const showLive = useApp((state) => !liveItem || ((!status || (hasAnswer && work !== "off")) && liveRowVisible(liveItem, state.texts[chatId], state.running[chatId], prefs)));
+  // Pass the segment, not its growing body.
+  const status = statusInFooter ? liveItem : undefined;
+  // Off shows a reply being written, but no text from between calls.
+  const quiet = work === "off" && !!foregroundStep(runPart?.steps);
+  const showLive = useApp((state) => !liveItem || (hasAnswer && !quiet && liveRowVisible(liveItem, state.texts[chatId])));
   const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
   const rows = useMemo(() => feedRows(items, pending), [items, pending]);
-  return { items, rows, prefs, live: !!liveItem && showLive, status, writing };
+  return { items, rows, prefs, live: !!liveItem && showLive, status };
 }

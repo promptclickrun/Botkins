@@ -7,11 +7,11 @@ import { inkRuns } from "../src/features/chat/replyStream";
 import { toolLine } from "../src/features/chat/chatActivity";
 import { holdsCard } from "../src/features/chat/feedModel";
 
-test("the work line remains above the first words and belongs to the saved reply on completion", () => {
+test("the first words fold nothing: the work line comes with the saved reply on completion", () => {
   const run = { id: "r1", title: "Search", chatId: "c", status: "Working", time: 100, steps: [{ id: "s", name: "web_search", status: "Done", started: 100, finished: 1200 }] } as Run;
   const input: TimelineInput = { messages: [{ role: "user", runId: run.id, text: "Help", time: 100 }], from: 0, runs: {}, group: false, timeline: true, prefs: { work: "lines" } };
-  const live = inlineFinishedFolds(chatTimeline({ ...input, running: run, live: {stream: "Try"}, writing: true }));
-  assert.deepEqual(live.map(row => row.kind), ["message", "fold", "live"]);
+  const live = inlineFinishedFolds(chatTimeline({ ...input, running: run, live: {stream: "Try"} }));
+  assert.deepEqual(live.map(row => row.kind), ["message", "live"]);
   const done = inlineFinishedFolds(chatTimeline({ ...input, runs: { r1: { ...run, status: "Completed", finished: 1800 } }, messages: [...input.messages, { role: "assistant", runId: run.id, text: "Try this", time: 1800 }] }));
   assert.ok(done.some(row => row.kind === "message" && row.end && row.fold?.run.id === run.id));
 });

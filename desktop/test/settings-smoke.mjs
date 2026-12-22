@@ -22,6 +22,7 @@ const entry = `
   import '/src/ui.css';
   import '/src/sidebar.css';
   import '/src/redo.css';
+  import '/src/face/face.css';
   import '/src/desk/desktop.css';
   const root = createRoot(document.querySelector('.settings-host'));
   window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
@@ -120,60 +121,44 @@ try {
     await search.press("Enter");
     await page.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
   };
-  const slider = page.getByRole("slider", { name: "Thinking level" });
-  await slider.waitFor();
+  await page.locator(".set-row-link", { hasText: "Reasoning" }).first().waitFor();
   await page.getByText("Default for 4 bots").waitFor();
   await page.keyboard.press("Control+k");
   await search.fill("missing-123");
   await page.getByText("No settings found.").waitFor();
   await search.press("Escape");
   assert.equal(await search.inputValue(), "");
-  await page.evaluate(() => {
-    const save = window.botkins.setModel;
-    window.botkins.setModel = async (...args) => {
-      window.botkins.setModel = save;
-      await new Promise(resolve => { window.releaseSave = resolve; });
-      return save(...args);
-    };
-  });
-  await slider.press("Home");
-  await page.waitForFunction(() => document.querySelector(".set-thinking [role=slider]")?.ariaDisabled === "true");
-  const disabledBox = await slider.boundingBox();
-  await page.mouse.move(disabledBox.x + 20, disabledBox.y + 15);
-  await page.mouse.down();
-  await page.mouse.move(2, 2);
-  await page.mouse.up();
-  await page.evaluate(() => window.releaseSave());
-  const waitForEffort = (level) => page.waitForFunction((expected) => {
-    const track = document.querySelector(".set-thinking [role=slider]");
-    return track?.ariaDisabled === "false" && track.ariaValueText.toLowerCase() === expected && data.settings.model.reasoningEffort === expected;
-  }, level);
-  await waitForEffort("minimal");
-  await slider.press("ArrowRight");
-  await waitForEffort("low");
-  await page.keyboard.press("End");
-  await waitForEffort("high");
-  assert.ok(await slider.evaluate(e => e === document.activeElement), "saving an effort preserves focus");
-  assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
-  const beforeDrag = await page.evaluate(() => writes.length);
-  const box = await slider.boundingBox();
-  await page.mouse.move(box.x + 10, box.y + 25);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .65, box.y + 25, { steps: 18 });
-  await page.mouse.up();
-  await waitForEffort("medium");
-  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "one save per gesture");
+  const sheetShot = async (name) => {
+    for (const theme of process.env.SETTINGS_SHOTS ? ["dark", "light"] : []) {
+      await page.evaluate((theme) => { data.settings.appearance = { ...data.settings.appearance, theme }; window.render(); }, theme);
+      await page.waitForFunction(mode => document.documentElement.dataset.mode === mode, theme);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `sheet-${name}-${theme}.png`), animations: "disabled" });
+    }
+  };
+  // The global sheet: nothing is saved until Apply, which says how far it reaches.
+  const beforeSheet = await page.evaluate(() => writes.length);
   await page.locator(".set-default").click();
   const defaults = page.getByRole("dialog", { name: "Default model" });
   await defaults.waitFor();
-  assert.ok(await defaults.evaluate(el => el.offsetWidth > innerWidth * .75 && el.scrollWidth <= el.clientWidth));
-  await page.keyboard.press("Escape");
+  await defaults.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  assert.ok(await defaults.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  const reasoning = defaults.getByRole("radiogroup", { name: "Reasoning" });
+  assert.deepEqual(await reasoning.getByRole("radio").allInnerTexts(), ["Minimal", "Low", "Medium", "High"]);
+  await reasoning.getByRole("radio", { name: "Medium" }).press("End");
+  assert.equal(await reasoning.getByRole("radio", { name: "High" }).getAttribute("aria-checked"), "true");
+  assert.equal(await page.evaluate(() => writes.length), beforeSheet);
+  await sheetShot("global");
+  await defaults.getByRole("button", { name: "Apply everywhere" }).click();
+  await defaults.waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
   await page.getByText("Manage overrides").click();
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
-  await picker.getByRole("slider").first().press("End");
-  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "the override stays staged until Apply");
-  await picker.getByRole("button", { name: "Apply", exact: true }).click();
+  await picker.getByRole("radio", { name: "High" }).click();
+  assert.equal(await page.evaluate(() => writes.length), beforeSheet + 1, "the override stays staged until Apply");
+  await sheetShot("bot");
+  await picker.getByRole("button", { name: "Apply to Fennel", exact: true }).click();
   assert.deepEqual(await page.evaluate(() => writes.at(-1).slice(0, 2)), ["bot", "b2"]);
   assert.equal(await page.evaluate(() => data.bots[2].model.reasoningEffort), "high");
   await go("Quiet hours");

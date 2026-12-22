@@ -496,7 +496,7 @@ export type Message = TaskMessageFields & {
   /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
   textFromCards?: boolean;
   /** A "<previous> → <selected>" model-switch divider (a "command" line, never sent to a model). */
-  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
+  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router"; scope?: "chat" | "bot" | "lead" | "global" | "routines" | "kept"; next?: true };
   role: "assistant" | "user" | "command";
   text: string;
   /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
@@ -990,6 +990,8 @@ export type ChatSummary = {
   main?: boolean;
   activeFork?: string;
   canvasClear?: { before: number; at: number } | null;
+  /** `model` is what this chat kept when its bot's default changed, not a choice made for it. An older computer leaves it out. */
+  modelKept?: true;
   forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   id: string;

@@ -115,7 +115,7 @@ try {
   await expect(button()).toBeHidden(long);
   // While pinned, the reply and its steps keep the view at the end.
   await grow(first, 6);
-  await expect(page.locator('.work-story + article.assistant.live')).toHaveCount(1);
+  await expect(page.locator('article.assistant.live')).toHaveCount(1);
   await expect(page.locator('.live-work .ripple')).toHaveCount(1);
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();
