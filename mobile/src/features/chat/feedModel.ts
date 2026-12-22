@@ -227,3 +227,18 @@ export function foldShift({ was, top, bottom, box }: { was: number; top: number;
   shift = Math.max(shift, box.top - top);
   return shift;
 }
+
+/**
+ * Where to put a reader when every row they could see left the list: a turn closed and folded a long
+ * update that filled the screen. That is the row now in their place, such as the reply with the line
+ * that holds what they were reading. Undefined while any row in view survives: the list holds its
+ * place by that one.
+ */
+export function placeAfterFold(before: readonly { key: string }[], after: readonly { key: string }[], inView: readonly string[]): string | undefined {
+  const at = new Map(after.map((row, index) => [row.key, index]));
+  if (!inView.length || inView.some((key) => at.has(key))) return undefined;
+  const first = before.findIndex((row) => row.key === inView[0]);
+  if (first < 0) return undefined;
+  const above = before.slice(0, first).findLast((row) => at.has(row.key));
+  return (after[above ? at.get(above.key)! + 1 : 0] ?? after.at(-1))?.key;
+}

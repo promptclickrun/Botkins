@@ -842,8 +842,8 @@ const approvalHelp: Record<Values["approval"], string> = {
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
 const WORK_HELP: Record<WorkInChat, string> = {
   off: "Show only typing dots while the bot works.",
-  lines: "Show the latest update. Click to see the work.",
-  full: "Show work as it happens. Fold it when the reply starts.",
+  lines: "Show what the bot says. Click the typing bubble to see its work.",
+  full: "Show the work as it happens. Fold it when the turn ends.",
 };
 
 export function ChatDisplaySettings({

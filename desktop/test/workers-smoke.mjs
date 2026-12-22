@@ -230,7 +230,7 @@ try {
   await workerChat.locator(".chathead h2", { hasText: "Changelog draft" }).waitFor();
   await workerChat.locator("article.worker-task", { hasText: "Draft the changelog" }).waitFor();
   // Its work is the chat's own live row, and its tool calls are a click away.
-  await workerChat.locator(".live-work", { hasText: "Draft notes for 0.17.47" }).waitFor();
+  await workerChat.locator('.live-bubble > button[aria-label*="Draft notes for 0.17.47"]').waitFor();
   await workerChat.getByRole("button", { name: /^Tool calls/ }).click();
   await workerChat.getByRole("region", { name: "Tool calls" }).getByText("Read CHANGELOG.md").waitFor();
   await workerChat.getByRole("button", { name: "Conversation" }).click();

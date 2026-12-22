@@ -1,16 +1,18 @@
-// A routine's Runs tab on the phone ("routine-runs-v1"): every run, newest first, with a filter. A run
+// A flow's runs on the phone ("routine-runs-v1"): every run, newest first, with a filter. A run
 // opens on its own page (/routine/run, RoutineRunPage) with its length, model, tokens, where its result
 // went, the script's output and the reply. The desktop app shows the same in a list and a side panel
 // (desktop/src/RoutineRuns.tsx). The rows come from the computer and are read again when a run changes.
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronRight, CircleDashed, MessageCircle, Play } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { useElapsedClock } from "@/features/chat/useElapsedClock";
+import { FacePage } from "@/features/face/FacePage";
+import { Heading } from "@/features/workflows/flowKit";
 import { useCan, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, Chip, Dot, EmptyState, Group, Label, Loading, Page, radius, space, T, Tap, type Tone, useTheme } from "@/ui";
+import { Button, Chip, Dot, EmptyState, Group, Loading, radius, space, T, Tap, type Tone, useTheme } from "@/ui";
 import { past as whenWords } from "@/state/time";
 import {
   filterCounts,
@@ -76,12 +78,12 @@ export function RoutineRunsTab({ chatId }: { chatId: string }) {
   const shown = runs.filter((r) => matchesFilter(r, filter));
   return (
     <View style={{ gap: space.md }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
         {RUN_FILTERS.filter(({ id }) => id === "all" || counts[id] > 0).map(({ id, label }) => (
           <Chip key={id} label={id === "all" ? label : label + " · " + counts[id]} selected={filter === id} onPress={() => setFilter(id)} />
         ))}
-      </ScrollView>
-      <Group>
+      </View>
+      <Group flat>
         {shown.map((run) => (
           <RunRow key={run.id} run={run} now={now} onPress={() => router.push({ pathname: "/routine/run", params: { chatId, runId: run.id } })} />
         ))}
@@ -137,15 +139,15 @@ export default function RoutineRunPage() {
   const now = useElapsedClock(run?.outcome === "running");
   if (run === undefined)
     return (
-      <Page title="Run">
+      <FacePage title="Run">
         <Loading />
-      </Page>
+      </FacePage>
     );
   if (!run)
     return (
-      <Page title="Run">
+      <FacePage title="Run">
         <EmptyState icon={CircleDashed} title="This run is gone" action="Open chat" onAction={() => openChat(chatId)} />
-      </Page>
+      </FacePage>
     );
   const { label } = OUTCOMES[run.outcome];
   const model = runModelLabel(run);
@@ -157,7 +159,8 @@ export default function RoutineRunPage() {
   ];
   const box = { backgroundColor: colors.surface, borderRadius: radius.sm, padding: space.md } as const;
   return (
-    <Page title={label} caption={whenWords(run.started) + " · " + (run.trigger === "manual" ? "Run now" : "Scheduled")}>
+    <FacePage title={label}>
+      <T color="muted">{whenWords(run.started) + " · " + (run.trigger === "manual" ? "Run now" : "Scheduled")}</T>
       {run.detail && run.outcome !== "completed" && (
         <T variant="subhead" color={run.outcome === "failed" ? "danger" : "muted"}>
           {run.detail}
@@ -177,7 +180,7 @@ export default function RoutineRunPage() {
       </View>
       {run.scriptOutput !== undefined && (
         <View>
-          <Label>{"Script output" + (run.script ? " · exit " + (run.script.exitCode ?? "none") : "")}</Label>
+          <Heading>{"Script output" + (run.script ? " · exit " + (run.script.exitCode ?? "none") : "")}</Heading>
           <View style={box}>
             <T variant="mono" selectable>
               {run.scriptOutput}
@@ -187,7 +190,7 @@ export default function RoutineRunPage() {
       )}
       {!!run.reply && (
         <View>
-          <Label>Result</Label>
+          <Heading>Result</Heading>
           <View style={box}>
             <T variant="body" selectable>
               {run.reply}
@@ -199,6 +202,6 @@ export default function RoutineRunPage() {
         <Button title="Open in chat" icon={MessageCircle} variant="secondary" onPress={() => openChat(chatId)} />
         {canUse && <Button title="Run again" icon={Play} disabled={run.outcome === "running"} onPress={() => void attempt(api.runRoutine(chatId), "Running now")} />}
       </View>
-    </Page>
+    </FacePage>
   );
 }

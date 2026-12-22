@@ -52,9 +52,9 @@ function idOf({ params }: Page) {
   return params && "id" in params ? params.id : undefined;
 }
 
-// Keep independent multi-step pickers, setup and handoffs intact. A task or routine
+// Keep independent multi-step pickers, setup and handoffs intact. A task
 // is an item in a list even though the phone presents its detail as a sheet.
-const itemSheets = new Set(["task/[id]", "routine/[id]", "tools/[id]", "skills/[name]", "credentials/[id]", "market/app/[slug]", "market/tool", "market/hook"]);
+const itemSheets = new Set(["task/[id]", "tools/[id]", "skills/[name]", "credentials/[id]", "market/app/[slug]", "market/tool", "market/hook"]);
 function isTransient(name: string) {
   return name.startsWith("open/") || name.startsWith("pair/") || name === "first-run" || name === "welcome" ||
     (isSheet(name) && !itemSheets.has(name));

@@ -5,14 +5,14 @@ import { createStore } from "zustand/vanilla";
 import { countPhoneTimers } from "./phone-timers";
 import { mount, phoneModule } from "./render-phone";
 
-test("the dots and arc loop without a rest, the label sweep rests, and hiding stops both", async t => {
+test("the dots loop without a rest, the label sweep rests, and hiding stops both", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const visible = createStore<boolean>(() => true);
   const progress = { setValue() {}, interpolate: (config: unknown) => config };
   let starts = 0, stops = 0, loops = 0, loopStops = 0, allowed = true;
   let finish!: (result: { finished: boolean }) => void;
   const native = {
-    View: "View", StyleSheet: {}, useAnimatedValue: () => progress, Easing: { linear: (t: number) => t },
+    View: "View", StyleSheet: {}, useAnimatedValue: () => progress, Easing: { linear: (t: number) => t, bezier: () => (t: number) => t },
     Animated: { View: "AnimatedView", loop: (pass: { duration: unknown }) => {
       assert.equal(pass.duration, motion.LOOP_MS);
       return { start() { loops++; }, stop() { loopStops++; } };
@@ -32,17 +32,11 @@ test("the dots and arc loop without a rest, the label sweep rests, and hiding st
     "./chatMotion": motion, "react-native": native, "react-native-svg": svg,
     "@react-native-masked-view/masked-view": { __esModule: true, default: "Mask" },
   });
-  const shared = {
-    "react-native": native, "@/ui/chatMotion": motion,
-    "@/ui": { useTheme: () => ({ colors: {}, type: { callout: { lineHeight: 20 } } }), tint: () => "", Markdown: "Markdown" },
-  };
-  const { Ripple } = phoneModule("../src/features/chat/Ripple", shared);
-  const { UpdateBody } = phoneModule("../src/features/chat/Aside", {
-    ...shared, "react-native-svg": svg, "@/ui/Shimmer": { Shimmer }, "@/state/chatPrefs": { useChatPrefs: () => true },
-    "@/features/artifacts/ArtifactBits": {}, "@/features/artifacts/logic": {}, "@/features/artifacts/data": { useMessageLinks: () => ({}) },
+  const { Ripple } = phoneModule("../src/features/chat/Ripple", {
+    "react-native": native, "@/ui/chatMotion": motion, "@/ui": { T: "T", useTheme: () => ({ colors: {} }) },
   });
   const render = (word: string) => el(motion.ChatMotion, { active: true, inView: visible },
-    el(Ripple), el(UpdateBody, { text: word, active: true, canvas: true }), el(Shimmer, { on: true, lit: word }, word));
+    el(Ripple), el(Shimmer, { on: true, lit: word }, word));
   const screen = await mount(render("Thinking"));
   t.after(screen.unmount);
   const measure = async (width: number) => act(async () => {
@@ -58,15 +52,13 @@ test("the dots and arc loop without a rest, the label sweep rests, and hiding st
     assert.ok(wave[0] === 0 && wave.at(-1) === 0);
     assert.ok(wave.every((v: number, i: number) => !i || Math.abs(v - wave[i - 1]) < 1));
   }
-  const spin = transforms[3].rotate.outputRange;
-  assert.deepEqual(spin, ["0deg", "360deg"]);
   assert.equal(loops, 1);
   await measure(100);
   assert.equal(starts, 1);
   await act(async () => screen.root.update(render("Searching 5 websites")));
   await measure(205);
   assert.equal(starts, 1);
-  const overlay = screen.root.root.findByProps({ accessibilityElementsHidden: true });
+  const overlay = screen.root.root.findAllByProps({ accessibilityElementsHidden: true }).at(-1)!;
   assert.equal(overlay.props.accessibilityElementsHidden, true);
   assert.equal(overlay.props.pointerEvents, "none");
   finish({ finished: true });
@@ -82,7 +74,7 @@ test("the dots and arc loop without a rest, the label sweep rests, and hiding st
   assert.equal(starts, 2);
   assert.equal(stops, 1);
   const still = screen.root.root.findAllByType("AnimatedView" as never);
-  assert.deepEqual(still.map(n => n.props.style.transform[0]), [{ translateY: 0 }, { translateY: 0 }, { translateY: 0 }, { rotate: "0deg" }]);
+  assert.deepEqual(still.map(n => n.props.style.transform[0]), [{ translateY: 0 }, { translateY: 0 }, { translateY: 0 }]);
   allowed = false;
   await act(async () => visible.setState(true, true));
   assert.equal(screen.root.root.findAllByType("Mask" as never).length, 0);

@@ -81,7 +81,7 @@ export function ChannelTargets({
           No approved channel conversations yet. Pair someone or list a group channel in Settings › Channels.
         </T>
       ) : (
-        <Group>
+        <Group flat>
           {destinations.map((d) => (
             <Row
               key={targetKey(d)}

@@ -13,7 +13,7 @@ const T0 = 1_700_000_000_000;
 const message = (more: Partial<Message>): Message => ({ role: "assistant", text: "hi", ...more }) as Message;
 const row = (more: Partial<Extract<Item, { kind: "message" }>> & { message: Message }): Item => ({ kind: "message", key: "m1", index: 1, end: false, latest: false, ...more });
 
-const fold: Item = { kind: "fold", key: "f:r1", run: { id: "r1" } as never, entries: [], live: false, line: "Worked 3s", spoken: "Worked 3 seconds", lead: "Worked 3s", count: "", failed: "", extra: "" };
+const fold: Item = { kind: "fold", key: "f:r1", run: { id: "r1" } as never, entries: [], line: "Completed · 3s", spoken: "Completed, 3 seconds", lead: "Completed · 3s", failed: "", extra: "" };
 
 test("a row's type tells bubbles, replies, cards and dividers apart, and a waiting message is a person's bubble", () => {
   assert.equal(feedItemType(row({ message: message({ role: "user" }) })), "message:user");

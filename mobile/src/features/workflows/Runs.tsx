@@ -41,8 +41,10 @@ function ordered(run: WorkflowRun, nodes: WorkflowNode[]): WorkflowStepRun[] {
   return Object.values(run.steps).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || (order.get(a.nodeId) ?? 99) - (order.get(b.nodeId) ?? 99));
 }
 
-export function RunsView({ workflow, runs, nodes, canUse, canApprove = canUse, isOwner = true, canManage = isOwner && canUse, runId }: {
+export function RunsView({ workflow, runs, nodes, canUse, canApprove = canUse, isOwner = true, canManage = isOwner && canUse, runId, inline = false }: {
   workflow: Workflow; runs: WorkflowRun[]; nodes: WorkflowNode[]; canUse: boolean; canApprove?: boolean; isOwner?: boolean; canManage?: boolean; runId?: string;
+  /** On the flow's own page, which already scrolls. */
+  inline?: boolean;
 }) {
   const shape = useShape();
   const [showAll, setShowAll] = useState(false);
@@ -51,20 +53,23 @@ export function RunsView({ workflow, runs, nodes, canUse, canApprove = canUse, i
   const focused = !showAll && runId;
   const visible = focused ? runs.filter((run) => run.id === focused) : runs.slice(0, 30);
   if (focused && !visible.length) return <EmptyState title="Run no longer available" action="See all runs" onAction={() => setShowAll(true)} />;
+  if (!runs.length && inline) return <T color="muted">No runs yet.</T>;
   if (!runs.length)
     return (
       <View style={{ flex: 1, padding: space.lg }}>
         <EmptyState title="No runs yet" text={`Tap Run now on Design to test ${workflow.name}, or wait for its trigger.`} />
       </View>
     );
-  return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space.lg, gap: space.md, maxWidth: shape.wide ? 760 : undefined, width: "100%", alignSelf: "center" }}>
+  const list = (
+    <>
       {visible.map((run) => (
         <RunCard key={run.id} run={run} nodes={nodes} canUse={canUse} canApprove={canApprove} canManage={canManage} isOwner={isOwner} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
       ))}
       {!!focused && runs.length > 1 && <Button title="See all runs" variant="ghost" onPress={() => setShowAll(true)} />}
-    </ScrollView>
+    </>
   );
+  if (inline) return <View style={{ gap: space.md }}>{list}</View>;
+  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space.lg, gap: space.md, maxWidth: shape.wide ? 760 : undefined, width: "100%", alignSelf: "center" }}>{list}</ScrollView>;
 }
 
 function RunCard({ run, nodes, canUse, canApprove, canManage, isOwner, open, onToggle }: { run: WorkflowRun; nodes: WorkflowNode[]; canUse: boolean; canApprove: boolean; canManage: boolean; isOwner: boolean; open: boolean; onToggle: () => void }) {

@@ -1,7 +1,7 @@
 import { PendingSends } from "../desktop/link/pending-sends.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, latestActiveInterimKey, orderedRunEvents } from "../src/chatTimeline.ts";
+import { chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, orderedRunEvents } from "../src/chatTimeline.ts";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "../src/interimMedia.ts";
 
 const run = {
@@ -241,22 +241,6 @@ test("renders a promoted A2UI surface on a non-interim reply event while omittin
   assert.equal(replies.length, 1);
   assert.equal(replies[0].value.a2uiSurfaces?.[0]?.surfaceId, "disk-card");
 });
-
-test("latestActiveInterimKey marks only the newest non-empty interim while a run is live", () => {
-  const working = { ...run, id: "run-active", status: "Working", finished: undefined };
-  const messages = [
-    { role: "user", text: "Fix reconnect", runId: "run-active", time: 100 },
-    { role: "assistant", text: "Tracing client.ts", interim: true, runId: "run-active", time: 110 },
-    { role: "assistant", text: "Patching reducer", interim: true, runId: "run-active", time: 120 },
-    { role: "assistant", text: "   ", interim: true, runId: "run-active", time: 130 },
-    { role: "assistant", text: "MEDIA: /tmp/chart.png", interim: true, runId: "run-active", time: 140 },
-  ];
-  const events = orderedRunEvents(working, messages);
-  assert.equal(latestActiveInterimKey(events, true), "interim-2", "ignores trailing whitespace or media-only interim");
-  assert.equal(latestActiveInterimKey(events, false), undefined, "completed turns have no active interim");
-});
-
-
 
 test("model-switch dividers stay standalone, in order, between the turns they came between", async () => {
   const { isModelSwitch, modelSwitchLine } = await import("../src/shared/modelSwitch.ts");

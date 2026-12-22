@@ -147,7 +147,7 @@ try {
   await restarted.getByRole("button", { name: /Folded turn fixture/ }).click();
   await expect(restarted.locator("main").getByText("The fixture is ready.", { exact: true })).toBeVisible();
   // Steps and Thinking are Open by default: the finished turn is a receipt under its answer.
-  const work = restarted.getByRole("button", { name: /Worked .*1 step/ });
+  const work = restarted.getByRole("button", { name: /Completed, 1 action/ });
   await expect(work).toBeVisible();
   await work.click();
   await expect(restarted.locator("main").getByText("I checked the fixture files.", { exact: true })).toBeVisible();

@@ -1,39 +1,25 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router, useLocalSearchParams } from "expo-router";
 import { useDraftExit } from "@/ui/useDraftExit";
-import { Bell, Check, CornerDownRight, MessageCircle, Minus, Monitor, Play, Send, Smartphone, Trash2, TriangleAlert, User } from "lucide-react-native";
+import { Bell, Check, CornerDownRight, Minus, Monitor, Send, Smartphone, TriangleAlert, User } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { Alert, View } from "react-native";
-import { openChat as openChatRoute } from "@/features/chat/navigate";
+import { View } from "react-native";
 import type { ChannelNotifyTarget, ModelChoice } from "@/link/types";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type RoutineEntry, useBots, useCan, useMember, useModelsFor, useOwnsRoutine, usePart, useProvidersFor, useRoutines, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
-import { Badge, EmptyState, Field, Group, IconTile, Label, Loading, ProviderIcon, radius, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { FacePage } from "@/features/face/FacePage";
+import { Heading, Pill, useFlowColors } from "@/features/workflows/flowKit";
+import { Badge, Field, Group, IconTile, Loading, ProviderIcon, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { holdRoutineModel } from "./routineModel";
-import { RoutineRunsTab } from "./RoutineRuns";
-import { ROUTINE_RUNS_CAP } from "./runsModel";
 import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
 import { canPickChannels, channelsToSave } from "./channelNotify";
-import { BotChips, routineName, routineSubtitle } from "./bits";
+import { BotChips, routineName } from "./bits";
 import { type CadenceDraft, CadenceFields, cadenceOf, draftOfCadence, phoneZone, scheduleOk, usePreview } from "./Cadence";
 import { canNotify, DELIVERY, deliveryToSave, firstPlace, NOTIFY_TARGETS, notifyLine, type Place, placeOf, placesFor } from "./delivery";
-import {
-  activeTargetsOnly,
-  buildNotifyTargetView,
-  countRemovedTargetIds,
-  hasSelectedTargets,
-  initialNotifyMode,
-  isDeviceChecked,
-  isPersonChecked,
-  isPersonIndeterminate,
-  normalizeTargets,
-  type NotifyMode,
-  toggleDeviceTarget,
-  togglePersonTarget,
-} from "./notifyTargets";
+import { activeTargetsOnly, buildNotifyTargetView, countRemovedTargetIds, hasSelectedTargets, initialNotifyMode, isDeviceChecked, isPersonChecked, isPersonIndeterminate, normalizeTargets, type NotifyMode, toggleDeviceTarget, togglePersonTarget } from "./notifyTargets";
 
 const zone = phoneZone;
 
@@ -135,9 +121,8 @@ export default function RoutineEditor() {
   const canManage = useCan("routines", "manage");
   const routine = routines.find((item) => item.id === id);
   const owns = useOwnsRoutine(routine);
-  if (isNew ? !canCreate : !canManage || (routine && !owns)) return <Sheet title="Routine"><EmptyState title="Your team role can't edit routines" /></Sheet>;
-  if (!isNew && !routine)
-    return <Sheet title="Routine">{synced ? <EmptyState title="This routine is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
+  if (isNew ? !canCreate : routine && (!canManage || !owns || routine.entry.scriptInput)) return <FacePage title="Edit flow"><T color="muted">You can’t change this flow here.</T></FacePage>;
+  if (!isNew && !routine) return <FacePage title="Edit flow">{synced ? <T color="muted">This flow is gone.</T> : <Loading />}</FacePage>;
   return <Editor key={routine?.id ?? "new"} routine={routine} botId={botId ?? null} />;
 }
 
@@ -149,15 +134,10 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const team = usePart("team");
   const phones = usePart("phones");
   const capabilities = meta?.capabilities;
-  const canUse = useCan("routines", "use");
-  const canDelete = useCan("routines", "delete");
   const [draft, setDraft] = useState<Draft>(() => draftOf(routine, botId ?? (shownBots.length === 1 ? shownBots[0].id : null), capabilities));
   const [initialDraft] = useState(() => JSON.stringify(draft));
   const exit = useDraftExit(initialDraft !== JSON.stringify(draft));
   const [saving, setSaving] = useState(false);
-  // A saved routine shows its runs on a second tab ("routine-runs-v1"); an older computer has none.
-  const hasRuns = !!routine && !!capabilities?.includes(ROUTINE_RUNS_CAP);
-  const [tab, setTab] = useState<"edit" | "runs">("edit");
   const set = (patch: Partial<Draft>) => setDraft((last) => ({ ...last, ...patch }));
   // An older computer keeps every result in the routine's own chat.
   const canDeliver = !!capabilities?.includes(DELIVERY);
@@ -177,6 +157,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   const scripted = draft.runs === "script";
   const needsPrompt = !scripted || draft.followUp;
   const bot = bots.find((item) => item.id === draft.botId);
+  const { accent, solid, on } = useFlowColors(bot);
   const settings = useSettings();
   // The routine runs on its bot's computer, with that computer's models.
   const { value: models } = useModelsFor(bot?.hostId);
@@ -245,58 +226,17 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       ...(channelsAllowed && channelsToSave(draft.channels, routine?.entry.notifyChannels, !routine)),
       ...(modelsAllowed && modelChanged && { model: draft.model }),
     };
-    const ok = routine ? await attempt(api.updateRoutine(routine.id, fields).then(() => true), "Saved") : await attempt(api.createRoutine({ botId: draft.botId, ...fields }), "Routine created");
+    const ok = routine ? await attempt(api.updateRoutine(routine.id, fields).then(() => true), "Saved") : await attempt(api.createRoutine({ botId: draft.botId, ...fields }), "Flow created");
     setSaving(false);
-    if (ok) exit.finish();
-  };
-
-  const remove = () => {
-    if (!routine) return;
-    Alert.alert("Delete " + routineName(routine) + "?", "Its chat and past runs are deleted too.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          exit.finish();
-          void attempt(api.deleteRoutine(routine.id), "Routine deleted");
-        },
-      },
-    ]);
-  };
-  const openChat = () => {
-    if (!routine) return;
-    exit.leave(() => openChatRoute(routine.id));
+    // A new one opens on its own page, in the place of New flow.
+    if (ok) exit.finish(typeof ok === "string" ? () => router.push({ pathname: "/routine/[id]", params: { id: ok } }) : undefined);
   };
 
   return (
-    <Sheet title={routine ? "Routine" : "New routine"} action={tab === "runs" || routine?.entry.scriptInput ? undefined : routine ? "Save" : "Create"} onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
-      {hasRuns && (
-        <Segmented
-          options={[
-            { value: "edit", label: "Routine" },
-            { value: "runs", label: "Runs" },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-      )}
-      {tab === "runs" && routine ? (
-        <RoutineRunsTab chatId={routine.id} />
-      ) : routine?.entry.scriptInput ? (
-        <View style={{ gap: space.md }}>
-          <Label>{routineName(routine)}</Label>
-          <T variant="footnote" color="muted">{routineSubtitle(routine, targetView)}</T>
-          <T selectable>GET {routine.entry.scriptInput.url}{"\n"}{routine.entry.scriptInput.header ?? "Authorization: Bearer"}</T>
-          <T variant="footnote" color="muted">Only the response reaches the script. Ask the bot in a private chat to review changes. Revoke access in Credentials.</T>
-          <Field label="Script" value={routine.entry.script ?? ""} editable={false} area mono />
-          {routine.entry.followUp && <T selectable>{routine.entry.prompt}</T>}
-        </View>
-      ) : (
-        <>
+    <FacePage title={routine ? "Edit " + routineName(routine) : "New schedule"} accent={accent} actions={<Pill title={routine ? "Save" : "Create"} solid={solid} on={on} disabled={!ready} busy={saving} onPress={() => void save()} />}>
       {!routine && (
         <View>
-          <Label>Bot</Label>
+          <Heading>Bot</Heading>
           {shownBots.length ? (
             <BotChips bots={shownBots} value={draft.botId} onChange={(next) => set({ botId: next })} />
           ) : (
@@ -323,7 +263,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               onChange={(runs) => set({ runs })}
             />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. For events Botkins receives, use a workflow."}
+              {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
             </T>
           </View>
         )}
@@ -342,7 +282,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               spellCheck={false}
               hint={"Runs with your shell in " + (botName ? botName + "'s" : "the bot's") + " folder. Stops after 10 minutes. Output is saved with the run."}
             />
-            <Group>
+            <Group flat>
               <Row
                 leading={<IconTile icon={CornerDownRight} color={colors.ink2} />}
                 title="Follow-up action"
@@ -357,8 +297,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         {needsPrompt && <Field label="Instructions" placeholder={scripted ? "What to do with the script's output" : "What to do each time it runs"} value={draft.prompt} onChangeText={(prompt) => set({ prompt })} area />}
         {needsPrompt && modelsAllowed && (
           <View>
-            <Label>Model</Label>
-            <Group>
+            <Heading>Model</Heading>
+            <Group flat>
               <Row
                 leading={<ProviderIcon provider={shownModel.provider} name={shownModel.providerLabel} size={32} tile />}
                 title={draft.model ? shownModel.label : "Use the routines default"}
@@ -381,8 +321,8 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       {canDeliver && (
         <View style={{ gap: space.md }}>
           <View>
-            <Label>Send result to</Label>
-            <Group>
+            <Heading>Send result to</Heading>
+            <Group flat>
               <MenuView
                 actions={places.map((place) => ({ id: place.value, title: placeLabel(place.value), subtitle: place.hint, image: place.image, state: draft.place === place.value ? ("on" as const) : ("off" as const) }))}
                 onPressAction={({ nativeEvent }) => set({ place: nativeEvent.event as Place })}
@@ -397,7 +337,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
 
           {canTargetNotify && (
             <View style={{ gap: space.sm }}>
-              <Label style={{ marginBottom: 0 }}>Alerts</Label>
+              <Heading>Alerts</Heading>
               <View style={{ opacity: canNotify(draft.place) ? 1 : 0.45 }} pointerEvents={canNotify(draft.place) ? "auto" : "none"}>
                 <Segmented
                   options={[
@@ -411,11 +351,11 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               </View>
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
                 {!canNotify(draft.place)
-                  ? "No-output routines never publish or notify."
+                  ? "With no output, it never publishes or notifies."
                   : effectiveNotifyMode === "quiet"
                     ? "No alerts, unless the bot decides a run needs one."
                     : effectiveNotifyMode === "everyone"
-                      ? "Alerts everyone who can see this routine."
+                      ? "Alerts everyone who can see this flow."
                       : "Alerts only the people and devices you pick."}
               </T>
 
@@ -452,7 +392,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
                     </View>
                   )}
 
-                  <Group inset={space.lg + 22 + space.md}>
+                  <Group flat inset={space.lg + 22 + space.md}>
                     {targetView.people.flatMap((person) => {
                       const personChecked = isPersonChecked(draft.notifyTargets, person);
                       const personPartial = isPersonIndeterminate(draft.notifyTargets, person);
@@ -511,7 +451,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
       )}
       {channelsAllowed && (
         <View style={{ gap: space.sm }}>
-          <Label>Channels</Label>
+          <Heading>Channels</Heading>
           <ChannelTargets
             destinations={channelDestinations.list}
             loaded={channelDestinations.loaded}
@@ -519,24 +459,24 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
             onChange={(channels) => set({ channels })}
             note={
               canDeliver && (!canNotify(draft.place) || (canTargetNotify ? effectiveNotifyMode === "quiet" : !draft.notify))
-                ? "A quiet routine sends nothing to a channel."
+                ? "A quiet flow sends nothing to a channel."
                 : "Also send the result to these conversations. Quiet hours apply."
             }
           />
         </View>
       )}
       {selfDestructAllowed && draft.kind === "once" && (
-        <Group>
+        <Group flat>
           <Row
             title="Delete after running"
-            subtitle="Remove this routine once it has run"
+            subtitle="Remove this flow once it has run"
             trailing={<Badge label={draft.deleteAfterRun ? "On" : "Off"} tone={draft.deleteAfterRun ? "accent" : "neutral"} />}
             onPress={() => set({ deleteAfterRun: !draft.deleteAfterRun })}
           />
         </Group>
       )}
       {lightContextAllowed && (!scripted || draft.followUp) && (
-        <Group>
+        <Group flat>
           <Row
             title="Run with light context"
             subtitle="Skips the bot's profile files and memory"
@@ -546,7 +486,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         </Group>
       )}
       {!member && (
-        <Group>
+        <Group flat>
           <Row
             title="Allow creating Ready tasks"
             subtitle="Follow-up tasks it creates start right away"
@@ -556,15 +496,6 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
         </Group>
       )}
 
-        </>
-      )}
-      {routine && tab !== "runs" && (
-        <Group>
-          {canUse && <Row leading={<IconTile icon={Play} />} title="Run now" onPress={() => void attempt(api.runRoutine(routine.id), "Running now")} />}
-          <Row leading={<IconTile icon={MessageCircle} color={colors.info} />} title="Open chat" chevron onPress={openChat} />
-          {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete routine" tone="danger" onPress={remove} />}
-        </Group>
-      )}
-    </Sheet>
+    </FacePage>
   );
 }

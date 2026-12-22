@@ -1,57 +1,30 @@
-// The workflow designer: the route `/workflow/[id]` ("new" makes one first).
-// Design shows one column of steps on a phone held upright, and the canvas on a tablet or in landscape; Runs lists recent runs.
+// The step editor of a flow (`/workflow/edit`). It shows one column of steps on a phone held upright,
+// and the canvas on a tablet or in landscape. The flow's own page (FlowDetail.tsx) lists its runs.
 // Edits stay in a draft until Save; leaving with changes asks first.
 import * as ScreenOrientation from "expo-screen-orientation";
-import { router, Stack, useLocalSearchParams, usePreventRemove } from "expo-router";
-import { HeaderHeightContext } from "expo-router/react-navigation";
+import { router, usePreventRemove } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { CornerDownRight, Ellipsis, KeyRound, LayoutGrid, List, Play, Plus, TriangleAlert } from "lucide-react-native";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Modal, Platform, ScrollView, Switch, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Modal, ScrollView, Switch, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FacePage, leaveFacePage } from "@/features/face/FacePage";
+import { FACE_TOUCH } from "@/features/face/tokens";
 import { openChat } from "@/features/chat/navigate";
 import type { Workflow, WorkflowNode, WorkflowTriggerKind } from "@/link/types";
-import { useBots, useCan, useCapability, useChats, useWorkflowRuns, useWorkflows } from "@/state/hooks";
-import { checkStarter, scriptSources } from "../../../../desktop/src/shared/checkStarter";
+import { useBots, useCapability, useWorkflowRuns, useWorkflows } from "@/state/hooks";
 import { api, attempt, hostView } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { hostOfId } from "@/state/unified";
-import { BackdropLayer, Button, EmptyState, Group, haptic, IconButton, Label, Loading, radius, Row, Segmented, Sheet, space, switchColors, T, Tap, tint, useShape, useTheme, useTextPrompt } from "@/ui";
+import { Group, haptic, IconButton, Loading, radius, Row, Sheet, space, switchColors, T, Tap, tint, useShape, useTheme, useTextPrompt } from "@/ui";
+import { ownFlowId } from "../../../../desktop/src/shared/flows";
 import { Canvas } from "./Canvas";
 import { analyzeWorkflowFields } from "./fields";
-import {
-  addTrigger,
-  BRANCH_LABEL,
-  type Branch,
-  canRemove,
-  credentialBadgeText,
-  flowFrom,
-  type FlowItem,
-  type Graph,
-  hasExternalTrigger,
-  insertStep,
-  KIND_HINT,
-  KIND_LABEL,
-  moveNode,
-  needsTidy,
-  newId,
-  newStep,
-  newTrigger,
-  orphans,
-  removeStep,
-  starter,
-  STEP_KINDS,
-  type StepKind,
-  summary,
-  tidy,
-  TRIGGER_KINDS,
-  TRIGGER_LABEL,
-  updateNode,
-} from "./graph";
+import { addTrigger, BRANCH_LABEL, type Branch, canRemove, credentialBadgeText, flowFrom, type FlowItem, type Graph, hasExternalTrigger, insertStep, KIND_HINT, KIND_LABEL, moveNode, needsTidy, newId, newStep, newTrigger, orphans, removeStep, STEP_KINDS, type StepKind, summary, tidy, TRIGGER_KINDS, TRIGGER_LABEL, updateNode } from "./graph";
+import { Heading, Pill, useFlowColors } from "./flowKit";
 import { iconFor, TRIGGER_ICON, useKindColor } from "./parts";
-import { RunsView } from "./Runs";
 import { StepSheet } from "./StepSheet";
 
 type View_ = "flow" | "canvas";
@@ -61,54 +34,6 @@ const sameGraph = (a: Graph, b: Graph) => JSON.stringify(a) === JSON.stringify(b
 const graphOf = (w: Workflow): Graph => ({ nodes: w.nodes, edges: w.edges });
 
 export function WorkflowDesigner({ id }: { id: string }) {
-  if (id === "new") return <NewWorkflow />;
-  return <Designer id={id} />;
-}
-
-/** Select the source before saving. Never make a catch-all routine trigger. */
-function NewWorkflow() {
-  const canCreate = useCan("workflows", "create");
-  const primary = useApp(state => state.pairing?.serverId ?? null);
-  const host = useApp(state => state.unified ? state.settingsHostId ?? state.pairing?.serverId : null);
-  const owner = useApp(state => (host ? hostView(host).parts.meta : state.parts.meta)?.you?.kind === "owner");
-  const bots = useBots();
-  const chats = useChats();
-  const local = (id: string) => !host || hostOfId(id, primary) === host;
-  const bot = bots.find(b => !b.hidden && local(b.id));
-  const sources = owner ? scriptSources(chats.filter(c => local(c.id))) : [];
-  const [failed, setFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const started = useRef(false);
-  const create = async (data: Parameters<typeof api.workflowCreate>[0]) => {
-    if (!canCreate || started.current) return;
-    started.current = true;
-    setSaving(true);
-    const made = await attempt(api.workflowCreate(data));
-    if (!started.current) return;
-    if (made) router.replace({ pathname: "/workflow/[id]", params: { id: made.id } });
-    else setFailed(true);
-  };
-  useEffect(() => () => { started.current = false; }, []);
-  if (!canCreate || failed) return <EmptyState title={canCreate ? "Couldn't make the workflow" : "You can't make workflows"} action="Back" onAction={() => router.back()} />;
-  if (saving) return <Loading />;
-  return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ gap: space.lg, padding: space.lg }}>
-      <Stack.Screen options={{ title: "New workflow" }} />
-      <Group>
-        {bot && <Row title="Scheduled check" subtitle="Check each morning. Ask for a brief on the first of the month. Starts paused so you can edit the rule." subtitleLines={4} chevron onPress={() => void create(checkStarter(bot.id))} />}
-        <Row title="Start from scratch" subtitle="Run by hand and post to a chat" chevron onPress={() => void create({ name: "New workflow", enabled: true, ...starter() })} />
-      </Group>
-      {owner && <View style={{ gap: space.sm }}>
-        <Label>After a script</Label>
-        <T variant="footnote" color="muted">{sources.length ? "Choose a routine. Its bot only runs when the script succeeds and has a result. The workflow starts paused." : 'Save a script routine with a result and no follow-up first. Print {"wakeAgent":false} when nothing changed.'}</T>
-        {sources.length > 0 && <Group>{sources.map(s => <Row key={s.id} title={s.name} subtitle={bots.find(b => b.id === s.botId)?.name} chevron onPress={() => void create(checkStarter(s.botId, s))} />)}</Group>}
-      </View>}
-    </ScrollView>
-  );
-}
-
-function Designer({ id }: { id: string }) {
-  const params = useLocalSearchParams<{ runId?: string; tab?: string }>();
   const { colors } = useTheme();
   const workflows = useWorkflows();
   const workflow = workflows.find((w) => w.id === id);
@@ -125,18 +50,15 @@ function Designer({ id }: { id: string }) {
   const canDelete = online && can({ meta, team }, "workflows", "delete");
   const canUse = online && can({ meta, team }, "workflows", "use");
   const isOwner = meta?.you?.kind !== "member";
-  const canApprove = online && can({ meta, team }, "workflows", "approve");
   const shape = useShape();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
   const insets = useSafeAreaInsets();
-  const headerHeight = useContext(HeaderHeightContext) ?? 0;
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
   const prompt = useTextPrompt();
+  const { accent, solid, on } = useFlowColors(bots.find((b) => b.id === workflow?.nodes.find((n) => n.kind === "agent" && n.config?.botId)?.config.botId));
 
-  const [runId, focusRun] = useState(params.runId);
-  const [tab, setTab] = useState<"design" | "runs">(runId || params.tab === "runs" ? "runs" : "design");
   // A tablet, or any phone on its side, opens on the canvas; a phone held upright on the list.
   const roomy = shape.wide || landscape;
   const [chosen, setChosen] = useState<View_ | null>(null);
@@ -167,7 +89,7 @@ function Designer({ id }: { id: string }) {
 
   // The canvas can turn with the device, even where the rest of the app is held upright.
   useEffect(() => {
-    if (tab !== "design" || view !== "canvas") return;
+    if (view !== "canvas") return;
     let showing = true;
     let previous: ScreenOrientation.OrientationLock | undefined;
     const unlock = ScreenOrientation.getOrientationLockAsync()
@@ -182,11 +104,11 @@ function Designer({ id }: { id: string }) {
         .then(() => (previous !== undefined && previous !== ScreenOrientation.OrientationLock.DEFAULT ? ScreenOrientation.lockAsync(previous) : undefined))
         .catch(() => {});
     };
-  }, [tab, view]);
+  }, [view]);
 
   const dirty = !!draft && !!base && !sameGraph(draft, base) && !leaving && !exit;
   usePreventRemove(dirty, ({ repeat }) =>
-    Alert.alert("Save your changes?", "This workflow has edits that aren't saved.", [
+    Alert.alert("Save your changes?", "This flow has edits that aren't saved.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: repeat },
       { text: "Save", onPress: () => void save().then((ok) => ok && setExit(true)) },
@@ -211,8 +133,8 @@ function Designer({ id }: { id: string }) {
     return out;
   }, [draft, analysis]);
 
-  if (!canView || !workflow) return <EmptyState title="Workflow not available" action="Back" onAction={() => router.back()} />;
-  if (!draft) return <Loading />;
+  if (!canView || !workflow) return <FacePage title="Edit steps"><T color="muted">This flow isn’t here, or your role can’t see it.</T></FacePage>;
+  if (!draft) return <FacePage title="Edit steps"><Loading /></FacePage>;
 
   const botName = (botId?: string, name?: string) => (botId ? bots.find((b) => b.id === botId)?.name : undefined) ?? name;
   const editable = canEdit;
@@ -222,7 +144,7 @@ function Designer({ id }: { id: string }) {
     if (!draft || !workflow) return false;
     setSaving(true);
     try {
-      const saved = await attempt(api.workflowUpdate(workflow.id, { nodes: draft.nodes, edges: draft.edges }), "Workflow saved");
+      const saved = await attempt(api.workflowUpdate(workflow.id, { nodes: draft.nodes, edges: draft.edges }), "Saved");
       if (!saved) return false;
       haptic.success();
       const laid = needsTidy(graphOf(saved)) ? tidy(graphOf(saved), "across") : graphOf(saved);
@@ -250,10 +172,12 @@ function Designer({ id }: { id: string }) {
   };
 
   const askAlfie = () => {
-    const bot = bots.find((b) => b.name.toLowerCase() === "alfie") ?? bots[0];
+    // Only a bot on the flow's own computer can change it.
+    const near = bots.filter((b) => hostOfId(b.id, null) === hostOfId(workflow.id, null));
+    const bot = near.find((b) => b.name.toLowerCase() === "alfie") ?? near[0];
     if (!bot) return;
     void attempt(api.mainChat(bot.id)).then((chatId) => {
-      if (chatId) openChat(chatId, { draft: `Change my workflow "${workflow.name}" (id ${workflow.id}): ` }, { main: true });
+      if (chatId) openChat(chatId, { draft: `Change my flow "${workflow.name}" (workflow ${ownFlowId(workflow.id)}): ` }, { main: true });
     });
   };
 
@@ -266,7 +190,7 @@ function Designer({ id }: { id: string }) {
   const onMore = (action: string) => {
     if (action === "rename")
       prompt.ask({
-        title: "Rename workflow",
+        title: "Rename flow",
         value: workflow.name,
         max: 80,
         onSubmit: (name) => void attempt(api.workflowUpdate(workflow.id, { name }), "Renamed"),
@@ -283,10 +207,10 @@ function Designer({ id }: { id: string }) {
           text: "Delete",
           style: "destructive",
           onPress: () =>
-            void attempt(api.workflowDelete(workflow.id), "Workflow deleted").then((ok) => {
+            void attempt(api.workflowDelete(workflow.id), "Flow deleted").then((ok) => {
               if (!ok) return;
               setLeaving(true);
-              setTimeout(() => router.back(), 0);
+              setTimeout(() => router.dismissTo("/work/routines"), 0);
             }),
         },
       ]);
@@ -294,49 +218,32 @@ function Designer({ id }: { id: string }) {
 
   const triggers = draft.nodes.filter((n) => n.kind === "trigger");
   const editingNode = editing ? draft.nodes.find((n) => n.id === editing) ?? null : null;
-  const topPad = hasBackdrop && Platform.OS === "ios" ? headerHeight : 0;
   const sidePad = { paddingLeft: space.lg + (shape.wide ? 0 : insets.left), paddingRight: space.lg + (shape.wide ? 0 : insets.right) };
 
-  const headerRight = () => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-      {dirty && editable && <Button title="Save" size="sm" loading={saving} onPress={() => void save()} />}
+  const actions = (
+    <>
+      {dirty && editable && <Pill title="Save" solid={solid} on={on} busy={saving} onPress={() => void save()} />}
+      <IconButton
+        icon={view === "canvas" ? List : LayoutGrid}
+        label={view === "canvas" ? "Show as a list" : "Show on a canvas"}
+        variant="soft"
+        size={FACE_TOUCH}
+        onPress={() => {
+          haptic.select();
+          setChosen(view === "canvas" ? "flow" : "canvas");
+        }}
+      />
       {more.length > 0 && (
         <MenuView title={workflow.name} actions={more} onPressAction={({ nativeEvent }) => onMore(nativeEvent.event)}>
-          <View accessible accessibilityRole="button" accessibilityLabel="More" style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}>
+          <View accessible accessibilityRole="button" accessibilityLabel="More" style={{ width: FACE_TOUCH, height: FACE_TOUCH, alignItems: "center", justifyContent: "center" }}>
             <Ellipsis size={22} color={colors.ink} />
           </View>
         </MenuView>
       )}
-    </View>
+    </>
   );
 
-  const toolbar = (
-    <View style={[{ paddingTop: topPad + space.sm, paddingBottom: space.sm, gap: space.sm }, sidePad]}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        <T variant="title1" weight="700" numberOfLines={1} style={{ flex: 1 }} accessibilityRole="header">
-          {workflow.name}
-        </T>
-        {tab === "design" && (
-          <IconButton
-            icon={view === "canvas" ? List : LayoutGrid}
-            label={view === "canvas" ? "Show as a list" : "Show on a canvas"}
-            variant="soft"
-            size={36}
-            onPress={() => {
-              haptic.select();
-              setChosen(view === "canvas" ? "flow" : "canvas");
-            }}
-          />
-        )}
-      </View>
-      <Segmented options={[{ value: "design", label: "Design" }, { value: "runs", label: runs.length ? `Runs · ${runs.length}` : "Runs" }]} value={tab} onChange={(next) => {
-        if (next === "design") focusRun(undefined);
-        setTab(next);
-      }} />
-    </View>
-  );
-
-  const footer = tab === "design" && (
+  const footer = (
     <View style={[{ flexDirection: "row", alignItems: "center", gap: space.md, paddingTop: space.sm, paddingBottom: Math.max(insets.bottom, space.md), borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: hasBackdrop ? tint(colors.surface, 0.92) : colors.surface }, sidePad]}>
       <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm }}>
         <Switch
@@ -344,7 +251,7 @@ function Designer({ id }: { id: string }) {
           disabled={!canEdit}
           onValueChange={(next) => {
             haptic.select();
-            void attempt(next ? api.workflowResume(workflow.id) : api.workflowPause(workflow.id), next ? "Workflow on" : "Workflow paused");
+            void attempt(next ? api.workflowResume(workflow.id) : api.workflowPause(workflow.id), next ? "On" : "Paused");
           }}
           {...switchColors(colors, workflow.enabled)}
           accessibilityLabel={workflow.enabled ? "On" : "Paused"}
@@ -354,14 +261,15 @@ function Designer({ id }: { id: string }) {
         </T>
       </View>
       {canUse && (
-        <Button
+        <Pill
           title="Run now"
           icon={Play}
-          size="md"
+          solid={solid}
+          on={on}
           disabled={dirty}
           onPress={() =>
-            void attempt(api.workflowRun(workflow.id), "Workflow started").then((run) => {
-              if (run) setTab("runs");
+            void attempt(api.workflowRun(workflow.id), "Running now").then((run) => {
+              if (run) leaveFacePage();
             })
           }
         />
@@ -370,13 +278,8 @@ function Designer({ id }: { id: string }) {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
-      {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <Stack.Screen options={{ headerRight }} />
-      {toolbar}
-      {tab === "runs" ? (
-        <RunsView workflow={workflow} runs={runs} nodes={draft.nodes} canUse={canUse} canApprove={canApprove} canManage={canEdit} isOwner={isOwner} runId={runId} />
-      ) : view === "canvas" ? (
+    <FacePage title={workflow.name} accent={accent} actions={actions} scroll={false}>
+      {view === "canvas" ? (
         <Canvas
           graph={draft}
           analysis={analysis}
@@ -391,7 +294,7 @@ function Designer({ id }: { id: string }) {
       ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={[{ paddingTop: space.sm, paddingBottom: space.xxl, gap: space.md }, sidePad, { maxWidth: 720, width: "100%", alignSelf: "center" }]}>
           {issues.length > 0 && <Issues issues={issues} onOpen={setEditing} />}
-          <Label>{triggers.length > 1 ? "Starts when any of these happen" : "Starts when"}</Label>
+          <Heading>{triggers.length > 1 ? "Starts when any of these happen" : "Starts when"}</Heading>
           {triggers.map((t) => (
             <StepCard key={t.id} node={t} caption={summary(t, botName)} problems={0} onPress={() => setEditing(t.id)} />
           ))}
@@ -406,7 +309,7 @@ function Designer({ id }: { id: string }) {
           {triggers[0] && <Flow items={flowFrom(draft, triggers[0].id, "default")} graph={draft} analysis={analysis} botName={botName} editable={editable} onOpen={setEditing} onAdd={(from, branch) => setAdding({ from, branch })} />}
           {orphans(draft).length > 0 && (
             <>
-              <Label>Not connected</Label>
+              <Heading>Not connected</Heading>
               {orphans(draft).map((n) => (
                 <StepCard key={n.id} node={n} caption={summary(n, botName)} problems={1} onPress={() => setEditing(n.id)} />
               ))}
@@ -430,12 +333,12 @@ function Designer({ id }: { id: string }) {
         onClose={() => setEditing(null)}
         onReplayed={() => {
           setEditing(null);
-          setTab("runs");
+          leaveFacePage();
         }}
       />
       <AddSheet adding={adding} isOwner={isOwner} onStep={add} onTrigger={addTriggerOf} onClose={() => setAdding(null)} />
       {prompt.node}
-    </View>
+    </FacePage>
   );
 }
 
