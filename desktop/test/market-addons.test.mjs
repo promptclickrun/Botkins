@@ -2,6 +2,7 @@
 // bots, a connection that failed, a sign-in that was interrupted, and removal.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { ADDON_KINDS, addonsOf, appBotChanges, flowAddon, needsPerson, pluginAddon, serverAddon, whoGets } from "../src/shared/addons.ts";
 import { flowTemplates } from "../src/shared/flowTemplates.ts";
 import { marketCategories, resolveMarketView } from "../src/marketLogic.ts";
@@ -100,6 +101,12 @@ test("a flow whose bot is gone asks for one; the ready-made flows run on the cho
   assert.deepEqual([lost.who, lost.state, needsPerson(lost)], ["Its bot was removed", "Choose a bot", true]);
   const templates = flowTemplates([bots[0]]);
   assert.ok(templates.length >= 3);
+  // New flow and Marketplace offer this one list, and add a flow that needs a choice paused.
+  assert.ok(templates.some((template) => template.setUp) && templates.some((template) => !template.setUp));
+  for (const [file, rule] of [["Workflows.tsx", "enabled: !tpl.setUp"], ["MarketFlows.tsx", "enabled: !template.setUp"]]) {
+    const source = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
+    assert.ok(source.includes('from "./shared/flowTemplates"') && source.includes(rule), file);
+  }
   for (const template of templates) {
     const built = template.build();
     const ids = new Set(built.nodes.map((node) => node.id));
