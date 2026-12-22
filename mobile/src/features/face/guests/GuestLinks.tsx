@@ -8,14 +8,14 @@ import { AccessibilityInfo, Share, View } from "react-native";
 import { api } from "@/state/link";
 import { Badge, Button, Chip, Field, Loading, radius, space, T, Tap, useTheme } from "@/ui";
 import {
-  GUEST_ACCESS, GUEST_DAY, GUEST_DAYS, GUEST_EXPIRY, GUEST_NAME_MAX, guestLinkDetail, guestLinkName, previewCounts,
+  GUEST_ACCESS, GUEST_DAY, GUEST_DAYS, GUEST_EXPIRY, GUEST_NAME_MAX, GUEST_RENEW, guestLinkDetail, guestLinkName, previewCounts,
   type GuestAccess, type GuestLink, type GuestPreview, type MadeGuestLink,
 } from "../../../../../desktop/src/shared/guests";
 import { FacePage, leaveFacePage } from "../FacePage";
 import { FACE_TOUCH, useFaceType } from "../tokens";
 import { loadGuestLinks, useGuestLinks } from "./useGuestLinks";
 
-type Place = { at: "list" | "new" } | { at: "edit"; link: GuestLink } | { at: "made"; made: MadeGuestLink } | { at: "preview"; view: GuestPreview; from: Place };
+type Place = { at: "list" | "new" } | { at: "edit" | "renew"; link: GuestLink } | { at: "made"; made: MadeGuestLink } | { at: "preview"; view: GuestPreview; from: Place };
 const said = (error: unknown) => (error instanceof Error && error.message) || "That didn't work. Try again.";
 
 export default function GuestLinks() {
@@ -68,9 +68,10 @@ export default function GuestLinks() {
     }
     return { at: "made", made: await api.createGuestLink(id, patch) };
   });
+  const renew = (link: GuestLink) => run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }));
   const preview = () => run("preview", async () => ({ at: "preview", view: await api.previewGuests(id), from: place }));
   const back = place.at === "preview" ? () => go(place.from) : chosen && place.at !== "list" && list?.links.length ? () => go({ at: "list" }) : leaveFacePage;
-  const title = { list: "Guest links", new: "New guest link", edit: "Edit guest link", made: "Your guest link", preview: "What a guest sees" }[place.at];
+  const title = { list: "Guest links", new: "New guest link", edit: "Edit guest link", renew: "Make a new address?", made: "Your guest link", preview: "What a guest sees" }[place.at];
   const heading = (text: string) => <T accessibilityRole="header" style={[faceType.title, { fontSize: 20, lineHeight: 24 }]}>{text}</T>;
   const card = { backgroundColor: colors.raised, borderRadius: radius.lg, padding: space.lg, gap: space.sm } as const;
 
@@ -93,15 +94,20 @@ export default function GuestLinks() {
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
                   {link.state === "on" ? (
                     <>
-                      {link.waiting && <Button size="sm" title="Get link" accessibilityLabel={"Get the link for " + guestLinkName(link)} disabled={!!busy || !list.ready}
-                        onPress={() => void run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }))} />}
+                      {link.waiting ? (
+                        <Button size="sm" title="Get link" accessibilityLabel={"Get the link for " + guestLinkName(link)} disabled={!!busy || !list.ready} onPress={() => void renew(link)} />
+                      ) : (
+                        // Only a working address has something to lose, so only that one is asked about first.
+                        <Button size="sm" variant="secondary" title="New link" accessibilityLabel={"Make a new link for " + guestLinkName(link)} disabled={!!busy || !list.ready}
+                          onPress={() => (link.moved ? void renew(link) : go({ at: "renew", link }))} />
+                      )}
                       <Button size="sm" variant="secondary" title="Edit" accessibilityLabel={"Edit " + guestLinkName(link)} disabled={!!busy} onPress={() => fill(link)} />
                       <Button size="sm" variant="danger" title="Turn off" accessibilityLabel={"Turn off " + guestLinkName(link)} loading={busy === link.id} disabled={!!busy}
                         onPress={() => void run(link.id, async () => void (await api.turnOffGuestLink(id, link.id)))} />
                     </>
                   ) : (
                     <Button size="sm" variant="secondary" title="New link" accessibilityLabel={"Make a new link for " + guestLinkName(link)} loading={busy === link.id} disabled={!!busy || !list.ready}
-                      onPress={() => void run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }))} />
+                      onPress={() => void renew(link)} />
                   )}
                 </View>
               </View>
@@ -140,6 +146,13 @@ export default function GuestLinks() {
             <Button wide wrapLabel title={place.at === "edit" ? "Save" : "Make link"} loading={busy === "save"} disabled={!!busy || (place.at === "new" && !list.ready)} onPress={() => void save()} />
             <Button wide wrapLabel variant="secondary" icon={Eye} title="Preview what they see" loading={busy === "preview"} disabled={!!busy} onPress={() => void preview()} />
           </View>
+        </>
+      )}
+
+      {place.at === "renew" && (
+        <>
+          <T>{guestLinkName(place.link)}: {GUEST_RENEW}</T>
+          <Button wide wrapLabel title="New address" loading={busy === place.link.id} disabled={!!busy || !list.ready} onPress={() => void renew(place.link)} />
         </>
       )}
 

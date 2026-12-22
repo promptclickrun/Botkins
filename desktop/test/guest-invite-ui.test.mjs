@@ -129,8 +129,19 @@ test("Invite > Guest link: make, copy once, preview, edit and turn off", { timeo
   await page.setViewportSize({ width: 420, height: 720 });
   assert.ok(await page.evaluate(() => document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth));
   await shot("owner-list");
+  // A working link gets a new address only after the owner has read what that ends.
+  await button("Make a new link for Maya").click();
+  await dialog.getByText(/The old address stops working at once/).waitFor();
+  await shot("owner-new-address");
+  await button("Back").click();
+  assert.equal(calls.at(-1)[0], "updateGuestLink");
+  await button("Make a new link for Maya").click();
+  await button("New address").click();
+  await dialog.getByRole("heading", { name: "Your guest link" }).waitFor();
+  assert.deepEqual(calls.at(-1), ["renewGuestLink", "shop", "l0"]);
+  await button("Back").click();
   await button("Turn off Maya").click();
-  await button("Make a new link for Maya").waitFor();
+  await dialog.getByText(/turned off/).waitFor();
   assert.deepEqual(calls.at(-1), ["turnOffGuestLink", "shop", "l0"]);
   assert.equal(await page.locator("output").textContent(), "", "a guest whose link is off is no member");
 

@@ -2361,8 +2361,7 @@ export class Workspace {
     const main = chat?.approval == null && chat?.schedules?.some((s) => s.routine && s.proactive)
       ? findMainChat(this.state.chats, chat.botId, chat.createdBy ?? "owner") : null;
     const raw = chat?.approval ?? main?.approval ?? this.state.settings.approval;
-    // A guest wrote here: a bot that reads them asks the owner before it acts (desktop/guests.mjs).
-    if (!chat?.channel) return raw !== "read" && this.guests?.tainted(chat) ? "ask" : raw;
+    if (!chat?.channel) return raw;
     const profile = this.channels?.toolProfileForChat(chat) ?? "restricted";
     return effectiveChannelApproval(raw, profile);
   }
@@ -2637,8 +2636,6 @@ export class Workspace {
     // bot, marked as the agent's (desktop/team-turn.mjs), never a command run here in the owner's name.
     const agentSent = agentOriginOf(options);
     if (agentSent) context.agentOrigin = agentSent;
-    // Work a bot hands on from a channel with guests brings their words along (desktop/guests.mjs).
-    if (chat) for (const source of [from, handoffFrom]) this.guests?.follow(chat, source);
     if (chat && !agentSent && !context.goalRevision && GOAL_COMMAND.test(prompt.trim())) return this.runGoalCommand(chat, prompt, options);
     if (chat?.main && !agentSent && MAIN_RESET.test(prompt.trim())) return this.changeMainFork(chat.id, "reset", undefined, undefined, author?.memberId ?? "owner");
     if (chat && !agentSent && RELOAD_TOOLS.test(prompt.trim())) return this.reloadTools(chat.id);
@@ -8473,6 +8470,8 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
+      // A guest wrote here once (continuity-guard.mjs isPrivateChatOf), so this bot's turn is no private one either.
+      ...(chat.hadGuest && { hadGuest: true }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: chat.fastMode,
       botModel: this.speakerDefault(chat, bot),
@@ -8588,6 +8587,8 @@ export class Workspace {
       approval: chat.approval,
       ...(chat.createdBy !== undefined && { createdBy: chat.createdBy }),
       ...(chat.channel && { channel: chat.channel }),
+      // A guest wrote here once (continuity-guard.mjs isPrivateChatOf), so this bot's turn is no private one either.
+      ...(chat.hadGuest && { hadGuest: true }),
       messages: member.restartSession ? chat.messages : chat.messages.filter((m) => m.botId === bot.id),
       fastMode: from.fastMode,
       botModel: this.speakerDefault(chat, bot, from) ?? from.global,

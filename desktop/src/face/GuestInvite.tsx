@@ -3,7 +3,7 @@
 import { Check, ChevronLeft, Copy, Eye, Link, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  GUEST_ACCESS, GUEST_DAY, GUEST_DAYS, GUEST_EXPIRY, GUEST_NAME_MAX, guestLinkDetail, guestLinkName, guestMembers, previewCounts,
+  GUEST_ACCESS, GUEST_DAY, GUEST_DAYS, GUEST_EXPIRY, GUEST_NAME_MAX, GUEST_RENEW, guestLinkDetail, guestLinkName, guestMembers, previewCounts,
   type GuestAccess, type GuestLink, type GuestLinks, type GuestPreview, type MadeGuestLink,
 } from "../shared/guests";
 import "./guests.css";
@@ -62,7 +62,7 @@ export function GuestInvite({ channel }: { channel: { id: string; name: string }
   );
 }
 
-type Place = "list" | "new" | "preview" | { edit: GuestLink } | { made: MadeGuestLink };
+type Place = "list" | "new" | "preview" | { edit: GuestLink } | { renew: GuestLink } | { made: MadeGuestLink };
 
 export function GuestDialog({ channel, list, close }: { channel: { id: string; name: string }; list: GuestLinks; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -126,8 +126,12 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
   };
   const editing = typeof place === "object" && "edit" in place ? place.edit : undefined;
   const made = typeof place === "object" && "made" in place ? place.made : undefined;
-  const title = made ? "Your guest link" : editing ? "Edit guest link" : place === "preview" ? "What a guest sees" : place === "new" ? "New guest link" : "Guest links";
-  const back = place === "preview" ? () => go(from) : (place === "new" || editing || made) && list.links.length ? () => go("list") : undefined;
+  const renewing = typeof place === "object" && "renew" in place ? place.renew : undefined;
+  const renew = (link: GuestLink) => run(link.id, async () => ({ made: await api.renewGuestLink(channel.id, link.id) }));
+  /** Only a working address has something to lose, so only that one is asked about first. */
+  const fromRow = (link: GuestLink) => link.state === "on" && !link.waiting && !link.moved ? go({ renew: link }) : void renew(link);
+  const title = made ? "Your guest link" : renewing ? "Make a new address?" : editing ? "Edit guest link" : place === "preview" ? "What a guest sees" : place === "new" ? "New guest link" : "Guest links";
+  const back = place === "preview" ? () => go(from) : (place === "new" || editing || renewing || made) && list.links.length ? () => go("list") : undefined;
 
   // Shown over everything by showModal, and still inside the page, whose type and color it wears.
   return (
@@ -140,6 +144,7 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
         <p className="guest-note" role="status">Guests reach this computer through the relay, and it is off. Turn on the relay in Settings to share a link. Links you already sent work again when it is on.</p>
       )}
       {made ? <Made made={made} channel={channel.name} />
+        : renewing ? <p>{guestLinkName(renewing)}: {GUEST_RENEW}</p>
         : place === "preview" ? <Preview channel={channel.id} />
         : place === "list" ? (
           <ul className="guest-links">
@@ -149,11 +154,9 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
                   <strong>{guestLinkName(link)}</strong>
                   <small>{guestLinkDetail(link, now)}{link.moved ? " · needs a new address" : ""}</small>
                 </div>
-                {link.state === "on" && link.waiting && <button type="button" className="guest-quiet" disabled={!!busy || !list.ready} aria-label={"Get the link for " + guestLinkName(link)} onClick={() => void run(link.id, async () => ({ made: await api.renewGuestLink(channel.id, link.id) }))}>Get link</button>}
+                <button type="button" className="guest-quiet" disabled={!!busy || !list.ready} aria-label={(link.state === "on" && link.waiting ? "Get the link for " : "Make a new link for ") + guestLinkName(link)} onClick={() => fromRow(link)}>{link.state === "on" && link.waiting ? "Get link" : "New link"}</button>
                 {link.state === "on" && <button type="button" className="guest-quiet" disabled={!!busy} aria-label={"Edit " + guestLinkName(link)} onClick={() => edit(link)}>Edit</button>}
-                {link.state === "on"
-                  ? <button type="button" className="guest-off" disabled={!!busy} aria-label={"Turn off " + guestLinkName(link)} onClick={() => void run(link.id, async () => void (await api.turnOffGuestLink(channel.id, link.id)))}>{busy === link.id ? "Turning off…" : "Turn off"}</button>
-                  : <button type="button" className="guest-quiet" disabled={!!busy || !list.ready} aria-label={"Make a new link for " + guestLinkName(link)} onClick={() => void run(link.id, async () => ({ made: await api.renewGuestLink(channel.id, link.id) }))}>New link</button>}
+                {link.state === "on" && <button type="button" className="guest-off" disabled={!!busy} aria-label={"Turn off " + guestLinkName(link)} onClick={() => void run(link.id, async () => void (await api.turnOffGuestLink(channel.id, link.id)))}>{busy === link.id ? "Turning off…" : "Turn off"}</button>}
               </li>
             ))}
           </ul>
@@ -182,9 +185,10 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
         )}
       {refused && <p className="guest-refused" role="alert">{refused}</p>}
       <div className="guest-actions">
-        {place !== "preview" && !made && <button type="button" className="face-pill" disabled={!!busy} onClick={() => { setFrom(place); go("preview"); }}><Eye size={16} aria-hidden="true" />Preview</button>}
+        {place !== "preview" && !made && !renewing && <button type="button" className="face-pill" disabled={!!busy} onClick={() => { setFrom(place); go("preview"); }}><Eye size={16} aria-hidden="true" />Preview</button>}
         <span />
         <button type="button" className="face-pill" disabled={!!busy} onClick={close}>{made || place === "list" || place === "preview" ? "Done" : "Cancel"}</button>
+        {renewing && <button type="button" className="face-pill" data-primary="" disabled={!!busy || !list.ready} onClick={() => void renew(renewing)}>{busy ? "Making…" : "New address"}</button>}
         {place === "list" && <button type="button" className="face-pill" data-primary="" disabled={!!busy || !list.ready} onClick={fresh}><Plus size={16} aria-hidden="true" />New link</button>}
         {(place === "new" || editing) && <button type="submit" form="guest-form" className="face-pill" data-primary="" disabled={!!busy || (!editing && !list.ready)}>{busy ? "Saving…" : editing ? "Save" : "Make link"}</button>}
       </div>

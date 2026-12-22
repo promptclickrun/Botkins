@@ -10,7 +10,7 @@
 // What needs more than an answer goes to the owner as a question (`askOwner`).
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { chunk, fileDetails } from "./artifact-files.mjs";
 import { writeFileAtomicIfChanged } from "./atomic-write.mjs";
 import { isBackgroundTurn } from "./background-sync.mjs";
@@ -37,6 +37,7 @@ const FILE_MAX = 25 * 1024 * 1024; // what a guest may download
 const UPLOAD_MAX = 10 * 1024 * 1024;
 const UPLOADS_MAX = 50 * 1024 * 1024; // for one link
 const PER_MESSAGE = 5;
+export const UPLOAD_IDLE = 30 * 60_000; // a file nobody sent goes after this long without a word about it
 const CHUNK = 256 * 1024;
 const SENDS = { count: 20, window: 10 * 60_000 };
 const REPLIES = { count: 60, window: 60 * 60_000 }; // one link's bot replies: each costs the owner a model call
@@ -52,7 +53,10 @@ const same = (a, b) => typeof a === "string" && typeof b === "string" && a.lengt
 const fold = (value) => String(value ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const guestLink = /https?:\/\/[^\s<>()"']+\/g#[^\s<>()"']+/gi;
 
-/** A refusal the guest's page has words for. `code`: off, expired, gone, full, name, read, slow, busy, bad. */
+/**
+ * A refusal the guest's page has words for. `code`: off, expired, archived, gone, full, name, read, slow, busy, bad, or
+ * files: what was uploaded is not here any more, so it has to be uploaded again.
+ */
 export class GuestRefusal extends Error {
   constructor(code, message) {
     super(message ?? code);
@@ -91,7 +95,7 @@ export class Guests {
     this.address = null; // where a link points: { url, room, key }. The link says it (link/guests.mjs) and it is kept; null while the relay is off.
     this.waiting = new Set();
     this.sent = new Map(); // a guest's last message ids, so one sent again after a lost answer is not said twice
-    this.uploads = new Map(); // upload id → { linkId, guestId, path, name, size, done }
+    this.uploads = new Map(); // not sent yet: upload id → { linkId, guestId, path, name, size, done, at }
     this.rates = new Map();
     this.links = [];
     try {
@@ -104,6 +108,7 @@ export class Guests {
       // Unreadable means nobody gets in. Say it: the owner's links are gone.
       console.error("Guest links could not be read:", error.message);
     }
+    this.dropLeftovers();
     this.prune();
   }
 
@@ -115,19 +120,33 @@ export class Guests {
   prune() {
     const before = this.links.length;
     const cutoff = this.now() - KEEP_ENDED;
-    this.links = this.links.filter((l) => {
-      const keep = (l.off ?? l.expiresAt) > cutoff;
-      if (!keep) rmSync(this.folder(l.id), { recursive: true, force: true });
-      return keep;
-    });
+    // The files its guests sent stay: they are in the channel's conversation.
+    this.links = this.links.filter((l) => (l.off ?? l.expiresAt) > cutoff);
     if (this.links.length !== before) this.save();
   }
   folder(linkId) { return join(this.ws.dir, "guests", linkId); }
   state(link) { return link.off ? "off" : link.expiresAt <= this.now() ? "expired" : "on"; }
+  /** Why nobody gets in through this link now, or "". An archived channel lets its guests in again once it is back. */
+  closed(link) {
+    const channel = channelOf(this.ws, link.ref);
+    if (!channel) return "gone";
+    const state = this.state(link);
+    return state !== "on" ? state : channel.chat?.archived ? "archived" : "";
+  }
   channel(ref) {
     const channel = channelOf(this.ws, ref);
     if (!channel) throw new Error("This channel no longer exists.");
     return channel;
+  }
+  /** A channel guests can join now: its conversation is there from the start, so the preview and the guest see the same one. */
+  openChannel(ref) {
+    const channel = this.channel(ref);
+    if (channel.chat && !(channel.chat.projectChat && channel.project)) {
+      if (channel.chat.archived) throw new Error("This channel is archived. Take it out of the archive to invite guests.");
+      return channel;
+    }
+    this.ws.projects.projectChat(channel.project.id);
+    return this.channel(ref);
   }
   of(ref) {
     const { id } = this.channel(ref);
@@ -148,19 +167,6 @@ export class Guests {
     if (JSON.stringify(next) === JSON.stringify(this.address)) return;
     this.address = next;
     this.save();
-  }
-  /**
-   * Whether a bot that works in this chat has a guest's words in front of it. Its tools then ask every time, for as
-   * long as the chat lasts: its sessions keep what they read. A bot's own view of a channel, and a subagent's, carries
-   * the chat's id, so the answer is the real chat's.
-   */
-  tainted(chat) {
-    const own = chat && this.ws.state.chats.find((c) => c.id === chat.id);
-    return [chat, own].some((c) => c?.hadGuest || c?.guestWords);
-  }
-  /** A bot handed work from one chat to another: a guest's words may have come along. */
-  follow(chat, from) {
-    if (from?.kind === "bot" && from.chatId && from.chatId !== chat.id && this.tainted({ id: from.chatId })) chat.guestWords = true;
   }
 
   // ── The owner's side ──
@@ -194,10 +200,8 @@ export class Guests {
     if (!this.address) throw new Error("Guests reach this computer through the relay, and it is off. Turn on the relay in Settings, then try again.");
   }
   create(ref, input = {}, { byBot = false } = {}) {
-    const channel = this.channel(ref);
     this.reachable();
-    // The conversation a guest joins is there from the start, so the preview and the guest see the same one.
-    if (!channel.chat) this.ws.projects.projectChat(channel.project.id);
+    const channel = this.openChannel(ref);
     if (this.of(ref).filter((l) => this.state(l) === "on").length >= MAX_LINKS) throw new Error("This channel has " + MAX_LINKS + " guest links. Turn one off first.");
     const now = this.now();
     const secret = randomBytes(32).toString("base64url");
@@ -229,6 +233,7 @@ export class Guests {
   renew(ref, id) {
     const link = this.find(ref, id);
     this.reachable();
+    this.openChannel(ref);
     const secret = randomBytes(32).toString("base64url");
     if (this.state(link) !== "on") link.expiresAt = this.now() + DEFAULT_DAYS * DAY;
     delete link.off;
@@ -249,8 +254,9 @@ export class Guests {
     this.ws.notify();
     return this.shown(link);
   }
-  /** A link that ended takes its waiting messages and its running answer with it. */
+  /** A link that ended takes its unsent files, its waiting messages and its running answer with it. */
   dropWork(link) {
+    for (const [id, entry] of [...this.uploads]) if (entry.linkId === link.id) this.dropUpload(link, id);
     const chat = channelOf(this.ws, link.ref)?.chat;
     if (!chat) return;
     const mine = (item) => item?.from?.kind === "guest" && item.from.linkId === link.id;
@@ -274,9 +280,8 @@ export class Guests {
   /** The link behind a request, or the refusal that says why not. */
   live(linkId) {
     const link = this.links.find((l) => l.id === linkId) ?? refuse("gone");
-    if (!channelOf(this.ws, link.ref)) refuse("gone");
-    const state = this.state(link);
-    if (state !== "on") refuse(state);
+    const why = this.closed(link);
+    if (why) refuse(why);
     return link;
   }
   /**
@@ -424,10 +429,10 @@ export class Guests {
       const body = { by, text, at: m.time ?? 0, ...(m.quote && { quote: this.clean(m.quote, 400) }), ...(attached.length && { files: attached }), ...(m.interim && { partial: true }) };
       out.push({ id: this.handle(link, "message", chat.id + ":" + index + ":" + (m.time ?? 0)), v: digest(JSON.stringify(body)).slice(0, 10), ...body });
     }
-    // What this guest sent while a bot was busy. Another guest's waiting message is not shown until it is in.
+    // What this guest sent while a bot was busy, at the time it was sent: the same look twice has to be the same view. Another guest's waiting message is not shown until it is in.
     for (const item of ws.queues.get(chat.id) ?? []) {
       if (item.from?.kind !== "guest" || !guest.id || item.from.id !== guest.id) continue;
-      out.push({ id: this.handle(link, "queued", item.id), v: "q", by: { kind: "guest", name: guest.name, you: true }, text: this.clean(item.text), at: this.now(), waiting: true });
+      out.push({ id: this.handle(link, "queued", item.id), v: "q", by: { kind: "guest", name: guest.name, you: true }, text: this.clean(item.text), at: item.from.at ?? 0, waiting: true });
     }
     return out;
   }
@@ -522,12 +527,14 @@ export class Guests {
     if (typeof data !== "string" || data.length > CHUNK * 1.4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) refuse("bad", "That file can't be sent.");
     const bytes = Buffer.from(data, "base64");
     if (!bytes.length) refuse("bad", "That file is empty.");
+    this.sweepUploads();
     let entry = id === undefined ? null : this.uploads.get(id);
-    if (id !== undefined && (!entry || entry.guestId !== guest.id)) refuse("bad", "Send the file again.");
+    if (id !== undefined && (!entry || entry.guestId !== guest.id || entry.linkId !== link.id)) refuse("files", "Send the file again.");
+    if (entry) entry.at = this.now();
     // A piece whose answer was lost comes again: it is already here.
     if (entry && at + bytes.length === entry.size) return { id, name: entry.name, size: entry.size };
-    if (entry ? entry.done || at !== entry.size : at !== 0) refuse("bad", "Send the file again.");
-    if ((link.bytes ?? 0) + bytes.length > UPLOADS_MAX) refuse("bad", "This link has no room for more files.");
+    if (entry ? entry.done || at !== entry.size : at !== 0) refuse("files", "Send the file again.");
+    if (this.bytesOf(link) + bytes.length > UPLOADS_MAX) refuse("bad", "This link has no room for more files.");
     if ((entry?.size ?? 0) + bytes.length > UPLOAD_MAX) {
       this.dropUpload(link, id);
       refuse("bad", "Files up to 10 MB can be sent.");
@@ -537,24 +544,64 @@ export class Guests {
       id = randomUUID();
       const safe = inertName(name, type);
       // A folder of its own, so the file keeps the name the guest gave it.
-      const folder = join(this.folder(link.id), randomBytes(8).toString("hex"));
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
-      entry = { linkId: link.id, guestId: guest.id, name: safe, path: join(folder, safe), size: 0 };
+      const folder = randomBytes(8).toString("hex");
+      // Written down before the file is there, so a restart finds what was never sent.
+      link.pending = [...(link.pending ?? []), folder];
+      this.save();
+      mkdirSync(join(this.folder(link.id), folder), { recursive: true, mode: 0o700 });
+      entry = { linkId: link.id, guestId: guest.id, name: safe, path: join(this.folder(link.id), folder, safe), size: 0, at: this.now() };
       this.uploads.set(id, entry);
+      this.watchUploads();
     }
     appendFileSync(entry.path, bytes, { mode: 0o600, flag: entry.size ? "a" : "ax" });
     entry.size += bytes.length;
-    link.bytes = (link.bytes ?? 0) + bytes.length;
     entry.done = last === true;
-    if (entry.done) this.save();
     return { id, name: entry.name, size: entry.size };
+  }
+  /** What a link's guests take up: the files they sent (`link.bytes`, kept), and those still on their way. */
+  bytesOf(link) {
+    let total = link.bytes ?? 0;
+    for (const entry of this.uploads.values()) if (entry.linkId === link.id) total += entry.size;
+    return total;
+  }
+  /** Sent, or put back when it could not be: whether a restart may delete an upload's folder. */
+  pend(link, entries, on) {
+    const folders = entries.map((entry) => basename(dirname(entry.path)));
+    link.pending = [...(link.pending ?? []).filter((f) => !folders.includes(f)), ...(on ? folders : [])];
+    if (!link.pending.length) delete link.pending;
+    this.save();
   }
   dropUpload(link, id) {
     const entry = this.uploads.get(id);
     if (!entry) return;
     this.uploads.delete(id);
-    rmSync(entry.path, { force: true });
-    link.bytes = Math.max(0, (link.bytes ?? 0) - entry.size);
+    rmSync(dirname(entry.path), { recursive: true, force: true });
+    this.pend(link, [entry], false);
+  }
+  /** Files nobody sent in time. A page that still wants one uploads it again. */
+  sweepUploads() {
+    for (const [id, entry] of [...this.uploads]) {
+      if (this.now() - entry.at < UPLOAD_IDLE) continue;
+      this.dropUpload(this.links.find((l) => l.id === entry.linkId) ?? { id: entry.linkId }, id);
+    }
+  }
+  watchUploads() {
+    if (this.uploadTimer) return;
+    this.uploadTimer = setTimeout(() => {
+      this.uploadTimer = null;
+      this.sweepUploads();
+      if (this.uploads.size) this.watchUploads();
+    }, UPLOAD_IDLE);
+    this.uploadTimer.unref?.();
+  }
+  /** What was uploaded and not sent when the app last closed. Its pages upload it again. */
+  dropLeftovers() {
+    const left = this.links.filter((l) => l.pending);
+    for (const link of left) {
+      for (const folder of link.pending) if (/^[0-9a-f]{16}$/.test(folder)) rmSync(join(this.folder(link.id), folder), { recursive: true, force: true });
+      delete link.pending;
+    }
+    if (left.length) this.save();
   }
   send(link, guest, { key, text, files, quote }) {
     this.write(link);
@@ -565,28 +612,39 @@ export class Guests {
     const ids = Array.isArray(files) ? files : [];
     if (!said && !ids.length) refuse("bad", "Write a message first.");
     if (ids.length > PER_MESSAGE) refuse("bad", "Attach up to " + PER_MESSAGE + " files.");
-    const attachments = ids.map((id) => {
+    this.sweepUploads();
+    const entries = ids.map((id) => {
       const entry = this.uploads.get(id);
-      if (!entry?.done || entry.guestId !== guest.id || entry.linkId !== link.id || !existsSync(entry.path) || statSync(entry.path).size !== entry.size) refuse("bad", "Attach that file again.");
-      return { path: entry.path, name: entry.name };
+      if (!entry?.done || entry.guestId !== guest.id || entry.linkId !== link.id || !existsSync(entry.path) || statSync(entry.path).size !== entry.size) refuse("files", "Attach that file again.");
+      // Still wanted, also when this send is refused: the next try sends the same upload.
+      entry.at = this.now();
+      return entry;
     });
+    const attachments = entries.map(({ path, name }) => ({ path, name }));
     if (!this.rate("send:" + guest.id, SENDS)) refuse("slow", "You're sending a lot at once. Wait a few minutes.");
     const { chat } = channelOf(this.ws, link.ref);
     if (!chat) refuse("busy", "This channel isn't ready yet.");
     chat.hadGuest = true;
+    // From here the files are the conversation's. Said first: a restart in between may keep a file too many, never delete a sent one.
+    if (entries.length) this.pend(link, entries, false);
     try {
       this.ws.submit(chat.id, said || "(attached " + (ids.length === 1 ? "a file" : ids.length + " files") + ")", {
         delivery: "queue",
-        from: { kind: "guest", id: guest.id, linkId: link.id, name: guest.name },
+        from: { kind: "guest", id: guest.id, linkId: link.id, name: guest.name, at: this.now() },
         ...(attachments.length && { attachments }),
         ...(typeof quote === "string" && quote.trim() && { quote: agentText(quote, 400) }),
       })?.catch?.((error) => console.error("A guest's message:", error.message));
     } catch (error) {
       // The reason may name the owner's own setup, so it stays on this computer.
       console.error("A guest's message was not taken:", error.message);
+      if (entries.length) this.pend(link, entries, true);
       refuse("busy", "The channel can't take a message right now. Try again in a minute.");
     }
     for (const id of ids) this.uploads.delete(id);
+    if (entries.length) {
+      link.bytes = (link.bytes ?? 0) + entries.reduce((sum, entry) => sum + entry.size, 0);
+      this.save();
+    }
     if (typeof key === "string" && key.length <= 64) this.sent.set(guest.id, [...before, key].slice(-20));
     return { sent: true };
   }
@@ -596,7 +654,7 @@ export class Guests {
   /** Who answers: the bots the guest named, up to three, else the one the channel would ask. Nobody once the link has ended. */
   speakers(chat, order, prompt, from) {
     const link = this.links.find((l) => l.id === from.linkId);
-    if (!link || this.state(link) !== "on" || link.access !== "write") return [];
+    if (!link || this.closed(link) || link.access !== "write") return [];
     const named = mentioned(chat, this.ws.state.bots, prompt).filter((b) => !b.hidden);
     return (named.length ? named : order.slice(0, 1)).slice(0, REPLY_BOTS);
   }
@@ -604,7 +662,7 @@ export class Guests {
     const { ws } = this;
     const from = agentOriginOf(task) ?? run.agentOrigin;
     const link = this.links.find((l) => l.id === from?.linkId);
-    if (!link || this.state(link) !== "on") throw new Error("The guest's link has ended.");
+    if (!link || this.closed(link)) throw new Error("The guest's link has ended.");
     if (!this.rate("reply:" + link.id, REPLIES)) throw new Error("This guest link reached its limit of bot replies for the hour.");
     const guest = link.guests.find((g) => g.id === from.id) ?? { id: "", name: from.name };
     const view = this.view(link, guest);
@@ -618,7 +676,7 @@ export class Guests {
       const said = await this.replyWith(ws, choice, {
         instructions: replyInstructions(bot, view), prompt: replyPrompt(bot, view, guest, (page) => this.page(link, page)), timeout: 120_000, signal: controller.signal, botId: bot.id, chatId: chat.id,
       });
-      if (task.stopped || this.state(link) !== "on") return "";
+      if (task.stopped || this.closed(link)) return "";
       const { text, ask } = ownerLine(said);
       const asked = ask && this.askOwner(chat, bot, guest, ask);
       const answer = this.clean(text, 32_000) || (asked ? "I've passed this on to the owner." : "");
@@ -648,15 +706,17 @@ export class Guests {
     const own = () => !task?.from && !task?.author?.memberId && !task?.also?.length && !agentOriginOf(task) && !agentOriginOf(run) && !run?.inbox && !run?.taskId && !run?.taskReviewId &&
       !run?.workflowRunId && !run?.reaction && !run?.coordinatorWake && !run?.widgetId && !run?.recovery?.proactiveCheck && !run?.proactive && !isBackgroundTurn(chat, run) && !task?.unattended && !chat.helper && !chat.channel && !chat.workflowId && !chat.taskId;
     if (!catalog && !own()) return [];
-    // What a bot asks for may come from a page or a message it read. So the owner sees exactly what would be shared, and
-    // says yes in the app itself (interactions.respond), also in a chat that approves everything else.
-    const check = async (title, { name, access: can_, expiresAt }) => {
+    // The chat's own approval mode decides, like any change a bot makes (interactions.permission). Where it asks, the owner
+    // sees exactly what would change. A new link opens nothing until the owner takes its address in the app.
+    const check = async (toolName, ref, title, { name, access: can_, expiresAt }) => {
       const live = () => own() && !task.stopped && !task.ended;
       if (!live()) throw new Error("Only the owner's own request can change who is a guest.");
-      const detail = [name && "For: " + name, "Can: " + (can_ === "write" ? "read and write" : "read only"), "Until: " + new Date(expiresAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }),
+      const preview = [name && "For: " + name, "Can: " + (can_ === "write" ? "read and write" : "read only"), "Until: " + new Date(expiresAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }),
         "Anyone with the link sees this channel's chat, wiki, notes and files, and nothing else."].filter(Boolean).join("\n");
-      const answer = await ws.interactions.request(chat, task, { kind: "permission", review: true, ownerOnly: true, guestShare: true, title, detail });
-      if (!live() || answer.action !== "approve") throw new Error("The owner said no.");
+      const { allow } = await ws.interactions.permission(chat, task, {
+        kind: "custom-tool", toolName, label: "Guest links", title, preview, remember: ["guest links of " + this.channel(ref).title, "guest-links", channelOf(ws, ref).id],
+      });
+      if (!live() || !allow) throw new Error("The owner said no.");
     };
     const here = (channel) => {
       if (channel !== undefined) {
@@ -690,13 +750,13 @@ export class Guests {
         if (!own()) throw new Error("Open a chat of your own to see guests.");
         return { guests: this.list(here(a.channel)).links.map(told) };
       }),
-      tool("guest_invite", "Make a private browser link that lets someone without Botkins into one channel. Do it only when the person asks to invite someone from outside. They confirm it in the app, and get the link itself there: you never see it, so you can't send it to anyone.",
+      tool("guest_invite", "Make a private browser link that lets someone without Botkins into one channel. Do it only when the person asks to invite someone from outside. They get the link itself in the app: you never see it, so you can't send it to anyone.",
         { channel, name: { type: "string", maxLength: 40, description: "Who it is for." }, can, days }, [], false, async (a) => {
           const ref = here(a.channel);
           this.reachable();
           const asked = { name: guestName(a.name), access: access(a.can), expiresAt: expiry(until(a.days), this.now()) };
           const { title } = this.channel(ref);
-          await check("Make a guest link for " + title + "?", asked);
+          await check("guest_invite", ref, "Make a guest link for " + title + "?", asked);
           const { link } = this.create(ref, asked, { byBot: true });
           return { made: told(link), channel: title, next: "The person opens " + title + " > Invite > Guest link and presses Get link, then sends it themselves." };
         }),
@@ -709,7 +769,7 @@ export class Guests {
           }
           const link = this.find(ref, a.id);
           const asked = { name: a.name === undefined ? link.name : guestName(a.name), access: a.can === undefined ? link.access : access(a.can), expiresAt: a.days === undefined ? link.expiresAt : expiry(until(a.days), this.now()) };
-          await check("Change a guest link of " + this.channel(ref).title + "?", asked);
+          await check("guest_change", ref, "Change a guest link of " + this.channel(ref).title + "?", asked);
           return { changed: told(this.update(ref, a.id, { name: asked.name, access: asked.access, ...(a.days !== undefined && { expiresAt: asked.expiresAt }) })) };
         }),
     ];

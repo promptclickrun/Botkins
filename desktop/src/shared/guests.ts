@@ -68,6 +68,8 @@ export function guestTime(at: number, now: number): string {
   return hours < 24 ? hours + (hours === 1 ? " hour ago" : " hours ago") : "on " + date(at, now);
 }
 export const guestLinkName = (link: Pick<GuestLink, "name" | "guests">) => link.guests.map((g) => g.name).join(", ") || link.name || "Guest link";
+/** Before a working link gets a new address: what that ends, and what it keeps. */
+export const GUEST_RENEW = "The old address stops working at once, and pages open with it close. Send the new one to everyone who still needs to get in. They keep their names.";
 /** What a link allows and until when, then when someone last came. */
 export function guestLinkDetail(link: GuestLink, now: number): string {
   const can = link.access === "write" ? "Reads and writes" : "Reads only";

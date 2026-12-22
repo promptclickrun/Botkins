@@ -6,6 +6,7 @@
 import { FACE_BANDS, faceColors } from "../../../desktop/src/shared/face.ts";
 import { faceRoleVars } from "../../../desktop/src/shared/faceTokens.ts";
 import { GuestClient, Offline, parseAddress, Refusal } from "./client";
+import { type Letter, type Picked, post } from "./outbox";
 import { rich } from "./text";
 
 type Look = { head?: string; palette?: string };
@@ -25,7 +26,6 @@ type View = {
 type Place = "chat" | "wiki" | "notes" | "files";
 
 const SWATCHES: Record<string, string> = { terracotta: "#c75e35", honey: "#dfa12e", fern: "#748848", tidepool: "#518477", bluebell: "#738da4", fig: "#946079" };
-const PIECE = 192 * 1024;
 const FILE_MAX = 10 * 1024 * 1024;
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -88,6 +88,7 @@ const retry = (label: string, go: () => void) => el("button", { class: "pill sol
 const ENDED: Record<string, [string, string]> = {
   expired: ["This link has expired", "Guest links last for a set time. Ask the person who sent it for a new one."],
   off: ["This link was turned off", "The channel's owner ended it. If you still need to get in, ask them for a new one."],
+  archived: ["This channel is archived", "The channel's owner put it away. This link works again if they bring it back before it expires."],
   gone: ["This link doesn't work", "It may have been replaced, or part of it was lost on the way. Ask for it again."],
   full: ["This link is full", "It has as many guests as it can take. Ask the person who sent it for another."],
 };
@@ -105,7 +106,7 @@ function ended(code: string) {
   room?.stop();
   room = null;
   const [title, body] = ENDED[code] ?? ENDED.gone!;
-  if (code === "expired" || code === "off") client?.rest();
+  if (code !== "full") client?.rest();
   page(title, body);
 }
 function offline(error: Offline, again: () => void) {
@@ -155,8 +156,7 @@ async function begin() {
 
 /* ------------------------------------------------------------------ the channel */
 
-type Draft = { key: string; text: string; quote?: string; files: Picked[]; state: "sending" | "failed"; why?: string };
-type Picked = { file: File; id?: string; sent: number; error?: string; done?: boolean };
+type Draft = Letter & { state: "sending" | "failed"; why?: string };
 let room: Room | null = null;
 function start() {
   room = new Room();
@@ -227,6 +227,7 @@ class Room {
         this.wake = null;
         continue;
       }
+      const asked = Date.now();
       try {
         const have = Object.fromEntries((this.view?.messages ?? []).map((m) => [m.id, m.v]));
         const next = await client!.call<{ rev: string; view?: View }>("view", { rev: this.rev, have, wait: !!this.rev && !this.away });
@@ -241,6 +242,11 @@ class Room {
           this.draw();
         }
         for (const draft of this.drafts) if (draft.state === "failed" && !draft.why) void this.deliver(draft);
+        // Nothing new, and the computer had no room to let this page wait for it: ask again in a while, not at once.
+        if (!next.view && Date.now() - asked < 1000) {
+          await new Promise<void>((resolve) => { this.wake = resolve; setTimeout(resolve, 5000); });
+          this.wake = null;
+        }
       } catch (error) {
         if (!this.running) return;
         if (error instanceof Refusal && error.code in ENDED) return ended(error.code);
@@ -352,7 +358,18 @@ class Room {
       ...draft.files.map((f) => el("p", { class: "chip" }, icon("file"), f.file.name)),
       el("p", { class: "time", role: "status" }, failed ? draft.why || "Kept. It is sent when the channel is back." : "Sending…",
         failed && draft.why ? el("button", { class: "link", type: "button", onclick: () => void this.deliver(draft) }, "Try again") : null,
-        failed ? el("button", { class: "link", type: "button", onclick: () => { this.drafts = this.drafts.filter((d) => d !== draft); this.field.value ||= draft.text; this.grow(); this.drawLog(); } }, "Edit") : null));
+        failed ? el("button", { class: "link", type: "button", onclick: () => { this.edit(draft); } }, "Edit") : null));
+  }
+  /** A message that wasn't sent goes back to the composer with everything in it, before what is there now. */
+  edit(draft: Draft) {
+    this.drafts = this.drafts.filter((d) => d !== draft);
+    this.field.value = [draft.text, this.field.value].filter(Boolean).join("\n\n");
+    this.picked = [...draft.files, ...this.picked];
+    this.quote ||= draft.quote ?? "";
+    this.grow();
+    this.drawExtras();
+    this.drawLog();
+    this.field.focus();
   }
   chip(file: FileRef) {
     const button = el("button", { class: "chip", type: "button", "aria-label": "Open " + file.name + ", " + sizeOf(file.size) }, icon("file"), el("span", { text: file.name }), el("small", { text: sizeOf(file.size) }));
@@ -491,6 +508,7 @@ class Room {
   submit() {
     const text = this.field.value.trim();
     if (!text && !this.picked.length) return this.field.focus();
+    if (this.picked.length > 5) return this.trouble(new Refusal("bad", "Attach up to 5 files."));
     const draft: Draft = { key: crypto.randomUUID?.() ?? String(Math.random()), text, files: this.picked, state: "sending", ...(this.quote && { quote: this.quote }) };
     this.drafts.push(draft);
     this.picked = [];
@@ -506,29 +524,14 @@ class Room {
     delete draft.why;
     this.drawLog();
     try {
-      for (const one of draft.files) await this.put(one);
-      await client!.call("send", { key: draft.key, text: draft.text, files: draft.files.map((f) => f.id), quote: draft.quote });
+      await post((op, args) => client!.call(op, args), draft);
       this.drafts = this.drafts.filter((d) => d !== draft);
     } catch (error) {
       if (error instanceof Refusal && error.code in ENDED) return ended(error.code);
       draft.state = "failed";
-      if (error instanceof Refusal) {
-        draft.why = error.message || "It wasn't sent.";
-        // The computer may have let the pieces go: they are sent again from the start.
-        for (const one of draft.files) Object.assign(one, { id: undefined, sent: 0, done: false });
-      }
+      if (error instanceof Refusal) draft.why = error.message || "It wasn't sent.";
     }
     if (this.running) this.drawLog();
-  }
-  async put(one: Picked) {
-    while (!one.done) {
-      const bytes = new Uint8Array(await one.file.slice(one.sent, one.sent + PIECE).arrayBuffer());
-      let text = "";
-      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      const last = one.sent + bytes.length >= one.file.size;
-      const { id, size } = await client!.call<{ id: string; size: number }>("upload", { id: one.id, name: one.file.name, type: one.file.type, at: one.sent, data: btoa(text), last });
-      Object.assign(one, { id, sent: size, done: last });
-    }
   }
 }
 

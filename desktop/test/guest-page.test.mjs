@@ -177,7 +177,7 @@ test("a guest opens the link on a phone and on a desktop, reads, asks and attach
 });
 
 test("read only, and every way a link ends while its page is open", { skip, timeout: 120_000 }, async (t) => {
-  const { ws, id, host, go, base, clock, visit, shot } = await world(t);
+  const { ws, id, chat, host, go, base, clock, visit, shot } = await world(t);
   const { url, link } = ws.guests.create(id, { access: "read" });
   const page = await visit(url);
   await join_(page);
@@ -210,6 +210,15 @@ test("read only, and every way a link ends while its page is open", { skip, time
   await shot(page, "phone-off");
   await page.reload();
   await page.getByRole("heading", { name: "This link was turned off" }).waitFor();
+
+  const put = ws.guests.create(id);
+  const archived = await visit(put.url);
+  await join_(archived, "Ari");
+  ws.chat(chat.id).archived = true;
+  ws.guests.wake();
+  await archived.getByRole("heading", { name: "This channel is archived" }).waitFor();
+  await shot(archived, "phone-archived");
+  delete ws.chat(chat.id).archived;
 
   const short = ws.guests.create(id, { expiresAt: Date.now() + DAY });
   clock.ahead = 2 * DAY;

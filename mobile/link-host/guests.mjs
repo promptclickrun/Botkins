@@ -24,7 +24,7 @@ const IDLE = 30 * 60_000;
 const MAX_SESSIONS = 300;
 const PER_GUEST = 6;
 const OPENS = { each: 20, all: 200, window: 60_000 };
-const ENDED = new Set(["off", "expired", "gone"]);
+const ENDED = new Set(["off", "expired", "archived", "gone"]);
 const ID = /^[A-Za-z0-9_-]{16}$/;
 const SESSION = /^[A-Za-z0-9_-]{22}$/;
 const json = (value) => Buffer.from(JSON.stringify(value), "utf8");

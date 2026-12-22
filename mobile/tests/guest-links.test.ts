@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
 import { guestAuthored } from "../link-host/parts.mjs";
 import { GUEST_INFO } from "../link-host/guests.mjs";
-import { INFO, parseAddress } from "../relay/guest/client";
+import { INFO, parseAddress, Refusal } from "../relay/guest/client";
+import { type Letter, post } from "../relay/guest/outbox";
 import { safeUrl } from "../relay/guest/text";
 import { guestLinkDetail, guestMembers, type GuestLink, type GuestPatch } from "../../desktop/src/shared/guests";
 import { guestPage } from "../scripts/build-guest-page.mjs";
@@ -95,6 +96,14 @@ test("the phone makes, previews, changes and turns off a guest link", async () =
   await act(async () => root.root.findAll((n) => (n.type as unknown) === "Tap" && /^Read only/.test(n.props.accessibilityLabel))[0]!.props.onPress());
   await press("Save");
   assert.deepEqual(calls.at(-1), ["update", "shop", "one", { name: "Maya", access: "read" }]);
+  // A working link can get a new address, once the owner has read what that ends.
+  await press("New link");
+  assert.equal(title(), "Make a new address?");
+  assert.match(text(), /The old address stops working at once/);
+  assert.equal(calls.at(-1)![0], "update", "nothing changed yet");
+  await press("New address");
+  assert.deepEqual([calls.at(-1), title()], [["renew", "shop", "one"], "Your guest link"]);
+  await act(async () => root.root.findAll((n) => (n.type as unknown) === "FacePage")[0]!.props.back());
   await press("Turn off");
   assert.deepEqual(calls.at(-1), ["off", "shop", "one"]);
   await press("New link");
@@ -127,4 +136,31 @@ test("the guest page speaks the host's protocol, and opens no unsafe address", (
 
 test("the relay serves the page these sources make", async () => {
   assert.ok(readFileSync(new URL("../relay/src/guest-page.js.txt", import.meta.url), "utf8") === (await guestPage()), "Run: node scripts/build-guest-page.mjs");
+});
+
+test("a refused message keeps its uploads, and only files the computer let go are uploaded again", async () => {
+  const file = new File(["12345"], "a.txt", { type: "text/plain" });
+  const letter = (): Letter => ({ key: "k", text: "Hi", files: [{ file, sent: 0 }, { file, sent: 0 }] });
+  const calls: string[] = [];
+  let refusals: string[] = [];
+  let next = 0;
+  const call = async <T,>(op: string, args: Record<string, unknown>) => {
+    calls.push(op + (op === "send" ? ":" + (args.files as string[]).join() : ""));
+    if (op === "upload") return { id: String(++next), size: 5 } as T;
+    const code = refusals.shift();
+    if (code) throw new Refusal(code);
+    return { sent: true } as T;
+  };
+  const mine = letter();
+  refusals = ["slow", "busy"];
+  await assert.rejects(post(call, mine));
+  await assert.rejects(post(call, mine));
+  await post(call, mine);
+  assert.deepEqual(calls.splice(0), ["upload", "upload", "send:1,2", "send:1,2", "send:1,2"]);
+  refusals = ["files"];
+  await post(call, letter());
+  assert.deepEqual(calls.splice(0), ["upload", "upload", "send:3,4", "upload", "upload", "send:5,6"]);
+  refusals = ["files", "files"];
+  await assert.rejects(post(call, letter()), Refusal);
+  assert.equal(calls.length, 6, "and only once more");
 });

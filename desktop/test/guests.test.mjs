@@ -1,11 +1,11 @@
 // Guest links (desktop/guests.mjs): every limit is the computer's, on every request.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
-import { DAY, Guests, ownerLine, secretHash } from "../desktop/guests.mjs";
+import { DAY, Guests, ownerLine, secretHash, UPLOAD_IDLE } from "../desktop/guests.mjs";
 import { isPrivateChatOf } from "../desktop/continuity-guard.mjs";
 import { GUEST_INFO, GUEST_METHODS, guestArgs, GuestDoor } from "../desktop/link/guests.mjs";
 import { authorize } from "../desktop/link/team.mjs";
@@ -212,13 +212,25 @@ test("a link that expired, was turned off or got a new address stops everyone at
 test("turning a link off drops what its guests had waiting, and stops the answer to them", async (t) => {
   let release;
   const held = new Promise((r) => (release = r));
-  const { ws, id, chat } = setup(t, { reply: () => held });
+  const { ws, id, chat, clock } = setup(t, { reply: () => held });
   const { url, link } = ws.guests.create(id);
   const who = visit(ws, url);
   ws.guests.call(who, "send", { text: "First" });
   ws.guests.call(who, "send", { text: "Second" });
   await tick();
   assert.ok(ws.guests.call(who, "view").view.messages.some((m) => m.text === "Second" && m.waiting));
+  // A page that waits for news keeps waiting: a message in the queue is the same view each time.
+  let looks = 0;
+  const { view } = ws.guests;
+  ws.guests.view = (...args) => (looks++, view.apply(ws.guests, args));
+  const { rev } = ws.guests.call(who, "view");
+  clock.now += 60_000;
+  assert.equal(ws.guests.call(who, "view", { rev }).same, true);
+  looks = 0;
+  let answered = false;
+  const news = ws.guests.door("call", who, "view", { wait: true, rev }).then((reply) => ((answered = true), reply));
+  await tick(600);
+  assert.deepEqual([answered, looks], [false, 1], "it waits instead of answering again and again");
   // "Send now" on the owner's own turn never puts a guest's words into it, nor the other way round.
   const mine = ws.active.get(id);
   let steered = 0;
@@ -229,6 +241,7 @@ test("turning a link off drops what its guests had waiting, and stops the answer
   assert.ok(ws.queues.get(id).some((item) => item.text === "The owner's own"));
   delete mine.deliverSteer;
   ws.guests.turnOff(id, link.id);
+  assert.deepEqual(await news, { refused: "off" });
   release("Too late");
   await settle(ws, id);
   assert.ok(!ws.queues.get(id)?.some((item) => item.from));
@@ -284,47 +297,70 @@ test("what a guest wants done goes to the owner, who alone can answer", async (t
   assert.deepEqual(ownerLine("Hi [[owner: x]] there"), { text: "Hi [[owner: x]] there" });
 });
 
-test("a channel a guest reads is not a private chat, and once they wrote its bots ask first", async (t) => {
+test("a channel a guest wrote in stays out of memory, and keeps the approvals its owner chose", async (t) => {
   const { ws, id, chat } = setup(t);
-  chat.approval = "all";
-  assert.equal(ws.effectiveApproval(chat), "all");
   const { url, link } = ws.guests.create(id);
   assert.deepEqual(ws.chatPeople(id).invited, ["guest:" + link.id]);
   assert.equal(isPrivateChatOf(ws, chat, "owner"), false);
   ws.guests.call(visit(ws, url), "send", { text: "Hi" });
   await settle(ws, id);
-  assert.equal(ws.effectiveApproval(chat), "ask");
-  // A bot's own view of the channel holds none of the guest's messages. It asks all the same, and so do its subagents.
-  const view = { id, botId: "pip", approval: "all", messages: [] };
-  assert.equal(ws.effectiveApproval(view), "ask");
-  // Nothing said "always allow" to before the guest came is allowed now.
+
+  // Approve all asks nothing in the owner's own turns, in the channel, a bot's view of it, or a chat it hands work to.
   const permission = { kind: "shell", title: "Run ls", remember: ["Always", "ls"] };
-  const task = { run: { id: "r", steps: [] }, stopped: false };
-  let asked = 0;
-  ws.interactions.request = async (_chat, _task, shown) => (asked++, assert.equal(shown.remember, null), { action: "approve" });
-  for (const mode of ["all", "ask"]) {
-    chat.approval = mode;
-    await ws.interactions.permission(chat, task, permission);
-  }
-  assert.equal(asked, 2);
-  assert.ok(!chat.approvals?.length);
-  chat.approval = "all";
-  // It stays so however much is said afterwards, and follows work a bot hands to another chat.
-  for (let i = 0; i < 300; i++) chat.messages.push({ role: "user", text: "More", time: i });
-  assert.equal(ws.effectiveApproval(chat), "ask");
+  const task = () => ({ run: { id: "r", steps: [] }, stopped: false });
+  const requests = [];
+  ws.interactions.request = async (_chat, _task, view) => (requests.push(view), { action: "remember" });
   const other = ws.chat(ws.createChat("scout"));
-  other.approval = "all";
-  assert.equal(ws.effectiveApproval(other), "all");
   await ws.send(other.id, "From the channel", { from: { kind: "bot", botId: "pip", name: "Pip", chatId: id, via: "task" } });
-  assert.equal(ws.effectiveApproval(other), "ask");
   await settle(ws, other.id);
-  // Kept with the chat, so a restart forgets none of it.
-  ws.save(false);
-  const { chats } = JSON.parse(JSON.stringify(ws.state));
-  assert.deepEqual([chats.find((c) => c.id === id).hadGuest, chats.find((c) => c.id === other.id).guestWords], [true, true]);
+  for (const each of [chat, { id, botId: "pip", messages: [] }, other]) {
+    each.approval = "all";
+    assert.equal(ws.effectiveApproval(each), "all");
+    assert.deepEqual(await ws.interactions.permission(each, task(), permission), { allow: true });
+  }
+  assert.equal(requests.length, 0);
+  // Ask asks, and what the owner allowed for good stays allowed.
+  chat.approval = "ask";
+  assert.equal((await ws.interactions.permission(chat, task(), permission)).allow, true);
+  assert.equal((await ws.interactions.permission(chat, task(), permission)).allow, true);
+  assert.deepEqual(requests.map((view) => view.remember), ["Always"]);
+  // Work done for the guest is an outside agent's: it asks each time, and nothing is remembered from it.
+  chat.approval = "all";
+  await ws.interactions.permission(chat, { ...task(), agentOrigin: { kind: "guest", id: "g", linkId: link.id, name: "Maya" } }, permission);
+  assert.deepEqual([requests.length, requests[1].remember], [2, null]);
+
   ws.guests.turnOff(id, link.id);
   assert.deepEqual(ws.chatPeople(id).invited, []);
   assert.equal(isPrivateChatOf(ws, chat, "owner"), false, "a guest's words are still in it");
+  // A bot's own view of the channel says so too: that is the chat its turn asks about.
+  const views = [];
+  const { openSession } = ws;
+  ws.openSession = function (view, ...rest) { views.push(view); return openSession.call(this, view, ...rest); };
+  await ws.send(id, "@Pip hello");
+  assert.ok(views.length);
+  for (const view of views) assert.equal(isPrivateChatOf(ws, view, "owner"), false);
+});
+
+test("an archived channel lets no guest in, ends open pages, and opens again when it is back", async (t) => {
+  const { ws, id, chat } = setup(t);
+  const { url, link } = ws.guests.create(id);
+  const who = visit(ws, url);
+  const { rev } = ws.guests.call(who, "view");
+  const waiting = ws.guests.door("call", who, "view", { wait: true, rev });
+  await tick();
+  ws.agents.setChatFlags(id, { archived: true });
+  assert.deepEqual(await waiting, { refused: "archived" });
+  for (const op of ["view", "send", "file", "page", "upload"]) assert.throws(() => ws.guests.call(who, op, { text: "Hi" }), refused("archived"));
+  assert.throws(() => enter(ws, url, { name: "Sam" }), refused("archived"));
+  assert.throws(() => ws.guests.enter({ linkId: link.id, hash: secretHash("guess"), name: "Eve" }), refused("gone"), "a wrong secret learns nothing");
+  assert.throws(() => ws.guests.create(id), /archived/);
+  assert.throws(() => ws.guests.renew(id, link.id), /archived/);
+  assert.equal(chat.messages.length, 0);
+  ws.agents.setChatFlags(id, { archived: false });
+  assert.ok(ws.guests.call(who, "view").view);
+  // A link off while the channel is archived stays off.
+  ws.guests.turnOff(id, link.id);
+  assert.throws(() => ws.guests.call(who, "view"), refused("off"));
 });
 
 test("a guest attaches files of their own, inert and within a limit", async (t) => {
@@ -333,11 +369,12 @@ test("a guest attaches files of their own, inert and within a limit", async (t) 
   const first = ws.guests.call(who, "upload", { name: "../../evil.html", type: "text/html", data: base64("<b>") });
   assert.ok(!first.name.includes("/"));
   assert.equal(ws.guests.call(who, "upload", { id: first.id, at: 0, data: base64("<b>") }).size, 3, "a piece that comes twice is kept once");
-  assert.throws(() => ws.guests.call(who, "send", { files: [first.id] }), refused("bad"), "not finished");
+  assert.throws(() => ws.guests.call(who, "send", { files: [first.id] }), refused("files"), "not finished");
   ws.guests.call(who, "upload", { id: first.id, at: 3, data: base64("hi"), last: true });
   const sam = visit(ws, ws.guests.create(id).url, "Sam");
-  assert.throws(() => ws.guests.call(sam, "send", { files: [first.id] }), refused("bad"), "someone else's file");
-  assert.throws(() => ws.guests.call(who, "send", { files: ["/etc/passwd"] }), refused("bad"));
+  assert.throws(() => ws.guests.call(sam, "send", { files: [first.id] }), refused("files"), "someone else's file");
+  assert.throws(() => ws.guests.call(sam, "upload", { id: first.id, at: 5, data: base64("x") }), refused("files"));
+  assert.throws(() => ws.guests.call(who, "send", { files: ["/etc/passwd"] }), refused("files"));
   ws.guests.call(who, "send", { text: "Here", files: [first.id] });
   await settle(ws, id);
   const [file] = chat.messages.find((m) => m.from).attachments;
@@ -346,6 +383,53 @@ test("a guest attaches files of their own, inert and within a limit", async (t) 
   const big = Buffer.alloc(256 * 1024).toString("base64");
   let part = ws.guests.call(who, "upload", { name: "big.bin", data: big });
   assert.throws(() => { for (let i = 1; i < 60; i++) part = ws.guests.call(who, "upload", { id: part.id, at: part.size, data: big }); }, refused("bad"));
+});
+
+test("files nobody sent go away, give their room back, and stay good while a page still wants them", async (t) => {
+  const { ws, id, clock } = setup(t);
+  const { url, link } = ws.guests.create(id);
+  const who = visit(ws, url);
+  const kept = ws.guests.links[0];
+  const put = (n) => Array.from({ length: n }, (_, i) => ws.guests.call(who, "upload", { name: "f" + i + ".txt", data: base64("12345"), last: true }).id);
+  const onDisk = () => { const dir = join(ws.dir, "guests", link.id); return existsSync(dir) ? readdirSync(dir).length : 0; };
+
+  // A send that is refused keeps its files for the next one: the same five, however often it is tried.
+  const files = put(5);
+  for (let i = 0; i < 4; i++) {
+    assert.throws(() => ws.guests.call(who, "send", { text: "x".repeat(8001), files }), refused("bad"));
+    const { submit } = ws;
+    ws.submit = () => { throw new Error("Up to 20 messages can wait at once."); };
+    assert.throws(() => ws.guests.call(who, "send", { text: "Here", files }), refused("busy"));
+    ws.submit = submit;
+    clock.now += UPLOAD_IDLE - 1;
+  }
+  assert.deepEqual([onDisk(), ws.guests.bytesOf(kept)], [5, 25]);
+  ws.guests.call(who, "send", { text: "Here", files });
+  await settle(ws, id);
+  assert.deepEqual([onDisk(), ws.guests.bytesOf(kept), kept.pending], [5, 25, undefined]);
+
+  // Ten more fill every place. After a while without a word they are gone, and there is room again.
+  const left = put(10);
+  assert.throws(() => put(1), refused("slow"));
+  assert.deepEqual([onDisk(), ws.guests.bytesOf(kept)], [15, 75]);
+  clock.now += UPLOAD_IDLE;
+  assert.throws(() => ws.guests.call(who, "send", { files: left.slice(0, 5) }), refused("files"), "the page is told to upload them again");
+  assert.deepEqual([onDisk(), ws.guests.bytesOf(kept)], [5, 25], "the sent ones stay");
+  assert.equal(put(10).length, 10);
+
+  // The app closed with files unsent: the next start removes those, and never one that was sent.
+  const again = new Guests(ws, { now: () => clock.now });
+  assert.deepEqual([onDisk(), again.bytesOf(again.links[0]), again.links[0].pending], [5, 25, undefined]);
+  // So does turning the link off.
+  ws.guests = again;
+  put(3);
+  assert.equal(onDisk(), 8);
+  again.turnOff(id, link.id);
+  assert.deepEqual([onDisk(), again.uploads.size, again.bytesOf(again.links[0])], [5, 0, 25]);
+  // A link forgotten a month later leaves the channel's own files alone.
+  clock.now += 31 * DAY;
+  assert.equal(again.list(id).links.length, 0);
+  assert.equal(onDisk(), 5);
 });
 
 test("a guest can't flood the channel", async (t) => {
@@ -363,23 +447,20 @@ test("asking the bot makes, changes and turns off the same links, in the owner's
   const bot = ws.bot("pip");
   const tools = (task = {}, run = { id: "r" }) => Object.fromEntries(ws.guests.tools(bot, chat, run, task).map((tool) => [tool.name, async (args) => JSON.parse(await tool.handler(args))]));
   const { guest_invite, guest_links, guest_change } = tools();
-  // The owner sees exactly what would be shared, and only their own app can say yes: not a control socket, not a member.
-  const local = { local: true };
-  const decide = async (answer = { action: "approve", reviewed: true }, responder = local, person = "owner") => {
+  // Where the chat asks, the owner sees exactly what would be shared.
+  const decide = async (action = "approve") => {
     for (let i = 0; i < 100 && !ws.interactions.snapshot().length; i++) await tick(2);
     const [view] = ws.interactions.snapshot();
-    ws.interactions.respond(view.id, answer, true, person, responder);
+    ws.interactions.respond(view.id, { action });
     return view;
   };
-  ws.state.settings.approval = "all";
+  chat.approval = "ask";
   const inviting = guest_invite({ name: "Maya", can: "read", days: 2 });
-  await assert.rejects(decide(undefined, undefined, "m_a"), /Only the owner/);
-  await assert.rejects(decide(undefined, null), /in the app/);
-  await assert.rejects(decide({ action: "approve" }), /Open the app|read first/);
-  assert.equal(ws.guests.list(id).links.length, 0, "nothing is shared before the yes");
+  await tick();
+  assert.equal(ws.guests.list(id).links.length, 0, "nothing is made before the yes");
   const review = await decide();
   assert.match(review.title, /Make a guest link for Shop plans/);
-  assert.match(review.detail, /For: Maya\nCan: read only\nUntil: /);
+  assert.match(review.preview, /For: Maya\nCan: read only\nUntil: /);
   const made = await inviting;
   // The address never reaches the bot, its model or its history: the owner gets it in the app.
   assert.ok(!JSON.stringify(made).includes("/g#"));
@@ -394,7 +475,15 @@ test("asking the bot makes, changes and turns off the same links, in the owner's
   const changing = guest_change({ id: shown.id, can: "write" });
   await decide();
   assert.equal((await changing).changed.can, "read and write");
-  assert.equal(ws.guests.list(id).links[0].access, "write");
+  // Approve all means no prompt, here too. The new link opens nothing until the owner takes its address.
+  chat.approval = "all";
+  const quick = (await guest_invite({ name: "Eve" })).made;
+  assert.equal(ws.interactions.snapshot().length, 0);
+  assert.deepEqual([quick.waiting, ws.guests.list(id).links.length], [true, 2]);
+  assert.equal((await guest_change({ id: quick.id, can: "read" })).changed.can, "read");
+  ws.guests.turnOff(id, quick.id);
+  chat.approval = "ask";
+  assert.equal(ws.guests.list(id).links.find((l) => l.id === shown.id).access, "write");
   assert.equal((await guest_change({ id: shown.id, turn_off: true })).turnedOff.state, "off");
   await assert.rejects(guest_invite({ channel: "Nope" }), /no channel/);
   const guest = { kind: "guest", id: "g", linkId: "l", name: "Maya" };
@@ -405,7 +494,7 @@ test("asking the bot makes, changes and turns off the same links, in the owner's
 
   const refusing = assert.rejects(guest_invite({ name: "Eve" }), /said no/);
   const count = ws.guests.list(id).links.length;
-  await decide({ action: "deny" });
+  await decide("deny");
   await refusing;
   assert.equal(ws.guests.list(id).links.length, count);
 });
