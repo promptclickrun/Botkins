@@ -91,9 +91,6 @@ header.page-head {
   flex: 1 1 320px;
   min-width: 0;
 }
-.page-columns > .main-column {
-  flex: 1.45 1 440px;
-}
 
 /* ---- Groups: a label over a card of rows ----------------------------------------------------- */
 .group-label {

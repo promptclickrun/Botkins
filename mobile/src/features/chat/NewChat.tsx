@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import type { Bot, ChatMode } from "@/link/types";
 import { canUseProject, MODE_LABELS } from "@/features/bots/projectAccess";
-import { inboxChatChoices } from "@/features/home/inbox";
+import { chatChoices } from "@/features/home/chatChoices";
 import { matchScore } from "@/features/home/searchModel";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { FolderChoice } from "../projects/ProjectFolders";
@@ -105,7 +105,7 @@ export default function NewChat() {
   const [kind, setKind] = useState<Kind>("one");
   const unified = useApp(state => state.unified);
   const connected = useApp(state => state.synced && state.link === "online");
-  const choices = useMemo(() => unified && inboxChatChoices(allBots, access), [allBots, access, unified]);
+  const choices = useMemo(() => unified && chatChoices(allBots, access), [allBots, access, unified]);
   const bots = useMemo(() => {
     const shown = choices ? choices[kind] : allBots.filter((bot) => !bot.hidden || bot.id === botId);
     return [...shown].sort((a, b) => Number(b.id === botId) - Number(a.id === botId) || Number(!!b.pinned) - Number(!!a.pinned));

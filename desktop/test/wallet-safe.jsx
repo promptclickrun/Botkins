@@ -5,7 +5,6 @@ import { WalletPanel } from "../src/WalletPanel";
 import { reviewWallet } from "../src/shared/paymentReview";
 import "../src/style.css";
 import "../src/ui.css";
-import "../src/redo.css";
 import "../src/desk/desktop.css";
 const view = {
   review: "offline",

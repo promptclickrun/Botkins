@@ -446,7 +446,7 @@
   color: var(--ink);
   text-transform: none;
 }
-.flows :is(.routine-form, .flow-examples, .cadence-fields, .routine-copy) :is(input:not([type="checkbox"]), textarea, select),
+.flows :is(.routine-form, .flow-examples, .cadence-fields) :is(input:not([type="checkbox"]), textarea, select),
 .flows .routine-followup {
   border: 0;
   border-radius: 16px;

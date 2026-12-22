@@ -841,8 +841,7 @@ article.user a {
   font-weight: 600;
 }
 .preference-section small,
-.thinking-control small,
-.model-save small {
+.thinking-control small {
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }
@@ -869,8 +868,7 @@ article.user a {
   padding: 0 12px;
   background: var(--canvas);
 }
-.preference-section .secondary,
-.model-save {
+.preference-section .secondary {
   justify-self: start;
 }
 .model-picker {
@@ -885,8 +883,7 @@ article.user a {
   border: 1px solid var(--line);
 }
 .thinking-head,
-.thinking-head span,
-.model-save {
+.thinking-head span {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -895,9 +892,6 @@ article.user a {
   justify-content: space-between;
   margin-bottom: 8px;
   font-weight: 600;
-}
-.model-save .primary {
-  margin: 0;
 }
 .conversation,
 .messages,

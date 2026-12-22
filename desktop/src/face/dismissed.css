@@ -1,0 +1,39 @@
+/* Dismiss, Undo and Restore dismissed (Dismissed.tsx), in a bot's list, on a channel's page and in the window's own bar. */
+.face-dismiss {
+  all: unset;
+  display: grid;
+  flex: none;
+  width: var(--face-target, 44px);
+  height: var(--face-target, 44px);
+  place-items: center;
+  border-radius: 50%;
+  color: var(--face-muted, var(--ink-2));
+  cursor: pointer;
+}
+.face-dismiss:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.face-dismissed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 6px;
+  padding: 2px 4px;
+  color: var(--face-muted, var(--ink-2));
+  font-size: calc(13px * var(--text-scale, 1));
+  line-height: 1.4;
+}
+.face-dismissed button {
+  all: unset;
+  box-sizing: border-box;
+  min-height: var(--face-target, 44px);
+  padding: 12px;
+  border-radius: 22px;
+  color: var(--face-accent-text, var(--accent-text));
+  font-weight: 600;
+  cursor: pointer;
+}
+.face-dismissed button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+:is(.face-dismiss, .face-dismissed button):focus-visible {
+  outline: 3px solid var(--face-focus, var(--accent));
+  outline-offset: -3px;
+}

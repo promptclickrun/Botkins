@@ -2,7 +2,12 @@ import React, { useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { applyAppearance } from "../src/appearance";
-import { WorkNeeds } from "../src/WorkBar";
+import { colorOf, lookOf } from "../src/botkins";
+import { attentionOf } from "../src/face/attention";
+import { FaceAttention } from "../src/face/FaceAttention";
+import { faceColors } from "../src/shared/face";
+import { useDismissals } from "../src/useDismissals";
+import { useInboxDay } from "../src/useInboxDay";
 import { WorkerInspectorPanel } from "../src/ChildWork";
 import { WorkerChat } from "../src/WorkerChat";
 import { TaskDrawer } from "../src/TaskDrawer";
@@ -17,7 +22,6 @@ import "../src/ui/liquid-glass/liquid-glass.css";
 import "../src/ui.css";
 import "../src/shell.css";
 import "../src/face/face.css";
-import "../src/redo.css";
 import "../src/desk/desktop.css";
 import "../src/desk/studio.css";
 import "../src/home.css";
@@ -37,6 +41,24 @@ window.theme = (theme, scale = 1) => {
 const root = createRoot(document.getElementById("root"));
 const noop = () => {};
 
+/** Main's own list, above its messages as in ChatView. */
+function MainNeeds({ state, openChat, openTask, fail }) {
+  const dismissals = useDismissals(state, useInboxDay());
+  const { attentionFor, dismissedFor } = attentionOf(state, state.bots, undefined, dismissals.hides);
+  const [bot] = state.bots;
+  return (
+    <div className="face-chat">
+      <div className="chat-main" style={{ height: "100dvh" }}>
+        <div className="messages-wrap" style={{ position: "relative", display: "flex", flex: 1, flexDirection: "column", minHeight: 0 }}>
+          <FaceAttention state={state} bot={bot} items={attentionFor(bot.id)} dismissed={dismissedFor(bot.id)} dismissals={dismissals}
+            colors={faceColors(lookOf(bot), colorOf(bot))} openThread={openChat} openTask={openTask} openFlow={noop} fail={fail} />
+          <div className="messages" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Scene({ initial }) {
   const [spec, setSpec] = useState(initial);
   const [selectedWorker, setSelectedWorker] = useState(initial.worker?.id);
@@ -47,13 +69,7 @@ function Scene({ initial }) {
   const openTask = (t) => window.altEvents.push({ kind: "openTask", id: typeof t === "string" ? t : t?.id });
   const state = spec.state;
 
-  if (spec.host === "workbar") {
-    return (
-      <div className="page work-page" style={{ padding: 12 }}>
-        <WorkNeeds state={state} openChat={openChat} openTask={openTask} fail={fail} />
-      </div>
-    );
-  }
+  if (spec.host === "face-attention") return <MainNeeds state={state} openChat={openChat} openTask={openTask} fail={fail} />;
   if (spec.host === "childwork") {
     return (
       <div className="chat-with-list" style={{ height: "100dvh" }}>

@@ -18,7 +18,7 @@ const quiet = { streams: {}, intents: {}, speakers: {}, requests: [] };
 type Options = {
   bot?: string; from?: string; bots?: object[]; chats?: object[]; context?: object; view?: object; running?: object;
   workers?: object[]; usage?: object[]; can?: string[]; places?: string[]; member?: boolean; arrange?: boolean; viewer?: object | null; ready?: boolean;
-  live?: object; runs?: object[]; model?: object; hostModels?: Record<string, object>; waiting?: string[]; props?: object;
+  live?: object; runs?: object[]; model?: object; hostModels?: Record<string, object>; waiting?: string[]; aside?: string[]; props?: object;
 };
 
 async function open(t: TestContext, options: Options = {}) {
@@ -68,7 +68,7 @@ async function open(t: TestContext, options: Options = {}) {
     },
     "./tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }), useFaceRoles: () => ({ accent: "#b0305a" }) },
     "./FaceAttention": { FaceAttention: "FaceAttention" },
-    "./useFaceAttention": { useFaceAttention: () => ({ bots, attentionFor: (id: string) => (options.waiting?.includes(id) ? [{}] : []) }) },
+    "./useFaceAttention": { useFaceAttention: () => ({ bots, attentionFor: (id: string) => (options.waiting?.includes(id) ? [{}] : []), dismissedFor: (id: string) => (options.aside?.includes(id) ? [{}] : []) }) },
   });
   const screen = await mount(el(FaceProfile, options.props));
   t.after(screen.unmount);
@@ -237,6 +237,7 @@ test("what waits comes before everything, and it closes the profile before it op
   list.props.leave(() => page.calls.push("opened"));
   assert.deepEqual(page.calls, ["back", "opened"]);
   assert.equal((await open(t, { waiting: ["a"] })).all("FaceAttention").length, 0);
+  assert.equal((await open(t, { aside: ["b"] })).all("FaceAttention").length, 1, "kept for Restore dismissed");
 });
 
 test("the primary bot keeps the person's own to-dos", async (t) => {

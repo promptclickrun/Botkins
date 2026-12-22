@@ -41,33 +41,6 @@ export const taskNeedsPerson = (
   return !task.reviewerBotId;
 };
 
-/** The tasks a chip shows, in order. Archived tasks and Epics show under none. Done is newest first; the others go by status, then priority, then the latest change. */
-export function tasksIn<T extends TaskLike>(tasks: T[], view: TaskView): T[] {
-  const shown = tasks.filter((task) => isWorkerTask(task) && VIEW_OF[task.status as TaskStatus] === view);
-  if (view === "done") return shown.sort((a, b) => b.updatedAt - a.updatedAt);
-  return shown.sort(
-    (a, b) => rankOf(a) - rankOf(b) || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.updatedAt - a.updatedAt,
-  );
-}
-
-/** How many tasks each chip holds. */
-export function taskCounts(tasks: TaskLike[]): Record<TaskView, number> {
-  const counts = { active: 0, later: 0, done: 0 };
-  for (const task of tasks) if (isWorkerTask(task)) counts[VIEW_OF[task.status as TaskStatus]]++;
-  return counts;
-}
-
-/** The Tasks page's Active chip in its groups, each already in order. */
-export function activeGroups<T extends TaskLike>(tasks: T[], personId = "owner"): { title: "Needs you" | "Reviewing" | "Working" | "Ready"; tasks: T[] }[] {
-  const active = tasksIn(tasks, "active");
-  return [
-    { title: "Needs you" as const, tasks: active.filter((task) => taskNeedsPerson(task, personId)) },
-    { title: "Reviewing" as const, tasks: active.filter((task) => task.status === "review" && !taskNeedsPerson(task, personId)) },
-    { title: "Working" as const, tasks: active.filter((task) => task.status === "working") },
-    { title: "Ready" as const, tasks: active.filter((task) => task.status === "ready") },
-  ].filter((group) => group.tasks.length);
-}
-
 /**
  * The Tasks page as a pipeline, left to right, the columns of the computer's board: what was put off, what
  * starts when its bot is free, what a bot is on, what its creator bot reviews, and what is done. A task that
@@ -119,29 +92,3 @@ export function partitionEpics<T extends Pick<BotTask, "kind" | "status">>(
   return { open, done, shown: showDone ? [...open, ...done] : open };
 }
 
-/** The routines that run next: on, with a next run, soonest first; at most `count`. */
-export function upNext<R extends { entry: { enabled?: boolean; nextAt: number | null } }>(routines: R[], count: number): R[] {
-  return routines
-    .filter((routine) => routine.entry.enabled !== false && typeof routine.entry.nextAt === "number")
-    .sort((a, b) => (a.entry.nextAt as number) - (b.entry.nextAt as number))
-    .slice(0, count);
-}
-
-/** A project's to-dos as progress: how many are done of all, and the line under its name. */
-export function projectProgress(project: Pick<Project, "todos">): { done: number; total: number; share: number; line: string } {
-  const total = project.todos.length;
-  const done = project.todos.filter((todo) => todo.done).length;
-  return { done, total, share: total ? done / total : 0, line: total ? done + " of " + total + " to-dos" : "No to-dos yet" };
-}
-
-const DAY = 24 * 60 * 60 * 1000;
-const startOfDay = (time: number) => new Date(time).setHours(0, 0, 0, 0);
-
-/** The word under a routine's time in "Up next": "Today", "Tonight" (from 6 PM), "Tomorrow", a weekday within the week, else the date. */
-export function dayWord(time: number, now = Date.now()): string {
-  const days = Math.round((startOfDay(time) - startOfDay(now)) / DAY);
-  if (days <= 0) return new Date(time).getHours() >= 18 ? "Tonight" : "Today";
-  if (days === 1) return "Tomorrow";
-  if (days < 7) return new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(time);
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(time);
-}

@@ -52,7 +52,7 @@ test("A pending plan row opens its exact review chat without ticking the to-do; 
   const todos = Array.from({ length: 80 }, (_, i) => ({ id: String(i), text: `Item ${i} ` + "very long label ".repeat(10), done: false, createdAt: 100 }));
   const request = { id: "r", title: "Choose a finish", chatId: "review", botId: "b" };
   const tasks = [{ todoId: "1", botId: "b", status: "working" }];
-  const props = { project: { ...project, todos }, tasks, bots: [{ id: "b", name: "B" }], synced: true, onTodos: () => calls.push("todos") };
+  const props = { dismissed: [], project: { ...project, todos }, tasks, bots: [{ id: "b", name: "B" }], synced: true, onTodos: () => calls.push("todos") };
   const screen = await mount(el(UpNext, { ...props, waiting: [{ request, todo: todos[0] }] }));
   t.after(screen.unmount);
   const root = screen.root.root;

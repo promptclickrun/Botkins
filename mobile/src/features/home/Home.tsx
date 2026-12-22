@@ -14,6 +14,7 @@ import { openBotChat } from "@/features/chat/open";
 import { useWorkViewers } from "@/features/home/useWorkAccess";
 import { isUnreadChat } from "@/features/chat/unread";
 import { openPlace } from "@/features/all/open";
+import { PLACES } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { HomeAttention } from "@/features/face/FaceAttention";
@@ -102,11 +103,10 @@ export function FirstBot({ canCreate }: { canCreate: boolean }) {
     };
   }, [canImport]);
   if (!canCreate) {
-    const work = places.includes("projects") || places.includes("routines");
-    const wiki = places.includes("wiki");
+    const open = PLACES.find(({ id }) => (id === "projects" || id === "tasks" || id === "routines" || id === "wiki") && places.includes(id));
     return <EmptyState art={<Mascot size={104} state="waiting" />} title="No bots are shared with you"
-      action={work ? "Open Work" : wiki ? "Open Wiki" : "Your access"}
-      onAction={() => work ? openPlace("work") : wiki ? openPlace("wiki") : router.push("/settings/team")} />;
+      action={open ? "Open " + open.title : "Your access"}
+      onAction={() => open ? openPlace(open.id) : router.push("/settings/team")} />;
   }
   if (!found) return <Starters />;
   return (

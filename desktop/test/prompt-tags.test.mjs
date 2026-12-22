@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseSlashInput, slashMenu, slashArgumentHint, insertTag, catalogWithOptions } from "../src/shared/composerSlash.ts";
-import { promptSegments, tagLabels, tagDeletion, deletedTag, referenceLabels } from "../src/shared/promptTags.ts";
+import { promptSegments, tagLabels, tagDeletion, deletedTag, draftWith, referenceLabels } from "../src/shared/promptTags.ts";
 
 const choices = [
   { kind: "Skill", command: "alarm", name: "Alarm", aliases: ["ring"], options: [
@@ -86,5 +86,18 @@ test("Backspace at a picked separator or anywhere in one tag leaves adjacent wor
   assert.equal(deletedTag(text, "Ask @B about #Launch", parts), null);
   for (const draft of ["/alarm set weekday ", "/wake-up", "/tool:search ", "#Launch "]) {
     assert.deepEqual(deletedTag(draft, draft.slice(0, -1), promptSegments(draft, choices, ["#Launch"])), { text: "", caret: 0 });
+  }
+});
+
+test("Ask about this page starts a draft that keeps its page", () => {
+  for (const label of ["Acme Corp", "Q4 plan (draft) & notes", "What's next?", "2026-12 / Roadmap", "Überblick"]) {
+    const mention = { kind: "wiki", path: "projects/acme-corp.md", label };
+    for (const typed of ["", "What changed here?"]) {
+      const draft = draftWith(mention) + typed;
+      assert.equal(draft, "#" + label + " " + typed, "the tag, then a space to go on typing");
+      // Composer.tsx keeps exactly the mentions whose tag it finds in the draft.
+      const tags = tagLabels(promptSegments(draft, choices, referenceLabels([], [mention], [])));
+      assert.deepEqual([mention].filter((m) => tags.includes("#" + m.label)), [mention], label);
+    }
   }
 });

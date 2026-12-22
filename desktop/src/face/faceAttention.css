@@ -34,6 +34,7 @@
 }
 .face-wait { background: var(--face-surface); }
 .face-wait-top { display: flex; align-items: center; }
+.face-wait-top > :last-child:not(.face-wait-head) { margin-right: 6px; }
 .face-wait-head {
   all: unset;
   box-sizing: border-box;
@@ -58,7 +59,6 @@
   flex: none;
   width: var(--face-target);
   height: var(--face-target);
-  margin-right: 6px;
   place-items: center;
   border-radius: 50%;
   cursor: pointer;
@@ -90,6 +90,7 @@
 .face-wait-body .request-controls { margin-top: 12px; }
 :root .face-wait-body :is(.ask-option, .a2ui-qc-option) { justify-content: flex-start; padding-inline: 12px; border-radius: 0; text-align: start; }
 .face-wait-body .inbox-actions { margin: 12px 0 0; }
+.face-wait-body .inbox-actions .btn { min-height: var(--face-target); }
 .face-wait-text {
   max-height: 12lh;
   margin: 0;

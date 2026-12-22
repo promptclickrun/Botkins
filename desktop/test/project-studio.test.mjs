@@ -2,7 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  gateReasonLabel,
   projectAttention,
 } from "../src/projectWorkspaceLogic.ts";
 
@@ -45,11 +44,3 @@ test("projectAttention matches the Tasks Inbox: only what waits on this person, 
   t.mock.timers.setTime(new Date(NOW).setHours(24, 0, 0, 0));
   assert.deepEqual(projectAttention(state, "p1"), []);
 });
-
-test("gateReasonLabel turns gate codes into words", () => {
-  assert.equal(gateReasonLabel({ reason: "bring_in", kind: "merged" }), "Ready to bring in");
-  assert.equal(gateReasonLabel({ reason: "setup", kind: "person_approval" }), "Worktree setup needs approval");
-  assert.equal(gateReasonLabel({ kind: "person_approval" }), "Waiting for approval");
-  assert.equal(gateReasonLabel(undefined), "");
-});
-

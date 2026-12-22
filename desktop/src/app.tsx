@@ -89,6 +89,7 @@ import { nextAgent } from "./shared/projectCoordinator";
 import { canUseProject } from "./access";
 import { mentionKey, type DraftMention } from "./MentionMenu";
 import { refKey, RECORDS_ONLY_TEXT, withRailSource, type RailRef } from "./shared/composerRail";
+import { draftWith } from "./shared/promptTags";
 import { teammatesForBot } from "./composerAutocomplete";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
@@ -104,6 +105,8 @@ import { useInboxDay } from "./useInboxDay";
 import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots } from "./shared/faceAttention";
 import { attentionOf, mainOf, type DesktopAttention } from "./face/attention";
 import { FaceAttention } from "./face/FaceAttention";
+import { Dismissed, DismissButton } from "./face/Dismissed";
+import { useDismissals } from "./useDismissals";
 import TodoSheet from "./face/TodoSheet";
 import "glisse/styles.css";
 import "./style.css";
@@ -438,8 +441,9 @@ function App() {
   const [channelId, setChannelId] = useState("");
   // What waits on the person, bot by bot (src/shared/faceAttention.ts).
   const queueDay = useInboxDay();
-  const attention = useMemo(() => (state ? attentionOf(state, rowBots(state)) : undefined),
-    [queueDay, state?.requests, state?.tasks, state?.workflowRuns, state?.chats, state?.runs, state?.board, state?.bots, state?.sections, state?.settings.carouselOrder, state?.team, state?.remote, state?.inboxMembers]);
+  const dismissals = useDismissals(state, queueDay);
+  const attention = useMemo(() => (state ? attentionOf(state, rowBots(state), undefined, dismissals.hides) : undefined),
+    [queueDay, dismissals.hides, state?.requests, state?.tasks, state?.workflowRuns, state?.chats, state?.runs, state?.board, state?.bots, state?.sections, state?.settings.carouselOrder, state?.team, state?.remote, state?.inboxMembers]);
   const [attentionTarget, setAttentionTarget] = useState<{ key: string; n: number }>();
   const [todoSheet, setTodoSheet] = useState(false);
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
@@ -789,7 +793,7 @@ function App() {
     const id = await newThread(state!.bots[0].id);
     const mention: DraftMention | undefined = wikiPage && { kind: "wiki", path: wikiPage.path, label: wikiPage.title };
     // The message box keeps a mention only while its tag is in the text.
-    setDrafts((prev) => ({ ...prev, [id]: mention ? "#" + mention.label + " " + text : text }));
+    setDrafts((prev) => ({ ...prev, [id]: mention ? draftWith(mention, text) : text }));
     if (mention) setDraftMentions((prev) => ({ ...prev, [id]: [mention] }));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composewrap textarea[role=combobox]")?.focus());
   }
@@ -797,7 +801,7 @@ function App() {
   /** A request without a thread here, such as a node host's job, is answered in the Main of the bot that carries it. */
   const openAlert = useRef((_id: string, _requestId?: string) => {});
   openAlert.current = (id, requestId) => {
-    const item = requestId && !state?.chats.some((c) => c.id === id) ? attention?.all.find((entry) => entry.requestId === requestId) : undefined;
+    const item = requestId && !state?.chats.some((c) => c.id === id) ? waitingItem((entry) => entry.requestId === requestId) : undefined;
     if (!item) return open(id, undefined, undefined, requestId);
     openAttention(item);
   };
@@ -805,15 +809,20 @@ function App() {
   const openAlertItem = useRef((_item: NotificationItem) => {});
   openAlertItem.current = (item) => {
     if (item.kind === "todos") return setTodoSheet(true);
-    const held = item.kind === "workflow" ? attention?.all.find((entry) => entry.workflow?.id === item.id) : undefined;
+    const held = item.kind === "workflow" ? waitingItem((entry) => entry.workflow?.id === item.id) : undefined;
     if (held?.botId) openAttention(held);
     else if (item.kind === "workflow") routines();
     // A goal's letter: that goal, on the page of the bot that keeps it.
     else openOld({ kind: "card", id: item.id });
   };
+  /** One item, also when it was put aside: a notification still opens it. */
+  function waitingItem(is: (item: DesktopAttention) => boolean) {
+    return attention?.all.find(is) ?? attention?.dismissed.find(is);
+  }
   function openAttention(item: DesktopAttention) {
     const bot = state?.bots.find((b) => b.id === item.botId);
     if (!bot || !state) return;
+    if (item.ref && dismissals.hides(item.ref)) dismissals.restore([item.ref]);
     setAttentionTarget((t) => ({ key: item.key, n: (t?.n ?? 0) + 1 }));
     const main = mainOf(state, bot);
     if (main) open(main.id);
@@ -1328,7 +1337,9 @@ function App() {
   const stream = state.streams[chatId];
   const chatIds = chatIdsOf(state.chats);
   // A request is answered with the bot that carries it. The bar asks the ones no bot here carries.
-  const hostRequests = uncarried(state.requests, attention?.all ?? [], (id) => chatIds.has(id), chatId);
+  const hostRequests = uncarried(state.requests, attention?.all ?? [], (id) => chatIds.has(id), chatId, attention?.dismissed);
+  const hostAsk = hostRequests[0] && attention?.all.find((item) => item.requestId === hostRequests[0].id);
+  const hostDismissed = attention?.dismissedFor("").filter((item) => item.request) ?? [];
   const deferredChat = chatSwitching ? switchHold.shown : (targetChatDeferred ?? targetChatNow);
   const deferredBot = deferredChat ? state.bots.find((b) => b.id === deferredChat.botId) : undefined;
   const messagePlaceholder = deferredChat?.topicChannel
@@ -1394,9 +1405,11 @@ function App() {
   const faceWaiting = (b: Bot, mainId?: string) => {
     const items = elsewhere(attention?.attentionFor(b.id) ?? [], mainId);
     const others = mainId ? waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id).map(({ botId, count }) => ({ bot: state.bots.find((x) => x.id === botId)!, count })) : [];
-    if (!items.length && !others.length) return undefined;
+    // With nothing else to list, Main keeps only Undo over its messages. The profile has Restore dismissed.
+    const aside = elsewhere(attention?.dismissedFor(b.id) ?? [], mainId).filter((item) => !mainId || items.length > 0 || others.length > 0 || dismissals.undo.includes(item.ref ?? ""));
+    if (!items.length && !others.length && !aside.length) return undefined;
     const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); run(...args); };
-    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} others={others} openBot={faceMain} fail={fail}
+    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} dismissed={aside} dismissals={dismissals} others={others} openBot={faceMain} fail={fail}
       openThread={go((id, at, requestId) => open(id, at, undefined, requestId))} openTask={go((id) => openTask(id))}
       openFlow={teamCan(state, "workflows") ? go(() => routines()) : undefined} target={mainId ? attentionTarget : undefined} />;
   };
@@ -1714,14 +1727,18 @@ function App() {
     <div data-page={deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className="shell" inert={modal === "settings"}>
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
-        {hostRequests.length > 0 && (
+        {(hostRequests.length > 0 || hostDismissed.length > 0) && (
           <div className="shell-request">
-            <RequestPanel
-              key={hostRequests[0].id}
-              req={hostRequests[0]}
-              count={hostRequests.length}
-              bot={hostRequests[0].sourceBotName || state.bots.find((b) => b.id === hostRequests[0].botId)?.name || state.nodeHost?.name || "Node host"}
-            />
+            {hostRequests.length > 0 && <div className="shell-ask">
+              <RequestPanel
+                key={hostRequests[0].id}
+                req={hostRequests[0]}
+                count={hostRequests.length}
+                bot={hostRequests[0].sourceBotName || state.bots.find((b) => b.id === hostRequests[0].botId)?.name || state.nodeHost?.name || "Node host"}
+              />
+              {hostAsk && <DismissButton item={hostAsk} title="this request" by={dismissals} />}
+            </div>}
+            <Dismissed items={hostDismissed} by={dismissals} undoOnly={deferredPage !== "Home" || !!deferredChat || !!deferredProfileBot} />
           </div>
         )}
         {error && (
@@ -1761,7 +1778,7 @@ function App() {
             place={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
             routines={routines}
             status={faceEntry(deferredProfileBot, Date.now()).status}
-            waiting={{ count: attention?.attentionFor(deferredProfileBot.id).length ?? 0, list: faceWaiting(deferredProfileBot) }}
+            waiting={{ count: attention?.attentionFor(deferredProfileBot.id).length ?? 0, aside: !!attention?.dismissedFor(deferredProfileBot.id).length, list: faceWaiting(deferredProfileBot) }}
             openSpace={openSpace}
             openNew={(id) => void openNew(id).catch(fail)}
             openWorker={openWorker}

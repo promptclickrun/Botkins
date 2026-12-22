@@ -53,7 +53,7 @@ type Props = {
   /** What the bot is up to, as its face on Home says it. */
   status: FaceStatus;
   /** What waits on the person from it (face/FaceAttention.tsx), and how many. */
-  waiting: { count: number; list: ReactNode };
+  waiting: { count: number; /** Some were put aside today, so the list is kept for Restore. */ aside: boolean; list: ReactNode };
   openSpace: (id: string, panel?: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -195,7 +195,8 @@ function BotHome(props: Props & { colors: ReturnType<typeof faceColors>; go: Go 
   // Finished, archived or hidden things keep their group, without a number, so they can still be found.
   const count = (open: number, rest: boolean, known = true) => (!known || (!open && rest) ? undefined : open);
   const groups = botPageGroups({
-    updates: waiting.count,
+    updates: count(waiting.count, waiting.aside),
+    aside: waiting.aside,
     feed: count(board.feed.length, botCards(state.board, bot.id, "feed", now, true).length > 0, !!state.board),
     idea: count(board.idea.length, botCards(state.board, bot.id, "idea", now, true).length > 0, !!state.board),
     // The follow-ups of every bot are on the primary's Goals.
@@ -289,7 +290,7 @@ function BotPart(props: Props & { at: Partial<BotPlace>; go: Go }) {
   const [run, setRun] = useState<string | undefined>(at.view === "activity" ? at.item : undefined);
   switch (at.view) {
     case "updates":
-      return props.waiting.count ? props.waiting.list : <Quiet>Nothing needs you from {bot.name}.</Quiet>;
+      return props.waiting.count || props.waiting.aside ? props.waiting.list : <Quiet>Nothing needs you from {bot.name}.</Quiet>;
     case "feed": case "idea": case "goal":
       return sees.board ? (
         <BoardPanel key={at.view} state={state} only={at.view} bot={bot} everyone={primary} cards={(state.board ?? []).filter((card) => card.botId === bot.id)} focus={at.item} startGoal={at.create}

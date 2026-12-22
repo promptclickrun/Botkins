@@ -157,7 +157,9 @@ function Groups({ bot }: { bot: Bot }) {
   const live = usePart("live");
   const routines = useRoutines();
   const following = usePart("improvement");
-  const waiting = useFaceAttention().attentionFor(bot.id);
+  const attention = useFaceAttention();
+  const waiting = attention.attentionFor(bot.id);
+  const aside = attention.dismissedFor(bot.id).length > 0;
   const every = useOwnTasks();
   const files = useArtifactList({ botId: bot.id, enabled: sees.files });
   const spaces = useBotSpaces(bot.id);
@@ -174,7 +176,8 @@ function Groups({ bot }: { bot: Bot }) {
   const activity = [...work.active, ...work.recent.filter((row) => row.kind !== "chat"), ...work.upcoming];
 
   const groups = botPageGroups({
-    updates: synced ? waiting.length : undefined,
+    updates: count(waiting.length, aside, synced),
+    aside,
     // The person's topics are on the primary's Feed, and the follow-ups of every bot on its Goals.
     feed: count(shown.feed.length, primary || finished("feed"), !!board),
     idea: count(shown.idea.length, finished("idea"), !!board),
@@ -253,8 +256,10 @@ function NotShared({ view }: { view: BotView }) {
 
 function Updates({ bot, item }: { bot: Bot; item?: string }) {
   const synced = useReady();
-  const waiting = useFaceAttention().attentionFor(bot.id);
-  const named = item ? waiting.find((one) => one.requestId === item || one.itemId === item) : undefined;
+  const { attentionFor, dismissedFor } = useFaceAttention();
+  const waiting = attentionFor(bot.id);
+  const aside = dismissedFor(bot.id);
+  const named = item ? [...waiting, ...aside].find((one) => one.requestId === item || one.itemId === item) : undefined;
   const opened = useRef(false);
   useEffect(() => {
     if (!named || opened.current) return;
@@ -265,7 +270,7 @@ function Updates({ bot, item }: { bot: Bot; item?: string }) {
   return (
     <>
       {!!item && !named && !opened.current && <T variant="callout" color="muted">This was already answered, or it isn’t here any more.</T>}
-      {waiting.length ? <FaceAttention bot={bot} /> : <EmptyState title={bot.name + " needs nothing from you"} />}
+      {waiting.length || aside.length ? <FaceAttention bot={bot} /> : <EmptyState title={bot.name + " needs nothing from you"} />}
     </>
   );
 }

@@ -25,14 +25,12 @@ test("a working task pauses when scrolled out of the window and resumes at parti
     return children;
   }
   const { TaskScroll, WorkingFace } = phoneModule("../src/features/work/Work", {
-    "@/features/home/InboxUpdates": {},
     "@/features/home/useWorkAccess": {},
     "@/features/bots/FaceScroll": { FaceScroll: "FaceScroll" },
-    "expo-router": {}, "@react-native-menu/menu": {}, "lucide-react-native": {},
+    "expo-router": {}, "lucide-react-native": {},
     "react-native": { View, useWindowDimensions: () => ({ height: 800 }) },
     "@/ui": { BotAvatar: "Face" },
-    "@/state/link": {}, "@/state/prefs": {}, "@/state/hooks": {}, "@/features/chat/navigate": {},
-    "@/features/projects/colors": {}, "./bits": {}, "./notifyTargets": {}, "./cron": {}, "./overview": {},
+    "@/state/link": {}, "@/state/hooks": {}, "@/state/store": {}, "./bits": {},
   });
   const screen = await mount(el(TaskScroll, null, el(WorkingFace, { bot: { id: "bot" } })));
   t.after(screen.unmount);

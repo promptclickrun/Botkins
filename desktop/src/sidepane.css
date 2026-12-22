@@ -168,3 +168,66 @@ button.route-row:focus-visible {
 .route-why dd {
   margin: 0;
 }
+
+/* The Computer tab. From another computer: its screen, filling the pane. On the computer itself:
+   what decides computer control here. */
+.pane-body.computer {
+  overflow-y: auto;
+}
+.computer-view.inline {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.computer-view.inline > header {
+  padding: 8px 12px;
+}
+.computer-view.inline > header h2 {
+  font-size: calc(15px * var(--text-scale));
+}
+.computer-view.inline .computer-stage {
+  flex: 1;
+  height: auto;
+  min-height: 240px;
+  border-radius: 12px;
+  margin: 0 10px 10px;
+  width: auto;
+}
+.computer-here {
+  padding: 8px 16px 24px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.computer-here-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 6px;
+}
+.computer-here-glyph {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--raised);
+  display: grid;
+  place-items: center;
+}
+.computer-here-head strong {
+  font-size: calc(16px * var(--text-scale));
+}
+.computer-here-head small {
+  color: var(--muted);
+}
+.computer-here .group-label {
+  margin: 10px 0 0;
+  padding-left: 2px;
+}
+.computer-here .pane-screen {
+  padding: 0;
+}
+.computer-here .access-cua {
+  margin: 0;
+}

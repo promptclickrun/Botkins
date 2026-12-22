@@ -15,17 +15,6 @@
   display: flex;
   flex-direction: column;
 }
-/* The page: the shared header (ui.css), the panels under it. Its column is the shared wide page. */
-.space-shell > .content.space-page {
-  padding: 0 0 40px;
-}
-/* The page pads its own sides here, since this .content does not (home.css's `.content > .page`
-   assumes it does). */
-.space-page > .page.space-body {
-  max-width: calc(var(--page-max) + 2 * var(--page-pad-x));
-  padding: 40px var(--page-pad-x) 0;
-  gap: 20px;
-}
 /* The name and its chips stay on one line: the project's chip is the one that shortens, and the
    name gives way last. In a narrow window the actions go under it all. */
 .space-head {
@@ -82,29 +71,6 @@ button.space-tag:hover {
 }
 .space-project-dot:not([class*=" coral"], [class*=" amber"], [class*=" green"], [class*=" teal"], [class*=" blue"], [class*=" violet"], [class*=" pink"], [class*=" gray"]) {
   color: var(--info);
-}
-.space-actions {
-  flex: none;
-}
-.space-actions .space-pin[aria-pressed="true"] {
-  background: transparent;
-  color: var(--ink);
-}
-.space-actions .space-pin[aria-pressed="true"]:hover {
-  background: var(--hover);
-}
-.space-actions .space-button[aria-expanded="true"] {
-  background: var(--active);
-}
-.space-actions .space-menu {
-  margin-left: -2px;
-}
-.space-page .panel-grid {
-  margin-top: 0;
-  gap: 16px;
-}
-.space-page .board-panel {
-  margin-top: 0;
 }
 
 /* People here now: initials, overlapping, with a live dot. */
@@ -489,9 +455,6 @@ button.space-tag:hover {
 }
 /* A panel's corner: shown on hover and on keyboard focus, pulled to Small, Wide or Tall. The dot is
    small; the place that takes the pointer is larger. */
-.space-page .live-panel.today-panel {
-  position: relative;
-}
 .panel-corner {
   position: absolute;
   right: -11px;
@@ -941,13 +904,9 @@ button.space-tag:hover {
   --frame-cap: max(360px, calc(100vh - 140px));
 }
 
-
 /* ---- A space in full screen (SpacePage.tsx): the space alone fills the window (the shell hides its
    side menu and chrome by :root[data-fullscreen]). A slim row with the name and Exit stays at the
    top and fades while the pointer rests; the panels get the room. */
-.space-shell.fullscreen > .content.space-page {
-  padding-top: 0;
-}
 .space-shell.fullscreen .page.space-body {
   --page-max: 1760px;
   --page-pad-x: 32px;

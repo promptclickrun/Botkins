@@ -1,6 +1,7 @@
 // What a channel has to do next: decisions waiting for the person, then its first open to-dos, each with the bot on it.
 import { ChevronRight, Circle, CircleCheck, Plus } from "lucide-react-native";
 import { View } from "react-native";
+import { Dismissed, DismissButton } from "@/features/face/Dismissed";
 import { NeedsYou } from "@/features/home/NeedsYou";
 import { STATUS_LABEL } from "@/features/work/bits";
 import type { Bot, BotTask, Project } from "@/link/types";
@@ -17,11 +18,12 @@ type UpNextProps = {
   bots: Bot[];
   tasks: BotTask[];
   waiting: ChannelDecision[];
+  dismissed: ChannelDecision[];
   synced: boolean;
   onTodos: () => void;
 };
 
-export function UpNext({ project, bots, tasks, waiting, synced, onTodos }: UpNextProps) {
+export function UpNext({ project, bots, tasks, waiting, dismissed, synced, onTodos }: UpNextProps) {
   const { colors, control } = useTheme();
   const prompt = useTextPrompt();
   const { open, done } = orderedTodos(project.todos);
@@ -37,9 +39,10 @@ export function UpNext({ project, bots, tasks, waiting, synced, onTodos }: UpNex
       {prompt.node}
       {waiting.length > 0 && (
         <Pages items={waiting} size={3}>
-          {(page) => page.map(({ request, todo }) => <NeedsYou key={request.id} request={request} todo={todo?.text} bot={bots.find((bot) => bot.id === request.botId)} />)}
+          {(page) => page.map(({ request, todo, ref }) => <NeedsYou key={request.id} request={request} todo={todo?.text} dismiss={<DismissButton item={{ ref }} title="this request" />} bot={bots.find((bot) => bot.id === request.botId)} />)}
         </Pages>
       )}
+      <Dismissed items={dismissed} />
       {preview.map((todo) => {
         const Icon = todo.done ? CircleCheck : Circle;
         const task = todo.done ? undefined : tasks.find((candidate) => candidate.todoId === todo.id);

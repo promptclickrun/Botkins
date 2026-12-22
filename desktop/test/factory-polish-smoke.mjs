@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home, search } from "./welcome-helper.mjs";
+import { home, openPlace, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-factory-"));
@@ -89,15 +89,13 @@ try {
 
   // The project Board card: throughput, cycle time and stuck.
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
-  const chatId = await page.evaluate(() => window.botkins.projectChat?.("p_factory"));
-  if (chatId) {
-    await search(page, "Projects");
-    await page.getByRole("button", { name: /Factory/ }).first().click();
-    const card = page.getByRole("tabpanel", { name: "Plan" });
-    await expect(card.getByText(/done this week/)).toBeVisible();
-    await expect(card.getByRole("button", { name: /stuck/ })).toBeVisible();
-    await shoot("project-board-card");
-  }
+  await openPlace(page, "Channels");
+  await page.locator(".channel-row", { hasText: "Factory" }).click();
+  await page.getByRole("tab", { name: "Work", exact: true }).click();
+  const card = page.getByRole("tabpanel", { name: "Work" });
+  await expect(card.getByText(/done this week/)).toBeVisible();
+  await expect(card.getByRole("button", { name: /stuck/ })).toBeVisible();
+  await shoot("project-board-card");
   assert.deepEqual(errors, []);
   console.log("Factory polish: presets, Filters, Save and Delete a filter, swimlanes, and the Board card passed.");
 } catch (error) {

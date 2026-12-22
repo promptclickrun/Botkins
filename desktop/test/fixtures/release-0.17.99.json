@@ -1,0 +1,375 @@
+{
+ "bots": [
+  {
+   "id": "pip",
+   "name": "Pip",
+   "role": "Everyday helper",
+   "instructions": "Help the user plan, write and think clearly.",
+   "face": "idle",
+   "hidden": false,
+   "look": {
+    "head": "tinker",
+    "palette": "original"
+   },
+   "access": {
+    "all": false,
+    "projects": []
+   },
+   "model": {
+    "model": "gpt-test",
+    "provider": "copilot"
+   }
+  },
+  {
+   "id": "scout",
+   "name": "Scout",
+   "role": "Research partner",
+   "instructions": "Help investigate questions. Distinguish evidence from inference.",
+   "face": "searching",
+   "look": {
+    "head": "oakley",
+    "palette": "original"
+   },
+   "access": {
+    "all": false,
+    "projects": []
+   }
+  },
+  {
+   "id": "patch",
+   "name": "Patch",
+   "role": "Coding companion",
+   "instructions": "Help write and explain maintainable software.",
+   "face": "coding",
+   "look": {
+    "head": "pearl",
+    "palette": "original"
+   },
+   "access": {
+    "all": false,
+    "projects": []
+   }
+  }
+ ],
+ "chats": [
+  {
+   "id": "4ad8dcc3-8a5c-4b33-862c-81708c54ff7d",
+   "botId": "pip",
+   "title": "Routine · Morning brief",
+   "time": 1797958039880,
+   "createdAt": 1797958039880,
+   "established": false,
+   "lastScheduleId": 1,
+   "messages": [],
+   "schedules": [
+    {
+     "id": 1,
+     "routine": true,
+     "enabled": true,
+     "createdAt": 1797958039872,
+     "name": "Morning brief",
+     "prompt": "Brief me.",
+     "cadence": {
+      "kind": "daily",
+      "time": "08:00"
+     },
+     "timezone": "America/Chicago",
+     "recurring": true,
+     "cron": "0 8 * * *",
+     "nextAt": 1798034400000
+    }
+   ]
+  },
+  {
+   "id": "1e854fe6-c73e-42e2-9442-9225a2421c0e",
+   "botId": "pip",
+   "title": "Launch week",
+   "time": 1797958039871,
+   "createdAt": 1797958039871,
+   "established": false,
+   "botIds": [
+    "pip",
+    "scout"
+   ],
+   "titleSet": true,
+   "topicChannel": {
+    "purpose": "Plan the launch"
+   },
+   "members": {
+    "pip": {
+     "seen": 0,
+     "established": false
+    },
+    "scout": {
+     "seen": 0,
+     "established": false
+    }
+   },
+   "messages": []
+  },
+  {
+   "id": "774e2fc7-b362-4549-a78e-82d8d4a6e452",
+   "botId": "scout",
+   "title": "Ferry times",
+   "time": 1797958039871,
+   "createdAt": 1797958039871,
+   "established": false,
+   "model": {
+    "model": "claude-test",
+    "provider": "claude"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "text": "When is the last ferry?",
+     "time": 1766400000000
+    },
+    {
+     "role": "assistant",
+     "text": "At 21:40.",
+     "time": 1766400001000
+    }
+   ]
+  },
+  {
+   "id": "5defd01a-7fad-48da-bc56-34e24f7bb09f",
+   "projectChat": true,
+   "projectId": "08a2063d-0616-41ba-8bdc-718192d85d64",
+   "botId": "pip",
+   "botIds": [
+    "pip"
+   ],
+   "members": {
+    "pip": {
+     "seen": 0,
+     "established": false
+    }
+   },
+   "title": "Atlas",
+   "time": 1797958039870,
+   "established": false,
+   "mode": "default",
+   "messages": []
+  },
+  {
+   "id": "2624db76-3afc-4c44-9772-afbefb4eb17f",
+   "botId": "pip",
+   "title": "New chat",
+   "time": 1797958039869,
+   "createdAt": 1797958039869,
+   "established": false,
+   "projectId": "08a2063d-0616-41ba-8bdc-718192d85d64",
+   "mode": "default",
+   "messages": []
+  },
+  {
+   "id": "635411bf-634e-41a3-b9ae-dcecbece82d7",
+   "botId": "pip",
+   "main": true,
+   "title": "Main chat",
+   "time": 0,
+   "createdAt": 1797958039771,
+   "established": false,
+   "messages": []
+  },
+  {
+   "id": "a6423ade-625e-4aea-9caf-365ee4453924",
+   "botId": "scout",
+   "main": true,
+   "title": "Main chat",
+   "time": 0,
+   "createdAt": 1797958039771,
+   "established": false,
+   "messages": []
+  },
+  {
+   "id": "6b048529-ff64-4145-a841-34d1b7a3517a",
+   "botId": "patch",
+   "main": true,
+   "title": "Main chat",
+   "time": 0,
+   "createdAt": 1797958039771,
+   "established": false,
+   "messages": []
+  }
+ ],
+ "runs": [],
+ "detachedQuestions": [
+  {
+   "id": "q1",
+   "kind": "question",
+   "chatId": "774e2fc7-b362-4549-a78e-82d8d4a6e452",
+   "botId": "scout",
+   "title": "Which day?",
+   "choices": [
+    "Friday",
+    "Saturday"
+   ],
+   "freeform": true,
+   "time": 1766400002000,
+   "detached": true
+  }
+ ],
+ "projects": [
+  {
+   "id": "08a2063d-0616-41ba-8bdc-718192d85d64",
+   "name": "Atlas",
+   "description": "Core app",
+   "folders": [],
+   "todos": [
+    {
+     "id": "bdb78bac-ff7d-4012-b40a-ef86dd067ef6",
+     "text": "Pack the prints",
+     "done": false,
+     "createdAt": 1797958039868
+    }
+   ],
+   "lastUsed": 1797958039870,
+   "createdAt": 1797958039867
+  }
+ ],
+ "tasks": [
+  {
+   "id": "532c73bb-37cd-41a9-9be0-eb349f50294e",
+   "title": "Draft the newsletter",
+   "body": "",
+   "botId": "pip",
+   "assignee": {
+    "kind": "bot",
+    "id": "pip"
+   },
+   "priority": "high",
+   "status": "later",
+   "createdBy": "person",
+   "createdByPerson": "owner",
+   "createdAt": 1797958039887,
+   "updatedAt": 1797958039887,
+   "reviewers": [
+    {
+     "kind": "person",
+     "id": "owner"
+    }
+   ],
+   "projectId": "08a2063d-0616-41ba-8bdc-718192d85d64"
+  },
+  {
+   "id": "819baf63-7242-49eb-9f8f-9f0061cc83a4",
+   "todoId": "bdb78bac-ff7d-4012-b40a-ef86dd067ef6",
+   "title": "Pack the prints",
+   "body": "",
+   "botId": null,
+   "priority": "normal",
+   "status": "later",
+   "createdBy": "person",
+   "projectId": "08a2063d-0616-41ba-8bdc-718192d85d64",
+   "reviewers": [
+    {
+     "kind": "person",
+     "id": "owner"
+    }
+   ],
+   "createdAt": 1797958039868,
+   "updatedAt": 1797958039868
+  }
+ ],
+ "workflows": [
+  {
+   "id": "635b4d2e-d036-4b9f-9d8b-3ecc8571e437",
+   "name": "Release gate",
+   "description": "",
+   "enabled": true,
+   "pausedAt": null,
+   "nodes": [
+    {
+     "id": "start",
+     "kind": "trigger",
+     "triggerKind": "manual",
+     "label": "Start",
+     "config": {},
+     "position": {
+      "x": 64,
+      "y": 72
+     }
+    },
+    {
+     "id": "ok",
+     "kind": "approval",
+     "label": "Push the release?",
+     "config": {
+      "message": "Push it?"
+     },
+     "position": {
+      "x": 404,
+      "y": 72
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "from": "start",
+     "to": "ok",
+     "branch": "default"
+    }
+   ],
+   "createdAt": 1797958039881,
+   "updatedAt": 1797958039881
+  }
+ ],
+ "workflowRuns": [
+  {
+   "id": "8128469f-1575-4778-acbd-31438e2e1652",
+   "workflowId": "635b4d2e-d036-4b9f-9d8b-3ecc8571e437",
+   "workflowName": "Release gate",
+   "triggerNodeId": "start",
+   "triggerKind": "manual",
+   "manual": true,
+   "status": "waiting_approval",
+   "startedAt": 1797958039884,
+   "finishedAt": null,
+   "error": null,
+   "pendingApproval": {
+    "nodeId": "ok",
+    "label": "Push the release?",
+    "message": "Push it?",
+    "requestedAt": 1797958039886
+   },
+   "context": {
+    "run_time": "2026-12-22T16:47:19.884Z",
+    "triggered_by": "person"
+   },
+   "steps": {
+    "start": {
+     "nodeId": "start",
+     "kind": "trigger",
+     "label": "Start",
+     "status": "completed",
+     "startedAt": 1797958039884,
+     "finishedAt": 1797958039884,
+     "outputs": {
+      "run_time": "2026-12-22T16:47:19.884Z",
+      "triggered_by": "person"
+     }
+    },
+    "ok": {
+     "nodeId": "ok",
+     "kind": "approval",
+     "label": "Push the release?",
+     "status": "waiting_approval",
+     "startedAt": 1797958039885,
+     "finishedAt": null,
+     "error": null,
+     "errorCode": null,
+     "githubUncertain": null,
+     "summary": "Push it?"
+    }
+   }
+  }
+ ],
+ "panels": [],
+ "board": [],
+ "settings": {
+  "onboarded": true,
+  "autoSummarize": 0
+ }
+}

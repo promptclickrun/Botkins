@@ -11,7 +11,6 @@ import { A2UI_BOTKINS_CATALOG_ID, applyA2uiMessages } from "../link-host/a2ui.mj
 import { baseParts } from "../link-host/parts.mjs";
 import { filterParts, ownerParts } from "../link-host/team.mjs";
 import { waitingItems, workAccess } from "../src/features/home/briefActivity";
-import { needsYou } from "../src/state/sessionActivity";
 import { partsForCache } from "../src/state/bootCacheLogic";
 import { buildUnifiedHostsStatus, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
 import { useApp } from "../src/state/store";
@@ -58,7 +57,7 @@ function check(state, expected: number) {
   const data = baseParts(state, {});
   const rows = inboxRows(state).filter(row => row.group === "needs");
   const phone = waitingItems(data);
-  assert.deepEqual([rows.length, inboxCount(state), phone.length, needsYou(data)], Array(4).fill(expected));
+  assert.deepEqual([rows.length, inboxCount(state), phone.length, waitingItems(data).length], Array(4).fill(expected));
   assert.deepEqual(rows.map(row => row.key), phone.map(item => item.key));
   return rows;
 }
@@ -155,7 +154,7 @@ test("Unified availability stays unknown or partial until an online member's vie
   });
   function Probe() {
     const { access, status } = useWorkViewers();
-    return el("Probe", { viewer: access("q")?.personId, availability: status, count: needsYou(useApp.getState().parts, access) });
+    return el("Probe", { viewer: access("q")?.personId, availability: status, count: waitingItems(useApp.getState().parts, access).length });
   }
   function publish() {
     const hosts = buildUnifiedHostsStatus(pool.map(e => e.pairing), "h", [], new Map(pool.map(e => [e.pairing.serverId, e])));
@@ -230,11 +229,11 @@ test("unwatched chat references and old waiting workflows reach the phone withou
   const perms = { agents: ["view", "chat"] };
   const team = { members: [{ id: reviewer.id, groupId: "g" }], groups: [{ id: "g", roleId: "r" }], roles: [{ id: "r", bots: "all", perms }], chats: { c: [reviewer.id] } };
   const mine = ownerParts(base, team);
-  assert.equal(needsYou(mine), 3);
+  assert.equal(waitingItems(mine).length, 3);
   assert.equal(partsForCache(mine).chats?.[0].inboxActions, undefined);
   const theirs = filterParts(base, { kind: "member", memberId: reviewer.id }, team);
   assert.deepEqual(theirs.chats.map(c => c.inboxActions), [[inboxActions[0]]]);
-  assert.equal(needsYou({ ...theirs, team: { me: { memberId: reviewer.id, role: { perms } } } }), 1);
+  assert.equal(waitingItems({ ...theirs, team: { me: { memberId: reviewer.id, role: { perms } } } }).length, 1);
   const limited = ownerParts({ ...base, live: { requests: [{ ...question, chatId: "private", kind: "secure" }] } }, team);
   assert.equal(limited.chats.find(c => c.id === "private").inboxActions, undefined);
 });
@@ -257,7 +256,7 @@ test("Unified uses each computer's grants, keeps duplicate local IDs distinct an
   host.state = "offline";
   viewer.live = false;
   assert.equal(inboxCount(state), 3);
-  assert.equal(needsYou(parts, access), 3);
+  assert.equal(waitingItems(parts, access).length, 3);
   const offline = { ...snapshot, remote: { using: host } };
   assert.equal(inboxCount(offline), 0);
 });

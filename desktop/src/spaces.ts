@@ -272,14 +272,6 @@ function reorder(ids: string[], id: string, target: string, after: boolean) {
   return rest;
 }
 
-/**
- * The person's order after dragging the pinned space `id` before or after the pinned space
- * `target` in the side menu. Null when nothing moves.
- */
-export function arrangeMove(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, target: string, after: boolean) {
-  return arrangeSpaceMove(spaces, id, target, after);
-}
-
 /** Move up (-1) or Move down (1) for a pinned space. Null at the top or the bottom. */
 export function arrangeStep(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, by: -1 | 1) {
   return arrangeSpaceStep(spaces, id, by, { pinnedOnly: true });

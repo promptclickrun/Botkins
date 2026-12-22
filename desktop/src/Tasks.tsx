@@ -24,7 +24,9 @@ import { BotAvatar } from "./Avatar";
 import type { Bot, BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
 import { Folded } from "./WorkBar";
 import { botTasks } from "./shared/botSpace";
-import { currentTaskInbox } from "./shared/inboxDecisions";
+import { currentTaskInbox, taskInboxRef } from "./shared/inboxDecisions";
+import { Dismissed, DismissButton } from "./face/Dismissed";
+import { useDismissals } from "./useDismissals";
 import { useInboxDay, useWorkDecisions } from "./useInboxDay";
 import RequestPanel from "./RequestPanel";
 import { ActorChip, TaskDrawer, type TaskDraft } from "./TaskDrawer";
@@ -172,8 +174,9 @@ export default function TasksPage({
   );
 
   const day = useInboxDay();
-  const { requests } = useWorkDecisions(state);
-  const inboxItems = useMemo(
+  const { requests, decisions } = useWorkDecisions(state);
+  const dismissals = useDismissals(state, day);
+  const waitingItems = useMemo(
     () =>
       currentTaskInbox(
         workerTasks.filter(matchesProject),
@@ -181,9 +184,11 @@ export default function TasksPage({
         requests,
         epicMap,
         day,
-      ),
-    [workerTasks, projectFilter, currentPersonId, requests, epicMap, day],
+      ).map((item) => ({ ...item, ref: taskInboxRef(item, decisions.values()) })),
+    [workerTasks, projectFilter, currentPersonId, requests, decisions, epicMap, day],
   );
+  const aside = (item: { ref?: string }) => !!item.ref && dismissals.hides(item.ref);
+  const inboxItems = waitingItems.filter((item) => !aside(item));
 
   const epicRollups = useMemo(
     () => buildEpicRollups(allActive, shownEpics),
@@ -1310,6 +1315,7 @@ export default function TasksPage({
                       {!req.nodeJob && req.chatId && <button type="button" className="btn soft small" onClick={() => openChat(req.chatId)}>
                         <MessageCircle size={13} aria-hidden="true" /> Open chat
                       </button>}
+                      <DismissButton item={item} title="this request" by={dismissals} />
                     </article>
                   );
                 }
@@ -1363,12 +1369,14 @@ export default function TasksPage({
                           </button>
                         </>
                       )}
+                      <DismissButton item={item} title={t.title} by={dismissals} />
                     </div>
                   </article>
                 );
               })}
             </div>
           )}
+          <Dismissed items={waitingItems.filter(aside)} by={dismissals} />
         </section>
       )}
 

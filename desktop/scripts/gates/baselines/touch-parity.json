@@ -7,9 +7,6 @@
     "src/markdown.css .chat-carousel-viewport:is(:hover, :focus-within) .chat-carousel-nav": [
       "touch"
     ],
-    "src/redo.css .wf-yours-row:hover .wf-yours-delete": [
-      "touch"
-    ],
     "src/spaces.css .today-panel:hover > .panel-corner": [
       "touch"
     ],

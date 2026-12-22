@@ -656,8 +656,7 @@ p.mp-providers {
   font-weight: 400;
 }
 .chathead .context-meter ~ .chat-model,
-.chathead .project-tag ~ .chat-model,
-.chathead .chat-model + .bot-settings {
+.chathead .project-tag ~ .chat-model {
   margin-left: 0;
 }
 @media (max-width: 1000px) {

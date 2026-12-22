@@ -20,7 +20,7 @@
   }
 
   /* Cards become plain rows on the page. */
-  & :is(.group, .profile-card, .task-col, .board-panel, .chatgroup, .tasks-table-wrap, .tasks-empty-panel) {
+  & :is(.group, .profile-card, .task-col, .board-panel, .tasks-table-wrap, .tasks-empty-panel) {
     border: 0;
     border-radius: 0;
     background: none;

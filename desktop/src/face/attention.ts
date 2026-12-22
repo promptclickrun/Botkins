@@ -5,8 +5,8 @@ import { decisionAccess } from "../shared/inboxDecisions.ts";
 import { memberTeam, teamCan } from "../teamAccess.ts";
 import type { Bot, Chat, State } from "../types";
 
-/** `bots` are the ones on Home, in order. */
-export function attentionOf(state: State, bots: readonly Bot[], now = Date.now()) {
+/** `bots` are the ones on Home, in order. `hides` leaves out what was put aside in this window (../useDismissals.ts). */
+export function attentionOf(state: State, bots: readonly Bot[], now = Date.now(), hides?: (ref: string) => boolean) {
   const { using, unified, unifiedHosts, localServerId } = state.remote ?? {};
   const member = memberTeam(state);
   const primary: AttentionViewer | undefined = using?.state === "revoked" ? undefined : {
@@ -20,7 +20,7 @@ export function attentionOf(state: State, bots: readonly Bot[], now = Date.now()
     const role = state.inboxMembers?.[host.id];
     viewers.set(host.id, { ...decisionAccess(host.id, !host.member || !!role, role), offline: host.state !== "online" });
   }
-  return buildAttention({ ...state, bots }, (_, item) => (!unified || !item.hostId || item.hostId === "local" ? primary : viewers.get(item.hostId)), now);
+  return buildAttention({ ...state, bots }, (_, item) => (!unified || !item.hostId || item.hostId === "local" ? primary : viewers.get(item.hostId)), now, hides);
 }
 export type Attention = ReturnType<typeof attentionOf>;
 export type DesktopAttention = Attention["all"][number];

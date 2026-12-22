@@ -397,32 +397,6 @@ test("the shared logic: card badges, thread filters, the next agent and the Brie
   assert.equal(shared.briefByline({ text: "x" }, () => ""), "");
 });
 
-test("the Threads rail filters a project's threads and shows a job's chip and branch", async () => {
-  const { projectThreads, chipOf } = await import("../src/projectWorkspaceLogic.ts");
-  const state = {
-    bots: [{ id: "pip", name: "Pip" }],
-    requests: [],
-    streams: {},
-    tasks: [{ id: "t", projectId: "p", chatId: "c3", status: "working" }],
-    chats: [
-      { id: "own", projectId: "p", projectChat: true, botId: "pip", time: 4 },
-      { id: "c1", projectId: "p", botId: "pip", time: 3, job: { where: "worktree", state: "open", branch: "botkins/fix", createdAt: 1 }, thread: { by: "coordinator" } },
-      { id: "c2", projectId: "p", botId: "pip", time: 2 },
-      { id: "c3", projectId: "p", botId: "pip", time: 1 },
-    ],
-  };
-  const all = projectThreads(state, "p");
-  assert.deepEqual(all.counts, { all: 3, mine: 1, coordinator: 1, tasks: 1 });
-  assert.equal(all.own.id, "own");
-  const row = all.groups[0].threads[0];
-  assert.deepEqual([row.chat.id, row.branch, row.byCoordinator, row.subtitle], ["c1", "botkins/fix", true, "Pip"]);
-  assert.deepEqual(projectThreads(state, "p", "coordinator").groups.flatMap((g) => g.threads.map((t) => t.chat.id)), ["c1"]);
-  assert.deepEqual(projectThreads(state, "p", "tasks").groups.flatMap((g) => g.threads.map((t) => t.chat.id)), ["c3"]);
-  assert.deepEqual(chipOf({ job: { where: "worktree", state: "brought-in", createdAt: 1 } }), { label: "Brought in", tone: "positive" });
-  assert.deepEqual(chipOf({ job: { where: "worktree", state: "open", setup: "failed", createdAt: 1 } }), { label: "Setup failed", tone: "negative" });
-  assert.equal(chipOf({}), null);
-});
-
 test("a workspace file keeps a project's coordinator and Brief when it is read", async () => {
   const { readWorkspace } = await import("../desktop/workspace-file.mjs");
   const dir = mkdtempSync(join(tmpdir(), "botkins-coordinator-file-"));

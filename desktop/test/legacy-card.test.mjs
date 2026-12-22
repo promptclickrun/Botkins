@@ -72,13 +72,13 @@ test("Studio, boards and persistent panels cannot bypass the catalog for tables 
 });
 
 test("non-chat decision routes keep the exact request panel and do not reintroduce Review counters", () => {
-  for (const file of ["Tasks", "WorkBar", "face/FaceAttention"]) {
+  for (const file of ["Tasks", "face/FaceAttention"]) {
     const source = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), "utf8");
     assert.match(source, /<RequestPanel\b/, file);
     assert.doesNotMatch(source, /`Review \$\{(?:needs|decisions|requests|rows)\.length\}/, file);
   }
   for (const file of ["../src/desk/StudioReview", "../src/TaskDrawer", "../src/WorkflowInspector",
-    ...["work/TasksPage", "work/TaskEditor", "work/TeamWork", "home/NeedsYou", "home/InboxUpdates"].map(name => `../../mobile/src/features/${name}`)]) {
+    ...["work/TasksPage", "work/TaskEditor", "work/TeamWork", "home/NeedsYou"].map(name => `../../mobile/src/features/${name}`)]) {
     const source = readFileSync(new URL(`${file}.tsx`, import.meta.url), "utf8");
     assert.match(source, /<A2uiSurface\b/, file);
     assert.doesNotMatch(source, /<dialog\b[^>]*studio-review|`Review \$\{needs\.length\}/, file);

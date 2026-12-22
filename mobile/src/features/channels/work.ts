@@ -4,7 +4,20 @@ import { STATUS_ORDER } from "@/features/work/taskViews";
 import type { AgentRequest, BotTask, ChatSummary, Project, ProjectTodo } from "@/link/types";
 import { parseScopedId, scopeId } from "@/state/unified";
 
-export type ChannelDecision = { request: AgentRequest; todo?: ProjectTodo };
+export type ChannelDecision = { request: AgentRequest; todo?: ProjectTodo; /** What a dismissal keeps. */ ref?: string };
+
+/** The channel's decisions without what was put aside on this phone, by the same list Home and the bots' pages read. */
+export function channelDecisions(waiting: readonly ChannelDecision[], attention: Record<"all" | "dismissed", readonly { requestId?: string; ref?: string }[]>) {
+  const shown = new Map(attention.all.map((item) => [item.requestId, item.ref]));
+  const aside = new Map(attention.dismissed.map((item) => [item.requestId, item.ref]));
+  const split: { waiting: ChannelDecision[]; dismissed: ChannelDecision[] } = { waiting: [], dismissed: [] };
+  for (const item of waiting) {
+    const hidden = aside.get(item.request.id);
+    if (hidden) split.dismissed.push({ ...item, ref: hidden });
+    else split.waiting.push({ ...item, ref: shown.get(item.request.id) });
+  }
+  return split;
+}
 
 export function channelWork(project: Project, chats: ChatSummary[], allTasks: BotTask[], requests: AgentRequest[], projectChat: boolean) {
   const tasks = allTasks.filter((task) => task.projectId === project.id && task.status !== "archived")

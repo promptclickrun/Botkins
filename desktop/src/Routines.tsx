@@ -231,14 +231,6 @@ const DESTINATIONS: { id: Destination; name: string; note: string }[] = [
   { id: "goal", name: "Goals", note: "Also posted to Goals on Today." },
 ];
 
-/** A few words for where a routine's result goes, or "" for its own chat. */
-export function deliveryLabel(d?: RoutineDelivery) {
-  const to = d?.to;
-  if (!to || to === "routine") return "";
-  if (to === "none") return "No output";
-  return "Result to " + { chat: "chat", feed: "Feed", idea: "Ideas", goal: "Goals" }[to];
-}
-
 /** A bot's chats that can take a routine's result: its own ordinary chats, not routine, group or panel chats. */
 function deliveryChats(state: State, botId: string) {
   return state.chats

@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { arrangeChatsFlat, chatChips, chatDropPlan, chatsForFilter, runningChatIds, withChipAt, withChipMoved } from "../src/features/chat/sections";
-import { activeGroups, dayWord, projectProgress, taskCounts, tasksIn, upNext } from "../src/features/work/overview";
 import { folderLabel } from "../src/features/projects/logic";
 import { findSettings, matchesSetting } from "../src/features/settings/search";
 import type { BotTask, ChatSummary, Section } from "../src/link/types";
@@ -98,48 +97,6 @@ test("a chip shows its chats, and a section that is gone shows them all", () => 
 });
 
 const task = (id: string, status: BotTask["status"], priority: BotTask["priority"] = "normal", updatedAt = 0, extra: Partial<BotTask> = {}) => ({ id, status, priority, updatedAt, ...extra }) as BotTask;
-
-test("Active holds what needs the person, then bot-reviewed tasks, then what works, then what is ready; Later and Done hold the rest", () => {
-  const tasks = [
-    task("ready-low", "ready", "low", 9),
-    task("working", "working"),
-    task("ready-urgent", "ready", "urgent"),
-    task("blocked", "blocked"),
-    task("review", "review", "normal", 5),
-    task("creator-review", "review", "high", 6, { reviewerBotId: "alfie" }),
-    task("later", "later"),
-    task("done-old", "done", "normal", 1),
-    task("done-new", "done", "normal", 2),
-    task("gone", "archived"),
-    task("epic-1", "ready", "urgent", 10, { kind: "epic" }),
-  ];
-  assert.deepEqual(tasksIn(tasks, "active").map((one) => one.id), ["review", "blocked", "creator-review", "working", "ready-urgent", "ready-low"]);
-  assert.deepEqual(tasksIn(tasks, "later").map((one) => one.id), ["later"]);
-  assert.deepEqual(tasksIn(tasks, "done").map((one) => one.id), ["done-new", "done-old"]);
-  assert.deepEqual(taskCounts(tasks), { active: 6, later: 1, done: 2 });
-  assert.deepEqual(activeGroups(tasks).map((group) => [group.title, group.tasks.length]), [["Needs you", 2], ["Reviewing", 1], ["Working", 1], ["Ready", 2]]);
-  assert.deepEqual(activeGroups([task("l", "later")]), [], "no empty groups");
-});
-
-test("up next: routines that are on and have a next run, soonest first", () => {
-  const routine = (id: string, nextAt: number | null, enabled?: boolean) => ({ id, entry: { nextAt, enabled } });
-  const list = [routine("late", 300), routine("paused", 100, false), routine("never", null), routine("soon", 200), routine("later", 400)];
-  assert.deepEqual(upNext(list, 2).map((one) => one.id), ["soon", "late"]);
-});
-
-test("a project's progress counts its to-dos", () => {
-  const todo = (done: boolean) => ({ id: String(Math.random()), text: "x", done, createdAt: 0 });
-  assert.deepEqual(projectProgress({ todos: [todo(true), todo(false), todo(true), todo(false)] }), { done: 2, total: 4, share: 0.5, line: "2 of 4 to-dos" });
-  assert.deepEqual(projectProgress({ todos: [] }), { done: 0, total: 0, share: 0, line: "No to-dos yet" });
-});
-
-test("the day under a routine's time", () => {
-  const now = new Date(2026, 10, 25, 10, 0).getTime();
-  assert.equal(dayWord(new Date(2026, 10, 25, 11, 30).getTime(), now), "Today");
-  assert.equal(dayWord(new Date(2026, 10, 25, 21, 0).getTime(), now), "Tonight");
-  assert.equal(dayWord(new Date(2026, 10, 26, 7, 30).getTime(), now), "Tomorrow");
-  assert.equal(dayWord(new Date(2026, 10, 28, 16, 0).getTime(), now), new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(new Date(2026, 10, 28, 16, 0)));
-});
 
 test("a folder chip names a folder by its last two parts", () => {
   assert.equal(folderLabel("/Users/colt/Code/botkins-ios"), "Code/botkins-ios");

@@ -1,11 +1,10 @@
 // The places of the app: what each is called, where it opens, and which ones a person has. No React
 // Native imports, so tests/places.test.ts runs it.
-export type PlaceId = "chats" | "work" | "spaces" | "market" | "projects" | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage" | "todos";
+export type PlaceId = "chats" | "spaces" | "market" | "projects" | "tasks" | "routines" | "activity" | "files" | "wiki" | "usage" | "todos";
 
 /** Every place, in the usual order. */
 export const PLACES: readonly { id: PlaceId; title: string; route: string }[] = [
   { id: "chats", title: "Threads", route: "/chats" },
-  { id: "work", title: "Work", route: "/work" },
   { id: "spaces", title: "Spaces", route: "/spaces" },
   { id: "market", title: "Market", route: "/market" },
   { id: "projects", title: "Channels", route: "/channels" },
@@ -23,6 +22,7 @@ export const placeRoute = (id: PlaceId) => PLACES.find((place) => place.id === i
 /** Where an address from before Face (`/place/<id>`, `/all?destination=<id>`) opens now: the same place, or Home when there is none. */
 export function oldPlaceRoute(id: string | undefined): string {
   if (id === "home") return "/bots";
+  if (id === "work") return placeRoute("tasks");
   return PLACES.find((place) => place.id === id)?.route ?? "/face";
 }
 
@@ -33,7 +33,6 @@ export type Viewer = { member: boolean; chats?: boolean; market?: boolean; proje
 export function placesFor(viewer: Viewer): PlaceId[] {
   const has: Record<PlaceId, boolean> = {
     chats: viewer.chats ?? true,
-    work: !viewer.member || viewer.chats !== false || !!viewer.projects || !!viewer.tasks || !!(viewer.automations ?? viewer.today),
     spaces: viewer.spaces,
     market: viewer.market ?? true,
     projects: !viewer.member || !!viewer.projects,

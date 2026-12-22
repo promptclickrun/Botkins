@@ -32,8 +32,8 @@ export function StudioReview({ state, chatId }: { state: State; chatId: string }
   useEffect(() => setSelected(undefined), [id, chatId]);
   if (!task || !id) return null;
   return <>
-    <button type="button" className="studio-review-button" onClick={() => setSelected(id)}>
-      <Check size={17} />Review task
+    <button type="button" className="studio-review-button" aria-label="Review task" title="Review task" onClick={() => setSelected(id)}>
+      <Check size={17} aria-hidden="true" /><span>Review<span className="studio-review-more"> task</span></span>
     </button>
     {selected === id && <Sheet key={id} task={task} chatId={chatId} close={() => setSelected(undefined)} />}
   </>;

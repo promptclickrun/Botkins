@@ -39,11 +39,3 @@
   font-weight: 620;
 }
 :root .set-sidebar [role=tab] { letter-spacing: -.012em; border-radius: 11px; }
-
-/* The view picker and window controls stay anchored while work moves below. */
-.studio-previews button[aria-pressed=true] {
-  background: var(--raised);
-  color: var(--ink);
-  font-weight: 640;
-  box-shadow: 0 1px 5px #0001,0 2px 8px #00000008;
-}

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home, openChat, search } from "./welcome-helper.mjs";
+import { atHome, home, openChat, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 import { openWork } from "./work-pane-helper.mjs";
 
@@ -75,14 +75,12 @@ try {
       width(".md-table") > width("article.assistant .md p");
   });
   assert.ok(wide, "the thread and composer use the chat's width");
-  // The same thread in its project, with the chat side as wide as it goes.
-  await search(page, "Projects");
-  await page.locator(".record-row", { hasText: "Context project" }).click();
-  const studio = page.locator(".project-workspace");
-  await studio.getByRole("tab", { name: "Threads" }).click();
-  await studio.getByRole("tabpanel", { name: "Threads" }).getByRole("button", { name: /Context check/ }).click();
+  // The same thread from its channel, which has no conversation of its own yet.
+  await openPlace(page, "Channels");
+  await page.locator(".channel-row", { hasText: "Context project" }).click();
+  await page.getByRole("tab", { name: "Chats", exact: true }).click();
+  await page.getByRole("tabpanel", { name: "Chats" }).getByRole("button", { name: /Context check/ }).first().click();
   await expect(replies).toHaveCount(2);
-  await studio.getByRole("separator", { name: "Resize project chat" }).press("End");
   // The meter opens the details popup with the window's makeup and token use.
   await page.getByRole("button", { name: /Context window: 38% used/ }).click();
   const popup = page.getByRole("dialog", { name: "Context window details" });
@@ -122,8 +120,6 @@ try {
   await resize(800, 560);
   await expect.poll(() => picker.evaluate(el => el.offsetWidth < 800 && el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
-  // A narrow workspace keeps the chat in a drawer.
-  await studio.getByRole("button", { name: "Show project chat" }).click();
   const input = page.getByRole("combobox", { name: "Message", exact: true });
   await input.fill("Draft line\n".repeat(12));
   await page.locator(".context-open").click();

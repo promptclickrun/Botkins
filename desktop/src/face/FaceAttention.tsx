@@ -17,7 +17,9 @@ import { attentionName, type AttentionKind } from "../shared/faceAttention";
 import { gateActions } from "../shared/taskPipelines";
 import type { FaceColors } from "../shared/face";
 import type { Bot, State } from "../types";
+import type { Dismissals } from "../useDismissals";
 import type { DesktopAttention } from "./attention";
+import { Dismissed, DismissButton } from "./Dismissed";
 import { faceVars } from "./FaceChat";
 import "../decision.css";
 import "./faceAttention.css";
@@ -33,6 +35,9 @@ export type FaceAttentionProps = {
   state: State;
   bot: Bot;
   items: readonly DesktopAttention[];
+  /** What was put aside on this device, and the controls for it. */
+  dismissed?: readonly DesktopAttention[];
+  dismissals: Dismissals;
   /** The bot's own colors. */
   colors: FaceColors;
   /** Other bots that need the person, for the primary's Main. A row opens that bot. */
@@ -59,19 +64,19 @@ function attentionTitle({ request, title }: Pick<DesktopAttention, "request" | "
 /** Whether the item is answered in place. The rest is answered where it lives, one press away. */
 const answersHere = (item: DesktopAttention) => !!item.request || !!item.workflow;
 
-export function FaceAttention({ state, bot, items, colors, others = [], openBot, openThread, openTask, openFlow, fail, target }: FaceAttentionProps) {
+export function FaceAttention({ state, bot, items, dismissed = [], dismissals, colors, others = [], openBot, openThread, openTask, openFlow, fail, target }: FaceAttentionProps) {
   // The first decision is open on arrival. After an answer the next one stays closed, so a second press
   // can't answer a request nobody has read.
   const [open, setOpen] = useState(() => items.find((item) => item.group === "decision" && (answersHere(item) || !!item.task))?.key);
   const [all, setAll] = useState(false);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLElement>(null);
   const held = useRef(false);
   const keys = items.map((item) => item.key).join("\n");
-  // The row being answered had the focus. When it goes, focus moves to what is next, not to the page.
+  // The row being answered or put aside had the focus. When it goes, focus moves to what is next, not to the page.
   useEffect(() => {
     if (!held.current || document.activeElement !== document.body) return;
     held.current = false;
-    list.current?.querySelector<HTMLElement>(".face-wait-head")?.focus({ preventScroll: true });
+    list.current?.querySelector<HTMLElement>(".face-wait-head, .face-dismissed button")?.focus({ preventScroll: true });
   }, [keys]);
   useEffect(() => {
     const item = target && items.find((entry) => entry.key === target.key);
@@ -80,16 +85,16 @@ export function FaceAttention({ state, bot, items, colors, others = [], openBot,
     setOpen(item.key);
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-wait="${CSS.escape(item.key)}"] .face-wait-head`)?.focus());
   }, [target?.n]);
-  if (!items.length && !others.length) return null;
+  if (!items.length && !others.length && !dismissed.length) return null;
   const shown = all ? items : items.slice(0, FIRST);
   const more = items.length - shown.length;
   return (
-    <section className="face-attention face-roles" aria-label="Waiting for you" style={faceVars(colors)} onFocus={() => { held.current = true; }}
+    <section ref={list} className="face-attention face-roles" aria-label="Waiting for you" style={faceVars(colors)} onFocus={() => { held.current = true; }}
       onBlur={(event) => { if (event.relatedTarget) held.current = false; }}>
-      <ul ref={list}>
+      {(shown.length > 0 || others.length > 0) && <ul>
         {shown.map((item) => (
           <Row key={item.key} item={item} state={state} bot={state.bots.find((b) => b.id === item.botId) ?? bot} open={open === item.key}
-            toggle={() => setOpen(open === item.key ? undefined : item.key)} openThread={openThread} openTask={openTask} openFlow={openFlow} fail={fail} />
+            toggle={() => setOpen(open === item.key ? undefined : item.key)} openThread={openThread} openTask={openTask} openFlow={openFlow} fail={fail} dismissals={dismissals} />
         ))}
         {others.map(({ bot: other, count }) => (
           <li key={other.id} className="face-wait">
@@ -102,15 +107,16 @@ export function FaceAttention({ state, bot, items, colors, others = [], openBot,
             </div>
           </li>
         ))}
-      </ul>
+      </ul>}
       {(more > 0 || all && items.length > FIRST) && (
         <button type="button" className="face-wait-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${more} more`}</button>
       )}
+      <Dismissed items={dismissed} by={dismissals} />
     </section>
   );
 }
 
-function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, fail }: Pick<FaceAttentionProps, "state" | "openThread" | "openTask" | "openFlow" | "fail"> & {
+function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, fail, dismissals }: Pick<FaceAttentionProps, "state" | "openThread" | "openTask" | "openFlow" | "fail" | "dismissals"> & {
   item: DesktopAttention; bot: Bot; open: boolean; toggle: () => void;
 }) {
   const id = useId();
@@ -139,6 +145,7 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
             <ArrowUpRight size={17} aria-hidden="true" />
           </button>
         )}
+        <DismissButton item={item} title={title} by={dismissals} />
       </div>
       {!direct && mounted && (
         <div id={id} className="face-wait-body" data-told={item.request?.title === title || undefined} hidden={!open}>
