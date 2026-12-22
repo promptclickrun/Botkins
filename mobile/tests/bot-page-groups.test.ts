@@ -1,12 +1,9 @@
-// Plain logic tests for the phone bot page: Activity rows (active, completed, chats, upcoming routines)
-// and Settings group order and labels. Run with `node --import tsx --test tests/bot-page-groups.test.ts`.
+// Plain logic tests for the phone bot page: Activity rows (active, completed, chats, upcoming routines).
+// Run with `node --import tsx --test tests/bot-page-groups.test.ts`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChatSummary, Panel, RunSummary } from "../src/link/types";
+import type { ChatSummary, RunSummary } from "../src/link/types";
 import {
-  BOT_PAGE_TABS,
-  BOT_SETTINGS_GROUPS,
-  botPanelCount,
   buildBotActivity,
   type BotRoutineLike,
 } from "../src/features/bots/botSettingsGroups";
@@ -29,35 +26,6 @@ const makeRun = (id: string, chatId: string, time: number, extra: Partial<RunSum
   time,
   status: "Completed",
   ...extra,
-});
-
-test("bot page tabs default to Activity first, then Settings", () => {
-  assert.deepEqual(
-    BOT_PAGE_TABS.map((t) => [t.value, t.label]),
-    [
-      ["activity", "Activity"],
-      ["settings", "Settings"],
-    ],
-  );
-});
-
-test("settings groups use exact order and labels, icon header for Brain, and never Knows/Does/Rules", () => {
-  assert.deepEqual(
-    BOT_SETTINGS_GROUPS.map((g) => ({ id: g.id, label: g.label, a11y: g.accessibilityLabel })),
-    [
-      { id: "brain", label: null, a11y: "Brain" },
-      { id: "knowledge", label: "Knowledge", a11y: "Knowledge" },
-      { id: "actions", label: "Actions", a11y: "Actions" },
-      { id: "safety", label: "Safety", a11y: "Safety" },
-      { id: "advanced", label: "Advanced", a11y: "Advanced" },
-      { id: "manage", label: "Manage", a11y: "Manage" },
-    ],
-  );
-  const banned = new Set(["Knows", "Does", "Rules"]);
-  for (const group of BOT_SETTINGS_GROUPS) {
-    assert.ok(!banned.has(group.label ?? ""), `banned label: ${group.label}`);
-    assert.ok(!banned.has(group.accessibilityLabel), `banned accessibility label: ${group.accessibilityLabel}`);
-  }
 });
 
 test("buildBotActivity puts active runs first, sorts recent runs and chats newest first, and filters other bots", () => {
@@ -168,16 +136,4 @@ test("buildBotActivity includes upcoming enabled routines soonest first and excl
 test("buildBotActivity returns empty lists when a bot has no runs, chats, or routines", () => {
   const out = buildBotActivity({ botId: "bot-empty", runs: [], chats: [], routines: [], now: NOW });
   assert.deepEqual(out, { active: [], recent: [], upcoming: [], all: [] });
-});
-
-test("botPanelCount counts only non-hidden panels owned by the bot", () => {
-  const panels: Pick<Panel, "botId" | "hidden">[] = [
-    { botId: "bot-1", hidden: false },
-    { botId: "bot-1", hidden: true },
-    { botId: "bot-1", hidden: false },
-    { botId: "bot-2", hidden: false },
-  ];
-  assert.equal(botPanelCount(panels, "bot-1"), 2);
-  assert.equal(botPanelCount(panels, "bot-2"), 1);
-  assert.equal(botPanelCount(undefined, "bot-1"), 0);
 });

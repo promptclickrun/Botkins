@@ -1,6 +1,6 @@
 import { panelRefreshing } from "@/state/sessionActivity";
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack } from "expo-router";
+import { type Href, router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { ChevronDown, ChevronRight, Clock, Ellipsis, ExternalLink, HelpCircle, MessageCircle, Plus, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react-native";
 import { type ComponentRef, createContext, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -14,12 +14,12 @@ import { cronLabel } from "@/features/work/cron";
 import { useBots, useCan, useCapability, usePart, useReady } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { useApp } from "@/state/store";
 import { ago, upcoming } from "@/state/time";
-import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, IconButton, Label, lift, Loading, Mascot, Page, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
+import { Badge, Blocks, BotAvatar, Button, EmptyState, Field, Glass, Group, Label, lift, Loading, Mascot, PlainRows, radius, Row, Segmented, space, T, Tap, tint, TwoUp, useTheme } from "@/ui";
 import { A2uiSurface } from "../chat/A2uiSurface";
 import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
+import { botCards } from "@/features/bots/botSpace";
 import { FollowingUp } from "./FollowingUp";
 import { GoalsList, openGoal } from "./GoalWorkspace";
 
@@ -82,6 +82,7 @@ function Card({ children, inner }: { children: ReactNode; inner?: RefObject<Comp
   const theme = useTheme();
   const { colors, dark } = theme;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  if (useContext(PlainRows)) return <View ref={inner} collapsable={false} style={{ paddingVertical: space.lg, gap: space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>{children}</View>;
   if (hasBackdrop) {
     return (
       <View ref={inner} collapsable={false} style={lift(theme)}>
@@ -570,15 +571,101 @@ export function PanelCard({ panel, bot, order }: { panel: Panel; bot?: Bot; orde
   );
 }
 
-export default function Today() {
-  const canView = useCan("today", "view");
+/** The panels bots keep, on a computer without spaces: everyone's on Today, one bot's on its page. */
+export function Panels({ botId }: { botId?: string }) {
+  const all = usePart("panels") ?? [];
+  const allBots = useBots();
   const canCreate = useCan("today", "create");
-  if (!canView) return <Page title="Today"><EmptyState title="Your team role can't view Today" /></Page>;
+  const canManage = useCan("today", "manage");
+  const bots = useMemo(() => new Map(allBots.map((bot) => [bot.id, bot])), [allBots]);
+  const listed = botId ? all.filter((panel) => panel.botId === botId) : all;
+  const shownPanels = listed.filter((panel) => !panel.hidden);
+  const hiddenPanels = listed.filter((panel) => panel.hidden);
   return (
-    <Page>
-      <Stack.Screen options={{ headerTitle: "Today", headerRight: canCreate ? () => <IconButton icon={Plus} label="Create panel" size={44} onPress={openNewPanel} /> : undefined }} />
-      <TodayContent />
-    </Page>
+    <>
+      {shownPanels.length === 0 &&
+        (hiddenPanels.length ? (
+          <EmptyState art={<Mascot size={96} />} title="All panels are hidden" />
+        ) : (
+          <EmptyState art={<Mascot size={96} />} title={EMPTY.panels} action={canCreate ? "Ask a bot" : undefined} onAction={canCreate ? openNewPanel : undefined} />
+        ))}
+      <TwoUp>
+        {shownPanels.map((panel) => {
+          const index = all.indexOf(panel);
+          return <PanelCard key={panel.id} panel={panel} bot={bots.get(panel.botId)} order={{ first: index === 0, last: index === all.length - 1 }} />;
+        })}
+      </TwoUp>
+      {shownPanels.length > 0 && canCreate && <Button title="Create panel" icon={Plus} variant="secondary" size="sm" onPress={openNewPanel} style={{ alignSelf: "center" }} />}
+      {hiddenPanels.length > 0 && (
+        <View style={{ marginTop: space.sm }}>
+          <Label>Hidden</Label>
+          <Group>
+            {hiddenPanels.map((panel) => {
+              const bot = bots.get(panel.botId);
+              return (
+                <Row
+                  key={panel.id}
+                  leading={<BotAvatar bot={bot} size={32} badge={false} />}
+                  title={panel.title}
+                  subtitle={bot?.name}
+                  trailing={canManage ? <Button title="Show" variant="ghost" size="sm" onPress={() => void attempt(api.changePanel(panel.id, "show"))} accessibilityLabel={"Show " + panel.title} /> : undefined}
+                />
+              );
+            })}
+          </Group>
+        </View>
+      )}
+    </>
+  );
+}
+
+/** One bot's Feed, Ideas or Goals, in full. `item`: the card a link names comes first, open or finished. */
+export function BotCards({ bot, kind, item, primary, seen }: { bot: Bot; kind: BoardItem["kind"]; item?: string; seen: SeenSignal; /** Following up and the feed's topics are the person's, not a bot's: the primary bot's page has them. */ primary: boolean }) {
+  const synced = useReady();
+  const board = usePart("board");
+  const allBots = useBots();
+  const following = usePart("improvement");
+  const canChat = useCan("agents", "chat");
+  const workspaces = useCapability("goal-workspaces-v1");
+  const linked = item ? board?.find((card) => card.id === item && card.botId === bot.id && card.kind === kind) : undefined;
+  const [asked, setFinished] = useState<boolean>();
+  const [limit, setLimit] = useState(30);
+  const finished = asked ?? (!!linked && linked.status !== "open");
+  // What was read when the page opened: reading a card must not move it.
+  const [read] = useState(() => new Map<string, boolean>());
+  const bots = useMemo(() => new Map(allBots.map((one) => [one.id, one])), [allBots]);
+  const cards = useMemo(() => {
+    const now = Date.now();
+    const list = botCards(board, bot.id, kind, now, finished);
+    for (const card of list) if (!read.has(card.id)) read.set(card.id, !!card.read);
+    const sorted = finished ? [...list].sort((a, b) => b.updatedAt - a.updatedAt)
+      : kind === "goal" ? [...list].sort((a, b) => Number(read.get(a.id)) - Number(read.get(b.id)) || b.createdAt - a.createdAt)
+      : rankBoardItems(list, { now, readSnapshot: read });
+    const first = sorted.filter((card) => card.id === item);
+    return [...first, ...sorted.filter((card) => card.id !== item)];
+  }, [board, bot.id, kind, finished, item, read]);
+  const named = kind === "goal" && workspaces ? linked?.id : undefined;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!named || opened.current) return;
+    opened.current = true;
+    openGoal(named);
+  }, [named]);
+  if (!board) return synced ? <EmptyState title="Nothing was shared from this computer" /> : <Loading />;
+  const list = kind === "goal" && workspaces;
+  const none = list ? cards.every((card) => card.parentGoalId) : !cards.length;
+  return (
+    <Seen.Provider value={seen}>
+      {synced && !!item && !linked && <T variant="callout" color="muted">This isn’t here any more. It was deleted, or it isn’t shared with you.</T>}
+      {kind === "feed" && primary && <FeedBriefHeader />}
+      {kind === "goal" && primary && !finished && !!following && <FollowingUp bots={allBots} goals={board.filter((card) => card.kind === "goal")} openGoal={openGoal} />}
+      {list ? <GoalsList botId={bot.id} items={cards} allGoals={board} bots={bots} showFinished={finished} /> : <TwoUp>{cards.slice(0, limit).map((card) => <ItemCard key={card.id} item={card} bot={bot} />)}</TwoUp>}
+      {!list && cards.length > limit && <Button title="Show more" variant="secondary" style={{ minHeight: 44, alignSelf: "center" }} onPress={() => setLimit(limit + 30)} />}
+      {none && (finished ? <EmptyState title="Nothing finished yet" /> : (
+        <EmptyState title={EMPTY[kind]} action={canChat ? "Ask " + bot.name : undefined} onAction={canChat ? () => void askBot(bot.id, ASK[kind]) : undefined} />
+      ))}
+      <Button title={finished ? "Show open" : "Show finished"} variant="ghost" style={{ minHeight: 44, alignSelf: "center" }} onPress={() => setFinished(!finished)} />
+    </Seen.Provider>
   );
 }
 
@@ -591,8 +678,6 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
   const [chosen, setChosen] = useState<Segment>("feed");
   const [finished, setFinished] = useState(false);
   const canView = useCan("today", "view");
-  const canCreate = useCan("today", "create");
-  const canManage = useCan("today", "manage");
   const canChat = useCan("agents", "chat");
   const canGoalWorkspaces = useCapability("goal-workspaces-v1");
 
@@ -605,9 +690,6 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
   const allGoals = useMemo(() => (board ?? []).filter((item) => item.kind === "goal"), [board]);
   const following = usePart("improvement");
   const done = useMemo(() => (board ?? []).filter((item) => item.status !== "open").sort((a, b) => b.updatedAt - a.updatedAt), [board]);
-  const shownPanels = useMemo(() => (panels ?? []).filter((panel) => !panel.hidden), [panels]);
-  const hiddenPanels = useMemo(() => (panels ?? []).filter((panel) => panel.hidden), [panels]);
-  const all = panels ?? [];
 
   const count = (segment: Segment) =>
     segment === "panels"
@@ -686,40 +768,7 @@ export function TodayContent({ seen }: { seen?: SeenSignal }) {
               <Button title={finished ? "Show open" : "Show finished"} variant="ghost" size="sm" onPress={() => setFinished(!finished)} style={{ alignSelf: "center" }} />
             </>
           ) : (
-            <>
-              {shownPanels.length === 0 &&
-                (hiddenPanels.length ? (
-                  <EmptyState art={<Mascot size={96} />} title="All panels are hidden" />
-                ) : (
-                  <EmptyState art={<Mascot size={96} />} title={EMPTY.panels} action={canCreate ? "Ask a bot" : undefined} onAction={canCreate ? openNewPanel : undefined} />
-                ))}
-              <TwoUp>
-                {shownPanels.map((panel) => {
-                  const index = all.indexOf(panel);
-                  return <PanelCard key={panel.id} panel={panel} bot={bots.get(panel.botId)} order={{ first: index === 0, last: index === all.length - 1 }} />;
-                })}
-              </TwoUp>
-              {shownPanels.length > 0 && canCreate && <Button title="Create panel" icon={Plus} variant="secondary" size="sm" onPress={openNewPanel} style={{ alignSelf: "center" }} />}
-              {hiddenPanels.length > 0 && (
-                <View style={{ marginTop: space.sm }}>
-                  <Label>Hidden</Label>
-                  <Group>
-                    {hiddenPanels.map((panel) => {
-                      const bot = bots.get(panel.botId);
-                      return (
-                        <Row
-                          key={panel.id}
-                          leading={<BotAvatar bot={bot} size={32} badge={false} />}
-                          title={panel.title}
-                          subtitle={bot?.name}
-                          trailing={canManage ? <Button title="Show" variant="ghost" size="sm" onPress={() => void attempt(api.changePanel(panel.id, "show"))} accessibilityLabel={"Show " + panel.title} /> : undefined}
-                        />
-                      );
-                    })}
-                  </Group>
-                </View>
-              )}
-            </>
+            <Panels />
           )}
         </Animated.View>
       )}

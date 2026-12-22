@@ -52,6 +52,8 @@ function idOf({ params }: Page) {
   return params && "id" in params ? params.id : undefined;
 }
 
+const viewOf = ({ params }: Page) => (params && "view" in params ? params.view : undefined);
+
 // Keep independent multi-step pickers, setup and handoffs intact. A task
 // is an item in a list even though the phone presents its detail as a sheet.
 const itemSheets = new Set(["task/[id]", "tools/[id]", "skills/[name]", "credentials/[id]", "market/app/[slug]", "market/tool", "market/hook"]);
@@ -77,6 +79,10 @@ function selectionIndex(pages: readonly Page[], target: Page, global: boolean) {
   // Only switch items below the epic when that is where the person came from.
   if (index >= 0 && name === "task/[id]" && target.params && "parentId" in target.params &&
       target.params.parentId && target.params.parentId === idOf(pages[index]!)) {
+    return pages.findIndex((page, i) => i > index && page.name === name);
+  }
+  // A bot's space opens its groups and Edit bot over itself. One of them takes the place of another.
+  if (index >= 0 && name === "bot/[id]/index" && viewOf(target) && !viewOf(pages[index]!) && idOf(pages[index]!) === idOf(target)) {
     return pages.findIndex((page, i) => i > index && page.name === name);
   }
   if (index >= 0) return index;

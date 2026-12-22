@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createContext, createElement as el } from "react";
+import { act, createContext, createElement as el } from "react";
 import { MAX_ARTIFACT_CHUNK, MAX_RESOLVE_PATHS, REMOTE_METHODS, remoteArgs } from "../link-host/methods.mjs";
 import { detectPaths, isLinkablePath } from "../src/features/chat/paths";
 import { MockBackend } from "../link-host/mock-backend.mjs";
@@ -23,18 +23,19 @@ const said = (fn: () => unknown) => {
   return null;
 };
 
-test("Files and folders clear both landscape edges and show one header with Back on a pushed page", async t => {
+test("Files and folders clear both landscape edges and show one Face page; without a bot the link goes to its new place", async t => {
   const requests: { folder?: string }[] = [];
+  let params: { folder?: string; botId?: string } = { folder: "sub", botId: "a" };
   const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
     "@/features/files/DuoBrowser": {}, "./ArtifactView": {},
+    "@/features/bots/OldLink": { OldLink: "OldLink" }, "@/features/face/FacePage": { FacePage: "Page" },
     "@/state/store": { useApp: read => read({}) },
-    "expo-router": { useLocalSearchParams: () => ({ folder: "sub", botId: "a" }) },
+    "expo-router": { useLocalSearchParams: () => params },
     "lucide-react-native": {}, "react-native": { View: "View", FlatList: "List", RefreshControl: "Refresh" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 21 }) },
-    "@/state/hooks": { useBot: () => null, useBots: () => [{ id: "a" }], useOnline: () => true, useCapability: () => true },
-    "@/state/prefs": { usePrefs: () => "clean" },
+    "@/state/hooks": { useBot: () => ({ id: "a" }), useOnline: () => true, useCapability: () => true },
     "@/ui": { useShape: () => ({ left: 47, right: 34 }), useTheme: () => ({ colors: {} }),
-      space: { xl: 20, xxl: 24 }, FaceHeader: "Header", T: "Text", EmptyState: "Empty", LinkBanner: "Banner", Chip: "Chip" },
+      space: { xl: 20, xxl: 24 }, EmptyState: "Empty", LinkBanner: "Banner", Chip: "Chip" },
     "./ArtifactBits": {}, "./data": { useArtifactList: request => { requests.push(request); return { loaded: true, items: [] }; } },
   });
   const screen = await mount(el(Files));
@@ -42,11 +43,13 @@ test("Files and folders clear both landscape edges and show one header with Back
   const root = screen.root.root;
   const list = root.findByType("List").props;
   assert.equal(requests.at(-1)?.folder, "sub");
-  assert.equal(root.findAllByType("Header").length, 1);
-  assert.notEqual(root.findByType("Header").props.back, false);
+  assert.equal(root.findAllByType("Page").length, 1);
   assert.equal(list.contentInsetAdjustmentBehavior, "never");
   const { paddingLeft, paddingRight, paddingBottom } = list.contentContainerStyle;
   assert.deepEqual([paddingLeft, paddingRight, paddingBottom], [67, 54, 45]);
+  params = {};
+  await act(async () => screen.root.update(el(Files)));
+  assert.deepEqual(root.findByType("OldLink").props.link, { kind: "files" });
 });
 
 test("a phone may make the four artifact calls, each cut to its shape", () => {
@@ -539,17 +542,7 @@ test("groupGalleryParts groups 2+ consecutive visual items into a gallery while 
   assert.deepEqual(allVisual.map((x) => x.id), ["i1", "v1"]);
 });
 
-test("All › Files opens without a bot id: the page picks one and never waits on an empty id", async () => {
-  const { artifactsBot } = await import("../src/features/artifacts/logic");
-  const bots = [{ id: "p" }, { id: "h", hidden: true }, { id: "b" }];
-  assert.equal(artifactsBot({ given: "x", bots }), "x", "a bot's page keeps its bot");
-  assert.equal(artifactsBot({ bots }), "p", "no bot given: the primary");
-  assert.equal(artifactsBot({ home: "b", bots }), "b", "the first tab's bot");
-  assert.equal(artifactsBot({ home: "h", bots }), "p", "never a hidden one");
-  assert.equal(artifactsBot({ home: "gone", picked: "b", bots }), "b", "a bot picked on the page wins");
-  assert.equal(artifactsBot({ picked: "gone", bots }), "p");
-  assert.equal(artifactsBot({ bots: [] }), "", "no bots: an empty state, not a spinner");
-  // The route All › Files opens takes no bot.
+test("All › Files opens the route without a bot, which goes on to the primary bot's Files", async () => {
   const { PLACES } = await import("../src/features/all/places");
   assert.equal(PLACES.find((place) => place.id === "files")?.route, "/artifacts");
 });
@@ -627,7 +620,6 @@ test("MediaCarousel renders a bordered pill bar whose active and inactive dots m
     "./data": {
       download: async () => "file:///cache/clip.mp4",
       openArtifact: () => {},
-      openArtifactList: () => {},
       openMediaGallery: () => {},
       stopDownload: () => {},
       useArtifactList: () => ({ items: [] }),
@@ -740,7 +732,6 @@ test("InlineMedia plays videos inline via NativeVideo on tap instead of navigati
     "./data": {
       download: async (item: Artifact) => { downloaded.push(item.id); return "file:///cache/demo.mp4"; },
       openArtifact: () => {},
-      openArtifactList: () => {},
       openMediaGallery: (list: Artifact[]) => { galleryOpens.push(list[0]!.id); },
       stopDownload: () => {},
       useArtifactList: () => ({ items: [] }),

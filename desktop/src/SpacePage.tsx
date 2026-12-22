@@ -29,6 +29,9 @@ import {
   X,
 } from "lucide-react";
 import BoardPanel from "./Board";
+import FacePage from "./face/FacePage";
+import { botSpaces } from "./shared/botSpace";
+import type { FaceColors } from "./shared/face";
 import { MarkdownField } from "./MarkdownField";
 import { useAsk, useMenu, type MenuItem } from "./Pages";
 import { HostChip } from "./RemoteHosts";
@@ -68,7 +71,7 @@ import {
   type SpaceStart,
   type SpaceSummary,
 } from "./spaces";
-import type { BoardItem, Cadence, State } from "./types";
+import type { BoardItem, Bot, Cadence, State } from "./types";
 import "./spaces.css";
 import "./workspaces.css";
 
@@ -98,15 +101,15 @@ function moveItems(spaces: SpaceSummary[], id: string, send: (next: ReturnType<t
   ];
 }
 
-/** All spaces: Pinned, More and, for the owner, From members. */
-export function AllSpaces({ state, openSpace, openNew, fail }: { state: State; openSpace: (id: string, panel?: string) => void; openNew: (id: string) => void; fail: (e: unknown) => void }) {
+/** The spaces and apps on a bot's page. */
+export function AllSpaces({ state, bot, startNew, openSpace, openNew, fail }: { state: State; bot: Bot; /** Starts with New space open. */ startNew?: boolean; openSpace: (id: string, panel?: string) => void; openNew: (id: string) => void; fail: (e: unknown) => void }) {
   const menu = useMenu();
-  const spaces = state.spaces ?? [];
-  const [adding, setAdding] = useState(false);
-  const source = spaces.find(s => s.mine && s.builtin === "today" && s.apps);
-  if (spaces.some(s => s.apps)) return <>
-    <Gallery state={state} open={openSpace} fail={fail} create={source && teamCan(state, "agents", "chat") ? () => setAdding(true) : undefined} />
-    {adding && source && <NewPanel standalone state={state} space={source} botId={state.bots[0]?.id ?? ""} close={() => setAdding(false)} opened={openNew} />}
+  const spaces = botSpaces(state.spaces, state.panels, bot.id, state.bots);
+  const [adding, setAdding] = useState(!!startNew);
+  const source = state.spaces?.find(s => s.mine && s.builtin === "today" && s.apps);
+  if (state.spaces?.some(s => s.apps)) return <>
+    <Gallery state={state} spaces={spaces} botId={bot.id} open={openSpace} fail={fail} create={source && teamCan(state, "agents", "chat") ? () => setAdding(true) : undefined} />
+    {adding && source && <NewPanel standalone state={state} space={source} botId={bot.id} close={() => setAdding(false)} opened={openNew} />}
   </>;
   // "From members" is what Admin mode shows the owner. A computer without Admin mode shows the owner everything, as before it.
   const { pinned, more, fromMembers } = spaceSections(spaces, isOwner(state) && state.adminMode !== false);
@@ -149,11 +152,7 @@ export function AllSpaces({ state, openSpace, openNew, fail }: { state: State; o
     );
   return (
     <div className="page all-spaces">
-      <div className="page-head">
-        <div className="page-heading">
-          <h1 className="page-title">All spaces</h1>
-        </div>
-      </div>
+      {!spaces.length && <p className="page-sub">No spaces yet</p>}
       {list("Pinned", pinned)}
       {list("More", more)}
       {list("From members", fromMembers)}
@@ -430,6 +429,7 @@ export function SpacePage({
   space,
   openApp,
   back,
+  accent,
   focusPanel,
   open,
   openNew,
@@ -444,6 +444,8 @@ export function SpacePage({
   focusPanel?: { key: string; n: number };
   openApp: (id: string, panel?: string) => void;
   back: () => void;
+  /** The color of the bot that keeps it. */
+  accent?: FaceColors;
   open: (chatId: string) => void;
   /** Opens a chat the computer just made. */
   openNew: (chatId: string) => void;
@@ -808,11 +810,52 @@ export function SpacePage({
   const fullLabel = full.on ? "Exit full screen" : "Full screen";
   return (
     <div ref={shell} className={"space-shell" + (full.on ? " fullscreen" : "")}>
-      {direct ? !opened && <div className="content space-page"><div className="page">
-        <button className="btn soft" onClick={back}>Back</button>
-        <p>{content ? "Space unavailable" : "Opening space…"}</p>
-      </div></div> : <div className="content space-page">
-        <div className="page wide space-body">
+      {direct ? !opened && <FacePage title="Space" accent={accent}>
+        <p>{content ? "This space isn’t available any more." : "Opening…"}</p>
+      </FacePage> : <FacePage title={name} accent={accent} wide actions={<>
+        {space.here.length > 0 && (
+          <span className="space-here" role="group" aria-label="Here now">
+            {space.here.slice(0, 5).map((p) => (
+              <span key={p.id} className="space-person" title={p.name} aria-label={p.name}>
+                {initial(p.name)}
+              </span>
+            ))}
+          </span>
+        )}
+        <button
+          className="icon-btn space-pin"
+          aria-label={space.pinned ? "Unpin" : "Pin"}
+          aria-pressed={space.pinned}
+          title={space.pinned ? "Unpin" : "Pin"}
+          onClick={() => void setPinned(state.spaces ?? [], space.id, !space.pinned).catch(fail)}
+        >
+          <Pin size={17} fill={space.pinned ? "currentColor" : "none"} />
+        </button>
+        <button className="icon-btn space-fullscreen" aria-label={fullLabel} aria-pressed={full.on} title={fullLabel + " (" + FULLSCREEN_HINT + ")"} onClick={full.toggle}>
+          <Maximize2 size={17} aria-hidden="true" />
+        </button>
+        {space.can === "own" && !space.merged && (
+          <span className="space-share-anchor">
+            <button className="btn space-button" aria-expanded={sharing} aria-haspopup="dialog" onClick={() => setSharing(!sharing)}>
+              <Share size={15} />
+              Share
+            </button>
+            {sharing && <SharePopover state={state} space={space} name={name} close={() => setSharing(false)} />}
+          </span>
+        )}
+        {addAllowed && (
+          <button className="btn primary space-add" onClick={() => setAdding(true)}>
+            <Plus size={16} />
+            Add panel
+          </button>
+        )}
+        {space.can === "own" && !space.builtin && (
+          <button className="icon-btn menu-button space-menu" aria-label={"Options for " + name} aria-haspopup="menu" onClick={(e) => menu.show(e, name, spaceMenu())}>
+            <Ellipsis size={18} />
+          </button>
+        )}
+      </>}>
+        <div className="face-parts space-body">
           {full.on ? (
             // In full screen the space is alone: its name and the way out, in a row that fades when idle.
             <div className="space-fullbar">
@@ -827,10 +870,8 @@ export function SpacePage({
               </button>
             </div>
           ) : (
-            <div className="page-head space-head">
-              <div className="page-heading">
+            <div className="space-head">
                 <div className="space-title">
-                  <h1 className="page-title">{name}</h1>
                   <span className="space-tag">
                     {space.access === "private" ? <Lock size={12} aria-hidden="true" /> : <Users size={12} aria-hidden="true" />}
                     {accessTag(space)}
@@ -843,50 +884,6 @@ export function SpacePage({
                   )}
                 </div>
                 {line && <p className="page-sub space-changed">{line}</p>}
-              </div>
-              <div className="page-actions space-actions">
-                {space.here.length > 0 && (
-                  <span className="space-here" role="group" aria-label="Here now">
-                    {space.here.slice(0, 5).map((p) => (
-                      <span key={p.id} className="space-person" title={p.name} aria-label={p.name}>
-                        {initial(p.name)}
-                      </span>
-                    ))}
-                  </span>
-                )}
-                <button
-                  className="icon-btn space-pin"
-                  aria-label={space.pinned ? "Unpin" : "Pin"}
-                  aria-pressed={space.pinned}
-                  title={space.pinned ? "Unpin" : "Pin"}
-                  onClick={() => void setPinned(state.spaces ?? [], space.id, !space.pinned).catch(fail)}
-                >
-                  <Pin size={17} fill={space.pinned ? "currentColor" : "none"} />
-                </button>
-                <button className="icon-btn space-fullscreen" aria-label={fullLabel} aria-pressed={full.on} title={fullLabel + " (" + FULLSCREEN_HINT + ")"} onClick={full.toggle}>
-                  <Maximize2 size={17} aria-hidden="true" />
-                </button>
-                {space.can === "own" && !space.merged && (
-                  <span className="space-share-anchor">
-                    <button className="btn space-button" aria-expanded={sharing} aria-haspopup="dialog" onClick={() => setSharing(!sharing)}>
-                      <Share size={15} />
-                      Share
-                    </button>
-                    {sharing && <SharePopover state={state} space={space} name={name} close={() => setSharing(false)} />}
-                  </span>
-                )}
-                {addAllowed && (
-                  <button className="btn primary space-add" onClick={() => setAdding(true)}>
-                    <Plus size={16} />
-                    Add panel
-                  </button>
-                )}
-                {space.can === "own" && !space.builtin && (
-                  <button className="icon-btn menu-button space-menu" aria-label={"Options for " + name} aria-haspopup="menu" onClick={(e) => menu.show(e, name, spaceMenu())}>
-                    <Ellipsis size={18} />
-                  </button>
-                )}
-              </div>
             </div>
           )}
           {board && content && (
@@ -912,7 +909,7 @@ export function SpacePage({
           )}
           {body}
         </div>
-      </div>}
+      </FacePage>}
       {opened && (
         <OpenedPanel
           key={opened.id}

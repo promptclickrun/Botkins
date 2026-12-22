@@ -15,7 +15,7 @@ import { WorkDetail } from "../desk/WorkDetail";
 import type { Bot, State } from "../types";
 import { faceVars } from "./FaceChat";
 
-export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, defaults, activity, attention, todos: myTodos, returnFocus }: {
+export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, space, defaults, activity, attention, todos: myTodos, returnFocus }: {
   state: State;
   bot: Bot;
   colors: FaceColors;
@@ -24,8 +24,10 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
   close: () => void;
   /** Opens the bot's Main chat; left out when the profile was opened from that chat. */
   openChat?: () => void;
-  /** The full bot page: character, name, instructions and the rest. */
+  /** Edit bot: character, name, instructions and the rest. */
   edit?: () => void;
+  /** The bot's own page: its updates, threads, work and files. */
+  space?: () => void;
   /** The bot's own model and reasoning defaults. */
   defaults?: () => void;
   activity?: () => void;
@@ -175,7 +177,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
         )}
         <section className="face-profile-doors" aria-label="More">
           {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" line={"Continue with " + bot.name} run={() => leave(openChat)} />}
-          {edit && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Character, memory, tools and goals" run={() => leave(edit)} />}
+          {space && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Updates, threads, work and goals" run={() => leave(space)} />}
           {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" line="Your own list, with reminders" run={() => leave(myTodos)} />}
           {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Bot defaults" line="Model and reasoning" run={() => leave(defaults)} />}
           {activity && <Door icon={<Activity size={18} />} title="Activity log" line="Recent runs and their steps" run={() => leave(activity)} />}

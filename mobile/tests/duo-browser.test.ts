@@ -63,7 +63,9 @@ test("Duo browser Back leaves an initial route via Home and otherwise pops its c
 test("Files reads only the selected item, keeping one preview through RTL book, tabletop and cover", async t => {
   const f = fixture();
   const { default: Files } = phoneModule("../src/features/artifacts/ArtifactList", {
-    ...f.imports, "@/state/hooks": { useBot: () => null, useBots: () => [{ id: "a" }], useOnline: () => true, useCapability: () => true },
+    ...f.imports, "expo-router": { ...f.imports["expo-router"], useLocalSearchParams: () => ({ botId: "a" }) },
+    "@/features/bots/OldLink": {}, "@/features/face/FacePage": {},
+    "@/state/hooks": { useBot: () => ({ id: "a" }), useOnline: () => true, useCapability: () => true },
     "./ArtifactBits": { ArtifactRow: "Artifact" },
     "./data": { useArtifactList: () => ({ loaded: true, items: [{ id: "x" }, { id: "y" }] }) },
   });

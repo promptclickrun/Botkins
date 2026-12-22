@@ -19,14 +19,17 @@ export function useHeldOrder(bots: Bot[]) {
     const timer = setTimeout(() => setPending(null), DRAG.HOLD_ORDER_MS);
     return () => clearTimeout(timer);
   }, [pending]);
-  /** Show the bots as `plan` leaves them, and ask the computer for it. */
-  const carry = (id: string, plan: Plan) => {
+  /**
+   * Show the bots as `plan` leaves them, and ask the computer for it. `send` is the part of the order
+   * that changed, when several computers are on show and only one of them is asked.
+   */
+  const carry = (id: string, plan: Plan, send = plan.order) => {
     const shown = applyPlan(bots, id, plan);
     setPending({ bots: shown });
     void (async () => {
       let ok = true;
       if (plan.flags) ok = !!(await attempt(api.setBotFlags(id, plan.flags).then(() => true)));
-      if (ok && plan.order) ok = !!(await attempt(api.reorderBots(plan.order).then(() => true)));
+      if (ok && send) ok = !!(await attempt(api.reorderBots(send).then(() => true)));
       // Kept until the bots change after this, so the list doesn't flick back to the old order first.
       setPending((now) => (now?.bots === shown ? (ok ? { bots: shown, done: useApp.getState().parts.bots ?? [] } : null) : now));
     })();

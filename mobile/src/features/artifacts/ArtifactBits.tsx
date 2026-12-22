@@ -1,17 +1,17 @@
 // The small pieces artifacts are drawn with: a type icon or a thumbnail, a row for a list,
 // inline media previews, swipeable carousels for 2+ photos/videos, and chips for other files.
 import { Image } from "expo-image";
-import { CircleAlert, File, FileCode, FileText, Film, Folder, Image as ImageIcon, type LucideIcon, Maximize2, Music, Package, Play, Share } from "lucide-react-native";
+import { CircleAlert, File, FileCode, FileText, Film, Folder, Image as ImageIcon, type LucideIcon, Maximize2, Music, Play, Share } from "lucide-react-native";
 import { useCallback, useContext, useRef, useState } from "react";
 import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, View } from "react-native";
 import type { Artifact } from "@/link/types";
 import { isRecipeFile } from "@/features/market/recipeIntent";
 import { shareLocalFile } from "@/state/files";
-import { useCapability, useMember } from "@/state/hooks";
-import { Button, Group, IconTile, Label, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { useMember } from "@/state/hooks";
+import { Button, IconTile, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { TouchTargets } from "@/ui/touchTargets";
 import { stopActiveMobileMedia } from "./activeMedia";
-import { download, openArtifact, openArtifactList, openMediaGallery, reviewRecipeAttachment, stopDownload, useArtifactList, useDownload, useInlinePicture, useThumbnail } from "./data";
+import { download, openArtifact, openMediaGallery, reviewRecipeAttachment, stopDownload, useDownload, useInlinePicture, useThumbnail } from "./data";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
 import { NativeVideo } from "./NativeVideo";
@@ -650,34 +650,4 @@ export function Attachment({ artifact }: { artifact: Artifact }) {
   return isRecipeFile(artifact.name) ? (
     <View style={{ maxWidth: "100%", gap: space.sm }}>{chip}<ReviewAttachment artifact={artifact} /></View>
   ) : chip;
-}
-
-/** The bot page's section: the newest three, and the way to all of them. One list call, read again when the index changes. */
-export function BotArtifacts({ botId }: { botId: string }) {
-  const { colors } = useTheme();
-  const can = useCapability("artifacts-v1");
-  const list = useArtifactList({ botId, enabled: can });
-  const newest = list.items.slice(0, 3);
-  return (
-    <View>
-      <Label>Artifacts</Label>
-      <Group>
-        {!can ? (
-          <Row leading={<IconTile icon={Package} color={colors.ink2} />} title="Artifacts" subtitle="Update the app on your computer" disabled />
-        ) : (
-          [
-            ...newest.map((artifact) => <ArtifactRow key={artifact.id} artifact={artifact} />),
-            <Row
-              key="all"
-              leading={<IconTile icon={Package} color={colors.ink2} />}
-              title="All artifacts"
-              value={list.loaded && !list.error && newest.length === 0 ? "None yet" : undefined}
-              chevron
-              onPress={() => openArtifactList(botId)}
-            />,
-          ]
-        )}
-      </Group>
-    </View>
-  );
 }

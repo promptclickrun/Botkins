@@ -19,7 +19,7 @@ export type InboxRow = {
   bot?: Bot;
 };
 
-function canOpenActivity(state: State) {
+export function canOpenActivity(state: State) {
   return teamCan(state, "today", "view") || teamCan(state, "today", "use");
 }
 

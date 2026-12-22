@@ -23,6 +23,7 @@ test('Activity and worker details confirm an MCP stop before sending its local I
   const crew = phoneModule('../src/features/chat/CrewCard', { ...base, './crew': {} });
   const workers = { WorkerMark: 'WorkerMark', useChatWorkers: () => [row], useChildWork: () => [row], DOT: {} };
   const { WorkersList } = phoneModule('../src/features/work/Activity', { ...base, '@/features/chat/CrewCard': crew,
+    'expo-router': {}, '@/features/bots/BotActivityItem': {}, '@/features/bots/botSettingsGroups': {}, '@/features/bots/FaceScroll': {}, '@/features/bots/OldLink': {},
     '@/features/chat/navigate': {}, '@/features/chat/ActivityWidgets': {}, '@/features/chat/activityModel': {}, '@/state/time': {},
     '@/features/chat/childWork': work, '@/features/chat/useElapsedClock': clock, '@/features/chat/workers': workers, './bits': {}, './notifyTargets': {} });
   const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, './CrewCard': crew, './workers': workers, './feedModel': feedModel,

@@ -61,20 +61,6 @@ const api = window.botkins;
 export type { SectionId } from "./settingsLayout";
 export { parentOf, sectionFor } from "./settingsLayout";
 
-let nextView: BotView | undefined;
-/**
- * Older callers opened a bot's Memory or Tools in Settings. Those views are on the bot's page now
- * (src/BotProfile.tsx): it reads this once as it opens.
- */
-export function openBotViewNext(view: BotView) {
-  nextView = view;
-}
-/** The bot-page view asked for with `openBotViewNext`, once. */
-export function takeBotView(): BotView | undefined {
-  const v = nextView;
-  nextView = undefined;
-  return v;
-}
 /** Whether an older Settings tab name ("Capabilities", "Bot", "Memory") now means a bot's page. */
 export const isBotTab = (tab: string) => !!botViewFor(tab);
 

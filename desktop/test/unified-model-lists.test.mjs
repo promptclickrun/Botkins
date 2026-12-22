@@ -193,7 +193,7 @@ test("every picker for a bot, chat, routine or project passes that item's comput
   assert.match(picker, /useProviders\(hostId\)/);
   assert.match(picker, /useProviderUsage\(hostId\)/);
   assert.match(picker, /<LoadingGrid[^>]*label="Loading models"/);
-  assert.match(source("../src/BotProfile.tsx"), /hostId=\{listHost\(state, bot\.hostId\)\}/);
+  assert.match(source("../src/BotEdit.tsx"), /hostId=\{listHost\(state, bot\.hostId\)\}/);
   const app = source("../src/app.tsx");
   assert.equal((app.match(/hostId=\{listHost\(state, chat\.hostId\)\}/g) ?? []).length, 2);
   assert.match(source("../src/ChatView.tsx"), /useModelCatalog\(chatHost\)/);
