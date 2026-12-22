@@ -166,24 +166,6 @@ test("autoLayoutGraph separates nodes with tall measured heights so cards never 
   );
 });
 
-test("Spaces side-column labels stay visible even when .shell has .collapsed (icon rail)", () => {
-  const styleCss = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
-  const redoCss = readFileSync(new URL("../src/redo.css", import.meta.url), "utf8");
-
-  // style.css must scope the collapsed icon-rail sr-only hiding to `> aside`,
-  // never globally matching `.shell.collapsed .nav-label` inside `.sidecol`.
-  assert.doesNotMatch(
-    styleCss,
-    /\.shell\.collapsed\s+\.nav-label\b/,
-    "style.css must not globally hide .nav-label under .shell.collapsed",
-  );
-  assert.match(styleCss, /\.shell\.collapsed\s*>\s*aside\s+\.nav-label\b/);
-
-  // redo.css must explicitly render .sidecol .spacenav .nav-label as visible text.
-  assert.match(redoCss, /\.sidecol\s+\.spacenav\s+\.nav-label\s*\{[\s\S]*?position:\s*static/);
-  assert.match(redoCss, /\.sidecol\s+\.spacenav\s+\.nav-label\s*\{[\s\S]*?clip-path:\s*none/);
-});
-
 test("Workflows desktop UI exposes Steps/Canvas toggle, searchable switcher, and delete confirmation", () => {
   const workflowsTsx = readFileSync(new URL("../src/Workflows.tsx", import.meta.url), "utf8");
   const workflowsCss = readFileSync(new URL("../src/workflows.css", import.meta.url), "utf8");

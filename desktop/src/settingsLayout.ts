@@ -20,7 +20,6 @@ export type SectionId =
   | "profile"
   | "people"
   | "appearance"
-  | "sidebar"
   | "chats"
   | "notifications"
   | "channels"
@@ -73,7 +72,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   general: ["defaults", "decision"],
   account: ["limits"],
   router: ["pool"],
-  appearance: ["sliders", "sidebar"],
+  appearance: ["sliders"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
   tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
@@ -99,7 +98,6 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
   appearance: { label: "Appearance", about: "Start screen, theme, color, font, and backdrop.", words: "start screen inbox carousel list accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
-  sidebar: { label: "Side menu", about: "Sidebar places and order.", words: "places order hide show sidebar" },
   chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project new thread pinned bots chats in inbox half chat full chat" },
   notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
@@ -225,7 +223,7 @@ export function sectionFor(tab: string): SectionId {
     vault: "credentials",
     keys: "credentials",
     credentials: "credentials",
-    "side menu": "sidebar",
+    "side menu": "appearance",
     behavior: "chats",
     "chats & approvals": "chats",
     approvals: "chats",

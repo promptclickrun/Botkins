@@ -8,8 +8,7 @@
 
 /* The page's own sections are spaced by its gap, not by the global `section + section` margin. */
 .work-page section,
-.work-page .page-section + .page-section,
-.usage-page section {
+.work-page .page-section + .page-section {
   margin-top: 0;
 }
 .work-page h2.group-label {
@@ -26,9 +25,6 @@
 .work-bar .page-head {
   align-items: center;
 }
-.work-tool {
-  color: var(--ink-2);
-}
 .work-controls {
   display: flex;
   align-items: center;
@@ -40,39 +36,6 @@
   min-width: 0;
 }
 /* The tabs: a sunken track, the chosen one raised, as on the phone. */
-.work-tabs {
-  display: grid;
-  gap: 2px;
-  width: 330px;
-  max-width: 100%;
-  padding: 3px;
-  border-radius: 12px;
-  background: var(--sunken);
-}
-.work-tabs [role="tab"] {
-  height: 30px;
-  gap: 6px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.work-tabs [role="tab"]:hover {
-  background: transparent;
-  color: var(--ink);
-}
-.work-tabs [role="tab"][aria-selected="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 14%, transparent);
-}
-.work-tabs .count-badge {
-  min-width: 17px;
-  height: 17px;
-  font-size: calc(10.5px * var(--text-scale));
-}
 .work-lede {
   margin: 0 4px;
   font-size: calc(13.5px * var(--text-scale));
@@ -717,120 +680,6 @@
   flex: none;
 }
 
-/* ---- Usage: the page wrapper in app.tsx, then the report's cards ------------------------------ */
-.usage-page {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: calc(var(--page-max) + 2 * var(--page-pad-x));
-  margin: 0 auto;
-  padding: 32px var(--page-pad-x) 56px;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-.usage-page > h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: calc(28px * var(--text-scale));
-  line-height: 1.22;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-}
-.usage-page .usage {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  margin: 0;
-}
-.usage-page h1 + .usage {
-  margin-top: 0;
-}
-.usage-page .usage-top {
-  margin: 0;
-}
-.usage-page .usage-top .chip-row {
-  margin: 0;
-}
-.usage-page .usage-totals {
-  gap: 0;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  background: var(--card);
-  border-radius: var(--card-radius);
-  overflow: hidden;
-}
-:root:not([data-backdrop="clean"]) .usage-page .usage-totals,
-:root:not([data-backdrop="clean"]) .usage-page .usage-bars {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: inset 0 0 0 1px var(--glass-edge);
-}
-.usage-page .usage-totals .metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: inset 1px 0 0 var(--line);
-}
-.usage-page .usage-totals .metric strong {
-  font-family: var(--font-display);
-  font-size: calc(24px * var(--text-scale));
-}
-.usage-page .usage-totals .metric small:first-child {
-  font-size: calc(11.5px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
-.usage-page .usage h3 {
-  margin: 0 4px 8px;
-  font-family: inherit;
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.usage-page .usage-bars {
-  height: 170px;
-  padding: 14px 16px;
-  background: var(--card);
-  border-radius: var(--card-radius);
-}
-.usage-page .usage-axis {
-  margin: 6px 4px 0;
-}
-.usage-page .usage-columns {
-  gap: 24px 28px;
-}
-.usage-page .usage-breakdown > .usage-lines {
-  background: var(--card);
-  border-radius: var(--card-radius);
-  overflow: hidden;
-}
-:root:not([data-backdrop="clean"]) .usage-page .usage-breakdown > .usage-lines {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: inset 0 0 0 1px var(--glass-edge);
-}
-.usage-page .usage-line {
-  padding: 10px 16px;
-  border: 0;
-}
-.usage-page .usage-line + .usage-line {
-  background-image: linear-gradient(var(--line), var(--line));
-  background-size: calc(100% - 16px) 1px;
-  background-position: 16px 0;
-  background-repeat: no-repeat;
-}
-.usage-page .usage-lines > small {
-  display: block;
-  padding: 14px 16px;
-}
-
 /* ---- Narrow windows -------------------------------------------------------------------------- */
 @media (max-width: 900px) {
   .work-page .routine-when {
@@ -910,9 +759,6 @@
   display: flex;
   margin: 0 4px;
   font-size: calc(12px * var(--text-scale));
-}
-.content > .usage-page {
-  max-width: calc(var(--page-max) + 2 * var(--page-pad-x));
 }
 
 /* ---- Activity: the run opens beside the list ------------------------------------------------- */

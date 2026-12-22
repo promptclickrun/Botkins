@@ -1,4 +1,4 @@
-// The command palette (⌘K / Ctrl+K, or the search button on the side menu): one field that finds
+// The command palette (⌘K / Ctrl+K, or Search on the menu): one field that finds
 // bots, threads, messages, projects, routines, places and Settings, and "@bot prompt" starts a
 // thread with that bot at once. The plain logic is shared/commandPalette.ts.
 import { useEffect, useMemo, useRef, useState } from "react";

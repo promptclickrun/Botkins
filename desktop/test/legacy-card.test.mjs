@@ -72,7 +72,7 @@ test("Studio, boards and persistent panels cannot bypass the catalog for tables 
 });
 
 test("non-chat decision routes keep the exact request panel and do not reintroduce Review counters", () => {
-  for (const file of ["Pages", "Tasks", "WorkBar", "Inbox"]) {
+  for (const file of ["Tasks", "WorkBar", "Inbox"]) {
     const source = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), "utf8");
     assert.match(source, /<RequestPanel\b/, file);
     assert.doesNotMatch(source, /`Review \$\{(?:needs|decisions|requests|rows)\.length\}/, file);

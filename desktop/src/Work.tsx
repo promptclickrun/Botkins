@@ -6,7 +6,7 @@ import { IconStack, WorkSteps } from "./ChatActivity";
 import { dateLabel, shortTime, type PageActions } from "./Pages";
 import { scheduleSummary, upcomingRuns, whenLabel } from "./Routines";
 import type { Run, State } from "./types";
-import { Folded, WorkBack } from "./WorkBar";
+import { Folded } from "./WorkBar";
 import { ActivityViews, showsWorkers, WorkersTable } from "./ChildWork";
 import { workingCount, type ChildWorkRow } from "./shared/childWork";
 import { currentRequest } from "./shared/inboxDecisions";
@@ -37,8 +37,6 @@ export function ActivityPage({
   filter,
   setFilter,
   routines,
-  back,
-  side,
   selected,
   select,
   openWorker,
@@ -49,10 +47,6 @@ export function ActivityPage({
   setFilter: (f: string) => void;
   /** Opens Routines, optionally on one routine. */
   routines: (target?: { id?: string }) => void;
-  /** Back to Work. */
-  back: () => void;
-  /** Work's side list is showing, so it is the way back. */
-  side?: boolean;
   /** The run open beside the list, kept by the app so it is still open after a visit to its chat. */
   selected?: string;
   select?: (runId: string | undefined) => void;
@@ -152,13 +146,7 @@ export function ActivityPage({
   return (
     <div ref={box} className="activity-split" data-showing={showing}>
     <section ref={list} className="page work-page activity-page activity-list" aria-label="Activity" hidden={showing === "run"} onKeyDown={onListKey} onFocus={(e) => e.target instanceof HTMLElement && e.target.dataset.run && setFocusRow(e.target.dataset.run)}>
-      <WorkBack back={back} side={side} />
-      <header className="page-head">
-        <div className="page-heading">
-          <h1 className="page-title">Activity</h1>
-          <p className="page-sub">What your bots were asked, newest first, and what's scheduled.</p>
-        </div>
-      </header>
+      <p className="page-sub">What your bots were asked, newest first, and what's scheduled.</p>
       {workers && <ActivityViews value={view} set={setView} workers={workingCount(state.childWork)} />}
       {workers && view === "workers" ? (
         <WorkersTable state={state} open={openWorker!} />

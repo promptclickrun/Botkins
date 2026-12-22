@@ -5,6 +5,7 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { FaceColors } from "../shared/face";
 import { faceRoleVars } from "../shared/faceTokens";
+import { onFreeEscape } from "./escape";
 
 /** The bot's accent and washes for face.css, and its color roles for `.face-roles` (faceTokens.css). */
 export function faceVars(colors: FaceColors): CSSProperties {
@@ -18,30 +19,11 @@ export function faceVars(colors: FaceColors): CSSProperties {
   } as CSSProperties;
 }
 
-/** Whether a key press belongs to something else: typing, an open menu or dialog, a popover. */
-function claimed(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || event.isComposing) return true;
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='dialog'], [role='menu'], [role='listbox']")) return true;
-  // Menus stay in the page as closed popovers; only one that shows counts.
-  return [...document.querySelectorAll<HTMLElement>("dialog[open], .face-menu-layer, .face-profile-layer, [role='menu'], [role='listbox']")]
-    .some((el) => el.checkVisibility());
-}
-
-/** Escape in a Face chat goes back to Home once nothing nearer wants it. */
+/** Escape goes back from a Face page or chat once nothing nearer wants it (escape.ts). */
 export function FaceEscape({ home }: { home: () => void }) {
   // One listener for as long as the chat is open, however often the window renders.
   const latest = useRef(home);
   latest.current = home;
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || claimed(event)) return;
-      event.preventDefault();
-      latest.current();
-    };
-    // Bubble phase on the window: the composer, menus and dialogs see Escape first.
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  useEffect(() => onFreeEscape(() => latest.current()), []);
   return null;
 }

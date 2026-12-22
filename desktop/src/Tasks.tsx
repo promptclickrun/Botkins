@@ -532,8 +532,6 @@ export default function TasksPage({
   return (
     <div className="page work-page tasks-page">
       <WorkBar
-        work={work}
-        tab="Tasks"
         add={{
           label: "New task",
           run: () => openNew({ status: "ready", kind: "task" }),

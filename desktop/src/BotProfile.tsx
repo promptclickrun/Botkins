@@ -307,7 +307,6 @@ export default function BotProfile({
   state,
   bot,
   actions,
-  back,
   proactiveSetup,
   target,
   routines,
@@ -315,7 +314,6 @@ export default function BotProfile({
   state: State;
   bot: Bot;
   actions: PageActions;
-  back: () => void;
   /** Opens the setup steps of the bot's Proactive agent as the page appears (the shell's `actions.proactiveSetup`). */
   proactiveSetup?: boolean;
   /** Opens a specific bot-page detail (and optional focus target) when requested from outside. */
@@ -409,10 +407,6 @@ export default function BotProfile({
   }
   return (
     <div className="page bot-profile">
-      <button className="link-button profile-back" onClick={back}>
-        <ArrowLeft size={15} />
-        Back
-      </button>
       {/* The bot as the phone shows it: its Botkin, its name and role, and the ways to talk to it. */}
       <section className="profile-hero">
         <span className="profile-portrait">

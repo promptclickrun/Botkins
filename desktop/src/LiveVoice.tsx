@@ -122,7 +122,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping, ask
   // One line above the message box: the call is in another chat, or the person is typing in this one.
   if (elsewhere || typing)
     return (
-      <div className={"voice-strip" + (failed ? " error" : "")} role="region" aria-label="Live voice">
+      <div className={"voice-strip" + (failed ? " error" : "")} role="region" aria-label="Live voice" data-escape={escapes || undefined}>
         <Meter level={level} who={state.speaking} />
         <span className="voice-lines" role="status">
           <strong>{first}</strong>
@@ -140,7 +140,7 @@ export default function LiveVoice({ chatId, bot, botName, typing, setTyping, ask
     );
 
   return (
-    <div className="voice-dock" role="region" aria-label="Live voice">
+    <div className="voice-dock" role="region" aria-label="Live voice" data-escape={escapes || undefined}>
       <button type="button" className="voice-dock-face" aria-label={"Interrupt " + name} disabled={!interruptible || push} onClick={interruptLive}>
         <BotAvatar bot={bot} state={face(state)} size={108} badge animated />
       </button>
