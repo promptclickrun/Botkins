@@ -24,7 +24,7 @@ function setup(server: object, answers: { signIn?: () => Promise<unknown>; test?
     cancelMcpSignIn: call("cancel"), testMcpServer: call("test", answers.test), setBotIntegrations: call("bots"), setMcpServerEnabled: call("enable"),
     removeMcpServer: async (id: string) => { calls.push(["remove", id]); parts.setState({ mcp: [] }); },
   };
-  const hooks = { useBots: () => parts((s) => s.bots), usePart: (key: string) => parts((s) => s[key]), useSkills: () => [], useWorkflows: () => [], useOnline: () => true, useCan: () => true };
+  const hooks = { useBots: () => parts((s) => s.bots), usePart: (key: string) => parts((s) => s[key]), useWorkflows: () => [], useOnline: () => true, useCan: () => true, useHostMember: () => false };
   const store = { useApp: (pick: any) => pick({ unified: false, pairing: { serverId: "host" }, settingsHostId: null }), onComputerChange: () => {}, showToast: (text: unknown) => toasts.push(text) };
   const link = { api, attempt: async (work: Promise<unknown>) => { try { return await work; } catch { return undefined; } } };
   const pluginModule = { pluginCalls: { setEnabled: call("plugin-on"), setBots: call("plugin-bots") }, pluginHref: String, useOlderComputer: () => false };

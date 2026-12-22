@@ -33,9 +33,7 @@ import MarketApps, { refreshApps } from "./MarketApps";
 import { parseScopedBotId } from "./botRowOrder";
 import { memberTeam, teamCan } from "./teamAccess";
 import { Personalities } from "./Personalities";
-import MarketSkills from "./MarketSkills";
 import MarketHooks, { hooksMarketAllowed } from "./MarketHooks";
-import MarketPi from "./MarketPi";
 import MarketAgents from "./MarketAgents";
 import MarketRecipes, { supportsRecipeMarket } from "./MarketRecipes";
 import { isMoreMarketView, marketCategories, moreMarketLabel, resolveMarketView, type MarketCategoryTab, type MarketCategoryView } from "./marketLogic";
@@ -94,7 +92,7 @@ const TOLD = "botkins.plugins.switchedOffTold";
  * controls. `page` draws it as its own page (a header with the title and Refresh) and adds the
  * Discover view, which `home` draws.
  */
-export default function PluginsSettings({ state, bots, open, createBot, openSkill, openHooks = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Hooks" })), page = false, home }: { openSkill: (name: string) => void; /** Opens Settings › Hooks (after a Market hook is installed). */ openHooks?: () => void; state: State; bots: Bot[]; /** An installed plugin to show at once (from Settings › Skills). */ open?: string; /** Opens Create a bot filled in from an agent template. */ createBot?: (template: MarketAgentTemplate) => void; page?: boolean; home?: (go: (view: MarketView) => void, refreshed: number) => ReactNode }) {
+export default function PluginsSettings({ state, bots, open, createBot, openHooks = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Hooks" })), page = false, home }: { /** Opens Settings › Hooks (after a Market hook is installed). */ openHooks?: () => void; state: State; bots: Bot[]; /** An installed plugin to show at once (from Settings › Skills). */ open?: string; /** Opens Create a bot filled in from an agent template. */ createBot?: (template: MarketAgentTemplate) => void; page?: boolean; home?: (go: (view: MarketView) => void, refreshed: number) => ReactNode }) {
   const canReadSkills = teamCan(state, "skills", "read");
   const personalitiesAllowed = !memberTeam(state) && !state.remote?.using?.member && (!state.remote?.using || state.remote.using.capabilities.includes("personalities-v1"));
   const [chosenView, setViewNow] = useState<View>(() => (open ? "plugins" : readView(page && !!home)));
@@ -183,8 +181,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
     if (refreshing) return;
     setRefreshing(true); setRefreshError("");
     try {
-      if (view === "pi") { setRefreshed((n) => n + 1); }
-      else if (view === "apps") await refreshApps();
+      if (view === "apps") await refreshApps();
       else if (supported) {
         const before = markets;
         const fresh = (!using || using.capabilities.includes(MARKET_REFRESH)) && typeof api["plugins.refresh"] === "function";
@@ -196,7 +193,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
         if (view === "home") {
           setRefreshed((n) => n + 1);
           await refreshApps().catch(() => {});
-        } else if (view === "agents" || view === "skills" || view === "hooks" || view === "recipes" || view === "personalities") setRefreshed((n) => n + 1);
+        } else if (view === "agents" || view === "hooks" || view === "recipes" || view === "personalities") setRefreshed((n) => n + 1);
         else if (mode === "browse" && !selection) {
           const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(pageAt && { cursor: pageAt }) });
           if (!marketplace && !query.trim() && !pageAt) setDefaultPluginBrowseCache(state.remote, result);
@@ -354,7 +351,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
   const inMore = isMoreMarketView(view);
   const selectView = (next: View) => {
     setView(next);
-    if (next !== "skills") setSelection(undefined);
+    setSelection(undefined);
   };
   const body = <div className={"int-section plugin-settings market-face" + (page ? " page wide market-page" : "")} {...stopCancel}>
     <div className="plugin-top-bar">
@@ -379,10 +376,10 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
       <span><strong>{stuck.length === 1 ? stuck[0].name + " needs you" : stuck.length + " things need you"}</strong><small>{stuck.length === 1 ? stuck[0].state : stuck.map((item) => item.name).join(", ")}</small></span><ChevronRight size={18} aria-hidden="true" />
     </button>}
     {view === "added" && (error || note) && !selection && <p className={"set-status" + (error ? " error-text" : "")} role={error ? "alert" : "status"}>{error || note}</p>}
-    {view === "added" ? <MarketAdded key={hostId} state={state} plugins={installed} pluginActions={pluginActions} openSkill={openSkill} refreshed={refreshed} browse={() => selectView(home ? "home" : "agents")} /> :
+    {view === "added" ? <MarketAdded key={hostId} state={state} plugins={installed} pluginActions={pluginActions} refreshed={refreshed} browse={() => selectView(home ? "home" : "agents")} /> :
     view === "flows" ? <MarketFlows key={hostId} state={state} /> :
     view === "personalities" ? <Personalities key={hostId} bots={bots} market refreshed={refreshed} /> :
-    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "skills" && canReadSkills ? <MarketSkills key={hostId} state={state} refreshed={refreshed} openSkill={openSkill} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "pi" ? <MarketPi key={hostId} state={state} refreshed={refreshed} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed} /> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
+    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed} /> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
       <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button><Button variant="glass" className="lg-compact" icon={<Plus size={14} />} onClick={() => setAddMarketplaceOpen(true)}>Add marketplace</Button></div>
       <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>
       {marketLoading && <p className="set-status">Loading marketplaces…</p>}{error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<Group title="Plugins">{loading ? <p className="set-status">Searching plugins…</p> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group>

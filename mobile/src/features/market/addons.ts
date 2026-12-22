@@ -5,7 +5,7 @@ import { create } from "zustand";
 import type { InstalledPlugin } from "@/link/types";
 import { signInTool } from "@/features/tools/signIn";
 import { pluginCalls, pluginHref } from "@/features/market/plugins/calls";
-import { useBots, usePart, useSkills, useWorkflows } from "@/state/hooks";
+import { useBots, usePart, useWorkflows } from "@/state/hooks";
 import { api } from "@/state/link";
 import { onComputerChange, showToast, useApp } from "@/state/store";
 import { hostOfId, installHost, parseScopedId } from "@/state/unified";
@@ -34,17 +34,13 @@ export function useAdded(): Addon[] {
   const host = useApp(installHost);
   const primary = useApp((state) => state.pairing?.serverId ?? null);
   const servers = usePart("mcp");
-  const skills = useSkills();
-  const disabled = usePart("skills")?.disabled;
   const plugins = usePart("plugins");
   const flows = useWorkflows();
   const checks = useChecks();
   return useMemo(() => addonsOf({
     bots, servers, plugins, checks,
-    // Botkins' own skills were not added by anyone. Settings › Skills lists them.
-    skills: skills?.filter((skill) => skill.origin !== "built-in").map((skill) => ({ ...skill, enabled: skill.enabled && !disabled?.includes(skill.name) })),
     flows: flows.filter((flow) => !host || hostOfId(flow.id, primary) === host),
-  }), [bots, servers, skills, disabled, plugins, flows, checks, host, primary]);
+  }), [bots, servers, plugins, flows, checks, host, primary]);
 }
 
 /** The newest sign-in for each server. An older one that ends late says nothing. */
@@ -77,24 +73,21 @@ export async function checkConnection(item: Addon) {
 
 /** `plugin`: the one on the screen as the person decided. The computer refuses when it is another one by then. */
 export function setOn(item: Addon, on: boolean, plugin?: InstalledPlugin): Promise<unknown> {
-  if (item.kind === "skill") return api.setSkillEnabled(item.id, on);
   if (item.kind === "app") return api.setMcpServerEnabled(item.id, on);
   if (item.kind === "plugin") return pluginCalls.setEnabled(item.id, on, plugin?.revision);
   return on ? api.workflowResume(item.id) : api.workflowPause(item.id);
 }
 
 export function removeAddon(item: Addon): Promise<unknown> {
-  if (item.kind === "skill") return api.removeSkill(item.id);
   if (item.kind === "app") return api.removeMcpServer(item.id);
   if (item.kind === "plugin") return pluginCalls.uninstall(item.id);
   return api.workflowDelete(item.id);
 }
 
 type AddonBots = ReturnType<typeof useAddonBots>;
-const offKey = (item: Addon) => (item.kind === "skill" ? "skillsOff" : "mcpOff");
 
 export function hasAddon(item: Addon, bot: AddonBots[number], plugin?: InstalledPlugin) {
-  return item.kind === "plugin" ? plugin?.bots === "all" || !!plugin?.bots.includes(bot.rawId) : !bot[offKey(item)]?.includes(item.id);
+  return item.kind === "plugin" ? plugin?.bots === "all" || !!plugin?.bots.includes(bot.rawId) : !bot.mcpOff?.includes(item.id);
 }
 
 /** Gives one bot an item, or takes it away: the same switch the bot's own page has. */
@@ -106,15 +99,14 @@ export async function giveBot(item: Addon, bot: AddonBots[number], on: boolean, 
     if (!next.length) return showToast("Choose at least one bot, or turn the plugin off.", "info");
     return pluginCalls.setBots(item.id, next, plugin.revision);
   }
-  const key = offKey(item);
-  const off = (bot[key] ?? []).filter((id) => id !== item.id);
-  return api.setBotIntegrations(bot.id, { [key]: on ? off : [...off, item.id] });
+  const off = (bot.mcpOff ?? []).filter((id) => id !== item.id);
+  return api.setBotIntegrations(bot.id, { mcpOff: on ? off : [...off, item.id] });
 }
 
 /** Where an item's own settings are. */
 export function addonHref(item: Addon): string {
   const id = encodeURIComponent(item.id);
-  return item.kind === "bot" ? "/bot/" + id : item.kind === "skill" ? "/skills/" + id : item.kind === "app" ? "/tools/" + id
+  return item.kind === "bot" ? "/bot/" + id : item.kind === "app" ? "/tools/" + id
     : item.kind === "plugin" ? String(pluginHref(item.id)) : "/workflow/" + id;
 }
 export const itemHref = (item: Addon) => "/market/item?key=" + encodeURIComponent(item.key);

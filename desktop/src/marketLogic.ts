@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "added" | "agents" | "apps" | "skills" | "plugins" | "flows" | "personalities" | "hooks" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "added" | "agents" | "apps" | "plugins" | "flows" | "personalities" | "hooks" | "recipes";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -19,14 +19,14 @@ export type MarketCategoryTab = {
 };
 
 export type MarketCategoryLayout = {
-  /** Primary tabs: Discover, Added, and the five things to add: bots, skills, apps, plugins and flows. */
+  /** Primary tabs: Discover, Added, and the things to add: bots, apps, plugins and flows. */
   primary: MarketCategoryTab[];
-  /** Under "More": Personalities, Hooks, Recipes and Pi packages. */
+  /** Under "More": Personalities, Hooks and Recipes. */
   more: MarketCategoryTab[];
 };
 
 /**
- * The Marketplace's views: what was added, then the five things to add (Face spec page 34), with the
+ * The Marketplace's views: what was added, then the things to add (Face spec page 34), with the
  * rest under "More". Every view keeps its id, so saved state and older links still open it.
  */
 export function marketCategories({
@@ -52,7 +52,6 @@ export function marketCategories({
     ...(includeDiscover ? [{ value: "home" as const, label: "Discover" }] : []),
     ...(addedAllowed ? [{ value: "added" as const, label: "Added" }] : []),
     { value: "agents", label: "Bots" },
-    ...(canReadSkills ? [{ value: "skills" as const, label: "Skills" }] : []),
     { value: "apps", label: "Apps" },
     { value: "plugins", label: "Plugins" },
     ...(flowsAllowed ? [{ value: "flows" as const, label: "Flows" }] : []),
@@ -61,14 +60,13 @@ export function marketCategories({
     ...(personalitiesAllowed ? [{ value: "personalities" as const, label: "Personalities" }] : []),
     ...(hooksAllowed ? [{ value: "hooks" as const, label: "Hooks" }] : []),
     ...(canReadSkills && recipesAllowed ? [{ value: "recipes" as const, label: "Recipes" }] : []),
-    { value: "pi", label: "Pi packages" },
   ];
   return { primary, more };
 }
 
 /** Whether a view lives inside the secondary "More" category group. */
 export function isMoreMarketView(view: MarketCategoryView): boolean {
-  return view === "personalities" || view === "hooks" || view === "recipes" || view === "pi";
+  return view === "personalities" || view === "hooks" || view === "recipes";
 }
 
 /** Label for the "More" trigger when a secondary view is active (or plain "More" otherwise). */
@@ -77,9 +75,9 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
   return active ? active.label : "More";
 }
 
-/** Resolves a saved/requested view id, keeping legacy ids working and falling back cleanly. */
+/** The view for a saved or linked id. One that is gone ("skills", "pi") opens the Marketplace itself. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "added" || saved === "flows" || saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "added" || saved === "flows" || saved === "agents" || saved === "apps" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }

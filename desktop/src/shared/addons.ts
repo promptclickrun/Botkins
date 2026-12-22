@@ -3,7 +3,7 @@
 // Presentation only, read from what the computer already keeps. The types name just the fields used,
 // so the desktop's and the phone's own types both fit. No React, DOM or native imports.
 
-export type AddonKind = "bot" | "skill" | "app" | "plugin" | "flow";
+export type AddonKind = "bot" | "app" | "plugin" | "flow";
 export type AddonTone = "ok" | "wait" | "warn" | "bad" | "off";
 /** The one step that gets an item working again. */
 export type AddonFix = {
@@ -32,19 +32,17 @@ export type Addon = {
 
 export const ADDON_KINDS: { id: AddonKind; label: string }[] = [
   { id: "bot", label: "Bots" },
-  { id: "skill", label: "Skills" },
   { id: "app", label: "Apps" },
   { id: "plugin", label: "Plugins" },
   { id: "flow", label: "Flows" },
 ];
 
 /** `rawId`: the ID on its own computer, when the list joins several. A plugin names bots by it. */
-type AddonBot = { id: string; rawId?: string; name: string; role?: string; hidden?: boolean; skillsOff?: readonly string[]; mcpOff?: readonly string[] };
+type AddonBot = { id: string; rawId?: string; name: string; role?: string; hidden?: boolean; mcpOff?: readonly string[] };
 type AddonServer = {
   id: string; name: string; type: string; enabled: boolean; command?: string; url?: string; needs?: readonly string[];
   auth?: { type: string; signedIn?: boolean; needsSignIn?: boolean; signingIn?: boolean };
 };
-type AddonSkill = { name: string; description?: string; origin?: string; enabled: boolean; unavailable?: string };
 type AddonPlugin = {
   id: string; name: string; description?: string; enabled: boolean; bots: "all" | readonly string[]; status: string; detail?: string; updateAvailable?: boolean; repair?: string;
   contents: { skills: readonly unknown[]; agents: readonly unknown[]; commands: readonly unknown[]; hooks: readonly unknown[]; mcpServers: readonly object[] };
@@ -78,6 +76,16 @@ function signInStep(auth: NonNullable<AddonServer["auth"]>, serverId: string, ch
   return { state: "Sign-in isn't finished", tone: "warn", fix: { kind: "sign-in", label: "Resume sign-in", serverId } };
 }
 
+/** The bots whose own list changes when an app is given to `scope`, each with its new list (setBotIntegrations). */
+export function appBotChanges(serverId: string, bots: readonly AddonBot[], scope: "all" | readonly string[]): { id: string; mcpOff: string[] }[] {
+  return bots.flatMap((bot) => {
+    const off = bot.mcpOff ?? [];
+    const wanted = scope === "all" || scope.includes(bot.rawId ?? bot.id);
+    if (wanted === !off.includes(serverId)) return [];
+    return [{ id: bot.id, mcpOff: wanted ? off.filter((id) => id !== serverId) : [...off, serverId] }];
+  });
+}
+
 /** A tool server: an app from the catalog, or one added by hand. */
 export function serverAddon(server: AddonServer, bots: readonly AddonBot[], check?: AddonCheck): Addon {
   const auth = server.auth?.type === "oauth" ? server.auth : undefined;
@@ -94,18 +102,6 @@ export function serverAddon(server: AddonServer, bots: readonly AddonBot[], chec
   if (server.needs?.length) return { ...base, state: "Needs " + list(server.needs), tone: "warn", fix: { kind: "keys", label: "Enter again" } };
   if (check?.error && !check.signIn) return { ...base, state: "Couldn't connect. " + check.error, tone: "bad", fix: { kind: "check", label: "Try again" } };
   return { ...base, state: check?.tools !== undefined ? "Connected" : auth ? "Signed in" : "On", tone: "ok" };
-}
-
-export function skillAddon(skill: AddonSkill, bots: readonly AddonBot[]): Addon {
-  return {
-    key: "skill:" + skill.name, kind: "skill", id: skill.name, name: skill.name, on: skill.enabled,
-    adds: skill.description || "Instructions for a kind of work",
-    who: whoGets(bots, (bot) => !bot.skillsOff?.includes(skill.name)),
-    ...(skill.unavailable ? { state: skill.unavailable, tone: "warn" as const } : skill.enabled ? { state: "On", tone: "ok" as const } : { state: "Off", tone: "off" as const }),
-    ...(skill.origin === "built-in" ? { keep: "It comes with Botkins. Turn it off to stop bots using it." }
-      : skill.origin === "folder" ? { keep: "It comes from a linked folder. Unlink the folder in Settings › Skills." }
-      : { remove: "Its instructions and files are deleted from the computer." }),
-  };
 }
 
 function pluginAdds(plugin: AddonPlugin): string {
@@ -165,20 +161,18 @@ export function botAddon(bot: AddonBot): Addon {
 export type AddonSource = {
   bots: readonly AddonBot[];
   servers?: readonly AddonServer[];
-  skills?: readonly AddonSkill[];
   plugins?: readonly AddonPlugin[];
   flows?: readonly AddonFlow[];
   checks?: Readonly<Record<string, AddonCheck | undefined>>;
 };
 
 /** Everything added, what needs the person first, then by kind and name. */
-export function addonsOf({ bots, servers = [], skills = [], plugins = [], flows = [], checks = {} }: AddonSource): Addon[] {
+export function addonsOf({ bots, servers = [], plugins = [], flows = [], checks = {} }: AddonSource): Addon[] {
   const rank = (item: Addon) => (needsPerson(item) ? 0 : 1) * 10 + ADDON_KINDS.findIndex((kind) => kind.id === item.kind);
   return [
     ...bots.map(botAddon),
     // A plugin's own tool servers are part of the plugin.
     ...servers.filter((server) => !server.id.startsWith("plugin-")).map((server) => serverAddon(server, bots, checks[server.id])),
-    ...skills.map((skill) => skillAddon(skill, bots)),
     ...plugins.map((plugin) => pluginAddon(plugin, bots, { servers, checks })),
     ...flows.filter((flow) => flow.mode !== "pipeline").map((flow) => flowAddon(flow, bots)),
   ].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));

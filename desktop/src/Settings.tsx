@@ -31,6 +31,7 @@ import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
+import InstalledPi from "./InstalledPi";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -329,6 +330,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                   persist={state.settings.nativeBrowserPersist !== false}
                 />
               </div>
+              {teamCan(state, "plugins") && <InstalledPi key={host} state={state} />}
               {supports("claude-artifacts-v1") && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
@@ -417,7 +419,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "hooks" && <HooksSettings key={host} state={state} />}
-          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
+          {section === "marketplace" && <PluginsSettings openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
           {section === "mcp" && <McpSettings state={state} credentials={() => setSection("credentials")} />}
           {section === "credentials" && <CredentialsSettings state={state} mcp={() => setSection("mcp")} />}
           {section === "teamwork" && (

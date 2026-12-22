@@ -2,7 +2,7 @@
 // bots, a connection that failed, a sign-in that was interrupted, and removal.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADDON_KINDS, addonsOf, flowAddon, needsPerson, pluginAddon, serverAddon, skillAddon, whoGets } from "../src/shared/addons.ts";
+import { ADDON_KINDS, addonsOf, appBotChanges, flowAddon, needsPerson, pluginAddon, serverAddon, whoGets } from "../src/shared/addons.ts";
 import { flowTemplates } from "../src/shared/flowTemplates.ts";
 import { marketCategories, resolveMarketView } from "../src/marketLogic.ts";
 
@@ -14,10 +14,16 @@ test("an installed item says what it adds and who gets it", () => {
   assert.equal(whoGets(bots, () => true), "All bots");
   assert.equal(whoGets(bots, () => false), "No bots");
   assert.equal(serverAddon(oauth({ signedIn: true }), [{ ...bots[0], mcpOff: ["notes"] }, bots[1]]).who, "Bay");
-  assert.equal(skillAddon({ name: "brief", enabled: true }, [{ ...bots[0], skillsOff: ["brief"] }, bots[1]]).who, "Bay");
   const item = pluginAddon(plugin({ bots: ["b1"] }), bots);
   assert.deepEqual([item.adds, item.who, item.state, item.on], ["2 skills, 1 tool server and 1 hook", "Violet", "On", true]);
   assert.equal(pluginAddon(plugin({ bots: ["raw"] }), [{ id: "host:raw", rawId: "raw", name: "Violet" }, bots[1]]).who, "Violet", "also when several computers are in one view");
+});
+
+test("choosing an app's bots changes only the bots that differ, and keeps their other apps", () => {
+  const list = [{ id: "h:b1", rawId: "b1", name: "Violet", mcpOff: ["other"] }, { id: "h:b2", rawId: "b2", name: "Bay", mcpOff: ["notes", "other"] }, { id: "h:b3", rawId: "b3", name: "Moss" }];
+  assert.deepEqual(appBotChanges("notes", list, ["b2", "b3"]), [{ id: "h:b1", mcpOff: ["other", "notes"] }, { id: "h:b2", mcpOff: ["other"] }]);
+  assert.deepEqual(appBotChanges("notes", list, "all"), [{ id: "h:b2", mcpOff: ["other"] }]);
+  assert.deepEqual(appBotChanges("notes", list, ["b1", "b3"]), []);
 });
 
 test("a failed connection says why and offers to try again", () => {
@@ -75,18 +81,17 @@ test("a missing credential is named and its value never appears", () => {
 test("removal says what goes, or why the item can't be removed here", () => {
   const items = addonsOf({
     bots, servers: [oauth({ signedIn: true }), { ...oauth({}), id: "plugin-x" }], plugins: [plugin()],
-    skills: [{ name: "brief", enabled: true, origin: "yours" }, { name: "linked", enabled: true, origin: "folder" }],
     flows: [{ id: "f", name: "Morning brief", enabled: true, nodes: [{ kind: "agent", config: { botId: "b1" } }] }, { id: "pipe", name: "Pipeline", mode: "pipeline", enabled: true, nodes: [] }],
   });
-  assert.deepEqual(items.map((item) => item.key), ["bot:b2", "bot:b3", "bot:b1", "skill:brief", "skill:linked", "app:notes", "plugin:p", "flow:f"], "a plugin's own server and a pipeline are not listed twice");
+  assert.deepEqual(items.map((item) => item.key), ["bot:b2", "bot:b3", "bot:b1", "app:notes", "plugin:p", "flow:f"], "a plugin's own server and a pipeline are not listed twice");
   for (const item of items) assert.ok(!!item.remove !== !!item.keep, item.key + " says one or the other");
   assert.deepEqual(new Set(items.map((item) => item.kind)), new Set(ADDON_KINDS.map((kind) => kind.id)));
-  const after = addonsOf({ bots, servers: [], plugins: [], skills: [], flows: [] });
+  const after = addonsOf({ bots, servers: [], plugins: [], flows: [] });
   assert.ok(after.every((item) => item.kind === "bot"), "an item the computer no longer keeps is gone from the list");
 });
 
 test("what needs the person comes first", () => {
-  const items = addonsOf({ bots, servers: [oauth({})], skills: [{ name: "brief", enabled: true, origin: "yours" }] });
+  const items = addonsOf({ bots, servers: [oauth({})] });
   assert.equal(items[0].key, "app:notes");
 });
 
@@ -105,9 +110,11 @@ test("a flow whose bot is gone asks for one; the ready-made flows run on the cho
   }
 });
 
-test("Marketplace leads with what was added, then the five things to add; older views still open", () => {
+test("Marketplace leads with what was added, then the things to add; Skills and Pi are gone", () => {
   const { primary, more } = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true, personalitiesAllowed: true, hooksAllowed: true, addedAllowed: true, flowsAllowed: true });
-  assert.deepEqual(primary.map((tab) => tab.value), ["home", "added", "agents", "skills", "apps", "plugins", "flows"]);
-  assert.deepEqual(more.map((tab) => tab.value), ["personalities", "hooks", "recipes", "pi"]);
-  for (const view of ["added", "agents", "skills", "apps", "plugins", "flows", "personalities", "hooks", "recipes", "pi"]) assert.equal(resolveMarketView(view, true), view);
+  assert.deepEqual(primary.map((tab) => tab.value), ["home", "added", "agents", "apps", "plugins", "flows"]);
+  assert.deepEqual(more.map((tab) => tab.value), ["personalities", "hooks", "recipes"]);
+  for (const view of ["added", "agents", "apps", "plugins", "flows", "personalities", "hooks", "recipes"]) assert.equal(resolveMarketView(view, true), view);
+  // A saved or linked view that is gone opens the Marketplace itself.
+  for (const view of ["skills", "pi"]) assert.deepEqual([resolveMarketView(view, true), resolveMarketView(view, false)], ["home", "agents"], view);
 });

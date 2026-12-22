@@ -1,18 +1,18 @@
 // Marketplace › Added: everything added to the computer, what needs the person first. A row opens
 // the item's own page: what it adds, which bots get it, how it stands, and how to change or remove it.
 import { type Href, router, useLocalSearchParams } from "expo-router";
-import { AppWindow, BookOpen, Bot as BotIcon, Puzzle, Workflow as FlowIcon, type LucideIcon } from "lucide-react-native";
+import { AppWindow, Bot as BotIcon, Puzzle, Workflow as FlowIcon, type LucideIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import { useOlderComputer } from "@/features/market/plugins/calls";
 import { askToRun } from "@/features/market/plugins/PluginPage";
-import { useCan, useOnline, usePart } from "@/state/hooks";
+import { useCan, useHostMember, useOnline, usePart } from "@/state/hooks";
 import { attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Group, IconTile, Label, Page, Row, space, T } from "@/ui";
 import { ADDON_KINDS, type AddonKind, type AddonTone, needsPerson } from "../../../../desktop/src/shared/addons";
 import { type Addon, addonHref, checkConnection, giveBot, hasAddon, itemHref, removeAddon, resumeSignIn, setOn, useAdded, useAddonBots } from "./addons";
 
-const ICONS: Record<AddonKind, LucideIcon> = { bot: BotIcon, skill: BookOpen, app: AppWindow, plugin: Puzzle, flow: FlowIcon };
+const ICONS: Record<AddonKind, LucideIcon> = { bot: BotIcon, app: AppWindow, plugin: Puzzle, flow: FlowIcon };
 const DOT: Record<AddonTone, "success" | "warning" | "danger" | "neutral"> = { ok: "success", wait: "warning", warn: "warning", bad: "danger", off: "neutral" };
 const go = (href: string) => router.push(href as Href);
 
@@ -45,13 +45,13 @@ export default function Added() {
       )}
       {waiting.length > 0 && <View><Label>Needs you</Label><Group>{waiting.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
       {rest.length > 0 && <View><Label>Added</Label><Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
-      {!shown.length && <EmptyState icon={Puzzle} title="Nothing added yet" text="Bots, skills, apps, plugins and flows you add are listed here." />}
+      {!shown.length && <EmptyState icon={Puzzle} title="Nothing added yet" text="Bots, apps, plugins and flows you add are listed here." />}
     </Page>
   );
 }
 
-const SCOPES = { bot: "agents", skill: "skills", app: "mcp", plugin: "plugins", flow: "workflows" } as const;
-const REMOVE = { bot: "delete", skill: "delete", app: "delete", plugin: "uninstall", flow: "delete" } as const;
+const SCOPES = { bot: "agents", app: "mcp", plugin: "plugins", flow: "workflows" } as const;
+const REMOVE = { bot: "delete", app: "delete", plugin: "uninstall", flow: "delete" } as const;
 
 export function AddonPage() {
   const { key } = useLocalSearchParams<{ key: string }>();
@@ -67,6 +67,7 @@ function Item({ item }: { item: Addon }) {
   const installed = usePart("plugins");
   const plugin = item.kind === "plugin" ? installed?.find((entry) => entry.id === item.id) : undefined;
   const older = useOlderComputer();
+  const member = useHostMember();
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>, done?: string) => {
     setBusy(true);
@@ -88,7 +89,8 @@ function Item({ item }: { item: Addon }) {
     { text: "Cancel", style: "cancel" },
     { text: "Remove", style: "destructive", onPress: () => void run(() => removeAddon(item), "Removed").then((ok) => { if (ok) router.back(); }) },
   ]);
-  const chooses = item.kind !== "bot" && item.kind !== "flow";
+  // Only the owner may change which apps a bot has.
+  const chooses = item.kind === "plugin" || (item.kind === "app" && !member);
   const off = !online || busy || !canManage;
   return (
     <Page title={item.name}>

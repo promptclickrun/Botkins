@@ -1,8 +1,9 @@
 // Market's plain logic (src/features/market/catalog.ts): what an app of the direct catalog offers by
 // how it signs in, that a program on the computer needs a yes with its exact line, the state line of
-// an added app, the landing's search and shelves (starters first, skills with no query), the Bots
+// an added app, the landing's search and shelves (starters first), the Bots
 // groups, and that Composio is one secondary row on the Apps page, never a gate.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountDraft, accountGroups, accountInfo, accountPlan, catalogForHost, chooseProvider, type AppAccount } from "../../desktop/src/shared/appAccounts";
 import { routeMobileCall } from "../src/state/unified";
@@ -10,11 +11,8 @@ import { pairingTitle } from "../src/features/market/agents/logic";
 import {
   addOptions,
   appsBlocks,
-  builtInSkills,
   entryPlan,
   entryState,
-  featuredGroups,
-  featuredLine,
   heroTemplate,
   isMoreMarketCategory,
   keysFilled,
@@ -22,13 +20,11 @@ import {
   landingShelves,
   marketCategories,
   needsConfirm,
-  offersSkillsSh,
   openableUrl,
   orderTemplates,
-  sourceLine,
   templateGroups,
 } from "../src/features/market/catalog";
-import type { FeaturedSkill, MarketAgent, McpCatalogEntry, SkillInfo } from "../src/link/types";
+import type { MarketAgent, McpCatalogEntry } from "../src/link/types";
 
 const entry = (over: Partial<McpCatalogEntry> & { id: string }): McpCatalogEntry => ({
   name: over.id[0].toUpperCase() + over.id.slice(1),
@@ -150,8 +146,6 @@ const AGENTS = [
   agent({ id: "starter-a", starter: true, group: "builder", name: "Inbox helper", summary: "Sorts your mail" }),
 ];
 
-const skill = (name: string, group: string): FeaturedSkill => ({ id: "o/r/" + name + "@abcdef1", name, summary: "Helps with " + name, group, author: "Lauren Tan", license: "MIT", repo: "cursor/plugins", commit: "792440e8a560a4a3f63748cdee70491ecd412982", path: "skills/" + name, url: "https://github.com/cursor/plugins/tree/x/skills/" + name });
-const SKILLS = [skill("tdd", "Engineering habits"), skill("frontend-design", "Writing and design"), skill("unslop", "Engineering habits")];
 
 test("each kind of entry offers its own action", () => {
   assert.deepEqual(entryPlan(context7), { kind: "add", label: "Add" });
@@ -212,25 +206,20 @@ test("starters come first, then Botkins' everyday and builder, then other market
   assert.equal(templateGroups(AGENTS.filter((a) => !a.starter)).some((g) => g.title === "Starters"), false);
 });
 
-test("the landing's shelves with no query: the hero, then bots without it, apps and skills", () => {
-  const shelves = landingShelves({ agents: AGENTS, entries: ENTRIES, skills: SKILLS });
+test("the landing's shelves with no query: the hero, then bots without it, and apps", () => {
+  const shelves = landingShelves({ agents: AGENTS, entries: ENTRIES });
   assert.equal(shelves.hero?.id, "starter-b");
   assert.deepEqual(shelves.bots.map((a) => a.id), ["starter-a", "everyday", "builder", "outside"]);
   assert.equal(shelves.apps.length, ENTRIES.length);
-  assert.ok(shelves.skills.length > 0);
-  assert.deepEqual(shelves.skills.map((s) => s.name), ["tdd", "frontend-design", "unslop"]);
 });
 
-test("the landing's search finds bots, apps and skills, and offers skills.sh from two characters", () => {
-  const found = landingResults("inbox", { agents: AGENTS, entries: ENTRIES, skills: SKILLS });
+test("the landing's search finds bots and apps, and offers no skills", () => {
+  const found = landingResults("inbox", { agents: AGENTS, entries: ENTRIES });
   assert.deepEqual(found.bots.map((a) => a.id), ["starter-a"]);
-  assert.equal(landingResults("mail", { agents: AGENTS, entries: ENTRIES, skills: SKILLS }).bots[0]?.id, "starter-a");
-  assert.deepEqual(landingResults("NOTION", { agents: AGENTS, entries: ENTRIES, skills: SKILLS }).apps.map((e) => e.id), ["notion"]);
-  assert.deepEqual(landingResults("unslop", { agents: AGENTS, entries: ENTRIES, skills: SKILLS }).skills.map((s) => s.name), ["unslop"]);
-  assert.deepEqual(landingResults("search research", { agents: AGENTS, entries: ENTRIES, skills: SKILLS }).apps.map((e) => e.id), ["brave"]);
-  assert.equal(offersSkillsSh("a"), false);
-  assert.equal(offersSkillsSh(" ab "), true);
-  assert.equal(landingResults("zz", { agents: [], entries: [], skills: [] }).skillsSh, true);
+  assert.equal(landingResults("mail", { agents: AGENTS, entries: ENTRIES }).bots[0]?.id, "starter-a");
+  assert.deepEqual(landingResults("NOTION", { agents: AGENTS, entries: ENTRIES }).apps.map((e) => e.id), ["notion"]);
+  assert.deepEqual(landingResults("search research", { agents: AGENTS, entries: ENTRIES }).apps.map((e) => e.id), ["brave"]);
+  assert.deepEqual(landingResults("skills", { agents: [], entries: [] }), { bots: [], apps: [] });
 });
 
 test("Composio is one secondary row at the end of Apps, not a gate", () => {
@@ -254,36 +243,19 @@ test("on a Mac its own tools come first; a search narrows the catalog", () => {
   assert.deepEqual(notes.map((b) => (b.kind === "category" ? b.name : b.kind)), ["Notes and docs", "composio"]);
 });
 
-test("featured skills by group, with license, author and a pinned source", () => {
-  assert.deepEqual(featuredGroups(SKILLS).map((g) => [g.group, g.skills.map((s) => s.name)]), [["Engineering habits", ["tdd", "unslop"]], ["Writing and design", ["frontend-design"]]]);
-  assert.equal(featuredLine(SKILLS[0]), "MIT · Lauren Tan");
-  assert.equal(sourceLine(SKILLS[0]), "cursor/plugins@792440e");
-});
-
-test("Built into Botkins lists only the skills that ship with it", () => {
-  const list: SkillInfo[] = [
-    { name: "my-skill", description: "", path: "", origin: "botkins", enabled: true },
-    { name: "meeting-actions", description: "", path: "", origin: "built-in", enabled: true },
-    { name: "daily-brief", description: "", path: "", origin: "built-in", enabled: true },
-  ];
-  assert.deepEqual(builtInSkills(list).map((s) => s.name), ["daily-brief", "meeting-actions"]);
-  assert.deepEqual(builtInSkills(undefined), []);
-});
-
 test("a template's pairing reads as a routine with its cadence, or proactive", () => {
   assert.equal(pairingTitle({ kind: "routine", cadence: "Weekdays at 8:00", note: "" }), "Routine · Weekdays at 8:00");
   assert.equal(pairingTitle({ kind: "routine", note: "" }), "Routine");
   assert.equal(pairingTitle({ kind: "proactive", note: "Checks in" }), "Proactive");
 });
 
-test("phone Market top-level categories lead with Bots, Apps, Skills and group Plugins, Recipes, Pi packages under More", () => {
-  const full = marketCategories({ showBots: true, showSkills: true, canPlugins: true, showRecipes: true, showPersonalities: true });
+test("phone Market top-level categories lead with Added, Bots, Apps and Plugins, with the rest under More", () => {
+  const full = marketCategories({ showBots: true, canPlugins: true, showRecipes: true, showPersonalities: true });
   assert.deepEqual(
     full.primary.map((item) => [item.id, item.label, item.route]),
     [
       ["added", "Added", "/market/added"],
       ["agents", "Bots", "/market/agents"],
-      ["skills", "Skills", "/market/skills"],
       ["apps", "Apps", "/market/apps"],
       ["plugins", "Plugins", "/market/plugins"],
     ],
@@ -293,18 +265,17 @@ test("phone Market top-level categories lead with Bots, Apps, Skills and group P
     [
       ["personalities", "Personalities", "/market/personalities"],
       ["recipes", "Recipes", "/market/recipes"],
-      ["pi", "Pi packages", "/market/pi"],
     ],
   );
 
-  const minimal = marketCategories({ showBots: false, showSkills: false, canPlugins: false, showRecipes: false });
+  const minimal = marketCategories({ showBots: false, canPlugins: false, showRecipes: false });
   assert.deepEqual(minimal.primary.map((item) => item.id), ["added", "apps"]);
   assert.deepEqual(minimal.more, []);
 
   assert.equal(isMoreMarketCategory("plugins"), false);
   assert.equal(isMoreMarketCategory("recipes"), true);
-  assert.equal(isMoreMarketCategory("pi"), true);
+  // Skills and Pi are gone. Their links open the Marketplace.
+  for (const old of ["skills", "pi"]) assert.match(readFileSync(new URL(`../src/app/market/${old}.tsx`, import.meta.url), "utf8"), /Redirect href="\/market"/);
   assert.equal(isMoreMarketCategory("agents"), false);
   assert.equal(isMoreMarketCategory("apps"), false);
-  assert.equal(isMoreMarketCategory("skills"), false);
 });

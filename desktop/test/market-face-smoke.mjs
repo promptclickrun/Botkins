@@ -65,18 +65,16 @@ try {
       remote: { localName: "Studio", hosts: [] },
     };
     window.calls = [];
-    let skills = [{ name: "meeting-notes", description: "Turns a transcript into decisions and next steps.", origin: "botkins", enabled: true, path: "" }, { name: "built-in-one", description: "Ships with Botkins.", origin: "built-in", enabled: true, path: "" }];
     const server = (id) => data.mcpServers.find((item) => item.id === id);
     const known = {
-      subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [], skills: async () => ({ skills, folders: [] }),
+      subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
       "plugins.marketplaces": async () => [], "plugins.browse": async () => ({ plugins: [], total: 0 }), "plugins.refresh": async () => [],
       signInMcpServer: (id) => { window.calls.push(["sign-in", id]); server(id).auth.signingIn = true; window.render(); return new Promise((done, fail) => { window.finish = (error) => { server(id).auth.signingIn = false; if (!error) server(id).auth.signedIn = true; window.render(); if (error) fail(new Error(error)); else done(true); }; }); },
       cancelMcpSignIn: async (id) => { window.calls.push(["cancel", id]); window.finish("The sign-in was stopped."); return true; },
       testMcpServer: async (id) => { window.calls.push(["test", id]); if (!window.reachable) throw new Error("The server did not answer."); return { status: "connected", tools: Array(12).fill({ name: "t" }) }; },
       setMcpServerEnabled: async (id, on) => { window.calls.push(["enable", id, on]); server(id).enabled = on; window.render(); },
       removeMcpServer: async (id) => { window.calls.push(["remove", id]); data.mcpServers = data.mcpServers.filter((item) => item.id !== id); window.render(); },
-      removeSkill: async (name) => { window.calls.push(["remove-skill", name]); skills = skills.filter((item) => item.name !== name); },
-      updateBot: async (id, patch) => { window.calls.push(["bot", id, patch]); Object.assign(data.bots.find((bot) => bot.id === id), patch); window.render(); },
+      setBotIntegrations: async (id, patch) => { window.calls.push(["bot", id, patch]); Object.assign(data.bots.find((bot) => bot.id === id), patch); window.render(); },
       workflowCreate: async (flow) => { window.calls.push(["flow", flow.name, flow.enabled, flow.nodes.find((node) => node.config.botId)?.config.botId]); const made = { ...flow, id: "f" + data.workflows.length }; data.workflows = [...data.workflows, made]; window.render(); return made; },
     };
     // Catalogs this fixture does not hold are empty, as on a computer that is offline.
@@ -94,7 +92,7 @@ try {
   await page.getByRole("heading", { name: "Marketplace", level: 1 }).waitFor();
   await tab("Added").click();
   await page.getByRole("heading", { name: "Needs you" }).waitFor();
-  assert.equal(await page.getByText("built-in-one").count(), 0, "what ships with Botkins was not added");
+  for (const gone of ["Skills", "Pi packages"]) assert.equal(await page.getByText(gone, { exact: true }).count(), 0, gone);
   await shot("added-light");
 
   // A sign-in that never finished: resume it, stop it half-way, resume it again, finish.
@@ -130,6 +128,12 @@ try {
   await chooser.waitFor();
   await shot("choose-bots-light");
   await chooser.getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(await calls(), []);
+  await issues.getByRole("button", { name: "Choose bots" }).click();
+  await chooser.getByText("Moss", { exact: true }).click();
+  await chooser.getByRole("button", { name: "Save" }).click();
+  await issues.getByText("Violet and Bay").first().waitFor();
+  assert.deepEqual(await calls(), [["bot", "moss", { mcpOff: ["issues"] }]]);
 
   // Removal asks first, then the item is gone.
   await issues.getByRole("button", { name: "Remove", exact: true }).click();

@@ -107,7 +107,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
   hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
-  marketplace: { label: "Marketplace", about: "Bots, apps, skills, and more.", words: "market apps plugins agents bots pi packages recipes composio" },
+  marketplace: { label: "Marketplace", about: "Bots, apps, plugins and flows.", words: "market apps plugins agents bots flows recipes composio" },
   mcp: { label: "MCP servers", about: "Model Context Protocol tool servers.", words: "mcp server tools oauth catalog" },
   credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
@@ -129,7 +129,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   harness: {
     label: "Runtime",
     about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    words: "harness pi packages botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
   router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },

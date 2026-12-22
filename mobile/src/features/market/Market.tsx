@@ -2,11 +2,11 @@
 import { MenuView } from "@react-native-menu/menu";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { LayoutGrid, Package, Puzzle, Search, SlidersHorizontal, Store, UserRound, Webhook, Workflow as WorkflowIcon } from "lucide-react-native";
+import { LayoutGrid, Puzzle, Search, SlidersHorizontal, Store, UserRound, Webhook, Workflow as WorkflowIcon } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
-import { useCan, useCapability, useHostCapability, useHostMember } from "@/state/hooks";
+import { useCan, useHostCapability, useHostMember } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
 import { BotAvatar, Button, Dot, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
@@ -16,12 +16,11 @@ import { BotArt, useBotCover } from "./art";
 import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
 import { needsPerson } from "../../../../desktop/src/shared/addons";
 import { itemHref, useAdded } from "./addons";
-import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
-import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
+import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, TileGrid } from "./catalogParts";
+import { loadMcpCatalog, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { TileSkeleton } from "./parts";
 import { RecipeCard, recipeHref, recipesHref } from "./Recipes";
 
-const openSkill = (id: string) => router.push(("/market/skills?open=" + encodeURIComponent(id)) as never);
 
 function Categories({ categories }: { categories: MarketCategories }) {
   const { colors, control } = useTheme();
@@ -88,11 +87,8 @@ export default function Market() {
   const [refreshing, setRefreshing] = useState(false);
   const templates = useTemplates();
   const apps = useMcpCatalog();
-  const featured = useFeaturedSkills();
   const recipesFeed = useRecipes();
   const canPlugins = useCan("plugins", "view");
-  const canSkills = useCan("skills", "read");
-  const hasSkillsSh = useCapability("skills-catalog-v1");
   const member = useHostMember();
   const showPersonalities = useHostCapability("personalities-v1") && !member;
   // Market hooks run a command on the computer: the owner's, on a computer that lists them, as on the computer.
@@ -101,23 +97,19 @@ export default function Market() {
   const showFlows = useHostCapability("workflows-v1") && canCreateFlows;
   const added = useAdded();
   const stuck = added.filter(needsPerson);
-  const canSkillsSh = canSkills && hasSkillsSh;
 
   const showApps = apps.supported && apps.allowed;
   const showBots = templates.supported && templates.allowed;
-  const showSkills = featured.supported && featured.allowed;
-  const showSkillsEntry = showSkills || canSkillsSh;
   const showRecipes = recipesFeed.supported && recipesFeed.allowed;
 
   // A cached list can outlive a role or capability change. Search only the visible shelves.
   const agents = useMemo(() => showBots ? templates.value ?? [] : [], [showBots, templates.value]);
   const entries = useMemo(() => showApps ? apps.catalog?.entries ?? [] : [], [showApps, apps.catalog]);
-  const skills = useMemo(() => showSkills ? featured.value ?? [] : [], [showSkills, featured.value]);
   const recipes = useMemo(() => showRecipes ? recipesFeed.recipes : [], [showRecipes, recipesFeed.recipes]);
   const searching = deferredQuery.trim().length > 0;
   const searchPending = deferredQuery !== query;
-  const shelves = useMemo(() => landingShelves({ agents, entries, skills }), [agents, entries, skills]);
-  const results = useMemo(() => (searching ? landingResults(deferredQuery, { agents, entries, skills }) : undefined), [searching, deferredQuery, agents, entries, skills]);
+  const shelves = useMemo(() => landingShelves({ agents, entries }), [agents, entries]);
+  const results = useMemo(() => (searching ? landingResults(deferredQuery, { agents, entries }) : undefined), [searching, deferredQuery, agents, entries]);
   const matchingRecipes = useMemo(() => {
     if (!searching) return [];
     return recipes.filter((r) => matches(deferredQuery, [r.title, r.description, r.author.name, r.author.id, ...r.tags]));
@@ -127,7 +119,6 @@ export default function Market() {
     setRefreshing(true);
     await Promise.all([
       showBots ? templates.reload() : Promise.resolve(),
-      showSkills ? featured.retry() : Promise.resolve(),
       showApps ? loadMcpCatalog() : Promise.resolve(),
       showRecipes ? recipesFeed.reload() : Promise.resolve(),
     ]);
@@ -135,14 +126,14 @@ export default function Market() {
   };
 
   const categories = useMemo(
-    () => marketCategories({ showBots, showSkills: showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks, showFlows }),
-    [showFlows, showBots, showSkillsEntry, canPlugins, showRecipes, showPersonalities, showHooks],
+    () => marketCategories({ showBots, canPlugins, showRecipes, showPersonalities, showHooks, showFlows }),
+    [showFlows, showBots, canPlugins, showRecipes, showPersonalities, showHooks],
   );
-  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "pi" ? Package : id === "hooks" ? Webhook : id === "flows" ? WorkflowIcon : id === "personalities" ? UserRound : Puzzle);
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "hooks" ? Webhook : id === "flows" ? WorkflowIcon : id === "personalities" ? UserRound : Puzzle);
 
   const more = [...categories.primary.filter((item) => item.id === "plugins" || item.id === "flows"), ...categories.more];
-  const loading = templates.loading || featured.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
-  const noMatches = results && !results.bots.length && !results.apps.length && !results.skills.length && !matchingRecipes.length;
+  const loading = templates.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
+  const noMatches = results && !results.bots.length && !results.apps.length && !matchingRecipes.length;
   const footer = ready && (
     <SearchDock
       enabled={active}
@@ -189,17 +180,6 @@ export default function Market() {
               </Group>
             </View>
           )}
-          {(results.skills.length > 0 || (canSkillsSh && results.skillsSh)) && (
-            <View>
-              <SectionHead title="Skills" />
-              <Group>
-                {results.skills.map((skill) => (
-                  <SkillRow key={skill.id} skill={skill} onPress={() => openSkill(skill.id)} />
-                ))}
-                {canSkillsSh && results.skillsSh && <Row leading={<IconTile icon={Search} size={32} />} title={"Search skills.sh for “" + query.trim() + "”"} tone="accent" chevron onPress={() => router.push(skillsHref(query.trim()))} />}
-              </Group>
-            </View>
-          )}
           {matchingRecipes.length > 0 && (
             <View>
               <SectionHead title="Recipes" />
@@ -218,7 +198,7 @@ export default function Market() {
               </Group>
             </View>
           )}
-          {noMatches && !(canSkillsSh && results.skillsSh) && (
+          {noMatches && (
             <EmptyState icon={Search} title="No matches" action="Clear search" onAction={() => setQuery("")} />
           )}
         </>
@@ -267,17 +247,6 @@ export default function Market() {
               </Group>
             )}
           </View>
-
-          {showSkills && (featured.value?.length ?? 0) > 0 && (
-            <View>
-              <SectionHead title="Skills" link="See all" onLink={() => router.push(skillsHref())} />
-              <Shelf>
-                {shelves.skills.map((skill) => (
-                  <SkillCard key={skill.id} skill={skill} onPress={() => openSkill(skill.id)} />
-                ))}
-              </Shelf>
-            </View>
-          )}
 
           {showRecipes && recipes.length > 0 && (
             <View>
