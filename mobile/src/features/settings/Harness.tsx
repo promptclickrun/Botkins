@@ -12,6 +12,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
+import { InstalledPi } from "./InstalledPi";
 import {
   CACHE_WARMING_HELP,
   CODE_MODE_HELP,
@@ -267,6 +268,7 @@ export default function HarnessSettings() {
       {shownPrograms.map((program) => (
         <ProgramSetup key={program.id} program={program} capable={capable} reload={reload} />
       ))}
+      <InstalledPi />
     </Page>
   );
 }

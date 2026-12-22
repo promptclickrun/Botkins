@@ -660,22 +660,11 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
           })}
         </div>
       </section>
-      <Group title="Display">
+      <Group title="Accessibility and motion" footer="Botkins also follows your computer's settings for less motion, more contrast and less transparency.">
         <Row label="Text size">{(id) => <select id={id} value={a.textSize} onChange={(e) => {
           const size = TEXT_SIZES.find((item) => item.id === e.target.value);
           if (size) void update({ textSize: size.id });
         }}>{TEXT_SIZES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}</Row>
-        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
-        <SwitchRow label="Avatar animations" help="Motion in avatars and thinking scenes." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
-        <SwitchRow
-          label="Use a different theme in dark mode"
-          help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
-          checked={separate}
-          onChange={(on) => {
-            setTarget(on ? "dark" : mode);
-            void update({ darkColorTheme: on ? a.colorTheme : null });
-          }}
-        />
         <Row label="Contrast" help="Stronger lines and clearer quiet text across the app." stacked>
           {(id, describedBy) => (
             <Slider
@@ -689,6 +678,19 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
             />
           )}
         </Row>
+        <SwitchRow label="Avatar animations" help="Off keeps faces and thinking scenes still." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
+      </Group>
+      <Group title="Theme details">
+        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
+        <SwitchRow
+          label="Use a different theme in dark mode"
+          help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
+          checked={separate}
+          onChange={(on) => {
+            setTarget(on ? "dark" : mode);
+            void update({ darkColorTheme: on ? a.colorTheme : null });
+          }}
+        />
         <Row label="Font">
           {(id) => (
             // A face this computer lacks isn't listed, and a saved one shows as the system's face, which is what is drawn.
@@ -993,16 +995,6 @@ export function ChatDisplaySettings({
         }}>
           <option value="latest">Keep at latest content</option>
           <option value="beginning">Show beginning of completed response</option>
-        </select>}
-      </Row>
-      <Row label="When you select a bot">
-        {(id) => <select className="bot-tap" id={id} value={settings.botTap === "main" && !mainChats ? "latest" : settings.botTap ?? (mainChats ? "main" : "latest")} onChange={e => {
-          const botTap = e.target.value as NonNullable<Values["botTap"]>;
-          syncDisplay({ botTap }, { botTap });
-        }}>
-          {mainChats && <option value="main">Open Main chat</option>}
-          <option value="latest">Open the latest chat</option>
-          <option value="new">Start a new chat</option>
         </select>}
       </Row>
       <Row label="Default project">

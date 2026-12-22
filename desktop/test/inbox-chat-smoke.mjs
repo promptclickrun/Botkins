@@ -440,8 +440,8 @@ async function firstOpen(unified) {
   });
   await begin();
   await page.evaluate(() => window.deliver());
-  await expect(page.locator(".conversation")).toContainText("Newly delivered Main");
-  await expect(sheet).toHaveCount(0);
+  // "Full chat" saved by an older version is ignored.
+  await expect(sheet).toContainText("Newly delivered Main");
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op !== "view")), [["main", prefix + "lake"]]);
 }
 
