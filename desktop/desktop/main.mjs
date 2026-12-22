@@ -520,8 +520,8 @@ function keepInBackground() {
 }
 function ensureTray() {
   if (tray) return;
-  // The two Botkins. In the macOS menu bar they are a template image (one color, tinted by the
-  // system, with a sharper copy beside it for Retina screens); elsewhere the app icon in color.
+  // One Botkin face. In the macOS menu bar it is a template image (one color, tinted by the system,
+  // with a sharper copy beside it for Retina screens); elsewhere it is in color.
   const mac = process.platform === "darwin";
   const image = nativeImage.createFromPath(fileURLToPath(new URL(mac ? "../dist/trayTemplate.png" : "../dist/tray.png", import.meta.url)));
   const icon = mac ? image : image.resize({ width: 20, height: 20 });

@@ -276,4 +276,4 @@ Use `--desk-ease` for desktop movement. Keep the distance small enough that peop
 | Menu or page heading | Fade in and move up 5px over 160ms for menus and 190ms for headings | Trigger, page body and scroll position |
 | Work pane | Enter from 16px to the right over 240ms | Thread, live preview and draft. Resizing follows the pointer without easing. |
 
-With Reduce Motion, show the settled frame immediately. Keep Cabin Light, Beacon, loaders and Bloubs still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.
+With Reduce Motion, show the settled frame immediately. Keep the launch faces, Beacon, loaders and Bloubs still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.
