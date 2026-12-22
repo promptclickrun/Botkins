@@ -9,15 +9,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
 import { activeCalls, bubbleSize, groupMarks, liveMark, markLeft } from "../src/shared/liveMark.ts";
 
+globalThis.window ??= { botkins: {} };
 const outFile = join(new URL(".", import.meta.url).pathname, `.live-mark-bundle-${process.pid}.mjs`);
 await build({
   stdin: { contents: `export { LiveSegment, Reconnecting } from "./LiveSegment"; export { Ripple } from "./Ripple";`, resolveDir: new URL("../src/", import.meta.url).pathname, loader: "ts" },
   outfile: outFile, bundle: true, format: "esm", platform: "node", jsx: "automatic", loader: { ".css": "empty", ".woff2": "empty", ".ttf": "empty" },
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
-  // The avatar's drawings come from a Vite module. Its place in the bubble is what counts here.
-  plugins: [{ name: "avatar", setup(b) { b.onLoad({ filter: /\/src\/Avatar\.tsx$/ }, () => ({ contents: 'export const BotAvatar = () => "face", Avatar = BotAvatar, useAvatarAnimations = () => true, activityLabel = () => "", botActivity = () => "", chatActivity = () => "";' }));
-    b.onResolve({ filter: /^virtual:/ }, ({ path }) => ({ path, namespace: "virtual" }));
-    b.onLoad({ filter: /.*/, namespace: "virtual" }, () => ({ contents: "module.exports = {};" })); } }],
+  // Both lead to modules only Vite can load. What counts here is their place in the bubble.
+  plugins: [{ name: "stand-ins", setup(b) {
+    b.onLoad({ filter: /\/src\/ChatActivity\.tsx$/ }, () => ({ contents: 'export const StepDetailBody = () => null, KindIcon = ({ kind }) => kind;' }));
+    b.onLoad({ filter: /\/src\/Avatar\.tsx$/ }, () => ({ contents: 'export const BotAvatar = () => "face", Avatar = BotAvatar, useAvatarAnimations = () => true;' }));
+  } }],
 });
 let mod;
 try {
