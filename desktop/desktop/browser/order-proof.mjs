@@ -55,7 +55,7 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
         const s = own(el);
         const inline = s.match(/^(?:(?:your )?order\s*(?:number|no\.?|id)?|confirmation\s*(?:number|no\.?|#))\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
         const prev = el.previousElementSibling;
-        const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel(prev.innerText.replace(/\s+/g, " "))) ||
+        const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel((prev.innerText ?? "").replace(/\s+/g, " "))) ||
           (el.parentElement && numberLabel(own(el.parentElement))));
         const id = inline ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
         return id && /\d/.test(id) ? [id] : [];

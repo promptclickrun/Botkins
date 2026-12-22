@@ -1513,6 +1513,7 @@ for (const [name, number, total, confirmed] of [
   const server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html');
     if (req.url === '/thanks') return res.end(`<!doctype html><main><h4 class="order-thank-you-msg">Thank you for your order!</h4>
+      <div><svg width="12" height="12"><circle r="6"/></svg><span>Account</span></div>
       <div><span>Order Number:</span> <span class="order-number">${number}</span></div><p class="tax-total">$1.00</p>
       <div class="grand-total"><div><p><span>Total</span></p></div><div><p><span>${total}</span></p></div></div></main>`);
     res.end(`<!doctype html><main data-currency="USD"><h1>Bookshop</h1><div class="checkout-main">
