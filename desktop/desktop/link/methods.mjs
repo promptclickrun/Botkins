@@ -367,7 +367,7 @@ export const REMOTE_METHODS = new Set([
   ...PLUGIN_METHODS,
   // Agent templates ("agent-templates-v1") and the computer's Composio apps
   ...AGENT_METHODS,
-  "skills.upload", "skills.saveScript", "skills.readScript", "skillsCatalog.search", "skillsCatalog.preview", "skillsCatalog.install", "skillsCatalog.featured",
+  "skills.upload", "skills.saveScript", "skills.readScript",
   // Marketplace format version 2 ("marketplace-v2-v1"): catalog skills, packs and version 3 templates
   ...MARKET_V2_METHODS,
   ...PERSONALITY_METHODS,
@@ -1042,7 +1042,7 @@ function pluginArgs(method, args) {
  * key is a string a person typed; a saved credential's reference is refused here.
  */
 function catalogArgs(method, args) {
-  if (method === "skillsCatalog.featured" || method === "mcpCatalog.list") return [];
+  if (method === "mcpCatalog.list") return [];
   if (method === "mcpCatalog.removeAccount") {
     if (typeof args[0] !== "string" || !/^[0-9a-f-]{36}$/.test(args[0])) refuse("Choose an account.");
     return [args[0]];

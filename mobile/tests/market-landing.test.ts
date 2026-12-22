@@ -34,7 +34,6 @@ function market() {
     "./data": {
       useTemplates: () => ({ supported: true, allowed: useViewer().allowed, value: [chief, writer] }),
       useMcpCatalog: () => ({ supported: true, allowed: useViewer().allowed, catalog: { entries: [] } }),
-      useFeaturedSkills: () => ({ supported: true, allowed: useViewer().allowed, value: [{ id: "mail", name: "Email cleanup", summary: "Organize emails" }] }),
       useRecipes: () => ({ supported: true, allowed: useViewer().allowed, recipes: [{ id: "email", title: "Email report", author: {}, tags: [] }] }),
     },
     "./Recipes": { RecipeCard: "RecipeCard" },
@@ -54,6 +53,7 @@ test("Market keeps categories and search in reach, with separate details and set
   const root = screen.root.root;
   const categories = root.findByType("Menu").props;
   assert.ok(categories.actions.some(action => action.id === "personalities"));
+  assert.equal(categories.actions.some(action => action.id === "skills"), false);
   categories.onPressAction({ nativeEvent: { event: "personalities" } });
   root.findAllByType("Tap").find(node => node.props.accessibilityLabel.includes(chief.name)).props.onPress();
   root.findByProps({ accessibilityLabel: "Add " + chief.name }).props.onPress();
@@ -62,7 +62,7 @@ test("Market keeps categories and search in reach, with separate details and set
   const search = value => act(async () => root.findByType("SearchDock").props.onChangeText(value));
   await search("email");
   assert.equal(root.findAllByType("BotArt").length, 0);
-  assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), [writer.name, 'Search skills.sh for “email”', "Email report"]);
+  assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), [writer.name, "Email report"]);
   await search("report email");
   assert.ok(root.findAllByType("Row").some(row => row.props.title === "Email report"));
   await search("");

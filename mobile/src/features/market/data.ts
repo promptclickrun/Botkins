@@ -1,16 +1,16 @@
-// Market's lists from the computer: the direct apps catalog, the featured skills and the bot
+// Market's lists from the computer: the direct apps catalog and the bot
 // templates, each shared across the landing and the section pages so switching tabs
 // or revisiting Market renders immediately without waiting on another round trip.
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { FeaturedSkill, MarketAgent, MarketRecipeListResult, McpCatalog } from "@/link/types";
+import type { MarketAgent, MarketRecipeListResult, McpCatalog } from "@/link/types";
 import { useCan, useCapability, useHostCapability, useOnline, usePart } from "@/state/hooks";
 import { APP_ACCOUNTS, catalogForHost } from "../../../../desktop/src/shared/appAccounts";
 import { api } from "@/state/link";
 import { type AppState, useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
 import { AGENTS_CAPABILITY } from "./agents/logic";
-import { CATALOG_CAPABILITY, FEATURED_CAPABILITY } from "./catalog";
+import { CATALOG_CAPABILITY } from "./catalog";
 
 export const RECIPE_MARKET_CAPABILITY = "a2ui-recipes-market-v1";
 export const MOBILE_A2UI_CATALOG_VERSION = 3;
@@ -78,53 +78,11 @@ export function useMcpCatalog() {
   return { supported, allowed, accounts, viewer: host, catalog: catalogForHost(slot.catalog, accounts), error: slot.error };
 }
 
-// A number for each version of a part, so a key can say "the skills changed".
-const versions = new WeakMap<object, number>();
-let lastVersion = 0;
-const versionOf = (part: object | undefined) => {
-  if (!part) return 0;
-  if (!versions.has(part)) versions.set(part, ++lastVersion);
-  return versions.get(part)!;
-};
-
-type ListSlot<T> = { host?: string; key?: string; value?: T; error?: string; at?: number; loading?: boolean };
-const useFeaturedStore = create<ListSlot<FeaturedSkill[]>>(() => ({}));
+type ListSlot<T> = { host?: string; value?: T; error?: string; at?: number; loading?: boolean };
 const useTemplatesStore = create<ListSlot<MarketAgent[]>>(() => ({}));
-const EMPTY_FEATURED: ListSlot<FeaturedSkill[]> = {};
 const EMPTY_TEMPLATES: ListSlot<MarketAgent[]> = {};
 
-let featuredInflight: { key: string; promise: Promise<void> } | undefined;
 let templatesInflight: { host: string; promise: Promise<void> } | undefined;
-
-export function loadFeaturedSkills(skillsVersion: number, force = false): Promise<void> {
-  const host = installHost(useApp.getState());
-  if (!host) return Promise.resolve();
-  const key = host + "|" + skillsVersion;
-  const current = useFeaturedStore.getState();
-  if (!force && current.key === key && current.value && current.at && Date.now() - current.at < CLIENT_TTL) {
-    return Promise.resolve();
-  }
-  if (!force && featuredInflight?.key === key) return featuredInflight.promise;
-  useFeaturedStore.setState((was) => (was.host === host ? { ...was, loading: true, error: undefined } : { host, loading: true }));
-  const promise = api["skillsCatalog.featured"]()
-    .then(
-      (value) => {
-        if (installHost(useApp.getState()) === host) {
-          useFeaturedStore.setState({ host, key, value, error: undefined, at: Date.now(), loading: false });
-        }
-      },
-      (error: unknown) => {
-        if (installHost(useApp.getState()) !== host) return;
-        const message = error instanceof Error ? error.message : "That didn't load.";
-        useFeaturedStore.setState((was) => (was.host === host ? { ...was, key, error: message, loading: false } : { host, key, error: message, loading: false }));
-      },
-    )
-    .finally(() => {
-      if (featuredInflight?.promise === promise) featuredInflight = undefined;
-    });
-  featuredInflight = { key, promise };
-  return promise;
-}
 
 export function loadTemplates(force = false): Promise<void> {
   const host = useApp.getState().pairing?.serverId;
@@ -153,30 +111,6 @@ export function loadTemplates(force = false): Promise<void> {
     });
   templatesInflight = { host, promise };
   return promise;
-}
-
-/** The featured skills (skills-featured-v1), asked again when the skills change (to show Installed). */
-export function useFeaturedSkills() {
-  const supported = useCapability(FEATURED_CAPABILITY);
-  const allowed = useCan("skills", "read");
-  const online = useOnline();
-  const host = useApp(installHost);
-  const skills = usePart("skills");
-  const skillsVer = versionOf(skills);
-  const ready = supported && allowed && online && !!host;
-  useEffect(() => {
-    if (!ready) return;
-    void loadFeaturedSkills(skillsVer);
-  }, [ready, host, skillsVer]);
-  const slot = useFeaturedStore((state) => (state.host === host ? state : EMPTY_FEATURED));
-  return {
-    supported,
-    allowed,
-    value: slot.value,
-    error: slot.error,
-    loading: ready && slot.value === undefined && !slot.error,
-    retry: () => loadFeaturedSkills(skillsVer, true),
-  };
 }
 
 /** Every template the computer's marketplaces offer (agents.browse with nothing narrowed). */

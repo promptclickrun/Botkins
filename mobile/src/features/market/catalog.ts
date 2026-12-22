@@ -1,15 +1,14 @@
 // Market, the plain logic: what an app of the direct catalog offers and how it stands, the search
 // on the landing, the order of the shelves (starters first), the Apps page's blocks (Composio is one
-// secondary row, never a gate) and the featured skills' groups. No React Native imports.
-import type { FeaturedSkill, MarketAgent, McpCatalogEntry, SkillInfo, SkillSource } from "@/link/types";
+// secondary row, never a gate). No React Native imports.
+import type { MarketAgent, McpCatalogEntry } from "@/link/types";
 
 export const CATALOG_CAPABILITY = "mcp-catalog-v1";
-export const FEATURED_CAPABILITY = "skills-featured-v1";
 
 // ---- Top-level categories ----
 
 /** Internal ids of Marketplace top-level destinations (kept stable for deep links). */
-export type MarketCategoryId = "agents" | "personalities" | "apps" | "skills" | "plugins" | "hooks" | "recipes" | "pi";
+export type MarketCategoryId = "agents" | "personalities" | "apps" | "plugins" | "hooks" | "recipes" | "pi";
 
 export type MarketCategoryItem = {
   id: MarketCategoryId;
@@ -19,28 +18,26 @@ export type MarketCategoryItem = {
 };
 
 export type MarketCategories = {
-  /** Primary top-level categories: Bots, Personalities, Apps, Skills. */
+  /** Primary top-level categories: Bots, Personalities, Apps. */
   primary: MarketCategoryItem[];
   /** Secondary developer-focused categories grouped under "More": Plugins, Hooks, Recipes, Pi packages. */
   more: MarketCategoryItem[];
 };
 
 /**
- * Top-level Marketplace categories for the phone: leads with Bots, Personalities, Apps, Skills, and groups
+ * Top-level Marketplace categories for the phone: leads with Bots, Personalities and Apps, and groups
  * developer shelves (Plugins, Hooks, Recipes, Pi packages) under a secondary "More" chip/disclosure.
  * Hooks is the owner's, on a computer that lists Market hooks ("hooks-market-v1"), as on the computer.
  */
 export function marketCategories({
   showBots,
   showPersonalities,
-  showSkills,
   canPlugins,
   showRecipes,
   showHooks = false,
 }: {
   showBots: boolean;
   showPersonalities?: boolean;
-  showSkills: boolean;
   canPlugins: boolean;
   showRecipes: boolean;
   showHooks?: boolean;
@@ -49,7 +46,6 @@ export function marketCategories({
     ...(showBots ? [{ id: "agents" as const, label: "Bots", route: "/market/agents" }] : []),
     ...(showPersonalities ? [{ id: "personalities" as const, label: "Personalities", route: "/market/personalities" }] : []),
     { id: "apps", label: "Apps", route: "/market/apps" },
-    ...(showSkills ? [{ id: "skills" as const, label: "Skills", route: "/market/skills" }] : []),
   ];
   const more: MarketCategoryItem[] = [
     ...(canPlugins ? [{ id: "plugins" as const, label: "Plugins", route: "/market/plugins", subtitle: "Skills, tools, hooks and commands" }] : []),
@@ -147,15 +143,10 @@ export function matches(query: string, fields: (string | undefined)[]) {
 
 export const searchTemplates = (agents: MarketAgent[], query: string) => orderTemplates(agents).filter((agent) => matches(query, [agent.name, agent.role, agent.summary, agent.categoryName, agent.deliverable, ...(agent.keywords ?? [])]));
 export const searchEntries = (entries: McpCatalogEntry[], query: string) => entries.filter((entry) => matches(query, [entry.name, entry.description, entry.categoryName]));
-export const searchFeatured = (skills: FeaturedSkill[], query: string) => skills.filter((skill) => matches(query, [skill.name, skill.summary, skill.group, skill.author]));
-
-/** skills.sh is searched from two characters. */
-export const SKILLS_SH_MIN = 2;
-export const offersSkillsSh = (query: string) => query.trim().length >= SKILLS_SH_MIN;
 
 /** The landing's results for a query. */
-export function landingResults(query: string, { agents, entries, skills }: { agents: MarketAgent[]; entries: McpCatalogEntry[]; skills: FeaturedSkill[] }) {
-  return { bots: searchTemplates(agents, query), apps: searchEntries(entries, query), skills: searchFeatured(skills, query), skillsSh: offersSkillsSh(query) };
+export function landingResults(query: string, { agents, entries }: { agents: MarketAgent[]; entries: McpCatalogEntry[] }) {
+  return { bots: searchTemplates(agents, query), apps: searchEntries(entries, query) };
 }
 
 // ---- The shelves ----
@@ -173,16 +164,15 @@ export const heroTemplate = (agents: MarketAgent[]) => agents.find((agent) => ag
 /** The line on a template's card: what it delivers, else its category. Never a made-up count. */
 export const cardLine = (agent: MarketAgent) => agent.deliverable || agent.categoryName || agent.marketplaceName;
 
-export const SHELF = { bots: 10, apps: 8, skills: 10 } as const;
+export const SHELF = { bots: 10, apps: 8 } as const;
 
 /** What the landing shows with no query. */
-export function landingShelves({ agents, entries, skills }: { agents: MarketAgent[]; entries: McpCatalogEntry[]; skills: FeaturedSkill[] }) {
+export function landingShelves({ agents, entries }: { agents: MarketAgent[]; entries: McpCatalogEntry[] }) {
   const hero = heroTemplate(agents);
   return {
     hero,
     bots: orderTemplates(agents).filter((agent) => agent.id !== hero?.id).slice(0, SHELF.bots),
     apps: entries.slice(0, SHELF.apps),
-    skills: skills.slice(0, SHELF.skills),
   };
 }
 
@@ -304,21 +294,3 @@ export function appsBlocks(entries: McpCatalogEntry[], { mac, query = "", catego
     ...(chosen ? [] : [{ kind: "composio" as const }]),
   ];
 }
-
-// ---- Skills ----
-
-/** The featured shelf by group, in the order the computer lists them. */
-export function featuredGroups(skills: FeaturedSkill[]): { group: string; skills: FeaturedSkill[] }[] {
-  const groups = new Map<string, FeaturedSkill[]>();
-  for (const skill of skills) groups.set(skill.group || "Featured", [...(groups.get(skill.group || "Featured") ?? []), skill]);
-  return [...groups].map(([group, list]) => ({ group, skills: list }));
-}
-
-/** Under a featured skill: "MIT · Lauren Tan". */
-export const featuredLine = (skill: Pick<SkillSource, "license" | "author">) => [skill.license, skill.author].filter(Boolean).join(" · ");
-
-/** Where a featured skill's files are from: "openai/skills@49f948f". */
-export const sourceLine = (source: Pick<SkillSource, "repo" | "commit">) => source.repo + "@" + source.commit.slice(0, 7);
-
-/** The skills that ship with Botkins, by name. */
-export const builtInSkills = (skills: SkillInfo[] | undefined) => (skills ?? []).filter((skill) => skill.origin === "built-in").sort((a, b) => a.name.localeCompare(b.name));

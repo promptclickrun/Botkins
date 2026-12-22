@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "agents" | "apps" | "skills" | "personalities" | "plugins" | "hooks" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "agents" | "apps" | "personalities" | "plugins" | "hooks" | "recipes" | "pi";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -19,14 +19,14 @@ export type MarketCategoryTab = {
 };
 
 export type MarketCategoryLayout = {
-  /** Primary tabs: Discover, Bots, Personalities, Apps and Skills, where available. */
+  /** Primary tabs: Discover, Bots, Personalities and Apps, where available. */
   primary: MarketCategoryTab[];
   /** Secondary developer-focused views grouped under the "More" menu: Plugins, Recipes, Pi packages. */
   more: MarketCategoryTab[];
 };
 
 /**
- * Top-level Marketplace category layout: leads with Bots, Personalities, Apps, Skills, and groups developer-ish
+ * Top-level Marketplace category layout: leads with Bots, Personalities and Apps, and groups developer-ish
  * shelves (Plugins, Recipes, Pi packages) under a secondary "More" menu. Keeps every existing
  * internal view id intact so saved state and deep links keep working.
  */
@@ -49,7 +49,6 @@ export function marketCategories({
     { value: "agents", label: "Bots" },
     ...(personalitiesAllowed ? [{ value: "personalities" as const, label: "Personalities" }] : []),
     { value: "apps", label: "Apps" },
-    ...(canReadSkills ? [{ value: "skills" as const, label: "Skills" }] : []),
   ];
   const more: MarketCategoryTab[] = [
     { value: "plugins", label: "Plugins" },
@@ -71,9 +70,9 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
   return active ? active.label : "More";
 }
 
-/** Resolves a saved/requested view id, keeping legacy ids working and falling back cleanly. */
+/** Resolves a saved/requested view id. One that is gone (Skills, now managed in Settings) falls back cleanly. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "agents" || saved === "apps" || saved === "skills" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "agents" || saved === "apps" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }

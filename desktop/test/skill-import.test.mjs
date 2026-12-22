@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { zip } from "../desktop/zip.mjs";
 import { Workspace } from "./starter.mjs";
 import { uploadSkill, MAX_ENTRIES, MAX_SKILLS, MAX_UPLOAD, MAX_UNPACKED } from "../desktop/link/skill-import.mjs";
-import { skillsCatalog } from "../desktop/skills-catalog.mjs";
 import { tempDir, fakeClient } from "./fake-copilot.mjs";
 
 function setup(t) {
@@ -83,64 +82,4 @@ test("the computer refuses unsafe paths, special entries, empty catalogs and ove
   await assert.rejects(uploadSkill(skills, file("bad.zip", archive(Array.from({ length: MAX_SKILLS + 1 }, (_, i) => i + "/SKILL.md")))), /24 skills/);
   await assert.rejects(uploadSkill(skills, file("large.md", Buffer.alloc(MAX_UPLOAD + 1))), /3 MiB/);
   await assert.rejects(uploadSkill(skills, file("bad.zip", zip([{ path: "SKILL.md", data: Buffer.alloc(MAX_UNPACKED + 1) }]))), /12 MiB/);
-});
-
-test("catalog search validates, sorts and caches successful answers and reports HTTP failures", async (t) => {
-  const skills = setup(t);
-  const rows = ["example.org", "owner/repo"].map((source, i) => ({ id: source + "/docs", source, skillId: "docs", name: "Docs", installs: i }));
-  const urls = [];
-  const catalog = skillsCatalog(
-    () => skills,
-    async (url) => {
-      urls.push(url);
-      return urls.length === 1 ? Response.json({ skills: rows }) : new Response(null, { status: 503 });
-    },
-  );
-  await assert.rejects(catalog.search("a"), /2 to 200/);
-  const list = await catalog.search(" docs ");
-  assert.equal(new URL(urls[0]).searchParams.get("q"), "docs");
-  assert.deepEqual(
-    list.map((s) => [s.installs, s.available]),
-    [
-      [1, true],
-      [0, false],
-    ],
-  );
-  assert.deepEqual(await catalog.search("docs"), list);
-  await assert.rejects(catalog.search("other"), /503/);
-  assert.equal(urls.length, 2);
-});
-
-test("installation uses the files of the reviewed tree and returns a navigable installed name", async (t) => {
-  const skills = setup(t);
-  const manifest = "---\nname: testing\ndescription: Test things\n---\nTest steps";
-  const tree = ["SKILL.md", "scripts/run"].map((path, i) => ({
-    path: "skills/testing/" + path,
-    mode: i ? "100755" : "100644",
-    type: "blob",
-    size: i ? 3 : Buffer.byteLength(manifest),
-    sha: String(i).repeat(40),
-  }));
-  const id = "demo/repo/testing";
-  const catalog = skillsCatalog(
-    () => skills,
-    async (url) => {
-      if (url.includes("/api/search"))
-        return Response.json({ skills: [{ id, source: "demo/repo", skillId: "testing", name: "Testing", installs: 12 }] });
-      if (url.includes("/trees/")) return Response.json({ tree });
-      if (url.endsWith(tree[0].sha)) return new Response(manifest);
-      if (url.endsWith(tree[1].sha)) return new Response("run");
-      throw new Error("Unexpected request");
-    },
-  );
-  await assert.rejects(catalog.install("invalid"), /preview again/);
-  const preview = await catalog.preview(id);
-  assert.equal(preview.text, manifest);
-  await assert.rejects(catalog.install(preview.token), /Choose at least one bot/);
-  const [first, second] = skills.ws.state.bots;
-  assert.deepEqual((await catalog.install(preview.token, [], { bots: [first.id] })).added, ["testing"]);
-  assert.ok(!skills.skillsFor(first).disabled.includes("testing"));
-  assert.ok(skills.skillsFor(second).disabled.includes("testing"));
-  assert.equal(readFileSync(join(skills.ownSkillDir("testing"), "scripts/run"), "utf8"), "run");
-  assert.equal((await catalog.search("test"))[0].installed, "testing");
 });
