@@ -47,17 +47,22 @@ export function useAdded(): Addon[] {
   }), [bots, servers, skills, disabled, plugins, flows, checks, host, primary]);
 }
 
+/** The newest sign-in for each server. An older one that ends late says nothing. */
+const attempts: Record<string, number> = {};
+
 /** Opens the browser sign-in again, wherever the last one stopped. Closing the page leaves the item saying so. */
 export async function resumeSignIn(item: Addon) {
   const id = item.fix?.serverId;
   if (!id) return;
+  const attempt = attempts[id] = (attempts[id] ?? 0) + 1;
+  const failed = (error: string) => { if (attempts[id] === attempt) setCheck(id, { error, signIn: true }); };
   // A sign-in page that was closed still counts as waiting: end it, then open a new one.
   if (item.fix?.kind === "waiting") await api.cancelMcpSignIn(id).catch(() => false);
   setCheck(id);
   try {
-    if (!(await signInTool(id))) setCheck(id, { error: "The page was closed.", signIn: true });
+    if (!(await signInTool(id))) failed("The page was closed.");
   } catch (error) {
-    setCheck(id, { error: words(error), signIn: true });
+    failed(words(error));
   }
 }
 

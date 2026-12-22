@@ -45,7 +45,7 @@ try {
     const url = new URL(route.request().url());
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/market") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root" class="face-shell" style="height:100vh"></div>' });
-    const file = output.find((item) => "/" + item.fileName === url.pathname);
+    const file = output.find((item) => url.pathname.endsWith("/" + item.fileName.split("/").pop()));
     if (!file) return route.abort();
     return route.fulfill({ contentType: file.code ? "application/javascript" : "application/octet-stream", body: file.code ?? Buffer.from(file.source) });
   });
@@ -86,7 +86,7 @@ try {
   await page.addStyleTag({ content: output.find((file) => file.fileName.endsWith(".css")).source });
   await page.addScriptTag({ type: "module", url: "/" + output.find((file) => file.isEntry).fileName });
   const shots = process.env.MARKET_SHOTS;
-  const shot = async (name) => { if (shots) { await page.mouse.move(0, 0); await page.waitForTimeout(120); await page.screenshot({ path: join(shots, name + ".png"), animations: "disabled" }); } };
+  const shot = async (name) => { if (shots) { await page.mouse.move(0, 0); await page.waitForTimeout(120); await page.screenshot({ path: join(shots, name + ".png"), animations: "disabled", timeout: 30000 }); } };
   const calls = () => page.evaluate(() => window.calls.splice(0));
   const tab = (name) => page.getByRole("tab", { name, exact: true }).or(page.getByRole("radio", { name, exact: true })).or(page.getByRole("button", { name, exact: true })).first();
   const line = (name) => page.locator(".addon", { has: page.locator("strong", { hasText: name }) });

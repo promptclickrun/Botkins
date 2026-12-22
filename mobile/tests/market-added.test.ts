@@ -62,6 +62,21 @@ test("a sign-in that failed says why and can be resumed", async (t) => {
   assert.equal(root.findByType("Button").props.title, "Resume sign-in");
 });
 
+test("an older sign-in that ends late does not undo the newer one", async (t) => {
+  const ends: ((done?: unknown) => void)[] = [];
+  const { screens, calls } = setup({ auth: { type: "oauth" } }, { signIn: () => new Promise((done) => ends.push(done)) });
+  const screen = await mount(el(screens.AddonPage));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  await act(async () => { root.findByType("Button").props.onPress(); });
+  await act(async () => { root.findByType("Button").props.onPress(); });
+  await act(async () => { ends[0](undefined); });
+  assert.equal(calls.length, 2);
+  assert.ok(!root.findAllByType("T").some((node) => /didn't finish/.test(String(node.props.children))));
+  await act(async () => { ends[1](undefined); });
+  assert.ok(root.findAllByType("T").some((node) => /didn't finish/.test(String(node.props.children))));
+});
+
 test("a failed connection shows the reason and offers another try", async (t) => {
   const { screens, calls } = setup({}, { test: async () => { throw new Error("The server did not answer."); } });
   const screen = await mount(el(screens.AddonPage));

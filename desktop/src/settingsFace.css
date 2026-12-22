@@ -1,6 +1,7 @@
 /* Settings in Face (spec pages 34 to 36): Gabarito for names and headings, prose in the reading font,
    soft surfaces without outlines, round controls, and nothing smaller than a pointer target. */
-:root .settings-page.settings-study {
+/* The class is doubled so this wins over the older sidebar styles, wherever they load. */
+:root .settings-page.settings-study.settings-study {
   --set-edge: color-mix(in srgb, var(--line) 70%, transparent);
   background: var(--canvas);
   letter-spacing: 0;

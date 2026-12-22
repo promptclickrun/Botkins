@@ -23,7 +23,7 @@ export function fixAddon(item: Addon): void {
 
 function AddonRow({ item }: { item: Addon }) {
   return <Row leading={<IconTile icon={ICONS[item.kind]} />} title={item.name} titleLines={2} subtitle={item.state + " · " + item.who} subtitleLines={3}
-    trailing={<Dot tone={DOT[item.tone]} />} chevron onPress={() => go(itemHref(item))} />;
+    trailing={item.tone === "off" ? undefined : <Dot tone={DOT[item.tone]} />} chevron onPress={() => go(itemHref(item))} />;
 }
 
 export default function Added() {

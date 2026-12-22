@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Bot as BotIcon, BookOpen, ChevronDown, Loader2, Puzzle, Workflow as FlowIcon, type LucideIcon } from "lucide-react";
 import { Switch } from "glisse";
 import { openBotPage } from "./access";
@@ -38,6 +38,8 @@ export default function MarketAdded({ state, plugins, pluginActions, openSkill, 
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [choosing, setChoosing] = useState<Addon>();
+  // The newest sign-in for each server. An older one that ends late says nothing.
+  const attempts = useRef<Record<string, number>>({});
   const dialogs = useAsk();
   const canSkills = teamCan(state, "skills", "read");
   const host = state.remote?.unified ? state.remote.settingsHost ?? "local" : undefined;
@@ -69,14 +71,17 @@ export default function MarketAdded({ state, plugins, pluginActions, openSkill, 
     }
   }
   async function signIn(item: Addon, serverId: string) {
+    const attempt = attempts.current[serverId] = (attempts.current[serverId] ?? 0) + 1;
+    const newest = () => attempts.current[serverId] === attempt;
     setChecks((all) => ({ ...all, [serverId]: undefined }));
     setError(""); setNote("");
     // A sign-in page that was closed still counts as waiting: end it, then open a new one.
     if (item.fix?.kind === "waiting") await api.cancelMcpSignIn(serverId).catch(() => false);
     try {
       await api.signInMcpServer(serverId);
-      setNote("Signed in to " + item.name + ".");
+      if (newest()) setNote("Signed in to " + item.name + ".");
     } catch (e) {
+      if (!newest()) return;
       const text = errorText(e);
       if (item.kind === "plugin") setError(item.name + ": " + text);
       else setChecks((all) => ({ ...all, [serverId]: { error: text, signIn: true } }));

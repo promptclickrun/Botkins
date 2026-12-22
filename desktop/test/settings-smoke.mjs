@@ -24,6 +24,7 @@ const entry = `
   import '/src/redo.css';
   import '/src/face/face.css';
   import '/src/desk/desktop.css';
+  import '/src/face/face.css';
   const root = createRoot(document.querySelector('.settings-host'));
   window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
   window.render = () => {
@@ -59,7 +60,7 @@ try {
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/icon.png") return route.fulfill({ path: "public/icon.png", contentType: "image/png" });
     if (url.pathname === "/settings") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div role="dialog" aria-modal="true" class="settings-host"></div>' });
-    const file = output.find(item => "/" + item.fileName === url.pathname);
+    const file = output.find(item => url.pathname.endsWith("/" + item.fileName.split("/").pop()));
     if (!file) return route.abort();
     return route.fulfill({ contentType: file.code ? "application/javascript" : "application/octet-stream", body: file.code ?? Buffer.from(file.source) });
   });
@@ -79,6 +80,7 @@ try {
       remote: { localName: "Test computer", hosts: [] }, team: { name: "Test team", requests: [], members: [], roles: [], groups: [], invites: [] } };
     window.writes = [];
     window.botkins = {
+      learningPolicy: async () => ({ v: 1, available: false }),
       subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
       models: async () => [{ id: model.model, provider: "codex", providerName: "ChatGPT", name: "GPT-5", available: true, contextWindow: 400000, efforts: ["minimal", "low", "medium", "high"], defaultEffort: "medium" }],
       providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }],

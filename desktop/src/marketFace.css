@@ -46,7 +46,9 @@
 .market-page.market-face .set-card { border: 0; border-radius: 22px; background: var(--sunken); box-shadow: none; }
 .market-page.market-face .set-card .addon-icon { background: var(--canvas); }
 .market-page.market-face :is(.set-group > h3, .group-label h3, .group-label) { font: 700 calc(19px * var(--text-scale))/1.2 var(--face-display); letter-spacing: -.02em; color: var(--ink); text-transform: none; }
-.market-page.market-face :is(.set-button, .btn) { border-radius: 999px; font-family: var(--face-display); min-height: 36px; }
+.market-page.market-face :is(.set-button, .btn):is(button, a) { padding-inline: 16px; border-radius: 999px; font-family: var(--face-display); font-weight: 620; min-height: 38px; }
+.market-added { display: grid; gap: 26px; }
+.market-added > * { margin: 0; min-width: 0; }
 @media (max-width: 640px) {
   .market-face .addon-who { display: none; }
   .market-face .addon-line > .set-button { margin: 0 0 12px 64px; }

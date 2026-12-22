@@ -10,7 +10,7 @@ import { allowsRoute, directory, settingsResults } from "../src/features/setting
 const here = (path: string) => new URL("../" + path, import.meta.url);
 const before = JSON.parse(readFileSync(here("../desktop/test/fixtures/settings-before-face.json"), "utf8")).phone as { destinations: Record<string, string>; routes: string[]; controls: Record<string, string[]> };
 const capabilities = ["model-failover-v1", "teams-v1", "permissions-v1", "model-router-v1", "voice-v1", "personalities-v1", "orchestration-rules-v1", "decision-routing-v1", "local-voice-models-v1", "hooks-v1",
-  "credentials-v1", "proactive-agent-v2", "node-remote-v1"];
+  "credentials-v1", "claude-artifacts-v1", "proactive-agent-v2", "node-remote-v1"];
 const owner = { owner: true, agents: true, manage: true, chat: true, tools: true, skills: true, ios: true, quiet: true, access: true, capabilities };
 const rows = () => directory(owner).flatMap((group) => group.rows);
 
