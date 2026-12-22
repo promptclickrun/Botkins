@@ -543,9 +543,10 @@ const POLICY = {
   "composio.accounts": "owner",
   "composio.connect": "owner",
   "composio.removeAccount": "owner",
-  // A chat's Connect card uses the computer's own Composio account: its owner presses Connect.
+  // A chat's Connect card uses the computer's own Composio account: its owner presses Connect or Not now.
   "composio.cardOpen": "owner",
   "composio.cardCheck": "owner",
+  "composio.cardDismiss": "owner",
   // An MCP App's view in a chat: seeing it is the chat's; its calls use the computer's tool servers.
   "mcpApps.view": ["agents", "chat"],
   "mcpApps.callTool": ["mcp", "use"],

@@ -108,6 +108,8 @@ export function withInboxActions(chats, runs) {
       if (at < 0 && run.status !== "Working") continue;
       collect(run, at < 0 ? undefined : at);
       for (const card of run.connects ?? []) {
+        // A card its bot took back says nothing about an earlier one for the same app.
+        if (card.status === "withdrawn") continue;
         const prior = connections.get(card.toolkit);
         if (!prior || prior.card.updatedAt < card.updatedAt) connections.set(card.toolkit, { card, at });
       }
