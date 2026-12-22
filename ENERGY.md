@@ -14,7 +14,7 @@ Keep replies live, typing responsive and warnings timely. Start by finding work 
 | --- | --- |
 | Chat and Link | Never pause or slow a visible reply to save battery. Test direct streaming, fallback polling and relay. Update the affected rows. Avoid resending history or refreshing unrelated chats, widgets, Watch snapshots and Live Activities with every token. |
 | Typing and keyboard | Keep ordinary edits local to the native field. Only the visible [request overlay](mobile/src/features/chat/RequestOverlay.tsx) measures its height above the keyboard. With the request absent or minimized, that measurement must cause zero extra feed renders. Minimize and reopen a form to check its draft survives. |
-| Motion and glass | Use [`useMotion`](mobile/src/ui/useMotion.ts) on the phone and [`observeVisibleAnimation`](desktop/src/visibleAnimation.ts) on desktop. Check row visibility separately on the phone. Stop the loop itself when hidden. Respect Reduce Motion and Reduce Transparency. Avoid stacking live blurs over scrolling or streaming content. |
+| Motion and glass | Use `useFaceMotion(ref)` ([phone](mobile/src/ui/faceMotion.tsx), [desktop](desktop/src/face/useFaceMotion.ts)). It is true only while the app is in front, the element is on screen, nothing covers it and motion is allowed. On the phone, wrap a scroller in `FaceViewport` and a `Modal`'s content in `FaceCover`. Underneath are [`useMotion`](mobile/src/ui/useMotion.ts) and [`observeVisibleAnimation`](desktop/src/visibleAnimation.ts). Stop the loop itself when hidden. Respect Reduce Motion and Reduce Transparency. Avoid stacking live blurs over scrolling or streaming content. |
 | Inbox weather | With permission, check US warnings every minute while the phone's weather header or sheet is visible. When quiet, reuse the public station for up to 15 minutes. Get a fresh location for a warning match, station check or manual refresh. Never persist precise coordinates. [Weather tests](desktop/test/inbox-weather.test.mjs) cover movement, expiry and failed boundary lookups. |
 
 For a Link investigation, compare the `linkPeer*` metrics in two phone Energy readout exports with the switch left on. Attempts include cancelled upgrades. Upgrades count only after an encrypted test call succeeds. Setup failures, timeouts, proof failures, dropped channels and requests that fell back before sending are separate counts. Compare them with [the host's traffic counters](desktop/docs/terminal.md) over the same interval. These counters do not identify a device or record ICE candidates.
@@ -35,7 +35,7 @@ Use Node 24 and the [package setup](README.md#build-from-source). Run the releva
 
 ```sh
 # Phone screens, motion and typing
-(cd mobile && node --import tsx --test tests/mobile-energy.test.ts tests/motion.test.ts \
+(cd mobile && node --import tsx --test tests/mobile-energy.test.ts tests/motion.test.ts tests/face-motion.test.ts \
   tests/frost.test.ts tests/composer-send-touch.test.ts tests/request-overlay.test.ts)
 
 # Link delivery and background work
@@ -45,7 +45,7 @@ Use Node 24 and the [package setup](README.md#build-from-source). Run the releva
 # Inbox weather across both clients and desktop motion
 (cd mobile && node --import tsx --test tests/inbox-weather.test.ts)
 (cd desktop && node --test test/inbox-weather.test.mjs test/inbox-weather-permission.test.mjs \
-  test/avatar-motion.test.mjs)
+  test/avatar-motion.test.mjs test/face-motion-ui.test.mjs)
 
 # Energy readout and cleanup
 (cd mobile && node --import tsx --test tests/ledger.test.ts tests/energy-readout.test.ts)
