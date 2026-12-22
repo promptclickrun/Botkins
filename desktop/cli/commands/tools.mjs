@@ -702,37 +702,6 @@ export const tools = {
     summary: "Add, change and remove skills: instructions a bot reads when a task needs them",
     details: "A skill is a folder with a SKILL.md: a name, one line that says when to use it, and instructions. Botkins keeps the ones you add here. A linked folder of skills stays where it is and is read from there.",
     commands: {
-      featured: {
-        summary: "List the featured skills: upstream skills pinned to a commit, with their license",
-        usage: "botkins skills featured",
-        async run(context) {
-          if (context.args.length) throw usage("This command takes no words.");
-          const rows = await context.client.call("skillsCatalog.featured");
-          context.print(rows, (list) => table(["ID", "LICENSE", "AUTHOR", "STATE"], list.map((row) => [safe(row.id), row.license, safe(row.author), row.installed ? "installed" : "-"])) + "\nRead one with `botkins skills preview <id>`, then install it with `botkins skills install <token>`.");
-        },
-      },
-      search: {
-        summary: "Search skills.sh", usage: "botkins skills search <query>",
-        async run(context) {
-          const rows = await context.client.call("skillsCatalog.search", one(context, "Enter a search in quotes."));
-          context.print(rows, () => table(["ID", "INSTALLS"], rows.map(r => [safe(r.id), r.installs])));
-        },
-      },
-      preview: {
-        summary: "Read a skill before installation", usage: "botkins skills preview <id>",
-        async run(context) {
-          const result = await context.client.call("skillsCatalog.preview", one(context, "Choose a catalog id."));
-          context.print(result, r => r.text.split("\n").map(safe).join("\n") + "\nPreview token: " + r.token);
-        },
-      },
-      install: {
-        summary: "Install the previously previewed files", usage: "botkins skills install <preview-token> [--yes] [--replace <name>]…" + INSTALL_USAGE, options: SKILL_CONFIRM,
-        async run(context) {
-          const token = one(context, "Give the token from skills preview.");
-          const bots = await installTargets(context);
-          if (await confirm(context, "Install and enable the reviewed skill?")) await finishImport(context, replace => context.client.call("skillsCatalog.install", token, replace, { bots }));
-        },
-      },
       upload: {
         summary: "Upload Markdown or a skill archive", usage: "botkins skills upload <file> [--yes] [--replace <name>]…" + INSTALL_USAGE, options: SKILL_CONFIRM,
         async run(context) {

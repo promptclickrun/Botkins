@@ -319,7 +319,6 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
   "work/tasks",
   "work/activity",
   "market/apps",
-  "market/skills",
   "market/agents",
   "market/plugins",
   "market/category/[id]",

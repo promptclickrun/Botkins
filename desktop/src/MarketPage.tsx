@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Package, Sparkles, Webhook, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Package, Webhook, Wrench } from "lucide-react";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
@@ -7,7 +7,7 @@ import { supportsTemplateBundles } from "./TemplateBundle";
 import { hooksMarketAllowed } from "./MarketHooks";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
-import { useFeaturedSkills, useMarketAgents } from "./marketCache";
+import { useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
 import { errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
@@ -25,7 +25,7 @@ const APPS = 8;
 
 /**
  * The Market: its own page, as on the phone. Discover first (a featured bot, the popular bots, the
- * featured apps and skills, and rows into Plugins and Pi packages), then a view for each catalog.
+ * featured apps, and rows into Plugins and Pi packages), then a view for each catalog.
  * The views are the ones Settings › Marketplace shows, so both stay in step.
  */
 export default function MarketPage({
@@ -93,10 +93,8 @@ function Discover({
   refreshed: number;
 }) {
   const botsAllowed = supportsAgentTemplates(state.remote) && teamCan(state, "agents", "create");
-  const skillsAllowed = teamCan(state, "skills", "read") && typeof api["skillsCatalog.featured"] === "function";
   const recipesAllowed = teamCan(state, "skills", "read") && supportsRecipeMarket(state.remote);
   const { data: agents, error } = useMarketAgents(state.remote, botsAllowed, refreshed);
-  const { data: skills } = useFeaturedSkills(state.remote, skillsAllowed, refreshed, true);
   const [recipes, setRecipes] = useState<MarketRecipeSummary[]>([]);
   const [agentId, setAgentId] = useState<string>();
   const [appId, setAppId] = useState<string>();
@@ -214,22 +212,6 @@ function Discover({
           <div className="market-recipes-grid" role="list" aria-label="Featured recipes">
             {recipes.slice(0, 6).map((recipe) => (
               <RecipeCard key={recipe.id} recipe={recipe} onOpen={() => setRecipeId(recipe.id)} />
-            ))}
-          </div>
-        </Shelf>
-      )}
-      {skills && skills.length > 0 && (
-        <Shelf title="Skills" seeAll={() => go("skills")}>
-          <div className="market-skill-shelf">
-            {skills.slice(0, SHELF).map((skill) => (
-              <button type="button" className="market-skill" key={skill.id} onClick={() => go("skills")} aria-label={skill.name + (skill.installed ? ", installed" : "")}>
-                <span className="icon-tile fern" aria-hidden="true">
-                  <Sparkles size={15} />
-                </span>
-                <strong>{skill.name}</strong>
-                <small>{skill.summary}</small>
-                {skill.installed && <span className="app-badge ok">Installed</span>}
-              </button>
             ))}
           </div>
         </Shelf>

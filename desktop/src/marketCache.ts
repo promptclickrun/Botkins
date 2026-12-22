@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  FeaturedSkill,
   MarketAgent,
   MarketCatalog,
   PluginListing,
   PluginMarketplace,
-  SkillInfo,
   State,
 } from "./types";
 import { errorText } from "./SettingsRows";
@@ -16,7 +14,6 @@ const api = window.botkins;
 /** Client cache freshness window; explicit Refresh always bypasses this. */
 const CLIENT_TTL = 5 * 60_000;
 const AGENT_TEMPLATES = "agent-templates-v1";
-const FEATURED_SKILLS = "skills-featured-v1";
 const MARKETPLACE_V2 = "marketplace-v2-v1";
 
 type Entry<T> = { value: T; at: number };
@@ -76,8 +73,6 @@ function createStore<T>(loader: () => Promise<T>) {
 }
 
 const agentsStore = createStore<MarketAgent[]>(async () => (await api["agents.browse"]({})).agents);
-const featuredSkillsStore = createStore<FeaturedSkill[]>(() => api["skillsCatalog.featured"]());
-const builtInSkillsStore = createStore<SkillInfo[]>(async () => (await api.skills()).skills.filter((skill) => skill.origin === "built-in"));
 const v2CatalogStore = createStore<MarketCatalog>(() => api["market.catalog"]());
 const pluginMarketsStore = createStore<PluginMarketplace[]>(() => api["plugins.marketplaces"]());
 const defaultPluginBrowseStore = createStore<{ plugins: PluginListing[]; cursor?: string }>(() => api["plugins.browse"]({}));
@@ -85,8 +80,6 @@ const defaultPluginBrowseStore = createStore<{ plugins: PluginListing[]; cursor?
 export function invalidateMarketCache(remote?: State["remote"]) {
   const host = hostKey(remote);
   agentsStore.invalidate(host);
-  featuredSkillsStore.invalidate(host);
-  builtInSkillsStore.invalidate(host);
   v2CatalogStore.invalidate(host);
   pluginMarketsStore.invalidate(host);
   defaultPluginBrowseStore.invalidate(host);
@@ -150,14 +143,6 @@ export function useMarketAgents(remote: State["remote"], enabled: boolean, refre
   return useCachedResource(agentsStore, hostKey(remote), enabled, refreshKey);
 }
 
-export function useFeaturedSkills(remote: State["remote"], enabled: boolean, refreshKey = 0, fallbackToEmpty = false) {
-  return useCachedResource(featuredSkillsStore, hostKey(remote), enabled, refreshKey, fallbackToEmpty ? [] : undefined);
-}
-
-export function useBuiltInSkills(remote: State["remote"], enabled: boolean, refreshKey = 0) {
-  return useCachedResource(builtInSkillsStore, hostKey(remote), enabled, refreshKey, []);
-}
-
 export function useMarketV2Catalog(remote: State["remote"], enabled: boolean, refreshKey = 0) {
   return useCachedResource(v2CatalogStore, hostKey(remote), enabled, refreshKey);
 }
@@ -204,9 +189,6 @@ export function warmMarketCache(state: State) {
   const hasCap = (cap: string) => !caps || caps.includes(cap);
   if (hasCap(AGENT_TEMPLATES) && typeof api["agents.browse"] === "function" && teamCan(state, "agents", "create")) {
     void agentsStore.load(host).catch(() => {});
-  }
-  if (hasCap("skills-catalog-v1") && hasCap(FEATURED_SKILLS) && typeof api["skillsCatalog.featured"] === "function" && teamCan(state, "skills", "read")) {
-    void featuredSkillsStore.load(host).catch(() => {});
   }
   if (hasCap(MARKETPLACE_V2) && typeof api["market.catalog"] === "function") {
     void v2CatalogStore.load(host).catch(() => {});
