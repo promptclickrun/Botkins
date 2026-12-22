@@ -8,13 +8,9 @@ Open **Home** to chat with your bots. **Today** holds panels they publish and ma
 
 ## Using Botkins
 
-In **Inbox**, choose **Respond** under **Needs you** to handle today's decisions one at a time. Select a group to review only those requests. **Skip for now** skips an item just for this pass. New requests wait for the next pass. The list starts fresh at local midnight. Older items, questions whose turn has moved on, and simple acknowledgments stay in their original chats or tasks.
+What needs you shows on the bot that asked. Its band on **Home** says **Needs you**, and its **Main** chat lists every open request, failure, new answer and update from its other chats. Answer in the list, or open the chat, task or flow a row came from. The bot's profile starts with the same list, and an answer in one place clears it everywhere. Nothing counts as read until you open it. When no bot on Home can carry a request, the window asks it at the top.
 
-Choose **Dismiss from Inbox** on one request, or **Select** to choose several. **Select all** includes only the items shown when you started selecting. Choose **Dismiss** with the count to hide them on this device. This updates the badge without answering a card, approving or denying a request, or changing who handles it. Use **Undo** right away or **Restore dismissed** later for items still pending.
-
-**Optional** groups chat cards and today's unread updates. **Clear all** hides the listed items on this device without answering requests or changing the original chats. Select **Undo** to bring them back. Hosts that don't identify optional cards keep them in **Needs you**.
-
-Click **Local weather** to turn it on. Click the forecast to see when it was updated, check the source or turn it off. Scrolling through Inbox keeps the current reading in place.
+**My to-dos** opens from your first bot's profile, from search and from a to-do's reminder.
 
 **Settings** opens on **Overview**. The default model and thinking level apply to bots without a model override. Choose **Manage overrides** for individual bots, routines, subagents, compaction, upkeep, and the backup model. To change the slider scene without changing the model, open **Appearance** and select **Thinking style**.
 

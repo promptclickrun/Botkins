@@ -23,7 +23,7 @@ const entry = `
   import '/src/glisse.css';
   import '/src/ui/liquid-glass/liquid-glass.css';
   import '/src/ui.css';
-  import '/src/sidebar.css';
+  import '/src/shell.css';
   import '/src/redo.css';
   import '/src/desk/desktop.css';
   const root = createRoot(document.querySelector('.settings-host'));

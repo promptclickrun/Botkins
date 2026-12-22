@@ -1214,7 +1214,7 @@ function AgentDetailView({
                     <strong>{item.actor} · {when(item.at)}</strong>
                     <small>{item.text}</small>
                     {item.attachments.map((name, i) => <small key={i}>Attachment: {name}</small>)}
-                    {item.decision && <small>Answer in Inbox.</small>}
+                    {item.decision && <small>Answer it with the bot it asked.</small>}
                   </div>
                   <span className="ext-pill">{activityLabel(item)}</span>
                 </div>

@@ -1,0 +1,12 @@
+/* The answers under a task review, a flow approval or what waits on the person (TaskReview.tsx,
+   WorkflowDecision.tsx, face/FaceAttention.tsx). */
+.inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.inbox-review label { display: grid; gap: 6px; font-weight: 600; }
+.inbox-review textarea { width: 100%; min-width: 0; font-weight: 400; }

@@ -19,12 +19,5 @@
     "action": "Open Chats, Work, Files and Settings of a project's channel.",
     "outcome": "Chats, tasks, to-dos, folders and access show in their tabs. The Projects list and New project form are gone. The smoke test passed on this branch at 6d3d481f3, before it was rebased; the final code has only had unit tests and typecheck.",
     "test": "desktop/test/channels-smoke.mjs"
-  },
-  {
-    "source": "desktop/src/Inbox.tsx",
-    "route": "Desktop: the button under an Inbox item that leads to its project",
-    "action": "Open an item that belongs to a project and press Open channel.",
-    "outcome": "Only the button's words changed, from Open project. The updated test has not been run: app launches are paused until the combined check.",
-    "test": "desktop/test/inbox-smoke.mjs"
   }
 ]

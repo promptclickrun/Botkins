@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { inboxRows, inboxCount, inboxNeeds } from "../src/inboxQueue.ts";
+import { inboxDecisions, inboxRows } from "../src/inboxQueue.ts";
 import { decisionRef } from "../src/shared/inboxDecisions.ts";
 import { withInboxActions } from "../desktop/inbox-actions.mjs";
+
+/** What waits on the viewer, less what they put aside (decisionRef names one round of a decision). */
+const inboxNeeds = (state, now = Date.now(), hidden) => [...inboxDecisions(state, now).values()].filter(row => row.group === "needs" && !hidden?.has(decisionRef(row)));
+const inboxCount = (...args) => inboxNeeds(...args).length;
 
 const now = new Date(2026, 2, 8, 16).getTime();
 mock.timers.enable({ apis: ["Date"], now });

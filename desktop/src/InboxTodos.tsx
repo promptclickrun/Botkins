@@ -10,9 +10,9 @@ const when = (time: number) => new Date(time).toLocaleString(undefined, { month:
 type Save = Extract<InboxTodoRequest, { op: "save" }>;
 type Target = { hostId: string; selection: number; name: string; unavailable?: string };
 
-/** Keep mounted even when empty. Increment newItem from New → To do. A new
+/** Keep mounted even when empty. Increment newItem from New to-do. A new
  * host/person gets a fresh instance, never the previous list, draft or Undo. */
-export function InboxTodos({ state, newItem = 0, consumed: page }: { state: State; newItem?: number; consumed?: { current: number } }) {
+export function InboxTodos({ state, newItem = 0 }: { state: State; newItem?: number }) {
   const { remote } = state;
   const hostId = settingsHostId(state);
   const selection = remote?.selection ?? 0;
@@ -26,7 +26,7 @@ export function InboxTodos({ state, newItem = 0, consumed: page }: { state: Stat
     : undefined;
   const key = JSON.stringify([hostId, selection, me?.memberId, unavailable]);
   const consumed = useRef(0);
-  return <List key={key} target={{ hostId, selection, name, unavailable }} newItem={newItem} consumed={page ?? consumed} />;
+  return <List key={key} target={{ hostId, selection, name, unavailable }} newItem={newItem} consumed={consumed} />;
 }
 
 function List({ target, newItem, consumed }: { target: Target; newItem: number; consumed: { current: number } }) {

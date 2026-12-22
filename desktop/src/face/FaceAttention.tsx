@@ -19,7 +19,7 @@ import type { FaceColors } from "../shared/face";
 import type { Bot, State } from "../types";
 import type { DesktopAttention } from "./attention";
 import { faceVars } from "./FaceChat";
-import "../inbox.css";
+import "../decision.css";
 import "./faceAttention.css";
 
 const ICONS: Record<AttentionKind, LucideIcon> = {

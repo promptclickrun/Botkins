@@ -1,4 +1,4 @@
-import { availability, decisionAccess, decisionItems, decisionRef, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
+import { decisionAccess, decisionItems, isOptionalCard, type InboxAction } from "./shared/inboxDecisions.ts";
 import { inboxDay, inboxTaskResult } from "./shared/inboxUpdates.ts";
 import { memberTeam, teamCan } from "./teamAccess.ts";
 import { isUnreadChat } from "./unread.ts";
@@ -19,15 +19,8 @@ export type InboxRow = {
   bot?: Bot;
 };
 
-export function canOpenActivity(state: State) {
+function canOpenActivity(state: State) {
   return teamCan(state, "today", "view") || teamCan(state, "today", "use");
-}
-
-export function inboxAvailability(state: State) {
-  const { using, unified, unifiedHosts } = state.remote ?? {};
-  if (using) return availability([using.member && !memberTeam(state) && using.state === "online" ? undefined : using.state]);
-  return availability(["online", ...unified ? (unifiedHosts ?? []).map(h =>
-    h.member && !state.inboxMembers?.[h.id] && h.state === "online" ? undefined : h.state) : []]);
 }
 
 function access(state: State) {
@@ -58,7 +51,7 @@ function access(state: State) {
   };
 }
 
-// The sidebar only needs decisions. Don't walk the run history or load any transcripts for it.
+// Projects, tasks and routines only need decisions. Don't walk the run history or load any transcripts for them.
 export function inboxDecisions(state: State, now = Date.now(), rights = access(state)) {
   const rows = new Map<string, InboxRow>();
   for (const item of decisionItems(state, (_, source) => rights.viewer(source), now)) {
@@ -68,18 +61,6 @@ export function inboxDecisions(state: State, now = Date.now(), rights = access(s
     rows.set(key, row);
   }
   return rows;
-}
-
-export function visibleInboxNeeds(needs: InboxRow[], dismissed?: ReadonlySet<string>) {
-  return dismissed?.size ? needs.filter(row => !dismissed.has(decisionRef(row))) : needs;
-}
-
-export function inboxNeeds(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
-  return visibleInboxNeeds([...inboxDecisions(state, now).values()].filter(row => row.group === "needs"), dismissed);
-}
-
-export function inboxCount(state: State, now = Date.now(), dismissed?: ReadonlySet<string>) {
-  return inboxNeeds(state, now, dismissed).length;
 }
 
 export function inboxRows(state: State, now = Date.now()): InboxRow[] {

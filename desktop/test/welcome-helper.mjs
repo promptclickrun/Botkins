@@ -86,6 +86,8 @@ export const atHome = (page) => page.locator(".face-home, .face-page-empty").fir
 
 /** Home, from wherever the window is: the menu has it everywhere else. */
 export async function goHome(page) {
+  // Home and every page draw the menu with their content, so a window still opening isn't taken for a page.
+  await menuButton(page).waitFor({ timeout: 30000 });
   if (!(await page.locator(".face-home, .face-page-empty").count())) {
     await openMenu(page);
     await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
@@ -94,7 +96,8 @@ export async function goHome(page) {
   return page;
 }
 
-const openMenu = (page) => page.locator(".shell").getByRole("button", { name: "Menu", exact: true }).click();
+const menuButton = (page) => page.locator(".shell").getByRole("button", { name: "Menu", exact: true });
+const openMenu = (page) => menuButton(page).click();
 
 /** One of the menu's places: "Bots", "Channels", "Flows", "Marketplace" or "Settings". */
 export async function openPlace(page, name) {
@@ -104,15 +107,32 @@ export async function openPlace(page, name) {
 
 /** Opens the first result search has under exactly this name: a place ("Tasks", "Wiki"), a chat, a bot or "New chat". */
 export async function search(page, name) {
+  // In a message box the same keys make a link.
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.locator(".palette");
   await palette.getByRole("combobox").or(palette.locator("input")).first().fill(name);
   await palette.locator("[role=option]", { has: page.getByText(name, { exact: true }) }).first().click();
 }
 
+const band = (page, name) => page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) });
+
 /** A bot's Main chat, from its band on Home. */
 export async function openBot(page, name) {
   await goHome(page);
-  await page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) }).click();
+  await band(page, name).click();
   await page.locator(".face-chat .face-head").waitFor();
+}
+
+/** A bot's own page (its character, model, tools, memory and threads), from its profile on Home. */
+export async function openBotPage(page, name) {
+  await goHome(page);
+  await band(page, name).click({ button: "right" });
+  await page.locator(".face-profile").getByRole("button", { name: name + "’s space" }).click();
+  await page.getByRole("region", { name, exact: true }).waitFor();
+}
+
+/** The exact chat, as a notification for it opens it. For a thread a smoke knows by its id. */
+export async function openChat(app, id) {
+  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), id);
 }

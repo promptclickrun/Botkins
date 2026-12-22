@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { home } from "./welcome-helper.mjs";
+import { home, search } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-instant-send-"));
 seedApp(dir);
@@ -14,8 +14,9 @@ let app;
 try {
   app = await _electron.launch({ args: ["."], env });
   const page = await home(app);
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
+  await page.locator(".face-chat").waitFor();
   const snapshot = await page.evaluate(() => window.botkins.snapshot());
   // Hold the IPC reply and publish host snapshots independently, in either order.
   await app.evaluate(({ ipcMain }, snapshot) => {

@@ -1,12 +1,11 @@
-// How the Threads list holds up with many chats, in the real window. Hand-run, not part of `npm test`.
+// How a long thread list, on a bot's page, holds up in the real window. Hand-run, not part of `npm test`.
 // Build the window first (`npx vite build`), then:
 //   node test/threads-perf-bench.mjs [--chats 1200] [--messages 20] [--publishes 100] [--json out.json]
 //
-// It seeds a workspace with N chats (a few pinned, three sections, some unread, three bots and a few
-// group chats, M messages each) and measures, on the Threads page and again with a chat open beside
-// the list column:
+// It seeds a workspace with N chats of one bot (a few pinned, some unread and a few group chats, M
+// messages each) and measures, on that bot's page:
 //   - elements and chat rows in the DOM;
-//   - time from the click to the list's first row painted, and to its last row mounted;
+//   - time from the click on its door in the profile to the list's first row painted, and to its last row mounted;
 //   - while a script scrolls the list for five seconds: the frame intervals (median, p95, worst,
 //     share over 20 ms) and the long tasks;
 //   - for P simulated publishes of each kind (a message added to another chat; a thinking delta in
@@ -20,7 +19,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, goHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const args = process.argv.slice(2);
@@ -45,11 +44,10 @@ const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
 const now = Date.now();
-const bots = ["pip", "scout", "patch"];
+const botId = "pip";
 const words = "The garden club met on Tuesday and talked about what to plant along the north fence, how to water it, and who brings the mulch. ";
 for (let i = 0; i < CHATS; i++) {
   const time = now - i * 23 * 60_000;
-  const botId = bots[i % 3];
   const messages = [];
   for (let m = 0; m < MESSAGES; m++) {
     const t = time - (MESSAGES - m) * 30_000;
@@ -75,14 +73,6 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900));
 await atHome(page);
-// Three sections with ten chats each.
-await page.evaluate(async () => {
-  const api = window.botkins;
-  for (const [n, name] of ["Garden", "Money", "Travel"].entries()) {
-    const id = await api["link.chats.addSection"](name);
-    for (let k = 0; k < 10; k++) await api["link.chats.setSection"]("bench-" + String(20 + n * 40 + k * 3).padStart(4, "0"), id);
-  }
-});
 await page.waitForTimeout(1500);
 const cdp = await page.context().newCDPSession(page);
 await cdp.send("Performance.enable");
@@ -265,54 +255,32 @@ async function publishes(kind) {
 }
 
 const results = {};
-const nav = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true });
+const rows = ".profile-chats .chatrow";
 if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "start.png") });
 try {
-  // ---- The Threads page.
-  const threads = await mountTimes(nav, ".chats-page .chatrow");
+  await goHome(page);
+  await page.locator(`[data-face-band="${botId}"]`).click({ button: "right" });
+  const opened = await mountTimes(page.locator(".face-profile").getByRole("button", { name: /’s space/ }), rows);
   await page.waitForTimeout(800);
+  if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "threads.png") });
   results.threads = {
-    ...(await domCounts(".chatrow")),
-    ...threads,
-    scroll: await scrollFrames(".chats-page .chatrow"),
+    ...(await domCounts(rows)),
+    ...opened,
+    scroll: await scrollFrames(rows),
   };
-  await base("bench-0450");
+  // A chat in the list that isn't open.
+  await base("bench-" + String(Math.floor(CHATS / 2)).padStart(4, "0"));
   results.threads.publishes = [];
   for (const kind of ["message", "thinking", "step"]) results.threads.publishes.push(await publishes(kind));
-  await sendWhole(null);
-  await settle();
-
-  // ---- A chat open beside the list column: one near the top, scrolled back into view.
-  await page.evaluate(() => {
-    let el = document.querySelector(".chats-page .chatrow");
-    while (el && !/auto|scroll/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
-    if (el) el.scrollTop = 0;
-  });
-  await settle();
-  if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "threads.png") });
-  const opened = await mountTimes(page.locator(".chats-page .chatrow", { hasText: "Bench chat 7: trip plans" }), ".chatlist-column .chatrow");
-  await page.waitForTimeout(800);
-  if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "column.png") });
-  results.column = {
-    ...(await domCounts(".chatrow")),
-    ...opened,
-    scroll: await scrollFrames(".chatlist-column .chatrow"),
-  };
-  await base("bench-0450");
-  results.column.publishes = [];
-  for (const kind of ["message", "thinking", "step"]) results.column.publishes.push(await publishes(kind));
 } finally {
   await app.close();
 }
 results.errors = errors;
 results.setup = { chats: CHATS, messages: MESSAGES, publishes: PUBLISHES };
-for (const where of ["threads", "column"]) {
-  const r = results[where];
-  if (!r) continue;
-  console.log(`\n== ${where === "threads" ? "Threads page" : "Chat open beside the list"} (${CHATS} chats x ${MESSAGES} messages)`);
-  console.table({ elements: r.elements, chatRowsInDom: r.chatRows, firstRowMs: round(r.firstRowMs ?? NaN), lastRowMs: round(r.lastRowMs ?? NaN) });
-  console.table({ scroll: r.scroll });
-  console.table(r.publishes);
-}
+const r = results.threads;
+console.log(`\n== Threads on a bot's page (${CHATS} chats x ${MESSAGES} messages)`);
+console.table({ elements: r.elements, chatRowsInDom: r.chatRows, firstRowMs: round(r.firstRowMs ?? NaN), lastRowMs: round(r.lastRowMs ?? NaN) });
+console.table({ scroll: r.scroll });
+console.table(r.publishes);
 if (errors.length) console.log("Page errors:", errors);
 if (OUT) writeFileSync(OUT, JSON.stringify(results, null, 2));

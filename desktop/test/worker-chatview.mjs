@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { goHome, search } from "./welcome-helper.mjs";
 
 const out = process.env.OUT;
 if (out) mkdirSync(out, { recursive: true });
@@ -24,8 +25,6 @@ try {
     return route.fulfill({ contentType: file.code ? "application/javascript" : file.fileName.endsWith(".css") ? "text/css" : "text/html", body: file.code ?? Buffer.from(file.source) });
   });
   await page.addInitScript((settings) => {
-    // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
-    localStorage.setItem("botkins.startScreen.v1", "inbox");
     const chatId = "relay", runId = "r1", T = Date.now() - 120_000;
     const chat = { id: chatId, botId: "one", title: "Fix relay reconnect", time: T, messages: [
       { role: "user", text: "Fix the relay reconnect loop.", time: T, runId },
@@ -56,8 +55,8 @@ try {
       publish();
     };
     window.botkins = new Proxy({ snapshot: async () => structuredClone(state), subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
-      inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }), providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
-      models: async () => [], installedFaces: async () => [], importableAgents: async () => [], mainChat: async () => chatId,
+      providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
+      models: async () => [], installedFaces: async () => [], importableAgents: async () => [],
       childWorkDetail: async (_chat, id) => structuredClone(id === worker.id ? { ...worker, ...detail } : id === other.id ? { ...other, prompt: "Check the docs.", result: "Docs are current.", log: [] } : { ...teammate, prompt: "Review it.", result: "Looks right.", log: [] }),
       messageWorker: async (chat, id, text) => {
         window.sent.push([chat, id, text]);
@@ -76,8 +75,8 @@ try {
   await page.goto("http://localhost/index.html");
   const shot = async (name) => { if (out) await page.screenshot({ path: join(out, name + ".png") }); };
 
-  await page.getByRole("button", { name: "Threads", exact: true }).click();
-  await page.locator(".chatrow strong", { hasText: "Fix relay reconnect" }).first().click();
+  await goHome(page);
+  await search(page, "Fix relay reconnect");
   const parent = page.locator(".chat-main .chat-column").last();
   await expect(parent).toContainText("A subagent is running the tests.");
   await expect(parent).not.toContainText("Stopped with");
@@ -91,8 +90,13 @@ try {
   await expect(chat.locator(".chathead h2")).toHaveText("Test runner");
   await chat.getByRole("button", { name: "Back to Fix relay reconnect" }).click();
   await expect(chat).toHaveCount(0);
-  // Threads lists the chat's workers under it; one opens in the chat pane.
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  // Activity lists the workers of every chat; one opens as its own chat, over its parent.
+  const openWorker = async () => {
+    await search(page, "Activity");
+    await page.getByRole("tab", { name: /^Workers/ }).click();
+    await page.locator("tr.cw-row", { hasText: "Test runner" }).getByRole("button", { name: "Open", exact: true }).click();
+  };
+  await openWorker();
   const column = chat.locator(".chat-column");
   // It reads as a chat: the task opens it, finished work is the parent chat's fold, and the live row is the parent's too.
   await expect(column.locator("article.worker-task")).toContainText("Glory asked");
@@ -147,10 +151,10 @@ try {
   await chat.getByRole("button", { name: "Back to Fix relay reconnect" }).click();
   await expect(chat).toHaveCount(0);
   await expect(page.locator(".chat-main .chat-column").last()).toContainText("A subagent is running the tests.");
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  await openWorker();
   await chat.locator(".chathead .cw-crumb").click();
   await expect(chat).toHaveCount(0);
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  await openWorker();
   await chat.locator(".chathead h2").click();
   await page.keyboard.press("Escape");
   await expect(chat).toHaveCount(0);

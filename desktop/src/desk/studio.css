@@ -51,11 +51,5 @@ dialog.studio-review {
   width: min(470px,100% - 32px);
   max-height: 80vh;
 }
-.studio-review .inbox-title { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.studio-review .inbox-title h2 { font-size: 1.3rem; letter-spacing: -.03em; overflow-wrap: anywhere; }
-.studio-review .inbox-review { margin-top: 16px; }
-.studio-review .inbox-actions { justify-content: end; }
 .studio-review [role=alert] { color: var(--danger); }
 :root dialog.studio-review { min-height: 0; }
-:root .studio-review .inbox-review { margin-bottom: 0; }
-:root .studio-review .inbox-review textarea { font-weight: 460; line-height: 1.48; border-radius: 12px; }

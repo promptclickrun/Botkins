@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, skipWelcome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace, skipWelcome } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-market-apps-"));
@@ -23,7 +23,7 @@ const app = await _electron.launch({ args: binary ? [] : ["."], executablePath: 
 const errors = [];
 let page;
 async function openApps() {
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("tab", { name: "Apps & skills" }).click();
   await dialog.getByRole("button", { name: /^Marketplace/ }).click();
@@ -73,7 +73,7 @@ try {
   await skipWelcome(page);
   await atHome(page);
   dialog = await openApps();
-  await dialog.getByText("Your bots can use these apps").waitFor({ timeout: 30000 });
+  await dialog.getByRole("status").filter({ hasText: "Assigned bots can use them in new chats" }).waitFor({ timeout: 30000 });
   await dialog.getByRole("heading", { name: "Your apps", exact: true }).waitFor();
   await shot(page, "apps-signed-in");
   await dialog.locator(".app-tile", { hasText: "Gmail" }).first().click();

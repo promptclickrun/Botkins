@@ -16,7 +16,7 @@ const { outputFiles } = await build({
   },
   bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "plain-body", setup(b) {
-    // inbox-chat-smoke covers the actual Markdown renderer. Here we need exact visible lengths.
+    // main-chat-smoke covers the actual Markdown renderer. Here we need exact visible lengths.
     b.onResolve({ filter: /^\.\/RichText$/ }, () => ({ path: "body", namespace: "plain" }));
     b.onLoad({ filter: /.*/, namespace: "plain" }, () => ({ contents: "export const RichBody=({text})=>text, OpenCodeBlock=({code})=>code" }));
   } }],

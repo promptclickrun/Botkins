@@ -3,7 +3,7 @@
 // BOTKINS_LIVE=1 also asks a real bot to post to the board and show an app.
 // Set BOARD_SHOTS to a folder to save light and dark screenshots.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -11,7 +11,7 @@ import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { probeListeners, probePage } from "./webrtc-probe.mjs";
 import { openBoard } from "./spaces-helper.mjs";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspace, seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-board-"));
 const shots = process.env.BOARD_SHOTS;
@@ -26,8 +26,11 @@ const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : 
 let app = await launch();
 await atHome(await home(app));
 await app.close();
-const file = join(dir, "data", "workspace.json");
-const ws = JSON.parse(readFileSync(file, "utf8"));
+// It moved the workspace into workspace.db; seed it as a file again, which the next launch takes in.
+const data = join(dir, "data");
+const file = join(data, "workspace.json");
+const ws = readPersistedWorkspace(data);
+for (const name of readdirSync(data)) if (name.startsWith("workspace.db") || name.startsWith("workspace.json.migrated")) rmSync(join(data, name));
 const [pip, scout] = ws.bots;
 const now = Date.now();
 const item = (botId, kind, title, extra = {}) => ({
@@ -61,7 +64,6 @@ try {
   const snapshot = () => page.evaluate(() => window.botkins.snapshot());
   // The board: one region with three tabs on the Today page, or the cards of a Feed, Ideas or Goals space.
   const board = page.locator(".board-panel");
-  const nav = (name) => page.getByRole("navigation").getByRole("button", { name, exact: true }).click();
   async function shoot(name) {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -96,10 +98,15 @@ try {
   await openBoard(page, "Goals");
   await board.getByRole("button", { name: /Read 12 books/ }).click();
   await board.getByRole("button", { name: "Not today" }).click();
+  // A goal opens in its own workspace; Goals leads back to the list.
+  const goals = board.getByRole("button", { name: "Goals", exact: true });
+  await goals.click();
+  await board.getByRole("button", { name: /Take a walk after lunch/ }).waitFor();
   await expect(board.getByRole("button", { name: /Read 12 books/ })).toHaveCount(0);
   await board.getByRole("button", { name: /Take a walk after lunch/ }).click();
   await board.getByRole("button", { name: "Mark done" }).click();
   await expect.poll(async () => (await snapshot()).board.find((i) => i.id === goal.id).status).toBe("done");
+  await goals.click();
   await board.getByRole("button", { name: "Show finished" }).click();
   await board.getByRole("button", { name: /Take a walk after lunch/ }).waitFor();
 
