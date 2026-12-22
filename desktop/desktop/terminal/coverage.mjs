@@ -251,10 +251,7 @@ export const WORKSPACE = {
   // The password is asked for without showing it; it goes to the vault and is never a word on the line.
   "mcpCatalog.addMail": cmd("tools mail"),
   "mcpCatalog.removeAccount": cmd("tools forget"),
-  "piPackages.browse": cmd("pi browse"),
-  "piPackages.preview": cmd("pi show"),
   "piPackages.list": cmd("pi list"),
-  "piPackages.install": cmd("pi install"),
   "piPackages.setEnabled": cmd("pi enable"),
   "piPackages.remove": cmd("pi remove"),
   "plugins.marketplaces": cmd("plugins marketplaces"),
@@ -765,7 +762,6 @@ export const CHANGES = {
   "mcpCatalog.add": 0,
   "mcpCatalog.addMail": (_, result) => result?.serverId,
   "mcpCatalog.removeAccount": 0,
-  "piPackages.install": 0,
   "piPackages.setEnabled": 0,
   "piPackages.remove": 0,
   "plugins.install": 0,
@@ -1170,7 +1166,7 @@ export const CHANGES = {
   "permissions.codes.revoke": (args) => args?.[0] ?? null,
 };
 /** The service's own calls that only read, wait or talk in a chat: no line. Every call is in this list, in CHANGES or in LOGS_ITSELF. */
-export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.browse", "piPackages.preview", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "orchestration.list", "orchestration.preview", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "resources", "telemetry.status", "learning.status", "identity.get", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
+export const READS = ["interactions.list", "skills.review", "chat.scriptCommand", "market.catalog", "market.skillImage", "market.skillPreview", "market.packPreview", "market.templatePreview", "market.recipeList", "market.recipePreview", "mcpCatalog.list", "piPackages.list", "status", "logs.read", "doctor", "events.wait", "pair.status", "devices.list", "bots.list", "bots.get", "providers.list", "providers.services", "providers.login.read", "providers.login.input", "providers.login.cancel", "models", "models.holds", "models.decisions", "orchestration.list", "orchestration.preview", "chat.open", "chat.list", "chat.send", "chat.read", "chat.stop", "runs.list", "routines.list", "plugins.list", "plugins.marketplaces", "plugins.refresh", "plugins.browse", "plugins.preview", "config.get", "config.describe", "relay.status", "update.status", "update.check", "methods", "resources", "telemetry.status", "learning.status", "identity.get", "plugins.get", "tools.list", "tools.get", "tools.import.preview", "tools.signIn.read", "tools.signIn.input", "tools.signIn.cancel", "skills.list", "skills.get", "bots.tools", "bots.toolPolicy.list", "bots.access", "bots.menu", "folders.list", "gadgets.get", "profile.status", "profile.home"];
 // The reads of the rest of the workspace, one line for each area (each area's builder writes only its own line).
 export const MORE_READS = {
   installs: ["install.targets"],

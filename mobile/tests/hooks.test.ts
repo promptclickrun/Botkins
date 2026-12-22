@@ -135,8 +135,8 @@ test("hooks are the owner's, on a computer that keeps them; others see Update or
   assert.equal(allowsRoute(owner, "hooks"), true);
 
   const market = (showHooks: boolean) => marketCategories({ showBots: true, canPlugins: true, showRecipes: true, showHooks }).more.map((item) => item.id);
-  assert.deepEqual(market(true), ["plugins", "hooks", "recipes", "pi"]);
-  assert.deepEqual(market(false), ["plugins", "recipes", "pi"]);
+  assert.deepEqual(market(true), ["plugins", "hooks", "recipes"]);
+  assert.deepEqual(market(false), ["plugins", "recipes"]);
 });
 
 test("the hook calls go to the computer Settings is for, and an older one is told to update", () => {

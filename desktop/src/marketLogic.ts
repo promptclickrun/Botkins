@@ -11,7 +11,7 @@ export function matches(query: string, fields: (string | undefined)[]) {
 }
 
 /** All Marketplace top-level views (internal ids preserved for deep links and saved state). */
-export type MarketCategoryView = "home" | "agents" | "apps" | "personalities" | "plugins" | "hooks" | "recipes" | "pi";
+export type MarketCategoryView = "home" | "agents" | "apps" | "personalities" | "plugins" | "hooks" | "recipes";
 
 export type MarketCategoryTab = {
   value: MarketCategoryView;
@@ -54,14 +54,13 @@ export function marketCategories({
     { value: "plugins", label: "Plugins" },
     ...(hooksAllowed ? [{ value: "hooks" as const, label: "Hooks" }] : []),
     ...(canReadSkills && recipesAllowed ? [{ value: "recipes" as const, label: "Recipes" }] : []),
-    { value: "pi", label: "Pi packages" },
   ];
   return { primary, more };
 }
 
 /** Whether a view lives inside the secondary "More" category group. */
 export function isMoreMarketView(view: MarketCategoryView): boolean {
-  return view === "plugins" || view === "hooks" || view === "recipes" || view === "pi";
+  return view === "plugins" || view === "hooks" || view === "recipes";
 }
 
 /** Label for the "More" trigger when a secondary view is active (or plain "More" otherwise). */
@@ -70,9 +69,9 @@ export function moreMarketLabel(view: MarketCategoryView, more: readonly MarketC
   return active ? active.label : "More";
 }
 
-/** Resolves a saved/requested view id. One that is gone (Skills, now managed in Settings) falls back cleanly. */
+/** Resolves a saved/requested view id. One that is gone (Skills, Pi packages) falls back cleanly. */
 export function resolveMarketView(saved: string | null | undefined, includeDiscover: boolean): MarketCategoryView {
-  if (saved === "agents" || saved === "apps" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes" || saved === "pi") return saved;
+  if (saved === "agents" || saved === "apps" || saved === "personalities" || saved === "plugins" || saved === "hooks" || saved === "recipes") return saved;
   if (includeDiscover && saved === "home") return "home";
   return includeDiscover ? "home" : "agents";
 }

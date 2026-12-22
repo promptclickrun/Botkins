@@ -246,7 +246,7 @@ test("a template's pairing reads as a routine with its cadence, or proactive", (
   assert.equal(pairingTitle({ kind: "proactive", note: "Checks in" }), "Proactive");
 });
 
-test("phone Market top-level categories lead with Bots and Apps, have no Skills, and group Plugins, Recipes, Pi packages under More", () => {
+test("phone Market top-level categories lead with Bots and Apps, have no Skills, and group Plugins and Recipes under More", () => {
   const full = marketCategories({ showBots: true, canPlugins: true, showRecipes: true, showPersonalities: true });
   assert.deepEqual(
     full.primary.map((item) => [item.id, item.label, item.route]),
@@ -261,7 +261,6 @@ test("phone Market top-level categories lead with Bots and Apps, have no Skills,
     [
       ["plugins", "Plugins", "/market/plugins"],
       ["recipes", "Recipes", "/market/recipes"],
-      ["pi", "Pi packages", "/market/pi"],
     ],
   );
 
@@ -271,7 +270,6 @@ test("phone Market top-level categories lead with Bots and Apps, have no Skills,
 
   assert.equal(isMoreMarketCategory("plugins"), true);
   assert.equal(isMoreMarketCategory("recipes"), true);
-  assert.equal(isMoreMarketCategory("pi"), true);
   assert.equal(isMoreMarketCategory("agents"), false);
   assert.equal(isMoreMarketCategory("apps"), false);
   assert.equal(isMoreMarketCategory("skills"), false);

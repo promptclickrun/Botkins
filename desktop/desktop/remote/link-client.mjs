@@ -5514,7 +5514,7 @@ var LinkClient = class {
         if (signal?.aborted) throw new Error("The request was cancelled");
         session = await this.openSession(true);
         if (numbered && !session.uploadOffsets) throw new LinkError("remote", "The computer changed. Send the file again.");
-        return await this.request(method, args, method === "cloneProjectRepository" ? 3e5 : method === "piPackages.install" ? 15e4 : 6e4, signal, session, void 0, attempt > 0);
+        return await this.request(method, args, method === "cloneProjectRepository" ? 3e5 : 6e4, signal, session, void 0, attempt > 0);
       } catch (error) {
         if (error instanceof LinkError) throw error;
         if (!signal?.aborted) {
