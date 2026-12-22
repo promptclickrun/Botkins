@@ -341,8 +341,8 @@ test("@ mention autocomplete matches mobile parity: teammates in one-bot chats, 
     groupOpts.filter((o) => o.group === "Bots").map((o) => o.token),
     ["@Gordie", "@Glory", "@everyone"],
   );
-  const channel = buildMentionOptions({ sigil: "@", query: "", members: [bots[0], bots[1]], topicChannel: true });
-  assert.deepEqual(channel.map((o) => o.token), ["@Gordie", "@Glory"]);
+  const solo = buildMentionOptions({ sigil: "@", query: "", members: [bots[0]] });
+  assert.deepEqual(solo.map((o) => o.token), ["@Gordie"]);
 });
 
 test("/ autocomplete filters, ranks, inserts, and caches per chat while refreshing when sourceKey changes", async () => {

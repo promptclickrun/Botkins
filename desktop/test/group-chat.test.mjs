@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace } from "./starter.mjs";
 import { REASONING_CAP } from "../desktop/canvas.mjs";
-import { memberSessionId } from "../desktop/groups.mjs";
+import { GROUP_REPLY_MAX, memberSessionId } from "../desktop/groups.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -203,6 +203,67 @@ test("@mentions choose who answers", async (t) => {
     ws.chat(id).messages.filter((m) => m.role === "assistant").map((m) => m.botId),
     ["patch", "scout", "pip"],
   );
+});
+
+/** Each bot answers with its next scripted line; "ok" once it has none left. */
+const scripted = (ws, lines) => async (id) => ({ data: { content: lines[named(ws())(id)]?.shift() ?? "ok" } });
+const replies = (ws, id) => ws.chat(id).messages.filter((m) => m.role === "assistant").map((m) => m.botId);
+
+test("a bot's @mention wakes that bot, which can answer back", async (t) => {
+  let ws;
+  const lines = { Pip: ["@Scout can you check the price? Not `@Patch`, and not me, @Pip.", "Settled."], Scout: ["It is $40. @Pip your call."] };
+  ({ ws } = setup(t, scripted(() => ws, lines)));
+  const id = ws.createTopicChannel(["pip", "scout", "patch"], "Plans");
+  await ws.send(id, "What should we charge?");
+  assert.deepEqual(replies(ws, id), ["pip", "scout", "pip"]);
+  const run = ws.state.runs[0];
+  assert.deepEqual(run.speakers, ["pip", "scout", "pip"]);
+  assert.deepEqual(run.calls.map((c) => [c.botId, c.fromBotId, c.status]), [["scout", "pip", "done"], ["pip", "scout", "done"]]);
+  assert.equal(new Set(run.calls.map((c) => c.id)).size, 2);
+});
+
+test("a mention doesn't queue a member who is already waiting to answer", async (t) => {
+  let ws;
+  ({ ws } = setup(t, scripted(() => ws, { Pip: ["@Scout you're next."] })));
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "Hello both");
+  assert.deepEqual(replies(ws, id), ["pip", "scout"]);
+});
+
+test("bots that keep mentioning each other stop at the reply limit", async (t) => {
+  let ws;
+  const lines = { Pip: Array(20).fill("@Scout again"), Scout: Array(20).fill("@Pip again") };
+  ({ ws } = setup(t, scripted(() => ws, lines)));
+  const id = ws.createGroupChat(["pip", "scout"]);
+  await ws.send(id, "@Pip start");
+  assert.equal(replies(ws, id).length, GROUP_REPLY_MAX);
+  assert.equal(ws.state.runs[0].status, "Completed");
+});
+
+test("a restart in the middle of a mention chain resumes the woken bot's second turn", async (t) => {
+  const started = Promise.withResolvers();
+  const interrupted = Promise.withResolvers();
+  let sent = 0;
+  const { ws, client, dir, log } = setup(t, async (id) => {
+    sent++;
+    if (sent === 3) {
+      started.resolve();
+      return interrupted.promise;
+    }
+    return { data: { content: ["@Scout check this.", "@Pip done.", "", "Thanks."][sent - 1] } };
+  });
+  const id = ws.createTopicChannel(["pip", "scout"], "Plans");
+  const turn = ws.send(id, "Go");
+  await started.promise;
+  ws.closing = true;
+  interrupted.reject(new Error("Session disconnected while waiting for a response"));
+  await turn;
+  const again = new Workspace(join(dir, "data"), client, () => {});
+  await Promise.all(again.resumeActive());
+  assert.deepEqual(replies(again, id), ["pip", "scout", "pip"]);
+  assert.equal(again.chat(id).messages.at(-1).text, "Thanks.");
+  assert.deepEqual(again.state.runs.map((r) => r.status), ["Completed"]);
+  assert.equal(log.sent.length, 4);
 });
 
 test("the snapshot names the speaker while a member replies, and Stop halts the rest", async (t) => {

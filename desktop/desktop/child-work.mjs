@@ -365,8 +365,11 @@ function personGateOf(task) {
   return null;
 }
 
-/** A member's steps and thinking in a group or project turn: the ones it made (desktop/workspace.mjs memberTurn tags them). */
-const callSteps = (run, call) => (run.steps ?? []).filter((step) => step.botId === call.botId && !step.agentId);
+/**
+ * A member's steps in a group or project turn: the ones it made (desktop/workspace.mjs memberTurn tags them)
+ * while this call ran, since a mention can call the same bot again.
+ */
+const callSteps = (run, call) => (run.steps ?? []).filter((step) => step.botId === call.botId && !step.agentId && !(step.started < call.started || step.started > call.finished));
 
 /**
  * A bot that answered a turn because it was called: an @mention, or a project chat handing the
@@ -408,14 +411,9 @@ function callRow(ws, run, call, ctx = null) {
     }
   }
   const scrub = ctx ? ctx.scrub : scrubber(ws);
-  let stepsCount = 0;
-  let last;
-  for (const step of runSteps) {
-    if (step.botId === call.botId && !step.agentId) {
-      stepsCount++;
-      last = step;
-    }
-  }
+  const steps = callSteps(run, call);
+  const stepsCount = steps.length;
+  const last = steps.at(-1);
   const waiting = live && active.speaker === call.botId && ws.interactions.openFor(active).length > 0;
   const status = waiting ? "waiting" : live ? "running" : CALL_STATUS[call.status] === "running" ? "stopped" : CALL_STATUS[call.status] ?? "done";
   const ended = status !== "running" && status !== "waiting";

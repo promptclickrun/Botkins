@@ -1442,3 +1442,12 @@ test("a channel's @ button opens the mention picker without replacing the draft"
   assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Please review @"]);
   assert.equal(onSend.mock.callCount(), 0);
 });
+
+test("a channel with several agents offers @everyone", () => {
+  const { botOptions } = phoneModule("../src/features/chat/Suggestions", {
+    "lucide-react-native": iconProxy, "react-native": { StyleSheet: {} }, "react-native-gesture-handler": {},
+    "./compose": compose, "@/state/link": { api: {} }, "@/ui": {},
+  });
+  const roster = [{ id: "pip", name: "Pip", role: "Lead" }, { id: "scout", name: "Scout", role: "Research" }];
+  assert.deepEqual(botOptions("", roster as never, true, "#000", [], "pip").map(o => o.title), ["Pip", "Scout", "everyone"]);
+});

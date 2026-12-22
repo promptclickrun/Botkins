@@ -2471,7 +2471,7 @@ function ChatViewBody({
                 <p>
                   {chat.topicChannel.purpose && <>{chat.topicChannel.purpose}<br /></>}
                   {members.length > 1
-                    ? bot.name + " is the Lead and answers when it’s unclear who should reply. Type @ to ask someone directly."
+                    ? bot.name + " is the Lead and answers when it’s unclear who should reply. Type @ to ask one or more agents, or @everyone."
                     : "Start a conversation with " + bot.name + ". You can pick it up here anytime."}
                 </p>
               ) : (

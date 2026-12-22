@@ -33,40 +33,33 @@ function topicResponder(members, text) {
 }
 
 /**
- * A channel gets one answer from a named member, a specialist or the Lead.
- * For ordinary groups, "@everyone" or "@all" asks every member. Named mentions ask those bots,
- * in the order they are mentioned. Without a mention, every member answers in order.
+ * Who answers a message. "@everyone" or "@all" asks every member, and named mentions ask those
+ * bots in the order they are mentioned. Without a mention, an ordinary group's members all answer
+ * in order, and a channel asks one clear specialist, else its Lead.
  */
 export function responders(chat, bots, text) {
   const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
   const named = mentioned(chat, bots, text);
-  if (chat.topicChannel) return [named[0] ?? topicResponder(members, text)].filter(Boolean);
-  return named.length ? named : members;
+  if (named.length) return named;
+  return chat.topicChannel ? [topicResponder(members, text)].filter(Boolean) : members;
 }
 
 /**
  * The members a message names, in the order it names them: "@everyone" or "@all" names them all,
- * else each "@Name". Empty when it names nobody (then every member answers, uncalled).
+ * else each "@Name". Email addresses and longer handles don't count. Empty when it names nobody.
  */
 export function mentioned(chat, bots, text) {
   const members = (chat.botIds ?? []).map((id) => bots.find((b) => b.id === id)).filter(Boolean);
   const said = String(text ?? "");
-  const broadcast = /(^|\s)@(everyone|all)\b/i.test(said);
-  if (broadcast && !chat.topicChannel) return members;
+  if (/(^|\s)@(everyone|all)\b/i.test(said)) return members;
   const lower = said.toLowerCase();
   const found = [];
   for (const bot of [...members].sort((a, b) => b.name.length - a.name.length)) {
     const name = "@" + bot.name.toLowerCase();
     let at = lower.indexOf(name);
-    // Skip email addresses and longer handles when looking for a channel member.
-    while (chat.topicChannel && at >= 0 &&
-        (/[\p{L}\p{N}_.+-]/u.test(lower[at - 1] ?? "") || /[\p{L}\p{N}_]/u.test(lower[at + name.length] ?? "")))
+    while (at >= 0 && (/[\p{L}\p{N}_.+-]/u.test(lower[at - 1] ?? "") || /[\p{L}\p{N}_]/u.test(lower[at + name.length] ?? "")))
       at = lower.indexOf(name, at + 1);
-    if (at < 0) continue;
-    const after = lower[at + bot.name.length + 1];
-    if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
-    found.push([at, bot]);
+    if (at >= 0) found.push([at, bot]);
   }
-  if (broadcast && !found.length) return members.slice(0, 1);
   return found.sort((a, b) => a[0] - b[0]).map(([, b]) => b);
 }
