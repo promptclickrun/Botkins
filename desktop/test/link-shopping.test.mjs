@@ -1000,7 +1000,7 @@ for (const scenario of ["deny", "changed", "origin", "replaced card", "uncertain
 }
 
 const realCheckout = { skip: !findChromiumExecutable(), timeout: 30000 };
-async function browserCheckout(t, method, guest = false, { onFirstEdit = '', payLabel = 'Pay now', repeat = '' } = {}) {
+async function browserCheckout(t, method, guest = false, { onFirstEdit = '', payLabel = 'Pay now', repeat = '', lateCvc = false } = {}) {
   const f = fixture(t);
   const local = method !== "Link" ? await withWallet(f) : null;
   const secure = local || repeat === 'switch';
@@ -1025,7 +1025,10 @@ async function browserCheckout(t, method, guest = false, { onFirstEdit = '', pay
       if (req.url === '/wrap') return res.end(`<iframe src="${processor}/hosted/0"></iframe>`);
       const index = Number(req.url.split('/').at(-1));
       res.end(`<!doctype html><form>${split ? hostedFields[index] : hostedFields.join('')}</form>
-        <script>document.oninput = () => parent.postMessage('edited', '*')</script>`);
+        <script>const channel = new BroadcastChannel('card'), cvc = document.querySelector('[autocomplete=cc-csc]');
+        // Shopify marks the security code required only once it has the number.
+        if (${lateCvc} && cvc) { cvc.required = false; channel.onmessage = () => { cvc.required = true; }; }
+        document.oninput = () => { channel.postMessage('typed'); parent.postMessage('edited', '*'); };</script>`);
     });
     await new Promise(resolve => fields.listen(0, '127.0.0.1', resolve));
     processor = `${local ? 'https://localhost' : 'http://127.0.0.1'}:${fields.address().port}`;
@@ -1158,6 +1161,24 @@ for (const label of ['Pay now', 'Pay $34.99']) test(`#1306 Wallet waits for the 
   assert.equal(result.ordered, true, JSON.stringify(result));
   assert.equal(result.orderId, 'GB-7712');
   assert.deepEqual(counts, { submissions: 1, edits: 3 });
+});
+
+for (const method of ['Wallet', 'Link']) test(`#1291 ${method}: a late-required security code and new field wording do not stop checkout`, realCheckout, async t => {
+  const { f, local, processor, buy, counts } = await browserCheckout(t, method, true, { lateCvc: true,
+    onFirstEdit: `document.querySelector('form').insertAdjacentHTML('beforeend', '<span>Card number</span>');
+      document.querySelector('[role=cell] > span').innerHTML = '<span>$</span><span>34.99</span>'` });
+  const purchase = buy();
+  await waitForReview(f, purchase);
+  if (local) {
+    const view = local.open();
+    local.event({ review: view.review, decision: 'approve', card: view.cards[1].key, processor });
+  } else {
+    f.act('payment_review', 'owner', { context: { openOnDevice: true } });
+    f.spend.status = 'approved';
+  }
+  const result = JSON.parse(await purchase);
+  assert.equal(result.ordered, true, JSON.stringify(result));
+  assert.equal(counts.submissions, 1);
 });
 
 for (const [change, script, reason] of [
