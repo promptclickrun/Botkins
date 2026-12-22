@@ -1,3 +1,4 @@
+import { confirmedOrderId } from '../desktop/link-checkout.mjs';
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -1501,4 +1502,43 @@ for (const [name, summary, ordered] of [
   const result = await router.paymentCardFill('native', { tabId, origin, expectedOrder: review.checkout, expectedAmount: 3500,
     currency: 'usd', submit: true, idempotencyKey: 'summary-only', card: { number: '4242424242424242', expMonth: 4, expYear: 2040, cvc: '123' } });
   assert.equal(result.submitted, true, JSON.stringify(result));
+});
+
+for (const [name, number, total, confirmed] of [
+  ['a 16 digit store order number', '1101000097759187', '$35.00', '1101000097759187'],
+  ['a card-shaped order number', '4242424242424242', '$35.00', null],
+  ['a different total', '1101000097759187', '$45.00', null],
+]) test(`#1344 confirmation on a newly loaded page: ${name}`, { skip: !findChromiumExecutable(), timeout: 30000 }, async t => {
+  const f = fixture(t);
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    if (req.url === '/thanks') return res.end(`<!doctype html><main><h4 class="order-thank-you-msg">Thank you for your order!</h4>
+      <div><svg width="12" height="12"><circle r="6"/></svg><span>Account</span></div>
+      <div><span>Order Number:</span> <span class="order-number">${number}</span></div><p class="tax-total">$1.00</p>
+      <div class="grand-total"><div><p><span>Total</span></p></div><div><p><span>${total}</span></p></div></div></main>`);
+    res.end(`<!doctype html><main data-currency="USD"><h1>Bookshop</h1><div class="checkout-main">
+      <input autocomplete="cc-number"><input autocomplete="cc-exp"><input autocomplete="cc-csc">
+      <button type="button">Confirm &amp; Pay</button></div>
+      <aside><div>Subtotal (2 items) $30.00</div><div>Shipping $5.00</div><div><span>Total</span> <span>$35.00</span></div>
+      <button type="button">Confirm &amp; Pay</button></aside></main>
+      <script>for (const b of document.querySelectorAll('button')) b.onclick = () => location.assign('/thanks');</script>`);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const engine = new NativeBrowserEngine({ persist: false, displayMode: 'headless', allowPrivate: true });
+  t.after(async () => { await engine.close(); server.closeAllConnections(); server.close(); });
+  const router = new BrowserRouter({ nativeEngine: engine, nativeEnabled: () => true });
+  const { tabId } = await router.call('browser_open', { browser: 'native', url: origin });
+  const review = await router.paymentInspect('native', { tabId, origin, phase: 'review', credentialType: 'card', currency: 'usd',
+    claimedOrder: { merchantName: 'Bookshop', currency: 'usd', lineItems: [{ name: 'Working in Public', quantity: 2, unitAmount: 1500 }],
+      totals: [{ type: 'shipping', displayText: 'Shipping', amount: 500 }] } });
+  await router.paymentCardFill('native', { tabId, origin, expectedOrder: review.checkout, expectedAmount: 3500,
+    currency: 'usd', submit: true, idempotencyKey: 'landed', card: { number: '4242424242424242', expMonth: 4, expYear: 2040, cvc: '123' } });
+  let result;
+  for (let i = 0; i < 20 && !result?.receipt; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    result = await router.paymentInspect('native', { tabId, origin, phase: 'receipt', credentialType: 'card', currency: 'usd',
+      checkoutId: review.checkout.checkoutId }).catch(() => null);
+  }
+  assert.equal(result?.receipt ? confirmedOrderId(review.checkout, result.receipt) : null, confirmed);
 });

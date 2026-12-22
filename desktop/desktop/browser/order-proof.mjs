@@ -41,6 +41,57 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     const prior = globalThis.__botkinsOrderPin;
     // Own text only, so a label and its amount can be told apart.
     const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim().replace(/\s+/g, " ");
+    const thanked = () => {
+      const titles = all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2,h3,h4');
+      return titles.some(el => /^(?:(?:your )?order (?:is |has been )?(?:confirmed|placed)|thank you for your order)[.!]?$/i
+          .test(el.innerText.trim().replace(/\s+/g, " "))) &&
+        !titles.some(el => /\b(?:failed|pending|cancelled|canceled|declined|processing|refunded)\b/i.test(el.innerText));
+    };
+    // "Order number: X", "Order #X", or a label node followed by the number. The
+    // number must contain a digit, so "Order placed" never counts.
+    const labelledIds = () => {
+      const numberLabel = s => /^(?:(?:your )?order\s*(?:number|no\.?|id|#)|confirmation\s*(?:number|no\.?|#))\s*:?$/i.test(s.trim());
+      return all("*").flatMap(el => {
+        const s = own(el);
+        const inline = s.match(/^(?:(?:your )?order\s*(?:number|no\.?|id)?|confirmation\s*(?:number|no\.?|#))\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
+        const prev = el.previousElementSibling;
+        const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel((prev.innerText ?? "").replace(/\s+/g, " "))) ||
+          (el.parentElement && numberLabel(own(el.parentElement))));
+        const id = inline ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
+        return id && /\d/.test(id) ? [id] : [];
+      });
+    };
+    // Long store order numbers are fine; anything shaped like a card number is not.
+    const cardLike = s => /^[2-6]\d{11,18}$/.test(s) && [...s].reverse()
+      .reduce((sum, c, i) => sum + (i % 2 ? (c * 2 > 9 ? c * 2 - 9 : c * 2) : +c), 0) % 10 === 0;
+    const orderNumber = ids => {
+      const id = distinct(ids);
+      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id) || /^\d{3,4}$/.test(id) || cardLike(id)) fail();
+      return id;
+    };
+    // A store that loads a new page after payment drops the reviewed document and
+    // its pin. The host only asks for a receipt on the locked tab that made the
+    // click, so this origin's thank-you page showing the approved total and one
+    // order number is the receipt.
+    if (receipt && !prior && expectedOrder && !url.pathname.includes("/checkouts/") &&
+        !all('[data-checkout-id],[data-order-id]').length) {
+      if (!thanked() || all('button,input[type="submit"],[role="button"]').some(el =>
+        /^(?:pay|confirm (?:&|and) pay|place order|complete order|submit payment)\b/i.test(el.tagName === "INPUT" ? el.value : el.innerText.trim()))) fail();
+      const decimals = new Intl.NumberFormat("en", { style: "currency", currency: expectedOrder.currency }).resolvedOptions().maximumFractionDigits;
+      const total = (expectedOrder.amount / 10 ** decimals).toFixed(decimals);
+      const totalRow = new RegExp(`^(?:(?:order|grand|estimated) )?total(?: paid| charged)?\\s*:?\\s*(?:US)?[$€£¥]?\\s*${total.replace(".", "\\.")}(?: USD)?$`, "i");
+      const paid = all("*").some(el => {
+        if (!own(el).replaceAll(",", "").includes(total)) return false;
+        for (let node = el, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+          if (totalRow.test(node.innerText.replaceAll(",", "").replace(/\s+/g, " ").trim())) return true;
+        }
+        return false;
+      });
+      if (!paid) fail();
+      const { origin: _, merchantName, merchantAccountId: paidAccount, amount, currency: paidCurrency, checkoutId } = expectedOrder;
+      return { supportsOrderGuard: true, receipt: { origin, merchantName, ...(paidAccount && { merchantAccountId: paidAccount }),
+        amount, currency: paidCurrency, checkoutId, orderId: orderNumber(labelledIds()), verified: true, status: "confirmed" } };
+    }
     const shop = url.pathname.match(/\/checkouts\/(?:cn\/|c\/)?([a-z0-9_-]{6,160})(?:\/|$)/i)?.[1];
     const ids = all("[data-checkout-id]");
     const rawId = distinct(ids.map(el => clean(el.getAttribute("data-checkout-id"), 200)), true) || shop;
@@ -195,36 +246,21 @@ export function orderProof({ phase, tabId, origin, expectedOrder, expectedAmount
     if (receipt) {
       if (!expectedOrder || account !== (expectedOrder.merchantAccountId ?? null) || buttons.length ||
           all('[data-order-status]').some(el => !/^(confirmed|ordered)$/i.test(el.getAttribute("data-order-status")))) fail();
-      const status = all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
-        .some(el => /^(?:(?:your )?order (?:is |has been )?(?:confirmed|placed)|thank you for your order)[.!]?$/i.test(el.innerText.trim().replace(/\s+/g, " ")));
-      if (!status || all('[data-order-status],[data-testid="order-confirmation"],.os-step__title,h1,h2')
-        .some(el => /\b(?:failed|pending|cancelled|canceled|declined|processing|refunded)\b/i.test(el.innerText))) fail();
+      if (!thanked()) fail();
       const ids = [
         ...all("[data-order-id]").map(el => clean(el.getAttribute("data-order-id"), 80)),
         ...all('.os-order-number,[data-testid="order-number"],[itemprop="orderNumber"]').map(el => text(el).replace(/^(?:order(?: number)?\s*)?#?\s*/i, "")),
       ];
       const pinned = prior?.bare && prior.tabId === tabId && (!rawId || prior.rawId === rawId);
       if (!ids.length && pinned) {
-        // Marker-free: "Order number: X", "Order #X", or a label node followed by
-        // the number. The number must contain a digit, so "Order placed" never counts.
-        const numberLabel = s => /^(?:(?:your )?order\s*(?:number|no\.?|id|#)|confirmation\s*(?:number|no\.?|#))\s*:?$/i.test(s.trim());
-        for (const el of all("*")) {
-          const s = own(el);
-          const inline = s.match(/^(?:(?:your )?order\s*(?:number|no\.?|id)?|confirmation\s*(?:number|no\.?|#))\s*[:#]?\s*#?\s*([a-z0-9][a-z0-9_-]{3,79})$/i);
-          const prev = el.previousElementSibling;
-          const split = /^#?\s*[a-z0-9][a-z0-9_-]{3,79}$/i.test(s) && ((prev && visible(prev) && numberLabel(prev.innerText.replace(/\s+/g, " "))) ||
-            (el.parentElement && numberLabel(own(el.parentElement))));
-          const id = inline ? inline[1] : split ? s.replace(/^#\s*/, "") : null;
-          if (id && /\d/.test(id)) ids.push(id);
-        }
+        ids.push(...labelledIds());
       }
       if (pinned && amount == null) {
         // The page total, if shown, must still be the approved amount.
         const shown = labelled(doc.body);
         amount = base.amount = shown.length ? distinct(shown) : prior.checkout.amount;
       }
-      const orderId = distinct(ids);
-      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(orderId) || /^\d{3,4}$/.test(orderId)) fail();
+      const orderId = orderNumber(ids);
       // Reject partial or conflicting itemization instead of silently discarding it.
       if (rows.length && !same(lineItems, expectedOrder.lineItems)) fail();
       base.orderId = orderId;
