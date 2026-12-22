@@ -48,8 +48,10 @@ export function liveMark(step: Call, { run, bots, line, iconOf, tool: kind }: Ma
   }
   if (/(?:^|_)subagent_run$/.test(step.name)) return tool("helper");
   // More than one mark is a search across sites. No single one of them stands for it.
-  const id = line.marks.length === 1 ? iconOf(line.marks[0]) : undefined;
-  if (id) return { kind: "app", key: "app:" + id, id, name: line.marks[0] };
+  const name = line.marks.length === 1 ? line.marks[0] : undefined;
+  // An app without an icon here gets its lettered tile, so two of them don't look like one source.
+  const id = name && (iconOf(name) ?? (line.icon || name.toLowerCase() === "botkins" ? undefined : name.toLowerCase()));
+  if (name && id) return { kind: "app", key: "app:" + id, id, name };
   return tool(line.icon ?? (line.marks.length > 1 ? "web" : kind));
 }
 

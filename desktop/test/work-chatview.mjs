@@ -37,7 +37,7 @@ try {
     const run = { id: runId, chatId, title: "Rotation", time: 1, status: "Working", agents: [{id: "a", name: "Glory", status: "Running", started: 2}],
       steps: [{ id: "cmd", name: "bash", label: "Mobile build", started: 3, background: true, status: "Running", stoppable: true },
         { id: "file", name: "read", label: "Reading layout", started: 4, status: "Running" }] };
-    const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }],
+    const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }, { id: "proof", name: "Proof", role: "Editor", instructions: "Edit" }],
       chats: [chat], requests: [], sections: [], runs: [run], childWork: [worker], streams: { [chatId]: "" }, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
     window.publish = phase => {
@@ -54,6 +54,12 @@ try {
         state.streams = { [chatId]: "Rotation pass" };
       } else if (phase === "resume") {
         Object.assign(run.steps[1], { status: "Running", finished: undefined });
+      } else if (phase === "many") {
+        const call = (id, name, more) => ({ id, name, label: name, started: 7, status: "Running", ...more });
+        run.steps.push(call("w1", "web_search", { input: '{"query":"ferry times"}' }), call("w2", "web_search", { input: '{"query":"tides"}' }),
+          call("g", "list_issues", { source: "GitHub" }), call("b", "ask_teammate", { input: '{"teammate":"Proof","message":"Shorter headline?"}' }), call("e", "edit", { label: "Editing cover" }));
+      } else if (phase === "fewer") {
+        for (const step of run.steps.slice(2)) Object.assign(step, { status: "Done", finished: 8 });
         state.streams = { [chatId]: "" };
       } else if (phase === "done") {
         state.streams = {};
@@ -88,53 +94,73 @@ try {
   const publish = phase => page.evaluate(value => window.publish(value), phase);
   const column = page.locator('.chat-main .chat-column').last();
   const live = column.locator('.live-work');
-  await expect(live).toContainText('Reading layout');
-  await expect(live).toContainText('2 in background');
   const mode = work => page.evaluate(work => {
     localStorage.setItem('botkins.chatDisplay', JSON.stringify({ work, tools:true, showThinking:true }));
     window.dispatchEvent(new Event('botkins.chatDisplay'));
   }, work);
-  const toggle = live.locator('.work-story-line');
-  const originalDots = await live.locator('.ripple').elementHandle();
-  await expect(toggle.locator('.lucide-chevron-right, .lucide-chevron-down')).toHaveCount(0);
-  expect((await toggle.boundingBox()).y).toBeLessThan((await originalDots.boundingBox()).y);
-  await expect(column).not.toContainText('Looking for the layout');
+  const bubble = live.locator('.live-bubble > button');
+  const marks = live.locator('.ripple-mark');
+  const dots = await live.locator('.ripple').elementHandle();
+  const beat = await live.locator('.ripple > i').first().elementHandle();
+  // One indicator: the call's words are the bubble's name, not a line above it.
+  await expect(bubble).toHaveAccessibleName('Reading layout, 2 in background');
+  await expect(bubble).toHaveAttribute('aria-expanded', 'false');
+  await expect(live).toHaveText('');
+  await expect(marks).toHaveCount(1);
+  // What the bot says while it works reads as replies, all of it.
+  await expect(column.locator('article.assistant').filter({ hasText: 'Looking for the layout' })).toHaveCount(1);
+  await expect(column.locator('article.assistant').filter({ hasText: 'Checking now' })).toHaveCount(1);
+  expect(await column.evaluate(el => {
+    const article = [...el.querySelectorAll('article.assistant')].find(one => one.textContent.includes('Checking now'));
+    const text = getComputedStyle(article.querySelector('p') ?? article);
+    return text.fontStyle + ' ' + article.querySelectorAll('.interim-gutter').length;
+  })).toBe('normal 0');
+  // Six calls under way: two searches share a mark, and what doesn't fit is counted by call.
+  await publish('many');
+  await expect(marks).toHaveCount(3);
+  await expect(live.locator('.ripple-more')).toHaveText('+2');
+  await expect(bubble).toHaveAccessibleName(/^Editing cover, 6 calls under way/);
+  expect(await live.locator('.ripple').evaluate(el => [...el.children].every((one, i, all) => !i || one.getBoundingClientRect().left >= all[i - 1].getBoundingClientRect().right - 0.5))).toBe(true);
+  await publish('fewer');
+  await expect(marks).toHaveCount(1);
+  await expect(live.locator('.ripple-more')).toHaveCount(0);
+  expect(await beat.evaluate(node => node.isConnected)).toBe(true);
   await publish('thought');
-  await expect(toggle).toContainText('Checking the layout');
-  await publish('tool');
-  await expect(toggle).toContainText('Reading layout');
+  await expect(live).toHaveText('');
   await mode('off');
-  await expect(toggle).toHaveCount(0);
+  await expect(bubble).toHaveCount(0);
+  await expect(marks).toHaveCount(0);
   await expect(column).not.toContainText('Checking now');
   await mode('full');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(bubble).toHaveAttribute('aria-expanded', 'true');
   await expect(live).toContainText('The two panes should fit.');
   await mode('lines');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(await originalDots.evaluate(node => node.isConnected)).toBe(true);
-  await toggle.click();
-  await expect(live).toContainText('Looking for the layout');
+  await expect(bubble).toHaveAttribute('aria-expanded', 'false');
+  await bubble.focus();
+  await page.keyboard.press('Enter');
+  await expect(bubble).toHaveAttribute('aria-expanded', 'true');
+  await expect(live).toContainText('Reading layout');
   await expect(live.locator('.work-jobs button')).toHaveCount(2);
   await expect(column.getByText('Checking now')).toHaveCount(1);
-  const dots = await live.locator('.ripple').elementHandle();
   await publish('answer');
-  await expect(column.locator('.work-story + article.assistant.live')).toContainText('Rotation pass');
-  await expect(column.locator('.work-story-line')).toHaveText('Worked for 36s · 2 still running');
-  await expect(column.getByText('Checking now')).toHaveCount(0);
-  await expect(live.locator('.work-story-line')).toHaveCount(0);
-  await expect(column.locator('.ripple')).toHaveCount(1);
-  await publish('resume');
+  await expect(column.locator('article.assistant.live')).toContainText('Rotation pass');
   await expect(column.locator('.work-story')).toHaveCount(0);
-  await expect(live).toContainText('Reading layout');
+  await expect(column.getByText('Checking now')).toHaveCount(1);
+  await publish('resume');
+  await expect(marks).toHaveCount(1);
   await publish('answer');
   expect(await dots.evaluate(node => node.isConnected)).toBe(true);
-  await mode('full');
+  await bubble.focus();
   await publish('done');
   await expect(live).toHaveCount(0);
   const fold = column.locator('.work-story-line');
-  await expect(fold).toContainText('Worked for 42s · 2 still running');
+  await expect(fold).toHaveText('Completed · 6 actions · 2 updates · 42s · 2 still running');
   await expect(column.locator('.work-story + article.assistant')).toContainText('Rotation passed');
   await expect(column.locator('.msg-footer .work-story-line')).toHaveCount(0);
+  // The log was opened by hand, so it is still open, and the keyboard's place moved to its line.
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(fold).toBeFocused();
+  await fold.click();
   for (const work of ['full', 'off', 'lines']) {
     await mode(work);
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -160,11 +186,10 @@ try {
   await page.getByRole('button', {name:'Close Studio'}).click();
   await fold.click();
   await publish('next');
-  await expect(live).toContainText('Thinking');
+  await expect(live).toHaveText('Working');
   await publish('intent');
   await expect(live).toHaveText('Checking rotation');
   await publish('long-intent');
-  await expect(live.locator('.live-work-label')).toHaveAttribute('title', 'Inspecting ' + 'x'.repeat(320));
   expect(await live.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await publish('intent');
   await publish('worker-request');
@@ -188,7 +213,7 @@ try {
   await expect(column.locator('.work-notice')).toHaveText('Glory failed');
   await expect(live).not.toContainText('Glory');
   await publish('stopped');
-  await expect(column.locator('.work-story-line').last()).toContainText('Stopped after 3s');
+  await expect(column.locator('.work-story-line').last()).toHaveText('Stopped · 1 action · 3s');
   await expect(column.locator('.ripple')).toHaveCount(0);
   await page.evaluate(() => {
     localStorage.setItem('botkins.chatDisplay', JSON.stringify({work:'off', tools:false, showThinking:false}));

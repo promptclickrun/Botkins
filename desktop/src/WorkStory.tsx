@@ -20,16 +20,16 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+export function setLineOpen(key: string, open: boolean) {
+  opened.set(key, open);
+  for (const listener of listeners) listener();
+}
 /** A turn's log, opened or closed by hand. The live log and the finished line share it, so an open log stays open. */
 export function useLineOpen(key: string, byDefault: boolean): [boolean, () => void] {
   const read = () => opened.get(key);
   const chosen = useSyncExternalStore(subscribe, read, read);
   const open = chosen ?? byDefault;
-  const flip = () => {
-    opened.set(key, !open);
-    for (const listener of listeners) listener();
-  };
-  return [open, flip];
+  return [open, () => setLineOpen(key, !open)];
 }
 
 /* ------------------------------------------------------------------ the story */

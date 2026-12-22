@@ -31,7 +31,7 @@ const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as
 
 function animatedDots(events: number[]) {
   const rn = {
-    ...native, Easing: { linear: (t: number) => t },
+    ...native, Easing: { linear: (t: number) => t, bezier: () => (t: number) => t },
     Animated: {
       View: "Dot",
       timing: () => ({ start() {}, stop() {} }),
@@ -43,7 +43,7 @@ function animatedDots(events: number[]) {
     "react-native": rn, "./useMotion": { useMotion: (enabled: boolean) => enabled, useLoopLedger() {} },
   });
   return { ...motion, ...phoneModule("../src/features/chat/Ripple", {
-    "react-native": rn, "@/ui/chatMotion": motion, "@/ui": { useTheme: () => theme },
+    "react-native": rn, "@/ui/chatMotion": motion, "@/ui": { T: "T", useTheme: () => theme },
   }) };
 }
 
@@ -68,7 +68,7 @@ const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "./AnswerText": { AnswerText: Markdown },
   "@/state/store": storeModule, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
   "@/state/prefs": { usePrefs: (select: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => select({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
-  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },
+  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "@/features/artifacts/ArtifactBits": {}, "@/features/artifacts/data": { useMessageLinks: () => ({}) },
 });
 
 /** A chat of `turns` turns as it comes off the link: a person's message and a reply each, with a run. */
@@ -148,7 +148,7 @@ test("a chat of 2,000 messages mounts a bounded number of rows, each through the
   assert.equal(props.recycleItems, undefined, "a row keeps its own state: its place is not handed to another row's component");
   assert.equal(props.getFixedItemSize(props.data.at(-1), props.data.length - 1, "message:reply"), undefined, "a reply's height is not known");
   // A turn's line under its reply opens in place, so no row's height is promised (feedFixedSize).
-  assert.equal(props.getFixedItemSize({ kind: "fold", key: "f:r1", run: { id: "r1" }, entries: [], live: false, line: "Worked 3s", spoken: "Worked 3 seconds", lead: "Worked 3s", count: "", failed: "", extra: "" }, 3, "fold"), undefined);
+  assert.equal(props.getFixedItemSize({ kind: "fold", key: "f:r1", run: { id: "r1" }, entries: [], line: "Completed · 3s", spoken: "Completed, 3 seconds", lead: "Completed · 3s", failed: "", extra: "" }, 3, "fold"), undefined);
   assert.equal(props.contentInsetAdjustmentBehavior, "never");
   assert.equal(props.contentContainerStyle.paddingTop, 16 + 60, "the first row rests clear of the bar");
   assert.equal(props.contentContainerStyle.paddingBottom, 14 + 80 - 20, "the last row rests clear of the message box");
@@ -244,10 +244,8 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   // The reply's words arrive: only the live turn draws.
   await act(async () => useApp.setState({ texts: { c: { stream: "Here", thinking: "" } } }));
   const writing = list.now.props.data as feedModel.FeedRow[];
-  assert.deepEqual(writing.slice(-2).map(row => row.kind), ["fold", "live"], "the first word moves history above the answer");
-  const history = writing.at(-2);
-  assert.ok(history?.kind === "fold" && history.live && history.entries.length === 20);
-  assert.ok(during.some((row) => row.kind === "live") || (list.now.props.data as feedModel.FeedRow[]).some((row) => row.kind === "live"), "the live turn is a row");
+  assert.equal(writing.at(-1)?.kind, "live", "the live turn is a row");
+  assert.equal(writing.some(row => row.kind === "fold"), false, "nothing folds until the turn closes");
   reset();
   for (let n = 0; n < 30; n++) await act(async () => useApp.setState({ texts: { c: { stream: "Here " + "word ".repeat(n + 1), thinking: "" } } }));
   assert.equal(made.live, 30, "the live turn drew each flush");
@@ -259,7 +257,7 @@ test("a new step, a new message and a reply's words draw only what changed", asy
   assert.equal(list.now.props.data.at(-1).kind, "message", "an interim stream clearing returns the work to Ripple");
 });
 
-test("the footer owns the active thought until the reply starts, with no duplicate live row", async t => {
+test("the footer owns the active thought, with no duplicate live row", async t => {
   let run: Run = { id: "next", chatId: "c", title: "Next", time: T0, status: "Working",
     reasoning: [{ id: "t", started: T0 + 10, text: "Checking a file" }] };
   const chat = { ...longChat(0), total: 1, messages: [{ role: "user", text: "Next", time: T0, runId: run.id }] };
@@ -279,19 +277,17 @@ test("the footer owns the active thought until the reply starts, with no duplica
   assert.equal(items().rows.some(row => row.kind === "live"), false);
   await act(async () => screen.root.update(el(Screen, { dots: false })));
   assert.equal(items().status, undefined);
-  assert.equal(items().live, true, "without dots the thought stays in the transcript");
+  assert.equal(items().live, false, "a thought is only ever in the log");
   await act(async () => screen.root.update(el(Screen)));
   await act(async () => useApp.setState({ texts: { c: { stream: "Done", thinking: "" } } }));
-  assert.equal(items().status, undefined);
-  assert.equal(items().writing, true);
-  assert.deepEqual(items().rows.slice(-2).map(row => row.kind), ["fold", "live"]);
+  assert.deepEqual(items().status.reasoningIds, ["t"], "the log keeps the thought while the reply is written");
+  assert.deepEqual(items().rows.map(row => row.kind), ["message", "live"]);
   // A tool resumes while the last stream still has text.
   run = { ...run, steps: [{ id: "read", name: "read", label: "Read note", status: "Running", started: T0 + 20 }] };
   await act(async () => {
     useApp.setState({ running: { c: run } });
     screen.root.update(el(Screen));
   });
-  assert.equal(items().writing, false);
   assert.deepEqual(items().status.reasoningIds, ["t"]);
   assert.equal(items().live, true);
   await act(async () => prefs.useChatPrefs.setState({ work: "off" }));
@@ -459,8 +455,8 @@ test("a card the person touched stays mounted when they scroll away, with what t
     chats: { c: mergeChat(view, page(view, [{ role: "user", text: "Next", time, runId: run.id }])) },
     running: { c: run }, texts: { c: { stream: "Here", thinking: "" } },
   }));
-  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
-  assert.equal(mounted().filter(id => id === old).length, 1, "no duplicate action target while folding");
+  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["message", "live"]);
+  assert.equal(mounted().filter(id => id === old).length, 1, "no duplicate action target as the reply starts");
 
   // In whole-reply mode the only incoming text may be reasoning. Hide and restore it
   // while the reader has a partially completed card further up the chat.
@@ -474,17 +470,17 @@ test("a card the person touched stays mounted when they scroll away, with what t
   const liveRows = () => list.now.props.data.filter((row: feedModel.FeedRow) => row.kind === "live");
   assert.equal(liveRows().length, 0, "Off leaves no reasoning placeholder");
   await act(async () => prefs.useChatPrefs.setState({ work: "full" }));
-  assert.equal(liveRows().length, 1, "Full restores the active reasoning");
+  assert.equal(liveRows().length, 0, "Full shows reasoning in the bubble's log");
   statusInFooter = true;
   await act(async () => screen.root.update(el(Screen)));
-  assert.equal(liveRows().length, 0, "with dots, the footer replaces the separate thought row");
+  assert.equal(liveRows().length, 0);
   streaming = true;
   await act(async () => {
     useApp.setState({ texts: { c: { stream: "Answer", thinking: "" } } });
     prefs.useChatPrefs.setState({ work: "off" });
     screen.root.update(el(Screen));
   });
-  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["fold", "live"]);
+  assert.deepEqual(list.now.props.data.slice(-2).map((row: feedModel.FeedRow) => row.kind), ["message", "live"]);
   assert.equal(mounted().filter(id => id === old).length, 1, "one action target after changing work visibility");
   await act(async () => list.now.show(rows.findIndex((row) => row.key === old) - 3));
   const again = screen.root.root.findAllByType("Card" as never).find((node) => node.props.testID === old)!;

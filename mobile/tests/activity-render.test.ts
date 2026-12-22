@@ -99,7 +99,7 @@ function storyModule(pushed: unknown[] = [], workers: unknown[] = []) {
 }
 const step = (id: string, seconds: number, more: Record<string, unknown> = {}) => ({ id, name: "bash", label: "Ran " + id, status: "Done", started: seconds * 1000, finished: seconds * 1000 + 1000, ...more });
 const fold = (more: Record<string, unknown> = {}) => ({
-  kind: "fold", key: "f:r", live: false, line: "Worked 2m 14s · 3 steps", spoken: "Worked 2 minutes 14 seconds, 3 steps", lead: "Worked 2m 14s", count: "3 steps", failed: "", extra: "",
+  kind: "fold", key: "f:r", line: "Completed · 3 actions · 2m 14s", spoken: "Completed, 3 actions, 2 minutes 14 seconds", lead: "Completed · 3 actions · 2m 14s", failed: "", extra: "",
   run: { id: "r", time: 0, finished: 134_000, status: "Completed" },
   entries: [
     { kind: "thought", key: "r:1", text: "Coupons apply in cart.total() and again on renewal." },
@@ -118,10 +118,10 @@ test("a finished turn is one quiet line: one element a screen reader hears whole
   const screen = await mount(el(FoldRow, { chatId: "c", item: fold() }));
   t.after(screen.unmount);
   const line = () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded !== undefined && node.props.accessibilityRole === "button")!;
-  assert.equal(line().props.accessibilityLabel, "Worked for 2 minutes 14 seconds, 3 steps");
+  assert.equal(line().props.accessibilityLabel, "Completed, 3 actions, 2 minutes 14 seconds");
   assert.deepEqual(line().props.accessibilityState, { expanded: false });
   assert.equal(line().props.accessibilityHint, "Shows the work");
-  assert.equal(screen.root.root.findAll((node) => node.type === ("T" as never) && node.props.color === "muted")[0].props.children[0], "Worked for 2m 14s", "one muted line, no step count");
+  assert.equal(screen.root.root.findAll((node) => node.type === ("T" as never) && node.props.color === "muted")[0].props.children[0], "Completed · 3 actions · 2m 14s", "one muted line");
   assert.ok(line().props.style.minHeight >= 44, "a whole touch target");
   assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "folded: no list");
   await act(async () => line().props.onPress());
@@ -174,21 +174,36 @@ test("finished work starts collapsed even with the old Full flag; a tap opens th
 test("a failed step and a turn that ended badly are called out in the danger colour", async (t) => {
   const { FoldRow, useOpenFolds } = storyModule();
   useOpenFolds.setState({}, true);
-  const failed = await mount(el(FoldRow, { chatId: "c3", item: fold({ line: "Worked 1m 2s · 6 steps · 1 failed", failed: "1 failed", spoken: "Worked 1 minute 2 seconds, 6 steps, 1 failed" }) }));
+  const failed = await mount(el(FoldRow, { chatId: "c3", item: fold({ failed: "1 failed", spoken: "Completed, 6 actions, 1 minute 2 seconds, 1 failed" }) }));
   t.after(failed.unmount);
   const words = failed.root.root.findAll((node) => node.type === ("T" as never) && node.props.color === "danger");
   assert.ok(words.some((node) => String(node.props.children).includes("1 failed")), "· 1 failed in the danger colour");
-  const stopped = await mount(el(FoldRow, { chatId: "c4", item: fold({ line: "Stopped after 3m 10s · 14 steps", lead: "Stopped after 3m 10s", count: "14 steps", ending: "stopped", spoken: "Stopped after 3 minutes 10 seconds, 14 steps" }) }));
+  const stopped = await mount(el(FoldRow, { chatId: "c4", item: fold({ lead: "Stopped · 14 actions · 3m 10s", ending: "stopped", spoken: "Stopped, 14 actions, 3 minutes 10 seconds" }) }));
   t.after(stopped.unmount);
   assert.equal(stopped.root.root.findAllByType("TriangleAlert" as never).length, 1, "a warning mark leads it");
   const line = stopped.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityRole === "button" && node.props.accessibilityState)!;
-  assert.equal(line.props.accessibilityLabel, "Stopped after 3 minutes 10 seconds, 14 steps");
+  assert.equal(line.props.accessibilityLabel, "Stopped, 14 actions, 3 minutes 10 seconds");
+});
+
+test("the calls a turn stopped on stay in view under its closed line, and open Activity", async (t) => {
+  const pushed: unknown[] = [];
+  const { FoldRow, useOpenFolds } = storyModule(pushed);
+  useOpenFolds.setState({}, true);
+  const stuck = [step("z", 9, { status: "Failed", input: JSON.stringify({ command: "npm run deploy" }) })];
+  const screen = await mount(el(FoldRow, { chatId: "c7", item: fold({ lead: "Needs attention · 3 actions", ending: "failed", stuck }) }));
+  t.after(screen.unmount);
+  const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.testID === "stuck-z");
+  assert.equal(rows()[0].props.accessibilityLabel, "npm run deploy failed");
+  await act(async () => rows()[0].props.onPress());
+  assert.deepEqual(pushed, [{ pathname: "/chat/activity", params: { chatId: "c7", runId: "r", stepId: "z" } }]);
+  await act(async () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === false)!.props.onPress());
+  assert.equal(rows().length, 0, "the open log has it already");
 });
 
 test("a turn whose only activity was an update keeps its line, which opens to the update", async (t) => {
   const { FoldRow, useOpenFolds } = storyModule();
   useOpenFolds.setState({}, true);
-  const item = fold({ line: "Worked 30s", lead: "Worked 30s", count: "", spoken: "Worked 30 seconds", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] });
+  const item = fold({ lead: "Completed · 1 update · 30s", spoken: "Completed, 1 update, 30 seconds", entries: [{ kind: "text", key: "i1", text: "Halfway there" }] });
   const screen = await mount(el(FoldRow, { chatId: "c5", item }));
   t.after(screen.unmount);
   const line = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === false)!;
@@ -212,12 +227,11 @@ test("after the reply, the work the turn started is counted per turn and is a ro
   const screen = await mount(el(FoldRow, { chatId: "c6", item }));
   t.after(screen.unmount);
   const line = () => screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded !== undefined && node.props.accessibilityRole === "button")!;
-  assert.equal(line().props.accessibilityLabel, "Worked for 2 minutes 14 seconds, 3 steps, 1 failed, 2 still running, 1 needs you", "the helper that is also a worker counts once; another turn's worker not at all");
+  assert.equal(line().props.accessibilityLabel, "Needs attention, 3 actions, 2 minutes 14 seconds, 1 failed, 2 still running, 1 needs you", "the helper that is also a worker counts once; another turn's worker not at all");
   const said = (color: string) => line().findAll((node) => node.type === ("T" as never) && node.props.color === color).map((node) => [node.props.children].flat().join(""));
   assert.ok(said("info").includes(" · 2 still running"));
   assert.ok(said("danger").includes(" · 1 failed"));
-  assert.ok(said("warning").includes("1 needs you"), "a worker waiting on the person, in the warning colour");
-  assert.equal(line().findAllByType("TriangleAlert" as never).length, 1, "with its mark");
+  assert.ok(said("muted").some((words) => words.startsWith("Needs attention · 3 actions · 2m 14s")), "the worker that waits has a row of its own outside the line (work-alert)");
   await act(async () => line().props.onPress());
   const rows = screen.root.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("work-row-") && node.type === ("Tap" as never));
   assert.deepEqual(rows.map((row) => row.props.testID), ["work-row-glory", "work-row-pip", "work-row-build", "work-row-lint"]);

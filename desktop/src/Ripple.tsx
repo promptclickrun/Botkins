@@ -13,7 +13,10 @@ export function rippleShows(run: Pick<Run, "status"> | undefined, streaming: boo
   return !waiting && (streaming || run?.status === "Working");
 }
 
-/** Moves the dots while someone can see them; returns what stops it. With `animate` off they rest. */
+/**
+ * Moves the dots while someone can see them (visibleAnimation.ts has the rule), and here also only
+ * clear of the floating composer. Returns what stops it. With `animate` off they rest.
+ */
 export function rippleMotion(bubble: HTMLElement, animate: boolean) {
   bubble.toggleAttribute("data-moving", false);
   if (!animate) return () => {};
@@ -22,19 +25,9 @@ export function rippleMotion(bubble: HTMLElement, animate: boolean) {
   const list = bubble.closest(".messages");
   const composer = bubble.closest(".chat-main")?.querySelector<HTMLElement>(".composewrap");
   let aboveComposer = !list || !composer;
-  // Inline confirmations also use role="alertdialog". Only a modal or inert view covers the chat.
-  const covered = () => {
-    const sheet = Array.from(document.querySelectorAll('dialog:modal, [aria-modal="true"]')).at(-1);
-    return !!bubble.closest("[inert]") || (!!sheet && !sheet.contains(bubble));
-  };
   const check = () => {
-    bubble.toggleAttribute("data-moving", seen && aboveComposer && document.hasFocus() && !covered());
+    bubble.toggleAttribute("data-moving", seen && aboveComposer);
   };
-  const selector = 'dialog, [aria-modal="true"]';
-  const sheetIn = (node: Node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector));
-  const sheets = new MutationObserver(records => {
-    if (records.some(r => r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(sheetIn))) check();
-  });
   // The transcript scrolls behind the floating composer. Its own intersection alone isn't enough.
   let clear: IntersectionObserver | undefined;
   let capsule: HTMLElement | null = null;
@@ -72,9 +65,6 @@ export function rippleMotion(bubble: HTMLElement, animate: boolean) {
   const watch = (on: boolean) => {
     if (on) {
       if (composer) sizes?.observe(composer);
-      sheets.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "inert", "aria-modal"], childList: true });
-      window.addEventListener("focus", check);
-      window.addEventListener("blur", check);
     } else {
       sizes?.disconnect();
       capsule = null;
@@ -82,9 +72,6 @@ export function rippleMotion(bubble: HTMLElement, animate: boolean) {
       clear?.disconnect();
       clear = undefined;
       aboveComposer = !list || !composer;
-      sheets.disconnect();
-      window.removeEventListener("focus", check);
-      window.removeEventListener("blur", check);
     }
   };
   const unwatch = observeVisibleAnimation(bubble, (state) => {

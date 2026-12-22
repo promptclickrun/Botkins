@@ -48,7 +48,7 @@ test("while a turn runs, no step, island or status row is in the chat: updates w
   }
 });
 
-test("while it only thinks, the live row streams its newest thought (none with Off), which grows in place", () => {
+test("while it only thinks, the live row carries its newest thought for the log (none with Off) and draws nothing itself", () => {
   const thinking = run({ steps: [step("a", 1)], reasoning: [thought("t0", 0.5, "Old thought."), thought("t1", 3, "**Comparing fares** Alta Air lands at 12:40")] });
   const items = chatTimeline(input({ messages: [ask], running: thinking, live: { stream: "" } }));
   assert.deepEqual(shape(items), ["user:" + ask.text, "live:+thinking:**Comparing fares** Alta Air lands at 12:40"]);
@@ -56,14 +56,13 @@ test("while it only thinks, the live row streams its newest thought (none with O
   assert.ok(live?.kind === "live");
   assert.deepEqual(live.reasoningIds, ["t1"], "it follows the newest thought only");
   assert.equal(live.reserve, true, "room under the text for the reply's footer and its line");
-  // The row gets the thought as written, title and all: LiveTurn takes its one headline from it.
   const titled = chatTimeline(input({ messages: [ask], running: run({ reasoning: [thought("t1", 3, "**Comparing fares**\n\nAlta Air lands at 12:40 \n")] }), live: { stream: "" } })).at(-1);
   assert.ok(titled?.kind === "live");
   assert.equal(titled.thinking, "**Comparing fares**\n\nAlta Air lands at 12:40");
   // The thought grows: the row reads it from the run under way, without being made again.
   const grown = run({ ...thinking, reasoning: [thinking.reasoning![0], { ...thinking.reasoning![1], text: "**Comparing fares** Alta Air lands at 12:40, early enough." }] });
   assert.equal(resolveLiveBody(live, { stream: "", thinking: "" }, grown).thinking, "**Comparing fares** Alta Air lands at 12:40, early enough.");
-  assert.equal(liveRowVisible(live, { stream: "", thinking: "" }, grown, LINES), true);
+  assert.equal(liveRowVisible(live, { stream: "", thinking: "" }), false, "the bubble's log shows it");
   // Off: nothing in the chat until the reply; the rail says what is happening.
   const off = chatTimeline(input({ messages: [ask], running: thinking, live: { stream: "" }, prefs: { work: "off" } }));
   assert.deepEqual(shape(off), ["user:" + ask.text]);
@@ -72,7 +71,7 @@ test("while it only thinks, the live row streams its newest thought (none with O
   assert.deepEqual(shape(stale), ["user:" + ask.text, "text:" + update.text]);
 });
 
-test("updates off: they stay out of the chat, and the newest thought is still the newest thing drawn", () => {
+test("updates off: they stay out of the chat, and the live row still carries the newest thought", () => {
   const items = chatTimeline(input({ messages: [ask, update], running: working, live: { stream: "" }, prefs: { work: "lines", updates: false } }));
   assert.deepEqual(shape(items), ["user:" + ask.text, "live:+thinking:**Planning the search** First the outbound legs."]);
 });
@@ -84,13 +83,13 @@ test("a finished turn has the same collapsed work in every mode", () => {
   const steer: Message = { role: "user", text: "Aisle seat please", steeredRunId: "r1", time: at(5.5) };
   const answer: Message = { role: "assistant", text: "Alta Air 214 is the pick.", runId: "r1", time: at(130) };
   const items = chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done } }));
-  assert.deepEqual(shape(items), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Worked 2m 14s · 5 steps"]);
+  assert.deepEqual(shape(items), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 5 actions · 1 update · 2m 14s"]);
   const fold = items.at(-1);
   assert.ok(fold?.kind === "fold" && fold.key === "f:r1");
-  assert.equal(fold.spoken, "Worked 2 minutes 14 seconds, 5 steps");
+  assert.equal(fold.spoken, "Completed, 5 actions, 1 update, 2 minutes 14 seconds");
   assert.deepEqual(fold.entries.map((entry) => entry.kind + ":" + entry.key), ["thought:r:t1", "step:s:a", "step:s:b", "step:s:c", "text:i1", "step:s:d", "person:p2", "step:s:e"]);
-  assert.equal(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "full" } }))).at(-1), "fold:Worked 2m 14s · 5 steps");
-  assert.deepEqual(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "off" } }))), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Worked 2m 14s · 5 steps"]);
+  assert.equal(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "full" } }))).at(-1), "fold:Completed · 5 actions · 1 update · 2m 14s");
+  assert.deepEqual(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "off" } }))), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 5 actions · 1 update · 2m 14s"]);
   // Updates off: they stay out of the line's story too.
   const quiet = chatTimeline(input({ messages: [ask, update, answer], runs: { r1: done }, prefs: { work: "lines", updates: false } })).at(-1);
   assert.ok(quiet?.kind === "fold");
@@ -102,8 +101,8 @@ test("a failed step is called out in the line", () => {
   const answer: Message = { role: "assistant", text: "Fixed it.", runId: "r1", time: at(60) };
   const fold = chatTimeline(input({ messages: [ask, answer], runs: { r1: failing } })).at(-1);
   assert.ok(fold?.kind === "fold");
-  assert.deepEqual([fold.lead, fold.count, fold.failed, fold.line], ["Worked 1m 2s", "3 steps", "1 failed", "Worked 1m 2s · 3 steps · 1 failed"]);
-  assert.equal(fold.spoken, "Worked 1 minute 2 seconds, 3 steps, 1 failed");
+  assert.deepEqual([fold.lead, fold.failed, fold.line], ["Completed · 3 actions · 1m 2s", "1 failed", "Completed · 3 actions · 1m 2s · 1 failed"]);
+  assert.equal(fold.spoken, "Completed, 3 actions, 1 minute 2 seconds, 1 failed");
 });
 
 test("a turn that ended badly says so in its line, and its note keeps Try again under it", () => {
@@ -111,19 +110,19 @@ test("a turn that ended badly says so in its line, and its note keeps Try again 
   const answer: Message = { role: "assistant", text: "Partial answer.", runId: "r1", time: at(10) };
   const stopped = run({ status: "Stopped", finished: at(190), steps, detail: "The computer went offline." });
   const items = chatTimeline(input({ messages: [ask, answer], runs: { r1: stopped } }));
-  assert.deepEqual(shape(items).slice(-2), ["fold:Stopped after 3m 10s · 2 steps", "ended:Stopped (lined) (try again)"]);
+  assert.deepEqual(shape(items).slice(-2), ["fold:Stopped · 2 actions · 3m 10s", "ended:Stopped (lined) (try again)"]);
   const fold = items.find((item) => item.kind === "fold");
   assert.ok(fold?.kind === "fold");
   assert.equal(fold.ending, "stopped");
-  assert.equal(fold.spoken, "Stopped after 3 minutes 10 seconds, 2 steps");
+  assert.equal(fold.spoken, "Stopped, 2 actions, 3 minutes 10 seconds");
 
   const old = run({ status: "Interrupted", steps });
-  assert.equal(chatTimeline(input({ messages: [ask, answer], runs: { r1: old } })).find((item) => item.kind === "fold")?.line, "Interrupted · 2 steps", "no finish time: the outcome alone");
+  assert.equal(chatTimeline(input({ messages: [ask, answer], runs: { r1: old } })).find((item) => item.kind === "fold")?.line, "Needs attention · 2 actions", "no finish time: the outcome alone");
   const failed = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Needs you", ending: "failed", finished: at(8), steps }) } }));
-  assert.equal(failed.find((item) => item.kind === "fold")?.line, "Failed after 8s · 2 steps");
+  assert.equal(failed.find((item) => item.kind === "fold")?.line, "Needs attention · 2 actions · 8s");
   const done = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Completed", finished: at(42), steps }) } })).find((item) => item.kind === "fold");
   assert.ok(done?.kind === "fold");
-  assert.equal(done.line, "Worked 42s · 2 steps");
+  assert.equal(done.line, "Completed · 2 actions · 42s");
   assert.equal(done.ending, undefined);
   // Off: no line, so the note says how it ended itself.
   assert.deepEqual(shape(chatTimeline(input({ messages: [ask, answer], runs: { r1: stopped }, prefs: { work: "off" } }))).slice(-1), ["ended:Stopped (lined) (try again)"]);
@@ -133,7 +132,7 @@ test("a turn whose only activity was an update still has its line, with the upda
   const finished = run({ status: "Completed", finished: at(30) });
   const answer: Message = { role: "assistant", text: "All done.", runId: "r1", time: at(29) };
   const items = chatTimeline(input({ messages: [ask, update, answer], runs: { r1: finished } }));
-  assert.deepEqual(shape(items), ["user:" + ask.text, "assistant:" + answer.text, "fold:Worked 30s"]);
+  assert.deepEqual(shape(items), ["user:" + ask.text, "assistant:" + answer.text, "fold:Completed · 1 update · 30s"]);
   const fold = items.at(-1);
   assert.ok(fold?.kind === "fold");
   assert.deepEqual(fold.entries.map((entry) => entry.kind), ["text"], "the update is in the line, so it reaches the activity view");
@@ -175,77 +174,6 @@ test("the live segment's words: the running step, else the newest thought's head
   assert.equal(liveDoing(run({ steps: [step("h", 1, { status: "Running", finished: undefined, agentId: "x" })] }), "Coding…", true), "Coding…", "a helper's step is the Agents segment's");
 });
 
-test("phone LiveThought renders the headline it is given in at most two lines", async () => {
-  const { createElement: el } = await import("react");
-  const { mount, phoneModule } = await import("./render-phone");
-  const native = { View: "View", Text: "Text" };
-  const T = (props: Record<string, unknown>) => el("T", props);
-  const { LiveThought } = phoneModule("../src/features/chat/LiveThought", {
-    "@/ui/Shimmer": { Shimmer: "Shimmer" },
-    "react-native": native,
-    "@/ui": { T },
-    "./bits": { workWidth: { maxWidth: 600 } },
-  }) as { LiveThought: (props: { text: string }) => unknown };
-
-  // LiveTurn takes the headline; this row must not take one of it again.
-  const headline = "Checking how a renewal applies the same coupon a second time on plan changes";
-  const tree = await mount(el(LiveThought, { text: headline }));
-  try {
-    const textNode = tree.root.root.findByType("T" as never);
-    const shimmer = tree.root.root.findByType("Shimmer" as never);
-    assert.equal(shimmer.props.on, true);
-    assert.equal(shimmer.props.lit.props.children, headline);
-    assert.equal(textNode.props.children, headline, "renders the headline whole");
-    assert.equal(textNode.props.numberOfLines, 2);
-    assert.equal(textNode.props.ellipsizeMode, undefined, "no truncation ellipsis");
-    for (const view of tree.root.root.findAllByType("View" as never)) {
-      const style = view.props.style as Record<string, unknown> | undefined;
-      assert.equal(style?.maxHeight, undefined, "no maxHeight clamp");
-      assert.equal(style?.overflow, undefined, "no overflow hidden clipping");
-    }
-    assert.equal(tree.root.root.findAll((node) => String(node.type).includes("Mask") || String(node.type).includes("Svg")).length, 0, "no fade mask");
-  } finally {
-    await tree.unmount();
-  }
-});
-
-test("phone LiveTurn shows a thought as one headline, taken once from the whole thought", async () => {
-  const { createElement: el } = await import("react");
-  const { mount, phoneModule } = await import("./render-phone");
-  const state = { parts: {}, running: {}, texts: {} as Record<string, { stream: string; thinking: string }> };
-  const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
-    "./AnswerText": { AnswerText: "Markdown" },
-    "react-native": { View: "View", Text: "Text", StyleSheet: { hairlineWidth: 1 } },
-    "@/state/store": { useApp: (select: (s: typeof state) => unknown) => select(state) },
-    "@/state/chatPrefs": { useChatPrefs: (select: (p: Record<string, unknown>) => unknown) => select({ work: "lines", showThinking: true, updates: true, markdown: true }) },
-    "@/state/prefs": { usePrefs: (select: (p: Record<string, unknown>) => unknown) => select({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
-    "@/ui": { BotAvatar: "BotAvatar", Markdown: "Markdown", T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) },
-    "./Aside": { Aside: "Aside" },
-    "./LiveThought": { LiveThought: "LiveThought" },
-  }) as { LiveTurn: (props: Record<string, unknown>) => unknown };
-  const shown = async (thinking: string) => {
-    const item = chatTimeline(input({ messages: [ask], running: run({ reasoning: [thought("t1", 3, thinking)] }), live: { stream: "" } })).at(-1);
-    assert.ok(item?.kind === "live");
-    const tree = await mount(el(LiveTurn as never, { chatId: "c1", bots: new Map(), group: false, item }));
-    try {
-      return tree.root.root.findAllByType("LiveThought" as never).map((node) => node.props.text as string);
-    } finally {
-      await tree.unmount();
-    }
-  };
-
-  // A model that titles its thoughts: the title holds while its paragraphs stream under it in Activity.
-  assert.deepEqual(await shown("**Comparing fares**\n\nAlta Air lands at 12:40.\n\nThe later one is $40 less but lands after the meeting starts."), ["Comparing fares"]);
-  // A model that writes prose: one sentence of the newest paragraph, with room for 256 characters.
-  // Longer than an Activity heading, so a second, shorter cut would show.
-  const sentence = "The renewal path applies the same coupon a second time when a customer changes plans in the middle of a billing cycle";
-  assert.ok(sentence.length > 80 && sentence.length <= 256);
-  assert.deepEqual(await shown("First I read how checkout totals the cart.\n\n" + sentence + ". Next is the case where a customer changes plans mid-cycle."), [sentence]);
-  // The reply takes the thought's place once it starts.
-  state.texts = { c1: { stream: "Here is the fix.", thinking: "" } };
-  assert.deepEqual(await shown("**Comparing fares**\n\nAlta Air lands at 12:40."), []);
-});
-
 test("phone turn timeline filters Updates, Thinking, and Tool calls independently while preserving replies and Activity", () => {
   const mixed = run({
     status: "Completed",
@@ -264,11 +192,11 @@ test("phone turn timeline filters Updates, Thinking, and Tool calls independentl
   assert.equal(foldNoThink.entries.some((e) => e.kind === "step"), true);
   assert.equal(foldNoThink.entries.some((e) => e.kind === "text"), true);
 
-  // Tool calls off hides only steps and step counts; thoughts still render as Thought for 42s.
+  // Tool calls off hides only steps and step counts; thoughts still have their line.
   const noTools = chatTimeline(input({ ...base, prefs: { work: "lines", updates: false, showThinking: true, tools: false } }));
   const foldNoTools = noTools.find((item) => item.kind === "fold");
   assert.ok(foldNoTools?.kind === "fold");
-  assert.equal(foldNoTools.line, "Thought for 42s");
+  assert.equal(foldNoTools.line, "Completed · 42s");
   assert.equal(foldNoTools.entries.some((e) => e.kind === "step"), false);
   assert.equal(foldNoTools.entries.some((e) => e.kind === "thought"), true);
   assert.equal(foldNoTools.entries.some((e) => e.kind === "text"), false);
