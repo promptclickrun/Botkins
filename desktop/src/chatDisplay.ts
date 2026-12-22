@@ -76,9 +76,10 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     // An old Every/Open choice was the explicit "keep finished work open" choice. Do not let a
     // missing new toggle turn that choice into a fold; all other old choices keep the new default.
     foldFinishedSteps: typeof saved?.foldFinishedSteps === "boolean" ? saved.foldFinishedSteps : !oldOpen,
-    botTap: saved?.botTap === "new" || saved?.botTap === "latest" ? saved.botTap : "main",
+    // Choosing a bot always opens its Main chat, and the Inbox is gone. Older choices stay saved and unread.
+    botTap: "main",
     defaultProjectRef: typeof saved?.defaultProjectRef === "string" ? saved.defaultProjectRef : undefined,
-    inboxPinView: saved?.inboxPinView === "full" ? "full" : "half",
+    inboxPinView: "half",
     busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
   };
 }

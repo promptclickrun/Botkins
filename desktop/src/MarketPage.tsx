@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Package, Sparkles, Webhook, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Webhook, Workflow as WorkflowIcon, Wrench } from "lucide-react";
+import FacePage from "./face/FacePage";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
@@ -7,7 +8,7 @@ import { supportsTemplateBundles } from "./TemplateBundle";
 import { hooksMarketAllowed } from "./MarketHooks";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
-import { useFeaturedSkills, useMarketAgents } from "./marketCache";
+import { useMarketAgents } from "./marketCache";
 import { appsBlocks, botSections, jobLine } from "./marketLogic";
 import { errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
@@ -25,33 +26,24 @@ const APPS = 8;
 
 /**
  * The Market: its own page, as on the phone. Discover first (a featured bot, the popular bots, the
- * featured apps and skills, and rows into Plugins and Pi packages), then a view for each catalog.
+ * featured apps, and rows into Plugins and the rest), then a view for each catalog.
  * The views are the ones Settings › Marketplace shows, so both stay in step.
  */
 export default function MarketPage({
   state,
   bots,
   createBot,
-  openSkill,
 }: {
   state: State;
   bots: Bot[];
   /** Opens Create a bot filled in from an agent template. */
   createBot?: (template: MarketAgentTemplate) => void;
-  /** Opens an installed skill in Settings › Skills. Without it, Settings opens on Skills. */
-  openSkill?: (name: string) => void;
 }) {
   const scoped = useMemo(() => settingsState(state), [state]);
   const [problem, setProblem] = useState("");
-  const open = openSkill ?? (() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Skills" })));
   if (!scoped) {
     return (
-      <div className="int-section plugin-settings page wide market-page">
-        <div className="page-head">
-          <div className="page-heading">
-            <h1 className="page-title">Market</h1>
-          </div>
-        </div>
+      <FacePage title="Marketplace">
         <p className="set-status error-text" role="alert">
           {problem || "The selected computer is offline."}
         </p>
@@ -62,7 +54,7 @@ export default function MarketPage({
         >
           Use this computer
         </button>
-      </div>
+      </FacePage>
     );
   }
   const host = settingsHostId(scoped);
@@ -74,7 +66,6 @@ export default function MarketPage({
       state={scoped}
       bots={scopedBots}
       createBot={createBot}
-      openSkill={open}
       home={(go, refreshed) => <Discover state={scoped} go={go} createBot={createBot} refreshed={refreshed} />}
     />
   );
@@ -93,10 +84,8 @@ function Discover({
   refreshed: number;
 }) {
   const botsAllowed = supportsAgentTemplates(state.remote) && teamCan(state, "agents", "create");
-  const skillsAllowed = teamCan(state, "skills", "read") && typeof api["skillsCatalog.featured"] === "function";
   const recipesAllowed = teamCan(state, "skills", "read") && supportsRecipeMarket(state.remote);
   const { data: agents, error } = useMarketAgents(state.remote, botsAllowed, refreshed);
-  const { data: skills } = useFeaturedSkills(state.remote, skillsAllowed, refreshed, true);
   const [recipes, setRecipes] = useState<MarketRecipeSummary[]>([]);
   const [agentId, setAgentId] = useState<string>();
   const [appId, setAppId] = useState<string>();
@@ -159,9 +148,9 @@ function Discover({
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
+    ...(teamCan(state, "workflows", "create") ? [{ view: "flows" as MarketView, title: "Flows", sub: "Ready-made routines that run on a schedule or an event.", icon: WorkflowIcon, tile: "tide" }] : []),
     ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
     ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
-    { view: "pi", title: "Pi packages", sub: "Extensions for the Pi harness.", icon: Package, tile: "tide" },
   ];
   return (
     <div className="market-discover">
@@ -214,22 +203,6 @@ function Discover({
           <div className="market-recipes-grid" role="list" aria-label="Featured recipes">
             {recipes.slice(0, 6).map((recipe) => (
               <RecipeCard key={recipe.id} recipe={recipe} onOpen={() => setRecipeId(recipe.id)} />
-            ))}
-          </div>
-        </Shelf>
-      )}
-      {skills && skills.length > 0 && (
-        <Shelf title="Skills" seeAll={() => go("skills")}>
-          <div className="market-skill-shelf">
-            {skills.slice(0, SHELF).map((skill) => (
-              <button type="button" className="market-skill" key={skill.id} onClick={() => go("skills")} aria-label={skill.name + (skill.installed ? ", installed" : "")}>
-                <span className="icon-tile fern" aria-hidden="true">
-                  <Sparkles size={15} />
-                </span>
-                <strong>{skill.name}</strong>
-                <small>{skill.summary}</small>
-                {skill.installed && <span className="app-badge ok">Installed</span>}
-              </button>
             ))}
           </div>
         </Shelf>

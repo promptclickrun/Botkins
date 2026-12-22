@@ -126,8 +126,8 @@ try {
   assert.deepEqual(await page.locator(".face-name").allTextContents(), team.map((t) => t[1]));
   await expect(page.locator(".shell > aside")).toHaveCount(0);
   await expect(band("Gordie")).toHaveAttribute("aria-label", /^Gordie, /);
-  await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Has an answer");
-  await expect(band("Proof")).toHaveAttribute("aria-label", "Proof, Asleep");
+  await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Reviewer, Has an answer");
+  await expect(band("Proof")).toHaveAttribute("aria-label", "Proof, Editor, Asleep");
   await expect(band("Gordie")).toHaveClass(/hero/);
   // Each band is its kit pair.
   await page.mouse.move(1000, 300);
@@ -168,6 +168,27 @@ try {
   await page.locator(".face-home").waitFor();
   await expect(band("Gordie")).toBeFocused();
   await expect(flights()).toHaveCount(0, { timeout: 4000 });
+
+  // Interrupted: going back while the face is still on its way turns it round where it is.
+  const proxyBox = () => page.evaluate(() => { const r = document.querySelector(".face-proxy")?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width }; });
+  const slow = await page.context().newCDPSession(page);
+  await slow.send("Animation.enable");
+  await slow.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+  await band("Gordie").click({ position: { x: 120, y: 120 } });
+  await chatPane.waitFor();
+  await expect(page.locator("[data-motion-held]")).not.toHaveCount(0);
+  await page.evaluate(() => document.activeElement?.blur());
+  const before = await proxyBox();
+  await page.keyboard.press("Escape");
+  const after = await proxyBox();
+  assert.ok(before && after && Math.hypot(after.x - before.x, after.y - before.y) < 60 && Math.abs(after.w - before.w) < 60, JSON.stringify([before, after]));
+  await expect(flights()).toHaveCount(1);
+  await slow.send("Animation.setPlaybackRate", { playbackRate: 1 });
+  await slow.detach();
+  await page.locator(".face-home").waitFor();
+  await expect(flights()).toHaveCount(0, { timeout: 12000 });
+  await expect(page.locator("[data-motion-held]")).toHaveCount(0);
+  await expect(band("Gordie")).toBeFocused();
 
   // Hold: the profile, not the chat. Moving off the band cancels a hold.
   const glory = await band("Glory").boundingBox();

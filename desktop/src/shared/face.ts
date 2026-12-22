@@ -27,6 +27,8 @@ export const FACE_MOTION = {
   fold: 380,
   reduced: 100,
   ease: "cubic-bezier(.2,.8,.22,1)",
+  /** The same curve for the phone. */
+  bezier: [0.2, 0.8, 0.22, 1],
   /** Holding a band this long opens the bot's profile instead of its chat. */
   hold: 460,
   /** Moving the pointer further than this cancels a hold. */
@@ -248,6 +250,22 @@ export function rosterPlan(ids: string[], width: number, height: number): Roster
 export function nameSize(shortSide: number, primary: boolean): number {
   const size = primary ? shortSide * 0.16 : shortSide * 0.19;
   return Math.round(Math.min(primary ? 112 : 64, Math.max(primary ? 40 : 22, size)));
+}
+
+/** The widths of a wide character and of an ordinary one in Face's display type, in ems. */
+const WIDE_CHAR = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]|\p{Extended_Pictographic}/u;
+const CHAR_EMS = 0.6;
+
+/**
+ * How wide a name's longest word is, in ems. A name wraps between words, so this is what its size has
+ * to fit; characters that can break anywhere, such as Chinese, count four at a time.
+ */
+export function wordEms(name: string): number {
+  return Math.max(1, ...name.split(/\s+/).map((word) => {
+    const chars = [...word];
+    const wide = chars.filter((c) => WIDE_CHAR.test(c)).length;
+    return Math.min(4, wide) + (chars.length - wide) * CHAR_EMS;
+  }));
 }
 
 /* ------------------------------------------------------------------ model mark */

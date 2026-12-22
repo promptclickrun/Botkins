@@ -1,3 +1,4 @@
+import { controlFor, controlsOn } from "./controls";
 import type { Href } from "expo-router";
 import { matchesSetting } from "./search";
 
@@ -30,7 +31,8 @@ export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"
   return { pathname: "/chat/model", params: { scope } } as const;
 }
 
-export type Destination = { key: string; title: string; href: Href; words: string; subtitle?: string };
+/** `controls`: the settings on the page that this person sees, for search. */
+export type Destination = { key: string; title: string; href: Href; words: string; controls: readonly string[]; subtitle?: string };
 export type Section = { label: string; rows: Destination[] };
 
 /** Hidden destinations never enter the search index. Only the first four sections appear on Home. */
@@ -44,12 +46,14 @@ export function directory(a: Access): Section[] {
     const rows: Destination[] = [];
     sections.push({ label, rows });
     return (key: string, title: string, href: Href, words = "", allowed = true) => {
-      if (allowed) rows.push({ key, title, href, words });
+      if (!allowed) return;
+      const controls = controlsOn(key, a);
+      rows.push({ key, title, href, controls, words: [words, ...controls].join(" ") });
     };
   }
   const personal = group("Preferences");
-  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations vibration haptics inbox needs you start screen name tag bubbles");
-  personal("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming bot tap default project new thread pinned bots chats in inbox half chat full chat typing return sends keep keyboard open after send composer style compressed full width threads side menu sticky auto-close sidebar width timestamps show model used under each turn router", a.chat);
+  personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations accessibility vibration haptics bubbles");
+  personal("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project new message typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);
   personal("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
@@ -81,8 +85,7 @@ export function directory(a: Access): Section[] {
   models("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
   const look = group("Appearance");
   look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
-  look("tabs", "Tabs", "/settings/tabs", "tab bar order pin all reorder rearrange menu shortcuts destinations");
-  look("window", "Computer window", "/settings/window", "theme text side menu", owner);
+  look("window", "Computer window", "/settings/window", "theme text", owner);
   group("Notifications")("quiet", "Quiet hours", "/settings/quiet-hours", "schedule silence notifications do not disturb", !a.hostedDemo && owner && a.quiet);
   const speech = group("Voice");
   speech("dictation", "Dictation", "/settings/voice/dictation", "transcribe speech language voice typing", voice);
@@ -95,6 +98,7 @@ export function directory(a: Access): Section[] {
   team("teamwork", "Teamwork", "/settings/teamwork", "handoff delegate help other computer", owner);
   team("people", "People", "/people", "groups relationships aliases closeness contacts family", owner);
   const connections = group("Apps & skills");
+  connections("added", "Added from the Marketplace", "/market/added", "marketplace plugins installed remove uninstall sign in resume", a.agents);
   connections("tools", "Apps", "/tools", "tools mcp servers", a.tools);
   connections("skills", "Skills", "/skills", "skill scripts commands plugins", a.skills);
   // A hook runs a command on the computer: the owner's, on a computer that keeps them ("hooks-v1").
@@ -122,7 +126,7 @@ export function directory(a: Access): Section[] {
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   const runtime = group("Runtime");
-  runtime("harness", "Harness", "/settings/harness", "botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  runtime("harness", "Harness", "/settings/harness", "pi packages botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   runtime("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   runtime("images", "Image generation", "/settings/images", "pictures", owner);
   group("Settings")("history", "Recent changes", "/settings/history", "undo");
@@ -157,8 +161,11 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
 
 export function settingsResults(pages: Section[], query: string): Section[] {
   if (!query.trim()) return pages.slice(0, 4).filter(page => page.rows.length);
-  const rows = pages.flatMap(page => page.rows.map(row => ({ ...row, subtitle: page.label }))).filter(row => matchesSetting(row, query));
+  const rows = pages.flatMap(page => page.rows.map(row => {
+    const control = controlFor(row.controls, query);
+    return { ...row, subtitle: page.label + (control && control !== row.title ? " · " + control : "") };
+  })).filter(row => matchesSetting(row, query));
   const needle = query.trim().toLowerCase();
-  const rank = (row: Destination) => row.title.toLowerCase() === needle ? 0 : row.title.toLowerCase().includes(needle) ? 1 : 2;
+  const rank = (row: Destination) => row.title.toLowerCase() === needle ? 0 : row.controls.some(name => name.toLowerCase() === needle) ? 0.5 : row.title.toLowerCase().includes(needle) ? 1 : 2;
   return rows.length ? [{ label: "Results", rows: rows.sort((a, b) => rank(a) - rank(b)) }] : [];
 }

@@ -99,6 +99,10 @@ export function readable(color: string, on: readonly string[], ratio: number, en
 
 /** How solid glass is before the blur. */
 const GLASS = 0.89;
+/** Text on a bot's band: its own ink, or a stronger one at 7:1 when the person asks for more contrast. */
+export const bandInk = ({ fill, ink }: Pick<FaceColors, "fill" | "ink">, more: boolean) =>
+  more ? readable(ink, [fill], 7, contrast("#000000", fill) > contrast("#ffffff", fill) ? "#000000" : "#ffffff") : ink;
+
 const alpha = (hex: string, amount: number) => hex + Math.round(amount * 255).toString(16).padStart(2, "0");
 
 /**
