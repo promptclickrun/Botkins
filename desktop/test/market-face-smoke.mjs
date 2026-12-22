@@ -157,6 +157,8 @@ try {
     for (const theme of ["light", "dark"]) {
       await page.evaluate((theme) => { data.settings.appearance.theme = theme; window.render(); }, theme);
       for (const name of ["Added", "Flows"]) {
+        const tabs = await page.locator(".plugin-top-nav").evaluate((nav) => new Set([...nav.children].map((e) => Math.round((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 8))).size);
+        assert.equal(tabs, 1, "More stays on the tabs' line at " + width);
         await tab(name).click();
         await page.waitForTimeout(150);
         const wide = await page.evaluate(() => [...document.querySelectorAll(".face-page-scroll,.addon,.flow-card,.set-card")].filter((e) => e.scrollWidth > e.clientWidth + 2).map((e) => e.className));

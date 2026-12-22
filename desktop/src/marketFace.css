@@ -47,6 +47,10 @@
 .market-page.market-face .set-card .addon-icon { background: var(--canvas); }
 .market-page.market-face :is(.set-group > h3, .group-label h3, .group-label) { font: 700 calc(19px * var(--text-scale))/1.2 var(--face-display); letter-spacing: -.02em; color: var(--ink); text-transform: none; }
 .market-page.market-face :is(.set-button, .btn):is(button, a) { padding-inline: 16px; border-radius: 999px; font-family: var(--face-display); font-weight: 620; min-height: 38px; }
+/* One line that scrolls sideways, More included, in place of a second line. */
+.market-page.market-face .plugin-top-bar { padding: 4px; margin: -4px; }
+.market-page.market-face .plugin-top-nav { flex-wrap: nowrap; flex: none; }
+.market-page.market-face .plugin-top-nav > * { flex: none; max-width: none; }
 .market-added { display: grid; gap: 26px; }
 .market-added > * { margin: 0; min-width: 0; }
 @media (max-width: 640px) {

@@ -14,7 +14,8 @@
   & .set-sidebar [role=tab][aria-selected=true] :is(small, svg) { color: inherit; }
   & .set-person { font-family: var(--face-display); }
   & .set-pane { margin: 0; border-radius: 0; box-shadow: none; background: var(--canvas); }
-  & .set-topline { min-height: 60px; font-family: var(--face-display); }
+  & :is(.set-topline, .set-scroll) { background: transparent; }
+  & .set-topline { min-height: 60px; font-family: var(--face-display); border: 0; box-shadow: none; }
   & :is(.set-return, .set-device) { min-height: 38px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--sunken); color: var(--ink); font-weight: 620; }
   & .set-device { padding: 0 16px; }
   & .set-device small { color: var(--muted); font-weight: 500; }
@@ -33,6 +34,9 @@
   & .set-mode button { min-height: 42px; border-radius: 999px; font-family: var(--face-display); }
   & .set-mode [aria-checked=true] { background: var(--ink); color: var(--canvas); box-shadow: none; }
   & :is(button, a, select, input):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  /* The search field draws the ring around the whole pill. */
+  & .set-search:focus-within { box-shadow: 0 0 0 3px var(--accent); }
+  & .set-search input:is(:focus, :focus-visible) { outline: none; box-shadow: none; border: 0; }
   & .computer-row small { display: flex; align-items: center; gap: 6px; }
   & .computer-row small i { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
   & .computer-row small[data-link=connecting] i { background: var(--warning); }
