@@ -2042,14 +2042,6 @@ try {
 
   const compactSpecs = [
     {
-      id: "compact-workbar",
-      host: "workbar",
-      hostName: "WorkBar.tsx (360x640 dark 1.35x)",
-      spec: { host: "workbar", state: makeCompactState({ tasks: [baseReviewTask] }) },
-      triggerSel: ".work-needs-row > .frost-launcher button.frost-trigger",
-      actionSel: "dialog.frost-sheet[open] .ask-option",
-    },
-    {
       id: "compact-childwork",
       host: "childwork",
       hostName: "WorkerChat.tsx (360x640 dark 1.35x)",
@@ -2103,6 +2095,68 @@ try {
       actionSel: 'dialog.frost-sheet[open] button:has-text("Connect")',
     },
   ];
+
+  // Main's list answers in its row, with no dialog, so it has a case of its own.
+  {
+    const r = { id: "compact-face-attention", host: "FaceAttention.tsx (360x640 dark 1.35x)", mode: "compact-dark-135", errors: [], screenshots: [] };
+    rows.push(r);
+    const errBefore = compactErrors.length;
+    const answers = () => compactCalls.filter((c) => c.method === "respond");
+    const fits = async (loc, what) => {
+      await loc.scrollIntoViewIfNeeded();
+      const m = await measure(loc);
+      assert.ok(m.hit && m.inView && m.h >= 44 && m.overflow <= 1, `${what}: ${JSON.stringify(m)}`);
+      return m;
+    };
+    try {
+      await compactPage.evaluate((s) => window.mountAlt(s), { host: "face-attention", state: makeCompactState({ tasks: [baseReviewTask] }) });
+      const list = compactPage.locator(".face-attention");
+      const row = list.locator(".face-wait", { hasText: baseReq.title });
+      const head = row.locator(".face-wait-head");
+      await head.waitFor();
+      r.trigger = await fits(head, "row");
+      if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+      await expect(head).toHaveAttribute("aria-expanded", "true");
+      await compactPage.screenshot({ path: `${out}/${r.id}-open.png` });
+      r.screenshots.push(`${r.id}-open.png`);
+
+      // Put aside and brought back: nothing is answered.
+      const dismiss = row.getByRole("button", { name: `Dismiss ${baseReq.title} for today` });
+      r.dismiss = await fits(dismiss, "Dismiss");
+      await dismiss.click();
+      await expect(row).toHaveCount(0);
+      const undo = list.getByRole("button", { name: "Undo", exact: true });
+      r.undo = await fits(undo, "Undo");
+      await compactPage.screenshot({ path: `${out}/${r.id}-dismissed.png` });
+      r.screenshots.push(`${r.id}-dismissed.png`);
+      await undo.click();
+      await expect(row).toHaveCount(1);
+      assert.equal(answers().length, 0);
+
+      if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+      const option = row.locator(".ask-option").first();
+      await fits(option, "option");
+      await option.click();
+      const send = row.getByRole("button", { name: /^Send/ });
+      r.action = await fits(send, "Send");
+      r.listOverflow = await list.evaluate((el) => el.scrollWidth - el.clientWidth);
+      r.pageOverflow = await compactPage.evaluate(() => Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth));
+      assert.ok(r.listOverflow <= 1 && r.pageOverflow <= 1, `overflow: list ${r.listOverflow}, page ${r.pageOverflow}`);
+      await send.click();
+      await expect.poll(() => answers().length).toBe(1);
+      assert.equal(answers()[0].args[0], baseReq.id);
+      r.errors = compactErrors.slice(errBefore);
+    } catch (e) {
+      r.errors = compactErrors.slice(errBefore);
+      r.failure = (e instanceof Error ? e.message : String(e)).slice(0, 420);
+      console.error("FAIL", r.id, r.failure, r.errors);
+      try {
+        await compactPage.screenshot({ path: `${out}/${r.id}-error.png` });
+      } catch {}
+    } finally {
+      saveResults();
+    }
+  }
 
   for (const item of compactSpecs) {
     const r = { id: item.id, host: item.hostName, mode: "compact-dark-135", errors: [], screenshots: [] };
