@@ -135,7 +135,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
   experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
   feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
-  about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
+  about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update preview beta prerelease go back electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
 };
 
 /** The side-list entry a page sits under. */

@@ -9,9 +9,9 @@ import { after, test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { DEMO_LATEST, DEMO_VERSION } from "../link-host/mock-update.mjs";
+import { DEMO_LATEST, DEMO_PREVIEW, DEMO_VERSION, DemoUpdates } from "../link-host/mock-update.mjs";
 import { authorize, TEAM_METHODS } from "../link-host/team.mjs";
-import { afterRestart, gaveUpLine, installQuestion, lastLine, RESTART_BANNER_MS, restartPending, RESTART_MS, restartStep, updateButton, updateLine } from "../src/features/settings/updates";
+import { afterRestart, gaveUpLine, goBackQuestion, installQuestion, lastLine, previewLine, RESTART_BANNER_MS, restartPending, RESTART_MS, restartStep, updateButton, updateLine } from "../src/features/settings/updates";
 import { checkJoin, type FetchLike, LinkClient, pair, type Pairing, startJoin } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
 import type { AppUpdate } from "../src/link/types";
@@ -21,7 +21,9 @@ const folders: string[] = [];
 after(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 });
-const CALLS = ["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto"];
+const CALLS = ["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate"];
+/** What a call takes: one of the two switches takes a boolean, the rest nothing. */
+const argsOf = (method: string): unknown[] => (method === "setAppUpdateAuto" || method === "setAppUpdatePreview" ? [true] : []);
 const update = (more: Partial<AppUpdate>): AppUpdate => ({ status: "idle", current: "0.16.4", canInstall: false, ...more });
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -139,7 +141,10 @@ test("the computer's page starts afresh for each computer", () => {
   assert.match(desktop, /<HostPage key=\{id\} id=\{id\} \/>/);
 });
 
-test("the link lets the owner's devices make the four calls, with nothing in them but one switch", () => {
+test("the link lets the owner's devices make the update calls, with nothing in them but a switch", () => {
+  assert.deepEqual(remoteArgs("goBackAppUpdate", ["0.1.0"]), [], "no version goes with going back either");
+  assert.deepEqual(remoteArgs("setAppUpdatePreview", [false]), [false]);
+  for (const bad of [[], ["true"], [true, "0.19.0-preview.1"]]) assert.throws(() => remoteArgs("setAppUpdatePreview", bad), /on or off/, JSON.stringify(bad));
   for (const method of CALLS) {
     assert.ok(REMOTE_METHODS.has(method), method + " is a phone's call");
     assert.equal(TEAM_METHODS[method], "owner", method + " is the owner's alone");
@@ -154,7 +159,7 @@ test("the link lets the owner's devices make the four calls, with nothing in the
   // A team member's device is refused every one of them.
   const team = { roles: [{ id: "r_admin", name: "Admin", perms: { agents: ["view", "chat", "create", "manage"], today: [], skills: [], mcp: [], plugins: [], settings: ["view", "manage"] }, bots: "all" }], groups: [{ id: "g_x", name: "X", roleId: "r_admin" }], members: [{ id: "m_1", name: "Sam", groupId: "g_x" }] };
   const member = { kind: "member", memberId: "m_1", name: "Sam", groupId: "g_x" };
-  for (const method of CALLS) assert.match(authorize(member, team, method, method === "setAppUpdateAuto" ? [true] : []), /owner/i, method);
+  for (const method of CALLS) assert.match(authorize(member, team, method, argsOf(method)), /owner/i, method);
   assert.equal(authorize({ kind: "owner" }, team, "installAppUpdate", []), "");
 });
 
@@ -251,7 +256,7 @@ test("a notice the relay didn't take is sent again at the next check, and two ch
   }
 });
 
-test("a team member's device is refused the four calls by the computer itself", async () => {
+test("a team member's device is refused the update calls by the computer itself", async () => {
   const { link, client, stop } = await withPush();
   let member: LinkClient | undefined;
   try {
@@ -263,7 +268,7 @@ test("a team member's device is refused the four calls by the computer itself", 
     const checked = await checkJoin(real, started.attempt);
     if (checked.status !== "approved") throw new Error("not approved");
     member = new LinkClient(checked.pairing, { fetch: real, onParts() {}, onState() {} });
-    for (const method of CALLS) await assert.rejects(member.call(method, ...(method === "setAppUpdateAuto" ? [true] : [])), /owner/i, method);
+    for (const method of CALLS) await assert.rejects(member.call(method, ...argsOf(method)), /owner/i, method);
     // The owner's own phone is let through.
     assert.equal((await client.call<AppUpdate>("appUpdateStatus")).current, DEMO_VERSION);
   } finally {
@@ -301,12 +306,34 @@ async function demo(mode: string) {
   return { backend, call, until, told, restarts: () => restarts, stop: async () => (client.stop(), await link.stop()) };
 }
 
+test("the phone's words for preview builds: what it means, what is saved first, and what going back can't promise", () => {
+  const update: AppUpdate = { status: "available", current: "0.18.0", latest: "0.18.1-preview.1", canInstall: true, preview: true };
+  assert.equal(updateLine(update), "Preview 0.18.1-preview.1 is available.");
+  assert.match(updateLine({ ...update, canInstall: false }), /Get it from Settings › About on the computer, which copies your data first\./);
+  assert.match(installQuestion("Studio", update.latest, update.current).message, /restarts to install preview 0\.18\.1-preview\.1\. It saves a copy of your data first\./);
+  assert.doesNotMatch(installQuestion("Studio", "0.18.1-preview.2", "0.18.1-preview.1").message, /saves a copy/);
+  assert.match(previewLine({ ...update, previewNote: "Preview 0.19.0-preview.1 has no build for this computer yet, so it stays on stable." }), /may have bugs\. Preview 0\.19\.0-preview\.1 has no build/);
+  const question = goBackQuestion("Studio", { version: "0.18.0", canInstall: true, warning: "Botkins can't promise that." });
+  assert.deepEqual(question, { title: "Go back to Botkins 0.18.0 on Studio?", message: "Botkins on Studio restarts. Botkins can't promise that." });
+});
+
+test("the demo goes back from a preview, warned first, and switches preview builds", async () => {
+  const demo = new DemoUpdates(new MockBackend({ speed: 0.01 }), "preview");
+  assert.deepEqual([demo.status().preview, demo.status().current, (await demo.check()).back?.version], [false, DEMO_PREVIEW, DEMO_LATEST]);
+  assert.match(demo.status().back?.warning ?? "", /can't promise/);
+  assert.equal(demo.setPreview(true).back, undefined, "switched on, there is nothing to go back from");
+  demo.setPreview(false);
+  assert.equal(demo.goBack().status, "restarting");
+  await delay(30);
+  assert.deepEqual([demo.status().current, demo.status().back], [DEMO_LATEST, undefined]);
+});
+
 test("the demo installs an update from the phone, restarts, and says how it went", async () => {
   const { backend, call, until, told, restarts, stop } = await demo("available");
   try {
     assert.ok(backend.capabilities.includes("app-update-v1"));
     const first = await call<AppUpdate>("appUpdateStatus");
-    assert.deepEqual(first, { status: "available", current: DEMO_VERSION, latest: DEMO_LATEST, canInstall: true, auto: false });
+    assert.deepEqual(first, { status: "available", current: DEMO_VERSION, latest: DEMO_LATEST, canInstall: true, auto: false, preview: false });
     assert.equal((await call<AppUpdate>("setAppUpdateAuto", true)).auto, true);
     await assert.rejects(call("setAppUpdateAuto", "yes"), /on or off/);
     // A check that finds the newer version tells the phones (link.push.updateAvailable on the real one).

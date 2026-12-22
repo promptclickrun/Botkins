@@ -35,6 +35,7 @@
   },
   "build": {
     "appId": "app.botkins.desktop",
+    "detectUpdateChannel": false,
     "asar": false,
     "afterPack": "scripts/after-pack.mjs",
     "files": [

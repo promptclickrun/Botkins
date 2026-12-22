@@ -562,8 +562,8 @@ export const WORKSPACE = {
   inviteToChat: cmd("team chat invite"),
   removeFromChat: cmd("team chat remove"),
   // ── This computer: updates, phones, the relay ──
-  ...each("appUpdateStatus checkAppUpdate installAppUpdate", cmd("update")),
-  setAppUpdateAuto: cmd("config set"),
+  ...each("appUpdateStatus checkAppUpdate installAppUpdate goBackAppUpdate", cmd("update")),
+  ...each("setAppUpdateAuto setAppUpdatePreview", cmd("config set")),
   ...each("snapshot appInfo phoneLink", cmd("status")),
   sendFeedback: cmd("feedback"),
   hostResources: cmd("resources"),
@@ -796,6 +796,7 @@ export const CHANGES = {
   "relay.set": null,
   "relay.reset": null,
   "update.install": null,
+  "update.back": null,
   "tools.add": (args) => args?.[0]?.name,
   // (By the tool's name, which the answer has, whether the caller gave its name or its id.)
   "tools.edit": (args, value) => value?.name ?? args?.[0],

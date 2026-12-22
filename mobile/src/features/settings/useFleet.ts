@@ -75,16 +75,18 @@ export function useHostMetas(): Record<string, Meta | undefined> {
 export function useFleetUpdates(hosts: readonly FleetHost[]) {
   const visible = useAppActive(useOnShow());
   const results = useFleet((state) => state.results);
+  const updates = useFleet((state) => state.updates);
   const busy = new Set<string>();
   const idle = new Set<string>();
   for (const host of hosts) {
     const kind = results[host.id]?.kind;
     if (kind === "installing" || kind === "restarting") busy.add(host.id);
-    else if (host.state === "online" && !host.member) idle.add(host.id);
+    // A check under way (switching preview builds starts one) is read again soon.
+    else if (host.state === "online" && !host.member) (updates[host.id]?.status === "checking" ? busy : idle).add(host.id);
   }
   useUpdatePoll(visible ? [...busy].join("\n") : "", 3000);
   useUpdatePoll(visible ? [...idle].join("\n") : "", 30_000);
-  return { updates: useFleet((state) => state.updates), results };
+  return { updates, results };
 }
 
 function useUpdatePoll(ids: string, interval: number) {

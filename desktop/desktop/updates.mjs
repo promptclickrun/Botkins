@@ -1,8 +1,31 @@
 // Update sources are fixed by the application. A chat, tool argument or release note cannot supply a URL.
 import semver from "semver";
+import { discardBeforePreview } from "./preview-backup.mjs";
 import { defineTool } from "./providers/provider.mjs";
 
 export const releasePage = "https://github.com/promptclickrun/Botkins/releases/latest";
+const repoPage = releasePage.slice(0, -"/releases/latest".length);
+const downloadBase = (version) => repoPage + "/releases/download/v" + version + "/";
+
+// Preview builds (Settings › Updates, off unless switched on). A preview is a GitHub prerelease
+// versioned X.Y.Z-preview.N. It is never the latest release, so with the switch off nothing here
+// ever sees one. With it on, the newest preview that has this computer's files is offered when it
+// is newer than the latest stable release. Signatures and checksums are checked the same way.
+const PREVIEW = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-preview\.[1-9]\d*$/;
+export const isPreview = (version) => PREVIEW.test(String(version));
+/** Where a release is downloaded by hand: the latest release's page, or the preview's own. */
+export const releaseUrl = (version) => (isPreview(version) ? repoPage + "/releases/tag/v" + version : releasePage);
+/**
+ * The oldest stable release that has been checked to open the data this build writes. A preview
+ * build names it before it is published; null promises nothing, and going back says so first.
+ */
+export const OPENS_BACK_TO = null;
+
+/** What to say before going back from `from` to `to`, or nothing when `to` is known to open the data. */
+export function goBackWarning(from, to, { opensBackTo = OPENS_BACK_TO, backup } = {}) {
+  if (opensBackTo && semver.gte(to, opensBackTo)) return undefined;
+  return "Botkins can't promise that " + to + " opens everything " + from + " saved. Your data stays as it is now: the copy made before the preview is not restored." + (backup ? " That copy is in " + backup + "." : "");
+}
 // Finding the latest release.
 //
 // GitHub's API names a release and every file in it in one answer, but it answers an address
@@ -49,6 +72,29 @@ async function latestFromApi({ fetcher, token }) {
 }
 
 /**
+ * What a release holds, without the API: the files its SHA256SUMS lists, and of `others` the
+ * ones that are there. `listOptional`: a release with no list is still asked about its files.
+ */
+async function releaseFiles(fetcher, version, others, { listOptional = false } = {}) {
+  const base = downloadBase(version);
+  const sums = await ask(fetcher, base + "SHA256SUMS", { redirect: "follow" });
+  if (!sums.ok && !(listOptional && sums.status === 404)) throw cause("the list of what Botkins " + version + " holds did not come (HTTP " + sums.status + ")");
+  const listed = sums.ok ? (await sums.text()).split(/\r?\n/).map((line) => /^[a-f0-9]{64} [ *](.+)$/.exec(line)?.[1]).filter(Boolean) : [];
+  const asked = [...new Set(others)].filter((name) => !listed.includes(name));
+  // A file that is there answers with a redirect to where it is kept; one that is not, with 404.
+  // Any other answer says nothing about the file, so it is not taken for one.
+  const there = await Promise.all(
+    asked.map(async (name) => {
+      const response = await ask(fetcher, base + name, { method: "HEAD", redirect: "manual" });
+      if (response.status === 404) return false;
+      if (response.status >= 200 && response.status < 400) return true;
+      throw cause("it did not say whether Botkins " + version + " has " + name + " (HTTP " + response.status + ")");
+    }),
+  );
+  return [...listed, ...(sums.ok ? ["SHA256SUMS"] : []), ...asked.filter((_, at) => there[at])];
+}
+
+/**
  * The same without the API: the version from where /releases/latest leads, and the files from
  * the release's SHA256SUMS. The files the Mac app's own updater takes are not in that list, so
  * the Mac app (`mac`) has each asked for by name; nobody else needs them, and nobody else asks.
@@ -61,22 +107,8 @@ async function latestFromPage({ fetcher, mac }) {
   const tag = location.startsWith(tags) ? location.slice(tags.length) : "";
   const version = /^v[0-9A-Za-z.+-]+$/.test(tag) ? semver.valid(tag) : null;
   if (!version || tag !== "v" + version || semver.prerelease(version)) throw cause("its release page did not lead to a stable release of Botkins (HTTP " + page.status + ")");
-  const base = "https://github.com/promptclickrun/Botkins/releases/download/" + tag + "/";
-  const sums = await ask(fetcher, base + "SHA256SUMS", { redirect: "follow" });
-  if (!sums.ok && !(mac && sums.status === 404)) throw cause("the list of what Botkins " + version + " holds did not come (HTTP " + sums.status + ")");
-  const listed = sums.ok ? (await sums.text()).split(/\r?\n/).map((line) => /^[a-f0-9]{64} [ *](.+)$/.exec(line)?.[1]).filter(Boolean) : [];
   const others = ["SHA256SUMS.asc", ...(mac ? ["latest-mac.yml", ...["arm64", "x64", "universal"].map((arch) => "Botkins-" + version + "-" + arch + "-mac.zip")] : [])];
-  // A file that is there answers with a redirect to where it is kept; one that is not, with 404.
-  // Any other answer says nothing about the file, so it is not taken for one.
-  const there = await Promise.all(
-    others.map(async (name) => {
-      const response = await ask(fetcher, base + name, { method: "HEAD", redirect: "manual" });
-      if (response.status === 404) return false;
-      if (response.status >= 200 && response.status < 400) return true;
-      throw cause("it did not say whether Botkins " + version + " has " + name + " (HTTP " + response.status + ")");
-    }),
-  );
-  return { version, assets: [...listed, ...(sums.ok ? ["SHA256SUMS"] : []), ...others.filter((_, at) => there[at])] };
+  return { version, assets: await releaseFiles(fetcher, version, others, { listOptional: mac }) };
 }
 
 /**
@@ -97,6 +129,73 @@ export async function latestRelease({ fetcher = fetch, token, mac = false }) {
     }
   }
   throw cause(clauses.join("; "));
+}
+
+/** The preview versions GitHub's release feed names. The feed has no rate limit, and names no files. */
+async function previewsFromFeed({ fetcher }) {
+  const response = await ask(fetcher, repoPage + "/releases.atom", { redirect: "follow" });
+  const text = response.ok ? await response.text() : "";
+  // A sign-in page of a network answers too, and is not the feed.
+  if (!text.includes("<feed")) throw cause("its release feed did not come (HTTP " + response.status + ")");
+  const tag = repoPage + "/releases/tag/v";
+  return [...text.matchAll(/href="([^"]+)"/g)].flatMap(([, href]) => (href.startsWith(tag) ? [{ version: href.slice(tag.length) }] : []));
+}
+
+/** The same from GitHub's API, which names each release's files too. */
+async function previewsFromApi({ fetcher, token }) {
+  const response = await ask(fetcher, "https://api.github.com/repos/promptclickrun/Botkins/releases?per_page=30", {
+    headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: "Bearer " + token }) },
+    redirect: "follow",
+  });
+  if (!response.ok) throw cause("its API answered HTTP " + response.status);
+  return (await response.json())
+    .filter((release) => !release.draft && release.prerelease)
+    .map((release) => ({ version: String(release.tag_name).replace(/^v/, ""), assets: (release.assets ?? []).map((asset) => asset.name) }));
+}
+
+/**
+ * The newest preview newer than `after` that has this computer's files: { version, assets }.
+ * { missing: version } when there are newer previews and none has them, {} when there is none.
+ * @param options.files  (version) → [[file names]]: any one list, all there, is a build for this computer.
+ */
+export async function previewRelease({ fetcher = fetch, token, after, files }) {
+  const ways = token ? [previewsFromApi, previewsFromFeed] : [previewsFromFeed, previewsFromApi];
+  let list;
+  let failed;
+  for (const way of ways) {
+    try {
+      list = await way({ fetcher, token });
+      break;
+    } catch (error) {
+      failed = error;
+    }
+  }
+  if (!list) throw failed;
+  const newer = list.filter(({ version }) => isPreview(version) && semver.gt(version, after)).sort((a, b) => semver.rcompare(a.version, b.version));
+  let missing;
+  for (const { version, assets } of newer.slice(0, 5)) {
+    const sets = files(version);
+    const held = assets ?? (await releaseFiles(fetcher, version, sets.flat().filter((name) => name !== "SHA256SUMS"), { listOptional: true }));
+    // Every published preview carries its checksum list: a bare tag or a broken release doesn't.
+    if (!held.includes("SHA256SUMS")) continue;
+    if (sets.some((names) => names.every((name) => held.includes(name)))) return { version, assets: held };
+    missing ??= version;
+  }
+  return missing ? { missing } : {};
+}
+
+/**
+ * What to offer with preview builds on: the latest stable release, or a newer preview that has this
+ * computer's files. `note` is said quietly, and stable is what stays on offer.
+ */
+export async function withPreview({ stable, current, files, previews = previewRelease }) {
+  try {
+    const found = await previews({ after: semver.gt(stable.version, current) ? stable.version : current, files });
+    if (found.version) return { release: found };
+    return { release: stable, ...(found.missing && { note: "Preview " + found.missing + " has no build for this computer yet" + (isPreview(current) ? "." : ", so it stays on stable.") }) };
+  } catch {
+    return { release: stable, note: "Couldn't check for preview builds, so only stable releases are shown." };
+  }
 }
 
 /** How often installed hosts poll GitHub Releases for a newer stable version (uses the web release page, no API rate limit). */
@@ -186,16 +285,28 @@ export class AppUpdates {
    * @param options.last   () → how the last install ended ({ at, from, to, ok, message? }), or null.
    *   Read from where the install job wrote it, so it is still there after the restart.
    * @param options.words  { check, install }: how the bots' two tools describe themselves. The desktop app's by default.
+   * @param options.preview  { get() → boolean, set(on) }: the "Preview builds" switch, on copies
+   *   that can take one. Left out, `status()` has no `preview`.
+   * @param options.previews  Finds the newest preview for this computer (previewRelease).
+   * @param options.files  (version) → [[file names]]: what a preview must hold to be a build for this copy.
+   * @param options.backup  (from, to) → where a copy of the data was saved, before the first preview goes on.
+   * @param options.backupPath  () → where the last such copy is, or nothing.
+   * @param options.previewUnitMissing  What to say when a Linux updater is too old to install a preview or go back.
    */
   constructor({ current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable = async () => true, installBlocker = async () => null, notify = () => {},
     linuxAsset = (version, arch) => "botkins-desktop-" + version + (arch === "arm64" ? "-arm64" : "") + ".tar.gz",
     unitMissing = "Linux updates need the Botkins systemd updater unit.",
     cannotInstall, installFailure, auto, idle = () => true, last = () => null, autoPollMs = 5_000, log = () => {},
+    preview, previews = previewRelease, backup, backupPath = () => null, previewUnitMissing, opensBackTo = OPENS_BACK_TO,
+    files = (version) => this.mac
+      ? [this.arch, "universal"].map((one) => ["Botkins-" + version + "-" + one + "-mac.zip", "latest-mac.yml"])
+      : [[this.linuxAsset(version, this.arch), "SHA256SUMS", "SHA256SUMS.asc"]],
     words = {
       check: "Check the installed Botkins desktop version against the latest stable GitHub release.",
       install: "When the person asks to update Botkins, download its signed update and restart the app after this reply.",
     } }) {
-    Object.assign(this, { current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable, installBlocker, notify, linuxAsset, unitMissing, cannotInstall, installFailure, auto, idle, last, autoPollMs, log, words });
+    Object.assign(this, { current, mac, linux, arch, latest, stage, restart, linuxUnitAvailable, installBlocker, notify, linuxAsset, unitMissing, cannotInstall, installFailure, auto, idle, last, autoPollMs, log, words,
+      preview, previews, files, backup, backupPath, previewUnitMissing, opensBackTo });
     this.state = { status: "idle", current, canInstall: false };
     this.watchers = new Set();
   }
@@ -208,7 +319,50 @@ export class AppUpdates {
     const last = this.lastInstall();
     // What a window or a phone is shown of the record is what the contract names; `back` is this computer's own.
     const { back, ...shown } = last ?? {};
-    return { ...this.state, ...(this.auto && { auto: this.auto.get() === true }), ...(last && { last: shown }) };
+    const backup = this.preview && this.backupPath();
+    return { ...this.state, ...(this.auto && { auto: this.auto.get() === true }), ...(this.preview && { preview: this.wantsPreview() }), ...(backup && { backup }), ...(last && { last: shown }) };
+  }
+  wantsPreview() {
+    return this.preview?.get() === true;
+  }
+  /** Switches preview builds on or off, and looks again at once. */
+  setPreview(on) {
+    if (!this.preview) throw new Error("This copy of Botkins doesn't take preview builds.");
+    if (typeof on !== "boolean") throw new Error("Say on or off.");
+    this.preview.set(on);
+    if (!this.installing && this.state.status !== "restarting") {
+      this.stopAuto();
+      void this.check().catch(() => {});
+    }
+    return this.status();
+  }
+  /** Before the first preview goes on: a copy of the data, or no preview. */
+  saveFirst(to) {
+    if (!this.backup || !isPreview(to) || isPreview(this.current)) return;
+    try {
+      // This copy of Botkins still runs, so the preview an earlier copy was made for never did.
+      this.dropSaved();
+      this.saved = this.backup(this.current, to);
+    } catch (error) {
+      throw Object.assign(new Error("Botkins couldn't save a copy of your data first, so the preview wasn't installed: " + error.message), { said: true });
+    }
+  }
+  /** The preview didn't go on: the copy made for it goes too. */
+  dropSaved() {
+    const saved = this.saved;
+    this.saved = null;
+    if (!saved) return;
+    try {
+      discardBeforePreview(saved);
+    } catch (error) {
+      this.log("The copy of the data in " + saved + " was not removed: " + error.message);
+    }
+  }
+  /** Opens where the offered release is downloaded by hand. A preview taken by hand gets the same copy of the data first. */
+  async openRelease(open) {
+    const version = this.state.back?.version ?? (this.state.status === "available" ? this.state.latest : null);
+    this.saveFirst(version);
+    return open(releaseUrl(version));
   }
   /**
    * How the last install ended, while it still says something about the copy that runs: an
@@ -286,19 +440,22 @@ export class AppUpdates {
 
   async discover() {
     this.state = { status: "checking", current: this.current, canInstall: false };
+    const wanted = this.wantsPreview();
     try {
-      const { version, assets } = await this.latest();
+      const stable = await this.latest();
+      const { release, note } = wanted ? await withPreview({ stable, current: this.current, files: this.files, previews: this.previews }) : { release: stable };
+      const { version, assets } = release;
       const newer = semver.gt(version, this.current);
-      const macCompatible = [this.arch, "universal"].some(arch => assets.includes("Botkins-" + version + "-" + arch + "-mac.zip")) && assets.includes("latest-mac.yml");
-      const macBlocker = this.mac === true && newer && macCompatible ? await this.installBlocker() : null;
-      const linuxName = this.linuxAsset(version, this.arch);
-      const linuxCompatible = assets.includes(linuxName);
-      const unitReady = this.linux === true ? await this.linuxUnitAvailable() : false;
+      // An older updater on Linux can neither install a preview nor update from one.
+      const offer = await this.installable(version, assets, newer, isPreview(version) || isPreview(this.current) ? "preview" : undefined);
+      // Switched off on a preview: the latest stable release is older, and going back to it is offered.
+      const back = !wanted && this.preview && isPreview(this.current) && semver.lt(stable.version, this.current) ? await this.backOffer(stable) : null;
+      // The switch was turned while this was looking: what it found answers the old choice.
+      if (this.wantsPreview() !== wanted) return this.discover();
       this.state = { status: newer ? "available" : "current", current: this.current, latest: version,
-        canInstall: newer && ((this.mac === true && macCompatible && !macBlocker) || (this.linux === true && linuxCompatible && unitReady)),
-        ...(this.linux && linuxCompatible && { installer: "linux-tarball" }),
-        ...(macBlocker && { message: macBlocker }),
-        ...(this.linux && newer && linuxCompatible && !unitReady && { message: this.unitMissing }) };
+        ...offer,
+        ...(note && { previewNote: note }),
+        ...(back && { back }) };
       if (newer && this.announced !== version) {
         this.announced = version;
         this.notify(version);
@@ -318,6 +475,24 @@ export class AppUpdates {
       throw error;
     }
   }
+  /** What this copy can do with a release: { canInstall, installer?, message? }. `kind` is "preview" or "back" where a Linux updater must be newer. */
+  async installable(version, assets, wanted, kind) {
+    const macCompatible = [this.arch, "universal"].some((arch) => assets.includes("Botkins-" + version + "-" + arch + "-mac.zip")) && assets.includes("latest-mac.yml");
+    const macBlocker = this.mac === true && wanted && macCompatible ? await this.installBlocker() : null;
+    const linuxCompatible = assets.includes(this.linuxAsset(version, this.arch));
+    const unitReady = this.linux === true ? await this.linuxUnitAvailable(kind) : false;
+    return {
+      canInstall: wanted && ((this.mac === true && macCompatible && !macBlocker) || (this.linux === true && linuxCompatible && unitReady)),
+      ...(this.linux && linuxCompatible && { installer: "linux-tarball" }),
+      ...(macBlocker && { message: macBlocker }),
+      ...(this.linux && wanted && linuxCompatible && !unitReady && { message: (kind && this.previewUnitMissing) || this.unitMissing }),
+    };
+  }
+  async backOffer({ version, assets }) {
+    const { canInstall, message } = await this.installable(version, assets, true, "back");
+    const warning = goBackWarning(this.current, version, { opensBackTo: this.opensBackTo, backup: this.backupPath() });
+    return { version, canInstall, ...(message && { message }), ...(warning && { warning }) };
+  }
 
   /**
    * @param afterTurn  A promise the restart waits for (a bot's turn that asked, a reply on its way to a phone).
@@ -325,27 +500,44 @@ export class AppUpdates {
    *   tried again later, when a turn has started by the time the restart would be asked for.
    */
   install(afterTurn, { unasked = false } = {}) {
+    return this.begin(afterTurn, { unasked });
+  }
+  /** From a preview to the latest stable release, on the person's word. The data is opened as it is. */
+  goBack(afterTurn) {
+    return this.begin(afterTurn, { back: true });
+  }
+  begin(afterTurn, { unasked = false, back = false }) {
     if (this.state.status === "restarting") return Promise.resolve(this.state);
     if (this.installing) return this.installing;
     const checked = this.check();
     this.installing = (async () => {
       const info = await checked;
-      if (info.status === "current") return info;
+      const offer = back ? info.back : info;
+      if (!offer) throw new Error("There is no stable release to go back to from here.");
+      if (!back && info.status === "current") return info;
       // The reason the check itself found, when it found one, is the one to say.
-      if (!info.canInstall) throw new Error(info.message ?? this.cannotInstall ?? (this.linux ? "Linux tarball updates need a matching signed build and the Botkins systemd updater helper. Open GitHub Releases to see its downloads." : "This release has no compatible in-app installer for this copy. Open GitHub Releases to see its downloads."));
+      if (!offer.canInstall) throw new Error(offer.message ?? (back ? "This copy can't go back by itself. Download Botkins " + offer.version + " from GitHub Releases." : this.cannotInstall ?? (this.linux ? "Linux tarball updates need a matching signed build and the Botkins systemd updater helper. Open GitHub Releases to see its downloads." : "This release has no compatible in-app installer for this copy. Open GitHub Releases to see its downloads.")));
+      const version = back ? offer.version : info.latest;
       this.state = { ...info, status: "downloading", canInstall: false };
       try {
-        await this.stage(info.latest);
+        this.saveFirst(version);
+        await this.stage(version, { back });
         this.state = { ...info, status: "restarting", canInstall: false };
         // Give the tool's turn time to save its reply before the native updater closes the app.
         Promise.resolve(afterTurn).catch(() => {}).then(() => setImmediate(() => {
+          // A preview the host was about to install by itself, with the switch turned off since.
+          if (unasked && isPreview(version) && !this.wantsPreview()) {
+            this.dropSaved();
+            this.state = { status: "idle", current: this.current, canInstall: false };
+            return void this.check().catch(() => {});
+          }
           // Looked at again at the last moment: the check and the staging above take time, and
           // a turn that began meanwhile is not cut short for an update nobody asked for just now.
           if (unasked && (!this.auto?.get() || !this.idle())) {
             this.state = { ...info };
             return void this.autoInstall();
           }
-          Promise.resolve().then(() => this.restart({ unasked })).catch(error => this.failedInstall(error));
+          Promise.resolve().then(() => this.restart({ unasked, version, back })).catch(error => this.failedInstall(error));
         }));
         return this.state;
       } catch (error) {
@@ -357,7 +549,8 @@ export class AppUpdates {
   }
 
   failedInstall(error) {
-    this.state = { ...this.state, status: "error", canInstall: false, message: this.installFailure?.(error) ?? "The update could not be installed. Check your connection and GitHub access, then try again." };
+    this.dropSaved();
+    this.state = { ...this.state, status: "error", canInstall: false, message: (error.said && error.message) || this.installFailure?.(error) || "The update could not be installed. Check your connection and GitHub access, then try again." };
   }
 }
 

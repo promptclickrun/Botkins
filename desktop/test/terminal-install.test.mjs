@@ -666,11 +666,11 @@ test("a host that can install tells how it stands, installs by itself only when 
   t.after(() => updates.stopAuto());
   const requested = () => existsSync(join(runDir, "update-requested"));
   // What a phone is shown: the state, and the choice, off until someone switches it on.
-  assert.deepEqual(updates.status(), { status: "idle", current: "1.2.3", canInstall: false, auto: false });
+  assert.deepEqual(updates.status(), { status: "idle", current: "1.2.3", canInstall: false, auto: false, preview: false });
   assert.equal((await updates.check()).status, "current");
   found = "1.3.0";
   await updates.check();
-  assert.deepEqual(updates.status(), { status: "available", current: "1.2.3", latest: "1.3.0", canInstall: true, installer: "linux-tarball", auto: false });
+  assert.deepEqual(updates.status(), { status: "available", current: "1.2.3", latest: "1.3.0", canInstall: true, installer: "linux-tarball", auto: false, preview: false });
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(requested(), false, "nothing is installed without being asked while the choice is off");
   // Switched on: saved as the setting, and the release waits for the turn under way to end.
