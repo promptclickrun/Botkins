@@ -27,7 +27,6 @@ export function RepoField({ channelId, value, change, branches, follow, busy }: 
 }) {
   const { colors } = useTheme();
   const [offered, setOffered] = useState<string[]>([]);
-  const [base, setBase] = useState("");
   useEffect(() => {
     let live = true;
     // Without a sign-in there is nothing to offer, and a typed name still works.
@@ -36,8 +35,6 @@ export function RepoField({ channelId, value, change, branches, follow, busy }: 
   }, [channelId]);
   const words = value.trim().toLowerCase();
   const shown = offered.includes(value) ? [] : offered.filter((name) => name.toLowerCase().includes(words)).slice(0, OFFERED);
-  // The branch chosen for one repository says nothing about the next.
-  const chosen = branches?.includes(base) ? base : "";
   return (
     <View style={{ gap: space.md }}>
       <Field label="GitHub repository" placeholder="owner/repo or a GitHub link" value={value} onChangeText={change} editable={!busy}
@@ -47,22 +44,31 @@ export function RepoField({ channelId, value, change, branches, follow, busy }: 
           {shown.map((name) => <Row key={name} title={name} titleLines={2} leading={<FolderGit2 size={18} color={colors.muted} />} disabled={busy} onPress={() => change(name)} />)}
         </Group>
       )}
-      {branches ? (
+      {branches ? <BranchChoice branches={branches} busy={busy} follow={(branch) => follow?.(branch)} /> : <T variant="footnote" color="muted">{REPO_POLICY}</T>}
+    </View>
+  );
+}
+
+/** A repository without the branch to follow: the owner names another one, which nothing here picks for them. */
+function BranchChoice({ branches, busy, follow, missing = "main" }: { branches: string[]; busy: boolean; follow: (branch: string) => void; missing?: string }) {
+  const { colors } = useTheme();
+  const [base, setBase] = useState("");
+  // The branch chosen for one repository says nothing about the next.
+  const chosen = branches.includes(base) ? base : "";
+  return (
+    <View style={{ gap: space.md }}>
+      <T variant="subhead" accessibilityRole="alert">{branches.length
+        ? "This repository has no " + missing + " branch, so the channel can’t follow it the usual way. Choose the branch it should stay current with."
+        : "This repository has no branches yet. Push a first commit, then connect it."}</T>
+      {branches.length > 0 && (
         <>
-          <T variant="subhead" accessibilityRole="alert">{branches.length
-            ? "This repository has no main branch, so the channel can’t follow it the usual way. Choose the branch it should stay current with."
-            : "This repository has no branches yet. Push a first commit, then connect it."}</T>
-          {branches.length > 0 && (
-            <>
-              <Group>
-                {branches.map((name) => <Row key={name} title={name} titleLines={2} leading={<GitBranch size={18} color={colors.muted} />} disabled={busy}
-                  trailing={name === chosen ? <Check size={20} color={colors.accentText} strokeWidth={2.5} accessibilityLabel="Chosen" /> : undefined} onPress={() => setBase(name)} />)}
-              </Group>
-              <Button title={"Follow " + (chosen || "branch")} wide wrapLabel loading={busy} disabled={!chosen} onPress={() => follow?.(chosen)} />
-            </>
-          )}
+          <Group>
+            {branches.map((name) => <Row key={name} title={name} titleLines={2} leading={<GitBranch size={18} color={colors.muted} />} disabled={busy}
+              trailing={name === chosen ? <Check size={20} color={colors.accentText} strokeWidth={2.5} accessibilityLabel="Chosen" /> : undefined} onPress={() => setBase(name)} />)}
+          </Group>
+          <Button title={"Follow " + (chosen || "branch")} wide wrapLabel loading={busy} disabled={!chosen} onPress={() => follow(chosen)} />
         </>
-      ) : <T variant="footnote" color="muted">{REPO_POLICY}</T>}
+      )}
     </View>
   );
 }
@@ -115,6 +121,8 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
       setBranches(undefined);
     }) },
   ]);
+  // The base is gone, or the checkout is: connecting again names the branches there are, or makes the checkout anew.
+  const again = (base: string) => run(async () => setBranches(await attachRepo(channelId, repo.repository, base)));
   const resolve = (branch: RepoBranch) => run(async () => openChat(await api["channelWork.resolveConflict"](channelId, branch.chatId)));
   return (
     <Section title="Repository" action={<View accessibilityLiveRegion="polite"><Badge label={status.label} tone={TONE[status.tone]} icon={ICON[status.tone]} /></View>}>
@@ -123,6 +131,9 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
           subtitle={"Follows " + repo.base + (repo.syncedAt ? " · last synced " + past(repo.syncedAt) : "")} />
         {repo.pause && <Pause pause={repo.pause}>
           {repo.pause.reason === "rewritten" && <Button title="Accept new history" variant="secondary" wrapLabel disabled={still} onPress={accept} />}
+          {repo.pause.reason === "base" && (branches ? <BranchChoice branches={branches} busy={still} missing={repo.base} follow={(branch) => void again(branch)} />
+            : <Button title="Choose a branch" variant="secondary" wrapLabel disabled={still} onPress={() => void again(repo.base)} />)}
+          {repo.pause.reason === "missing" && <Button title="Connect again" variant="secondary" wrapLabel disabled={still} onPress={() => void again(repo.base)} />}
         </Pause>}
         {repo.branches?.map((branch) => (
           <View key={branch.chatId}>
