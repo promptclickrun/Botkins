@@ -595,8 +595,11 @@ test("a correction leaves one card, and closed cards leave room for new ones", a
   for (const app of ["github", "slack", "notion"]) await call(app);
   await assert.rejects(call("linear"), /at most four/);
   assert.equal((await call("linear", { replace: "notion" })).status, "needed", "a replacement takes the place of the card it closes");
-  await withdraw({ app: "linear" });
-  assert.equal((await call("notion")).status, "needed");
+  // Some models fill the options they don't use with an empty value.
+  assert.equal((await withdraw({ card: "", app: "linear", reason: null })).status, "withdrawn");
+  assert.equal((await call("notion", { replace: "" })).status, "needed");
+  await withdraw({ card: null, app: "notion" });
+  assert.equal((await call("notion", { replace: null })).status, "needed");
 });
 
 test("a bot can't take back or replace another bot's card, or one in another chat", async (t) => {

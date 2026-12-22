@@ -137,7 +137,7 @@ export class Connects {
         defer: "auto",
         handler: async ({ card, app, reason } = {}) => {
           if (task.stopped || this.ws.closing || !turnLive(this.ws, chat, task)) throw new Error("This turn is no longer active");
-          return JSON.stringify(this.withdraw(bot, chat, card ?? app, reason));
+          return JSON.stringify(this.withdraw(bot, chat, clean(card) || app, reason));
         },
       }),
     ];
@@ -153,7 +153,8 @@ export class Connects {
     if (this.serverFor(bot, chat, task)?.id !== server.id) throw new Error("This turn can't use Composio any more.");
     if (!kit) throw new Error("Composio has no app called " + slug + ".");
     // Named before anything changes: a card that isn't this bot's to close stops the request.
-    const wrong = replace === undefined ? [] : this.mine(bot, chat, replace).filter(isOpen);
+    // Some models fill an unused option with an empty value.
+    const wrong = !clean(replace) ? [] : this.mine(bot, chat, replace).filter(isOpen);
     const correct = (except) => {
       for (const card of wrong) if (card !== except && isOpen(card)) this.closeCard(card, "withdrawn");
     };
@@ -184,7 +185,7 @@ export class Connects {
       return {
         app: slug,
         status: "dismissed",
-        message: "The person dismissed the Connect " + kit.name + " card in this chat. Don't ask for it again. Go on without it. If they bring " + kit.name + " up again, call this with person_asked: true.",
+        message: "The person dismissed the Connect " + kit.name + " card in this chat. Don't ask for it again. Go on without it. If they bring " + kit.name + " up again, call request_app_connection with person_asked: true.",
       };
     }
     if ((run.connects ?? []).filter((card) => !isClosed(card) && !wrong.includes(card)).length >= MAX_CARDS) throw new Error("Ask for at most four apps in one reply.");
