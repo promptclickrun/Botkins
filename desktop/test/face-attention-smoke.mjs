@@ -98,7 +98,7 @@ try {
   const list = page.locator(".messages-wrap > .face-attention");
   const heads = () => list.locator(".face-wait-head strong").allTextContents();
 
-  await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Needs you");
+  await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Reviewer, Needs you");
   await expect(band("Warren")).not.toHaveAttribute("aria-label", /Needs you/);
   await shot("attention-home");
 
@@ -121,7 +121,7 @@ try {
 
   // The profile shows the same rest.
   await page.locator(".face-head-avatar").click();
-  const profile = page.locator(".face-profile");
+  const profile = page.locator(".work-pane");
   await expect(profile.locator(".face-wait-head").first()).toContainText("Which cover photo?");
   await shot("attention-profile");
   await page.keyboard.press("Escape");
