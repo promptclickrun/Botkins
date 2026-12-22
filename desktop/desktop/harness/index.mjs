@@ -169,7 +169,7 @@ export class Harness {
       new Gateway({
         version,
         speedTier: async (provider, model, speed) => {
-          const catalog = await this.providers.models();
+          const catalog = await this.providers.models({ opening: { provider, model } });
           return catalog.find((m) => m.provider === provider && m.id === model)?.fastModes?.[speed];
         },
         chatgpt: codex && { signIn: () => chatgptSignIn(), renew: () => codex.renewSignIn?.() },
@@ -290,8 +290,9 @@ export class Harness {
     // starting when the first message comes (harness/claude.mjs).
     if (owner.id === "claude") void this.gateway.warm?.(selection.model);
     // Short, tool-free drawing jobs cannot switch models mid-session. Reuse the owner's
-    // catalog rather than waiting on every unrelated provider to start.
-    const catalog = supplied ?? await this.providers.models().catch(() => []);
+    // catalog rather than waiting on every unrelated provider to start. A chat opens on what the
+    // providers last said, refreshed behind it.
+    const catalog = supplied ?? await this.providers.models({ opening: selection }).catch(() => []);
     // The URL is part of each session's inference configuration. Concurrent chats can
     // have different speeds, and a speed change invalidates a warm harness connection.
     const speed = selection.fastMode;
