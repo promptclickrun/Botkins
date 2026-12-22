@@ -88,7 +88,7 @@ function storyModule(pushed: unknown[] = [], workers: unknown[] = []) {
   return phoneModule("../src/features/chat/FoldRow", {
     "expo-router": { router: { push: (to: unknown) => pushed.push(to) } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
+    "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, FadeIn: motion, ReduceMotion: { System: "system" } },
     "@/ui": { ...ui, space: { md: 12 }, useTheme: () => ({ colors: { muted: "muted", danger: "danger", line: "line", ink2: "ink2" } }) },
     "./bits": { workWidth: {} },
@@ -156,13 +156,16 @@ test("a finished turn is one quiet line: one element a screen reader hears whole
   assert.equal(excerpt.length, 1);
 });
 
-test("Work in chat Full opens a turn's line by default; the person's choice for that turn wins", async (t) => {
+test("finished work starts collapsed even with the old Full flag; a tap opens the scrollable story", async (t) => {
   const { FoldRow, useOpenFolds } = storyModule();
   useOpenFolds.setState({}, true);
   const screen = await mount(el(FoldRow, { chatId: "c2", item: fold({ open: true }) }));
   t.after(screen.unmount);
-  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 1, "open by default");
-  const line = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === true)!;
+  assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "closed by default");
+  const line = screen.root.root.findAllByType("Tap" as never).find((node) => node.props.accessibilityState?.expanded === false)!;
+  await act(async () => line.props.onPress());
+  assert.equal(screen.root.root.findByType("ScrollView" as never).props.nestedScrollEnabled, true);
+  assert.deepEqual(useOpenFolds.getState(), { "c2:r": true });
   await act(async () => line.props.onPress());
   assert.equal(screen.root.root.findAllByType("AnimatedView" as never).length, 0, "closed by the person");
   assert.deepEqual(useOpenFolds.getState(), { "c2:r": false });
