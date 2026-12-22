@@ -23,11 +23,11 @@ function sync(parts: Any = {}, { member = false, link = "online", synced = true 
   } as never));
 }
 
-function phone(params: Any = {}, { routes = ["bots"], kept }: { routes?: string[]; kept?: { id: string; name: string } } = {}) {
+function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?: string[]; kept?: { id: string; name: string }; /** A call the computer turns down. */ refuse?: string } = {}) {
   const went: [string, any][] = [], opened: string[] = [], called: [string, ...any[]][] = [], alerts: any[] = [];
   let prefs: Any = kept ? { primaries: { [JSON.stringify(["desk", "owner"])]: kept, [JSON.stringify(["desk", "alice"])]: kept } } : {};
   const go = (how: string) => (to: any) => went.push([how, to]);
-  const api = new Proxy({}, { get: (_, name) => async (...args: any[]) => { called.push([String(name), ...args]); return true; } });
+  const api = new Proxy({}, { get: (_, name) => async (...args: any[]) => { called.push([String(name), ...args]); if (name === refuse) throw new Error("refused"); return true; } });
   const part = (key: string) => useApp((state) => (state.parts as Any)[key]);
   const base: Any = {
     "expo-router": { router: { push: go("push"), replace: go("replace"), dismissTo: go("dismissTo"), back: () => go("back")("") }, useLocalSearchParams: () => params, useIsFocused: () => true, useNavigation: () => ({ getState: () => ({ routeNames: routes }) }) },
@@ -43,7 +43,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept }: { routes?: string[
       useCapability: (name: string) => CAPS.includes(name), useHostCapability: () => true, useHostMember: () => part("meta")?.you.kind === "member",
       useBotActivity: () => "idle", useModelsFor: () => ({}), useProvidersFor: () => ({}),
     },
-    "@/state/link": { api, attempt: async (work: Promise<unknown>) => work, wake: async () => {}, hostView: () => ({ parts: {} }) },
+    "@/state/link": { api, attempt: (work: Promise<unknown>) => work.catch(() => undefined), wake: async () => {}, hostView: () => ({ parts: {} }) },
     "@/state/prefs": { usePrefs: Object.assign((pick: any) => pick(prefs), { getState: () => prefs }), usePrefsReady: () => true, setPrefs: (next: Any) => { prefs = { ...prefs, ...next }; } },
     "@/ui": names({
       space: {}, useTheme: () => ({ colors: {} }), useTextPrompt: () => ({ ask() {}, node: null }), useFaceMotion: () => true,
@@ -96,7 +96,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept }: { routes?: string[
     "@/features/credentials/shared": { useSupported: () => true }, "@/features/skills/shared": { botSkills: () => [] }, "@/features/chat/people": { myself: () => "me" },
     "./projectAccess": { grantSummary: () => "" }, "./proactive": { peopleOf: () => ({}), proactiveStanding: () => "on", PROACTIVE_CAPABILITY: "proactive-v1" }, "./BotTools": { TOOL_POLICY_CAPABILITY: "tools" },
   }).BotEdit;
-  return { went, opened, called, alerts, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink };
+  return { went, opened, called, alerts, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink, Takeover: () => use("Takeover").default };
 }
 
 async function show(t: { after(run: () => unknown): void }, element: any) {
@@ -209,6 +209,18 @@ test("deleting the primary asks who takes over first; another bot is only confir
   await (await show(t, el(Edit, { bot: bots[1], accent: "" }))).press("Delete bot");
   assert.equal(app.alerts.length, 1);
   assert.deepEqual(app.called, []);
+});
+
+test("a primary that can't be deleted stays primary", async (t) => {
+  sync({ bots: some(3) });
+  const app = phone({ id: "1" }, { refuse: "deleteBot" });
+  const page = await show(t, el(app.Takeover()));
+  await act(async () => page.all("Row")[1]!.props.onPress());
+  act(() => page.all("Sheet")[0]!.props.onAction());
+  await act(async () => app.alerts[0]![2][1].onPress());
+  assert.deepEqual(app.called, [["makePrimary", "3"], ["deleteBot", "1"], ["makePrimary", "1"]]);
+  assert.equal(app.prefs().primaries[JSON.stringify(["desk", "owner"])].id, "1");
+  assert.deepEqual(app.went, [], "the sheet stays open");
 });
 
 test("Edit bot keeps every row of the old bot page for the owner, and only their own for a member", async (t) => {

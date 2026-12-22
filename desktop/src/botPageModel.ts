@@ -43,6 +43,18 @@ export function activityRows(botId: string, chats: ChatLike[], runs: RunLike[], 
   return [...working, ...upcoming.slice(0, limit), ...done];
 }
 
+/** A bot's own part of the workspace, by the same rule as its rows above: chats it leads and chats it is in. */
+export function botPart<C extends { id: string; botId: string; botIds?: string[] }, R extends { chatId: string }, W extends { chatId: string; workerBotId?: string }, P extends { botId: string }>(
+  state: { chats: C[]; runs: R[]; childWork?: W[]; panels: P[] }, botId: string,
+) {
+  const chats = state.chats.filter((c) => c.botId === botId || c.botIds?.includes(botId));
+  const ids = new Set(chats.map((c) => c.id));
+  return { chats, runs: state.runs.filter((r) => ids.has(r.chatId)), childWork: state.childWork?.filter((w) => ids.has(w.chatId) || w.workerBotId === botId), panels: state.panels.filter((p) => p.botId === botId) };
+}
+
+/** What is open on the bot's page. Each ask from outside (`n`) is a new spot, so a second link to the same part opens its own item. */
+export const pageSpot = (at: { view?: string; n?: number }, detail?: string) => [at.view ?? "", detail ?? "", at.n ?? ""].join(":");
+
 /** A row's time: "now", "5m ago" for what happened, "in 3h" or a date for what comes. */
 export function activityWhen(time: number, now = Date.now()): string {
   const past = time <= now;

@@ -31,6 +31,9 @@ export default function Takeover() {
       if (await attempt(api.deleteBot(bot.id).then(() => true), bot.name + " deleted")) {
         if (page) router.dismissTo("/bots" as Href);
         else router.back();
+      } else if (await attempt(api.makePrimary(bot.id).then(() => true))) {
+        // A bot that couldn't be deleted stays, and stays primary.
+        savePrimary(bot);
       }
     }
     setBusy(false);

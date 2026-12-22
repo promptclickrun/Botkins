@@ -1,11 +1,15 @@
 // The Bots page and a bot's space (src/shared/botSpace.ts): 0, 1, 6 and 30 bots, one primary per
 // person, one home for every task, space and card, and where links from before Face go now.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { transformSync } from "esbuild";
 import {
   botPageGroups, botCards, botSpaces, botTasks, botThreads, EDIT_GROUPS, EDIT_TITLES, keepPrimary, offlineNote, placeBeside, placeForOldLink,
   primaryStatus, replacements, rosterGroups, searchBots, stepInGroup, taskOwner, wholeOrder,
 } from "../src/shared/botSpace.ts";
+
+import { activityRows, botPart, pageSpot } from "../src/botPageModel.ts";
 
 const team = (n) => Array.from({ length: n }, (_, i) => ({ id: "b" + i, name: "Bot " + i, role: i % 2 ? "Research" : "Writing" }));
 const task = (id, extra = {}) => ({ id, title: id, botId: null, status: "ready", priority: "normal", createdBy: "you", updatedAt: 1, ...extra });
@@ -124,7 +128,7 @@ test("old links open the exact item with its owner, a list opens on the primary,
   const data = {
     bots: team(3),
     tasks: [task("t1", { botId: "b2", projectId: "p" }), task("t2", { projectId: "p" }), task("t3")],
-    board: [{ id: "g1", botId: "b1", kind: "goal", status: "done", read: true }],
+    board: [{ id: "g1", botId: "b1", kind: "goal", status: "done", read: true }, { id: "g2", botId: "b2", kind: "goal", status: "open", read: false }],
     runs: [{ id: "r1", chatId: "c1" }], chats: [{ id: "c1", botId: "b2" }],
     spaces: [{ id: "s1", builtin: "today", apps: [{ id: "p1" }] }, { id: "s2" }, { id: "s3", builtin: "goals", mine: true }], panels: [{ id: "p1", botId: "b1" }],
   };
@@ -135,6 +139,7 @@ test("old links open the exact item with its owner, a list opens on the primary,
   assert.deepEqual(go({ kind: "tasks", projectId: "p" }), { to: "channel", projectId: "p" });
   assert.deepEqual(go({ kind: "activity", runId: "r1" }), { to: "bot", botId: "b2", view: "activity", itemId: "r1" });
   assert.deepEqual(go({ kind: "card", id: "g1" }), { to: "bot", botId: "b1", view: "goal", itemId: "g1" });
+  assert.deepEqual(go({ kind: "card", id: "g2" }), { to: "bot", botId: "b2", view: "goal", itemId: "g2" });
   assert.deepEqual(go({ kind: "space", id: "today", panel: "weather" }), { to: "space", spaceId: "s1", panel: "weather", botId: "b1" });
   assert.deepEqual(go({ kind: "space", id: "s2" }), { to: "space", spaceId: "s2", botId: "b0" });
   assert.deepEqual(go({ kind: "space", id: "s3" }), { to: "bot", botId: "b0", view: "goal" });
@@ -148,4 +153,54 @@ test("Edit bot has every part the spec names, each once", () => {
   const rows = EDIT_GROUPS.flatMap((g) => g.rows);
   assert.equal(new Set(rows).size, rows.length);
   for (const row of ["look", "identity", "personality", "voice", "instructions", "intelligence", "memory", "capabilities", "access"]) assert.ok(rows.includes(row) && EDIT_TITLES[row], row);
+});
+
+/** The window's own `openAlertItem` and `openOld`, run from src/app.tsx with the real link rules and recorded doors. */
+function alertDoors(state, attention) {
+  const app = readFileSync(new URL("../src/app.tsx", import.meta.url), "utf8");
+  const cut = (from, end) => {
+    const at = app.indexOf(from), to = app.indexOf(end, at);
+    assert.ok(at >= 0 && to > at, "app.tsx no longer has " + from);
+    return app.slice(at, to + end.length);
+  };
+  const source = [cut("  function openOld(", "\n  }\n"), cut("  const openToday = ", ";\n"), cut("  openAlertItem.current = (item)", "\n  };\n")].join("\n");
+  const { code } = transformSync(source, { loader: "ts" });
+  const went = [];
+  const door = (name) => (...args) => void went.push([name, ...args]);
+  const doors = {
+    state, attention, placeForOldLink, openAlertItem: { current: null }, leave: (go) => go(), setTaskTarget: door("tasks"),
+    ...Object.fromEntries(["botPage", "openSpace", "follow", "nav", "setError", "setTodoSheet", "openAttention", "routines"].map((name) => [name, door(name)])),
+  };
+  new Function(...Object.keys(doors), code)(...Object.values(doors));
+  return (item) => {
+    went.length = 0;
+    doors.openAlertItem.current(item);
+    return [...went];
+  };
+}
+
+test("a notification opens what it is about: the goal on its own bot, a held workflow, Flows or the to-dos", () => {
+  const goal = (id, botId) => ({ id, botId, kind: "goal", status: "open", read: false });
+  const held = { requestId: "q1", workflow: { id: "w1" } };
+  const open = alertDoors({ bots: team(3), board: [goal("g1", "b1"), goal("g2", "b2")] }, { all: [held] });
+  assert.deepEqual(open({ kind: "goal", id: "g1" }), [["botPage", "b1", { view: "goal", item: "g1" }]]);
+  assert.deepEqual(open({ kind: "goal", id: "g2" }), [["botPage", "b2", { view: "goal", item: "g2" }]]);
+  assert.deepEqual(open({ kind: "goal", id: "gone" }), [["setError", "That isn’t here any more, or it isn’t shared with you."]]);
+  assert.deepEqual(open({ kind: "todos" }), [["setTodoSheet", true]]);
+  assert.deepEqual(open({ kind: "workflow", id: "w1" }), [["openAttention", held]]);
+  assert.deepEqual(open({ kind: "workflow", id: "w2" }), [["routines"]]);
+});
+
+test("a second link into an open part opens its own item", () => {
+  assert.notEqual(pageSpot({ view: "goal", n: 1 }), pageSpot({ view: "goal", n: 2 }));
+  assert.equal(pageSpot({ view: "goal" }), pageSpot({ view: "goal" }));
+});
+
+test("every run previewed on a bot's page is in its full Activity, also from a chat it shares", () => {
+  const chats = [{ id: "own", botId: "b1", title: "Own" }, { id: "group", botId: "b2", botIds: ["b2", "b1"], title: "Group" }, { id: "other", botId: "b2", title: "Other" }];
+  const runs = chats.map((c, i) => ({ id: "r" + i, chatId: c.id, title: "", time: i, status: "Done" }));
+  const full = new Set(botPart({ chats, runs, panels: [] }, "b1").runs.map((r) => r.id));
+  const rows = activityRows("b1", chats, runs, 10);
+  assert.deepEqual(rows.map((r) => r.id), ["d:r1", "d:r0"]);
+  assert.ok(rows.every((r) => full.has(r.id.slice(2))) && full.size === 2);
 });

@@ -800,7 +800,8 @@ function App() {
     const held = item.kind === "workflow" ? attention?.all.find((entry) => entry.workflow?.id === item.id) : undefined;
     if (held) openAttention(held);
     else if (item.kind === "workflow") routines();
-    else openToday();
+    // A goal's letter: that goal, on the page of the bot that keeps it.
+    else openOld({ kind: "card", id: item.id });
   };
   function openAttention(item: DesktopAttention) {
     const bot = state?.bots.find((b) => b.id === item.botId);

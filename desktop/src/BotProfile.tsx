@@ -10,7 +10,7 @@ import {
 import { BotAvatar, botActivity } from "./Avatar";
 import BoardPanel from "./Board";
 import { BotEdit, BotEditDetail, canOpenDetail, detailTitle } from "./BotEdit";
-import { activityRows, activityWhen, type ActivityRow, type BotDetail } from "./botPageModel";
+import { activityRows, activityWhen, botPart, pageSpot, type ActivityRow, type BotDetail } from "./botPageModel";
 import { colorOf, lookOf } from "./botkins";
 import FacePage, { FaceAction } from "./face/FacePage";
 import { FaceRow } from "./face/FaceRow";
@@ -75,23 +75,23 @@ const fileIcon = (item: Artifact) => FILE_ICONS[item.kind] ?? (/^text\/|pdf|json
 
 export default function BotProfile(props: Props) {
   const { state, bot, actions, place, proactiveSetup } = props;
-  const [at, setAt] = useState<Omit<BotPlace, "n">>(() => {
+  const [at, setAt] = useState<Partial<BotPlace>>(() => {
     // Proactive's setup is on its row of Edit bot.
     const detail = place?.detail ?? (proactiveSetup && showsProactive(state, bot) ? "proactive" : undefined);
-    return detail ? { view: "edit", detail } : place ? { ...place } : {};
+    return detail ? { view: "edit", detail, n: place?.n } : place ? { ...place } : {};
   });
   const handled = useRef(place?.n ?? 0);
   useEffect(() => {
     if (!place || place.n === handled.current) return;
     handled.current = place.n;
-    setAt(place.detail ? { view: "edit", detail: place.detail } : { ...place });
+    setAt(place.detail ? { view: "edit", detail: place.detail, n: place.n } : { ...place });
   }, [place]);
   const detail = at.view === "edit" && at.detail && canOpenDetail(state, bot, at.detail, !!props.routines) ? at.detail : undefined;
   const colors = faceColors(lookOf(bot), colorOf(bot));
   const home = { label: bot.name, go: () => setAt({}) };
   const go = (view: BotView, more: Partial<BotPlace> = {}) => setAt({ view, ...more });
   // Each part starts at its top, with the keyboard on its title.
-  const spot = (at.view ?? "") + ":" + (detail ?? "");
+  const spot = pageSpot(at, detail);
   const opened = useRef(spot);
   useEffect(() => {
     if (opened.current === spot) return;
@@ -279,16 +279,12 @@ function FileRow({ state, item, fail }: { state: State; item: Artifact; fail: (e
 }
 
 /** One part of the bot's page in full. */
-function BotPart(props: Props & { at: Omit<BotPlace, "n">; go: Go }) {
+function BotPart(props: Props & { at: Partial<BotPlace>; go: Go }) {
   const { state, bot, actions, at } = props;
   const primary = state.bots[0]?.id === bot.id;
   const sees = botSees(state);
   // The same pages as before, given only this bot's part of the workspace.
-  const own = useMemo<State>(() => {
-    const chats = state.chats.filter((c) => c.botId === bot.id);
-    const ids = new Set(chats.map((c) => c.id));
-    return { ...state, chats, runs: state.runs.filter((r) => ids.has(r.chatId)), childWork: state.childWork?.filter((w) => ids.has(w.chatId) || w.workerBotId === bot.id), panels: state.panels.filter((p) => p.botId === bot.id) };
-  }, [state, bot.id]);
+  const own = useMemo<State>(() => ({ ...state, ...botPart(state, bot.id) }), [state, bot.id]);
   const [filter, setFilter] = useState("All");
   const [run, setRun] = useState<string | undefined>(at.view === "activity" ? at.item : undefined);
   switch (at.view) {
