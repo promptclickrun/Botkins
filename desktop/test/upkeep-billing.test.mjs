@@ -17,7 +17,7 @@ const PASS = { id: "dream", tools: "none" };
 function setup(t, { usage = {}, reply = async () => ({ data: { content: '{"candidates":[]}' } }) } = {}) {
   const fake = fakeClient(async (_id, _options, session) => {
     session.emit({ type: "assistant.usage", data: { inputTokens: 1000, outputTokens: 100, ...usage } });
-    return reply();
+    return reply(session);
   });
   const copilot = new CopilotProvider({ connect: fake.client });
   const plain = (id, extra) => Object.assign(new ModelProvider(), { id, name: id, ...extra });
@@ -163,6 +163,86 @@ test("an import cut off by closing Botkins is saved with the tokens it had used"
   assert.equal(more.length, 0);
   assert.equal(run.status, "Stopped");
   assert.equal(run.usage.apiCost, 0.0012);
+});
+
+const upkeepRuns = (state) => state.runs.filter((run) => run.upkeep === "fixture");
+
+/** Starts a real upkeep pass and resolves once its model has used tokens and is still answering. */
+async function passInFlight(t) {
+  let started, settle;
+  const running = new Promise((resolve) => (started = resolve));
+  let session;
+  const fixture = setup(t, { reply: (live) => new Promise((resolve, reject) => { session = live; settle = { resolve, reject }; started(); }) });
+  const model = { provider: "openrouter", model: MODEL.openrouter };
+  fixture.ws.upkeep.registerPass({ id: "fixture", scopes: ["owner"], model, run: async (ctx) => { await ctx.askModel({ prompt: "Fixture" }); return null; } });
+  const pass = fixture.ws.upkeep.runPass("fixture", { force: true });
+  await running;
+  return { ...fixture, pass, session, settle };
+}
+
+test("an upkeep pass cut off by closing Botkins is saved once with the tokens it had used", async (t) => {
+  for (const late of ["reply", "error"]) {
+    const { ws, dir, pass, settle } = await passInFlight(t);
+    ws.close();
+    if (late === "reply") settle.resolve({ data: { content: "{}" } });
+    else settle.reject(new Error("Fixture failure"));
+    assert.equal((await pass).status, "stopped");
+    assert.equal(upkeepRuns(ws.state).length, 1, `a late ${late} does not record it again`);
+    assert.equal(ws.upkeep.dailySpendUsd(null), 0.0012, `a late ${late} does not count its spend again`);
+    const reopened = new Workspace(dir, fakeClient().client, () => {});
+    t.after(() => reopened.close());
+    assert.equal(reopened.upkeep.dailySpendUsd(null), 0.0012);
+    for (const state of [reopened.state, readPersistedWorkspace(dir)]) {
+      assert.equal(upkeepRuns(state).length, 1, "there after a restart");
+      const [run] = upkeepRuns(state);
+      assert.deepEqual([run.status, run.ending, run.reason], ["Stopped", "stopped", "cancelled"]);
+      assert.deepEqual([run.usage.input, run.usage.output, run.usage.billing, run.usage.apiCost], [1000, 100, "api", 0.0012]);
+      assert.equal(usageReport(state, { days: 1 }).totals.turns, 1);
+    }
+  }
+});
+
+test("tokens a stopped pass reports while Botkins is still closing are kept on its one run", async (t) => {
+  const { ws, dir, pass, session, settle } = await passInFlight(t);
+  // The app stops upkeep and saves, then waits for the providers before it closes the workspace.
+  ws.upkeep.close();
+  ws.flushSave();
+  assert.equal(upkeepRuns(readPersistedWorkspace(dir)).length, 1, "already saved, in case the wait is cut short");
+  session.emit({ type: "assistant.usage", data: { inputTokens: 500, outputTokens: 50 } });
+  settle.reject(new Error("Fixture abort"));
+  await pass;
+  ws.close();
+  const [run, ...more] = upkeepRuns(readPersistedWorkspace(dir));
+  assert.equal(more.length, 0);
+  assert.equal(run.status, "Stopped");
+  assert.deepEqual([run.usage.input, run.usage.output, run.usage.apiCost], [1500, 150, 0.0018]);
+  assert.equal(ws.upkeep.dailySpendUsd(null), 0.0018);
+});
+
+test("an upkeep pass closed before its prompt is sent gains no usage", async (t) => {
+  const { ws, dir } = setup(t);
+  const runnerFor = ws.runnerFor.bind(ws);
+  let opening, open;
+  const waiting = new Promise((resolve) => (opening = resolve));
+  ws.runnerFor = async (model) => { opening(); await new Promise((resolve) => (open = resolve)); return runnerFor(model); };
+  ws.upkeep.registerPass({ id: "fixture", scopes: ["owner"], model: { provider: "openrouter", model: MODEL.openrouter }, run: async (ctx) => { await ctx.askModel({ prompt: "Fixture" }); return null; } });
+  const pass = ws.upkeep.runPass("fixture", { force: true });
+  await waiting;
+  ws.close();
+  open();
+  assert.equal((await pass).status, "stopped");
+  assert.equal(upkeepRuns(readPersistedWorkspace(dir)).length, 0);
+  for (const run of upkeepRuns(ws.state)) assert.equal(runCost(run) || run.usage.input || run.usage.output, 0);
+  assert.equal(ws.upkeep.dailySpendUsd(null), 0);
+});
+
+test("a run that can't be saved does not keep Botkins from closing", async (t) => {
+  const { ws, pass, settle } = await passInFlight(t);
+  ws.upkeep.saveState = () => { throw Object.assign(new Error("Fixture disk full"), { code: "ENOSPC" }); };
+  ws.close();
+  assert.equal(ws.sqlite.closed, true);
+  settle.resolve({ data: { content: "{}" } });
+  assert.equal((await pass).status, "stopped");
 });
 
 test("a harness's connection name is never taken for a provider", () => {

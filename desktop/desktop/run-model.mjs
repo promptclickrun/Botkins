@@ -43,4 +43,6 @@ export function recordRunUsage(ws, run, event, sessionId) {
   const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, run.model) : wrapped;
   // Its own session, so a plan's speed is never read from another chat's request.
   recordCanvas(run, { sessionId }, null, enriched);
+  // A close ends and saves the run first (Upkeep.close). What its session still reports belongs to it.
+  if (run.finished != null) ws.saveSoon?.();
 }
