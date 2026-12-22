@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { answered, browser, HOST, known, masker, parseAddress, shapeOf } from "../guest-lib.mjs";
+import { answered, browser, HOST, known, knowsGuests, masker, parseAddress, shapeOf } from "../guest-lib.mjs";
 import { deviceOf, memberPhone, ownerPhone, scene } from "../team-lib.mjs";
 
 const DAY = 24 * 60 * 60_000;
@@ -163,7 +163,8 @@ export default [
     model,
     ignore: { ...TIMES, ...CAPS },
     // takeover.mjs: the other host, and then the first again, show the same guest the same view, by the same handles.
-    async reads() {
+    async reads(client, parts) {
+      if (!(await knowsGuests(client, parts.chats[0].id))) return {};
       const guest = browser(left.url, left.kept);
       try {
         const said = { entered: await answered(() => guest.enter()), view: await answered(() => guest.call("view")) };

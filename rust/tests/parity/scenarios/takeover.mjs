@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { exportWorkspaceToJson } from "../../../../desktop/desktop/workspace-sqlite.mjs";
-import { answered, browser, HOST } from "../guest-lib.mjs";
+import { answered, browser, HOST, knowsGuests } from "../guest-lib.mjs";
 
 const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
 const nameOf = (tool) => tool.function.name.replace(/^botkins(?:-[0-9a-f]{16})?_/, "");
@@ -120,12 +120,13 @@ export default [
       await h.sleep(500);
     },
     async reads(client, parts) {
+      const channel = parts.chats.find((one) => one.topic || one.botIds?.length === 2);
+      if (!(await knowsGuests(client, channel.id))) return {};
       const guest = browser(visitor.url, visitor.kept);
       try {
         const entered = await answered(() => guest.enter());
         const view = await answered(() => guest.call("view"));
         assert.ok(view.ok?.view?.messages.length, JSON.stringify({ entered, view }).slice(0, 300));
-        const channel = parts.chats.find((one) => one.topic || one.botIds?.length === 2);
         return { guest: { entered, view }, "the channel's links": await client.call("guestLinks", channel.id) };
       } finally {
         guest.close();
