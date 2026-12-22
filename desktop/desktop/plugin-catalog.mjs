@@ -376,6 +376,8 @@ function listingFromEntry(entry, marketplace) {
   if (!entry || typeof entry !== "object") return null;
   const name = pluginName(entry.name);
   if (!name || !entry.source) return null;
+  // A source Botkins can't read (another Git host, a command to run) would only fail at its review.
+  if (typeof entry.source === "object" && entry.source.source !== "local" && !sourceRepo(entry.source)) return null;
   return {
     id: `${name}@${marketplace.id}`,
     name,
@@ -387,10 +389,11 @@ function listingFromEntry(entry, marketplace) {
 /**
  * Codex's catalog names its plugins and nothing more: what each one is stands in its manifest. An
  * entry with no description, in the catalog's own repository, gets the manifest's. One that can't be
- * read keeps its bare name.
+ * read keeps its bare name; `complete` is false when a later try may do better (a timeout, a rate limit).
  */
 async function describeEntries(entries, catalogSource) {
-  if (catalogSource.type !== "github") return entries;
+  if (catalogSource.type !== "github") return { entries, complete: true };
+  let complete = true;
   const out = [...entries];
   const bare = entries.flatMap((entry, i) => {
     if (!entry || typeof entry !== "object" || entry.description || entry.source?.source !== "local") return [];
@@ -402,14 +405,28 @@ async function describeEntries(entries, catalogSource) {
   }).slice(0, 200);
   const read = async () => {
     for (let next = bare.pop(); next; next = bare.pop()) {
-      const manifest = await fetchJson(githubRawUrl(catalogSource.repo, catalogSource.ref, `${next.path}/.codex-plugin/plugin.json`)).catch(() => null);
+      const url = githubRawUrl(catalogSource.repo, catalogSource.ref, `${next.path}/.codex-plugin/plugin.json`);
+      let bytes;
+      try {
+        bytes = await fetchBytes(url, { json: true, limit: MAX_AGENT_FILE });
+      } catch (error) {
+        if (error.status !== 404 && !error.tooLarge) complete = false;
+        continue;
+      }
+      let manifest;
+      try {
+        manifest = json(bytes, url);
+      } catch {
+        continue;
+      }
       if (typeof manifest?.description !== "string") continue;
-      const about = normalizeMetadata(manifest);
-      out[next.i] = { ...out[next.i], description: about.description.slice(0, 1000), ...(about.keywords && { keywords: about.keywords }), ...(about.author && { author: about.author }) };
+      const author = normalizeAuthor(manifest.author);
+      const keywords = Array.isArray(manifest.keywords) ? manifest.keywords.filter((k) => typeof k === "string" && k.trim()).map((k) => k.trim().slice(0, 40)).slice(0, 12) : [];
+      out[next.i] = { ...out[next.i], description: manifest.description.slice(0, 1000), ...(keywords.length && { keywords }), ...(typeof author === "string" && { author: author.slice(0, 80) }) };
     }
   };
   await Promise.all(Array.from({ length: 8 }, read));
-  return out;
+  return { entries: out, complete };
 }
 
 /** A catalog's agent entry, cut to what is shown and where its file is, or null when it isn't one. */
@@ -680,6 +697,8 @@ function normalizeGithubSource(source, catalogSource) {
   return { type: "url", url: base.toString() };
 }
 
+const tooLarge = () => Object.assign(new Error("Remote plugin content exceeds the download limit."), { tooLarge: true });
+
 async function fetchBytes(url, options = {}) {
   if (!isHttpsUrl(url)) fail("Only HTTPS plugin sources are allowed.");
   const response = await fetch(url, {
@@ -702,13 +721,13 @@ async function fetchBytes(url, options = {}) {
   const limit = options.limit ?? MAX_PLUGIN_BYTES;
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body?.cancel();
-    fail("Remote plugin content exceeds the download limit.");
+    throw tooLarge();
   }
   const chunks = [];
   let total = 0;
   for await (const chunk of response.body ?? []) {
     total += chunk.length;
-    if (total > limit) fail("Remote plugin content exceeds the download limit.");
+    if (total > limit) throw tooLarge();
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks, total);
@@ -1084,7 +1103,7 @@ export class PluginCatalog {
         v2Error = error.message;
       }
     }
-    const entries = await describeEntries(catalogEntries(value), sourceInfo);
+    const { entries, complete } = await describeEntries(catalogEntries(value), sourceInfo);
     const marketplace = {
       id: typeof value?.name === "string" && value.name.trim() ? value.name.trim() : record.id,
       name: record.builtIn
@@ -1098,7 +1117,8 @@ export class PluginCatalog {
       _agentEntries: agentEntries(value),
       _sourceInfo: sourceInfo,
       _catalogPath: catalogPath,
-      _etag: etag,
+      // Without its tag the catalog is read whole next time, with the descriptions that failed.
+      _etag: complete ? etag : undefined,
       _v2: v2,
       _v2Error: v2Error,
     };

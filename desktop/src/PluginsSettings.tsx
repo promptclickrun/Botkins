@@ -191,8 +191,8 @@ export default function PluginsSettings({ state, bots, open, createBot, openSkil
         if (view === "home") {
           setRefreshed((n) => n + 1);
           await refreshApps().catch(() => {});
-        } else if (view === "agents" || view === "hooks" || view === "recipes" || view === "personalities") setRefreshed((n) => n + 1);
-        else if (mode === "browse" && !selection) {
+        } else setRefreshed((n) => n + 1);
+        if (view === "plugins" && mode === "browse" && !selection) {
           const result = await api["plugins.browse"]({ ...(marketplace && { marketplace }), ...(query.trim() && { query: query.trim() }), ...(pageAt && { cursor: pageAt }) });
           if (!marketplace && !query.trim() && !pageAt) setDefaultPluginBrowseCache(state.remote, result);
           setListings(result.plugins); setCursor(result.cursor); setError("");
