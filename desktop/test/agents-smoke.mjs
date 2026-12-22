@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, goHome, home, openChat, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-agents-"));
@@ -33,7 +33,6 @@ try {
   const dialog = page.getByRole("dialog");
   const item = (name) => page.getByRole("menuitem", { name, exact: true });
   const menuFor = (name) => main.getByRole("button", { name: "Options for " + name, exact: true }).click();
-  const nav = (name) => page.locator("aside[aria-label='Side menu']").getByRole("button", { name, exact: true }).click();
   async function shoot(name) {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -46,13 +45,14 @@ try {
   }
 
   await atHome(page);
+  await openPlace(page, "Bots");
   // Every bot is a Botkin with a look of its own, drawn as a picture in its card.
   await page.locator(".botcard .bot-avatar").first().waitFor();
   const pipLook = (await snapshot()).bots[0].look;
   assert.ok(pipLook && typeof pipLook.head === "string" && typeof pipLook.palette === "string", "Pip has a look");
 
   // Create a bot from a template with a chosen character and palette.
-  await page.getByRole("button", { name: "Add bot", exact: true }).click();
+  await page.getByRole("button", { name: "New bot", exact: true }).click();
   await stubTemplate(app);
   await dialog.getByRole("button", { name: /^Start from/ }).click();
   await page.getByRole("button", { name: "Templates", exact: true }).click();
@@ -182,9 +182,9 @@ try {
       look: { head: "muse", palette: "fern" },
     }),
   );
-  // Creation opens the new bot's chat. Return to the directory to edit it.
-  await nav("Inbox");
-  await page.locator(".inbox").getByRole("button", { name: "All bots" }).click();
+  // Creation opens the new bot's chat. Return to the Bots page to edit it.
+  await page.locator(".face-chat .face-head").waitFor();
+  await openPlace(page, "Bots");
   await main.getByRole("button", { name: "Options for Quill", exact: true }).waitFor();
 
   // Pin.
@@ -211,9 +211,10 @@ try {
   await item("Hide").click();
   await expect.poll(async () => (await bot("Quill")).hidden).toBe(true);
   await expect(main.getByRole("button", { name: "Options for Quill", exact: true })).toHaveCount(0);
-  await expect(page.locator("aside .botnav-item", { hasText: "Quill" })).toHaveCount(0);
-  // On Home the bots' search and filters wait behind one button.
-  await main.getByRole("button", { name: "Bot tools", exact: true }).click();
+  await goHome(page);
+  await expect(page.locator(".face-band", { hasText: "Ranger" })).toHaveCount(1);
+  await expect(page.locator(".face-band", { hasText: "Quill" })).toHaveCount(0);
+  await openPlace(page, "Bots");
   await main.getByRole("button", { name: "Hidden · 1" }).first().click();
   await menuFor("Quill");
   await item("Show").click();
@@ -227,7 +228,7 @@ try {
   await main.locator(".botcard-wrap", { hasText: "Quill" }).locator(".botbadge", { hasText: "Primary" }).waitFor();
   await expect(main.locator(".botcard-wrap").first()).toContainText("Quill");
 
-  // Chats for the Chats page and the bot page.
+  // Chats for the bot page.
   const [c1, c2] = await page.evaluate(async (id) => [
     await window.botkins.createChat(id),
     await window.botkins.createChat(id),
@@ -242,7 +243,7 @@ try {
   // Open the same Studio from the bot's settings.
   await menuFor("Ranger");
   await item("Bot page").click();
-  await main.getByRole("heading", { name: "Ranger", level: 1 }).waitFor();
+  await expect(main.locator(".bot-profile h1")).toHaveText("Ranger");
   await main.locator(".profile-portrait .bot-avatar").waitFor();
   await shoot("bot-page-top");
   // Bot Studio opens on the saved look and saves a new palette straight to the bot.
@@ -271,10 +272,9 @@ try {
   await expect(main.locator(".profile-chats .chatrow")).toHaveCount(live.length);
   await shoot("bot-page");
 
-  // Chats: rename, archive, restore, unread.
-  await nav("Threads");
-  await main.locator(".rowwrap .unread-dot").first().waitFor();
-  const row = (title) => main.locator(".rowwrap", { hasText: title });
+  // Chats on the bot's page: rename, archive, restore, unread.
+  await main.locator(".profile-chats .rowwrap .unread-dot").first().waitFor();
+  const row = (title) => main.locator(".profile-chats .rowwrap", { hasText: title });
   const titleOf = async (id) => (await snapshot()).chats.find((c) => c.id === id).title;
   const first = await titleOf(c1);
   await row(first).getByRole("button", { name: "Chat options" }).click();
@@ -286,16 +286,17 @@ try {
   await item("Archive").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(true);
   await expect(row("Source review")).toHaveCount(0);
-  // The view picker over the list opens a menu of views.
-  const showView = async (name) => {
-    await main.getByRole("button", { name: /^Show chats:/ }).click();
-    await page.getByRole("menu", { name: "Show chats" }).getByRole("menuitemradio", { name: new RegExp("^" + name + "\\b") }).click();
-  };
-  await showView("Archived");
-  await row("Source review").getByRole("button", { name: "Chat options" }).click();
+  // The list counts archived chats. An archived chat's own menu restores it.
+  const archived = (await snapshot()).chats.filter((c) => c.botId === ranger.id && c.archived).length;
+  await expect(main.locator(".profile-chats .group-label small")).toContainText("· " + archived + " archived");
+  await openChat(app, c1);
+  await expect(main.locator(".chathead h2")).toHaveText("Source review");
+  await main.locator(".chathead").getByRole("button", { name: "Chat options" }).click();
   await item("Restore").click();
   await expect.poll(async () => (await snapshot()).chats.find((c) => c.id === c1).archived).toBe(false);
-  await showView("All");
+  // An empty chat is archived again when it is left, unless it holds a draft.
+  await page.getByRole("combobox", { name: "Message", exact: true }).fill("Check the dates");
+  await main.getByRole("button", { name: "Back to Ranger", exact: true }).click();
   await row("Source review").waitFor();
   await shoot("chats");
 

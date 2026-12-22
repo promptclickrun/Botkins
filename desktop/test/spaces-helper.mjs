@@ -1,42 +1,41 @@
 // For smokes that go to Today or to its Feed, Ideas and Goals. On a computer with Spaces
-// ("spaces-v1") each of the four is a space in the list of spaces, which the side column shows once
-// Spaces is open; on one without them Today is a place, and the other three are tabs on its page.
+// ("spaces-v1") the Spaces page, which search opens, has them. A computer that lists its spaces' apps
+// shows Today's panels there as a gallery, each opened by itself (openApp), with Feed, Ideas and Goals
+// below. On one without Spaces, Today is a page of its own, and the other three are tabs on it.
 
-import { pinPlaces } from "./welcome-helper.mjs";
+import { search } from "./welcome-helper.mjs";
 
-const places = (page) => page.getByRole("navigation", { name: "Workspace" });
-const spaces = (page) => page.getByRole("navigation", { name: "Spaces" });
-
-/**
- * Whether the computer has Spaces. Asked of the app: a new side menu shows no space, the list of
- * spaces is in the side column once Spaces is open.
- */
+/** Whether the computer has Spaces. Asked of the app: Home shows no space. */
 export const showsSpaces = (page) => page.evaluate(async () => Array.isArray((await window.botkins.snapshot()).spaces));
 
-/**
- * Opens Spaces with the list of spaces showing in the side column. Spaces is a tile on the All page
- * of a new menu, so it is pinned first, and a folded side column is opened.
- */
+/** The Spaces page, with every space the person can open. */
 export async function openSpaces(page) {
-  if (await spaces(page).count()) return;
-  await pinPlaces(page, "Spaces");
-  await page.evaluate(() => window.botkins.setPreferences({ sidebar: { collapsed: false } }));
-  await places(page).getByRole("button", { name: "Spaces", exact: true }).click();
-  await spaces(page).waitFor();
+  await search(page, "Spaces");
+  await page.getByRole("region", { name: "Spaces", exact: true }).waitFor();
 }
 
-/** Opens one of the person's pinned spaces by its name. */
+/** Opens one of the person's spaces by its name. */
 export async function openSpace(page, name) {
   await openSpaces(page);
-  await spaces(page).getByRole("button", { name, exact: true }).click();
-  await page.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
+  const row = page.locator(".all-spaces .space-row", { has: page.getByText(name, { exact: true }) });
+  await row.or(page.locator(".all-spaces .chip-row").getByRole("button", { name, exact: true })).first().click();
+  // Feed, Ideas and Goals name their board like the page that holds it.
+  await page.getByRole("region", { name, exact: true }).first().waitFor();
 }
 
-/** Opens Today: the owner's Today space, or the Today place (a tile on the All page of a new menu, so pinned first). */
+/** Opens one app or panel from the gallery on the Spaces page. */
+export async function openApp(page, title) {
+  await openSpaces(page);
+  await page.locator(".all-spaces").getByRole("button", { name: "Open " + title, exact: true }).click();
+}
+
+/** Where Today's panels are: the gallery on the Spaces page, the owner's Today space, or the Today page. */
 export async function openToday(page) {
-  if (await showsSpaces(page)) return openSpace(page, "Today");
-  await pinPlaces(page, "Today");
-  await places(page).getByRole("button", { name: "Today", exact: true }).click();
+  const spaces = await page.evaluate(async () => (await window.botkins.snapshot()).spaces);
+  if (spaces?.some((space) => space.apps)) return openSpaces(page);
+  if (spaces) return openSpace(page, "Today");
+  await search(page, "Today");
+  await page.getByRole("region", { name: "Today", exact: true }).waitFor();
 }
 
 /** Opens Feed, Ideas or Goals: that space, or that tab of the Today page's board. */

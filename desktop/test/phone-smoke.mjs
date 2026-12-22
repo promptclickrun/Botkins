@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { agree, b64u, box, cleanCode, hkdf, INFO, newKeyPair, open, random, seal, seqNonce, unb64u, unbox, CIPHER } from "../desktop/link/crypto.mjs";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openPlace, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 import { pair } from "../desktop/remote/link-client.mjs";
 import { seedApp } from "./starter.mjs";
 import { freePort } from "./free-port.mjs";
@@ -51,7 +51,7 @@ try {
   assert.equal(await app.evaluate(() => !!process.versions.electron), true);
 
   // ---- Settings › Phone: on, then a code.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Devices", exact: true }).click();
   await settings.getByRole("button", { name: /^Phone\b/ }).click();

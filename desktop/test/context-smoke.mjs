@@ -1,4 +1,5 @@
-// Smoke for the chat header's context details popup and the bot avatar beside its name on each reply.
+// Smoke for the bot avatar beside its name on each reply, and the chat header's context details popup in a
+// project's workspace: a chat on its own page has its context in the bot's profile (src/face/face.css).
 // Seeds a chat with context and usage data. Set CONTEXT_SHOTS to a folder to save screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openChat, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 import { openWork } from "./work-pane-helper.mjs";
 
@@ -25,8 +26,9 @@ const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
 const bot = ws.bots[0];
 const chatId = randomUUID(), r1 = randomUUID(), r2 = randomUUID(), now = Date.now();
+ws.projects = [{ id: "p-context", name: "Context project", description: "", color: "teal", folders: [], todos: [], lastUsed: now, createdAt: now }];
 ws.chats.unshift({
-  id: chatId, botId: bot.id, title: "Context check", time: now, established: false,
+  id: chatId, botId: bot.id, projectId: "p-context", title: "Context check", time: now, established: false,
   context: { current: 48200, limit: 128000, system: 9100, tools: 21400, conversation: 16800, messages: 6, updatedAt: now,
     cache: { status: "warm", expiresAt: now + 3600000, ttlObserved: "1h", ttlRequestedMs: 3600000 } },
   messages: [
@@ -58,7 +60,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await resize(1440, 900);
   await atHome(page);
-  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
+  await openChat(app, chatId);
   // Each reply shows the bot's avatar beside its name.
   const replies = page.locator("article.assistant");
   await expect(replies).toHaveCount(2);
@@ -66,6 +68,21 @@ try {
     await expect(replies.nth(i).locator("b.speaker .bot-avatar").first()).toBeVisible();
     await expect(replies.nth(i).locator("b.speaker")).toContainText(bot.name);
   }
+  const wide = await page.evaluate(() => {
+    const width = selector => document.querySelector(selector).getBoundingClientRect().width;
+    const column = width(".chat-column");
+    return column > width(".chat-main") * .89 && Math.abs(width(".composewrap .composer-shell") - column) < 2 &&
+      width(".md-table") > width("article.assistant .md p");
+  });
+  assert.ok(wide, "the thread and composer use the chat's width");
+  // The same thread in its project, with the chat side as wide as it goes.
+  await search(page, "Projects");
+  await page.locator(".record-row", { hasText: "Context project" }).click();
+  const studio = page.locator(".project-workspace");
+  await studio.getByRole("tab", { name: "Threads" }).click();
+  await studio.getByRole("tabpanel", { name: "Threads" }).getByRole("button", { name: /Context check/ }).click();
+  await expect(replies).toHaveCount(2);
+  await studio.getByRole("separator", { name: "Resize project chat" }).press("End");
   // The meter opens the details popup with the window's makeup and token use.
   await page.getByRole("button", { name: /Context window: 38% used/ }).click();
   const popup = page.getByRole("dialog", { name: "Context window details" });
@@ -74,21 +91,19 @@ try {
     await expect(popup).toContainText(text);
   const layout = () => page.evaluate(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
-    const chat = rect(".chat-main"), column = rect(".chat-column"), panel = rect(".context-details"), composer = rect(".composewrap");
+    const chat = rect(".chat-main"), panel = rect(".context-details"), composer = rect(".composewrap");
     const action = rect(".cd-buttons button:last-child");
     return {
-      width: column.width, popup: panel.width, gap: composer.top - panel.bottom,
+      width: chat.width, popup: panel.width, gap: composer.top - panel.bottom,
       fits: document.querySelector(".cd-body").scrollWidth <= document.querySelector(".cd-body").clientWidth,
       inside: panel.left >= chat.left && panel.right <= chat.right && panel.top >= rect(".chathead").bottom,
       reachable: !!document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2)?.closest(".cd-buttons"),
       columns: rect(".cd-budget-card").right < rect(".cd-cost").left,
-      wide: column.width > chat.width * .89 && Math.abs(rect(".composewrap .composer-shell").width - column.width) < 2 &&
-        rect(".md-table").width > rect("article.assistant .md p").width,
     };
   });
   const full = await layout();
   console.log("Wide thread", full);
-  assert.ok(full.wide && full.popup >= 640 && full.columns && full.inside && full.reachable && full.gap >= 8);
+  assert.ok(full.popup >= 640 && full.columns && full.inside && full.reachable && full.gap >= 8);
   if (shots)
     for (const theme of ["light", "dark"]) {
       await page.evaluate((theme) => window.botkins.setPreferences({ appearance: { theme } }), theme);
@@ -107,6 +122,8 @@ try {
   await resize(800, 560);
   await expect.poll(() => picker.evaluate(el => el.offsetWidth < 800 && el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
+  // A narrow workspace keeps the chat in a drawer.
+  await studio.getByRole("button", { name: "Show project chat" }).click();
   const input = page.getByRole("combobox", { name: "Message", exact: true });
   await input.fill("Draft line\n".repeat(12));
   await page.locator(".context-open").click();
@@ -125,8 +142,9 @@ try {
   await openWork(page, "Artifacts");
   await page.locator(".context-open").click();
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true });
-  await resize(1440, 560);
-  await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(560);
+  // The workspace's bars take part of the height, so this is as short a chat as 560px gives a page of its own.
+  await resize(1440, 680);
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(680);
   console.log("Short split pane", await layout());
   await expect.poll(async () => (await layout()).gap).toBeGreaterThanOrEqual(8);
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true, fits: true });

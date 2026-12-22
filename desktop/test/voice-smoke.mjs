@@ -13,12 +13,12 @@
 // No real speech provider, no relay, nothing outside this computer.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { goHome, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { starterBots } from "./starter.mjs";
+import { goHome, openBot, openPlace, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { readPersistedWorkspaceText, starterBots } from "./starter.mjs";
 
 const KEY = "sk-voice-smoke-NOT-A-REAL-KEY-0123456789";
 const SPOKEN = "water the roses at six";
@@ -101,14 +101,13 @@ try {
   await signedInAs(app);
   page = await skipWelcome(page);
   await page.reload();
-  // Set up, the workspace opens on its primary bot's chat; this smoke starts on Home.
   await goHome(page);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const entry = () => page.getByRole("combobox", { name: "Message", exact: true });
   const voice = () => page.evaluate(() => window.botkins.voiceSettings());
 
   // ---- Settings › Voice opens, shows its sections, and saves a choice.
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Voice", exact: true }).click();
   for (const title of ["Dictation", "Reading aloud", "Live voice", "Keys and servers"]) await expect(settings.locator(".voice-feature-row", { hasText: title })).toBeVisible();
@@ -134,7 +133,7 @@ try {
   const pageText = await page.content();
   const inputs = await page.evaluate(() => [...document.querySelectorAll("input, textarea")].map((el) => el.value).join("\n"));
   const visible = JSON.stringify([await voice(), await page.evaluate(() => window.botkins.snapshot())]);
-  for (const [where, text] of [["page", pageText], ["fields", inputs], ["the app's state", visible], ["the workspace file", readFileSync(join(dir, "data", "workspace.json"), "utf8")]])
+  for (const [where, text] of [["page", pageText], ["fields", inputs], ["the app's state", visible], ["the workspace file", readPersistedWorkspaceText(join(dir, "data"))]])
     assert.ok(!text.includes(KEY) && !text.includes(KEY.slice(3, 20)), "the key is not in " + where);
   // The stand-in server takes the place of OpenAI's address (a plain address is allowed for this computer).
   // A key is kept with the address it was given for: the change of address removes the saved key,
@@ -168,7 +167,8 @@ try {
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 
-  // ---- The composer on Home: Live Voice while empty, Send once there is text.
+  // ---- The composer in Pip's Main chat: Live Voice while empty, Send once there is text.
+  await openBot(page, "Pip");
   await expect(button("Live voice")).toBeVisible();
   await expect(button("Send message")).toHaveCount(0);
   await entry().fill("hello");

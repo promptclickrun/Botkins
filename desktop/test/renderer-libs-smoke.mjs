@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { starterBots } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-renderer-libs-smoke-"));
@@ -37,8 +37,10 @@ try {
   await shot(page, "renderer-libs-mesh");
 
   // Glisse controls: the Settings switches are Glisse's, and one press flips one.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const switches = page.getByRole("dialog", { name: "Settings" }).locator(".lg-switch");
+  await openPlace(page, "Settings");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Appearance", exact: true }).click();
+  const switches = settings.locator(".lg-switch");
   await switches.first().waitFor({ timeout: 20000 });
   const count = await switches.count();
   assert.ok(count > 0, "Settings shows Glisse switches");

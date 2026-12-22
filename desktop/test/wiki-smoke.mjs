@@ -11,8 +11,8 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, pinPlaces, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { seedApp } from "./starter.mjs";
+import { atHome, goHome, openChat, openPlace, search, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { readPersistedWorkspace, seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-wiki-ui-"));
 const dataDir = join(dir, "app");
@@ -27,7 +27,6 @@ let app, page;
 
 const file = (path) => readFileSync(join(wikiDir, ...path.split("/")), "utf8");
 const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
-const sidebar = (name) => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name, exact: true });
 const wikiNav = () => page.getByRole("navigation", { name: "Wiki", exact: true });
 const article = () => page.locator(".wiki-article");
 const crumbs = () => page.getByRole("navigation", { name: "Breadcrumb" });
@@ -61,6 +60,13 @@ async function launch() {
   page = await skipWelcome(page);
   await atHome(page);
   await size(1190, 830);
+}
+/** The Wiki's Home, by search. From Home, because the message box and the page editor keep Ctrl+K for links. */
+async function openWiki() {
+  await goHome(page);
+  await search(page, "Wiki");
+  await expect(page.locator(".shell")).toHaveAttribute("data-page", "Wiki");
+  await page.locator(".wiki-home").waitFor();
 }
 /** Opens a page from the Wiki side menu: its section, then its title. */
 async function openFromNav(section, title) {
@@ -162,10 +168,8 @@ try {
   await save("playbooks/round-trip.md", ROUND);
 
   // ---- Home: sections, recent pages and the offer for records without a page.
-  // The Wiki is a tile on the All page of a new menu: pinned, it is a place on the side menu.
-  await pinPlaces(page, "Wiki");
-  await sidebar("Wiki").click();
-  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Wiki", exact: true })).toHaveAttribute("aria-current", "page");
+  await openWiki();
+  await expect(page.getByRole("region", { name: "Wiki", exact: true })).toBeVisible();
   await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
   const sectionNames = ["Goals", "Meetings", "People", "Playbooks", "Projects"];
   for (const name of sectionNames) await expect(wikiNav().getByRole("button", { name: new RegExp("^" + name + " \\d+ pages?$") })).toBeVisible();
@@ -273,7 +277,7 @@ try {
   await typeAtEnd("My note.");
   const before = await page.evaluate(() => window.botkins.wikiPage("projects/acme-corp.md"));
   await save("projects/acme-corp.md", before.content + "\nA bot's note.\n", before.base);
-  await expect(page.getByRole("status").filter({ hasText: "changed somewhere else" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "This page changed while you were editing." })).toBeVisible();
   await expect(editorBox()).not.toContainText("A bot's note.");
   await button("Save").click();
   const conflict = page.getByRole("alert").filter({ hasText: "Someone else changed this page" });
@@ -287,7 +291,7 @@ try {
   await typeAtEnd("Second note.");
   const now = await page.evaluate(() => window.botkins.wikiPage("projects/acme-corp.md"));
   await save("projects/acme-corp.md", now.content + "\nThe bot again.\n", now.base);
-  await expect(page.getByRole("status").filter({ hasText: "changed somewhere else" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "This page changed while you were editing." })).toBeVisible();
   await button("Save").click();
   await button("Load the new version", page.getByRole("alert")).click();
   await expect(editorBox()).toContainText("The bot again.");
@@ -298,15 +302,22 @@ try {
   // ---- Unsaved changes are guarded when leaving.
   await startEditing();
   await typeAtEnd("Not kept.");
-  await sidebar("Home").click();
   const discard = page.getByRole("dialog", { name: "Discard your changes?" });
+  await openPlace(page, "Bots");
   await button("Cancel", discard).click();
+  await expect(discard).toHaveCount(0);
   await expect(editorBox()).toContainText("Not kept.");
-  await wikiNav().getByRole("button", { name: "Main", exact: true }).click();
-  await button("Discard", page.getByRole("dialog", { name: "Discard your changes?" })).click();
+  // Search from outside the editor, where Ctrl+K makes a link.
+  await button("Menu").focus();
+  await search(page, "Tasks");
+  await button("Cancel", discard).click();
+  await expect(discard).toHaveCount(0);
+  await expect(editorBox()).toContainText("Not kept.");
+  await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
+  await button("Discard", discard).click();
   await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
   assert.ok(!file("projects/acme-corp.md").includes("Not kept."));
-  console.log("Leaving with unsaved changes asks first, from the app's sidebar and inside the Wiki.");
+  console.log("Leaving with unsaved changes asks first, from the menu, from search and inside the Wiki.");
 
   // ---- A new page from its section's template.
   await button("New page", page.locator(".wiki-nav-foot")).click();
@@ -425,9 +436,9 @@ try {
   // ---- The project record opens from Related.
   await openFromNav("Projects", "Acme Corp");
   await related().getByRole("button", { name: /Acme Corp/ }).click();
-  await expect(page.getByRole("heading", { name: "Acme Corp", level: 1 })).toBeVisible();
-  await expect(page.locator(".project-menu")).toBeVisible();
-  await sidebar("Wiki").click();
+  await expect(page.locator(".project-workspace").getByRole("heading", { name: "Acme Corp", level: 1 })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Project sections" })).toBeVisible();
+  await openWiki();
 
   // ---- Export…: a project and what is related, as Markdown files, a web page and a PDF.
   const exports = join(dir, "exports");
@@ -540,7 +551,7 @@ try {
   await button("Done", exported()).click();
   console.log("Export as PDF: the file starts with %PDF.");
   // The whole wiki from Home, and One page with search.
-  await wikiNav().getByRole("button", { name: "Main", exact: true }).click();
+  await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
   await button("Export…", page.locator(".wiki-home-head")).click();
   await expect(exportDialog().getByRole("radio", { name: "Whole wiki" })).toHaveAttribute("aria-checked", "true");
   await exportDialog().getByRole("radio", { name: "One page" }).click();
@@ -556,8 +567,7 @@ try {
   await button("Done", exported()).click();
   console.log("Export the whole wiki from Home: the archive holds the whole wiki folder; One page finds a page by search.");
 
-  // ---- The smallest window. With the side menu as icons (the usual menu) the Wiki has room for its
-  // menu beside the page.
+  // ---- The smallest window: the Wiki has room for its menu beside the page.
   await size(760, 560);
   await page.waitForTimeout(250);
   await shot("home-min");
@@ -566,17 +576,22 @@ try {
   await openFromNav("Projects", "Acme Corp");
   await expect(wikiNav()).toBeVisible();
   await expect(button("All pages")).toBeHidden();
-  // Its rows and the breadcrumb keep their own sizes beside the rail of icons.
+  // Its rows and the breadcrumb keep their own sizes.
   const navRow = await wikiNav().locator(".wiki-nav-item").first().boundingBox();
   assert.ok(navRow.width > 150, "the Wiki's menu rows are squeezed: " + navRow.width);
   const crumb = await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Projects", exact: true }).boundingBox();
   assert.ok(crumb.height < 40, "the breadcrumb wraps: " + crumb.height);
   overflow = await page.evaluate(() => document.querySelector(".wiki-main").scrollWidth > document.querySelector(".wiki-main").clientWidth + 1);
   assert.equal(overflow, false, "the page never scrolls sideways at 760×560 beside the Wiki's menu");
-  await shot("page-min-icons");
-  // With the side menu open there is room for one: the menu or the page, and Related under the page.
-  await button("Expand side menu").click();
-  await page.waitForTimeout(250);
+  await shot("page-min-nav");
+  // A Wiki narrower than 640 px has room for one: the menu or the page, and Related under the page.
+  const minimum = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const previous = win.getMinimumSize();
+    win.setMinimumSize(600, 560);
+    win.setSize(620, 560);
+    return previous;
+  });
   await expect(wikiNav()).toBeHidden();
   await expect(button("All pages")).toBeVisible();
   const box = await related().boundingBox();
@@ -587,19 +602,19 @@ try {
   await shot("edit-min");
   await button("Cancel").click();
   overflow = await page.evaluate(() => document.querySelector(".wiki-main").scrollWidth > document.querySelector(".wiki-main").clientWidth + 1);
-  assert.equal(overflow, false, "the page never scrolls sideways at 760×560");
+  assert.equal(overflow, false, "the page never scrolls sideways at 620×560");
   await button("All pages").click();
   await expect(wikiNav()).toBeVisible();
-  await button("Collapse side menu").click();
   await size(1190, 830);
-  console.log("At 760×560 the Wiki shows its menu beside a page with the side menu as icons, and its menu or a page (All pages to go back, Related under the page) with the side menu open.");
+  await app.evaluate(({ BrowserWindow }, minimum) => BrowserWindow.getAllWindows()[0].setMinimumSize(...minimum), minimum);
+  console.log("At 760×560 the Wiki shows its menu beside a page; at 620×560 its menu or a page (All pages to go back, Related under the page).");
 
   // ---- "Ask about this page" opens a chat with the page as a draft mention.
   await openFromNav("Projects", "Acme Corp");
   await button("Ask about this page").click();
   const entry = page.getByRole("combobox", { name: "Message", exact: true });
   await expect(entry).toHaveValue("#Acme Corp ");
-  await expect(page.locator(".composer-shell").getByRole("list", { name: "Mentions" })).toHaveText("Acme Corp");
+  await expect(page.locator(".composer-editor .prompt-tag")).toHaveText("#Acme Corp");
   const askChat = (await page.evaluate(() => window.botkins.snapshot())).chats[0].id;
 
   // ---- "#" lists wiki pages; picking one sends a wiki mention.
@@ -613,7 +628,7 @@ try {
   await entry.fill("");
   await entry.focus();
   await page.keyboard.type("compare with #Fabri");
-  const menu = page.getByRole("listbox", { name: "Mention a project, wiki page or file" });
+  const menu = page.getByRole("listbox", { name: "Mention a project, epic, task, wiki page or file" });
   await expect(menu.getByRole("group", { name: "Wiki" }).getByRole("option")).toHaveText([/Fabrikam.*Projects/]);
   if (shots) {
     for (const mode of ["light", "dark"]) {
@@ -633,10 +648,10 @@ try {
   const [sent] = await app.evaluate(() => globalThis.__sent);
   assert.equal(sent.id, askChat);
   assert.deepEqual(sent.options.mentions, [{ kind: "wiki", path: "projects/fabrikam.md" }]);
-  console.log("Ask about this page drafts #Acme Corp with its chip; # lists Fabrikam under Wiki and Send passes { kind: wiki, path }.");
+  console.log("Ask about this page drafts #Acme Corp as a tag; # lists Fabrikam under Wiki and Send passes { kind: wiki, path }.");
 
   // ---- Home's "Tidy the wiki" opens a chat with the primary bot and a prepared message, not sent.
-  await sidebar("Wiki").click();
+  await openWiki();
   await button("Tidy the wiki Find gaps, conflicts and stale facts").click();
   await expect(page.locator(".chathead h2")).toHaveText("Pip");
   await expect(entry).toHaveValue(/^Please tidy the wiki: /);
@@ -646,8 +661,10 @@ try {
   // ---- A sent message's wiki chip opens the page.
   await app.close();
   app = undefined;
-  const workspace = join(dataDir, "data", "workspace.json");
-  const data = JSON.parse(readFileSync(workspace, "utf8"));
+  // The app keeps the workspace in workspace.db; seed it as a file again, which the next launch takes in.
+  const stored = join(dataDir, "data");
+  const data = readPersistedWorkspace(stored);
+  for (const name of readdirSync(stored)) if (name.startsWith("workspace.db") || name.startsWith("workspace.json.migrated")) rmSync(join(stored, name));
   const chat = data.chats.find((c) => c.id === askChat);
   chat.title = "Fabrikam notes";
   // The send above went to a stand-in, so the chat had no message when it was left, and leaving archived it.
@@ -656,10 +673,10 @@ try {
     { role: "user", text: "What do we know about #Fabrikam?", time: Date.now() - 60000, mentions: [{ kind: "wiki", path: "projects/fabrikam.md", label: "Fabrikam" }] },
     { role: "assistant", text: "They met us at Ignite.", time: Date.now() - 50000 },
   ];
-  writeFileSync(workspace, JSON.stringify(data));
+  writeFileSync(join(stored, "workspace.json"), JSON.stringify(data));
   await launch();
-  await sidebar("Chats").click();
-  await page.locator("main").getByText("Fabrikam notes").first().click();
+  await openChat(app, askChat);
+  await expect(page.locator(".chathead h2")).toHaveText("Fabrikam notes");
   const chips = page.locator("article.user").first().getByRole("list", { name: "Mentions" });
   await expect(chips.getByRole("listitem")).toHaveText(["Fabrikam"]);
   await expect(chips.getByRole("listitem")).toHaveAttribute("title", "Wiki page · Fabrikam");
@@ -690,7 +707,7 @@ try {
   await app.close();
   assert.ok(!file("projects/fabrikam.md").includes("Typed just before quitting."), "closing does not save by itself");
   await launch();
-  await sidebar("Wiki").click();
+  await openWiki();
   const draft = page.getByRole("status").filter({ hasText: "You have unsaved changes to “Fabrikam”" });
   await expect(draft).toBeVisible();
   await shot("draft");
@@ -708,14 +725,14 @@ try {
   await page.waitForTimeout(450);
   await app.close();
   await launch();
-  await sidebar("Wiki").click();
+  await openWiki();
   const again = page.getByRole("status").filter({ hasText: "You have unsaved changes to “Fabrikam”" });
   await button("Discard", again).click();
   await expect(again).toHaveCount(0);
   await app.close();
   await launch();
-  await sidebar("Wiki").click();
-  await expect(page.getByRole("heading", { name: "Wiki", exact: true, level: 1 })).toBeVisible();
+  await openWiki();
+  await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
   await expect(page.getByText("You have unsaved changes")).toHaveCount(0);
   assert.ok(!file("projects/fabrikam.md").includes("A second draft."));
   console.log("Quitting with unsaved edits keeps a draft: Restore reopens the editor on it and Save writes it; Discard removes it.");

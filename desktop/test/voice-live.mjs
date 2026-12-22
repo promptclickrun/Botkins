@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
 import { agree, b64u, box, cleanCode, hkdf, INFO, newKeyPair, open, random, seal, seqNonce, unb64u, unbox } from "../desktop/link/crypto.mjs";
-import { skipWelcome } from "./welcome-helper.mjs";
+import { atHome, search, skipWelcome } from "./welcome-helper.mjs";
 import { createSources } from "./fixtures/sources.mjs";
 import { seedApp } from "./starter.mjs";
 
@@ -96,7 +96,8 @@ async function launch(name, sound) {
   const settings = await page.evaluate(() => window.botkins.voiceSettings());
   assert.deepEqual(settings.providers.codex, { available: true, signedIn: true }, "Codex is installed and signed in to ChatGPT here");
   // A chat with Pip, open in the window, as a person opens one.
-  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await atHome(page);
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
   await page.locator(".chathead").getByRole("heading", { name: "Pip", exact: true }).waitFor();
   const chatId = (await snap()).chats[0].id;
