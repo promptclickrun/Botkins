@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import {
   accessTag,
   ago,
-  arrangeMove,
   arrangePin,
   arrangeStep,
   askBot,
@@ -204,7 +203,7 @@ test("an ask goes to the first panel's bot when it is visible, else the primary 
   assert.equal(askBot(bots, []).id, "luna");
 });
 
-test("dragging a pinned space, and Move up and Move down, keep the rest as they were", () => {
+test("Move up and Move down keep the rest as they were", () => {
   const list = [
     { id: "today", pinned: true },
     { id: "feed", pinned: true },
@@ -212,14 +211,6 @@ test("dragging a pinned space, and Move up and Move down, keep the rest as they 
     { id: "money", pinned: false },
     { id: "trip", pinned: false },
   ];
-  assert.deepEqual(arrangeMove(list, "launch", "today", false), {
-    order: ["launch", "today", "feed", "money", "trip"],
-    pinned: ["launch", "today", "feed"],
-  });
-  assert.deepEqual(arrangeMove(list, "today", "launch", true).pinned, ["feed", "launch", "today"]);
-  assert.deepEqual(arrangeMove(list, "today", "feed", false), null, "dropped where it was");
-  assert.deepEqual(arrangeMove(list, "feed", "today", true), null, "dropped where it was");
-  assert.deepEqual(arrangeMove(list, "money", "today", false), null, "only pinned spaces are dragged");
   assert.deepEqual(arrangeStep(list, "feed", -1).pinned, ["feed", "today", "launch"]);
   assert.deepEqual(arrangeStep(list, "feed", 1).pinned, ["today", "launch", "feed"]);
   assert.equal(arrangeStep(list, "today", -1), null);

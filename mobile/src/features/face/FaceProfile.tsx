@@ -138,7 +138,8 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 /** Everything of this bot's that waits, decisions first: the same items its band and Main show. */
 function Decisions({ bot }: { bot: Bot }) {
   const leave = useLeave();
-  const waiting = useFaceAttention().attentionFor(bot.id).length > 0;
+  const { attentionFor, dismissedFor } = useFaceAttention();
+  const waiting = attentionFor(bot.id).length + dismissedFor(bot.id).length > 0;
   return waiting ? <Section label="Waiting for you"><FaceAttention bot={bot} leave={leave} /></Section> : null;
 }
 

@@ -318,10 +318,7 @@
 }
 .face-head .face-head-avatar {
   all: unset;
-  position: absolute;
-  left: 50%;
-  top: 10px;
-  translate: -50% 0;
+  margin-left: auto;
   width: 64px;
   height: 64px;
   display: grid;
@@ -349,9 +346,8 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  top: 16px;
+  min-width: 0;
   width: auto;
-  max-width: calc(100% - 400px);
   height: 52px;
   padding: 0 14px 0 6px;
   border-radius: 26px;
@@ -388,17 +384,60 @@
 .face-head .chathead-back {
   translate: 8px 0;
 }
-/* A narrow chat has no room between its controls: the name goes under them. */
+/* The face stands in line with the header's controls, and a name takes the room they leave, so neither
+   covers the other. It goes to the exact middle where there is room on both sides for the widest
+   controls: three round buttons, or also one with words on it (a review, todos, a goal). */
 .face-chat .chat-main {
   container: face-chat / inline-size;
 }
+@container face-chat (min-width: 461px) {
+  .face-head:not(:has(> .named, .studio-review-button, .chat-todos, .goal-capsule)) .face-head-avatar {
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+  }
+}
+@container face-chat (min-width: 681px) {
+  .face-head:not(:has(.studio-review-button, .chat-todos, .goal-capsule)) .face-head-avatar {
+    position: absolute;
+    left: 50%;
+    max-width: calc(100% - 400px);
+    translate: -50% 0;
+  }
+}
 @container face-chat (max-width: 680px) {
   .face-head .face-head-avatar.named {
-    max-width: calc(100% - 270px);
     padding-inline: 4px;
   }
   .face-head-name {
     font-size: calc(15px * var(--text-scale));
+  }
+  .studio-review-more,
+  :root .conversation[data-work="split"] .face-head:has(.studio-review-button) .chathead-work {
+    display: none;
+  }
+}
+/* A chat this narrow has work open beside it. The pane has its own Close, and ⋯ opens the model. */
+@container face-chat (max-width: 460px) {
+  .face-chat .chathead.face-head:not(.worker-head) {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .face-head:not(.worker-head) .chathead-back {
+    translate: none;
+  }
+  :root .conversation[data-work="split"] .face-head :is(.face-model, .chathead-work) {
+    display: none;
+  }
+}
+@container face-chat (max-width: 400px) {
+  .face-head:has(.studio-review-button) .face-head-name,
+  .studio-review-button > span {
+    display: none;
+  }
+  .face-head .studio-review-button {
+    width: 44px;
+    padding: 0;
   }
 }
 /* A worker's thread: the same floating row, its own marks. */
@@ -414,6 +453,11 @@
 }
 /* The Studio's task review, in the header's own shape. */
 .face-head .studio-review-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
   min-height: 44px;
   padding: 0 16px;
   border-radius: 999px;
@@ -449,6 +493,7 @@
   outline-offset: 2px;
 }
 .face-head .chathead-tools {
+  flex: none;
   margin-left: auto;
   display: flex;
   align-items: center;

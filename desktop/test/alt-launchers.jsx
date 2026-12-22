@@ -17,7 +17,6 @@ import "../src/ui/liquid-glass/liquid-glass.css";
 import "../src/ui.css";
 import "../src/shell.css";
 import "../src/face/face.css";
-import "../src/redo.css";
 import "../src/desk/desktop.css";
 import "../src/desk/studio.css";
 import "../src/home.css";

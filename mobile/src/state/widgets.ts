@@ -14,7 +14,10 @@ import { isSavedStorageLocked, isUnifiedActive, pooledEntries } from "./link";
 import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
 import { missionSnapshot, offlineMission } from "./mission";
+import { usePrefs } from "./prefs";
 import { hostOfId, unscopeId, unscopeValueForHost } from "./unified";
+import { dismissedRefs } from "../../../desktop/src/shared/dismissals";
+import { inboxDay } from "../../../desktop/src/shared/inboxUpdates";
 import { changedKinds, computerPart, nativeWidget, panelParts, type WidgetPrints, type WidgetSnapshot, widgetPrints, widgetWrite, withComputer } from "./widgetData";
 
 /** Plans and limits older than this are asked for again when the app comes to the front and a usage widget is on show. */
@@ -119,6 +122,8 @@ function snapshotNow(): WidgetSnapshot | undefined {
     : pairing && state.link === "revoked" ? [pairing.serverId] : []);
   const keepIds = [...new Set([...state.pairings, ...(pairing ? [pairing] : [])].map(item => item.serverId))].filter(id => !revoked.has(id));
   const now = Date.now();
+  // What was put aside on this phone is not counted on its widgets either.
+  const hidden = dismissedRefs(usePrefs.getState().inboxDismissed, inboxDay(now).start);
   let kept = saved;
   if (kept && state.booted) {
     const computers = { ...kept.computers };
@@ -157,7 +162,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
       });
       next = withComputer(next, entry.pairing.serverId, part, keepIds, now, pairing.serverId);
     }
-    const mission = missionSnapshot(sources, state.unifiedHosts.filter(host => host.included !== false).length, now);
+    const mission = missionSnapshot(sources, state.unifiedHosts.filter(host => host.included !== false).length, now, hidden);
     return next ? { ...next, inUse: pairing.serverId, mission: sources.length ? mission : kept?.mission } : next;
   }
   const bots = state.parts.bots ?? [];
@@ -180,7 +185,7 @@ function snapshotNow(): WidgetSnapshot | undefined {
   if (state.link === "revoked") return kept;
   const next = withComputer(kept, pairing.serverId, part, keepIds, now);
   next.mission = kept?.mission;
-  if (state.link === "online") next.mission = missionSnapshot([{ host: pairing.serverId, member: !!pairing.member, parts: state.parts }], 1, now);
+  if (state.link === "online") next.mission = missionSnapshot([{ host: pairing.serverId, member: !!pairing.member, parts: state.parts }], 1, now, hidden);
   return next;
 }
 
@@ -285,6 +290,7 @@ async function initializeWidgets() {
       void freshPanels();
     }
   });
+  usePrefs.subscribe((prefs, before) => { if (prefs.inboxDismissed !== before.inboxDismissed) soon(); });
   watchProviderUsage(soon);
   watchSpaceContents(soon);
   AppState.addEventListener("change", (next) => {

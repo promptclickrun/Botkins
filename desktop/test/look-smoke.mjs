@@ -221,7 +221,10 @@ try {
       await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
     },
     tasks: () => place("Tasks"),
-    projects: () => place("Projects"),
+    channels: async () => {
+      await openPlace(page, "Channels");
+      await page.getByRole("heading", { name: "Channels", exact: true, level: 1 }).waitFor();
+    },
     wiki: async () => {
       await place("Wiki");
       await page.waitForTimeout(500);

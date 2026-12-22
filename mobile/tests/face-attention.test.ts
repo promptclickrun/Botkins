@@ -8,6 +8,11 @@ import type { ReactTestInstance } from "react-test-renderer";
 import { Interactions } from "../../desktop/desktop/interactions.mjs";
 import { attentionStatus, countAttention } from "../../desktop/src/shared/faceAttention";
 import { routeForNotification } from "../src/state/pushRouting";
+import { scopeId, scopePartsForHost } from "../src/state/unified";
+import { decisionRef } from "../../desktop/src/shared/inboxDecisions";
+import { waitingItems } from "../src/features/home/briefActivity";
+import { fingerprint } from "../src/state/fingerprint";
+import { create } from "zustand";
 import { requestViews } from "./decision-kit";
 import { mount, phoneModule } from "./render-phone";
 
@@ -19,7 +24,10 @@ const run = { id: "run", workflowId: "flow", workflowName: "Invoices", status: "
 const owner = { meta: { serverId: "one", you: { kind: "owner" } } };
 const member = (perms: object) => ({ meta: { serverId: "one", you: { kind: "member", memberId: "mem_b" } }, team: { me: { memberId: "mem_b", role: { perms } } } });
 
-function load(parts: Record<string, unknown>, state: Record<string, unknown> = {}, panel: unknown = "RequestPanel") {
+const midnight = new Date().setHours(0, 0, 0, 0);
+const phone = (saved: object = {}) => { const usePrefs = create<{ inboxDismissed?: { day: number; refs: string[] } }>(() => saved); return { usePrefs, setPrefs: usePrefs.setState }; };
+
+function load(parts: Record<string, unknown>, state: Record<string, unknown> = {}, panel: unknown = "RequestPanel", prefs = phone(), pool: unknown[] = []) {
   const calls: string[] = [];
   const box = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
   const { requests, ...rest } = parts;
@@ -31,10 +39,12 @@ function load(parts: Record<string, unknown>, state: Record<string, unknown> = {
     "@/features/home/briefActivity": phoneModule("../src/features/home/briefActivity", {
       "@/features/chat/sections": {}, "@/state/team": require("../src/state/team"), "@/state/unified": require("../src/state/unified"),
     }),
-    "@/state/link": { pooledEntries: () => [] }, "@/state/store": store, "@/state/unified": require("../src/state/unified"),
+    "@/state/prefs": prefs,
+    "@/state/link": { pooledEntries: () => pool }, "@/state/store": store, "@/state/unified": require("../src/state/unified"),
     "@/state/useInboxDay": { useInboxDay: () => new Date().setHours(0, 0, 0, 0) },
   });
-  const { FaceAttention } = phoneModule("../src/features/face/FaceAttention", {
+  const { FaceAttention, HomeAttention } = phoneModule("../src/features/face/FaceAttention", {
+    "@/state/prefs": prefs,
     "expo-router": { router: { push: (path: unknown) => calls.push("push " + JSON.stringify(path)) } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "react-native": { View: box("View"), useWindowDimensions: () => ({ width: 390, height: 844 }) },
@@ -44,13 +54,15 @@ function load(parts: Record<string, unknown>, state: Record<string, unknown> = {
     "@/state/hooks": { useCan: () => true },
     "@/state/link": { api: new Proxy({}, { get: (_, name) => async (...args: unknown[]) => { calls.push(String(name) + " " + JSON.stringify(args)); } }), attempt: (work: Promise<unknown>) => work },
     "@/state/pushRouting": require("../src/state/pushRouting"),
-    "@/ui": { BotAvatar: "BotAvatar", Button: "Button", Group: box("Group"), IconButton: "IconButton", IconTile: "IconTile", InlineCard: box("InlineCard"), Row: "Row", space: {}, T: box("T"), Tap: box("Tap"), useTheme: () => ({ colors: {} }) },
+    "@/ui": { BotAvatar: "BotAvatar", Button: "Button", Group: box("Group"), IconButton: "IconButton", IconTile: "IconTile", InlineCard: box("InlineCard"), Label: box("Label"), Row: (props: Record<string, unknown>) => el("Row", props, props.trailing as never), space: {}, T: box("T"), Tap: box("Tap"), useTheme: () => ({ colors: {} }) },
     "./useFaceAttention": attention,
   });
-  return { calls, FaceAttention, list: (id: string) => attention.faceAttention(app, new Date().setHours(0, 0, 0, 0)).attentionFor(id) };
+  return { calls, FaceAttention, HomeAttention, prefs, count: attention.useAttentionCount,
+    list: (id: string) => attention.faceAttention(app, midnight, prefs.usePrefs.getState().inboxDismissed).attentionFor(id) };
 }
 const rows = (root: ReactTestInstance) => root.findAll((node) => (node.type as unknown) === "Row");
 const find = (root: ReactTestInstance, type: string) => root.findAll((node) => (node.type as unknown) === type);
+const button = (root: ReactTestInstance, title: RegExp) => find(root, "Button").find((node) => title.test(node.props.title));
 
 test("every request type: the first is answered in Main, and each other one opens the exact original", async (t) => {
   const { calls, FaceAttention, list } = load({
@@ -63,7 +75,7 @@ test("every request type: the first is answered in Main, and each other one open
   t.after(unmount);
   assert.deepEqual(find(root.root, "RequestPanel").map((panel) => panel.props.request.id), ["first"]);
   assert.equal(rows(root.root).length, 2, "the rest waits behind Show more");
-  await act(async () => find(root.root, "Button")[0]!.props.onPress());
+  await act(async () => button(root.root, /^Show \d+ more$/)!.props.onPress());
   const titles = rows(root.root).map((row) => row.props.title);
   assert.ok(titles.includes("Secure input") && !titles.includes("Bank PIN"), "a secret's words stay in its own field");
   assert.ok(!titles.includes("Ask own"), "Main shows its own request itself");
@@ -99,6 +111,86 @@ test("everything else Inbox held opens its exact original too: cards, apps to re
   assert.match(opened, /"\/workflow\/\[id\]","params":\{"id":"flow","runId":"run"\}/);
 });
 
+const shown = (root: ReactTestInstance) => [...find(root, "RequestPanel").map((panel) => panel.props.request.id), ...rows(root).map((row) => row.props.title)];
+
+test("Dismiss hides a request on this phone for today, everywhere it is listed or counted, and answers nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { calls, FaceAttention, prefs, list, count } = load({ requests: [ask("first", "permission", { time: now - 9000 }), ask("q")], workflowRuns: [run] });
+  let band: unknown;
+  function Band() { band = attentionStatus("idle", count("b"), now, now).status.label; return null; }
+  const { root, unmount } = await mount(el("App", null, el(FaceAttention, { bot: bots[1], mainId: "main-b" }), el(Band)));
+  t.after(unmount);
+  assert.deepEqual([shown(root.root), band], [["first", "Ask q"], "Needs you"]);
+  await act(async () => button(root.root, /^Dismiss for today$/)!.props.onPress());
+  assert.deepEqual(shown(root.root), ["q"], "the next one takes its place");
+  await act(async () => button(root.root, /^Dismiss for today$/)!.props.onPress());
+  assert.deepEqual([shown(root.root), list("b"), band], [[], [], "Free"], "list, count and band agree");
+  assert.doesNotMatch(JSON.stringify(prefs.usePrefs.getState()), /Ask|first|t1/, "no title or id is saved");
+
+  await act(async () => button(root.root, /^Undo$/)!.props.onPress());
+  assert.deepEqual([shown(root.root), band], [["q"], "Needs you"], "Undo is for the last one");
+  await act(async () => button(root.root, /^Dismiss for today$/)!.props.onPress());
+  await act(async () => t.mock.timers.tick(10_000));
+  assert.equal(find(root.root, "Button").length, 0, "Main then keeps no line for it");
+  assert.deepEqual(calls, [], "the computer was asked for nothing");
+});
+
+test("Restore dismissed is on the bot's profile, and brings back its requests only", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { calls, FaceAttention, prefs, list } = load({ requests: [ask("q"), ask("r"), ask("other", "question", { botId: "a", chatId: "t9" })] });
+  const { root, unmount } = await mount(el("App", null, ...bots.map((bot) => el(FaceAttention, { key: bot.id, bot }))));
+  t.after(unmount);
+  for (let i = 0; i < 3; i++) await act(async () => button(root.root, /^Dismiss for today$/)!.props.onPress());
+  assert.equal(prefs.usePrefs.getState().inboxDismissed!.refs.length, 3);
+  assert.deepEqual([list("a"), list("b")], [[], []]);
+  await act(async () => t.mock.timers.tick(10_000));
+  await act(async () => button(root.root, /^Restore dismissed \(2\)$/)!.props.onPress());
+  assert.deepEqual([list("a").length, list("b").length], [0, 2]);
+  assert.deepEqual(calls, []);
+});
+
+test("what was dismissed before the update stays hidden that day, and a new round of it shows", () => {
+  const asked = [ask("q")];
+  const card = { key: "vote", kind: "approval", time: now, at: 3 };
+  const parts = { requests: asked, chats: [chat("main-b", { main: true }), chat("t1"), chat("card", { inboxActions: [card] })] };
+  // Exactly what the old Inbox saved: a fingerprint of each decision's ref.
+  const refs = waitingItems({ ...owner, live: { requests: asked }, chats: parts.chats } as never, undefined, now).map((item) => fingerprint(decisionRef(item)));
+  assert.equal(refs.length, 2);
+  const saved = phone({ inboxDismissed: { day: midnight, refs } });
+  assert.deepEqual(load(parts, {}, undefined, saved).list("b"), []);
+  const ids = (next: object) => load({ ...parts, ...next }, {}, undefined, saved).list("b").map((item: { key: string }) => JSON.parse(item.key)[3]);
+  assert.deepEqual(ids({ chats: [...parts.chats.slice(0, 2), chat("card", { inboxActions: [{ ...card, revision: now + 1 }] })] }), ["card"], "a fresh prompt on the same card");
+  assert.deepEqual(ids({ requests: [...asked, ask("new")] }), ["new"]);
+  assert.equal(load(parts, {}, undefined, phone({ inboxDismissed: { day: midnight - 1, refs } })).list("b").length, 2, "yesterday's are over");
+});
+
+test("two computers with the same ids are dismissed apart", async (t) => {
+  const second = scopePartsForHost({ meta: { serverId: "two" }, requests: undefined, live: { requests: [ask("q")] } } as never, "two", "one") as { live: { requests: object[] } };
+  const pool = ["one", "two"].map((serverId) => ({ pairing: { serverId }, synced: true, link: "online", parts: { meta: { serverId, you: { kind: "owner" } } } }));
+  const requests = [ask("q", "question", { hostId: "one" }), ...second.live.requests.map((request) => ({ ...request, hostId: "two" }))];
+  const both = [...bots, { id: scopeId("two", "b"), name: "Alfie", hostId: "two" }];
+  const { FaceAttention, list } = load({ requests, bots: both }, { unified: true, unifiedHosts: [{ id: "one", primary: true, state: "online" }, { id: "two", state: "online" }] }, undefined, phone(), pool);
+  const here = "b", there = scopeId("two", "b");
+  assert.deepEqual([list(here).length, list(there).length], [1, 1]);
+  const { root, unmount } = await mount(el(FaceAttention, { bot: both[2] }));
+  t.after(unmount);
+  await act(async () => button(root.root, /^Dismiss for today$/)!.props.onPress());
+  assert.deepEqual([list(here).length, list(there).length], [1, 0]);
+});
+
+test("a request no bot carries can be dismissed and restored on Home too", async (t) => {
+  const node = ask("node", "permission", { botId: "gone", chatId: "node-job-1", nodeJob: true });
+  const { calls, HomeAttention } = load({ bots: [], requests: [node] });
+  const { root, unmount } = await mount(el(HomeAttention));
+  t.after(unmount);
+  assert.equal(rows(root.root).length, 1);
+  await act(async () => find(rows(root.root)[0]!, "IconButton")[0]!.props.onPress());
+  assert.equal(rows(root.root).length, 0);
+  await act(async () => button(root.root, /^Undo$/)!.props.onPress());
+  assert.equal(rows(root.root).length, 1);
+  assert.deepEqual(calls, []);
+});
+
 test("a flow is approved or rejected by its own run and step", async (t) => {
   const { calls, FaceAttention } = load({ workflowRuns: [run] });
   const { root, unmount } = await mount(el(FaceAttention, { bot: bots[0], mainId: "main-a", openBot: () => {} }));
@@ -121,7 +213,7 @@ test("answering here answers the thread's own request once, and it is gone from 
   assert.deepEqual(list("b").map((item: { requestId: string }) => item.requestId), [asked]);
   const { root, unmount } = await mount(el(FaceAttention, { bot: bots[1], mainId: "main-b" }));
   t.after(unmount);
-  assert.equal(find(root.root, "Button").length, 0, "nothing is approved from the glance itself");
+  assert.deepEqual(find(root.root, "Button").map((node) => node.props.title), ["Dismiss for today"], "nothing is approved from the glance itself");
   const respond = find(root.root, "Tap").find((node) => node.findAll((one) => one.props.children === "Respond").length > 0)!;
   await act(async () => respond.props.onPress());
   await act(async () => {

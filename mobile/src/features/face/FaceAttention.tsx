@@ -11,11 +11,13 @@ import { RequestPanel } from "@/features/chat/RequestPanel";
 import { isSecretField, looksSecret } from "@/features/chat/request/logic";
 import type { Bot, WorkflowRun } from "@/link/types";
 import { useCan } from "@/state/hooks";
+import { useDismissals } from "@/state/dismissals";
 import { api, attempt } from "@/state/link";
 import { routeForPendingRequest } from "@/state/pushRouting";
 import { BotAvatar, Button, Group, IconButton, IconTile, InlineCard, Label, Row, space, T, Tap, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import { type AttentionKind, attentionName, elsewhere, waitingBots } from "../../../../desktop/src/shared/faceAttention";
+import { Dismissed, DismissButton } from "./Dismissed";
 import { type PhoneAttention, useFaceAttention, useLooseAttention } from "./useFaceAttention";
 
 const ICONS: Record<AttentionKind, LucideIcon> = {
@@ -53,12 +55,16 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
   /** Closes what it sits in before something opens. */
   leave?: (open: () => void) => void;
 }) {
-  const { attentionFor, bots } = useFaceAttention();
+  const { attentionFor, dismissedFor, bots } = useFaceAttention();
+  const { undo, dismiss } = useDismissals();
   const { height } = useWindowDimensions();
   const list = attentionFor(bot.id);
   const items = mainId ? elsewhere(list, mainId) : list;
   const others = mainId && openBot ? waitingBots(attentionFor, bots, bot.id) : [];
-  if (!items.length && !others.length) return null;
+  // With nothing else to list, Main keeps only Undo over its messages. The profile has Restore dismissed.
+  const aside = dismissedFor(bot.id);
+  const dismissed = !mainId ? aside : elsewhere(aside, mainId).filter((item) => items.length > 0 || others.length > 0 || undo.includes(item.ref!));
+  if (!items.length && !others.length && !dismissed.length) return null;
   // The first decision is answered here. One on a computer that is away is a row until it is back.
   const [head] = items;
   const inline = head && head.group === "decision" && !head.offline && (head.request && !head.request.nodeJob || head.workflow) ? head : undefined;
@@ -69,10 +75,13 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
       {inline?.request && (
         <View>
           <RequestPanel key={inline.key} request={inline.request} bot={asker(inline)} maxHeight={Math.max(280, height * 0.55)} />
-          {!!inline.chat && inline.chatId !== mainId && <ThreadLink label={"Open in " + inline.chat.title} open={() => leave(() => openChat(inline.chatId!))} />}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+            {!!inline.chat && inline.chatId !== mainId && <ThreadLink label={"Open in " + inline.chat.title} open={() => leave(() => openChat(inline.chatId!))} />}
+            <DismissFirst dismiss={() => dismiss(inline.ref!)} />
+          </View>
         </View>
       )}
-      {inline?.workflow && <FlowDecision key={inline.key} run={inline.workflow} open={() => leave(() => openAttention(inline))} />}
+      {inline?.workflow && <FlowDecision key={inline.key} run={inline.workflow} open={() => leave(() => openAttention(inline))} dismiss={() => dismiss(inline.ref!)} />}
       <AttentionRows items={rest} first={inline ? FIRST - 1 : FIRST} leave={leave}>
         {others.map(({ botId, count }) => {
           const other = bots.find((entry) => entry.id === botId)!;
@@ -80,6 +89,7 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
             subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => openBot!(botId)} />;
         })}
       </AttentionRows>
+      <Dismissed items={dismissed} />
     </View>
   );
 }
@@ -89,12 +99,13 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
  * row. A request's own page checks again who may answer, and that its computer is there.
  */
 export function HomeAttention() {
-  const items = useLooseAttention();
-  if (!items.length) return null;
+  const { items, dismissed } = useLooseAttention();
+  if (!items.length && !dismissed.length) return null;
   return (
     <View>
-      <Label>{"Waiting for you · " + items.length}</Label>
+      {items.length > 0 && <Label>{"Waiting for you · " + items.length}</Label>}
       <AttentionRows items={items} first={FIRST_HOME} />
+      <Dismissed items={dismissed} />
     </View>
   );
 }
@@ -117,8 +128,8 @@ function AttentionRows({ items, first, leave = (open) => open(), children = [] }
             const seen = item.offline ? undefined : item.kind === "answer" || item.kind === "failure" && !item.task ? () => api.setChatFlags(item.chatId!, { unread: false })
               : item.entry && canUse ? () => api.boardAct(item.entry!.id, "read") : undefined;
             return <Row key={item.key} leading={<IconTile icon={ICONS[item.kind]} />} title={title} titleLines={2}
-              subtitle={[attentionName(item), where, item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ")} subtitleLines={2} chevron={!seen}
-              trailing={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} />}
+              subtitle={[attentionName(item), where, item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ")} subtitleLines={2} chevron={!seen && !item.ref}
+              trailing={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} /> || item.ref && <DismissButton item={item} title={title} />}
               onPress={() => leave(() => openAttention(item))} />;
           }),
           ...children,
@@ -127,6 +138,11 @@ function AttentionRows({ items, first, leave = (open) => open(), children = [] }
       {(more > 0 || all) && <Button title={all ? "Show fewer" : `Show ${more} more`} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setAll(!all)} />}
     </>
   );
+}
+
+/** Under the decision that is answered in place, where a row has its own button. */
+function DismissFirst({ dismiss }: { dismiss: () => void }) {
+  return <Button title="Dismiss for today" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44, marginLeft: "auto" }} onPress={dismiss} />;
 }
 
 function ThreadLink({ label, open }: { label: string; open: () => void }) {
@@ -141,7 +157,7 @@ function ThreadLink({ label, open }: { label: string; open: () => void }) {
 }
 
 /** A flow that waits: what it asks, with its own Approve and Reject. A note is added on the run's page. */
-function FlowDecision({ run, open }: { run: WorkflowRun; open: () => void }) {
+function FlowDecision({ run, open, dismiss }: { run: WorkflowRun; open: () => void; dismiss: () => void }) {
   const [busy, setBusy] = useState<"approved" | "rejected">();
   const pending = run.pendingApproval;
   if (!pending) return null;
@@ -160,7 +176,10 @@ function FlowDecision({ run, open }: { run: WorkflowRun; open: () => void }) {
         <Button title="Reject" variant="secondary" disabled={!!busy} loading={busy === "rejected"} style={{ flexGrow: 1, minHeight: 48 }} onPress={() => void decide("rejected")} />
         <Button title="Approve" disabled={!!busy} loading={busy === "approved"} style={{ flexGrow: 1, minHeight: 48 }} onPress={() => void decide("approved")} />
       </View>
-      <ThreadLink label={"Open " + run.workflowName} open={open} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+        <ThreadLink label={"Open " + run.workflowName} open={open} />
+        <DismissFirst dismiss={dismiss} />
+      </View>
     </InlineCard>
   );
 }

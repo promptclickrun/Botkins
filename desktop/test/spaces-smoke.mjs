@@ -688,17 +688,13 @@ try {
     Object.assign(launch, { access: "members", count: 5, updatedAt: Date.now() - 5 * 60_000, people: [{ id: "m_maya", name: "Maya Chen", can: "edit" }, { id: "m_dev", name: "Dev Patel", can: "view" }] });
     Object.assign(t.spaces.find((s) => s.id === "s_reading"), { projectId: "p_web", access: "private" });
   });
-  // A project opens in its workspace; its options lead to the page with Spaces and panels.
-  const projectMenu = win.getByRole("navigation", { name: "Project sections" });
+  // They are under Files on its channel's page.
   const toProjectSpaces = async () => {
-    await search(win, "Projects");
-    await win.getByRole("region", { name: "Projects", exact: true }).first().getByRole("button", { name: /Website relaunch/ }).click();
-    await win.getByRole("button", { name: "Project options", exact: true }).click();
-    await win.getByRole("menuitem", { name: "Spaces & panels", exact: true }).click();
-    await expect(projectMenu.getByRole("button", { name: /panels/i })).toHaveAttribute("aria-current", "page");
+    await openPlace(win, "Channels");
+    await win.locator(".channel-row", { hasText: "Website relaunch" }).click();
+    await win.getByRole("tab", { name: "Files", exact: true }).click();
   };
   await toProjectSpaces();
-  await expect(projectMenu.getByRole("button", { name: /panels/i })).toHaveText(/^Spaces and panels/);
   const rows = win.locator(".project-space-list .space-row");
   await expect(rows.locator("strong")).toHaveText(["Launch", "Reading list"]);
   await expect(rows.first().locator("small")).toHaveText("5 panels · Maya and Dev · Updated 5m");

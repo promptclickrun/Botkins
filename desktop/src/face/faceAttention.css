@@ -34,6 +34,7 @@
 }
 .face-wait { background: var(--face-surface); }
 .face-wait-top { display: flex; align-items: center; }
+.face-wait-top > :last-child:not(.face-wait-head) { margin-right: 6px; }
 .face-wait-head {
   all: unset;
   box-sizing: border-box;
@@ -58,7 +59,6 @@
   flex: none;
   width: var(--face-target);
   height: var(--face-target);
-  margin-right: 6px;
   place-items: center;
   border-radius: 50%;
   cursor: pointer;

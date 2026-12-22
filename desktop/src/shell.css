@@ -46,6 +46,9 @@
   margin: 10px 16px;
   overflow: auto;
 }
+.shell-request:empty { display: none; }
+.shell-ask { display: flex; align-items: flex-start; gap: 6px; }
+.shell-ask > :first-child { flex: 1; min-width: 0; }
 
 /* ---- Full screen: a space (or anything else that asks) takes the whole window ------------------ */
 :root[data-fullscreen] .shell > main > :is(.host-banner, .shell-request),

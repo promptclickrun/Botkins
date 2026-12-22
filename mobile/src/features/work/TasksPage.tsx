@@ -70,8 +70,12 @@ import { openAnyTask, openTask, TaskRow, TaskScroll, useOwnTasks, WorkingFace } 
 import { botTasks } from "@/features/bots/botSpace";
 import { OldLink } from "@/features/bots/OldLink";
 import { FacePage } from "@/features/face/FacePage";
-import { currentTaskInbox } from "../../../../desktop/src/shared/inboxDecisions";
+import { currentTaskInbox, taskInboxRef } from "../../../../desktop/src/shared/inboxDecisions";
+import { useDismissals } from "@/state/dismissals";
 import { useInboxDay } from "@/state/useInboxDay";
+import { Dismissed, DismissButton } from "@/features/face/Dismissed";
+import { waitingItems } from "@/features/home/briefActivity";
+import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { allFilters, isEmptyFilter, matchesTaskFilter, NO_LANE, presetActive, removeFilter, renameFilter, saveFilter, SWIMLANE_MODES, swimlanesOf, withPreset, type SavedTaskFilter, type SwimlaneMode, type TaskFilter } from "./factory";
 import { filterPicker, GlassPicker, projectPicker, swimlanePicker, TaskPickerRows } from "./TaskPickers";
 
@@ -110,8 +114,10 @@ function NeedCard({
   bots,
   people,
   canReviewApi,
+  dismiss,
 }: {
   task: BotTask;
+  dismiss?: ReactNode;
   project?: Project;
   member: boolean;
   bots: Map<string, Bot>;
@@ -172,36 +178,39 @@ function NeedCard({
 
   return (
     <View style={{ padding: space.lg, gap: space.md }}>
-      <Tap
-        onPress={() => openTask(task.id)}
-        feel="select"
-        sink={0.99}
-        hitSlop={0}
-        accessibilityLabel={`${task.title}, ${STATUS_LABEL[task.status]}`}
-        style={{ flexDirection: "row", alignItems: "center", gap: space.md }}
-      >
-        <ActorLeading actor={assignee} bots={bots} state={review ? "waiting" : "idle"} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T variant="callout" weight="600" numberOfLines={1}>
-            {task.title}
-          </T>
-          <T variant="footnote" weight={review ? "400" : "600"} color={task.status === "blocked" ? "warning" : "muted"} numberOfLines={1}>
-            {[
-              taskShortKey(task),
-              actorDisplayName(assignee, [...bots.values()], people),
-              review && gate
-                ? gate.approve === "Approve" ? "Waiting at its gate" : gate.prompt.split(".")[0]
-                : review && rev.reviewers.length > 1
-                ? `Review ${rev.approved.length}/${rev.reviewers.length}`
-                : review
-                  ? "Ready for review"
-                  : task.status === "blocked"
-                    ? "Blocked"
-                    : "Assigned to you",
-            ].join(" · ")}
-          </T>
-        </View>
-      </Tap>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <Tap
+          onPress={() => openTask(task.id)}
+          feel="select"
+          sink={0.99}
+          hitSlop={0}
+          accessibilityLabel={`${task.title}, ${STATUS_LABEL[task.status]}`}
+          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.md }}
+        >
+          <ActorLeading actor={assignee} bots={bots} state={review ? "waiting" : "idle"} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <T variant="callout" weight="600" numberOfLines={1}>
+              {task.title}
+            </T>
+            <T variant="footnote" weight={review ? "400" : "600"} color={task.status === "blocked" ? "warning" : "muted"} numberOfLines={1}>
+              {[
+                taskShortKey(task),
+                actorDisplayName(assignee, [...bots.values()], people),
+                review && gate
+                  ? gate.approve === "Approve" ? "Waiting at its gate" : gate.prompt.split(".")[0]
+                  : review && rev.reviewers.length > 1
+                  ? `Review ${rev.approved.length}/${rev.reviewers.length}`
+                  : review
+                    ? "Ready for review"
+                    : task.status === "blocked"
+                      ? "Blocked"
+                      : "Assigned to you",
+              ].join(" · ")}
+            </T>
+          </View>
+        </Tap>
+        {dismiss}
+      </View>
       {!review && !!said && (
         <View style={{ borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm + 2, backgroundColor: review ? colors.sunken : colors.warningSoft }}>
           <T variant="subhead" color="ink2" numberOfLines={4}>
@@ -350,14 +359,25 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
   );
 
   const day = useInboxDay();
-  const inboxItems = useMemo(
-    () => currentTaskInbox(activeAll.filter((t) => t.kind !== "epic" && matchesProject(t)), currentPersonId, live?.requests ?? [], epicMap, day),
-    [activeAll, projectFilter, currentPersonId, live?.requests, epicMap, day],
+  const access = useWorkAccess();
+  const dismissals = useDismissals();
+  const requests = live?.requests;
+  const decisions = useMemo(() => waitingItems({ live: requests && { requests }, tasks: everyTask }, access, day), [requests, everyTask, access, day]);
+  const allInbox = useMemo(
+    () => currentTaskInbox(activeAll.filter((t) => t.kind !== "epic" && matchesProject(t)), currentPersonId, requests ?? [], epicMap, day)
+      .map((item) => ({ ...item, ref: taskInboxRef(item, decisions) })),
+    [activeAll, projectFilter, currentPersonId, requests, decisions, epicMap, day],
   );
+  const aside = (item: { ref?: string }) => !!item.ref && dismissals.hides(item.ref);
+  const inboxItems = allInbox.filter((item) => !aside(item));
 
   const epicRollups = useMemo(() => buildEpicRollups(everyTask, shownEpics), [everyTask, shownEpics]);
 
-  const { needs, stages } = useMemo(() => pipeline(filteredTasks, currentPersonId), [filteredTasks, currentPersonId]);
+  const { needs: allNeeds, stages } = useMemo(() => {
+    const { needs, stages } = pipeline(filteredTasks, currentPersonId);
+    return { needs: needs.map((task) => ({ task, ref: taskInboxRef({ task }, decisions) })), stages };
+  }, [filteredTasks, currentPersonId, decisions]);
+  const needs = allNeeds.filter((item) => !aside(item));
   // The Board follows the picked Epic's or project's pipeline ("task-pipelines-v1"): its stages, in order, then Done.
   const workflows = useWorkflows();
   const boardPipeline = findPipeline(
@@ -643,14 +663,15 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                 </View>
               )}
 
-              {needs.length > 0 && (
+              {allNeeds.length > 0 && (
                 <View>
                   <Label>{"Needs you · " + needs.length}</Label>
-                  <Group inset={0}>
-                    {needs.map((task) => (
-                      <NeedCard key={task.id} task={task} project={task.projectId ? projectMap.get(task.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />
+                  {needs.length > 0 && <Group inset={0}>
+                    {needs.map(({ task, ref }) => (
+                      <NeedCard key={task.id} task={task} dismiss={<DismissButton item={{ ref }} title={task.title} />} project={task.projectId ? projectMap.get(task.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />
                     ))}
-                  </Group>
+                  </Group>}
+                  <Dismissed items={allNeeds.filter(aside)} />
                 </View>
               )}
 
@@ -886,12 +907,13 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                   {inboxItems.map((item) => {
                     if (item.reason === "request") {
                       const request = live?.requests.find(req => req.id === item.requestId && req.chatId === item.requestChatId);
-                      return request && <NeedsYou key={item.id} request={request} bot={bots.get(request.botId)} />;
+                      return request && <NeedsYou key={item.id} request={request} bot={bots.get(request.botId)} dismiss={<DismissButton item={item} title="this request" />} />;
                     }
-                    return <NeedCard key={item.id} task={item.task!} project={item.task!.projectId ? projectMap.get(item.task!.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />;
+                    return <NeedCard key={item.id} dismiss={<DismissButton item={item} title={item.task!.title} />} task={item.task!} project={item.task!.projectId ? projectMap.get(item.task!.projectId) : undefined} member={member} bots={bots} people={people} canReviewApi={canReviewApi} />;
                   })}
                 </Group>
               )}
+              <Dismissed items={allInbox.filter(aside)} />
             </>
           )}
         </>

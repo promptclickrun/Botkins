@@ -426,6 +426,26 @@ const openWorker = async (p, label) => {
   await p.locator("tr.cw-row", { hasText: label }).getByRole("button", { name: "Open", exact: true }).click();
 };
 
+/** A channel with a thread of its own, so what the thread asks is in Main's list and on the channel's page. */
+const ATLAS = { id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" };
+const atlasChats = () => [makeBaseChat(), makeBaseChat("thread-1", { title: "Layout check", projectId: ATLAS.id })];
+/** Atlas has no conversation yet, so its row opens its page. */
+const openAtlas = async (p) => {
+  await openPlace(p, "Channels");
+  await p.locator(".channel-row", { hasText: "Atlas" }).click();
+  await p.getByRole("tab", { name: "About", exact: true }).waitFor();
+};
+const channelNeeds = (p) => p.locator('section[aria-labelledby="channel-needs"]');
+/** Main's list of what waits, and one of its rows, opened. */
+const waiting = (p) => p.locator(".messages-wrap > .face-attention");
+const openWait = async (p, title) => {
+  const row = waiting(p).locator(".face-wait", { has: p.locator(".face-wait-head strong", { hasText: title }) });
+  const head = row.locator(".face-wait-head");
+  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  return row;
+};
+
 const runCase = async (sessionFactory, body) => {
   const s = await sessionFactory();
   try {
@@ -443,152 +463,147 @@ const runCase = async (sessionFactory, body) => {
 };
 
 try {
-  // 1. WorkBar (WorkNeeds on Projects page) - Question: launcher, Escape focus, draft retention, offline retry, receipt
+  // 1. "Needs you" for a bot's question: Home, its Main and its channel's page. Draft kept, offline retry, one receipt.
   await runCase(
     () =>
       createFullAppSession({
-        id: "workbar-projects-question",
-        hostName: "WorkBar.tsx (WorkNeeds on Projects)",
-        initialState: {
-          projects: [{ id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" }],
-        },
+        id: "needs-you-question",
+        hostName: "FaceAttention.tsx + ChannelPage.tsx (question)",
+        initialState: { chats: atlasChats(), projects: [ATLAS] },
       }),
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion }) => {
-      await askQuestion(chats[0]);
+      await askQuestion(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await goTo(p, "Projects");
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      r.launcher = await measure(launcher);
+      await goHome(p);
+      const band = p.locator(".face-band");
+      await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
+
+      // The channel's page lists the same question, and Open leads to the thread that asked.
+      await openAtlas(p);
+      const needs = channelNeeds(p);
+      const asked = needs.locator("li", { hasText: "Keep this layout?" });
+      const go = asked.getByRole("button", { name: "Open", exact: true });
+      r.channelOpen = await measure(go);
+      assert.ok(r.channelOpen.hit && r.channelOpen.inView);
+      await shot("channel");
+      await go.click();
+      await expect(p.locator(".face-head-name")).toHaveText("Layout check");
+
+      // Put aside here for today: gone from the channel, Main and Home, and nobody is told.
+      await openAtlas(p);
+      await asked.getByRole("button", { name: "Dismiss Keep this layout? for today" }).click();
+      await expect(asked).toHaveCount(0);
+      await goHome(p);
+      await expect(band).toHaveAccessibleName("Scout, Planner, Free");
+      await openAtlas(p);
+      await needs.getByRole("button", { name: /^(Undo|Restore dismissed \(1\))$/ }).click();
+      await expect(asked).toHaveCount(1);
+      assert.equal(interactions.snapshot().length, 1);
+      assert.deepEqual(r.calls.filter((c) => c.method === "respond"), []);
+
+      await openBot(p, "Scout");
+      const row = await openWait(p, "Keep this layout?");
+      r.launcher = await measure(row.locator(".face-wait-head"));
       assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
-      await shot("launcher");
-
-      const trigger = launcher.locator("button.frost-trigger");
-      r.trigger = await measure(trigger);
-      assert.ok(r.trigger.hit && r.trigger.h >= 44);
-      await trigger.click();
-
-      const dInfo = await checkDialog(p, r);
-      r.dialog = dInfo.dialog;
-      assert.ok(r.dialog.inView && r.dialog.overflow <= 1 && dInfo.closeBtn.hit);
       await shot("open");
-
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      const choices = dialog.locator(".ask-option");
+      const choices = row.locator(".ask-option");
       await choices.first().click();
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await expect(trigger).toBeFocused({ timeout: 1500 });
-      r.escapeFocusReturned = true;
-
-      await trigger.click();
-      await dialog.waitFor();
+      await row.locator(".face-wait-head").click();
+      await expect(choices.first()).toBeHidden();
+      await openWait(p, "Keep this layout?");
       r.retained = await choices.first().getAttribute("aria-checked");
       assert.equal(r.retained, "true");
       await choices.first().press("ArrowDown");
 
-      const send = dialog.getByRole("button", { name: /^Send/ });
+      const send = row.getByRole("button", { name: /^Send/ });
+      await send.scrollIntoViewIfNeeded();
       r.action = await measure(send);
-      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44);
+      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44, JSON.stringify(r.action));
       setFailNextRespond(true);
       await send.click();
       await p.getByText("Fixture offline", { exact: true }).waitFor();
       assert.equal(r.wakes, 0);
-      r.retryFailedWakes = r.wakes;
       await shot("retry");
-
       await send.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
-      r.hostReceipts = chats[0].messages.filter((m) => m.receipt).length;
-      r.pending = interactions.snapshot().length;
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 1);
       assert.equal(r.answer.answer, "No");
-      assert.equal(r.hostReceipts, 1);
-      assert.equal(r.pending, 0);
+      assert.equal(chats[1].messages.filter((m) => m.receipt).length, 1);
+      assert.equal(interactions.snapshot().length, 0);
+      await openAtlas(p);
+      await expect(needs).toHaveCount(0);
       r.cleared = true;
       await shot("done");
     },
   );
 
-  // 2. WorkBar (WorkNeeds on Projects) - Group request + Scroll-gated Review approval
+  // 2. "Needs you" for a group of requests, then for an approval that has to be read to its end
   await runCase(
     () =>
       createFullAppSession({
-        id: "workbar-group-review",
-        hostName: "WorkBar.tsx (WorkNeeds group + scroll-gated review)",
-        initialState: {
-          projects: [{ id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" }],
-        },
+        id: "needs-you-group-review",
+        hostName: "FaceAttention.tsx (group + scroll-gated review)",
+        initialState: { chats: atlasChats(), projects: [ATLAS] },
       }),
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askGroup, askReview }) => {
-      await askGroup(chats[0]);
+      const { view } = await askGroup(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await goTo(p, "Projects");
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      await launcher.locator("button.frost-trigger").click();
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      await dialog.waitFor();
+      await openBot(p, "Scout");
+      const row = await openWait(p, view.title);
       await shot("group-open");
-
-      const choices = dialog.locator(".ask-option");
+      const choices = row.locator(".ask-option");
       await choices.first().click();
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await launcher.locator("button.frost-trigger").click();
-      await dialog.waitFor();
+      await row.locator(".face-wait-head").click();
+      await expect(choices.first()).toBeHidden();
+      await openWait(p, view.title);
       r.groupRetained = await choices.first().getAttribute("aria-pressed");
       assert.equal(r.groupRetained, "true");
       await choices.nth(1).click();
       await choices.nth(3).click();
-      const send = dialog.getByRole("button", { name: "Send", exact: true });
+      const send = row.getByRole("button", { name: "Send", exact: true });
       setFailNextRespond(true);
       await send.click();
       await p.getByText("Fixture offline", { exact: true }).waitFor();
       await send.click();
-      await dialog.waitFor({ state: "hidden" });
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 1);
       assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
 
-      // Now stage a scroll-gated protected approval in WorkNeeds
-      await askReview(chats[0]);
+      // Now a protected approval: Allow stays off until its last line was in view.
+      await askReview(chats[1]);
       await pushState();
-      await launcher.waitFor();
-      await launcher.locator("button.frost-trigger").click();
-      await dialog.waitFor();
-      const allow = dialog.getByRole("button", { name: "Allow once", exact: true });
+      const script = await openWait(p, "Review full script");
+      const allow = script.getByRole("button", { name: "Allow once", exact: true });
       await expect(allow).toBeDisabled();
       r.reviewGated = true;
       await shot("review-gated");
-
-      await dialog.locator(".decision-pages").press("End");
+      await script.locator(".decision-pages").press("End");
       await expect(allow).toBeEnabled();
+      await allow.scrollIntoViewIfNeeded();
       r.reviewAllowHit = await measure(allow);
       assert.ok(r.reviewAllowHit.hit && r.reviewAllowHit.inView);
       await shot("review-unlocked");
-
       await allow.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 2);
       assert.equal(interactions.snapshot().length, 0);
       r.cleared = true;
     },
   );
 
-  // 3. WorkBar (WorkNeeds on Projects page) - TaskReviewCard (keepDraft + Request changes + fail/retry)
+  // 3. "Needs you" for a task to review: the channel opens the exact task, Main answers it, and a failed send keeps the note
   await runCase(
     () => {
       const now = Date.now();
       let failReview = true;
       return createFullAppSession({
-        id: "workbar-projects-review",
-        hostName: "WorkBar.tsx + TaskReview.tsx (WorkNeeds on Projects)",
+        id: "needs-you-task-review",
+        hostName: "FaceAttention.tsx + ChannelPage.tsx + TaskReview.tsx",
         initialState: {
+          chats: atlasChats(),
+          projects: [ATLAS],
           tasks: [
             {
               id: "t-rev-1",
@@ -597,6 +612,7 @@ try {
               status: "review",
               priority: "normal",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -624,45 +640,48 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await goTo(p, "Projects");
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      r.launcher = await measure(launcher);
-      assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
-      await shot("launcher");
+      await openAtlas(p);
+      const needs = channelNeeds(p);
+      await expect(needs.locator("li")).toHaveCount(1);
+      await shot("channel");
+      await needs.locator("li", { hasText: "Ship telemetry cleanup" }).getByRole("button", { name: "Open", exact: true }).click();
+      await expect(p.locator("aside.task-drawer")).toContainText("Ship telemetry cleanup");
+      await p.keyboard.press("Escape");
+      await expect(p.locator("aside.task-drawer")).toHaveCount(0);
 
-      const trigger = launcher.locator("button.frost-trigger");
-      await trigger.click();
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      r.dialog = (await checkDialog(p, r)).dialog;
-      await dialog.getByRole("button", { name: "Request changes", exact: true }).click();
-      const sendBack = dialog.getByRole("button", { name: "Send back", exact: true });
+      await openBot(p, "Scout");
+      const row = await openWait(p, "Ship telemetry cleanup");
+      r.launcher = await measure(row.locator(".face-wait-head"));
+      assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
+      await row.getByRole("button", { name: "Request changes", exact: true }).click();
+      const sendBack = row.getByRole("button", { name: "Send back", exact: true });
       await expect(sendBack).toBeDisabled();
-      const ta = dialog.locator("textarea");
+      const ta = row.locator("textarea");
       await ta.fill("Keep the latency histogram metric.");
       await shot("open");
 
-      // Escape closes sheet; TaskReviewCard uses keepDraft so textarea draft must survive!
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await trigger.click();
-      await dialog.waitFor();
+      // The note outlives closing the row.
+      await row.locator(".face-wait-head").click();
+      await expect(ta).toBeHidden();
+      await openWait(p, "Ship telemetry cleanup");
       await expect(ta).toHaveValue("Keep the latency histogram metric.");
       r.retained = "true";
 
+      await sendBack.scrollIntoViewIfNeeded();
       r.action = await measure(sendBack);
-      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44);
+      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44, JSON.stringify(r.action));
       await sendBack.click();
-      // First call fails and surfaces via app error banner; button recovers so retry works
+      // The first call fails and is said in the window's own bar; the button recovers, so a retry works.
       await p.getByText(/Fixture offline/).waitFor();
       await expect(sendBack).toBeEnabled();
+      await expect(ta).toHaveValue("Keep the latency histogram metric.");
       await sendBack.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
+      await expect(waiting(p)).toHaveCount(0);
       const reviewCalls = r.calls.filter((c) => c.method === "reviewTask");
       assert.equal(reviewCalls.length, 2);
       assert.deepEqual(reviewCalls[1].args, ["t-rev-1", "changes_requested", "Keep the latency histogram metric."]);
+      await openAtlas(p);
+      await expect(needs).toHaveCount(0);
       r.cleared = true;
       await shot("done");
     },
@@ -1216,6 +1235,8 @@ try {
         id: "tasks-board-and-inbox",
         hostName: "Tasks.tsx (Board TaskReviewCard + Inbox RequestPanel & TaskReviewCard)",
         initialState: {
+          chats: atlasChats(),
+          projects: [ATLAS],
           tasks: [
             {
               id: "t-board-1",
@@ -1224,6 +1245,7 @@ try {
               status: "review",
               priority: "normal",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -1238,6 +1260,7 @@ try {
               status: "review",
               priority: "high",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -1260,10 +1283,13 @@ try {
       });
     },
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion }) => {
-      await askQuestion(chats[0]);
+      await askQuestion(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await goTo(p, "Tasks");
+      // A bot's own tasks have no Inbox: what waits is on the bot. A channel's tasks do.
+      await openAtlas(p);
+      await p.getByRole("tab", { name: "Work", exact: true }).click();
+      await p.getByRole("button", { name: "Open in Tasks board", exact: true }).click();
 
       // Board tab: TaskReviewCard on t-board-1
       const boardCard = p.locator("article.task-tile").filter({ hasText: "Board review item" });
@@ -1615,13 +1641,20 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await goTo(p, "Projects");
+      await openPlace(p, "Channels");
       // app.tsx's hostRequests bar, above the page
-      const bannerLauncher = p.locator("main > .shell-request > .frost-launcher").first();
+      const bannerLauncher = p.locator("main > .shell-request .frost-launcher").first();
       await bannerLauncher.waitFor();
       r.launcher = await measure(bannerLauncher);
       assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
       await shot("launcher");
+
+      // No bot carries it, so it is put aside from the bar itself, and Undo brings it back unanswered.
+      const bar = p.locator("main > .shell-request");
+      await bar.getByRole("button", { name: "Dismiss this request for today" }).click();
+      await expect(bannerLauncher).toHaveCount(0);
+      await bar.getByRole("button", { name: "Undo", exact: true }).click();
+      await bannerLauncher.waitFor();
 
       await bannerLauncher.locator("button.frost-trigger").click();
       const dialog = p.locator("dialog.frost-sheet[open]");

@@ -163,7 +163,7 @@ function alertDoors(state, attention) {
     assert.ok(at >= 0 && to > at, "app.tsx no longer has " + from);
     return app.slice(at, to + end.length);
   };
-  const source = [cut("  function openOld(", "\n  }\n"), cut("  const openToday = ", ";\n"), cut("  openAlertItem.current = (item)", "\n  };\n")].join("\n");
+  const source = [cut("  function openOld(", "\n  }\n"), cut("  const openToday = ", ";\n"), cut("  openAlertItem.current = (item)", "\n  };\n"), cut("  function waitingItem(", "\n  }\n")].join("\n");
   const { code } = transformSync(source, { loader: "ts" });
   const went = [];
   const door = (name) => (...args) => void went.push([name, ...args]);
@@ -184,12 +184,15 @@ test("a notification opens what it is about: the goal on its own bot, a held wor
   const held = { requestId: "q1", botId: "b1", workflow: { id: "w1" } };
   // One no bot on Home carries is asked in the bar at the top of the window, so its alert opens Flows.
   const uncarried = { requestId: "q3", workflow: { id: "w3" } };
-  const open = alertDoors({ bots: team(3), board: [goal("g1", "b1"), goal("g2", "b2")] }, { all: [held, uncarried] });
+  // Put aside today: its notification still opens it.
+  const aside = { requestId: "q4", botId: "b2", workflow: { id: "w4" } };
+  const open = alertDoors({ bots: team(3), board: [goal("g1", "b1"), goal("g2", "b2")] }, { all: [held, uncarried], dismissed: [aside] });
   assert.deepEqual(open({ kind: "goal", id: "g1" }), [["botPage", "b1", { view: "goal", item: "g1" }]]);
   assert.deepEqual(open({ kind: "goal", id: "g2" }), [["botPage", "b2", { view: "goal", item: "g2" }]]);
   assert.deepEqual(open({ kind: "goal", id: "gone" }), [["setError", "That isn’t here any more, or it isn’t shared with you."]]);
   assert.deepEqual(open({ kind: "todos" }), [["setTodoSheet", true]]);
   assert.deepEqual(open({ kind: "workflow", id: "w1" }), [["openAttention", held]]);
+  assert.deepEqual(open({ kind: "workflow", id: "w4" }), [["openAttention", aside]]);
   assert.deepEqual(open({ kind: "workflow", id: "w2" }), [["routines"]]);
   assert.deepEqual(open({ kind: "workflow", id: "w3" }), [["routines"]]);
 });

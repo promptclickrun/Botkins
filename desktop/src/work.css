@@ -42,11 +42,6 @@
   line-height: 1.45;
   color: var(--muted);
 }
-/* A bot chip carries the bot's face at its left. */
-.chip.with-face {
-  padding-left: 3px;
-  gap: 5px;
-}
 
 /* The way back to Work (or to the list) above a page Work opens. */
 .work-back {
@@ -59,9 +54,6 @@
 
 /* ---- Rows with a bot's face ---------------------------------------------------------------- */
 /* The hairline between rows starts at the title, past the 36px face. */
-.work-page .group.work-avatars {
-  --row-inset: 66px;
-}
 .work-page .group-row {
   gap: 14px;
 }
@@ -85,38 +77,15 @@
   font-weight: 600;
   color: var(--accent-text);
 }
-.group.work-avatars > .group-row.work-more::before {
-  left: 16px;
-}
 .work-more[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
 
 /* Needs you: a request or a task, with its one action at the right. */
-.work-needs-open {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  text-align: left;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 1px;
-}
-.work-needs-open:hover {
-  background: transparent;
-}
-.work-needs-open:hover .row-title {
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 2px;
-}
 .row-sub.work-problem {
   color: var(--danger);
 }
-.work-needs-row .btn {
-  flex: none;
-}
-:is(.work-needs-row, .need-row, .tasks-inbox-card.reason-request) > .frost-launcher {
+.tasks-inbox-card.reason-request > .frost-launcher {
   min-width: 0;
   flex: 1 1 240px;
   overflow-wrap: anywhere;
@@ -143,157 +112,26 @@
 }
 
 /* ---- Routines ------------------------------------------------------------------------------- */
-/* A row is a wide button plus the switch at its right, so the switch isn't nested in the button. */
-.work-page .routine-row {
-  padding: 0 10px 0 0;
-  gap: 6px;
-}
-.work-page .routine-row:hover {
-  background: var(--hover);
-}
-.work-page .routine-open {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: var(--row-height);
-  justify-content: flex-start;
-  gap: 14px;
-  padding: 10px 6px 10px 16px;
-  border-radius: 0;
-  text-align: left;
-}
-.work-page .routine-open:hover {
-  background: transparent;
-}
-.work-page .routine-row.paused .bot-avatar,
-.work-page .routine-row.paused .routine-open > :first-child {
-  opacity: 0.6;
-}
-.work-page .routine-row.paused .row-title {
-  color: var(--ink-2);
-}
-.work-page .routine-when {
-  flex: none;
-  width: 160px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-  text-align: right;
-}
-.work-page .routine-when time {
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 500;
-  color: var(--ink-2);
-}
-.work-page .routine-when time.paused {
-  color: var(--muted);
-}
 /* The last run as a quiet word in its status color; the spinner stays while one runs. */
-.work-page .routine-when .run-chip {
-  min-width: 0;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 500;
-  color: var(--faint);
-}
-.work-page .routine-when .run-chip.ok {
-  color: var(--success);
-}
-.work-page .routine-when .run-chip.failed {
-  color: var(--danger);
-}
-.work-page .routine-when .run-chip.working {
-  color: var(--info);
-}
-.work-page .routine-when .run-chip:not(.working) svg {
-  display: none;
-}
-.work-page .routine-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
 .work-page .icon-btn.danger {
   color: var(--danger);
 }
 
 /* A routine's page. */
-.routine-head {
-  align-items: center;
-  gap: 16px;
-}
-.routine-head .page-sub .routine-state {
-  font-weight: 600;
-  color: var(--muted);
-}
-.routine-head .page-sub .routine-state.active {
-  color: var(--success);
-}
-.work-page .routine-next {
-  margin: 0;
-  font-weight: 600;
-}
-.routine-prompt {
-  margin: 0;
-  padding: 2px 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: calc(14px * var(--text-scale));
-  line-height: 1.5;
-}
-.work-page .routine-model-line {
-  flex-wrap: nowrap;
-}
-.work-page .routine-script-text {
-  margin: 0;
-  border: 0;
-  background: var(--sunken);
-}
-.run-icon {
-  flex: none;
-  color: var(--muted);
-}
-.run-icon.ok {
-  color: var(--success);
-}
-.run-icon.failed {
-  color: var(--danger);
-}
-.run-icon.working,
 .icon-tile .spin {
   color: var(--info);
   animation: routine-spin 1.1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .run-icon.working,
   .icon-tile .spin {
     animation: none;
   }
-}
-.routine-delete .row-title {
-  color: var(--danger);
-}
-.icon-tile.danger-tile {
-  --tile: var(--danger);
-}
-:root[data-theme="ink"] .icon-tile.danger-tile {
-  --tile: var(--danger);
 }
 .group-row:disabled {
   opacity: 0.5;
 }
 .group-row:disabled:hover {
   background: transparent;
-}
-.work-page form.routine-copy {
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
-  margin: 0;
-  padding-left: 66px;
-}
-.work-page .routine-copy label {
-  flex: 1 1 200px;
 }
 
 /* The routine editor: its fields in cards, the buttons at the end. */
@@ -682,20 +520,9 @@
 
 /* ---- Narrow windows -------------------------------------------------------------------------- */
 @media (max-width: 900px) {
-  .work-page .routine-when {
-    width: auto;
-  }
-  .work-page .routine-when .run-chip {
-    display: none;
-  }
   .work-filters {
     margin-left: 0;
     width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  .work-page .routine-when {
-    display: none;
   }
 }
 
@@ -744,12 +571,6 @@
   gap: 12px 16px;
 }
 /* routines.css sizes the old group headings; these are the shared uppercase labels. */
-.work-page .routine-group > h2.group-label {
-  display: flex;
-  align-items: center;
-  margin: 0 4px;
-  font-size: calc(12px * var(--text-scale));
-}
 .work-page .group-row.lane-add,
 .work-page .group-row.work-more {
   justify-content: flex-start;

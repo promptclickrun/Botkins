@@ -33,13 +33,6 @@ export async function markBotRead(botId: string, options?: { quiet?: boolean }) 
   await clearChats(ids, options);
 }
 
-/** Marks every non-archived, non-panel unread chat across bots as read (matches Home bot dots / desktop side menu). */
-export async function markAllChatsRead() {
-  const chats = useApp.getState().parts.chats ?? [];
-  const ids = allUnreadChats(chats).map((chat) => chat.id);
-  await clearChats(ids);
-}
-
 /** Marks every unread chat on the Chats page as read (matches desktop Chats page, including panel and routine chats). */
 export async function markChatsPageRead() {
   const chats = useApp.getState().parts.chats ?? [];
@@ -66,12 +59,6 @@ export async function openBotChat(botId: string, tap: BotTap = "main") {
   if (!id) return;
   if (wantsMain) openChat(id, undefined, { main: true });
   else openChat(id);
-}
-
-/** From a list of what waits (Work): a Main chat opens as a sheet over it, and any other as a page. */
-export function openInboxChat(id: string, extra?: { at?: string }) {
-  if (byId(useApp.getState().parts.chats, id)?.main) openChat(id, { ...extra, sheet: "1" });
-  else openChat(id, extra);
 }
 
 /** Starts a fresh chat with a bot. */

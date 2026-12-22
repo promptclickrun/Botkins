@@ -11,7 +11,7 @@ import { MockBackend } from "../link-host/mock-backend.mjs";
 import { TEAM_METHODS } from "../link-host/team.mjs";
 import { archivesWhenLeft } from "../src/features/chat/habits";
 import { buildProjectIndex, projectChats } from "../src/features/projects/logic";
-import { agentCaption, agentFor, messageAgent, projectAgents, projectChatStatus } from "../src/features/projects/projectChat";
+import { agentCaption, agentFor, messageAgent, projectAgents } from "../src/features/projects/projectChat";
 import { type FetchLike, LinkClient, pair } from "../src/link/client";
 import type { Bot, ChatSummary, Project } from "../src/link/types";
 
@@ -52,13 +52,11 @@ test("the next message goes to the person's pick, else the last agent, else the 
   assert.equal(messageAgent(undefined, { botId: "pip" }), undefined);
 });
 
-test("the words: the caption above a message and the header line", () => {
+test("the words: the caption above a message", () => {
   assert.equal(agentCaption({ botId: "pip" }, bots), "To Pip");
   assert.equal(agentCaption({ botId: "pip", model: { model: "gpt-5", provider: "codex" } }, bots, [{ id: "gpt-5", name: "GPT-5", provider: "codex" } as never]), "To Pip · GPT-5");
   assert.equal(agentCaption({ botId: "nobody" }, bots), "To Removed bot");
   assert.equal(agentCaption(undefined, bots), "");
-  assert.equal(projectChatStatus({ botId: "pip", botIds: ["pip", "scout"] }, bots), "Project chat · Pip, Scout");
-  assert.equal(projectChatStatus({ botId: "pip" }, bots), "Project chat · Pip");
 });
 
 test("a project's own chat is never archived when left empty, and is not one of its chats", () => {

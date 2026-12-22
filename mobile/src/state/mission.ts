@@ -28,7 +28,7 @@ const line = (value: string) => Array.from(value.replace(/\s+/g, " ").trim()).sl
 type Source = { host: string; member: boolean; parts: Partial<PhoneParts> };
 
 /** Each source has local IDs and its own viewer. Only the winning rows cross the App Group boundary. */
-export function missionSnapshot(sources: Source[], expected: number, now: number): Mission | undefined {
+export function missionSnapshot(sources: Source[], expected: number, now: number, hidden?: ReadonlySet<string>): Mission | undefined {
   const waiting: Signal[] = [], working: Signal[] = [], outcomes: Signal[] = [];
   const names: string[] = [];
   for (const { host, member, parts } of sources) {
@@ -43,7 +43,7 @@ export function missionSnapshot(sources: Source[], expected: number, now: number
       const bot = botId && bots.get(botId);
       return { host, computer, target, time, label: line(label), context: line(title) || computer, bot: bot ? line(bot) : undefined };
     }
-    for (const item of waitingItems(parts, () => viewer, now)) {
+    for (const item of waitingItems(parts, () => viewer, now, hidden)) {
       if ("request" in item) {
         const r = item.request;
         const label = r.kind === "permission" || isNodeJobRequest(r) ? "Approval needed" : "Needs your input";

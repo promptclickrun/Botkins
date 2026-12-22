@@ -19,23 +19,6 @@ export function isOptionalCard(action?: InboxAction) {
     (action.kind === "question" || action.kind === "form" || action.kind === "action");
 }
 
-export const reviewGroups = ["Approvals", "Questions", "Tasks", "Chat cards"] as const;
-export function reviewGroup(row: { request?: { kind: string; nodeJob?: boolean }; task?: unknown; action?: InboxAction; workflow?: unknown; run?: unknown }): typeof reviewGroups[number] {
-  if (row.request) return row.request.nodeJob || row.request.kind === "permission" ? "Approvals" : "Questions";
-  if (row.action) return row.action.kind === "approval" ? "Approvals" : "Chat cards";
-  return row.task ? "Tasks" : "Approvals";
-}
-
-// Freeze identities, not the answers or permissions. New arrivals wait for the next pass.
-export function reviewStep<T extends { key: string }>(keys: readonly string[], rows: readonly T[], skipped: readonly string[]) {
-  const live = new Map(rows.map(row => [row.key, row]));
-  const skip = new Set(skipped);
-  for (const [index, key] of keys.entries()) {
-    const item = live.get(key);
-    if (item && !skip.has(key)) return { item, position: index + 1, total: keys.length };
-  }
-}
-
 const labels = { question: "Answer a question", approval: "Review a decision", form: "Complete a form", action: "Review options", connection: "Reconnect an app" };
 
 export type InboxAvailability = "live" | "partial" | "offline" | "unknown";
@@ -130,6 +113,15 @@ export function currentTaskInbox<T extends Task, R extends Request & { title: st
   const day = inboxDay(now);
   return buildTaskInbox(tasks.filter(task => day.includes(taskDecisionTime(task))), person,
     requests.filter(request => currentRequest(request, day)), epics);
+}
+
+/** What a dismissal keeps for a row of a task Inbox: the same decision it is everywhere else. A row that is no decision has none. */
+export function taskInboxRef(row: { requestId?: string; requestChatId?: string; task?: { id: string } },
+  decisions: Iterable<Parameters<typeof decisionRef>[0] & { request?: { id: string; chatId: string }; task?: { id: string } }>) {
+  for (const decision of decisions) {
+    const { request, task } = decision;
+    if (row.requestId ? request?.id === row.requestId && request.chatId === row.requestChatId : !request && !!task && task.id === row.task?.id) return decisionRef(decision);
+  }
 }
 
 export function decisionItems<R extends Request, T extends Task, W extends Workflow, C extends Thread>(

@@ -27,11 +27,13 @@ import { briefByline } from "../shared/projectCoordinator";
 import { memberTeam, teamCan } from "../teamAccess";
 import type { Artifact, Bot, Project, State } from "../types";
 import { projectAttention } from "../projectWorkspaceLogic";
-import { useWorkDecisions } from "../useInboxDay";
+import { useDismissals } from "../useDismissals";
+import { useInboxDay, useWorkDecisions } from "../useInboxDay";
 import type { WorkNav } from "../WorkBar";
 import { ChannelForm, hasChannelWork, said } from "./ChannelForm";
 import { ChannelBrief, ChannelGoals, ChannelHistory } from "./ChannelGoals";
 import { ChannelRepo } from "./ChannelRepo";
+import { Dismissed, DismissButton } from "./Dismissed";
 import FacePage, { FaceAction } from "./FacePage";
 import { GuestInvite, useChannelGuests } from "./GuestInvite";
 import "./channel.css";
@@ -182,12 +184,14 @@ function Members({ state, channel, people, invited, guests, botPage, children }:
 
 /** What waits on the person here: bots' requests, and the tasks to review or unblock. */
 function Needs({ state, project, openChat, openTask }: Pick<ChannelPageProps, "state" | "openChat" | "openTask"> & { project: Project }) {
-  const items = projectAttention(state, project.id, useWorkDecisions(state).decisions);
-  if (!items.length) return null;
+  const dismissals = useDismissals(state, useInboxDay());
+  const all = projectAttention(state, project.id, useWorkDecisions(state).decisions);
+  const items = all.filter((item) => !dismissals.hides(item.ref));
+  if (!all.length) return null;
   return (
     <section className="channel-block" aria-labelledby="channel-needs">
       <h2 id="channel-needs">Needs you</h2>
-      <ul>
+      {items.length > 0 && <ul>
         {items.map((item) => {
           const bot = state.bots.find((b) => b.id === item.botId);
           return (
@@ -195,10 +199,12 @@ function Needs({ state, project, openChat, openTask }: Pick<ChannelPageProps, "s
               {bot && <BotAvatar bot={bot} size={36} animated={false} />}
               <span className="channel-main"><strong>{item.title}</strong><small>{[item.badge, item.subtitle].filter(Boolean).join(" · ")}</small></span>
               <button type="button" className="face-pill" onClick={() => (item.taskId ? openTask(item.taskId, project.id) : item.chatId && openChat(item.chatId))}>Open</button>
+              <DismissButton item={item} title={item.title} by={dismissals} />
             </li>
           );
         })}
-      </ul>
+      </ul>}
+      <Dismissed items={all.filter((item) => dismissals.hides(item.ref))} by={dismissals} />
     </section>
   );
 }

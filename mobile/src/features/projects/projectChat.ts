@@ -55,12 +55,6 @@ export function agentCaption(agent: Message["agent"], bots: Pick<Bot, "id" | "na
   return "To " + to + (agent.model ? " · " + modelName(agent.model, models) : "");
 }
 
-/** A project chat's header line: "Project chat · Pip, Scout". */
-export function projectChatStatus(chat: Pick<ChatSummary, "botIds" | "botId">, bots: Pick<Bot, "id" | "name">[]): string {
-  const names = (chat.botIds?.length ? chat.botIds : [chat.botId]).map((id) => bots.find((bot) => bot.id === id)?.name).filter(Boolean);
-  return ["Project chat", names.join(", ")].filter(Boolean).join(" · ");
-}
-
 // The model a project chat's composer holds while the Model sheet (`/chat/model?scope=message`) is
 // open: the pick is for the next message only, so the sheet hands it back instead of saving it.
 type HeldModel = { value: ModelChoice | null; set: (choice: ModelChoice | null) => void; coordinator?: ModelChoice };

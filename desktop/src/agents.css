@@ -86,32 +86,9 @@
 
 /* -------------------------------------------------------------- bot list */
 /* Home's bot rows and the chat lists are styled in home.css. These marks are shared with the bot page. */
-.botstatus {
-  display: flex !important;
-  align-items: center;
-  gap: 5px;
-  margin-top: 2px;
-  font-weight: 600;
-  color: var(--ink) !important;
-}
-.botstatus i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: agent-pulse 1.4s ease-in-out infinite;
-}
-.botstatus.waiting i {
-  background: var(--warning);
-}
 @keyframes agent-pulse {
   50% {
     opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .botstatus i {
-    animation: none;
   }
 }
 .botflags {
@@ -123,16 +100,6 @@
   pointer-events: none;
 }
 /* "Primary" is a quiet word, not a pill. */
-.botbadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-}
-.botbadge.plain {
-  color: var(--muted);
-}
 .menu-button {
   width: 30px;
   height: 30px;
@@ -305,9 +272,6 @@
 .group-avatars.side > * + * {
   margin-left: 0;
 }
-
-.bot-drop-zones { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; }
-.bot-drop-zones > div { padding: 6px 10px; border: 1px dashed currentColor; border-radius: 6px; font-size: .85em; }
 [data-drag-over="true"] { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
 
 /* ------------------------------------------------- Threads view picker and sections */

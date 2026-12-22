@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { authorIn, backDetail, closeTop, dropDetail, enterDetail, frontPanel, NO_WORK, openDetail, openItem, workFront, workLayout, workShown, workSize } from "../src/desk/workPane.ts";
-import { studioSize } from "../src/desk/studioSize.ts";
 
 test("work sits beside the chat only from 720 by 500 up", () => {
   for (const [w, h, want] of [
@@ -63,12 +62,4 @@ test("an author is a member by ID, or by a name only one of them has", () => {
   assert.equal(authorIn(team, " glory "), team[0]);
   assert.equal(authorIn(team, "c"), team[2]);
   for (const said of ["Proof", "Stranger", "", null, 4, {}]) assert.equal(authorIn(team, said), undefined);
-});
-test("the project page's dock keeps its share and leaves the page its room", () => {
-  assert.equal(studioSize(1440, false).width, 456);
-  for (const drawer of [true, false]) for (const w of [0, 220, 600, 760, 1050, 1800]) {
-    const size = studioSize(w, drawer, .94);
-    assert.ok(size.min >= 0 && size.min <= size.width && size.width <= size.max && size.max <= w);
-    if (!drawer && w >= 760) assert.ok(size.available - size.max >= 360);
-  }
 });

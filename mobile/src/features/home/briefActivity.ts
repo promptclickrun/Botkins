@@ -1,8 +1,7 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { runningChatIds } from "@/features/chat/sections";
 import type { AgentRequest, BotTask, ChatSummary, Parts, WorkflowRun } from "@/link/types";
 import type { PhoneParts, QuietLive } from "@/state/store";
+import { fingerprint } from "@/state/fingerprint";
 import { can } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -31,7 +30,7 @@ type WaitingParts = Partial<Pick<PhoneParts, "meta" | "team" | "tasks" | "workfl
 export type Waiting = Decision<AgentRequest, BotTask, WorkflowRun, ChatSummary>;
 
 export function decisionFingerprint(item: Parameters<typeof decisionRef>[0]) {
-  return bytesToHex(sha256(utf8ToBytes(decisionRef(item))).subarray(0, 16));
+  return fingerprint(decisionRef(item));
 }
 
 /** The badge and both lists count the same decisions. In unified view, use the item's own computer. */

@@ -3,7 +3,9 @@
 import { homeBots } from "@/features/home/homeBot";
 import { workAccess } from "@/features/home/briefActivity";
 import type { AgentRequest, BoardItem, BotTask, ChatSummary, WorkflowRun } from "@/link/types";
+import { hiddenRefs, useSavedDismissals } from "@/state/dismissals";
 import { pooledEntries } from "@/state/link";
+import type { Prefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { useInboxDay } from "@/state/useInboxDay";
@@ -16,7 +18,7 @@ type Attention = ReturnType<typeof build>;
 // The desktop window also says which chats it knows, for one it has open. Every request here is already in the list.
 const unlisted: (requests: AgentRequest[], items: PhoneAttention[], known: () => boolean) => AgentRequest[] = uncarried;
 
-function build(state: State) {
+function build(state: State, hides: (ref: string) => boolean) {
   const { parts, pairing } = state;
   // Each computer has its own role. A member whose identity hasn't arrived is offered nothing, and
   // what a computer asked before it went away is still listed.
@@ -40,36 +42,40 @@ function build(state: State) {
   }
   const bots = homeBots(parts.bots ?? [], access);
   const attention = buildAttention<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>(
-    { bots, requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats, runs: parts.runs, board: parts.board }, access);
+    { bots, requests: parts.live?.requests, tasks: parts.tasks, workflowRuns: parts.workflowRuns, chats: parts.chats, runs: parts.runs, board: parts.board }, access, undefined, hides);
   // With no bot on Home (a Node host, or every bot hidden) nothing carries these, so Home lists them itself.
   // The same rule as the desktop window's bar, over the requests this person may answer.
   const asked = new Set(unlisted(attention.all.flatMap((item) => item.request ?? []), attention.all, () => true));
-  return { ...attention, bots, loose: attention.all.filter((item) => (item.request ? asked.has(item.request) : !item.botId)) };
+  return { ...attention, bots, loose: attention.all.filter((item) => (item.request ? asked.has(item.request) : !item.botId)), looseDismissed: attention.dismissedFor("") };
 }
 
 // Every band asks. The list is made again only when something it reads has changed.
 let held: { from: readonly unknown[]; value: Attention } | undefined;
 
-export function faceAttention(state: State, day: number): Attention {
+export function faceAttention(state: State, day: number, dismissed?: Prefs["inboxDismissed"]): Attention {
   const { parts } = state;
-  const from = [day, state.pairing, state.link, state.unified, state.unifiedHosts, parts.meta, parts.team, parts.bots, parts.chats, parts.tasks, parts.workflowRuns, parts.runs, parts.board, parts.live?.requests];
-  if (!held || held.from.some((value, index) => value !== from[index])) held = { from, value: build(state) };
+  const from = [day, dismissed, state.pairing, state.link, state.unified, state.unifiedHosts, parts.meta, parts.team, parts.bots, parts.chats, parts.tasks, parts.workflowRuns, parts.runs, parts.board, parts.live?.requests];
+  if (!held || held.from.some((value, index) => value !== from[index])) held = { from, value: build(state, hiddenRefs(dismissed, day)) };
   return held.value;
 }
 
-export function useFaceAttention(): Attention {
+/** One value of it. What was put aside on this phone is left out of every list, band and count alike. */
+function useAttention<T>(pick: (attention: Attention) => T): T {
   const day = useInboxDay();
-  return useApp((state) => faceAttention(state, day));
+  const dismissed = useSavedDismissals();
+  return useApp((state) => pick(faceAttention(state, day, dismissed)));
+}
+
+export function useFaceAttention(): Attention {
+  return useAttention((attention) => attention);
 }
 
 /** What no bot on Home carries. Empty while Home shows a bot. */
-export function useLooseAttention(): PhoneAttention[] {
-  const day = useInboxDay();
-  return useApp((state) => faceAttention(state, day).loose);
+export function useLooseAttention(): { items: PhoneAttention[]; dismissed: PhoneAttention[] } {
+  return { items: useAttention((attention) => attention.loose), dismissed: useAttention((attention) => attention.looseDismissed) };
 }
 
 /** How much waits for one bot. The same amounts are the same object, so a band draws only when they change. */
 export function useAttentionCount(botId: string): AttentionCount {
-  const day = useInboxDay();
-  return useApp((state) => countAttention(faceAttention(state, day).attentionFor(botId)));
+  return useAttention((attention) => countAttention(attention.attentionFor(botId)));
 }

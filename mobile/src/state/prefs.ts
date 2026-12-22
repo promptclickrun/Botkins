@@ -90,7 +90,6 @@ export type Prefs = {
   primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-export const INBOX_CLEAR_LIMIT = 400;
 const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
@@ -180,10 +179,18 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
   };
 }
 
+/** Choices this version doesn't have, such as the old tab bar and start screen. They are written back as they were, so another version finds them. */
+let others: Record<string, unknown> = {};
+
 export async function loadPrefs() {
   try {
     const saved = await readKept(KEY);
-    if (saved) writes.hydrate(readPrefs(JSON.parse(saved) as Record<string, unknown>));
+    if (saved) {
+      const kept = JSON.parse(saved) as Record<string, unknown>;
+      const read = readPrefs(kept);
+      others = Object.fromEntries(Object.entries(kept).filter(([key]) => !(key in read)));
+      writes.hydrate(read);
+    }
     usePrefsReady.setState(true);
   } catch {
     // Unreadable choices fall back to the defaults.
@@ -198,7 +205,7 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify(value)), (patch, before) => {
+const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify({ ...others, ...value })), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
 });
 export const setPrefs: typeof writes.write = writes.write;

@@ -3,7 +3,6 @@ import type { PlaceId } from "./places";
 
 export const PLACE_ICONS: Record<PlaceId, LucideIcon> = {
   chats: MessagesSquare,
-  work: Zap,
   spaces: Layers,
   market: Store,
   projects: FolderClosed,

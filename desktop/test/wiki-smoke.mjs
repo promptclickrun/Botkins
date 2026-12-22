@@ -433,11 +433,11 @@ try {
   await expect(page.getByRole("menuitem")).toHaveText(["History", "Show in Finder", "Export…"]);
   await page.keyboard.press("Escape");
 
-  // ---- The project record opens from Related.
+  // ---- The project record opens from Related, as its channel's page.
   await openFromNav("Projects", "Acme Corp");
   await related().getByRole("button", { name: /Acme Corp/ }).click();
-  await expect(page.locator(".project-workspace").getByRole("heading", { name: "Acme Corp", level: 1 })).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Project sections" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Acme Corp", exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Channel", exact: true })).toBeVisible();
   await openWiki();
 
   // ---- Export…: a project and what is related, as Markdown files, a web page and a PDF.

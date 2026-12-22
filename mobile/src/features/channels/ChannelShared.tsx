@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, View } from "react-native";
 import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
 import { openChat } from "@/features/chat/navigate";
+import { useFaceAttention } from "@/features/face/useFaceAttention";
 import { leaveFacePage } from "@/features/face/FacePage";
 import { PROJECT_COLORS, projectColor } from "@/features/projects/colors";
 import { buildProjectIndex, chatActiveStatus, type ProjectIndexKey, type ProjectIndexRow } from "@/features/projects/logic";
@@ -32,7 +33,7 @@ import type { ChannelTab } from "./ChannelPage";
 import { ChannelRepo } from "./ChannelRepo";
 import { Pages } from "./Pages";
 import { UpNext } from "./UpNext";
-import { channelWork } from "./work";
+import { channelDecisions, channelWork } from "./work";
 
 type SharedProps = {
   channel: ChannelView; project: Project; tab: Exclude<ChannelTab, "about">; host: string | null;
@@ -79,6 +80,8 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
     () => channelWork(project, chats, allTasks ?? [], canChat ? live?.requests ?? [] : [], chatOn),
     [project, chats, allTasks, canChat, live?.requests, chatOn],
   );
+  const attention = useFaceAttention();
+  const { waiting, dismissed } = useMemo(() => channelDecisions(work.waiting, attention), [work.waiting, attention]);
 
   const readFiles = active && tab === "files";
   const [artifacts, setArtifacts] = useState<Artifact[]>();
@@ -138,7 +141,7 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
   );
   if (tab === "work") return (
     <TwoUp>
-      <UpNext project={project} bots={bots} waiting={work.waiting} tasks={work.tasks} synced={synced} onTodos={() => open("todos")} />
+      <UpNext project={project} bots={bots} waiting={waiting} dismissed={dismissed} tasks={work.tasks} synced={synced} onTodos={() => open("todos")} />
       <Tasks project={project} tasks={work.tasks} bots={bots} allTasks={allTasks ?? []} />
     </TwoUp>
   );

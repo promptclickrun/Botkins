@@ -86,10 +86,6 @@ export function activityLabel(state: AvatarState): string {
   }
 }
 
-export function needsYou(parts: Parameters<typeof waitingItems>[0], accessFor?: AccessFor, now = Date.now(), hidden?: ReadonlySet<string>) {
-  return waitingItems(parts, accessFor, now, hidden).length;
-}
-
 export function panelRefreshing(streams: QuietLive["streams"] | undefined, chatId: string | undefined) {
   return !!chatId && !!streams && chatId in streams;
 }

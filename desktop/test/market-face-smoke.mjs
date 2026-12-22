@@ -18,7 +18,6 @@ const entry = `
   import '/src/glisse.css';
   import '/src/ui/liquid-glass/liquid-glass.css';
   import '/src/ui.css';
-  import '/src/redo.css';
   import '/src/desk/desktop.css';
   import '/src/face/face.css';
   const root = createRoot(document.querySelector('#root'));

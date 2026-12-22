@@ -7,7 +7,10 @@
 //
 // Everything has a bot. Work with no bot, or with one that isn't on Home (hidden or deleted), goes to
 // the first bot of its own computer, and failing that to the primary.
-import { decisionAccess, decisionItems, isOptionalCard, type InboxAction } from "./inboxDecisions.ts";
+//
+// What the person put aside on this device (shared/dismissals.ts) is left out here, before anything is
+// listed or counted, so no band, list or number can still show it.
+import { decisionAccess, decisionItems, decisionRef, isOptionalCard, type InboxAction } from "./inboxDecisions.ts";
 import { faceStatus, homePose, type FaceActivity, type FaceStatus } from "./face.ts";
 import { inboxDay } from "./inboxUpdates.ts";
 
@@ -33,6 +36,8 @@ type BoardLike = Hosted & { botId: string; kind: string; status: string; read: b
 export type AttentionItem<R = RequestLike, T = TaskLike, W = WorkflowLike, C = ChatLike, B = BoardLike> = {
   /** The same for this decision wherever it is shown, and never reused for another. */
   key: string;
+  /** A decision's identity, down to the round of it (decisionRef): what a dismissal keeps. News has none; it is read. */
+  ref?: string;
   kind: AttentionKind;
   group: AttentionGroup;
   /** The bot whose band and Main carry it. */
@@ -79,6 +84,8 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
   source: AttentionSource<R, T, W, C, B>,
   access: (id: string, source: { hostId?: string }) => AttentionViewer | undefined,
   now = Date.now(),
+  /** Whether the person put this decision aside on this device, by its `ref`. */
+  hides?: (ref: string) => boolean,
 ) {
   type Item = AttentionItem<R, T, W, C, B>;
   const { bots, chats = [] } = source;
@@ -92,25 +99,28 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
   });
 
   const items: Item[] = [];
+  const dismissed: Item[] = [];
   const add = (decision: ReturnType<typeof decisionItems<R, T, W, C>>[number], earlier?: true) => {
-    const base = { key: decision.key, time: decision.time, ...(earlier && { earlier }) };
+    const ref = decisionRef(decision);
+    const list = hides?.(ref) ? dismissed : items;
+    const base = { key: decision.key, ref, time: decision.time, ...(earlier && { earlier }) };
     if ("request" in decision) {
       const { request } = decision;
       const chat = chatById.get(request.chatId);
-      items.push({ ...base, ...place(request.id, request), kind: requestKind(request.kind), group: "decision", botId: owner(request.hostId, request.botId, chat?.botId),
+      list.push({ ...base, ...place(request.id, request), kind: requestKind(request.kind), group: "decision", botId: owner(request.hostId, request.botId, chat?.botId),
         chatId: request.nodeJob ? undefined : request.chatId, requestId: request.id, title: request.title, request, chat });
     } else if ("run" in decision) {
       const { run, label } = decision;
-      items.push({ ...base, ...place(run.id, run), kind: "workflow", group: "decision", botId: owner(run.hostId), itemId: run.id, title: label || run.workflowName, detail: run.workflowName, workflow: run });
+      list.push({ ...base, ...place(run.id, run), kind: "workflow", group: "decision", botId: owner(run.hostId), itemId: run.id, title: label || run.workflowName, detail: run.workflowName, workflow: run });
     } else if ("action" in decision) {
       const { action, chat, summary } = decision;
-      items.push({ ...base, ...place(chat.id, chat), kind: cardKind(action), group: isOptionalCard(action) ? "update" : "decision", botId: owner(chat.hostId, chat.botId),
+      list.push({ ...base, ...place(chat.id, chat), kind: cardKind(action), group: isOptionalCard(action) ? "update" : "decision", botId: owner(chat.hostId, chat.botId),
         chatId: chat.id, itemId: action.key, at: action.at, title: summary, chat });
     } else {
       const { task, summary } = decision;
       const blocked = task.status === "blocked" && !task.gate;
       const chatId = task.chatId ?? task.threadChatId ?? undefined;
-      items.push({ ...base, ...place(task.id, task), kind: blocked ? "failure" : "review", group: blocked ? "failure" : "decision", botId: owner(task.hostId, task.botId),
+      list.push({ ...base, ...place(task.id, task), kind: blocked ? "failure" : "review", group: blocked ? "failure" : "decision", botId: owner(task.hostId, task.botId),
         chatId, itemId: task.id, title: task.title, detail: (blocked && task.problem) || summary, task });
     }
   };
@@ -123,11 +133,15 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
 
   // An unread thread is one item: its open decision if it has one, else what went wrong, else the answer.
   const told = new Set(items.map((item) => item.chatId));
+  // One whose decision was put aside has nothing new either, until a later turn.
+  const aside = new Map<string | undefined, number>();
+  for (const { chatId, time } of dismissed) aside.set(chatId, Math.max(time, aside.get(chatId) ?? 0));
   const latest = new Map<string, RunLike>();
   for (const run of source.runs ?? []) if (run.time > (latest.get(run.chatId)?.time ?? -1)) latest.set(run.chatId, run);
   for (const chat of chats) {
     if (!chat.unread || chat.archived || chat.panelId || told.has(chat.id)) continue;
     const run = latest.get(chat.id);
+    if (aside.has(chat.id) && !(run && run.time > aside.get(chat.id)!)) continue;
     const kind = failed(run) ? "failure" : "answer";
     // A flow's results live with the flow. Only one that went wrong comes to its bot, unless it was made quiet.
     const flow = chat.schedules?.find((entry) => entry.routine);
@@ -157,7 +171,11 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
     else byBot.set(item.botId, [item]);
   }
   const none: Item[] = [];
-  return { all: items, attentionFor: (botId: string): Item[] => byBot.get(botId) ?? none };
+  return {
+    all: items, attentionFor: (botId: string): Item[] => byBot.get(botId) ?? none,
+    /** What "Restore dismissed" brings back: all of it, or one bot's ("" for what no bot carries). */
+    dismissed, dismissedFor: (botId: string): Item[] => dismissed.length ? dismissed.filter((item) => item.botId === botId) : none,
+  };
 }
 
 /** How much waits for one bot. Equal amounts are the same object, so a memoized band stays still. */
@@ -194,10 +212,12 @@ export const elsewhere = <I extends { chatId?: string; task?: unknown }>(items: 
  */
 export function uncarried<R extends { id: string; chatId: string; nodeJob?: unknown }>(
   requests: readonly R[], items: readonly Pick<AttentionItem, "requestId" | "botId">[], known: (chatId: string) => boolean, open?: string,
+  dismissed: readonly Pick<AttentionItem, "requestId">[] = [],
 ): R[] {
   const owners = new Map(items.map((item) => [item.requestId, item.botId]));
+  const aside = new Set(dismissed.map((item) => item.requestId));
   return requests.filter((request) => {
-    if (owners.get(request.id)) return false;
+    if (owners.get(request.id) || aside.has(request.id)) return false;
     if (request.nodeJob || !known(request.chatId)) return true;
     // One this person can't answer has no item, and stays in its chat.
     return owners.has(request.id) && request.chatId !== open;

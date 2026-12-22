@@ -16,15 +16,16 @@ test("every place has a page of its own to open", () => {
 
 test("a person has the places their role and their computer give them", () => {
   assert.equal(placesFor(OWNER).length, PLACES.length);
-  assert.deepEqual(placesFor({ member: true, spaces: false, today: false }), ["chats", "work", "market", "activity", "todos"]);
+  assert.deepEqual(placesFor({ member: true, spaces: false, today: false }), ["chats", "market", "activity", "todos"]);
   const restricted = { member: true, spaces: false, today: false, chats: false, market: false };
   assert.deepEqual(placesFor(restricted), ["todos"]);
-  assert.deepEqual(placesFor({ ...restricted, projects: true, tasks: true, wiki: true }), ["work", "projects", "tasks", "wiki", "todos"]);
+  assert.deepEqual(placesFor({ ...restricted, projects: true, tasks: true, wiki: true }), ["projects", "tasks", "wiki", "todos"]);
 });
 
 test("an address from before Face opens the same place, and an unknown one opens Home", () => {
   for (const { id, route } of PLACES) assert.equal(oldPlaceRoute(id), route);
   assert.equal(oldPlaceRoute("home"), "/bots");
+  assert.equal(oldPlaceRoute("work"), "/work/tasks");
   for (const gone of ["inbox", "gone"]) assert.equal(oldPlaceRoute(gone), "/face");
   assert.equal(oldPlaceRoute(undefined), "/face");
 });

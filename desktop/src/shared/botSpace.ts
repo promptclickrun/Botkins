@@ -193,7 +193,8 @@ export function botThreads<C extends ThreadLike>(chats: readonly C[] | undefined
 /* ------------------------------------------------------------------ the page */
 
 /** How many of each group there are. Undefined is not known yet, or not to this person: never zero. */
-export type BotCounts = Partial<Record<Exclude<BotView, "edit">, number | undefined>>;
+/** `aside`: something that needs the person was put aside today, so Updates stays for "Restore dismissed". */
+export type BotCounts = Partial<Record<Exclude<BotView, "edit">, number | undefined>> & { aside?: boolean };
 export type BotGroupRow = { view: Exclude<BotView, "edit">; title: string; count?: number };
 
 /** What each group needs before it shows at all. */
@@ -210,7 +211,7 @@ export function botPageGroups(counts: BotCounts, sees: BotSees): BotGroupRow[] {
   return BOT_VIEWS.flatMap((view) => {
     if (view === "edit" || !allowed[view] || counts[view] === 0) return [];
     // Nothing waiting is the usual state, not something to look into.
-    if (view === "updates" && counts.updates === undefined) return [];
+    if (view === "updates" && counts.updates === undefined && !counts.aside) return [];
     return [{ view, title: VIEW_TITLES[view], ...(counts[view] !== undefined && { count: counts[view] }) }];
   });
 }
