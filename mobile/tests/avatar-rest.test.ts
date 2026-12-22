@@ -118,6 +118,7 @@ const MOVING_FACES = [
   "src/features/voice/VoiceDock.tsx", // live voice
   "src/features/bots/LookStage.tsx", // the look editor's preview: part of the bot's own page, as on the desktop
   "src/features/face/FaceChatHeader.tsx", // the bot you are with, or a channel's Lead, over every chat (Face, owner request, 2026-12-22)
+  "src/features/face/FaceProfile.tsx", // the one bot whose profile is open
 ];
 const root = new URL("..", import.meta.url).pathname;
 function sources(dir: string): string[] {
