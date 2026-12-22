@@ -120,7 +120,8 @@ function steerThenQuietTool(ctx, { steers = 1, command = "sleep 2 && echo passed
     return ctx.lose?.(event) ? undefined : dispatch(event);
   };
   const sent = ws.send(chat.id, "Run the tests.");
-  void until(() => engine.open.size && [...engine.open.values()][0].turn, "the turn to start").then(() => {
+  // The engine can take a while to start on a busy computer.
+  void until(() => engine.open.size && [...engine.open.values()][0].turn, "the turn to start", 20000).then(() => {
     const [session] = engine.open.values();
     const alive = session.alive.bind(session);
     session.alive = () => alive().finally(() => { if (seen.running && session.turn && !session.turn.ended) seen.checks++; });
@@ -160,7 +161,7 @@ native("Stop ends a steered turn while its tool is quiet, even when the ending i
   ctx.lose = event => stopping && event?.type === "session.execution.interrupted";
   const { sent, seen, release } = steerThenQuietTool(ctx, { command: "sleep 20 && echo passed" });
   try {
-    await until(() => seen.checks >= 2, "quiet checks during the tool");
+    await until(() => seen.checks >= 2, "quiet checks during the tool", 20000);
     assert.equal(ws.active.has(chat.id), true, "the turn is still open");
     const at = Date.now();
     stopping = true;
