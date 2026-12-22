@@ -1135,7 +1135,7 @@ function Home({
             </span>
             <span className="row-main">
               <strong className="row-title">
-                {plural(projects.length, "project")} {missing === 1 ? "has" : "have"} no page yet
+                {plural(projects.length, "channel")} {missing === 1 ? "has" : "have"} no page yet
               </strong>
               <small className="row-sub">
                 {names.length > 3 ? names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ")}

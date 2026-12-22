@@ -232,8 +232,6 @@
 .task-col-head strong {
   font-size: calc(12px * var(--text-scale));
   font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
   color: var(--muted);
 }
 .task-col-count {
@@ -480,8 +478,6 @@
   gap: 6px;
   font-size: calc(12.5px * var(--text-scale));
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 .epic-strip-label strong {
   color: var(--ink-2);
@@ -985,8 +981,6 @@
   padding: 8px 10px;
   font-size: calc(11.5px * var(--text-scale));
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
@@ -1494,7 +1488,6 @@
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
   font-weight: 600;
-  text-transform: uppercase;
 }
 .task-delete-confirm {
   display: flex;
@@ -1759,8 +1752,6 @@
   font-weight: 600;
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
 }
 .task-filter-field select {
   padding: 6px 8px;

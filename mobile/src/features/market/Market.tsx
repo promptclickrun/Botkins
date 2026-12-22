@@ -189,8 +189,7 @@ export default function Market() {
                     key={`${recipe.id}@${recipe.version}`}
                     leading={<IconTile icon={LayoutGrid} size={32} />}
                     title={recipe.title}
-                    subtitle={`${recipe.author.name} · v${recipe.version}`}
-                    value={recipe.updateRequired ? "Update required" : recipe.installed ? "Installed" : undefined}
+                    subtitle={[recipe.author.name, "v" + recipe.version, recipe.updateRequired ? "Update required" : recipe.installed && "Installed"].filter(Boolean).join(" · ")}
                     chevron
                     onPress={() => router.push(recipeHref(recipe.id, recipe.version))}
                   />

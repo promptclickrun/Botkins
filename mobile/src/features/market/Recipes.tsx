@@ -201,8 +201,7 @@ export function RecipesPage() {
                   key={`${recipe.id}@${recipe.version}`}
                   leading={<IconTile icon={LayoutGrid} size={32} />}
                   title={recipe.title}
-                  subtitle={`${recipe.author.name} · v${recipe.version}${recipe.tags.length ? " · " + recipe.tags.slice(0, 2).join(", ") : ""}`}
-                  value={recipeStatusLabel(recipe)}
+                  subtitle={[recipe.author.name, "v" + recipe.version, recipeStatusLabel(recipe) ?? recipe.tags.slice(0, 2).join(", ")].filter(Boolean).join(" · ")}
                   chevron
                   onPress={() => router.push(recipeHref(recipe.id, recipe.version))}
                 />

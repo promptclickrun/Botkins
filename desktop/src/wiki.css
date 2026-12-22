@@ -550,7 +550,6 @@
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
-  text-transform: uppercase;
 }
 .wiki-section-card:hover {
   color: var(--ink);
@@ -814,11 +813,10 @@
   width: 100%;
   padding: 0 4px;
   margin-bottom: 8px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .wiki-export-count {
   margin-left: auto;

@@ -79,6 +79,7 @@ dialog:is(.model-dialog, .set-model-dialog)[open] {
 }
 .model-picker.mp-sheet {
   box-sizing: border-box;
+  display: flex;
   height: 100%;
   margin: 0;
   padding: 12px 24px 20px;

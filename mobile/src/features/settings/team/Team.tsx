@@ -157,9 +157,9 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
       <Group>
         <Row leading={<IconTile icon={Users} />} title="Group" subtitle={roleSummary(roles.find((role) => role.id === group?.roleId))} subtitleLines={3} value={group?.name} chevron onPress={() => pickGroup(groups, "Invite group", groupId, setGroupId)} />
         <View style={{ padding: space.lg, gap: space.md }}>
-          <T variant="label" color="muted">EXPIRY</T>
+          <T variant="label" color="muted">Expiry</T>
           <Segmented options={[{ value: "1", label: "1 day" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }]} value={days} onChange={setDays} />
-          <T variant="label" color="muted">USES</T>
+          <T variant="label" color="muted">Uses</T>
           <Segmented options={[{ value: "1", label: "1" }, { value: "5", label: "5" }, { value: "25", label: "25" }]} value={uses} onChange={setUses} />
           <Button title="Create invite" icon={Plus} wide loading={busy} disabled={!online || !groupId} onPress={() => void create()} />
         </View>
@@ -167,7 +167,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
       {created && (
         <Group>
           <View style={{ alignItems: "center", padding: space.xl, gap: space.md }}>
-            <T variant="label" color="muted">INVITE CODE</T>
+            <T variant="label" color="muted">Invite code</T>
             <T variant="mono" selectable style={{ fontSize: 30, lineHeight: 38, letterSpacing: 2 }}>{formatCode(created.code)}</T>
             {created.published === false && <T variant="footnote" color="muted" center>Codes work when Relay is on in the computer's Phone settings.</T>}
             {/* The same invite as a QR code: the other person scans it from "Join a team". */}

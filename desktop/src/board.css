@@ -505,8 +505,6 @@
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .goal-group-list {
   margin-top: 0;
@@ -701,8 +699,6 @@
   font-size: calc(11px * var(--text-scale));
   font-weight: 650;
   color: var(--accent-text);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .goal-letter-step p {
   margin: 0;

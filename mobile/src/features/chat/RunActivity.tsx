@@ -526,8 +526,8 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
 
         {!!run.todos?.length && (
           <View>
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm, flexWrap: "wrap", paddingHorizontal: space.xs, marginBottom: space.sm }}>
-              <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">Tasks</T>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm, flexWrap: "wrap", marginBottom: space.sm }}>
+              <Label style={{ marginBottom: 0 }}>Tasks</Label>
               <TodoSummaryLine todos={run.todos} />
             </View>
             <TodoList todos={run.todos} />
