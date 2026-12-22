@@ -19,6 +19,7 @@
 // mentioned file is inside the chat's own folders (the bot's workspace and the project folder).
 // This file checks the shape of a mention, that its path never climbs with "..", that a wiki page is
 // named from the wiki's own top, and what a message may attach (see remoteArgs).
+import { CHANNEL_WORK_METHODS } from "./channel-methods.mjs";
 import { GUEST_METHODS, guestArgs } from "./guests.mjs";
 import { basename } from "node:path";
 import { parseWebUrl } from "./domain-match.mjs";
@@ -130,7 +131,7 @@ export const PROJECT_NOTEBOOK = "project-notebook-v1";
  * answers `{ conflict: { current } }` and writes nothing.
  */
 export const CHANNEL_WORK = "channel-work-v1";
-export const CHANNEL_WORK_METHODS = ["repositories", "grow", "update", "saveGoal", "removeGoal", "saveBrief", "history", "restore", "attachRepo", "detachRepo", "syncRepo", "resolveConflict"].map((name) => "channelWork." + name);
+export { CHANNEL_WORK_METHODS };
 export const NOTEBOOK_METHODS = ["projectNotebook", "saveProjectNote", "resolveProjectNote"];
 export const JOB_METHODS = new Set(["projectJobSetup", "approveJobSetup", "startProjectJob", "projectJobStatus", "bringInJob", "catchUpJob", "removeJobWorktree", "startJobTurn"]);
 export const CLAUDE_ARTIFACT_METHODS = ["claudeArtifacts.status", "claudeArtifacts.setModel", "claudeArtifacts.setBotApproval", "claudeArtifacts.revokeBotApproval"];
