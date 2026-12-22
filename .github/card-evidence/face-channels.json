@@ -1,0 +1,10 @@
+[
+  {
+    "source": "mobile/src/features/chat/ChatBoard.tsx",
+    "client": "Phone",
+    "route": "Home > menu > Channels, and Search > Threads",
+    "test": "mobile/tests/face-channels.test.ts",
+    "action": "Open Channels with topic channels, a project chat and an ordinary thread. Tap a channel, then New channel. Open the page again with no channels, as an owner and as a member who cannot create one.",
+    "outcome": "Only topic channels are listed. The tapped channel opens as a page over the list, so Back returns to it. Threads keeps its own selection beside its list. The board draws no card and its rows look the same."
+  }
+]

@@ -1,7 +1,7 @@
 // A move's new order, shown at once until the computer's own state arrives: while its calls are
 // out, then until the bots change once more after they finish (or DRAG.HOLD_ORDER_MS). A failed
-// call shows its toast and the computer's order comes back. Home's board and the first tab's row
-// both carry out their drops with it.
+// call shows its toast and the computer's order comes back. The list of bots (Home.tsx)
+// carries out its drops with it.
 import { useEffect, useState } from "react";
 import type { Bot } from "@/link/types";
 import { api, attempt } from "@/state/link";

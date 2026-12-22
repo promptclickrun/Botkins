@@ -113,10 +113,9 @@ export function tabletopCanvas(fold: Rect | null, work: boolean, height: number,
 }
 
 /** The Duo rail shares one height between the expanded island and status indicators,
- * chat actions, and the native tabs. Budget in points, rounding the cover's 245pt
+ * and chat actions. Budget in points, rounding the cover's 245pt
  * status area and 51pt button stride up. Leave the gap outside both glass groups. */
-export function workSlots(height: number, tabs: number) {
+export function workSlots(height: number) {
   const status = 248, stride = 52, bottom = 24;
-  const menu = tabs ? tabs * stride + 8 /* capsule padding */ + 12 /* gap */ : 0;
-  return Math.max(0, Math.floor((height - status - bottom - menu) / stride));
+  return Math.max(0, Math.floor((height - status - bottom) / stride));
 }

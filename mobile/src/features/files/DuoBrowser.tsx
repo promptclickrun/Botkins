@@ -3,13 +3,12 @@ import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { I18nManager, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
-import { CompactHeader, IconButton, space, T, useShape, useTheme } from "@/ui";
+import { FaceHeader, IconButton, space, T, useShape, useTheme } from "@/ui";
 import { arrangePanes } from "@/ui/duoLayout";
 import type { Rect } from "@/ui/shape";
 
 type Props = {
   title: string;
-  tab?: boolean;
   actions?: ReactNode;
   children: ReactNode;
   detail: ReactNode;
@@ -24,7 +23,7 @@ function frame(r: Rect, width: number, rtl: boolean) {
 }
 
 /** The route supplies the whole window. Keep the detail in the same React slot even on the cover. */
-export function DuoBrowser({ title, tab, actions, children, detail, close, file }: Props) {
+export function DuoBrowser({ title, actions, children, detail, close, file }: Props) {
   const shape = useShape();
   const { width, height, insets } = shape.viewport;
   const { colors } = useTheme();
@@ -40,7 +39,7 @@ export function DuoBrowser({ title, tab, actions, children, detail, close, file 
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <View testID="browser-list" style={{ ...frame(list, width, rtl), display: split || !detail ? "flex" : "none" }}>
-        <CompactHeader title={title} top={0} left={space.xl} right={space.xl} back={!tab} actions={actions} />
+        <FaceHeader title={title} top={0} left={space.xl} right={space.xl} actions={actions} />
         {children}
       </View>
       {(split || !!detail) && <View testID="browser-detail" style={{ ...frame(body, width, rtl), borderStartWidth: split && !shape.fold ? 1 : 0, borderColor: colors.line }}>

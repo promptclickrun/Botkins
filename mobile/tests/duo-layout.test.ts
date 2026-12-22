@@ -134,15 +134,8 @@ test("work replaces a facing pane, never a third column or a row of phantom padd
   assert.equal(chatWorkLayout(at(669,951),669,true).kind,"sheet");
 });
 
-test("Duo leaves room for the expanded island and the whole main menu before fitting chat buttons", () => {
-  for (const height of [678, 669]) {
-    assert.equal(workSlots(height, 3), 4);
-    assert.equal(workSlots(height, 4), 3);
-    assert.equal(workSlots(height, 5), 2);
-  }
-  assert.equal(workSlots(466, 4), 0, "use the header if even the ellipsis would overlap");
-  assert.equal(workSlots(466, 0), 3, "a standalone chat has no tab group");
-  assert.equal(workSlots(551.9, 4), 0);
-  assert.equal(workSlots(552, 4), 1, "one complete target fits");
-  assert.equal(workSlots(951, 5) >= 6, true);
+test("Duo leaves room for the expanded island before fitting chat buttons", () => {
+  assert.equal(workSlots(466), 3);
+  assert.ok(workSlots(669) > workSlots(466));
+  assert.equal(workSlots(300), 0, "use the header if even the ellipsis would overlap");
 });

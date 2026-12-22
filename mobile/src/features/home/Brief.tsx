@@ -1,8 +1,7 @@
-// Inbox also opens as a page under PageRoot.
 import { router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { CircleDashed, MessageCircle, Plus, Search } from "lucide-react-native";
-import { memo, type ReactNode, useContext, useLayoutEffect, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { View } from "react-native";
 import { openPlace } from "@/features/all/open";
 import { openInboxChat } from "@/features/chat/open";
@@ -20,7 +19,6 @@ import { BotAvatar, BreathDot, Glass, Group, IconButton, IconTile, Loading, Page
 import { type AccessFor, briefThreads, chatBotId } from "./briefActivity";
 import { type InboxUpdate, inboxChatChoices, progressText } from "./inbox";
 import { InboxBots } from "./InboxBots";
-import { InboxTabPress } from "./inboxTab";
 import { InboxAlarms } from "./InboxAlarms";
 import { InboxUpdates, NeedsYou } from "./InboxUpdates";
 import { openInboxSearch } from "./Search";
@@ -170,13 +168,6 @@ const BriefContent = memo(function BriefContent({ allBots, chats, tasks, project
 });
 
 export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo, renderUpdateArt }: BriefProps) {
-  const tabPress = useContext(InboxTabPress);
-  useLayoutEffect(() => {
-    if (!tabPress || !onViewportChange) return;
-    // An instant scroll doesn't emit momentum-end. Recheck the weather header after layout.
-    const frame = requestAnimationFrame(onViewportChange);
-    return () => cancelAnimationFrame(frame);
-  }, [tabPress, onViewportChange]);
   const ready = useReady();
   const { access, status: availability, botHosts } = useWorkViewers();
   const offline = useApp((state) => state.unified && state.link === "online"
@@ -193,7 +184,7 @@ export default function Brief({ renderHeader, onViewportChange, todos, onNewTodo
     </View>
   );
   return (
-    <Page tab keyboard viewKey={String(tabPress)} title={renderHeader ? undefined : "Inbox"} actions={renderHeader ? undefined : actions} onViewportChange={onViewportChange}>
+    <Page destination keyboard title={renderHeader ? undefined : "Inbox"} actions={renderHeader ? undefined : actions} onViewportChange={onViewportChange}>
       {renderHeader?.(actions)}
       {ready && availability !== "live" && <T variant="footnote" color="warning" accessibilityLiveRegion="polite">
         {offline || (availability === "offline" ? "Reconnect to check pending requests." : availability === "partial" ? "Some computers haven’t synced. More requests may be waiting." : "Checking for requests…")}

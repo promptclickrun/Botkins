@@ -16,13 +16,13 @@ import { folderName, foldersIn, hasPages, NEW_TEMPLATE, pagesAt, pagesIn, plural
 
 
 /** The wiki: its sections and pages, or what a search finds. */
-export default function Wiki({ dock = false }: { dock?: boolean } = {}) {
+export default function Wiki() {
   const { tree, refreshing, refresh } = useWikiTree();
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
   const member = useMember();
   const canRead = useCan("wiki", "view");
-  if (!canRead) return <Page destination tab={dock} title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
+  if (!canRead) return <Page destination title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
 
   const actions = member ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -31,7 +31,7 @@ export default function Wiki({ dock = false }: { dock?: boolean } = {}) {
     </View>
   );
   return (
-    <Page destination tab={dock} title="Wiki" actions={actions} viewKey={query}
+    <Page destination title="Wiki" actions={actions} viewKey={query}
       pinned={tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />} onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
       {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}
     </Page>

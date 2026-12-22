@@ -18,19 +18,19 @@ const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), 
 // Expo also adds pages without an explicit Stack.Screen declaration.
 const pages = readdirSync(new URL("../src/app/", import.meta.url), { recursive: true })
   .map(path => path.replaceAll("\\", "/"))
-  .filter(path => path.endsWith(".tsx") && !path.endsWith("_layout.tsx") && !path.startsWith("(tabs)/"))
-  .map(path => path.slice(0, -4));
-const routeNames = ["(tabs)", ...pages];
+  .filter(path => path.endsWith(".tsx") && !path.endsWith("_layout.tsx"))
+  .map(path => path.slice(0, -4)).filter(name => name !== "face");
+const routeNames = ["face", ...pages];
 const options = {
   routeNames, routeParamList: {},
   routeGetIdList: { "chat/[id]": ({ params }) => chatRouteId("chat/[id]", params ?? {}) },
 };
 
-function stack(first = "(tabs)") {
+function stack(first = "face") {
   const router = StackRouter({});
   const { getStateForAction } = screenNavigation(router);
-  const tabs = first === "(tabs)" ? { name: "(tabs)", key: "tabs", state: { index: 0, routes: [{ name: "conversation" }] } } : { name: first, key: "first" };
-  let state = { stale: false, type: "stack", key: "root", index: 0, routeKeySeq: 1, routeNames, routes: [tabs] } as any;
+  const home = { name: first, key: "home" };
+  let state = { stale: false, type: "stack", key: "root", index: 0, routeKeySeq: 1, routeNames, routes: [home] } as any;
   let history = reduceForwardHistory(initialForwardHistoryState(), snapshotFromRootState(state)!);
   const apply = (type: string, name?: string, params?: object, extra = {}) => {
     const result = getStateForAction!(state, { type, target: state.key, payload: { name, params, ...extra } }, options);
@@ -57,9 +57,9 @@ test("a second tap on the same destination never leaves a duplicate underneath i
     const key = s.current.key;
     s.open(name, { ...params });
     assert.equal(s.current.key, key, name);
-    assert.deepEqual(s.active, ["(tabs)", name]);
+    assert.deepEqual(s.active, ["face", name]);
     s.back();
-    assert.deepEqual(s.active, ["(tabs)"]);
+    assert.deepEqual(s.active, ["face"]);
   }
   t.diagnostic(pages.length + " file-based stack routes");
 });
@@ -67,11 +67,11 @@ test("a second tap on the same destination never leaves a duplicate underneath i
 test("switching items at any depth keeps the mounted parent and drops the old item and its children", () => {
   assert.match(layout, /UNSTABLE_router=\{screenNavigation\}/);
   for (const [parent, detail, child, field = "id"] of [
-    ["place/[id]", "chat/[id]", "chat/context"],
+    ["chats", "chat/[id]", "chat/context"],
     ["projects/index", "projects/[id]/index", "projects/[id]/brief"],
     ["work/tasks", "task/[id]", "chat/activity"],
     ["work/routines", "routine/[id]", "routine/run"],
-    ["place/[id]", "space/[id]", "space/panel"],
+    ["spaces", "space/[id]", "space/panel"],
     ["space/[id]", "space/panel", "space/notes"],
     ["market/apps", "market/app/[slug]", "market/recipe-review", "slug"],
     ["settings/computers", "settings/host/[id]", "settings/gadget/[id]"],
@@ -94,14 +94,14 @@ test("switching items at any depth keeps the mounted parent and drops the old it
     const old = s.current;
     s.open(child!, { id: "child" });
     s.open(detail!, { [field]: "second" });
-    assert.deepEqual(s.active, ["(tabs)", parent, detail], detail);
+    assert.deepEqual(s.active, ["face", parent, detail], detail);
     assert.notEqual(s.current.key, old.key);
     assert.deepEqual(s.current.params, { [field]: "second" });
     assert.deepEqual(s.history, []);
     s.back();
     assert.equal(s.current.key, list.key, detail);
     s.back();
-    assert.deepEqual(s.active, ["(tabs)"]);
+    assert.deepEqual(s.active, ["face"]);
   }
 });
 
@@ -146,7 +146,7 @@ test("a real drill-down keeps its parent, including the original route key and a
   assert.deepEqual(s.history, ["/settings/host/work"]);
   s.open("settings/index");
   assert.equal(s.current.key, settings.key);
-  assert.deepEqual(s.active, ["(tabs)", "settings/index"]);
+  assert.deepEqual(s.active, ["face", "settings/index"]);
 });
 
 test("adjacent sections switch in place, while editors and pickers keep real intermediate steps", () => {
@@ -154,11 +154,7 @@ test("adjacent sections switch in place, while editors and pickers keep real int
   s.open("settings/index");
   s.open("settings/chat");
   s.open("settings/appearance");
-  s.open("settings/tabs");
-  s.open("settings/destinations");
-  assert.deepEqual(s.active, ["(tabs)", "settings/index", "settings/appearance", "settings/tabs", "settings/destinations"]);
-  s.back();
-  s.back();
+  assert.deepEqual(s.active, ["face", "settings/index", "settings/appearance"]);
   s.back();
   assert.equal(s.current.name, "settings/index");
   s.open("wiki/index");
@@ -176,8 +172,8 @@ test("adjacent sections switch in place, while editors and pickers keep real int
 test("a new section opened from a detail skips the other section and its detail", () => {
   for (const [parent, first, child, next] of [
     ["projects/[id]/index", "projects/[id]/spaces", "space/[id]", "projects/[id]/chats"],
-    ["place/[id]", "work/tasks", "task/[id]", "work/routines"],
-    ["place/[id]", "market/apps", "market/app/[slug]", "market/recipes"],
+    ["work/index", "work/tasks", "task/[id]", "work/routines"],
+    ["market/index", "market/apps", "market/app/[slug]", "market/recipes"],
     ["settings/index", "settings/appearance", "settings/window", "settings/chat"],
     ["settings/devices", "settings/computers", "settings/host/[id]", "settings/watch"],
     ["profile/index", "profile/computers", "pair/scan", "profile/devices"],
@@ -189,7 +185,7 @@ test("a new section opened from a detail skips the other section and its detail"
     s.open(first, params);
     s.open(child, { id: "item", slug: "item" });
     s.open(next, params);
-    assert.deepEqual(s.active, ["(tabs)", parent, next], next);
+    assert.deepEqual(s.active, ["face", parent, next], next);
     s.back();
     assert.equal(s.current.key, list.key);
   }
@@ -201,7 +197,7 @@ test("Expo stops a deep switch at an unsaved editor and can repeat the original 
     "./createSeededNavigationState": {},
   });
   const routes = [
-    { name: "(tabs)", key: "tabs" },
+    { name: "face", key: "home" },
     { name: "wiki/index", key: "wiki" },
     { name: "wiki/page", key: "first", params: { path: "first" } },
     { name: "wiki/edit", key: "draft", params: { path: "first" } },
@@ -225,30 +221,25 @@ test("Expo stops a deep switch at an unsaved editor and can repeat the original 
   assert.deepEqual(blocked.routeKeys, ["draft"]);
   routesWithRemovalPrevented.clear();
   await act(async () => navigation.handleAction(blocked.action));
-  assert.deepEqual(navigation.state.routes.map(r => r.name), ["(tabs)", "wiki/index", "wiki/page"]);
+  assert.deepEqual(navigation.state.routes.map(r => r.name), ["face", "wiki/index", "wiki/page"]);
   assert.equal(navigation.state.routes.at(-1).params.path, "second");
 });
 
-test("menu selections lead straight back to the tab, and a pinned tab reuses the existing navigator", () => {
+test("a place chosen in the menu opens over Home, whatever was open there", () => {
   const s = stack();
-  s.open("place/[id]", { id: "chats" });
+  s.open("chats");
   s.open("chat/[id]", { id: "x" });
-  s.open("drawer");
-  s.back();
-  assert.equal(s.current.params.id, "x");
-  for (const name of ["work/tasks", "projects/index", "wiki/index", "settings/index", "place/[id]"]) {
-    s.apply("NAVIGATE", name, name === "place/[id]" ? { id: "spaces" } : {});
-    assert.deepEqual(s.active, ["(tabs)", name]);
+  for (const name of ["work/tasks", "projects/index", "wiki/index", "settings/index", "bots", "channels", "market/index"]) {
+    s.apply("NAVIGATE", name);
+    assert.deepEqual(s.active, ["face", name]);
     s.open("artifacts/view", { id: "item" });
   }
-  s.apply("NAVIGATE", "(tabs)", {}, { state: { __internal__routerActionState: true, index: 0, routes: [{ name: "chats" }] } });
-  assert.deepEqual(s.active, ["(tabs)"]);
-  assert.equal(s.current.key, "tabs");
-  assert.equal(s.current.state.routes[0].name, "chats");
-  assert.deepEqual(s.history, [], "a deep tab switch cannot revive the old section via Forward");
+  s.apply("POP_TO", "face");
+  assert.deepEqual(s.active, ["face"]);
+  assert.equal(s.current.key, "home");
 });
 
-test("computer settings returns to the requesting screen or to the tab when chosen in the drawer", () => {
+test("computer settings returns to the requesting screen or Home when chosen as a place", () => {
   const s = stack();
   s.open("remote");
   const sharing = s.current;
@@ -257,7 +248,7 @@ test("computer settings returns to the requesting screen or to the tab when chos
   assert.equal(s.current.key, sharing.key);
   s.apply("NAVIGATE", "settings/desktop");
   s.back();
-  assert.deepEqual(s.active, ["(tabs)"]);
+  assert.deepEqual(s.active, ["face"]);
 });
 
 test("closing an overlay and changing items preserves the list even when the last page is replaced", () => {
@@ -271,25 +262,26 @@ test("closing an overlay and changing items preserves the list even when the las
   s.open("work/activity");
   s.open("work/routines");
   s.back();
-  assert.deepEqual(s.active, ["(tabs)"]);
+  assert.deepEqual(s.active, ["face"]);
 });
 
-test("an unpinned Threads handoff replaces a deep picker and keeps Threads below the new chat", () => {
+test("a thread started from a deep picker leaves Threads below the new chat", () => {
   const s = stack();
+  s.open("chats");
   s.open("chat/[id]", { id: "main" });
   s.open("chat/new");
-  s.apply("REPLACE", "place/[id]", { id: "chats" });
+  s.apply("POP_TO", "chats");
   s.open("chat/[id]", { id: "new" });
   s.back();
-  assert.equal(s.current.params.id, "chats");
+  assert.equal(s.current.name, "chats");
   s.back();
-  assert.deepEqual(s.active, ["(tabs)"]);
+  assert.deepEqual(s.active, ["face"]);
 });
 
 test("going Home closes everything over Face, and replaces the path a link opened the app on", () => {
   const over = stack("face");
   const home = over.current.key;
-  over.open("place/[id]", { id: "market" });
+  over.open("market/index");
   over.open("chat/[id]", { id: "x" });
   over.apply("POP_TO", "face");
   assert.deepEqual(over.active, ["face"]);
@@ -297,7 +289,7 @@ test("going Home closes everything over Face, and replaces the path a link opene
   over.apply("POP_TO", "face");
   assert.deepEqual(over.active, ["face"]);
 
-  for (const start of ["chat/[id]", "(tabs)"]) {
+  for (const start of ["chat/[id]", "chats"]) {
     const linked = stack(start);
     linked.open("chat/files", { id: "x" });
     linked.open("artifacts/view", { id: "one" });

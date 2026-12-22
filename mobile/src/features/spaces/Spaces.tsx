@@ -1,5 +1,4 @@
 // Current hosts send a flat gallery. Keep the legacy page browser for older computers.
-import { useScrollToTop } from "expo-router";
 import { MailOpen, Plus } from "lucide-react-native";
 import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -12,10 +11,9 @@ import { api, attempt } from "@/state/link";
 import { type PanelPin, usePrefs } from "@/state/prefs";
 import { panelHeadline } from "@/state/widgetData";
 import { useApp } from "@/state/store";
-import { BackdropLayer, CompactHeader, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
+import { BackdropLayer, FaceHeader, Dot, EmptyState, HoldMenu, IconButton, IconTile, Label, LinkBanner, Loading, Page, radius, space as gap, T, Tap, type TextPromptOptions, tint, useFrozenWhenHidden, useShape, useTabReady, useTextPrompt, useTheme } from "@/ui";
 import { markSpacesRead, openNewPanel, openPanel, openShare, openSpace, setPanelPinned, setPinned, useArranging, useSpaceContent, useSpaces, useSpacesOn } from "./data";
 import { AppGrid } from "./AppGrid";
-import { DrawerCanvas } from "@/ui/drawerOffset";
 import { spaceIcon } from "./icons";
 import { panelPinsHere, rowLine, spaceSections, spaceTitle, withMove } from "./logic";
 
@@ -136,11 +134,10 @@ function SpaceTile({ space, spaces, big }: { space: SpaceSummary; spaces: SpaceS
  * like Page's, and like Home's own frame. The title and its actions stay above the scroll view.
  */
 function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: ReactNode; scroll: BoardScroll; scrollEnabled: boolean; actions?: ReactNode }) {
-  useScrollToTop(scroll.ref);
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
-  // Beside the side rail on iPhone Duo, and with no room for a tab bar that is in the rail.
+  // Beside the side rail on iPhone Duo.
   const shape = useShape();
   const { height, insets } = shape.viewport;
   const view = useSharedValue(0);
@@ -149,8 +146,8 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   // The scroll view starts under the title bar: a dragged space scrolls it from the bar's bottom edge.
   const [scrollTop, setScrollTop] = useState(0);
   useEffect(() => {
-    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - (shape.margins?.marginBottom ?? 0) - shape.tabRoom - insets.bottom };
-  }, [edges, insets.top, insets.bottom, height, shape.tabRoom, scrollTop, shape.margins?.marginBottom]);
+    edges.value = { top: Math.max(insets.top, scrollTop), bottom: height - (shape.margins?.marginBottom ?? 0) - insets.bottom };
+  }, [edges, insets.top, insets.bottom, height, scrollTop, shape.margins?.marginBottom]);
   const left = gap.xl + shape.left;
   const right = gap.xl + shape.right;
   const onScroll = useAnimatedScrollHandler({
@@ -161,11 +158,11 @@ function SpacesFrame({ children, scroll, scrollEnabled, actions }: { children: R
   return (
     <View style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <CompactHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
+      <FaceHeader title="Spaces" actions={actions} top={insets.top} left={left} right={right} />
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: gap.xs, paddingBottom: shape.tabRoom + insets.bottom + gap.xxl, gap: gap.xl }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: gap.xs, paddingBottom: insets.bottom + gap.xxl, gap: gap.xl }}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         automaticallyAdjustKeyboardInsets
@@ -332,7 +329,7 @@ export default function Spaces() {
   useEffect(() => () => setDragging(false), []);
   if (!on)
     return (
-      <Page tab title="Spaces">
+      <Page destination title="Spaces">
         <EmptyState title="Update the app on your computer" />
       </Page>
     );
@@ -353,9 +350,9 @@ export default function Spaces() {
     </>
   ) : undefined;
   return (
-    <DrawerCanvas><SpacesFrame scroll={scroll} scrollEnabled={!dragging} actions={headerActions}>
+    <SpacesFrame scroll={scroll} scrollEnabled={!dragging} actions={headerActions}>
       {prompt.node}
       {!ready ? <Loading /> : <SpacesBody synced={synced} spaces={spaces} canCreate={canCreate} onNew={ask} />}
-    </SpacesFrame></DrawerCanvas>
+    </SpacesFrame>
   );
 }

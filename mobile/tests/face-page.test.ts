@@ -7,19 +7,25 @@ import { mount, phoneModule } from "./render-phone";
 function load({ canGoBack = true, font = true } = {}) {
   const went: string[] = [];
   const router = { canGoBack: () => canGoBack, back: () => went.push("back"), dismissTo: (path: string) => went.push("home " + path) };
+  const theme = () => ({ colors: { accent: "#111111" }, dark: false });
+  const space = { xs: 4, sm: 8, xl: 20, xxl: 24 }, tint = (color: string) => color;
+  const native = { I18nManager: { isRTL: false }, StyleSheet: { absoluteFill: {} }, View: "View" };
+  const { FaceHeader } = phoneModule("../src/ui/FaceHeader", {
+    "expo-linear-gradient": { LinearGradient: "Wash" }, "expo-router": { router }, "lucide-react-native": { ChevronLeft: "ChevronLeft" }, "react-native": native,
+    "@/features/face/tokens": { useFaceType: () => ({ title: font ? { fontFamily: "Gabarito-Bold" } : { fontWeight: "800" } }) },
+    "./Button": { IconButton: "IconButton" }, "./Text": { T: "T" }, "./theme": { space, tint, useTheme: theme }, "./useShape": {},
+  });
   const { FacePage } = phoneModule("../src/features/face/FacePage", {
-    "expo-linear-gradient": { LinearGradient: "Wash" }, "expo-router": { router },
-    "lucide-react-native": { ChevronLeft: "ChevronLeft", Menu: "MenuIcon" },
-    "react-native": { I18nManager: { isRTL: false }, View: "View" },
+    "expo-router": { router }, "lucide-react-native": { Menu: "MenuIcon" }, "react-native": native,
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll" },
     "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ backdrop: "clean" }) },
     "@/ui": {
-      BackdropLayer: "Backdrop", IconButton: "IconButton", LinkBanner: "LinkBanner", T: "T",
-      space: { xs: 4, sm: 8, xl: 20, xxl: 24 }, tint: (color: string) => color, triggerAccessibilityEscape: () => false,
+      BackdropLayer: "Backdrop", FaceHeader, IconButton: "IconButton", LinkBanner: "LinkBanner", T: "T",
+      space, triggerAccessibilityEscape: () => false,
       useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }),
-      useTheme: () => ({ colors: { accent: "#111111" }, dark: false }),
+      useTheme: theme,
     },
-    "./FaceMenu": { FaceMenu: "FaceMenu", useFaceFont: () => font ? "Gabarito-ExtraBold" : undefined },
+    "./FaceMenu": { FaceMenu: "FaceMenu" },
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
   });
   return { FacePage, went };
@@ -62,7 +68,7 @@ test("the title is a heading in Face's type, the accent colors the wash, and a l
   assert.equal(title.props.accessibilityRole, "header");
   assert.equal(title.props.children, "Flows");
   assert.equal(title.props.numberOfLines, undefined, "a long title wraps");
-  assert.equal(title.props.style.fontFamily, "Gabarito-ExtraBold");
+  assert.equal(title.props.style.fontFamily, "Gabarito-Bold");
   assert.equal(root.findByType("Wash" as never).props.colors[0], "#ff8800");
   assert.equal(root.findAllByType("Action" as never).length, 1);
   assert.equal(root.findByType("Scroll" as never).findAllByType("Rows" as never).length, 1);

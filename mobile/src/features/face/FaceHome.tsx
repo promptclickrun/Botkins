@@ -19,8 +19,7 @@ import { homeBots } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
-import { browseHome, homeSelection } from "@/state/homeTarget";
-import { setPrefs, usePrefs } from "@/state/prefs";
+import { setPrefs } from "@/state/prefs";
 import { haptic, IconButton, T, Tap, useMotion } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { BAND_MIN, contrast, faceColors, FACE_MOTION, nameSize, rosterPlan, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
@@ -35,9 +34,9 @@ import { useAttentionCount } from "./useFaceAttention";
 
 const BAND_FONT = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
 
-/** Opens a bot's Main chat the way the first tab does: it becomes the bot on show, then its chat. */
+/** Opens a bot's Main chat: it becomes the bot /main shows, then its chat. */
 export function openFace(id: string) {
-  browseHome(id, homeSelection(usePrefs.getState()), setPrefs);
+  setPrefs({ homeBot: id });
   router.push("/main" as Href);
 }
 

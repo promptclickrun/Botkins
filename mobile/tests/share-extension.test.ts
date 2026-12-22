@@ -35,7 +35,7 @@ test("Cancel stops a paused Share Sheet handoff before clearing the staged file 
     "@/state/hooks": { useBots: () => bots, useChats: () => [], useCan: () => true, useCapability: () => true, useOnline: () => true },
     "@/state/link": { api: { send: () => order.push("send") }, attempt: value => value },
     "@/state/store": { useApp: Object.assign(read => read(state), { getState: () => state }), showToast: () => order.push("error") },
-    "@/state/unified": {}, "./opening": { whenSynced: async () => true },
+    "@/state/unified": {}, "./opening": { whenSynced: async () => true, showStart: () => order.push("dismiss") },
     "@/ui": { useTheme: () => ({ colors: {}, type: {} }), radius: {}, space: {}, Loading: "Loading", Page: "Page", Label: "Label", Group: "Group", Row: "Row", BotAvatar: "BotAvatar", Button: "Button", T: "T" },
   });
   const screen = await mount(createElement(OpenShare));

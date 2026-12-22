@@ -3,7 +3,7 @@ import { useSpacesOn } from "@/features/spaces/data";
 import { useCan, useMember } from "@/state/hooks";
 import { placesFor } from "./places";
 
-/** Pinned tabs and All follow the same live grants, without changing saved pins. */
+/** The places this person has now, as their grants change. */
 export function usePlaces() {
   const member = !!useMember();
   const spacesOn = useSpacesOn();

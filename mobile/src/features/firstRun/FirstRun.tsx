@@ -12,7 +12,7 @@ import type { DeviceSource } from "@/link/types";
 import { accessReviewed, finishFirstRun, retrySave, useFirstRun } from "@/state/firstRun";
 import { useBots, useModelsFor, useProvidersFor } from "@/state/hooks";
 import { wake } from "@/state/link";
-import { startPath, usePrefs } from "@/state/prefs";
+import { goFaceHome } from "@/features/face/navigation";
 import { showToast, useApp } from "@/state/store";
 import { BotAvatar, Button, Group, Loading, MascotPair, Row, space, T, useTheme } from "@/ui";
 import { STARTERS } from "../../../link-host/starters.mjs";
@@ -33,7 +33,7 @@ async function goHome(repair = false, host: string | null = null) {
   if (host) await endSetupUnanswered(host).catch(() => {});
   return finishFirstRun({
     then: () => {
-      router.replace(startPath(usePrefs.getState()) as Href);
+      goFaceHome();
       if (repair) showToast("Your computer needs a model provider. Open Settings › Model providers to fix it.", "info");
     },
   });
@@ -59,7 +59,7 @@ export default function FirstRun() {
   const stage = openStage(record, host);
   // Another computer, a demo or finished setup: nothing to do here.
   useEffect(() => {
-    if (record.loaded && !stage && !record.unsaved && !record.finishedNow) router.replace(startPath(usePrefs.getState()) as Href);
+    if (record.loaded && !stage && !record.unsaved && !record.finishedNow) goFaceHome();
   }, [record.loaded, stage, record.unsaved, record.finishedNow]);
   if (!stage) return <Loading />;
   return (

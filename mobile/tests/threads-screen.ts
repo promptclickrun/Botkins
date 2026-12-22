@@ -54,12 +54,13 @@ export type ThreadsOptions = {
   /** An iPhone Duo: `setShape` and `setWindow` then fold, unfold and turn it. */
   duo?: boolean;
   tablet?: boolean;
-  pinned?: boolean;
+  /** The Channels page of the Face menu in place of Threads, with the same board and rows. */
+  channels?: boolean;
 };
 
 export const IDLE_LIVE = { active: [], streams: {}, intents: {}, thinking: {}, speakers: {}, requests: [], queued: {} };
 
-export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], offlineBots = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, pinned = true }: ThreadsOptions) {
+export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: "Coder" }], sections = [], offlineBots = [], capabilities = ["chat-sections-v1"], canView = true, canChat = true, live = IDLE_LIVE, childWork, split, wide = false, window, duo, tablet = false, channels = false }: ThreadsOptions) {
   const visibility = create(() => ({ focused: true, active: true, sidebar: true, reduced: false, animations: true }));
   /** One entry for every time a chat's row drew, by chat id. */
   const rowRenders: string[] = [];
@@ -176,7 +177,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     BackdropLayer: "BackdropLayer",
     BotAvatar: "BotAvatar",
     Chip: (props: Record<string, unknown>) => el("Chip", props),
-    CompactHeader: ({ actions, ...props }: Record<string, unknown>) => el("CompactHeader", props, actions as never),
+    FaceHeader: ({ actions, ...props }: Record<string, unknown>) => el("FaceHeader", props, actions as never),
     EmptyState: "EmptyState",
     Glass: "Glass",
     HoldMenu: (props: Record<string, unknown>) => el("HoldMenu", props, props.children as never),
@@ -242,13 +243,18 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     replace: route => routes.splice(-1, 1, route), dismissTo: route => routes.splice(0, routes.length, route),
     push: route => { routes.push(route); if (route.pathname === "/chat/[id]") pushed.push(route.params.id); },
   };
+  // Threads (or Channels) is open over Home, with whatever was pushed over it.
+  const path = () => {
+    const over = routes.filter(route => typeof route === "object").map(route => ({ name: route.pathname.slice(1), params: route.params }));
+    return { index: over.length + 1, routes: [{ name: "face" }, { name: channels ? "channels" : "chats" }, ...over] };
+  };
   const primeChat = (id: string) => void opened.push(id);
   const splitMod = phoneModule("../src/features/chat/split", { "@/state/link": { primeChat } });
   const destinations = phoneModule("../src/features/all/open", {
-    "expo-router": { router }, "@/state/prefs": { usePrefs: { getState: () => ({ bar: pinned ? ["chats"] : [] }) } },
+    "expo-router": { router },
   });
   const navigate = phoneModule("../src/features/chat/navigate", {
-    "expo-router": { router }, "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => false } },
+    "expo-router": { router }, "expo-router/build/global-state/navigationRef": { navigationRef: { isReady: () => true, getRootState: path } },
     "@/features/spaces/logic": {}, "@/features/all/open": destinations, "@/state/link": { primeChat }, "./split": splitMod,
   });
   const { useChatSplit } = splitMod;
@@ -384,7 +390,23 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "./workers": { useChildWork: () => useApp((state) => (state.parts.meta?.capabilities.includes("child-work-v1") ? (state.parts as { childWork?: unknown[] }).childWork : undefined)) },
   });
 
-  const element = el(listMod.default);
+  const channelsMod = phoneModule("../src/features/face/Channels", {
+    "expo-router": { router, useIsFocused: () => visibility(s => s.focused) },
+    "lucide-react-native": iconProxy,
+    "react-native": rn,
+    "@/features/chat/ChatBoard": boardMod,
+    "@/features/chat/navigate": navigate,
+    "@/features/chat/sections": sectionsMod,
+    "@/features/chat/threadItems": threadItemsMod,
+    "@/features/chat/threadsOrder": threadsOrderMod,
+    "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => canChat && capabilities.includes("topic-channel-v1") },
+    "@/state/hooks": hooks,
+    "@/state/prefs": { usePrefs: (select: (prefs: { backdrop: string }) => unknown) => select({ backdrop: "clean" }) },
+    "@/state/store": { useApp },
+    "@/state/useAppActive": { useAppActive: (enabled: boolean) => visibility(s => enabled && s.active) },
+    "@/ui": ui,
+  });
+  const element = el(channels ? channelsMod.default : listMod.default);
 
   async function show(wrap: (screen: ReturnType<typeof el>) => ReturnType<typeof el> = (screen) => screen) {
     const screen = await mount(wrap(element));

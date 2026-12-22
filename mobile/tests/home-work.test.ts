@@ -16,7 +16,7 @@ const places = phoneModule("../src/features/all/usePlaces", {
   "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
 });
 const size = { height: 800, width: 390 };
-const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
+const insets = { top: 0, bottom: 0, right: 0, left: 0 };
 const theme = { colors: {} };
 // Any other part of the kit a screen draws stands in as its own name, so every state of Home can be mounted.
 const ui = new Proxy({ useTheme: () => theme, useShape: () => ({ ...insets, viewport: { ...size, insets } }), space: {}, badgeColors: () => ({}), slopFor: () => 0,
@@ -42,6 +42,7 @@ const Home = phoneModule("../src/features/home/Home", {
     "@/ui": ui, "react-native": native, "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
     "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
   }),
+  "@/features/face/FaceMenu": { FaceMenu: "FaceMenu" },
   "@/features/all/usePlaces": places, "@/features/all/open": { openPlace: (id: string) => pushed.push(id) },
   "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
   "./useHeldOrder": heldOrder,
@@ -57,7 +58,7 @@ const Home = phoneModule("../src/features/home/Home", {
   "./BotBoard": { BotBoard: "Board", BotMenu: "Menu" }, "./computers": {}, "./ServerLinkStatus": { ServerLinkStatus },
 }).default;
 
-test("the empty first tab keeps setup on a computer where creation is allowed", async t => {
+test("an empty Home keeps setup on a computer where creation is allowed", async t => {
   const previous = useApp.getState();
   const meta = { serverId: "a", capabilities: [], you: { kind: "member", memberId: "m" } };
   pool.push({ pairing: { serverId: "a", member: true }, synced: true, link: "online", parts: { meta } },
@@ -221,51 +222,3 @@ for (const busy of [false, true]) {
     assert.deepEqual(stats.fired, {});
   });
 }
-
-test("one hundred unrelated store changes leave the tab badges' chat and task counts alone", async (t) => {
-  let chatChecks = 0;
-  let taskCounts = 0;
-  const tabs = Object.assign((props) => el("Tabs", props), { Screen: "Screen" });
-  const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
-    "@/features/all/usePlaces": places,
-    "expo-router": { Tabs: tabs, router: { navigate() {} }, useSegments: () => ["(tabs)"] },
-    "@/features/all/PhoneDock": { PhoneDock: "PhoneDock" },
-    "react-native": { ...native, Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
-    "expo-symbols": { SymbolView: "Symbol" },
-    "expo-router/native-tabs": {}, "@/state/hooks": hooks, "@/ui": { ...ui, useBackLayer() {}, tint: () => "", useShape: () => ({ phoneDock: true }) },
-    "@/state/prefs": { startPath: () => "/conversation", usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
-    "@/features/spaces/data": { useSpacesOn: () => true, useAppShortcuts: () => new Map() },
-    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
-      "@/state/link": { pooledEntries: () => [] },
-      "@/state/sessionActivity": { ...activity, needsYou: (parts, access) => { taskCounts++; return activity.needsYou(parts, access); } },
-    }),
-    "@/features/chat/unread": { isChatsPageUnread: (chat) => { chatChecks++; return !chat.archived && chat.unread; } },
-  });
-  const chats = Array.from({ length: 300 }, (_, i) => ({ id: String(i), unread: i === 0 }));
-  useApp.setState({ synced: true, link: "online", parts: { chats, tasks: [{ id: "task", status: "review" }] } });
-  const screen = await mount(el(Layout));
-  t.after(screen.unmount);
-  chatChecks = taskCounts = 0;
-  for (let i = 0; i < 100; i++) await act(async () => useApp.setState({ texts: { c: { stream: String(i) } } }));
-  t.diagnostic(JSON.stringify({ chatChecks, taskCounts }));
-  assert.deepEqual([chatChecks, taskCounts], [0, 0]);
-  const badges = () => screen.root.root.findAllByType("Screen").filter(node => !node.props.options.hidden && node.props.options.tabBarBadge).map(node => String(node.props.options.tabBarBadge));
-  assert.deepEqual(badges(), ["1", "1"]);
-  const requests = ["a", "b"].map(id => ({ id, chatId: "0", kind: "question" }));
-  await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests } } }));
-  assert.deepEqual(badges(), ["2"]);
-  const chat = { id: "0", inboxActions: [{ key: "one", kind: "approval", time: Date.now() }] };
-  await act(async () => useApp.setState({ parts: { chats: [chat] } }));
-  assert.deepEqual(badges(), ["1"]);
-  await act(async () => useApp.setState({ parts: { chats: [{ id: "0" }] } }));
-  assert.deepEqual(badges(), []);
-  // The primary bot's Main chat is counted on Chat; everything else unread is counted on Threads.
-  const tab = name => screen.root.root.findAllByType("Screen").find(node => node.props.name === name).props.options.tabBarBadge;
-  const bots = [{ id: "pip" }, { id: "kit" }];
-  const mains = [["pip-main", "pip"], ["kit-main", "kit"], ["sam-main", "pip", "sam"]].map(([id, botId, createdBy]) => ({ id, botId, createdBy, main: true, unread: true }));
-  await act(async () => useApp.setState({ parts: { bots, chats: [...mains, { id: "thread", botId: "pip", unread: true }] } }));
-  assert.deepEqual([tab("conversation"), tab("chats")], [1, 3]);
-  await act(async () => useApp.setState({ parts: { bots, meta: { you: { kind: "member", memberId: "sam" } }, chats: mains } }));
-  assert.deepEqual([tab("conversation"), tab("chats")], [1, 2]);
-});

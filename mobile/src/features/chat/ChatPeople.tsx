@@ -2,7 +2,7 @@
 // and questions go only to its people: who started it, and who was invited here. The chat's starter
 // and the owner invite and remove; someone invited can leave. The words are the desktop app's.
 import { useLocalSearchParams } from "expo-router";
-import { backToChats } from "@/features/all/open";
+import { backToChats } from "./navigate";
 import { Alert } from "react-native";
 import { inviteStatus } from "@/state/team";
 import { LogOut, User, UserCheck } from "lucide-react-native";

@@ -3,7 +3,6 @@ import { FolderPlus, Plus, X } from "lucide-react-native";
 import { Fragment, useMemo, useState } from "react";
 import { View } from "react-native";
 import { DuoBrowser } from "@/features/files/DuoBrowser";
-import TeamWork from "@/features/work/TeamWork";
 import type { Project } from "@/link/types";
 import { useCapability, useMember, usePart, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -107,7 +106,8 @@ export function ProjectList({ adding, setAdding, selected, select }: { adding: b
   );
 }
 
-function ProjectsScreen({ tab = false }: { tab?: boolean }) {
+/** `/projects?new=1` opens the form immediately. */
+export default function Projects() {
   const { duo } = useShape();
   const [selected, select] = useState<string>();
   const project = useApp(state => selected ? state.parts.projects?.find(item => item.id === selected) : undefined);
@@ -116,31 +116,22 @@ function ProjectsScreen({ tab = false }: { tab?: boolean }) {
   const ready = useReady();
   const member = useMember();
   const { new: fresh } = useLocalSearchParams<{ new?: string }>();
-  const [adding, setAdding] = useState(!tab && fresh === "1");
+  const [adding, setAdding] = useState(fresh === "1");
   const action = synced && !member ? (
-    <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={colors.accentText} variant={tab ? "glass" : "plain"} onPress={() => setAdding(!adding)} />
+    <IconButton icon={adding ? X : Plus} label={adding ? "Cancel new project" : "New project"} size={44} color={colors.accentText} onPress={() => setAdding(!adding)} />
   ) : null;
   if (duo && !member) {
     const close = () => select(undefined);
     return (
-      <DuoBrowser title="Projects" tab={tab} actions={action} close={close}
+      <DuoBrowser title="Projects" actions={action} close={close}
         detail={ready && project ? <ProjectIndex key={project.id} project={project} onClose={close} /> : null}>
         <Page keyboard>{ready ? <ProjectList adding={adding} setAdding={setAdding} selected={project?.id} select={select} /> : <Loading />}</Page>
       </DuoBrowser>
     );
   }
   return (
-    <Page destination title="Projects" tab={tab} actions={action} keyboard>
+    <Page destination title="Projects" actions={action} keyboard>
       {!ready ? <Loading /> : member ? <EmptyState title="Only the owner can manage projects" /> : <ProjectList adding={adding} setAdding={setAdding} />}
     </Page>
   );
-}
-
-export function ProjectsTab() {
-  return useMember() ? <TeamWork dock /> : <ProjectsScreen tab />;
-}
-
-/** Pushed from Work or All. `/projects?new=1` opens the form immediately. */
-export default function Projects() {
-  return <ProjectsScreen />;
 }

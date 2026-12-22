@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createContext, createElement as el, useImperativeHandle } from "react";
 import { mount, phoneModule } from "./render-phone";
@@ -29,28 +30,29 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
   assert.deepEqual(events, ["disable", "back", "chat"]);
 });
 
-function screens(backdrop: string, pushedTab = false, KeyboardAwareScrollView = "KeyboardScroll", phoneDock = true) {
-  const shape = { useShape: () => ({ left: 0, right: 0, tabRoom: 64, phoneDock, viewport: { insets: { top: 59, bottom: 34 } } }) };
-  const root = { usePageRoot: () => pushedTab };
-  const menu = phoneModule("../src/ui/PhoneMenu", {
-    "expo-router": { useIsFocused: () => true, router: { push: (route: string) => route } },
-    "lucide-react-native": { Menu: "Menu", ChevronLeft: "Back" }, "./Button": { IconButton: "IconButton" },
-    "./useShape": shape, "./pageRoot": root, "./EdgeSwipeHost": { useEdgePaneRegistration() {} },
+function screens(backdrop: string, { KeyboardAwareScrollView = "KeyboardScroll", canGoBack = true } = {}) {
+  const shape = { useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }) };
+  const went: string[] = [];
+  const router = { canGoBack: () => canGoBack, back: () => went.push("back"), dismissTo: (path: string) => went.push(path) };
+  const theme = { useTheme: () => ({ colors: {}, control: { sheetButton: 34 }, type: { headline: { fontSize: 20 } } }), slopFor: () => 5, tint: () => "", space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } };
+  const header = phoneModule("../src/ui/FaceHeader", {
+    "expo-linear-gradient": { LinearGradient: "Wash" }, "expo-router": { router }, "lucide-react-native": { ChevronLeft: "Back" },
+    "react-native": { I18nManager: { isRTL: false }, StyleSheet: { absoluteFill: {} }, View: "View" }, "@/features/face/tokens": { useFaceType: () => ({ title: {} }) },
+    "./Button": { IconButton: "IconButton" }, "./Text": { T: "Text" }, "./theme": theme, "./useShape": shape,
   });
-  return phoneModule("../src/ui/Screen", {
-    "expo-router": { useScrollToTop() {}, Stack: { Screen: "NativeOptions" } },
-    "./pageRoot": root, "./PhoneMenu": menu,
+  return { went, ...header, ...phoneModule("../src/ui/Screen", {
+    "expo-router": { router, Stack: { Screen: "NativeOptions" } }, "./FaceHeader": header,
     "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
     "react-native": { View: "View", ScrollView: "Scroll", Platform: { OS: "ios" }, useWindowDimensions: () => ({ width: 669, fontScale: 2 }) },
     "react-native-keyboard-controller": { KeyboardAwareScrollView },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
     "./useShape": shape,
     "./List": { WrapRows: createContext(false) }, "./Backdrop": { BackdropLayer: "Backdrop" },
-    "./theme": { useTheme: () => ({ colors: {}, control: { sheetButton: 34 }, type: { headline: { fontSize: 20 } } }), slopFor: () => 5, space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } },
+    "./theme": theme,
     "./Text": { T: "Text" }, "@/state/prefs": { usePrefs: (pick) => pick({ backdrop }) },
     "lucide-react-native": { X: "X" }, "./Glass": {}, "./LoadingGrid": {}, "./Tap": { Tap: "Tap" }, "./backHandler": {},
     "@/state/appUpdate": {}, "@/state/link": {}, "@/state/store": {}, "@/state/launch": {}, "@/state/useLaunchTiming": {},
-  });
+  }) };
 }
 
 const page = (...args: Parameters<typeof screens>) => screens(...args).Page;
@@ -70,85 +72,98 @@ test("a large work title scrolls on a short page; Close and the action remain pi
   assert.equal(closed, 1);
 });
 
-test("Usage from More keeps the drawer, period picker and dock room; a Settings push keeps Back", async t => {
-  for (const tab of [true, false]) {
-    const screen = await mount(el(page("clean"), { title: "Usage", tab, pinned: el("Period"), quietLink: true }, el("Summary")));
+test("a place has one header with one title and one Back, which leads Home when it is the first page", async t => {
+  for (const canGoBack of [true, false]) for (const title of ["Threads", "Inbox", "Projects", "Tasks", "Work", "Marketplace", "Flows", "Wiki", "Usage"]) {
+    const { Page, went } = screens("clean", { canGoBack });
+    const screen = await mount(el(Page, { title, destination: true, quietLink: true, pinned: el("Period"), actions: el("Add") }, el("Rows")));
     t.after(screen.unmount);
     const root = screen.root.root;
+    const back = root.findByType("IconButton");
+    assert.equal(back.props.label, "Back");
+    assert.equal(back.props.size, 48);
+    back.props.onPress();
+    assert.deepEqual(went, [canGoBack ? "back" : "/face"], title);
+    assert.deepEqual(root.findAllByType("Text").map(n => n.props.children), [title]);
+    assert.equal(root.findAllByType("NativeOptions").length, 0);
+    assert.equal(root.findAllByType("Add").length, 1);
     const list = root.findByType("Scroll");
-    assert.equal(root.findAllByType("Period").length, 1);
-    assert.equal(list.findAllByType("Period").length, 0);
-    assert.equal(list.props.contentContainerStyle[0].paddingBottom, 34 + 24 + (tab ? 64 : 0));
-    assert.equal(root.findAllByType("NativeOptions").length, tab ? 0 : 1);
-    assert.equal(root.findAllByType("IconButton").length, tab ? 1 : 0);
-    if (tab) assert.equal(root.findByType("IconButton").props.onPress(), "/drawer");
+    assert.equal(list.findAllByType("Period").length, 0, "the period picker stays above the scroller");
+    assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+    assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
+    assert.equal(list.props.contentContainerStyle[0].paddingBottom, 34 + 24, "no room is kept for a tab bar");
   }
 });
 
-test("main destinations have one title and one leading drawer button on the dock, wide tabs and standalone pages", async () => {
-  for (const [tab, pushed, dock] of [[true, false, true], [true, false, false], [true, true, false], [false, false, false]]) {
-    const Page = page("clean", pushed, "KeyboardScroll", dock);
-    for (const title of ["Threads", "Inbox", "Projects", "Tasks", "Spaces", "Work", "Market", "Automations", "Wiki", "Usage", "Activity"]) {
-      const screen = await mount(el(Page, { title, tab, destination: !tab, quietLink: true, actions: el("Add") }));
-      const root = screen.root.root;
-      const buttons = root.findAllByType("IconButton");
-      assert.deepEqual(buttons.map(n => n.props.label), pushed || !tab ? ["Menu", "Back"] : ["Menu"], title);
-      assert.equal(buttons[0].props.onPress(), "/drawer");
-      assert.equal(buttons[0].props.size, 44);
-      assert.deepEqual(root.findAllByType("Text").map(n => n.props.children), [title]);
-      assert.equal(root.findAllByType("NativeOptions").length, 0);
-      assert.equal(root.findAllByType("Add").length, 1);
-      await screen.unmount();
-    }
-  }
-});
-
-test("pushed pages and off-bar tabs put the title in the native bar once and retain the caption", async t => {
-  for (const tab of [false, true]) {
-    const screen = await mount(el(page("clean", tab), { tab, title: "Tools", caption: "Alfie", quietLink: true }, el("Rows")));
+test("any other page hands its title to the stack's header, and starts under it over a backdrop", async t => {
+  for (const [backdrop, room] of [["clean", 0], ["mesh", 103]] as const) {
+    const screen = await mount(el(page(backdrop), { title: "Tools", caption: "Alfie", quietLink: true }, el("Rows")));
     t.after(screen.unmount);
     const root = screen.root.root;
     assert.equal(root.findByType("NativeOptions").props.options.title, "Tools");
     assert.deepEqual(root.findAllByType("Text").map(node => node.props.children), ["Alfie"]);
+    assert.equal(root.findAllByType("View").some(node => node.props.style?.height === 103), !!room);
   }
 });
 
-test("a keyboard-aware tab keeps its menu above the scroller and clears the Island only once", async t => {
-  const screen = await mount(el(page("clean"), { title: "Projects", tab: true, keyboard: true, quietLink: true, actions: el("Add") }, el("Search")));
-  t.after(screen.unmount);
-  const root = screen.root.root;
-  const list = root.findByType("KeyboardScroll");
-  assert.equal(list.findAllByType("Add").length, 0);
-  assert.equal(list.findAllByType("Search").length, 1);
-  assert.equal(root.findByType("Add").parent?.parent?.parent?.props.style.paddingTop, 61);
-  assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
-  assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
+test("the stack's header draws a page's own title, buttons and Cancel in place of Back", async t => {
+  const { FaceStackHeader } = screens("clean");
+  const plain = await mount(el(FaceStackHeader, { options: { title: "Tools", headerRight: () => el("Add") } }));
+  t.after(plain.unmount);
+  assert.equal(plain.root.root.findByType("Text").props.children, "Tools");
+  assert.equal(plain.root.root.findByType("IconButton").props.label, "Back");
+  assert.equal(plain.root.root.findAllByType("Add").length, 1);
+  const editor = await mount(el(FaceStackHeader, { options: { title: "Edit", headerLeft: () => el("Cancel"), headerTitle: () => el("Picker") } }));
+  t.after(editor.unmount);
+  assert.equal(editor.root.root.findAllByType("IconButton").length, 0);
+  assert.equal(editor.root.root.findAllByType("Cancel").length, 1);
+  assert.equal(editor.root.root.findAllByType("Picker").length, 1);
 });
 
-test("a pinned picker clears only a transparent native bar and leaves the list flush", async t => {
-  for (const backdrop of ["clean", "sky"]) {
-    const screen = await mount(el(page(backdrop), { quietLink: true, pinned: el("Picker") }, el("Rows")));
-    t.after(screen.unmount);
-    const root = screen.root.root;
-    assert.equal(root.findByType("Picker").parent?.props.style.paddingTop, backdrop === "clean" ? 4 : 107);
-    const list = root.findByType("Scroll");
-    assert.equal(list.findAllByType("Picker").length, 0);
-    assert.equal(list.props.contentInsetAdjustmentBehavior, "never");
-    assert.equal(list.props.contentContainerStyle[0].paddingTop, 0);
-  }
-});
-
-test("a new Inbox tab press scrolls the mounted keyboard-aware page to zero, while refresh preserves position", async t => {
-  const moves: object[] = [];
-  const Page = page("clean", false, ({ ref, children }) => {
-    useImperativeHandle(ref, () => ({ scrollTo: (target: object) => moves.push(target) }));
-    return children;
+for (const [backdrop, room] of [["mesh", 103], ["clean", 0]] as const) test(`${backdrop} backdrop: a category's search field and first rows start under the header`, async t => {
+  const { default: Category } = phoneModule("../src/features/market/Category", {
+    "expo-router": { Stack: { Screen: "NativeOptions" }, useLocalSearchParams: () => ({ id: "all" }) },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
+    "lucide-react-native": {}, "react-native": { FlatList: "List", View: "View" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
+    "@/composio/catalog": { searchToolkits: (all: unknown[]) => all },
+    "@/composio/store": { useComposio: Object.assign((pick: (state: object) => unknown) => pick({ catalog: { categories: [], toolkits: [{ slug: "a" }] } }), { getState: () => ({ boot() {} }) }) },
+    "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ backdrop }) },
+    "@/ui": { BackdropLayer: "Backdrop", EmptyState: "Empty", T: "Text", space: { sm: 8, xl: 20, xxl: 24 }, useTheme: () => ({ colors: {} }) },
+    "./parts": { ListCell: "Cell", RowSkeleton: "Skeleton", SearchField: "SearchField" },
   });
-  const render = (press: number) => el(Page, { tab: true, keyboard: true, quietLink: true, viewKey: String(press) }, el("Rows"));
-  const screen = await mount(render(0));
+  const screen = await mount(el(Category));
   t.after(screen.unmount);
-  await act(async () => screen.root.update(render(0)));
-  assert.deepEqual(moves, []);
-  await act(async () => screen.root.update(render(1)));
-  assert.deepEqual(moves, [{ y: 0, animated: false }]);
+  const frame = screen.root.root.findAllByType("View")[0];
+  assert.equal(frame.props.style.paddingTop, room);
+  // The list itself starts there, so rows never scroll up behind the see-through title.
+  assert.equal(frame.findByType("List").props.contentInsetAdjustmentBehavior, "never");
+});
+
+test("New flow draws its own header in every state, on a route that adds no second one", async t => {
+  for (const [name, can, saved] of [["choices", true, false], ["saving", true, true], ["not allowed", false, false]] as const) {
+    const { NewFlow } = phoneModule("../src/features/workflows/NewFlow", {
+      "expo-router": { router: {} }, "lucide-react-native": {}, "react-native": { View: "View" },
+      "@/features/face/FacePage": { FacePage: "FacePage" }, "@/features/face/tokens": { useFaceType: () => ({}) },
+      "@/state/hooks": { useBots: () => [{ id: "b", name: "Harper" }], useChats: () => [], useCan: () => can },
+      "@/state/link": { api: { workflowCreate: () => new Promise(() => {}) }, attempt: (made: unknown) => made },
+      "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },
+      "@/state/unified": {}, "@/ui": { Loading: "Loading", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
+      "./AskBot": { AskBot: "AskBot" }, "./flowKit": { BotPicker: "BotPicker", Heading: "Heading", useFlowColors: () => ({}), useHairline: () => ({}) },
+    });
+    const screen = await mount(el(NewFlow));
+    t.after(screen.unmount);
+    if (saved) await act(async () => screen.root.root.findAllByType("Tap").at(-1)!.props.onPress());
+    const pages = screen.root.root.findAllByType("FacePage");
+    assert.deepEqual(pages.map(node => node.props.title), ["New flow"], name);
+    assert.equal(pages[0].findAllByType("Loading").length, saved ? 1 : 0, name);
+  }
+  const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /const destination = \{[^;]*headerShown: false/);
+  for (const route of ["workflow/[id]", "workflow/edit", "routine/[id]"]) assert.ok(layout.includes(`name="${route}" options={destination}`), route);
+});
+
+test("no screen leaves its top to the system, which cannot see the stack's own header", () => {
+  const src = new URL("../src/", import.meta.url);
+  const files = readdirSync(src, { recursive: true }).map(String).filter(file => file.endsWith(".tsx"));
+  assert.deepEqual(files.filter(file => readFileSync(new URL(file, src), "utf8").includes('contentInsetAdjustmentBehavior="automatic"')), []);
 });

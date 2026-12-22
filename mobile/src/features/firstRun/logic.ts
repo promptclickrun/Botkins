@@ -44,9 +44,9 @@ export function openStage(record: FirstRunRecord, host: string | undefined): "ac
   return host && host === record.host ? record.stage : null;
 }
 
-/** Only the plain start screens are replaced by resumed setup. A link or notification keeps its route. */
+/** Only the plain start screen is replaced by resumed setup. A link or notification keeps its route. */
 export function resumesOver(pathname: string): boolean {
-  return pathname === "/" || pathname === "/face" || pathname === "/brief" || pathname === "/conversation" || pathname === "/welcome";
+  return pathname === "/" || pathname === "/face" || pathname === "/welcome";
 }
 
 // ---- The first bot, after device access ----

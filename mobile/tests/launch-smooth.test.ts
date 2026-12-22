@@ -48,13 +48,7 @@ test("the cover lets go at once when the computer can't be reached or removed th
 test("an offline launch is never trapped on the cover", () => {
   assert.equal(launchHolds({ ...cold, elapsedMs: LAUNCH_TIMEOUT_MS - 1 }), true);
   assert.equal(launchHolds({ ...cold, elapsedMs: LAUNCH_TIMEOUT_MS }), false);
-  assert.equal(launchHolds({ ...cold, synced: true, waitingHome: true, elapsedMs: LAUNCH_TIMEOUT_MS }), false);
   assert.ok(LAUNCH_TIMEOUT_MS <= 6000);
-});
-
-test("in unified view the cover holds after sync while the Home bot's computer is still on its way", () => {
-  assert.equal(launchHolds({ ...cold, synced: true, waitingHome: true }), true);
-  assert.equal(launchHolds({ ...cold, synced: true, waitingHome: false }), false);
 });
 
 test("the cover's status line waits, names the computer, then says it is slow", () => {

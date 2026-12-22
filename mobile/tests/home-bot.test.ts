@@ -4,27 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { frostUnder } from "../src/features/home/strip";
-import { chatDockRoom, dockGap, phoneDockMetrics } from "../src/ui/shape";
+import { chatDockRoom } from "../src/ui/shape";
 
-test("the message box leaves the tab bar's room once, and only the home indicator's on a page", () => {
-  for (const [width, side, bottom] of [[320, 0, 0], [390, 10, 24], [390, 0, 34]]) {
-    const dock = phoneDockMetrics(width, { top: 0, left: side, right: side, bottom });
-    const room = chatDockRoom({ bottom, tabRoom: dock.tabRoom, pane: true, nativeTabInset: false, pad: 8 });
-    assert.equal(room, dock.bottom + dock.size, "no extra gap over either phone dock size");
-  }
-  // The phone the gap was seen on (2026-11-28): in a tab its safe area is 85 points, the bar included.
-  // The bar's 64 points were added again, which put the message box 149 points up.
-  assert.equal(chatDockRoom({ bottom: 85, tabRoom: 64, pane: true, nativeTabInset: true, pad: 8 }), 85);
-  // With the bar in the side rail there is no bar's room, and the safe area is the home indicator's.
-  assert.equal(chatDockRoom({ bottom: 21, tabRoom: 0, pane: true, nativeTabInset: true, pad: 8 }), 21);
-  // Beside the Duo's rail the box ends level with the rail's tabs, 24 points up, in a tab and on a page.
-  for (const pane of [true, false]) for (const bottom of [0, 21, 34])
-    assert.equal(chatDockRoom({ bottom, tabRoom: 0, pane, nativeTabInset: true, pad: 8, rail: true }) + dockGap(pane, 8), 24);
-  // Elsewhere the safe area is the screen's own, and the bar's room is added to it.
-  assert.equal(chatDockRoom({ bottom: 24, tabRoom: 96, pane: true, nativeTabInset: false, pad: 8 }), 120);
-  // On a page the box's own padding sits inside the home indicator's room: it rests 34 points up, not 42.
-  assert.equal(chatDockRoom({ bottom: 34, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 }) + 8, 34);
-  assert.equal(chatDockRoom({ bottom: 0, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 }), 0);
+test("the message box rests just clear of the home indicator, or level with the Duo's rail", () => {
+  for (const bottom of [34, 24, 48, 0]) assert.equal(chatDockRoom({ bottom, pad: 8 }) + 8, Math.max(8, bottom));
+  for (const bottom of [0, 21, 34]) assert.equal(chatDockRoom({ bottom, pad: 8, rail: true }) + 8, 24);
 });
 
 test("the frost follows the measured bottom chat chrome", () => {
@@ -69,7 +53,7 @@ test("in unified view any bot can take the first place, one computer's ahead of 
   assert.deepEqual(movedOrder(["A1", "B1"], "A1", 9), ["B1", "A1"]);
 });
 
-test("the row sits as close to the top as is safe on every phone, and the message box close to the bottom", async () => {
+test("the row sits as close to the top as is safe on every phone", async () => {
   const { rowTop, rowTopGap } = await import("../src/features/home/strip");
   // The safe area already clears the Dynamic Island (59), the notch (47), an Android status bar (24, 48).
   for (const top of [59, 62, 47, 50, 24, 48]) {
@@ -80,15 +64,4 @@ test("the row sits as close to the top as is safe on every phone, and the messag
   // No top inset (a sheet, iPad Split View, an iPhone on its side): not flush with the edge.
   assert.equal(rowTopGap(0), 4);
   assert.equal(rowTop(0), 4);
-
-  // Bottom: 4 points over a tab bar (the system's bar is the edge), the old 8 on a page, which
-  // chatDockRoom takes out of the home indicator's room.
-  assert.equal(dockGap(true, 8), 4);
-  assert.equal(dockGap(false, 8), 8);
-  // Home indicator (34), Android gesture bar (24), 3-button bar (48), none (0): never under the edge.
-  for (const bottom of [34, 24, 48, 0]) {
-    const room = chatDockRoom({ bottom, tabRoom: 64, pane: false, nativeTabInset: true, pad: 8 });
-    assert.ok(room + dockGap(false, 8) >= bottom, "clear of the bottom inset at " + bottom);
-    assert.ok(room + dockGap(false, 8) >= Math.max(8, bottom), "keeps at least 8 points of air at " + bottom);
-  }
 });

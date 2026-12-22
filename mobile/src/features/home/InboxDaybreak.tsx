@@ -1,13 +1,14 @@
 import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react-native';
+import { ChevronLeft, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, type LucideIcon, MapPin, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { usePart } from '@/state/hooks';
 import { useProfile } from '@/state/profile';
 import { useApp } from '@/state/store';
 import { useAppActive } from '@/state/useAppActive';
-import { Button, Group, PhoneMenu, Sheet, T, Tap, brand, radius, space, useTheme } from '@/ui';
+import { leaveFacePage } from '@/features/face/navigation';
+import { Button, Group, IconButton, Sheet, T, Tap, brand, radius, space, useTheme } from '@/ui';
 import { useMotion } from '@/ui/useMotion';
 import { inboxClock, inboxHeader } from '../../../../desktop/src/shared/inboxSky';
 import { weatherCredit } from '../../../../desktop/src/shared/inboxWeather';
@@ -110,7 +111,7 @@ export function InboxDaybreak({ viewport, children }: { viewport: ReturnType<typ
         start={{ x: 0.13, y: 0 }} end={{ x: 0.86, y: 0.78 }} style={[StyleSheet.absoluteFill, { opacity: 0.85 }]} />
     </View>
     <View style={styles.top}>
-      <PhoneMenu />
+      <IconButton icon={ChevronLeft} label="Back" variant="soft" size={48} onPress={leaveFacePage} />
       <T variant="subhead" weight="600" style={{ flex: 1 }}>{view.date}</T>
       {children}
     </View>

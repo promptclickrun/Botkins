@@ -16,7 +16,12 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
   const fromFile = createRequire(file);
   const mod = new Module(file);
   mod.filename = file;
-  mod.require = (name) => Object.hasOwn(imports, name) ? imports[name] : fromFile(name);
+  mod.require = (name) => {
+    if (Object.hasOwn(imports, name)) return imports[name];
+    // The way Home is the real one, on the test's own router.
+    if (name === "@/features/face/navigation") return phoneModule("../src/features/face/navigation", { "expo-router": imports["expo-router"] ?? { router: {} }, "./FaceFlight": { flyHome: (go: () => void) => go() } }, platform);
+    return fromFile(name);
+  };
   mod._compile(code, file);
   return mod.exports;
 }

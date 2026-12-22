@@ -12,8 +12,7 @@ import { FileDetail } from "./ArtifactView";
 import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
-import { homeSelection, useHomeId } from "@/state/homeTarget";
-import { BackdropLayer, BotAvatar, Chip, CompactHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Chip, FaceHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
 import { artifactsBot, type Filter, FILTERS } from "./logic";
@@ -21,21 +20,20 @@ import { artifactsBot, type Filter, FILTERS } from "./logic";
 // The rows' text starts after the 40-point picture and the gap beside it.
 const LINE_INSET = 40 + space.md;
 
-export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) {
+export default function ArtifactList() {
   const server = useApp(state => state.pairing?.serverId);
-  return <Library key={server} dock={dock} />;
+  return <Library key={server} />;
 }
 
-function Library({ dock }: { dock: boolean }) {
-  const route = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
-  const params = dock ? {} : route;
+function Library() {
+  const params = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
   const shape = useShape();
   const [selected, select] = useState<string>();
   const left = space.xl + (!shape.duo ? shape.left : 0);
   const right = space.xl + (!shape.duo ? shape.right : 0);
-  // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
+  // All › Files opens without a bot: it shows the last bot opened from Home, and a row of bots to pick another.
   const bots = useBots();
-  const homeBot = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
+  const homeBot = usePrefs(prefs => prefs.homeBot);
   const [picked, setPicked] = useState<string>();
   const botId = artifactsBot({ given: params.botId, picked, home: homeBot, bots });
   const choosing = !params.botId && !params.folder && bots.filter((each) => !each.hidden).length > 1;
@@ -94,7 +92,7 @@ function Library({ dock }: { dock: boolean }) {
   const content = (
     <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {!shape.duo && <CompactHeader back={!dock} title={folder ? title : "Files"} top={insets.top} left={left} right={right} />}
+      {!shape.duo && <FaceHeader title={folder ? title : "Files"} top={insets.top} left={left} right={right} />}
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
@@ -112,7 +110,7 @@ function Library({ dock }: { dock: boolean }) {
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}
         windowSize={9}
@@ -122,7 +120,7 @@ function Library({ dock }: { dock: boolean }) {
   if (!shape.duo) return content;
   const file = can && selected && list.items.some(item => item.id === selected && item.kind !== "folder");
   return (
-    <DuoBrowser file title={folder ? title : "Files"} tab={dock} close={() => select(undefined)} detail={file ? <FileDetail id={selected} /> : null}>
+    <DuoBrowser file title={folder ? title : "Files"} close={() => select(undefined)} detail={file ? <FileDetail id={selected} /> : null}>
       {content}
     </DuoBrowser>
   );

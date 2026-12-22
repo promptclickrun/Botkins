@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement as el, useState } from "react";
-import { ThreadsTabPress } from "../src/features/chat/threadsTab";
 import { archivesWhenLeft } from "../src/features/chat/habits";
 import { makeChat, manyChats, threadsScreen, TWELVE_BOTS } from "./threads-screen";
 
@@ -29,7 +28,7 @@ async function duoThreads(t: test.TestContext) {
   return { ctx, view, panes, slot };
 }
 
-test("Drawer and Search selections open inside Threads on the cover and tabletop before the tab mounts", async t => {
+test("A selection from Search opens inside Threads on the cover and tabletop before the page mounts", async t => {
   for (const shape of [FOLDED, TABLE]) {
     const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, wide: shape.wide, duo: true });
     await ctx.setWindow(shape === FOLDED ? COVER : OPEN);
@@ -116,38 +115,6 @@ test("Duo: collapse and reopen Threads without losing the chosen chat, also afte
   assert.equal(chat.props.id, "c3");
 });
 
-test("A Threads tab press restores the full list or the docked sidebar without remounting the conversation", async t => {
-  const ctx = threadsScreen({ chats: manyChats(40), bots: TWELVE_BOTS, wide: true, duo: true });
-  ctx.useChatSplit.setState({ id: "c3" });
-  await ctx.setWindow(OPEN);
-  let press: () => void;
-  function Tabs({ children }) {
-    const [count, setCount] = useState(0);
-    press = () => setCount(n => n + 1);
-    return el(ThreadsTabPress, { value: count }, children);
-  }
-  const view = await ctx.show(child => el(Tabs, null, child));
-  t.after(view.unmount);
-  const chat = () => view.root().findByType("ChatPane" as never);
-  const initial = chat();
-  await act(async () => chat().props.onList());
-  assert.equal(chat().props.beside, false);
-  await act(async () => press());
-  assert.equal(chat().props.beside, true);
-  await ctx.setWindow(COVER);
-  await ctx.setShape(FOLDED);
-  assert.equal(chat().props.covered, false);
-  await act(async () => press());
-  assert.equal(chat().props.covered, true);
-  assert.ok(view.titles().length > 0);
-  assert.equal(view.root().findAllByProps({ accessibilityLabel: "Close threads menu" }).length, 0, "the full list gets the whole cover");
-  await act(async () => ctx.navigate.openChat("c3"));
-  assert.equal(chat().props.covered, false);
-  assert.equal(chat(), initial);
-  await act(async () => press());
-  assert.equal(chat().props.covered, true, "the list can be recalled after selecting the same row");
-});
-
 test("Duo: never a third column, and the Threads list overlays the folded chat instead of replacing it", async (t) => {
   const { ctx, view, panes, slot } = await duoThreads(t);
   await act(async () => void ctx.useChatSplit.setState({ id: "c3" }));
@@ -170,7 +137,7 @@ test("Duo: never a third column, and the Threads list overlays the folded chat i
   await act(async () => void ctx.useChatSplit.setState({ listShown: true }));
   assert.equal(panes()[0]!.props.covered, true, "the list comes back over the chat");
   assert.equal(slot().props.importantForAccessibility, "no-hide-descendants", "the covered chat is out of reach of VoiceOver");
-  assert.ok(view.root().findAll((one) => one.type === ("CompactHeader" as never)).length > 0, "the list is on show");
+  assert.ok(view.root().findAll((one) => one.type === ("FaceHeader" as never)).length > 0, "the list is on show");
   assert.ok(ctx.backLayers.at(-1), "Back closes the Threads overlay first");
   await act(async () => void ctx.useChatSplit.setState({ listShown: false }));
   assert.equal(slot().props.importantForAccessibility, "auto");
