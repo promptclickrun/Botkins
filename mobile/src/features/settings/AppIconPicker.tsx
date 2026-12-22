@@ -14,7 +14,8 @@ const ART: Record<AppIconId, number> = {
   black: require("../../../assets/images/app-icons/black.png"),
   white: require("../../../assets/images/app-icons/white.png"),
 };
-const SIZE = 60;
+/** Five fit across the narrowest iPhone at the usual text size. */
+const SIZE = 54;
 
 export function AppIconPicker() {
   const { colors } = useTheme();
@@ -38,7 +39,7 @@ export function AppIconPicker() {
   return (
     <View>
       <Label>App icon</Label>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="radiogroup">
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space.xs, rowGap: space.sm }} accessibilityRole="radiogroup">
         {APP_ICONS(Platform.OS).map((id) => {
           const selected = id === current;
           const title = appIconTitle(id);
@@ -53,8 +54,8 @@ export function AppIconPicker() {
               accessibilityHint={id ? undefined : "Follows light and dark mode"}
               style={{ alignItems: "center", gap: space.xs, minWidth: SIZE + 8 }}
             >
-              <View style={{ padding: 2, borderRadius: 19, borderWidth: 2, borderColor: selected ? colors.accent : "transparent" }}>
-                <View style={{ width: SIZE, height: SIZE, borderRadius: 14, overflow: "hidden", flexDirection: "row", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
+              <View style={{ padding: 2, borderRadius: 17, borderWidth: 2, borderColor: selected ? colors.accent : "transparent" }}>
+                <View style={{ width: SIZE, height: SIZE, borderRadius: 13, overflow: "hidden", flexDirection: "row", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }}>
                   {id ? <Image source={ART[id]} style={{ width: SIZE, height: SIZE }} /> : (
                     <>
                       <View style={{ width: SIZE / 2, overflow: "hidden" }}><Image source={ART.light} style={{ width: SIZE, height: SIZE }} /></View>
