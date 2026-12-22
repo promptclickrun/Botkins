@@ -1835,25 +1835,27 @@ export class Router {
    */
   policyFor(chat, run) {
     if (!routerReady(this.ws.state.settings)) return null;
-    if (run?.dispatchModel && !chat.model) return null;
+    // During a turn, a model changed meanwhile waits for the next one (Workspace.turnInputs).
+    const from = this.ws.turnInputs(chat);
+    if (run?.dispatchModel && !from.model) return null;
     const routine = !!this.ws.state.settings.routineModel && !!chat.schedules?.some((entry) => entry.routine);
     const bot = this.ws.bot(chat.botId);
     const inherited = policyField(run?.routerPolicy);
     // Explicit chat-level choice always wins first.
-    if (chat.model) {
-      return isRouterChoice(chat.model)
-        ? { level: levelOf(chat.model), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" }
+    if (from.model) {
+      return isRouterChoice(from.model)
+        ? { level: levelOf(from.model), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" }
         : null;
     }
     // Routine default (for routine chats) or a bot that explicitly chose Botkins Router itself.
-    const scoped = (routine ? this.ws.state.settings.routineModel : undefined) ?? chat.botModel ?? bot?.model;
+    const scoped = (routine ? this.ws.state.settings.routineModel : undefined) ?? from.botModel ?? bot?.model;
     if (isRouterChoice(scoped)) {
       return { level: levelOf(scoped), job: inherited?.job ?? run.id, depth: inherited?.depth ?? 0, source: "choice" };
     }
     // Inherited job policy beats both the assignee bot's default model and the workspace default.
     if (inherited) return { ...inherited, source: "inherited" };
     // Non-inherited turn: fall back to the chat's normal chosenModel (bot default, then workspace default).
-    const chosen = this.ws.chosenModel(chat);
+    const chosen = this.ws.chosenModel(chat, from);
     if (isRouterChoice(chosen)) return { level: levelOf(chosen), job: run.id, depth: 0, source: "choice" };
     return null;
   }

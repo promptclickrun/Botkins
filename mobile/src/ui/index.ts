@@ -29,7 +29,7 @@ export { Mascot, MascotPair } from "./Mascot";
 export { PipIcon } from "./PipIcon";
 export { ProviderIcon } from "./ProviderIcon";
 export { QrCode } from "./QrCode";
-export { CompactHeader, LinkBanner, Loading, Page, Sheet, TAB_BAR_ROOM } from "./Screen";
+export { CompactHeader, LinkBanner, Loading, Page, Sheet, TAB_BAR_ROOM, WorkPage } from "./Screen";
 export { SelectableText } from "./SelectableText";
 export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { Slider } from "./Slider";

@@ -25,14 +25,15 @@ function useRouteName() {
  * A thin centred line between two rules: a handoff between models, a model switch, an agent call. One component
  * for every divider, the same as the computer's ChatDivider. It is not a message: nothing copies or sends it.
  */
-export function ChatDivider({ text, live = false, spoken }: { text: string; live?: boolean; spoken?: string }) {
+export function ChatDivider({ text, note, live = false, spoken }: { text: string; /** A quieter second line. */ note?: string; live?: boolean; spoken?: string }) {
   const { colors } = useTheme();
   const rule = { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.line };
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 24 }} accessible accessibilityLabel={spoken ?? text}>
       <View style={rule} />
-      <T variant="caption" color={live ? "ink2" : "muted"} numberOfLines={2} style={{ flexShrink: 1, textAlign: "center", fontWeight: live ? "600" : "400" }}>
+      <T variant="caption" color={live ? "ink2" : "muted"} numberOfLines={note ? 4 : 2} style={{ flexShrink: 1, textAlign: "center", fontWeight: live ? "600" : "400" }}>
         {text}
+        {!!note && <T variant="caption" color="faint">{"\n" + note}</T>}
       </T>
       <View style={rule} />
     </View>

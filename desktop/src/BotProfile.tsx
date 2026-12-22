@@ -504,7 +504,6 @@ export default function BotProfile({
               {detail === "model" && (
                 <>
                   <section className="profile-card">
-                    <p className="muted">The default for new chats with {bot.name}.</p>
                     <ModelPicker
                       key={bot.id}
                       scope="bot"
