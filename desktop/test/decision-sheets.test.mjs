@@ -266,7 +266,8 @@ test("desktop decision sheets", async (t) => {
       window.review();
     });
     const trigger = page.locator(".frost-trigger");
-    assert.equal(await page.locator('.frost-launcher .response-line svg').count(), 1);
+    // React draws after evaluate returns; waitFor also refuses more than one match.
+    await page.locator('.frost-launcher .response-line svg').waitFor();
     await trigger.click();
     await button("Request changes").click();
     await page.getByRole("textbox").fill("Include the cover");
