@@ -57,3 +57,10 @@ export function peekOpacity(drawn: number): number {
   "worklet";
   return drawn >= 0 ? 0 : Math.min(1, -drawn / MESSAGE_SWIPE.PEEK_X);
 }
+
+/** What letting go of a swipe between bots does, for a finger `dx` toward the trailing edge: 1 the next bot, -1 the one before. A short flick counts too. */
+export function turnRelease(dx: number, velocity: number): 1 | -1 | 0 {
+  "worklet";
+  const far = Math.abs(dx) >= MESSAGE_SWIPE.REPLY_X || (Math.abs(dx) >= 24 && Math.abs(velocity) >= 600 && dx * velocity > 0);
+  return !far ? 0 : dx < 0 ? 1 : -1;
+}

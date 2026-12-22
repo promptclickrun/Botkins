@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { act, createContext, createElement as el } from "react";
+import { act, createContext, createElement as el, useContext } from "react";
 import { GestureStateManager } from "react-native-gesture-handler/src/v3/gestureStateManager";
 import * as touchTargets from "../src/ui/touchTargets";
 import { mount, phoneModule } from "./render-phone";
@@ -241,4 +241,49 @@ test("the message rows' own files attach no gesture", () => {
   assert.ok(messages.includes("function BubbleHighlightRing"));
   assert.ok(!/GestureDetector|use(Tap|Pan|LongPress)Gesture|useSharedValue|useAnimatedStyle/.test(atRest), "Messages.tsx makes no gesture, shared value or animated style for a row at rest");
   assert.ok(!/useChatPrefs\(|usePrefs\(|useChat\(/.test(atRest.replace(/function UsageLine[\s\S]*?\n}\n/g, "")), "and a row reads the chat's settings from the list, not from a store of its own");
+});
+
+test("in a bot's Main chat a swipe on its words goes to the next bot; code, bubbles and edges keep theirs", async (t) => {
+  const { config, state, FeedTouch, SwipeTarget } = world();
+  const steps: number[] = [];
+  const x = { value: 0 };
+  const replied: number[] = [];
+  const row = (id: string, turn: boolean) => el(SwipeTarget, { key: id, id, turn, onReply: () => replied.push(1), time: 1, format: String }, el("Text", { testID: id }));
+  const list = el(FeedTouch, null, row("reply", true), row("mine", false));
+  const screen = await mount(el(touchTargets.BotTurn.Provider, { value: { step: (by) => steps.push(by), x: x as never } }, list));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const claims = (id: string, own = false) => act(async () => {
+    const event = { nativeEvent: {} };
+    const host = tree.findAll((node) => node.type === ("View" as never) && !!node.props.onTouchStartCapture)[0];
+    const at = (y: number, start = 200) => ({ handlerTag: 3, allTouches: [{ absoluteX: start + y, absoluteY: 300 }] });
+    config.pan.onTouchesDown(at(0));
+    host.props.onTouchStartCapture(event);
+    if (own) Code.targets?.claim(event, { own: true });
+    let node = tree.findByProps({ testID: id }).parent!;
+    while (!node.props.onTouchStart) node = node.parent!;
+    node.props.onTouchStart(event);
+    host.props.onTouchStart(event);
+    config.pan.onTouchesMove(at(-40));
+  });
+  const Code: { targets: touchTargets.TouchTargetsApi | null } = { targets: null };
+  const Spy = () => { Code.targets = useContext(touchTargets.TouchTargets); return null; };
+  await act(async () => screen.root.update(el(touchTargets.BotTurn.Provider, { value: { step: (by) => steps.push(by), x: x as never } }, el(FeedTouch, null, row("reply", true), row("mine", false), el(Spy)))));
+  const drag = (dx: number) => act(async () => { config.pan.onUpdate({ translationX: dx }); config.pan.onDeactivate({ translationX: dx, velocityX: 0 }); });
+
+  await claims("reply");
+  assert.equal(state.activated.length, 1);
+  await act(async () => config.pan.onUpdate({ translationX: -80 }));
+  assert.equal(x.value, -80, "the face follows the finger");
+  await drag(-80);
+  await claims("reply");
+  await drag(80);
+  assert.deepEqual([steps, replied, x.value], [[1, -1], [], 0]);
+
+  state.failed.length = 0;
+  await claims("reply", true);
+  assert.deepEqual(state.failed.slice(-1), [3], "code and tables scroll sideways themselves");
+  await claims("mine");
+  await drag(80);
+  assert.deepEqual([steps.length, replied.length], [2, 1], "the person's own bubble still replies");
 });

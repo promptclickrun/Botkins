@@ -115,11 +115,9 @@ test("a rest pass that starts a little late still plays", (t) => {
 const MOVING_SCREENS = ["src/features/bots/BotPage.tsx"];
 const MOVING_FACES = [
   "src/features/chat/A2uiSurface.tsx", // expressive BotAvatar inside A2UI cards (owner request, 2026-11-30)
-  "src/features/chat/ChatScreen.tsx", // the chat's header face (one bot, or a group's two)
   "src/features/voice/VoiceDock.tsx", // live voice
   "src/features/bots/LookStage.tsx", // the look editor's preview: part of the bot's own page, as on the desktop
-  "src/features/chat/BotChatHeader.tsx", // collapsed profile face
-  "src/features/home/BotRail.tsx", // only the center face while expanded
+  "src/features/face/FaceChatHeader.tsx", // the bot you are with, or a channel's Lead, over every chat (Face, owner request, 2026-12-22)
 ];
 const root = new URL("..", import.meta.url).pathname;
 function sources(dir: string): string[] {
@@ -147,12 +145,8 @@ test("in a chat only the header face and live voice move", () => {
     if (count) asking.set(file, count);
   }
   assert.deepEqual([...asking.keys()].sort(), [...MOVING_FACES].sort());
-  assert.equal(asking.get("src/features/chat/ChatScreen.tsx"), 2, "the header's group face and single face");
+  assert.equal(asking.get("src/features/face/FaceChatHeader.tsx"), 1, "the header has one face");
   assert.equal(asking.get("src/features/voice/VoiceDock.tsx"), 2, "the dock's face and its quiet row");
-  // One face tag in the row, and it asks only for the bot on show: the others beside it hold still.
-  assert.equal(asking.get("src/features/home/BotRail.tsx"), 1);
-  const home = readFileSync(join(root, "src/features/home/BotRail.tsx"), "utf8");
-  assert.match(home, /<BotAvatar\b[^>]*\banimated=\{on\}[^>]*\/>/);
 });
 
 test("a moving avatar still yields to the phone's setting and Reduce Motion", () => {
