@@ -66,7 +66,6 @@
       ],
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "Botkins lets your phone find this computer on your network.",
-        "NSLocationUsageDescription": "Botkins uses your approximate location to show local weather while Inbox is visible.",
         "NSMicrophoneUsageDescription": "Botkins uses the microphone when you dictate a message or talk with a bot in live voice.",
         "NSAppleEventsUsageDescription": "Botkins asks Messages and Mail to read and send for a bot, only when you have switched those tools on.",
         "NSBonjourServices": [

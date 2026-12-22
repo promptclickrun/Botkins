@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { goHome, openPlace, signedInAs, skipWelcome } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-position-"));
 const shots = process.env.BOTKINS_POSITION_SHOTS;
@@ -44,7 +44,7 @@ try {
   await skipWelcome(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Chat", exact: true }).click();
   const picker = settings.getByLabel("Position after response completes", { exact: true });
@@ -187,8 +187,8 @@ try {
   });
   await expect.poll(async () => Math.abs(await offset())).toBeLessThan(2);
   const elsewhere = await nextTurn("another-page");
-  // Another page: All has no chat on it (Main is a chat now).
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "All", exact: true }).click();
+  // Another page: Home has no chat on it.
+  await goHome(page);
   await expect(view).toHaveCount(0);
   await finish(elsewhere, reply);
   await page.emulateMedia({ reducedMotion: "no-preference" });

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { qrPath } from "../desktop/link/qr.mjs";
 import { _electron, expect } from "@playwright/test";
 import { LinkHost } from "../desktop/link/index.mjs";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -67,7 +67,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await atHome(page);
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size[0], size[1]), [1190, 830]);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Team & people" }).click();
   await settings.getByRole("button", { name: /^Team\b/ }).click();
@@ -137,13 +137,12 @@ try {
   await page.evaluate((id) => window.botkins.deleteChat(id), chatId);
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).chats.some((chat) => chat.id === chatId), false);
 
-  // Admin mode (when the computer has it): off at first; the switch turns it on for this window, the
-  // computer's name says so, and the choice is this computer's own, so it is there after a restart.
+  // Admin mode (when the computer has it): off at first; the switch turns it on for this window,
+  // and Settings, opened again, still has it on.
   const view = () => page.evaluate(() => window.botkins.snapshot().then((snapshot) => snapshot.adminMode));
   if ((await view()) !== undefined) {
     assert.equal(await view(), false, "Admin mode is off at first");
-    await expect(page.locator(".admin-tag")).toHaveCount(0);
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openPlace(page, "Settings");
     await settings.getByRole("tab", { name: "Team & people" }).click();
     await settings.getByRole("button", { name: /^Team\b/ }).click();
     const adminSwitch = settings.getByRole("switch", { name: "Admin mode" });
@@ -154,17 +153,14 @@ try {
     await page.screenshot({ path: join(shots, "teams-desktop-admin-mode.png") });
     await settings.getByRole("button", { name: "Close dialog" }).click();
     await expect(settings).toBeHidden();
-    await expect(page.locator(".admin-tag")).toHaveCount(1);
-    // The computer row's menu has Admin mode, which opens Settings › Team, where the switch turns it off again.
-    await page.getByRole("button", { name: /^Computer: / }).click();
-    await expect(page.getByRole("menuitem", { name: /^Admin mode/ })).toBeVisible();
-    await page.getByRole("menuitem", { name: /^Admin mode/ }).click();
+    await openPlace(page, "Settings");
+    await settings.getByRole("tab", { name: "Team & people" }).click();
+    await settings.getByRole("button", { name: /^Team\b/ }).click();
     await expect(adminSwitch).toBeChecked();
     await adminSwitch.uncheck();
     await expect.poll(view).toBe(false);
     await settings.getByRole("button", { name: "Close dialog" }).click();
-    await expect(page.locator(".admin-tag")).toHaveCount(0);
-    console.log("Admin mode: off at first, the switch turns it on and off, and the tag shows while it is on.");
+    console.log("Admin mode: off at first, the switch turns it on and off, and it stays on while Settings is closed.");
   }
 
   assert.deepEqual(errors, []);

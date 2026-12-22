@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { home } from "./welcome-helper.mjs";
+import { home, search } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-chat-media-"));
 seedApp(dir);
@@ -19,7 +19,7 @@ try {
   const page = await home(app);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
   await app.evaluate(({ ipcMain }, path) => {
     ipcMain.removeHandler("chooseFiles");

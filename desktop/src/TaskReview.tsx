@@ -6,6 +6,7 @@ import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
 import type { BotTask, State } from "./types";
+import "./decision.css";
 
 export function canReview(state: State, task: BotTask) {
   return task.status === "review" && !task.gate && (task.sharedReview ? teamCan(state, "tasks", "review") : teamCan(state, "today", "view")) && typeof window.botkins.reviewTask === "function";

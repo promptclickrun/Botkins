@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-canvas-ui-"));
@@ -49,7 +49,7 @@ async function done(id, title) {
   return r;
 }
 async function openChat(name = "Pip") {
-  await button("New chat").click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: new RegExp(name) }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   const s = await snap();
@@ -148,7 +148,7 @@ try {
       await rail.click();
       await expect(page.locator("#task-drawer")).toBeVisible();
     } else await expect(rail).toHaveCount(0);
-    if (ctx) await expect(page.locator(".context-meter")).toContainText("% of context");
+    if (ctx) await expect(page.locator(".context-meter").getByRole("button")).toHaveAccessibleName(/^Context window: \d+% used/);
     const scrollable = await page
       .locator(".messages")
       .evaluate((el) => ((el.scrollTop = 0), el.scrollHeight - el.clientHeight > 60));

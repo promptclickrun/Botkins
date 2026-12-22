@@ -1,7 +1,7 @@
 // Smoke for first launch: the welcome screen with its three main choices (ChatGPT, Claude, GitHub Copilot)
 // as equals: none connected, a failed sign-in for each, a sign-in in progress and cancelled, a tool that
 // isn't installed, one that was switched off, one connected, More providers, all connected, Continue; a second
-// launch that skips the welcome, every Settings section through the side menu, Settings › Model providers
+// launch that skips the welcome, every Settings section through Settings' own list, Settings › Model providers
 // (sign-out question, remove and add back, the last provider kept), and Create a bot with Bot Studio.
 // Uses an isolated data folder. Set WELCOME_SHOTS to a folder to save light and dark screenshots.
 import { stubTemplate } from "./template-fixture.mjs";
@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, goHome, setUpHere } from "./welcome-helper.mjs";
+import { atHome, goHome, openPlace, setUpHere } from "./welcome-helper.mjs";
 import { freePort } from "./free-port.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
@@ -185,7 +185,7 @@ try {
   await stubSetup({});
   await page.reload();
   await welcome().waitFor();
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toHaveCount(0);
+  await expect(page.locator(".face-home")).toHaveCount(0);
   // The first run opens on its first step, Connect a model provider.
   await setUpHere(page);
   await expect(button("Sign in to ChatGPT")).toBeEnabled();
@@ -304,7 +304,7 @@ try {
   await expect(page.getByText("Connected", { exact: true })).toHaveCount(3);
   await expect(button("Continue")).toBeFocused();
   await shootBoth("welcome-signed-in");
-  // With Face, the last step is Home itself (Face spec: onboarding creates one primary, then reveals Home).
+  // The last step is Home itself (Face spec: onboarding creates one primary, then reveals Home).
   await expect(page.locator(".firstrun-step-name")).toContainText(["Provider", "First bot", "Home"]);
   await button("Continue").click();
   await page.getByRole("heading", { name: "Create your first bot" }).waitFor();
@@ -336,8 +336,7 @@ try {
   await atHome(page);
   await expect(welcome()).toHaveCount(0);
 
-  // 4. Settings: the side menu reaches every section, by click and by arrow keys. A launch nobody
-  // chose a start screen for opens on Face (src/startScreen.ts), where Settings is the last place on its menu.
+  // 4. Settings: its list reaches every section, by click and by arrow keys. It is the last place on the menu.
   await page.locator(".face-home").waitFor();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   // No phone is paired yet, so the menu offers Pair a phone: two clicks from Home to a code.
@@ -374,7 +373,7 @@ try {
   for (const name of sections) {
     await tabs.getByRole("tab", { name, exact: true }).click();
     await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-    await dialog.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
+    await dialog.getByRole("heading", { name, exact: true, level: 2 }).first().waitFor();
     if (name === "Model providers") await dialog.getByRole("button", { name: /^GitHub Copilot/ }).waitFor();
   }
   await dialog.getByRole("button", { name: /^About/ }).click();
@@ -429,17 +428,10 @@ try {
   await shoot("welcome-pair-phone");
   await dialog.getByRole("switch", { name: "Let a phone connect" }).click();
   await expect(dialog.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
-  // Old tab names still land in the right place: Bot settings now opens the bot's own page.
   await button("Close dialog").click();
   await expect(dialog).toHaveCount(0);
-  // The rest works from Main and the side column: the window opens there once the person picks
-  // the Inbox start screen.
-  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "inbox"));
-  await page.reload();
-  await goHome(page);
-  // The computer menu opens the selected computer's Model providers.
-  await page.getByRole("button", { name: /^Computer: / }).click();
-  await page.getByRole("menuitem", { name: /^Models/ }).click();
+  await openPlace(page, "Settings");
+  await tabs.getByRole("tab", { name: "Model providers", exact: true }).click();
   await expect(tabs.getByRole("tab", { name: "Model providers", exact: true })).toHaveAttribute("aria-selected", "true");
   // Signing out asks first and says what else it signs out; Cancel keeps the sign-in.
   await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
@@ -474,7 +466,8 @@ try {
   await expect(dialog).toHaveCount(0);
 
   // 5. Create a bot: name, role and instructions up front; the Botkin opens Bot Studio.
-  await page.getByRole("button", { name: "Add a bot", exact: true }).first().click();
+  await openPlace(page, "Bots");
+  await page.getByRole("region", { name: "Bots", exact: true }).getByRole("button", { name: "New bot", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "New bot" });
   await sheet.getByLabel("Name", { exact: true }).fill("Juniper");
   await sheet.getByLabel("Role", { exact: true }).fill("Garden planner");

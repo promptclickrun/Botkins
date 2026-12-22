@@ -1,5 +1,5 @@
-// Non-live smoke for right-click menus: a chat thread row and an agent row in the side column each
-// open their menu at the cursor, in a layer on the body over the sidebar and its glass, flipped to
+// Non-live smoke for right-click menus: a chat thread row on a bot's page and an agent row on the Bots page
+// each open their menu at the cursor, in a layer on the body over the page and its bar, flipped to
 // stay inside the window near its right and bottom edges, with focus on the first item. Escape, a
 // click outside and picking an item close it.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { home, openBotPage, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-context-menu-"));
@@ -22,11 +22,8 @@ const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
 const now = Date.now();
-const chatIds = [];
 for (let i = 1; i <= 3; i++) {
-  const id = randomUUID();
-  chatIds.push(id);
-  ws.chats.push({ id, botId: ws.bots[0].id, title: "Fence plan " + i, time: now - i * 60000, established: true, messages: [{ role: "user", text: "Plan " + i }, { role: "assistant", text: "Here is plan " + i + "." }] });
+  ws.chats.push({ id: randomUUID(), botId: ws.bots[0].id, title: "Fence plan " + i, time: now - i * 60000, established: true, messages: [{ role: "user", text: "Plan " + i }, { role: "assistant", text: "Here is plan " + i + "." }] });
 }
 writeFileSync(file, JSON.stringify(ws));
 
@@ -47,6 +44,7 @@ try {
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, parent: el.parentElement === document.body, topmost: el.contains(top), focused: el.contains(document.activeElement) };
   });
   async function rightClick(row, at) {
+    await row.scrollIntoViewIfNeeded();
     const box = await row.boundingBox();
     const x = at === "start" ? box.x + 12 : box.x + box.width - 4;
     const y = at === "start" ? box.y + box.height / 2 : box.y + box.height / 2;
@@ -61,9 +59,9 @@ try {
     assert.ok(spot.focused, what + " has the focus");
   }
 
-  // ---- An agent row. The bots are in the side column on Home.
-  await page.getByRole("complementary", { name: "Your bots" }).waitFor(long);
-  const agent = page.locator(".sidecol .botcard-wrap").filter({ hasText: ws.bots[1].name }).first();
+  // ---- An agent row, on the Bots page.
+  await openPlace(page, "Bots");
+  const agent = page.getByRole("region", { name: "Bots", exact: true }).locator(".botcard-wrap").filter({ hasText: ws.bots[1].name }).first();
   await expect(agent).toBeVisible(long);
   const agentAt = await rightClick(agent, "start");
   let spot = await where();
@@ -89,21 +87,24 @@ try {
   await rightClick(agent, "start");
   await menu.getByRole("menuitem", { name: "Bot page", exact: true }).click();
   await expect(menu).toHaveCount(0);
+  await expect(page.getByRole("region", { name: ws.bots[1].name, exact: true })).toBeVisible();
 
-  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatIds[0]);
-  await expect(page.locator("article.assistant")).toContainText("Here is plan 1.", long);
-
-  // ---- A thread row in the side column.
+  // ---- A thread row, on its bot's page.
+  await openBotPage(page, ws.bots[0].name);
   const threads = page.locator(".rowwrap").filter({ hasText: "Fence plan" });
   await expect(threads.first()).toBeVisible(long);
   const thread = threads.filter({ hasText: "Fence plan 2" }).first();
   const at = await rightClick(thread, "start");
   spot = await where();
   inWindow(spot, "the thread menu");
-  assert.ok(Math.abs(spot.left - at.x) <= 1 && Math.abs(spot.top - at.y) <= 1, "the thread menu opens at the cursor: " + JSON.stringify({ spot, at }));
+  // Below the cursor, or above it when the row is too low in the window for the whole menu.
+  assert.ok(Math.abs(spot.left - at.x) <= 1 && Math.min(Math.abs(spot.top - at.y), Math.abs(spot.bottom - at.y)) <= 1, "the thread menu opens at the cursor: " + JSON.stringify({ spot, at }));
   await expect(menu.getByRole("menuitem", { name: /Rename/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+  // With the menu gone, a click on a row opens its chat.
+  await threads.filter({ hasText: "Fence plan 1" }).locator(".chatrow").click();
+  await expect(page.locator("article.assistant")).toContainText("Here is plan 1.", long);
 
   assert.deepEqual(errors, []);
   console.log("Right-click menus: at the cursor on thread and agent rows, on top of everything, flipped at the edges, keyboard-ready.");

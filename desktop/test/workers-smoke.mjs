@@ -1,7 +1,7 @@
 // Subagents and teammate workers ("child-work-v1") in the window, against the real main process,
 // in an isolated data folder. Seeded runs hold one subagent and one teammate that work, one on
-// another computer, and two that ended. Threads shows a chat's workers under it, with the finished
-// ones folded; a worker opens as a chat of its own with a way back; Activity's Workers view is a
+// another computer, and two that ended. A worker opens from the Agents tab as a chat of its own,
+// with a menu of the other agents and a way back; Activity's Workers view is a
 // table by bot; and the rail over the message box (ContextRail.tsx, drawn by WorkerLedger) shows
 // "running/total" while a chat has working agents, stays clear of the message box in light and
 // dark, and its Agents segment opens the side pane's Agents tab: the rows (one nested under its
@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openChat, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-workers-"));
@@ -97,9 +97,7 @@ try {
   assert.deepEqual(new Map(listed.map(([id, status]) => [id, status])).get("sub-changelog"), "running");
   assert.ok(listed.some(([id, , kind]) => id === "ask-scout" && kind === "teammate"));
 
-  // Threads: the release chat's working workers under it, the finished one folded.
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Threads", exact: true }).click();
-  await page.locator(".chatrow strong", { hasText: "Release checklist" }).first().click();
+  await openChat(app, "release");
 
   const fold = page.locator('.work-story-line').filter({hasText: '3 still running'});
   await fold.waitFor();
@@ -132,13 +130,6 @@ try {
   await fits("in light at 760px");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
   await page.waitForTimeout(250);
-
-  // The threads column may start folded: show it.
-  const unfold = page.getByRole("button", { name: "Show side column", exact: true }).first();
-  if (await unfold.isVisible().catch(() => false)) await unfold.click();
-  const kids = page.locator(".cw-thread-kids").first();
-  await kids.waitFor();
-  assert.equal(await page.locator(".cw-kid", { hasText: "Version bump" }).count(), 0, "a finished worker is folded");
 
   // The menu still opens all agents, including the fourth worker from a different run.
   await page.locator('.chathead-tools').getByRole('button', {name: 'Chat options'}).click();
@@ -219,12 +210,9 @@ try {
   await page.getByRole("dialog", { name: "Stop Scout?" }).waitFor({ state: "detached" });
   await scout.getByRole("button", { name: "All agents" }).click();
 
-  // Back to the Threads rows: re-open the column if opening the side pane folded it.
-  if (await unfold.isVisible().catch(() => false)) await unfold.click();
-  await kids.waitFor();
-
-  // A worker opens as a chat of its own in the chat pane, and its header leads back to its parent.
-  await page.locator(".cw-kid", { hasText: "Changelog draft" }).click();
+  // A worker opens as a chat of its own, and its header leads back to its parent.
+  await agentRow("Changelog draft").click();
+  await pane.getByRole("region", { name: "Changelog draft" }).getByRole("button", { name: "Open chat" }).click();
   const workerChat = page.locator(".worker-chat");
   await workerChat.locator(".chathead h2", { hasText: "Changelog draft" }).waitFor();
   await workerChat.locator("article.worker-task", { hasText: "Draft the changelog" }).waitFor();
@@ -253,7 +241,8 @@ try {
   await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
   // A teammate on another computer takes no messages here: its chat says so.
-  await page.locator(".cw-kid", { hasText: "Ledger" }).click();
+  await workerChat.getByRole("button", { name: /^\d+ agents$/ }).click();
+  await page.getByRole("menu", { name: "Parent chat and its agents" }).getByRole("menuitemradio", { name: /^Ledger/ }).click();
   await workerChat.locator(".cw-model-chip", { hasText: "Runs on Mac Studio" }).waitFor();
   await workerChat.getByRole("status").filter({ hasText: "read-only" }).waitFor();
   await shot("3-remote-teammate");
@@ -261,17 +250,14 @@ try {
   await workerChat.waitFor({ state: "detached" });
 
   // A chat without active workers has no composer dock.
-  if (await unfold.isVisible().catch(() => false)) await unfold.click();
-  await page.locator(".chatrow strong", { hasText: "Grocery list" }).first().click();
+  await openChat(app, "groceries");
+  await page.locator("article.assistant", { hasText: "They're on the list." }).waitFor();
   await page.locator(".composer-glass").waitFor();
   assert.equal(await page.getByRole("toolbar", { name: "Attached to this chat" }).count(), 0, "no rail on a chat with nothing attached");
   assert.equal(await page.getByRole("button", { name: /^Agents,/ }).count(), 0, "no Agents segment on a chat with no active workers");
 
   // Activity: the Workers view is a table by bot.
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true }).click().catch(() => {});
-  await page.evaluate(() => document.querySelector('[aria-label="Activity"]') || null);
-  const activity = page.getByRole("button", { name: /^Activity/ }).first();
-  await activity.click();
+  await search(page, "Activity");
   await page.getByRole("tab", { name: /^Workers/ }).click();
   await page.locator(".cw-table").waitFor();
   assert.ok(await page.locator(".cw-model.none", { hasText: "Runs on Mac Studio" }).count());
@@ -281,7 +267,7 @@ try {
   await page.locator(".cw-row.failed").waitFor();
   await shot("5-activity-last-day");
   assert.deepEqual(errors, []);
-  console.log("Workers: the rail over the message box reads 4/5 and stays clear of it in light, dark and at 760px; its Agents segment opens the Agents tab with a nested row, a hover card, a row's history (task first, answer last) and Stop that asks first; Threads rows, the worker thread and Activity's table hold; no rail on a chat with nothing attached.");
+  console.log("Workers: the rail over the message box reads 4/5 and stays clear of it in light, dark and at 760px; its Agents segment opens the Agents tab with a nested row, a hover card, a row's history (task first, answer last) and Stop that asks first; the worker thread, its agents menu and Activity's table hold; no rail on a chat with nothing attached.");
 } finally {
   await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true });

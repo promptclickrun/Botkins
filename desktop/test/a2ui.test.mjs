@@ -68,7 +68,7 @@ import { finishReply } from "../desktop/transcript.mjs";
 import { SILENT } from "../desktop/link/silent-reply.mjs";
 import { Workflows } from "../desktop/workflows.mjs";
 import { withInboxActions } from "../desktop/inbox-actions.mjs";
-import { inboxNeeds } from "../src/inboxQueue.ts";
+import { inboxDecisions } from "../src/inboxQueue.ts";
 import { decisionRef } from "../src/shared/inboxDecisions.ts";
 import { validateWorkflow } from "../desktop/workflow-fields.mjs";
 import { remoteArgs } from "../desktop/link/methods.mjs";
@@ -1160,7 +1160,7 @@ test("a workflow can renew a dismissed approval on the same card, including the 
     return chat.messages.at(-1).a2uiSurfaces[0];
   };
   const hidden = new Set();
-  const rows = () => inboxNeeds({ chats: withInboxActions([chat], []), tasks: [], requests: [] }, Date.now(), hidden);
+  const rows = () => [...inboxDecisions({ chats: withInboxActions([chat], []), tasks: [], requests: [] }).values()].filter(row => row.group === "needs" && !hidden.has(decisionRef(row)));
   const surfaceId = "gate";
   const first = await post({ createSurface: { surfaceId, catalogId: A2UI_BOTKINS_CATALOG_ID,
     components: [{ id: "root", component: "ApprovalCard", title: { "@path": "/title" }, approveAction: { event: { name: "approve" } } }],

@@ -149,7 +149,7 @@
   max-width: none;
 }
 /* These scroll or split on their own. */
-.face-page-fill > :is(.wiki-frame, .space-shell, .activity-split, .inbox, .project-workspace, .host-down) {
+.face-page-fill > :is(.wiki-frame, .space-shell, .activity-split, .project-workspace, .host-down) {
   flex: 1 1 0;
   min-height: 0;
 }

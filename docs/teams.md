@@ -123,7 +123,7 @@ Saving an isolated role clears incompatible actions. It supports single-bot text
 
 ## Review and accountability
 
-Desktop **Inbox** and the phone's **Work** list show eligible project reviews and pending workflow decisions. Project reviewers can approve a result or send it back with a note. A named reviewer, a bot review or a stage gate keeps its own decision rules. A workflow approver can decide the pending step without launch permission. Reviewers share a single decision state, so an earlier answer takes effect for everyone.
+On desktop, a bot's **Main** chat lists eligible project reviews and pending workflow decisions. The phone's **Work** list shows them too. Project reviewers can approve a result or send it back with a note. A named reviewer, a bot review or a stage gate keeps its own decision rules. A workflow approver can decide the pending step without launch permission. Reviewers share a single decision state, so an earlier answer takes effect for everyone.
 
 The owner can search **Settings → Team → Activity** or run `botkins team audit --json`. The phone shows recent entries. The host keeps the newest 500 events locally, including role and membership changes, chat participants, selected collaboration actions, denied actions and review outcomes. Entries use actor names, times and limited identifiers. Message bodies, file contents, invitation codes, credentials and review notes stay out of the log. This is a rolling operational history. It does not attest to external service changes or provide an immutable ledger.
 

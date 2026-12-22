@@ -16,7 +16,7 @@ import { applyParts, chatContext, useApp } from "../src/state/store";
 import { mergeUnifiedParts, scopeId, scopePartsForHost } from "../src/state/unified";
 import { computerPart } from "../src/state/widgetData";
 import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
-import { inboxCount } from "../../desktop/src/inboxQueue";
+import { inboxDecisions } from "../../desktop/src/inboxQueue";
 import { needsYou } from "../src/state/sessionActivity";
 
 const load = createRequire(__filename);
@@ -122,7 +122,7 @@ test("resolving a card in an unwatched thread clears the phone on a summary-only
   const client = await phone({ chatSummaryDeltas: true });
   client.start();
   const count = () => needsYou({ chats: chats().filter(c => c.id === chat.id) });
-  const desktop = () => inboxCount({ chats: backend.snapshot().chats.filter(c => c.id === chat.id) });
+  const desktop = () => inboxDecisions({ chats: backend.snapshot().chats.filter(c => c.id === chat.id) }).size;
   await until(() => count() === 1);
   assert.equal(desktop(), 1);
   assert.doesNotMatch(JSON.stringify(wire), /must not travel/);

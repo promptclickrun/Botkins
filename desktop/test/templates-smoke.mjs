@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-templates-"));
@@ -52,6 +52,7 @@ try {
 
   await atHome(page);
   // Save Scout as a template and export it from its bot page.
+  await openPlace(page, "Bots");
   await main.getByRole("button", { name: "Options for Scout", exact: true }).click();
   await page.getByRole("menuitem", { name: "Bot page", exact: true }).click();
   await main.getByRole("button", { name: "Save as template", exact: true }).click();
@@ -72,9 +73,11 @@ try {
   // Someone else edits it and shares it back; import it in Create a bot and make a bot from it.
   const bundle = { skills: [{ name: "check-source", description: "Check a citation.", instructions: "Read the source before trusting the claim." }] };
   writeFileSync(shared, JSON.stringify({ ...file, version: 2, bundle, name: "Fact Finder", role: "Checks claims", summary: "Finds the source", instructions: "Check every claim against a primary source." }));
-  await page.getByRole("navigation").getByRole("button", { name: "Main", exact: true }).click();
-  const add = page.getByRole("button", { name: "Add a bot", exact: true }).first();
-  await add.click();
+  const add = async () => {
+    await openPlace(page, "Bots");
+    await main.getByRole("button", { name: "New bot", exact: true }).click();
+  };
+  await add();
   await stubTemplate(app);
   await start.click();
   await picker.getByRole("button", { name: "Trip Planner", exact: true }).click();
@@ -125,8 +128,11 @@ try {
   const imported = (await snapshot()).templates.find((t) => t.name === "Fact Finder");
   assert.deepEqual([imported.source, imported.from], ["imported", "From a friend.json"]);
 
+  // Creation opens the new bot's Main chat.
+  await page.locator(".face-chat .face-head").waitFor();
+
   // A marketplace template fills the form, and a saved template can be deleted.
-  await add.click();
+  await add();
   await openTemplates();
   await mine.getByRole("button", { name: "Fact Finder", exact: true }).click();
   await expect(contents).toBeVisible();

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { home, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-factory-"));
@@ -49,11 +49,7 @@ try {
   const shoot = async (name) => shots && page.screenshot({ path: join(shots, name + ".png") });
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
 
-  const workspace = page.getByRole("navigation", { name: "Workspace" });
-  const goTasks = async () => {
-    await workspace.getByRole("button", { name: "Tasks", exact: true }).click();
-  };
-  await goTasks();
+  await search(page, "Tasks");
   await page.getByLabel("Project switcher").selectOption("p_factory");
   const bar = page.getByRole("group", { name: "Saved filters" });
   await bar.waitFor();
@@ -95,7 +91,7 @@ try {
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   const chatId = await page.evaluate(() => window.botkins.projectChat?.("p_factory"));
   if (chatId) {
-    await workspace.getByRole("button", { name: "Projects", exact: true }).click();
+    await search(page, "Projects");
     await page.getByRole("button", { name: /Factory/ }).first().click();
     const card = page.getByRole("tabpanel", { name: "Plan" });
     await expect(card.getByText(/done this week/)).toBeVisible();

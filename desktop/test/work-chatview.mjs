@@ -2,6 +2,7 @@
 import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { openBot } from "./welcome-helper.mjs";
 import { closeWork } from "./work-pane-helper.mjs";
 
 const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
@@ -19,8 +20,6 @@ try {
     return route.fulfill({ contentType: file.code ? "application/javascript" : file.fileName.endsWith(".css") ? "text/css" : "text/html", body: file.code ?? Buffer.from(file.source) });
   });
   await page.addInitScript(settings => {
-    // This fixture works from Main and the side column, where the Inbox start screen opens; Face is the default.
-    localStorage.setItem("botkins.startScreen.v1", "inbox");
     const intervals = new Set();
     const start = window.setInterval, clear = window.clearInterval;
     window.setInterval = (...args) => {
@@ -91,12 +90,12 @@ try {
       for (const f of subs) f(structuredClone(state));
     };
     window.botkins = new Proxy({ snapshot: async () => structuredClone(state), subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
-      inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }), providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
-      models: async () => [], installedFaces: async () => [], importableAgents: async () => [], mainChat: async () => chatId, childWorkDetail: async () => ({...worker, tools: []}),
+      providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
+      models: async () => [], installedFaces: async () => [], importableAgents: async () => [], childWorkDetail: async () => ({...worker, tools: []}),
     }, { get: (o, k) => o[k] ?? (k.startsWith("on") || k.startsWith("subscribe") ? () => () => {} : async () => undefined) });
   }, defaultSettings);
   await page.goto("http://localhost/index.html");
-  await page.getByRole("button", { name: "Scout, Main chat", exact: true }).click();
+  await openBot(page, "Scout");
   const publish = phase => page.evaluate(value => window.publish(value), phase);
   const column = page.locator('.chat-main .chat-column').last();
   const live = column.locator('.live-work');
@@ -238,7 +237,7 @@ try {
 
   // Finishing never moves someone who is reading. The updates above their place fold away.
   await page.reload();
-  await page.getByRole("button", { name: "Scout, Main chat", exact: true }).click();
+  await openBot(page, "Scout");
   await publish('long');
   const list = page.locator('.chat-main .messages');
   const steer = column.getByText('Also check the hinge');

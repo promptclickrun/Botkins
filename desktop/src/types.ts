@@ -2244,8 +2244,6 @@ declare global {
     botkins: import("./shared/generatedAvatar").AvatarAPI & {
       renderGeneratedFace(id: string, drawing: unknown): Promise<import("./downloadedFaces").InstalledFace>;
       snapshot(): Promise<State>;
-      inboxWeatherPermission(action: "check" | "request" | "denied" | "disable"): Promise<import("./shared/inboxWeather").WeatherAccess>;
-      inboxWeatherArea(cancel?: boolean): Promise<{ latitude: number; longitude: number } | null>;
       installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
       installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
@@ -2883,10 +2881,7 @@ declare global {
       "mcpCatalog.add"(id: string, options?: { keys?: Record<string, string>; confirm?: string; bots?: InstallBotsScope; shared?: boolean; label?: string }): Promise<McpCatalogAdded>;
       "mcpCatalog.addMail"(mail: MailSettings, password?: string, options?: { shared?: boolean }): Promise<{ serverId: string; next: "done" }>;
       "mcpCatalog.removeAccount"(serverId: string): Promise<boolean>;
-      "piPackages.browse"(query?: { query?: string; page?: number }): Promise<{ packages: PiPackageListing[]; nextPage?: number }>;
-      "piPackages.preview"(name: string): Promise<PiPackageVersion>;
       "piPackages.list"(): Promise<InstalledPiPackage[]>;
-      "piPackages.install"(name: string, version: string): Promise<InstalledPiPackage>;
       "piPackages.setEnabled"(name: string, version: string, enabled: boolean): Promise<InstalledPiPackage>;
       "piPackages.remove"(name: string, version: string): Promise<void>;
       "agents.browse"(query?: { query?: string; category?: string; marketplace?: string }): Promise<{ agents: MarketAgent[]; categories: MarketAgentCategory[] }>;
@@ -3803,9 +3798,7 @@ export type PluginMarketplace = {
   error?: string;
 };
 /** An agent template in a marketplace ("agent-templates-v1"). The id is name@marketplace and opaque. */
-export type PiPackageListing = { name: string; description: string; types: string[] };
-export type PiPackageVersion = { name: string; version: string };
-export type InstalledPiPackage = PiPackageVersion & { enabled: boolean };
+export type InstalledPiPackage = { name: string; version: string; enabled: boolean };
 
 export type MarketAgent = {
   id: string;

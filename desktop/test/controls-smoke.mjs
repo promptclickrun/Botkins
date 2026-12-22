@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { seedApp } from "./starter.mjs";
 import { closeWork, openWork } from "./work-pane-helper.mjs";
@@ -104,7 +104,7 @@ try {
   );
   const model = candidates.find((m) => m.id.includes("sol")) ?? candidates[0];
   assert.ok(model);
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.locator(".set-default").click();
   // Models are grouped under their provider, each heading with the provider's mark.
   await choice(model).waitFor();
@@ -188,12 +188,12 @@ try {
     .fill("When I request a team brief, ask which audience should read it.");
   await button("Save instructions").click();
   await button("Close dialog").click();
-  await button("New chat").click();
+  await search(page, "New chat");
   await dialog().getByRole("button", { name: /Pip/ }).click();
-  // The bot's default is its own sheet, opened from Settings > Models > the bot.
+  // The bot's default is its own sheet, opened from Settings > Models & thinking > the bot.
   const openBotDefault = async () => {
-    await button("Settings").click();
-    await page.getByRole("tab", { name: "Models", exact: true }).click();
+    await openPlace(page, "Settings");
+    await page.getByRole("tab", { name: "Models & thinking", exact: true }).click();
     await page.locator(".set-row-link", { hasText: "Pip" }).first().click();
   };
   await openBotDefault();
@@ -203,6 +203,7 @@ try {
   await wait(async () => (await snap()).bots[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
+  await button("Close dialog").click();
   await expect(dialog()).toBeHidden();
   assert.equal((await snap()).settings.model.reasoningEffort, model.efforts[0]);
   await entry().fill("/models");
@@ -226,9 +227,9 @@ try {
     model.efforts[0],
   );
   await expect(dialog()).toBeHidden();
-  // The side pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
-  await openWork(page, "Chat details");
-  const header = page.getByRole("button", { name: /^Model: / });
+  // The work pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
+  await openWork(page, "Details and model");
+  const header = page.getByRole("button", { name: /^Model: .*Change model and thinking$/ });
   await expect(header).toContainText(model.name);
   await expect(header).toContainText(effortLabel(model.efforts[0]));
   await expect(header.locator(".provider-icon[data-provider=copilot]")).toHaveCount(1);
@@ -309,8 +310,8 @@ try {
       "Actual SDK model/effort, native side question with context, ask_user choice and rich-card/tool trail passed.",
     );
   }
-  // The composer's model button names the model it shows the provider's mark of.
-  await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
+  // The header's model button names the model it shows the maker's mark of.
+  await page.locator(".face-head").getByRole("button", { name: /^Model: / }).click();
   // The chat's own model shows beside the chat, not in a dialog.
   const beside = page.locator(".work-pane");
   await beside.getByRole("button", { name: /^Use bot default/ }).click();
@@ -324,8 +325,9 @@ try {
   await openBotDefault();
   await inherit("Use global default").click();
   await apply().click();
+  await button("Close dialog").click();
   await expect(dialog()).toBeHidden();
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.locator(".set-default").click();
   await dialog().getByRole("button", { name: "Use the model's default" }).click();
   await apply().click();
