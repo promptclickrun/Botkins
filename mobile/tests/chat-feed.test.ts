@@ -362,6 +362,40 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
   assert.equal(phases.at(-1), 1, "the same rows now have a visible working footer");
 });
 
+test("a turn that folds everything a reader could see takes them to its line; otherwise the list holds its own place", async t => {
+  const list = standInList();
+  const viewport = createChatViewport();
+  const { ChatFeed } = feedWith(list);
+  const row = (key: string) => ({ key, kind: "text", text: key });
+  const draw = (keys: string[], position = "history") => el(ChatFeed, {
+    rows: keys.map(row), renderRow: () => el("Message"), me: "owner", viewport, room: { top: 60, dock: 80, bottom: 80 },
+    position, onPosition() {}, earlier: false, loadingEarlier: false, onEarlier() {}, jumping: false, activityLine: 20,
+  });
+  const open = ["ask", "i1", "i2", "live"], closed = ["ask", "reply"];
+  const screen = await mount(draw(open));
+  t.after(screen.unmount);
+  Object.assign(list.now, { scroll: 900, content: 3000, viewport: 700 });
+  await act(async () => list.now.props.onReady());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = (...keys: string[]) => act(async () => list.now.props.onViewableItemsChanged({ viewableItems: keys.map((key) => ({ key })) }));
+  const moves = () => list.calls.toIndex.splice(0);
+  moves();
+  await view("i1");
+  await act(async () => screen.root.update(draw(closed)));
+  const [{ index, viewOffset, animated }, ...more] = moves() as { index: number; viewOffset: number; animated: boolean }[];
+  assert.deepEqual([index, viewOffset, animated, more.length], [1, 60, false, 0], "the reply that took its place, clear of the bar");
+  await act(async () => screen.root.update(draw(open)));
+  await view("ask", "i1");
+  await act(async () => screen.root.update(draw(closed)));
+  assert.deepEqual(moves(), [], "a row in view is still there");
+  await act(async () => screen.root.update(draw(open, "latest")));
+  await view("i1");
+  await act(async () => screen.root.update(draw(closed, "latest")));
+  assert.deepEqual(moves(), [], "a list that follows its end goes there itself");
+  assert.equal(feedModel.placeAfterFold(["ask", "i1", "steer", "i2"].map(row), ["ask", "steer", "reply"].map(row), ["i2"]), "reply");
+  assert.equal(feedModel.placeAfterFold(open.map(row), ["ask"].map(row), ["i1"]), "ask", "nothing took its place");
+});
+
 test("the turn's work goes with Ripple at the end of the list: the dots stay last and keep moving, and a growing trail never draws the list", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const phases: number[] = [];
