@@ -231,9 +231,26 @@ try {
   await expect(menu.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
   await shot("04-menu", 520);
   await menu.getByRole("button", { name: "Bots" }).click();
-  await expect(page.getByRole("region", { name: "All bots" })).toBeVisible();
-  await expect(page.locator(".shell.face-shell")).toHaveCount(0);
-  await page.getByRole("button", { name: "Back to Home" }).click();
+  // Bots wears the page frame: the window to itself, the menu, a way back, and Escape.
+  const bots = page.getByRole("region", { name: "Bots", exact: true });
+  await expect(bots.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
+  await expect(page.locator(".shell > aside")).toBeHidden();
+  await shot("08-page");
+  await bots.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(bots).toBeVisible();
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
+  await expect(page.locator(":root[data-mode='dark']")).toHaveCount(1);
+  await shot("09-page-dark");
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
+  await bots.getByRole("button", { name: "Back to Home" }).click();
+  await page.locator(".face-home").waitFor();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await menu.getByRole("button", { name: "Bots" }).click();
+  await expect(bots).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.locator(".face-home").waitFor();
 
   // Channels: topic channels only. None yet, so the page says so and offers to make one.

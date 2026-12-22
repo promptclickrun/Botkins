@@ -73,7 +73,6 @@
 :root .composer-shell .composer-bar { padding: 0 10px 10px; }
 :root .composer-shell .composer-control { border-radius: 11px; }
 :root .chat-main .chathead .chathead-title h2 { font-weight: 655; letter-spacing: -.024em; }
-:root .conversation article.user .user-bubble { border-radius: 21px 21px 7px 21px; }
 :root .conversation .assistant-bubble { letter-spacing: -.006em; }
 :root .conversation .chathead:not(.with-row) { min-height: 64px; }
 :root .conversation .chathead .chathead-icon { border-radius: 11px; }

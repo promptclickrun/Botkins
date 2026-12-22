@@ -45,6 +45,7 @@ import { readStartScreen, START_SCREEN_EVENT } from "./startScreen";
 import ChannelsPage from "./face/ChannelsPage";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
+import FacePage, { FaceAction, FaceFrame } from "./face/FacePage";
 import FaceProfile from "./face/FaceProfile";
 import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./shared/face";
 import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
@@ -1600,6 +1601,8 @@ function App() {
   const faceChatOpen = faceMode && deferredPage === "Home" && !!deferredChat && !!deferredBot && !deferredChat.topicChannel
     && (deferredChat.botIds?.length ?? 0) <= 1 && !sheet && !workspaceProject && !deferredProfileBot;
   const faceHomeOpen = faceMode && deferredPage === "Home" && !deferredChat && !deferredProfileBot && !mainPending;
+  // A place inside Face wears the one page frame (src/face/FacePage.tsx), with the window to itself.
+  const facePageOpen = faceMode && (deferredPage === "Bots" || deferredPage === "Channels") && !deferredChat && !deferredProfileBot && !mainPending;
   const faceDark = () => document.documentElement.dataset.mode === "dark";
   const faceColorsOf = (b: Bot) => faceColors(lookOf(b), colorOf(b));
   const faceEntry = (b: Bot, now: number): FaceEntry => {
@@ -1628,6 +1631,7 @@ function App() {
     setFaceReturn((r) => ({ botId: b.id, n: (r?.n ?? 0) + 1 }));
     nav("Home");
   };
+  const faceFrame = { menu: (trigger: HTMLElement) => setFaceMenu({ trigger }), home: () => nav("Home") };
   const placeAllowed = (place: string): boolean => {
     // The Market adds apps, bots and skills: whoever may manage plugins sees it.
     if (place === "Market") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp") || teamCan(state, "agents", "create");
@@ -1875,7 +1879,7 @@ function App() {
     <ThinkingAppearance.Provider value={state.settings.appearance}>
     <OpenWorkerChat.Provider value={workerOpen}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "") + (faceHomeOpen || faceChatOpen ? " face-shell" : "")} style={shellStyle} inert={modal === "settings"}>
+    <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "") + (faceHomeOpen || faceChatOpen || facePageOpen ? " face-shell" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu" inert={sheet}>
         <div className="team-head">
           {sideShown && <Wordmark />}
@@ -2163,6 +2167,17 @@ function App() {
               routines={routines}
             />
           </div>
+        ) : facePageOpen ? (
+          <FaceFrame.Provider value={faceFrame}>
+            {deferredPage === "Channels" ? (
+              <ChannelsPage key={inboxSession(state)} state={state} actions={actions}
+                open={(id) => open(id, undefined, "Channels")} created={(id) => openNew(id, "Channels")} />
+            ) : (
+              <FacePage title="Bots" actions={canCreateBot && <FaceAction primary onClick={actions.addBot}><UserPlus size={17} aria-hidden="true" />New bot</FaceAction>}>
+                {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
+              </FacePage>
+            )}
+          </FaceFrame.Provider>
         ) : deferredPage === "Wiki" && memberHost ? (
           <TeamWiki key={host + ":" + member?.me.memberId + ":" + teamCan(state, "wiki") + ":" + teamCan(state, "wiki", "manage") + JSON.stringify(member?.me.role.pages)} state={state} />
         ) : deferredPage === "Wiki" ? (
@@ -2218,24 +2233,11 @@ function App() {
             {deferredPage === "Bots" && (
               <div className="page home-page" role="region" aria-label="All bots">
                 <div className="inbox-directory-head">
-                  {faceMode
-                    ? <button type="button" className="link-button" onClick={() => nav("Home")}><ChevronLeft size={16} />Back to Home</button>
-                    : <button type="button" className="link-button" onClick={() => nav("Inbox")}><ChevronLeft size={16} />Back to Inbox</button>}
+                  <button type="button" className="link-button" onClick={() => nav("Inbox")}><ChevronLeft size={16} />Back to Inbox</button>
                   {canCreateBot && <button type="button" className="btn primary" onClick={actions.addBot}><UserPlus size={16} />New bot</button>}
                 </div>
                 {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
               </div>
-            )}
-            {/* Face's Channels: topic channels only (src/face/ChannelsPage.tsx). */}
-            {deferredPage === "Channels" && (
-              <ChannelsPage
-                key={inboxSession(state)}
-                state={state}
-                actions={actions}
-                open={(id) => open(id, undefined, "Channels")}
-                created={(id) => openNew(id, "Channels")}
-                home={() => nav("Home")}
-              />
             )}
             {deferredPage === "Home" && state.bots.length > 0 && (
               startScreen === "list" && canViewAgents ? <div className="page home-page">

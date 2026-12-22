@@ -4,7 +4,7 @@
 // computer, the first of them the Lead.
 
 import { Input } from "glisse";
-import { ChevronLeft, Hash, Plus } from "lucide-react";
+import { Hash, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BotAvatar } from "../Avatar";
@@ -12,6 +12,7 @@ import { pickerHost } from "../ModelPickerHost";
 import { ChatRow, type PageActions } from "../Pages";
 import { memberTeam, teamCan } from "../teamAccess";
 import type { Bot, State } from "../types";
+import FacePage, { FaceAction } from "./FacePage";
 
 const CAPABILITY = "topic-channel-v1";
 const MAX_BOTS = 6;
@@ -30,25 +31,20 @@ function channelBots(state: State): Bot[] {
   });
 }
 
-export default function ChannelsPage({ state, actions, open, created, home }: {
+export default function ChannelsPage({ state, actions, open, created }: {
   state: State;
   actions: PageActions;
   /** Opens a channel; its back button returns here. */
   open: (id: string) => void;
   /** Shows a channel the computer just made. */
   created: (id: string) => Promise<void>;
-  home: () => void;
 }) {
   const [making, setMaking] = useState(false);
   const channels = channelsOf(state);
   const bots = channelBots(state);
   return (
-    <div className="page home-page" role="region" aria-label="Channels">
-      <div className="inbox-directory-head">
-        <button type="button" className="link-button" onClick={home}><ChevronLeft size={16} />Back to Home</button>
-        {bots.length > 0 && <button type="button" className="btn primary" onClick={() => setMaking(true)}><Plus size={16} />New channel</button>}
-      </div>
-      <h1 className="page-title">Channels</h1>
+    <FacePage title="Channels"
+      actions={bots.length > 0 && <FaceAction primary onClick={() => setMaking(true)}><Plus size={17} aria-hidden="true" />New channel</FaceAction>}>
       {channels.length ? (
         <div className="group" role="group" aria-label="Your channels">
           {channels.map((c) => <ChatRow key={c.id} state={state} chat={c} open={open} actions={actions} look="card" />)}
@@ -61,7 +57,7 @@ export default function ChannelsPage({ state, actions, open, created, home }: {
         </div>
       )}
       {making && <NewChannel bots={bots} unified={!!state.remote?.unified} close={() => setMaking(false)} created={created} />}
-    </div>
+    </FacePage>
   );
 }
 
