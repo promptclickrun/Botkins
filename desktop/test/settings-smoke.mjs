@@ -31,7 +31,7 @@ const entry = `
     applyAppearance(state.settings.appearance);
     if (window.voiceProfile) {
       root.render(React.createElement(BotProfile, {
-        state, bot: state.bots[0], actions: {}, back: () => {}, target: { detail: 'voice', n: 1 }
+        state, bot: state.bots[0], actions: {}, place: { detail: 'voice', n: 1 }
       }));
       return;
     }
@@ -107,6 +107,7 @@ try {
       },
       voiceOptions: async () => ({ models: [], voices: [] }),
       permissionsOverview: async () => ({ bots: { count: bots.length, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
+      "piPackages.list": async () => [],
       cacheInfo: async () => ({ bytes: 0, catalogs: 0 }), workspaceStats: async () => ({ bytes: 0, runsBytes: 0, chatCount: 0, runCount: 0, trimmedRuns: 0 }),
       workspacePrune: async ({ dryRun }) => { if (!dryRun) throw new Error("Unexpected prune"); return { dryRun, affectedCount: 0, savedBytes: 0 }; },
       appInfo: async () => ({ version: "test", platform: "linux" }), appUpdateStatus: async () => ({ status: "current" }), telemetryStatus: async () => null,

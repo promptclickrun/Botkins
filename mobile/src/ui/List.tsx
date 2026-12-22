@@ -130,11 +130,11 @@ export type RowProps = {
   tone?: "accent" | "danger";
   disabled?: boolean;
   subtitleLines?: number;
-  /** A title that can't be shortened without losing its meaning may take two lines. */
+  /** Two lines each unless the page says otherwise, so what a row is about isn't cut. */
   titleLines?: number;
 };
 
-export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 1, titleLines = 1 }: RowProps) {
+export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 2, titleLines = 2 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
   const wrap = useContext(WrapRows);

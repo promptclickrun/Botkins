@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, openChat, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { openApp, openToday } from "./spaces-helper.mjs";
+import { openApp, openSpaces } from "./spaces-helper.mjs";
 import { starterBots } from "./starter.mjs";
 import { probeListeners, probePage } from "./webrtc-probe.mjs";
 
@@ -190,8 +190,8 @@ try {
   win = await skipWelcome(win);
   await atHome(win);
   await size(1190, 830);
-  // The computer lists Today's panels as apps: a gallery that loads no page, each panel opened by itself.
-  await openToday(win);
+  // The computer lists a bot's panels as apps: a gallery that loads no page, each panel opened by itself.
+  await openSpaces(win);
   await expect(win.locator(".app-gallery article")).toHaveCount(4);
   await expect(win.locator("iframe")).toHaveCount(0);
   const opened = (title) => win.locator("dialog.space-opened").and(win.getByRole("dialog", { name: title, exact: true }));
@@ -363,9 +363,10 @@ try {
   assert.equal((await snap()).chats.find((c) => c.id === "chat-panel").messages.length, 0, "the answer was not sent");
   console.log("sendAnswer from the panel hands its text over without sending.");
 
-  // ---- The chat card's page: same frame, inside the card.
+  // ---- The chat card's page: same frame, in the sheet its card opens.
   await openChat(app, "chat-card");
-  const card = win.getByRole("region", { name: "Contoso chart" });
+  await win.locator(".chat-main").getByRole("button", { name: "Open preview" }).click();
+  const card = win.getByRole("dialog", { name: "Contoso chart" });
   const cardIframe = card.locator("iframe");
   await expect(cardIframe).toHaveAttribute("sandbox", "allow-scripts");
   const cardFrameHandle = await frameOf(cardIframe);
@@ -393,7 +394,9 @@ try {
 
   // ---- A page that's gone shows a quiet note, not a broken frame.
   rmSync(join(data, "frames", smallFrame + ".html"));
-  // The keyboard is still in the card's frame; search is opened from the window.
+  await card.getByRole("button", { name: "Close review" }).click();
+  await expect(card).toHaveCount(0);
+  // The keyboard goes back to the window, where search is opened from.
   await win.getByRole("combobox", { name: "Message", exact: true }).click();
   await openApp(win, "Note");
   const note = opened("Note");

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
 import { atHome, home, openChat, search } from "./welcome-helper.mjs";
+import { openBotPart } from "./spaces-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-workers-"));
@@ -256,13 +257,17 @@ try {
   assert.equal(await page.getByRole("toolbar", { name: "Attached to this chat" }).count(), 0, "no rail on a chat with nothing attached");
   assert.equal(await page.getByRole("button", { name: /^Agents,/ }).count(), 0, "no Agents segment on a chat with no active workers");
 
-  // Activity: the Workers view is a table by bot.
+  // Activity: the Workers view is a table by bot. Each bot has its own on its page; search opens the primary's.
   await search(page, "Activity");
   await page.getByRole("tab", { name: /^Workers/ }).click();
   await page.locator(".cw-table").waitFor();
   assert.ok(await page.locator(".cw-model.none", { hasText: "Runs on Mac Studio" }).count());
   assert.ok(await page.locator(".cw-row.running .danger", { hasText: "Stop" }).count(), "a working row has Stop");
   await shot("4-activity-workers");
+  // The failed worker is Patch's.
+  await openBotPart(page, "Patch", "Activity");
+  await page.getByRole("tab", { name: /^Workers/ }).click();
+  await page.locator(".cw-table").waitFor();
   await page.getByRole("button", { name: /^Last day/ }).click();
   await page.locator(".cw-row.failed").waitFor();
   await shot("5-activity-last-day");
