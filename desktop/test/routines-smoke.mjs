@@ -290,9 +290,10 @@ try {
   await navTo("Main");
   const unfold = page.getByRole("button", { name: "Show side column", exact: true });
   if (await unfold.isVisible()) await unfold.click();
-  await page.locator("aside .botnav-item", { hasText: "Pip" }).click({ button: "right" });
+  await page.locator(".sidecol :is(.botcard-wrap, .botnav-item)", { hasText: "Pip" }).first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Bot page" }).click();
   await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();
+  await main().getByRole("button", { name: /^Routines/ }).first().click();
   const card = main().locator(".bot-routines");
   await card.getByRole("button", { name: /Inbox review/ }).click();
   await page.getByRole("heading", { name: "Inbox review", level: 1 }).waitFor();
