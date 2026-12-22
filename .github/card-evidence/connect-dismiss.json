@@ -1,0 +1,34 @@
+[
+  {
+    "source": "desktop/src/ConnectCard.tsx",
+    "client": "Desktop",
+    "route": "Chat transcript > Connect card review sheet and dismissed line",
+    "test": "desktop/test/alt-launchers.mjs",
+    "action": "Open the card, press Connect while the fixture is offline, press Not now, then press Connect after all.",
+    "outcome": "The error stays in the sheet. Not now sends one dismiss call, closes the sheet and leaves one line reading Dismissed. Connect after all connects the app and the Connected badge returns. This is what the updated browser proof asserts with a stand-in host. It has not been run since the change. The words and choices are unit tested."
+  },
+  {
+    "source": "desktop/src/shared/connectCard.ts",
+    "client": "Desktop and mobile",
+    "route": "Connect card words and choices for each state",
+    "test": "desktop/test/connect-card-view.test.mjs",
+    "action": "Read every state, both closed states as this computer and the Link send them, and a state from a newer computer.",
+    "outcome": "Every state before connected offers Not now. A dismissed card offers Connect after all, a withdrawn card offers nothing, and an unknown state never offers Connect."
+  },
+  {
+    "source": "mobile/src/features/chat/ConnectCard.tsx",
+    "client": "Mobile",
+    "route": "Mobile chat > live Connect sheet, transcript card and dismissed line",
+    "test": "mobile/tests/a2ui-surface.test.ts",
+    "action": "Press Not now in each state before connected, then Connect after all on the dismissed line. Repeat as a team member.",
+    "outcome": "Each press sends one dismiss call and closes the sheet. Connect after all opens the sign-in page once. A member has no buttons. Rendered with React and a stand-in host. Not run on a device."
+  },
+  {
+    "source": "desktop/src/frost.css",
+    "client": "Desktop",
+    "route": "Connect card inside its review sheet",
+    "test": "desktop/test/alt-launchers.mjs",
+    "action": "Open the Connect card and read the card's border and shadow inside the sheet.",
+    "outcome": "The proof asserts that the card draws no frame of its own in the sheet. A capture before this rule showed a second outline. The proof has not been run since, so this still needs a visual check."
+  }
+]

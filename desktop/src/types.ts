@@ -2895,6 +2895,8 @@ declare global {
       "composio.cardOpen"(chatId: string, cardId: string): Promise<ConnectCardState & { url?: string }>;
       /** Looks at a chat's card again (back from the browser), and goes on with the chat once it is connected. */
       "composio.cardCheck"(chatId: string, cardId: string): Promise<ConnectCardState>;
+      /** Not now: closes the card on every device, and stops its sign-in unless another card uses it. Never starts a turn. */
+      "composio.cardDismiss"(chatId: string, cardId: string): Promise<ConnectCardState>;
       // An MCP App's view in a chat ("mcp-apps-v1"): what it shows, and its calls to the server its card came from
       "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): Promise<McpAppView>;
       /** The tool's whole result for the view, or `needsApproval` when the person must allow it first (then call again with `approved`). */
@@ -5266,9 +5268,11 @@ export type ClaudeArtifactsStatus = {
  * needed: not connected yet. waiting: a sign-in page is open. sign_in: Botkins isn't signed in to
  * Composio. unavailable: the chat's bot can no longer use Composio.
  */
-export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable";
-export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; note?: string; updatedAt: number; resumed?: boolean };
-export type ConnectCardState = { card: string; app: string; status: ConnectStatus; note?: string };
+export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable" | ConnectClosed;
+/** The person pressed Not now, or the bot took its card back. Another computer sends it in `closed`, with a `status` that older apps can draw (shared/connectCard.ts). */
+export type ConnectClosed = "dismissed" | "withdrawn";
+export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; closed?: ConnectClosed; note?: string; updatedAt: number; resumed?: boolean };
+export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 
 /** The card of a tool with an MCP App view (desktop/mcp-apps.mjs): what anyone in the chat may see. The view's data stays on the computer. */
 export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
