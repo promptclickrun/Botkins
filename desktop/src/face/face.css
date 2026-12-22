@@ -21,13 +21,13 @@
   position: relative;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  overflow-x: hidden;
   background: var(--canvas);
   font-family: var(--face-display);
-}
-.face-home.scrolls {
+  /* Bands never squeeze under their minimum, which grows with the text: then Home scrolls. */
   overflow-y: auto;
   overscroll-behavior: contain;
+  --band-min: calc(76px * var(--text-scale, 1.06));
 }
 .face-roster {
   display: flex;
@@ -42,7 +42,6 @@
   display: flex;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
 }
 .face-home.scrolls .face-group {
   flex: none;
@@ -53,13 +52,17 @@
 }
 .face-home.kind-stack.scrolls .face-group {
   height: auto;
-  min-height: 80px;
+  min-height: var(--band-min);
 }
 .face-cell {
   display: flex;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 80px;
+  min-height: var(--band-min);
+}
+/* A long roster lays out and paints only what is near the window. */
+.face-home.scrolls .face-cell {
+  content-visibility: auto;
 }
 .face-home.arriving .face-cell {
   animation: face-rise 560ms var(--face-ease) backwards;
@@ -121,7 +124,7 @@
   position: absolute;
   aspect-ratio: 1;
   pointer-events: none;
-  right: -4cqw;
+  inset-inline-end: -4cqw;
   top: 50%;
   width: min(94cqh, 56cqw);
   translate: calc(var(--gx, 0) * 9px) calc(-50% + var(--gy, 0) * 7px);
@@ -138,7 +141,7 @@
 }
 @container (aspect-ratio < 1.05) {
   .face-art {
-    right: auto;
+    inset-inline: auto;
     left: 50%;
     top: 40%;
     width: min(96cqw, 66cqh);
@@ -148,7 +151,7 @@
 @container (aspect-ratio > 2.6) {
   .face-art {
     width: min(128cqh, 40cqw);
-    right: 2cqw;
+    inset-inline-end: 2cqw;
   }
 }
 .face-art .bot-avatar {
@@ -163,34 +166,43 @@
 }
 
 .face-words {
+  --name-room: 47cqw;
   position: absolute;
-  left: clamp(16px, 5.5cqw, 44px);
-  right: 40%;
+  inset-inline: clamp(16px, 5.5cqw, 44px) 46%;
   bottom: clamp(12px, 8cqh, 46px);
   display: grid;
   gap: 4px;
-  text-align: left;
+  text-align: start;
   pointer-events: none;
   translate: calc(var(--gx, 0) * -3px) 0;
   transition: translate 420ms var(--face-ease);
 }
 @container (aspect-ratio < 1.05) {
-  .face-words { right: 16px; }
+  .face-words { --name-room: 84cqw; inset-inline-end: 16px; }
 }
 @container (aspect-ratio > 2.6) {
   .face-words { bottom: auto; top: 50%; translate: calc(var(--gx, 0) * -3px) -50%; }
 }
+/* A long name wraps to a second line, then ends in an ellipsis; the whole of it is in the label. */
 .face-name {
-  font: 800 var(--name-size, 40px) / .95 var(--face-display);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  /* The longest word fits on one line, down to 20 pixels. Past that it breaks. */
+  font: 800 max(20px, min(var(--name-size, 40px) * var(--text-scale, 1.06) / 1.06, var(--name-room) / var(--name-ems, 4))) / 1.08 var(--face-display);
   letter-spacing: -.045em;
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+.face-name:lang(ar), .face-name:dir(rtl) {
+  letter-spacing: 0;
 }
 .face-state {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font: 560 clamp(13px, calc(var(--name-size, 40px) * .3), 22px) / 1.2 var(--face-display);
+  font: 560 calc(clamp(13px, var(--name-size, 40px) * .3, 22px) * var(--text-scale, 1.06) / 1.06) / 1.2 var(--face-display);
   letter-spacing: -.01em;
   font-variant-numeric: tabular-nums;
 }
@@ -227,7 +239,7 @@
   position: absolute;
   z-index: 2;
   top: 14px;
-  left: 14px;
+  inset-inline-start: 14px;
   display: grid;
   place-items: center;
   width: 44px;
@@ -246,6 +258,15 @@
 .face-menu-trigger:focus-visible {
   outline: 3px solid var(--band-ink);
   outline-offset: 1px;
+}
+
+@media (prefers-contrast: more) {
+  .face-band, .face-menu-trigger { --ink-now: var(--band-ink-more); color: var(--ink-now); }
+  .face-band .face-state i { background: var(--ink-now); }
+}
+@media (forced-colors: active) {
+  .face-band { border: 1px solid ButtonText; }
+  .face-band:focus-visible { outline-color: Highlight; }
 }
 
 /* ---- Main chat ----------------------------------------------------------------------------- */

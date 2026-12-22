@@ -250,6 +250,22 @@ export function nameSize(shortSide: number, primary: boolean): number {
   return Math.round(Math.min(primary ? 112 : 64, Math.max(primary ? 40 : 22, size)));
 }
 
+/** The widths of a wide character and of an ordinary one in Face's display type, in ems. */
+const WIDE_CHAR = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]|\p{Extended_Pictographic}/u;
+const CHAR_EMS = 0.6;
+
+/**
+ * How wide a name's longest word is, in ems. A name wraps between words, so this is what its size has
+ * to fit; characters that can break anywhere, such as Chinese, count four at a time.
+ */
+export function wordEms(name: string): number {
+  return Math.max(1, ...name.split(/\s+/).map((word) => {
+    const chars = [...word];
+    const wide = chars.filter((c) => WIDE_CHAR.test(c)).length;
+    return Math.min(4, wide) + (chars.length - wide) * CHAR_EMS;
+  }));
+}
+
 /* ------------------------------------------------------------------ model mark */
 
 /** Who makes a model. `mark` is a key of providerMarks; a maker without one gets a generic mark and its name. */
