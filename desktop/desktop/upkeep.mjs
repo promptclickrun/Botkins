@@ -13,6 +13,7 @@ import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber
 import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
+import { normalizeRunModel, servedRunModel } from "./run-model.mjs";
 import { dayFormatter, dayKey, runApiCost } from "./usage.mjs";
 import { failureWords, upkeepFailure } from "./upkeep-failure.mjs";
 import { safeStopReason } from "./model-json.mjs";
@@ -182,24 +183,6 @@ function emptyState() {
     quietRuns: {},
     dailySpend: {},
   };
-}
-
-function normalizeRunModel(rawModel, fallbackId = "") {
-  if (typeof rawModel === "string") {
-    const slash = rawModel.indexOf("/");
-    if (slash > 0 && slash < rawModel.length - 1) {
-      return { provider: rawModel.slice(0, slash), model: rawModel.slice(slash + 1) };
-    }
-    return { model: rawModel || fallbackId };
-  }
-  if (rawModel && typeof rawModel === "object") {
-    const modelId = rawModel.model || rawModel.id || fallbackId || "";
-    const out = { model: modelId };
-    if (typeof rawModel.provider === "string" && rawModel.provider) out.provider = rawModel.provider;
-    if (typeof rawModel.harness === "string" && rawModel.harness) out.harness = rawModel.harness;
-    return out;
-  }
-  return { model: fallbackId || "" };
 }
 
 function persistWorkspaceRun(ws, run) {
@@ -499,6 +482,7 @@ export class Upkeep {
     let turn, options;
     const folder = join(ws.dir, "upkeep", ".session");
     const startedAt = this.now();
+    const sessionId = "upkeep-" + ctx.pass.id + "-" + randomUUID().slice(0, 8);
     let hosted, provider, session, runRecord;
     const newRun = (runModel) => ({
       id: "upkeep-" + randomUUID(),
@@ -534,7 +518,7 @@ export class Upkeep {
       finish();
     };
     const open = () => provider.openSession({
-      sessionId: "upkeep-" + ctx.pass.id + "-" + randomUUID().slice(0, 8),
+      sessionId,
       established: false,
       hasReplies: false,
       temporary: true,
@@ -562,16 +546,19 @@ export class Upkeep {
     });
 
     try {
-      ({ provider, hosted } = await ws.runnerFor(model));
+      const runner = await ws.runnerFor(model);
+      ({ provider, hosted } = runner);
       if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      runRecord = newRun(normalizeRunModel(hosted?.model ?? model));
+      runRecord = newRun(servedRunModel(runner, model));
       if (ctx.botId && (tools.length || ctx.pass.tools === "routine")) {
         turn = ws.backgroundTurn(ctx.botId, runRecord.id, { upkeep: ctx.pass.id });
         options = await ws.backgroundSession(ws.bot(ctx.botId), turn.chat, turn.run, turn.task, provider, { extras: tools });
         if (ctx.signal?.aborted) throw new Error("Upkeep pass cancelled.");
       }
       session = await open();
+      // The engine that opened can differ from the route's, as in a chat's turn.
+      if (hosted && session?.harnessEngine) runRecord.model.harness = session.harnessEngine;
     } catch (error) {
       turn?.close();
       fail(error, true);
@@ -618,7 +605,8 @@ export class Upkeep {
       if (data.model && !runRecord.model.model) runRecord.model.model = data.model;
       const wrapped = { ...event, data };
       const enriched = typeof ws?.metered === "function" ? ws.metered(wrapped, runModel) : wrapped;
-      recordCanvas(runRecord, null, null, enriched);
+      // Its own session, so a plan's speed is never read from another chat's request.
+      recordCanvas(runRecord, { sessionId }, null, enriched);
     };
 
     let unsub = null;
@@ -803,11 +791,10 @@ export class Upkeep {
           canSend: allowed,
           budget: pass.budget ?? {},
           recordApiUsage: (usageData) => {
-            const runModel = normalizeRunModel(model, usageData?.model || "");
-            const modelId = usageData?.model || runModel.model || "";
-            if (modelId && !runModel.model) runModel.model = modelId;
-            const provider = usageData?.provider || runModel.provider;
-            if (provider && !runModel.provider) runModel.provider = provider;
+            const chosen = normalizeRunModel(model, usageData?.model || "");
+            const modelId = usageData?.model || chosen.model || "";
+            // A request another provider answered is that provider's, whatever the pass chose.
+            const runModel = usageData?.provider && usageData.provider !== chosen.provider ? { model: modelId, provider: usageData.provider } : chosen;
             const run = {
               id: "upkeep-" + randomUUID(),
               botId,

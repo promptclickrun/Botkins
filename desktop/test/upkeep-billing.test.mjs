@@ -1,0 +1,132 @@
+// Who paid for background upkeep (#1347): the provider that served each run decides, through the real
+// runnerFor and harness, and a run without one is never shown as API-key spend.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { readPersistedWorkspace, Workspace } from "./starter.mjs";
+import { ModelProvider, Providers } from "../desktop/providers/index.mjs";
+import { CopilotProvider } from "../desktop/providers/copilot/index.mjs";
+import { normalizeRunModel, servedRunModel } from "../desktop/run-model.mjs";
+import { runCost, usageReport } from "../desktop/usage.mjs";
+import { fakeClient, tempDir } from "./fake-copilot.mjs";
+
+const MODEL = { copilot: "gemini-4-neon", codex: "gpt-6-luna", claude: "claude-opus-5-5", openrouter: "vendor/model-1" };
+const PASS = { id: "dream", tools: "none" };
+
+/** A workspace whose plans and key provider run in the Copilot harness, over a fake SDK client. */
+function setup(t, { usage = {} } = {}) {
+  const fake = fakeClient(async (_id, _options, session) => {
+    session.emit({ type: "assistant.usage", data: { inputTokens: 1000, outputTokens: 100, ...usage } });
+    return { data: { content: '{"candidates":[]}' } };
+  });
+  const copilot = new CopilotProvider({ connect: fake.client });
+  const plain = (id, extra) => Object.assign(new ModelProvider(), { id, name: id, ...extra });
+  const dir = join(tempDir(t), "data");
+  const ws = new Workspace(dir, new Providers([copilot, plain("codex"), plain("claude"), plain("openrouter", { apiFor: () => "completions" })]), () => {});
+  Object.assign(ws.state.settings, { harness: "copilot", harnessPicked: true });
+  ws.state.settings.pricing = { overrides: Object.fromEntries(Object.values(MODEL).map((id) => [id, { input: 1, output: 2 }])) };
+  ws.prices.apply(ws.state.settings.pricing.overrides);
+  t.after(() => { ws.upkeep.close(); copilot.stop(); return ws.harness.stop(); });
+  const ask = async (model) => (await ws.upkeep.runPassModel({ botId: null, pass: PASS, model }, { prompt: "Fixture" })).run;
+  return { ws, dir, ask };
+}
+
+test("each upkeep run is billed as the provider that served it", async (t) => {
+  const { ws, ask } = setup(t);
+  for (const [provider, billing] of [["codex", "plan"], ["claude", "plan"], ["openrouter", "api"]]) {
+    const run = await ask({ provider, model: MODEL[provider] });
+    assert.deepEqual(run.model, { provider, model: MODEL[provider], harness: "copilot" });
+    assert.equal(run.usage.billing, billing, provider);
+    assert.ok(run.usage.apiCost > 0, "the API price stays visible");
+    assert.equal(runCost(run), billing === "api" ? run.usage.apiCost : null, provider + ": only a key is charged");
+  }
+  const report = usageReport(ws.state, { days: 1 });
+  assert.equal(report.totals.billing.plan.turns, 2);
+  assert.equal(report.totals.billing.api.turns, 1);
+  assert.equal(report.totals.billing.unknown, undefined);
+});
+
+test("upkeep on GitHub Copilot is billed in credits, also when a bare model id chose it", async (t) => {
+  const { ask } = setup(t, { usage: { copilotUsage: { totalNanoAiu: 2e9 } } });
+  for (const model of [{ provider: "copilot", model: MODEL.copilot }, { model: MODEL.copilot }, MODEL.copilot]) {
+    const run = await ask(model);
+    assert.equal(run.model.provider, "copilot");
+    assert.equal(run.usage.billing, "credits");
+    assert.equal(run.usage.aiCredits, 2);
+    assert.equal(runCost(run), 0.02);
+  }
+});
+
+test("upkeep that fails over to another provider's model is billed as that provider", async (t) => {
+  const { ws, ask } = setup(t);
+  const tier = { tier: "balanced" };
+  ws.state.settings.router = { enabled: true, preferPlan: false, pool: [{ provider: "openrouter", model: MODEL.openrouter, ...tier }, { provider: "codex", model: MODEL.codex, ...tier }] };
+  const router = { provider: "botkins-router", model: "router", reasoningEffort: "balanced" };
+  const first = await ask(router);
+  assert.equal(first.model.provider, "openrouter");
+  assert.equal(first.usage.billing, "api");
+  ws.holds.record("quota", { provider: "openrouter", model: MODEL.openrouter }, { reason: "Fixture" });
+  const second = await ask(router);
+  assert.deepEqual(second.model, { provider: "codex", model: MODEL.codex, harness: "copilot" });
+  assert.equal(second.usage.billing, "plan");
+  assert.equal(runCost(second), null);
+});
+
+test("recordApiUsage bills the provider that answered, and unknown when nobody names one", async (t) => {
+  const { ws } = setup(t);
+  const record = async (id, model, usage) => {
+    let run;
+    ws.upkeep.registerPass({ id, scopes: ["owner"], model, run: async (ctx) => { ({ run } = ctx.recordApiUsage({ inputTokens: 1000, outputTokens: 100, ...usage })); return null; } });
+    const result = await ws.upkeep.runPass(id, { force: true });
+    assert.equal(result.ok, true);
+    return run;
+  };
+  const moved = await record("moved", { provider: "openrouter", model: MODEL.openrouter }, { provider: "codex", model: MODEL.codex });
+  assert.deepEqual(moved.model, { provider: "codex", model: MODEL.codex });
+  assert.equal(moved.usage.billing, "plan");
+  const bare = await record("bare", { model: MODEL.codex }, { model: MODEL.codex, cost: 0.5 });
+  assert.equal(bare.usage.billing, "unknown");
+  assert.equal(runCost(bare), null, "nothing is shown as billed");
+  assert.ok(bare.usage.apiCost > 0);
+});
+
+test("a memory import's run names the provider that served it", async (t) => {
+  const { ws } = setup(t);
+  const seen = [];
+  ws.recordUsage = (run) => seen.push(run);
+  for (const [provider, billing] of [["codex", "plan"], ["claude", "plan"], ["openrouter", "api"], ["copilot", "credits"]]) {
+    ws.state.settings.upkeepModel = { provider, model: MODEL[provider] };
+    await ws.memoryImport.askExtractionModel("pip", { prompt: "Fixture" });
+    assert.equal(seen.at(-1).model.provider, provider);
+    assert.equal(seen.at(-1).usage.billing, billing);
+  }
+});
+
+test("a harness's connection name is never taken for a provider", () => {
+  const hosted = { model: { model: "m", source: "botkins-claude" } };
+  assert.deepEqual(servedRunModel({ hosted, via: "botkins", choice: { provider: "claude", model: "m" } }, "m"), { provider: "claude", model: "m", harness: "botkins" });
+  assert.equal(servedRunModel({ hosted, via: "botkins" }, { model: "m" }).provider, undefined);
+  assert.equal(normalizeRunModel({ provider: "botkins-router", model: "router" }).provider, undefined, "the router serves nothing itself");
+});
+
+test("stored upkeep runs with no provider are repaired when the workspace opens, and stay repaired", async (t) => {
+  const { ws, dir } = setup(t);
+  const time = Date.now() - 1000;
+  const usage = { model: MODEL.codex, input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, billing: "api", apiCost: 0.0012, priced: true, cost: 0.0012, requestCount: 1 };
+  const stored = (id, model) => ({ id, botId: "pip", upkeep: "dream", trigger: "upkeep", title: "Upkeep: dream", model, time, finished: time, status: "Done", usage: { ...usage } });
+  ws.state.runs.push(stored("upkeep-old", { model: MODEL.codex }), stored("upkeep-key", { model: MODEL.openrouter, provider: "openrouter" }));
+  ws.save();
+  const reopened = new Workspace(dir, fakeClient().client, () => {});
+  t.after(() => reopened.upkeep.close());
+  for (const runs of [reopened.state.runs, readPersistedWorkspace(dir).runs]) {
+    const old = runs.find((run) => run.id === "upkeep-old");
+    assert.equal(old.usage.billing, "unknown");
+    assert.equal(old.usage.cost, undefined);
+    assert.equal(old.usage.apiCost, 0.0012);
+    assert.equal(runs.find((run) => run.id === "upkeep-key").usage.cost, 0.0012, "a real key keeps its charge");
+  }
+  const api = usageReport(reopened.state, { days: 1, billing: "api" });
+  assert.equal(api.totals.turns, 1);
+  assert.equal(api.totals.billing.unknown, undefined);
+  assert.equal(usageReport(reopened.state, { days: 1, billing: "unknown" }).totals.cost, 0);
+});
