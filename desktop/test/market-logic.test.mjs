@@ -142,7 +142,7 @@ test("Marketplace top-level categories lead with Bots and Apps, have no Skills, 
 });
 
 test("saved and deep-linked Marketplace view ids stay reachable", () => {
-  for (const id of ["agents", "apps", "skills", "personalities", "plugins", "recipes", "pi"]) {
+  for (const id of ["agents", "apps", "personalities", "plugins", "recipes", "pi"]) {
     assert.equal(resolveMarketView(id, false), id);
     assert.equal(resolveMarketView(id, true), id);
   }

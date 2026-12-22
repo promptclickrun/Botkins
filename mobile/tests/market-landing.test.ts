@@ -53,6 +53,7 @@ test("Market keeps categories and search in reach, with separate details and set
   const root = screen.root.root;
   const categories = root.findByType("Menu").props;
   assert.ok(categories.actions.some(action => action.id === "personalities"));
+  assert.equal(categories.actions.some(action => action.id === "skills"), false);
   categories.onPressAction({ nativeEvent: { event: "personalities" } });
   root.findAllByType("Tap").find(node => node.props.accessibilityLabel.includes(chief.name)).props.onPress();
   root.findByProps({ accessibilityLabel: "Add " + chief.name }).props.onPress();
