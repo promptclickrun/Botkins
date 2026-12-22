@@ -2247,8 +2247,6 @@ declare global {
     botkins: import("./shared/generatedAvatar").AvatarAPI & {
       renderGeneratedFace(id: string, drawing: unknown): Promise<import("./downloadedFaces").InstalledFace>;
       snapshot(): Promise<State>;
-      inboxWeatherPermission(action: "check" | "request" | "denied" | "disable"): Promise<import("./shared/inboxWeather").WeatherAccess>;
-      inboxWeatherArea(cancel?: boolean): Promise<{ latitude: number; longitude: number } | null>;
       installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
       installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;

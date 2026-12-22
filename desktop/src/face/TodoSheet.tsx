@@ -1,5 +1,5 @@
-// The person's own to-dos and their reminders, which Inbox used to hold. They belong to no bot, so the
-// primary bot's profile opens them, and so does a to-do's reminder.
+// The person's own to-dos and their reminders. They belong to no bot, so the primary bot's profile opens
+// them, and so do search and a to-do's reminder.
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { FrostSheet } from "../FrostSheet";

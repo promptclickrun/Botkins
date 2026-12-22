@@ -145,13 +145,23 @@ try {
   await escapeHome("Settings over Channels");
 
   // Places search opens: none is on the menu, each still has its page.
-  for (const [name, title] of [["Projects", "Projects"], ["Tasks", "Tasks"], ["Spaces", "Spaces"], ["Wiki", "Wiki"], ["Activity", "Activity"], ["Usage", "Usage"], ["Inbox", "Inbox"]]) {
+  for (const [name, title] of [["Projects", "Projects"], ["Tasks", "Tasks"], ["Spaces", "Spaces"], ["Wiki", "Wiki"], ["Activity", "Activity"], ["Usage", "Usage"]]) {
     await search(page, name);
     await expect(page.getByRole("region", { name: title, exact: true }).first()).toBeVisible();
     await sound("Search › " + name);
     await shot("search-" + name.toLowerCase());
     await menuHome(name);
   }
+
+  // The person's own to-dos open over the page. The old Inbox isn't found.
+  await search(page, "My to-dos");
+  await expect(page.getByRole("dialog", { name: "My to-dos" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(roster()).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".palette input").fill("Inbox");
+  await expect(page.locator(".palette [role=option]", { has: page.getByText("Inbox", { exact: true }) })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // Each kind of chat, from a notification, wears the Face header.
   for (const [id, title, main] of [["main-gordie", "Gordie", true], ["thread-ferry", "Ferry times"], ["group-issue", "Issue planning"], ["channel-notes", "Fieldnotes"]]) {

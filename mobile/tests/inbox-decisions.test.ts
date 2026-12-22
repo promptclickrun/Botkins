@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
-import { inboxCount, inboxRows, inboxAvailability } from "../../desktop/src/inboxQueue";
+import { inboxDecisions, inboxRows } from "../../desktop/src/inboxQueue";
 import { canAnswer, decisionAccess } from "../../desktop/src/shared/inboxDecisions";
 import { composeUnifiedDesktopState, routeUnifiedCall } from "../../desktop/desktop/unified-hosts.mjs";
 import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
@@ -17,6 +17,7 @@ import { buildUnifiedHostsStatus, routeMobileCall, scopeId, scopePartsForHost } 
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 
+const inboxCount = state => [...inboxDecisions(state).values()].filter(row => row.group === "needs").length;
 const owner = { kind: "person", id: "owner" };
 const reviewer = { kind: "person", id: "m_1" };
 const bot = { kind: "bot", id: "b" };
@@ -253,14 +254,10 @@ test("Unified uses each computer's grants, keeps duplicate local IDs distinct an
   assert.deepEqual(rows.map(r => r.key), waitingItems(parts, access).map(item => item.key));
   assert.equal(inboxCount(state), 5);
   assert.ok(rows.some(r => r.task?.id === scopeId(host.id, "review")));
-  assert.equal(inboxAvailability(state), "live");
   host.state = "offline";
   viewer.live = false;
-  assert.equal(inboxAvailability(state), "partial");
   assert.equal(inboxCount(state), 3);
   assert.equal(needsYou(parts, access), 3);
   const offline = { ...snapshot, remote: { using: host } };
   assert.equal(inboxCount(offline), 0);
-  assert.equal(inboxAvailability(offline), "offline");
-  assert.equal(inboxAvailability({ ...offline, remote: { using: { ...host, state: "connecting" } } }), "unknown");
 });

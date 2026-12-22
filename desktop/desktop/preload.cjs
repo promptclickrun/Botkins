@@ -63,8 +63,6 @@ for (const name of [
   "avatars.read",
   "renderGeneratedFace",
   "snapshot",
-  "inboxWeatherPermission",
-  "inboxWeatherArea",
   "pickPluginFolder",
   "plugins.marketplaces",
   "plugins.addMarketplace",

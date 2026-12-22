@@ -118,7 +118,7 @@
 /* Dialogs, including custom confirmation sheets, detached menus and portalled
    pickers. Keep the existing focus traps, placement math and scrolling roots. */
 :root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog,.frost-sheet,.studio-review),
-:root :is(.md-sheet,.canvas-drawer,.task-drawer,.board-provenance-drawer,.a2ui-modal-dialog,.a2ui-triage-drawer,.model-dialog,.int-sheet,.space-sheet,.pick-dialog,.daybreak-sheet,.wiki-dialog,.app-catalog-sheet,.team-detail,.chat-confirm,.alert-dialog,.live-panel) {
+:root :is(.md-sheet,.canvas-drawer,.task-drawer,.board-provenance-drawer,.a2ui-modal-dialog,.a2ui-triage-drawer,.model-dialog,.int-sheet,.space-sheet,.pick-dialog,.wiki-dialog,.app-catalog-sheet,.team-detail,.chat-confirm,.alert-dialog,.live-panel) {
   border-radius: 23px;
   border: 1px solid var(--desk-line);
   box-shadow: var(--desk-float),var(--desk-inset);
@@ -156,7 +156,7 @@
 :root .quick-chat-shell .quick-chat-head { background: var(--desk-ground); border-bottom: 1px solid var(--desk-line); }
 :root .quick-chat-shell .quick-chat-empty-title { letter-spacing: -.035em; font-weight: 660; }
 @media(prefers-reduced-motion:no-preference) {
-  :root :is(.page > .page-head,.set-study-head,.studio-paper,.wiki-home-head,.work-map .graph-area.list,.inbox-reader) { animation: desk-reveal .19s var(--desk-ease); }
+  :root :is(.page > .page-head,.set-study-head,.studio-paper,.wiki-home-head,.work-map .graph-area.list) { animation: desk-reveal .19s var(--desk-ease); }
   :root :is(.agent-menu,.palette[open],.studio-menu,.template-pop,.task-filter-popover) { animation: desk-reveal .16s var(--desk-ease); }
   @keyframes desk-reveal { from { opacity: 0; translate: 0 5px; } }
 }

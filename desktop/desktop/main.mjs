@@ -46,8 +46,6 @@ import {
   unscopeId,
 } from "./unified-hosts.mjs";
 import { adminModeStore, hasAdminMode, ownerWindowView } from "./admin-view.mjs";
-import { inboxWeatherPermission, usePlatformLocation, WEATHER_URL, NWS_ORIGIN } from "./inbox-weather.mjs";
-import { linuxWeatherArea } from "./inbox-location-linux.mjs";
 import { fillSecurePage, VIEWER_PARTITION, attachViewer, guardGuest, guardViewerSession } from "./webviewer.mjs";
 import { APP_SCHEME, AppWindows, registerAppScheme } from "./app-window.mjs";
 import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKeyFromInput } from "./frames.mjs";
@@ -77,7 +75,6 @@ if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appD
 const home = dataHome({ appData: app.getPath("appData"), override: env("DATA_DIR") });
 app.setName(APP_NAME);
 app.setPath("userData", home.dir);
-usePlatformLocation(app.commandLine);
 registerAppScheme();
 app.setAsDefaultProtocolClient("botkins");
 let appWindows;
@@ -861,16 +858,7 @@ else
       }
     });
     const htmlUrl = pathToFileURL(html).href;
-    const weather = inboxWeatherPermission({
-      portal: linuxWeatherArea,
-      main: () => win, htmlUrl, file: join(app.getPath("userData"), "inbox-weather-consent"),
-      ask: async (options) => (await host.dialogs.ask(options)) === 0,
-    });
-    ipcMain.handle("inboxWeatherPermission", weather.permission);
-    ipcMain.handle("inboxWeatherArea", weather.area);
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      // Quick Chat and dictation share index.html, but only the app's own window can use this path.
-      if (details.url.startsWith(WEATHER_URL) || details.url.startsWith(NWS_ORIGIN)) return callback({ cancel: !weather.allowsForecast(details) });
       // Check every subframe request, whoever asks.
       if (details.resourceType === "subFrame" && !isViewAddress(details.url)) return callback({ cancel: true });
       const from = details.frame?.url ?? "";
@@ -887,11 +875,6 @@ else
       }
       callback({});
     });
-    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [NWS_ORIGIN + '*'] }, (details, callback) => {
-      const requestHeaders = details.requestHeaders;
-      requestHeaders['User-Agent'] = `Botkins/${app.getVersion()} (https://github.com/promptclickrun/Botkins)`;
-      callback({ requestHeaders });
-    });
     // A website in the side pane's viewer gets no permission and downloads nothing.
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));
     // The microphone is for the app's own main page (dictation and Live Voice) and the dictation
@@ -906,13 +889,14 @@ else
       return false;
     };
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (permission === "geolocation") return callback(weather.allows(contents, details));
+      // Nothing in this window asks where the computer is.
+      if (permission === "geolocation") return callback(false);
       if (permission !== "media") return callback(true);
       const kinds = details?.mediaTypes ?? [];
       callback(ownAudioPage(contents, details?.requestingUrl) && details?.isMainFrame !== false && kinds.length > 0 && kinds.every((kind) => kind === "audio"));
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
-      if (permission === "geolocation") return weather.allows(contents, details);
+      if (permission === "geolocation") return false;
       if (permission !== "media") return true;
       return !!contents && ownAudioPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });
