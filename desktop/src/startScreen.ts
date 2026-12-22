@@ -8,9 +8,10 @@ const key = "botkins.startScreen.v1";
 export function readStartScreen(): StartScreen {
   try {
     const value = window.localStorage.getItem(key);
-    if (value === "face" || value === "carousel" || value === "list") return value;
+    if (value === "inbox" || value === "carousel" || value === "list") return value;
   } catch { /* A private window still has a usable start page. */ }
-  return "inbox";
+  // Face is the start screen for anyone who hasn't chosen another (src/face).
+  return "face";
 }
 
 /** Said on the window when the choice changes, so Face can take over or step aside at once. */

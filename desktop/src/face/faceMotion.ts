@@ -10,7 +10,7 @@
 // chat underneath without waiting and nothing in the overlay is focusable or announced. Nothing
 // runs while the window is hidden, and with Reduce Motion the screens simply crossfade (face.css).
 
-import { FACE_MOTION } from "./faceModel";
+import { FACE_MOTION } from "../shared/face";
 
 type Box = { x: number; y: number; w: number; h: number };
 const boxOf = (r: DOMRect | Box): Box => ("w" in r ? r : { x: r.left, y: r.top, w: r.width, h: r.height });

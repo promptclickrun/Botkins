@@ -45,7 +45,7 @@ import { readStartScreen, START_SCREEN_EVENT } from "./startScreen";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FaceProfile from "./face/FaceProfile";
-import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./face/faceModel";
+import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./shared/face";
 import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
 import { lookOf, colorOf, type AvatarState } from "./botkins";
 import { FaceEscape, faceVars } from "./face/FaceChat";
@@ -491,6 +491,8 @@ function App() {
   useEffect(() => {
     if (launched.current || !state) return;
     launched.current = true;
+    // Face needs bots this person may see; without them the window opens on Inbox as before.
+    if (startScreen === "face" && page === "Home" && !chatId && !(teamCan(state, "agents") && rowBots(state).length > 0)) setPage("Inbox");
     // Only Carousel needs a Main chat. Keep incoming links ahead of the launch choice.
     if (startScreen !== "carousel") return;
     const primary = state.bots[0];

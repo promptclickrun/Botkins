@@ -3,7 +3,7 @@
 
 import { ChevronRight, Hash, LayoutGrid, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
-import { FACE_MOTION } from "./faceModel";
+import { FACE_MOTION } from "../shared/face";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };

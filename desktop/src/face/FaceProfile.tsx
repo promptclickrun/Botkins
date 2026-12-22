@@ -10,7 +10,7 @@ import type { AvatarState } from "../botkins";
 import { resetText, useNow } from "../ProviderLimits";
 import { useProviderUsage } from "../providers";
 import { isWorking } from "../shared/childWork";
-import { FACE_MOTION, profileTodos, type FaceColors, type FaceStatus } from "./faceModel";
+import { FACE_MOTION, profileTodos, type FaceColors, type FaceStatus } from "../shared/face";
 import type { Bot, State } from "../types";
 
 export default function FaceProfile({ state, bot, colors, status, pose, close, openChat, edit, defaults, activity, returnFocus }: {

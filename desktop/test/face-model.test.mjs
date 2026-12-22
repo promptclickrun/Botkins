@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, modelFamily, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/face/faceModel.ts";
+import { BAND_MIN, contrast, faceColors, faceStatus, FACE_BANDS, homePose, modelFamily, nameSize, rosterPlan, ASLEEP_AFTER_MS } from "../src/shared/face.ts";
 
 const ids = ["gordie", "glory", "alfie", "proof", "chirp", "warren"];
 const order = (plan) => plan.groups.flatMap((g) => g.ids);
@@ -75,7 +75,7 @@ test("the header mark names the model family, else the provider", () => {
 });
 
 test("profile todos follow the chat's rule: the latest list, else an unfinished one", async () => {
-  const { profileTodos } = await import("../src/face/faceModel.ts");
+  const { profileTodos } = await import("../src/shared/face.ts");
   const { sessionTodos } = await import("../desktop/link/session-todos.ts");
   const open = [{ status: "done" }, { status: "in_progress" }];
   const finished = [{ status: "done" }, { status: "cancelled" }];

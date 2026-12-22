@@ -1,7 +1,7 @@
-// Face: Home is the roster of the person's bots, and opening a face goes straight into that bot's
-// Main chat (Botkins Face design kit 1.0, source/tokens.json and source/motion.json). This module
-// is pure: colors, status words, the roster's arrangement and the motion timings, with no React or
-// DOM, so `node --test test/face-model.test.mjs` can run it.
+// Face (desktop src/face, phone src/features/face): Home is the roster of the person's bots, and
+// opening a face goes straight into that bot's Main chat (Botkins Face design kit 1.0,
+// source/tokens.json and source/motion.json). Shared by both apps and pure: colors, status words,
+// the roster's arrangement and the motion timings, with no React, DOM or native APIs.
 
 /** The kit's band color and dark ink for each of the six supplied characters, in Original colors. */
 export const FACE_BANDS: Readonly<Record<string, { fill: string; ink: string }>> = {

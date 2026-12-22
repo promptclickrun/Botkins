@@ -1,5 +1,5 @@
 // Fresh test workspaces open on the welcome screen. Smokes that start on Home mark the welcome done first.
-// Tests using the old bot workspace request it explicitly. Default launches now open Inbox.
+// Tests using the old bot workspace request it explicitly. Default launches now open Face (src/face).
 export async function skipWelcome(page) {
   await page.waitForFunction(() => !!window.botkins);
   await page.evaluate(async () => {
@@ -8,6 +8,8 @@ export async function skipWelcome(page) {
     const profile = await window.botkins.profileStatus();
     if (profile.migration?.needed) await window.botkins.profileOptOut();
     localStorage.setItem("botkins.startScreen.v1", "carousel");
+    // Face is the default start screen; the app takes this choice at once (src/startScreen.ts).
+    window.dispatchEvent(new Event("botkins-start-screen"));
     await window.botkins.setPreferences({ onboarded: true });
   });
   return page;

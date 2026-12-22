@@ -327,8 +327,11 @@ try {
   await atHome(page);
   await expect(welcome()).toHaveCount(0);
 
-  // 4. Settings: the side menu reaches every section, by click and by arrow keys.
-  await button("Settings").click();
+  // 4. Settings: the side menu reaches every section, by click and by arrow keys. A launch nobody
+  // chose a start screen for opens on Face (src/startScreen.ts), where Settings is the last place on its menu.
+  await page.locator(".face-home").waitFor();
+  await button("Menu").click();
+  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const sections = [
     "Overview",
@@ -401,6 +404,11 @@ try {
   // Old tab names still land in the right place: Bot settings now opens the bot's own page.
   await button("Close dialog").click();
   await expect(dialog).toHaveCount(0);
+  // The rest works from Main and the side column: the window opens there once the person picks
+  // the Inbox start screen.
+  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "inbox"));
+  await page.reload();
+  await goHome(page);
   // The computer menu opens the selected computer's Model providers.
   await page.getByRole("button", { name: /^Computer: / }).click();
   await page.getByRole("menuitem", { name: /^Models/ }).click();

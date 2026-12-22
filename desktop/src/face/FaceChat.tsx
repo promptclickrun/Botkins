@@ -3,7 +3,7 @@
 // button, a centered avatar that opens the profile and the model family's mark (ChatView faceHead).
 
 import { useEffect, useRef, type CSSProperties } from "react";
-import type { FaceColors } from "./faceModel";
+import type { FaceColors } from "../shared/face";
 
 /** The chat's accent and its light and dark washes, for face.css. */
 export function faceVars(colors: FaceColors): CSSProperties {

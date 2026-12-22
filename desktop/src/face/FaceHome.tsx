@@ -2,7 +2,7 @@
 //
 // Each bot is a band in its own color, with its name, one short state and its face. Pressing a band
 // opens that bot's Main chat; holding it for 460 ms, right-clicking it, or Shift+Enter opens its
-// profile instead. The roster keeps the person's order whatever the window's shape (faceModel's
+// profile instead. The roster keeps the person's order whatever the window's shape (shared/face's
 // rosterPlan), and arrow keys walk the same single list.
 //
 // Faces hold their state's still pose, the way lists do everywhere in Botkins (test/avatar-motion):
@@ -13,7 +13,7 @@ import { Menu } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
-import { FACE_MOTION, nameSize, rosterPlan, type FaceColors, type FaceStatus, type RosterPlan } from "./faceModel";
+import { FACE_MOTION, nameSize, rosterPlan, type FaceColors, type FaceStatus, type RosterPlan } from "../shared/face";
 import { flying, motionAllowed } from "./faceMotion";
 import type { Bot } from "../types";
 

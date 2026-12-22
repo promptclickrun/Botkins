@@ -667,7 +667,7 @@ try {
   await pinnedView();
   await directory();
   const startup = await openInbox(false);
-  for (const [choice, selector] of [["carousel", ".chathead"], ["list", ".home-page #home-bots-title"], ["inbox", ".inbox"], ["invalid", ".inbox"]]) {
+  for (const [choice, selector] of [["carousel", ".chathead"], ["list", ".home-page #home-bots-title"], ["inbox", ".inbox"], ["invalid", ".face-home"]]) {
     await startup.evaluate(value => localStorage.setItem("botkins.startScreen.v1", value), choice);
     await startup.reload();
     await startup.locator(selector).first().waitFor();
