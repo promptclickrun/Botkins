@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { rowTop } from "../src/features/home/strip";
 import { shapeOf, type Rect } from "../src/ui/shape";
 import type { FoldRegion } from "../modules/botkins-fold";
 import { foldPages, pairingLayout, chatWorkLayout, menuBounds, pageMargins, workSlots, tabletopCanvas, chatHeaderEdges } from "../src/ui/duoLayout";
@@ -15,19 +16,18 @@ const book = at(951, 669, 84, upright);
 const table = at(669, 951, 0, flat);
 const closed = at(466, 678, 84);
 
-test("Threads pushed on the 1398 × 2034 cover clears the 72-pixel system strip on either edge", () => {
-  for (const box of [closed, at(466, 678, 0, null, 84)]) {
-    for (const top of [0, 4, 12, 24, 48]) {
-      const window = { ...box, insets: { ...box.insets, top } };
-      const edges = chatHeaderEdges(window, true, true);
-      assert.equal(top + edges.top, Math.max(72 / 3, top));
-      assert.equal(edges.left + edges.right, 0, "the stack already reserves the side rail");
-      assert.equal(chatHeaderEdges(window, true, false).top, 0, "no second inset on a tab or split chat");
-      assert.equal(chatHeaderEdges(window, false, true).top, 0, "a sheet or non-Duo is unchanged");
-    }
+test("a chat's header rests at the same top on either Duo display, whatever Touch Bar items add to the safe area", () => {
+  for (const [width, height] of [[466, 678], [951, 669]]) for (const left of [0, 84]) for (const top of [0, 22, 24, 48]) {
+    const box = at(width, height, left ? 0 : 84, null, left);
+    box.insets.top = top;
+    const edges = chatHeaderEdges(box, true);
+    assert.equal(rowTop(top + edges.top), rowTop(0));
+    assert.equal(edges.left + edges.right, 0, "the stack already reserves the side rail");
+    assert.equal(chatHeaderEdges(box, false).top, 0, "a sheet or non-Duo is unchanged");
   }
-  assert.equal(chatHeaderEdges(table, true, true).top, 0);
-  assert.equal(chatHeaderEdges(at(669, 951), true, true).top, 0);
+  const noRail = at(669, 951);
+  noRail.insets.top = 54;
+  assert.equal(chatHeaderEdges(noRail, true).top, 0, "without a rail the status bar owns the top");
 });
 
 test("open landscape uses the corner-adapted sides without adding a second top or rail inset", () => {
@@ -36,7 +36,7 @@ test("open landscape uses the corner-adapted sides without adding a second top o
     const edges = chatHeaderEdges(box, true);
     assert.deepEqual(edges, { top: 0, left: 0, right: 0 });
     const protectedBox = { ...box, insets: { top: 54, left: 28, right: 84, bottom: 21 } };
-    assert.deepEqual(chatHeaderEdges(protectedBox, true), { top: 0, left: 0, right: 0 });
+    assert.deepEqual(chatHeaderEdges(protectedBox, true), { top: left || right ? -54 : 0, left: 0, right: 0 });
     assert.deepEqual(chatHeaderEdges(box, false), { top: 0, left: 0, right: 0 });
   }
   for (const box of [closed, table, at(678, 466), at(669, 951)])
@@ -84,16 +84,6 @@ test("rotation rejects a stale hinge and handles a rail on the left", () => {
   assert.ok(menuBounds(closed).paddingRight > 84);
 });
 
-test("a selected Duo header stays at the measured top of the Touch Bar in open landscape", () => {
-  for (const pushed of [true, false]) for (const left of [0, 84]) for (const top of [0, 12, 24, 40]) {
-    const box = at(2853 / 3, 2007 / 3, left ? 0 : 84, null, left);
-    box.insets.top = top;
-    const edges = chatHeaderEdges(box, true, pushed);
-    assert.equal(edges.top + top, top);
-    assert.equal(left ? edges.left : edges.right, 0);
-  }
-});
-
 test("a division has to cross the actual container, even if the band is long enough", () => {
   for (const y of [-680, 500, 700, NaN]) assert.equal(foldPages(at(951,669,84,{ ...upright, y })), null);
   for (const x of [-680, 470, 700, Infinity]) assert.equal(foldPages(at(669,951,0,{ ...flat, x })), null);
@@ -113,7 +103,7 @@ test("only active divisions split; camera frame already includes margins and can
   const inactive = { ...camera, kind: "division" as const, active: false, frame: upright };
   const masked = testBox([inactive, camera]);
   assert.equal(foldPages(masked), null);
-  assert.equal(chatHeaderEdges(masked, true, true).top, 37);
+  assert.equal(chatHeaderEdges(masked, true).top, 37);
   assert.equal(pairingLayout(masked).first.y, 37);
   assert.equal(menuBounds(masked).paddingTop, 37 + 44);
   assert.equal(chatHeaderEdges(testBox([{ ...camera, active: false }]), true).top, 0);

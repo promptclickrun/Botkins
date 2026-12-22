@@ -37,8 +37,8 @@ import { useTagIcon } from "@/ui/inlineTags";
 import { deletedTag, promptSegments, referenceLabels, tagInk, tagLabels } from "../../../../desktop/src/shared/promptTags";
 import { COMPOSER_TRANSITION_MS, composerChrome, composerExpanded, compactInsets, EDITOR_INSET, editorGeometry, EXPANDED_EDITOR_INSET, MAX_LINES, ROW, sendHitBox } from "./composerLayout";
 import { documentPickerModule, imagePickerModule, NEEDS_UPDATE } from "./native";
-import { pastedFiles, showPasteRow, type PastePayload } from "./paste";
-import { clipboardAttachment, PasteWrap, useClipboardImage } from "./pasteInput";
+import { pastedFiles, type PastePayload } from "./paste";
+import { PasteWrap } from "./pasteInput";
 import { addRef, MAX_RAIL_REFS, type RailRef, refKey, refLabel } from "./rail";
 import {
   botOptions,
@@ -513,7 +513,6 @@ export function Composer({
   onSend,
   onStop,
   onGoal,
-  onShareScreen,
   working,
   pendingStop,
   placeholder,
@@ -549,7 +548,6 @@ export function Composer({
   onSend: (options: SendOptions, mentions: DraftMention[]) => Promise<boolean>;
   onStop: (clientMessageId?: string) => void;
   onGoal?: () => void;
-  onShareScreen?: () => void;
   working: boolean;
   pendingStop?: string;
   placeholder: string;
@@ -949,12 +947,6 @@ export function Composer({
     if (result.canceled) return;
     addFiles(result.assets.map((asset) => ({ name: asset.name, uri: asset.uri, size: asset.size ?? sizeOf(asset.uri), kind: "file" as const })));
   };
-  // A picture on the clipboard, from the menu's Paste row: saved as a file, then through addFiles like a photo.
-  const pasteClipboard = async () => {
-    const pasted = await clipboardAttachment();
-    if ("error" in pasted) return showToast(pasted.error, "error");
-    addFiles([pasted.file]);
-  };
   // A paste into the field: pictures (still, GIF, WebP) come as files; text stays the field's own.
   const onPasteInput = (payload: PastePayload) => {
     const pictures = pastedFiles(payload, sizeOf);
@@ -962,37 +954,30 @@ export function Composer({
     if (attachBlocked) return Alert.alert("Can't attach files here", attachBlocked);
     addFiles(pictures);
   };
+  // Open the same picker as typing @, without replacing a selection.
+  const mention = () => {
+    const next = value + (value && !/\s$/.test(value) ? " " : "") + "@";
+    replace(next, next.length);
+  };
   const attachAction = (id: string) => {
-    if (id === "dictate") return dictate();
-    if (id === "mention" || id === "tools") {
-      // Open the same picker as typing the shortcut, without replacing a selection.
-      const key = id === "mention" ? "@" : "/";
-      const next = value + (value && !/\s$/.test(value) ? " " : "") + key;
-      replace(next, next.length);
-      return;
-    }
-    if (id === "share-screen") {
-      if (!attachBlocked && onShareScreen) {
-        inputRef.current?.blur();
-        onShareScreen();
-      }
-      return;
-    }
     if (attachBlocked || files.length >= MAX_FILES) return;
     if (id === "sketch") {
       inputRef.current?.blur();
       setSketch(true);
       return;
     }
-    if (id === "paste") {
-      pasteClipboard().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't paste that.", "error"));
-      return;
-    }
     const run = id === "library" ? pickPhotos : id === "camera" ? takePhoto : pickFiles;
     run().catch((error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that.", "error"));
   };
+  // The menu draws an icon with no color as clear. iOS lists a menu that opens upward from the bottom, so Camera goes last there to show first.
+  const attachMenu = [
+    { id: "camera", title: "Camera", image: "camera" },
+    { id: "library", title: "Photos", image: "photo" },
+    { id: "file", title: "Files", image: "paperclip" },
+    { id: "sketch", title: "Draw", image: "pencil.tip" },
+  ].map(action => ({ ...action, imageColor: colors.ink, attributes: { disabled: files.length >= MAX_FILES } }));
+  if (Platform.OS === "ios") attachMenu.reverse();
   const attachBlocked = textOnly ? textOnly : group && !allowFiles ? "Group chats take text only." : !uploadAllowed ? "Your team role doesn't allow uploads." : !canUpload ? "Your computer can't take files yet. Update Botkins there." : null;
-  const clipboardHasPicture = useClipboardImage(!attachBlocked);
   useEffect(() => {
     if (attachBlocked || files.length >= MAX_FILES) return;
     return acceptDraftAttachment(chatId, file => addFiles([file]));
@@ -1104,7 +1089,7 @@ export function Composer({
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
   // At rest, put dictation next to voice. Focusing the field reveals the model
-  // in the same slot. Dictation remains available from + with a draft.
+  // in the same slot.
   const showMic = canDictate && !focused && !value && !files.length;
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: ROW, height: ROW, borderRadius: ROW / 2, alignItems: "center", justifyContent: "center" }}>
@@ -1202,7 +1187,7 @@ export function Composer({
             style={{ flexDirection: "row", alignItems: "flex-end", display: preview ? "none" : "flex" }}
           >
             {topicChannel ? (
-              <Tap onPress={() => attachAction("mention")} feel="select" hitSlop={0} accessibilityLabel="Mention an agent"
+              <Tap onPress={mention} feel="select" hitSlop={0} accessibilityLabel="Mention an agent"
                 style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
                 <AtSign size={chrome.plusIcon} color={colors.ink2} />
               </Tap>
@@ -1213,18 +1198,7 @@ export function Composer({
             ) : (
               <MenuView
                 title={files.length >= MAX_FILES ? "Up to " + MAX_FILES + " files" : undefined}
-                actions={[
-                  { id: "camera", title: "Take photo", image: "camera", attributes: { disabled: files.length >= MAX_FILES } },
-                  { id: "library", title: "Photo library", image: "photo", attributes: { disabled: files.length >= MAX_FILES } },
-                  { id: "file", title: "Choose files", image: "folder", attributes: { disabled: files.length >= MAX_FILES } },
-                  { id: "sketch", title: "Draw a sketch", image: "pencil.tip", attributes: { disabled: files.length >= MAX_FILES } },
-                  ...(onShareScreen ? [{ id: "share-screen", title: "Share screen", image: "rectangle.on.rectangle" }] : []),
-                  ...(canDictate && !showMic ? [{ id: "dictate", title: "Dictate a message", image: "mic" }] : []),
-                  { id: "mention", title: "Mention someone or a file", image: "at" },
-                  ...(botId ? [{ id: "tools", title: "Skills and tools", image: "sparkles" }] : []),
-                  // Only while the clipboard holds a picture.
-                  ...(showPasteRow(clipboardHasPicture, attachBlocked) ? [{ id: "paste", title: "Paste", subtitle: "The picture you copied", image: "doc.on.clipboard", attributes: { disabled: files.length >= MAX_FILES } }] : []),
-                ]}
+                actions={attachMenu}
                 onPressAction={({ nativeEvent }) => attachAction(nativeEvent.event)}
               >
                 {plus}

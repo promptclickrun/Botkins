@@ -7,7 +7,7 @@ import {showToast} from '@/state/store';
 
 type Target = { host: string; chatId: string; botId: string };
 
-/** Share one entry action between the attachment picker and the large voice dock. */
+/** The voice dock's action to share this phone's screen with the chat's bot. */
 export function useScreenAction(target: Target | undefined) {
   const [available, ready] = useState<ScreenCapabilities>();
   const active = useAssist(s => s.active);

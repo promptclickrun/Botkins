@@ -141,6 +141,9 @@ export function foldGap(shape: Shape): number {
   return shape.pose === "book" && shape.fold ? shape.fold.width : 0;
 }
 
+/** The gap iOS leaves under the tabs in the iPhone Duo's rail, on both displays. */
+export const RAIL_BOTTOM = 24;
+
 /**
  * The room under a chat's message box while the keyboard is down, from the bottom of the screen.
  *
@@ -151,8 +154,11 @@ export function foldGap(shape: Shape): number {
  *
  * A chat on a page of its own: the message box brings `pad` of space under itself, and that space
  * sits inside the home indicator's room, so the box rests just clear of the indicator.
+ *
+ * Beside the iPhone Duo's rail (`rail`) the box lines up with the rail's tabs, on either kind of page.
  */
-export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boolean; nativeTabInset: boolean; pad: number }): number {
+export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boolean; nativeTabInset: boolean; pad: number; rail?: boolean }): number {
+  if (input.rail) return RAIL_BOTTOM - dockGap(input.pane, input.pad);
   if (!input.pane) return Math.max(0, input.bottom - input.pad);
   return input.bottom + (input.nativeTabInset ? 0 : input.tabRoom);
 }

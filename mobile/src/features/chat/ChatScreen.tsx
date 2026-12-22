@@ -1500,7 +1500,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   // The composer rides the keyboard; with the keyboard down it clears the home indicator.
   const keyboard = useReanimatedKeyboardAnimation();
   // The room under the message box: the tab bar's for a chat in a tab, the home indicator's on a page (chatDockRoom has why).
-  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad && !shape.phoneDock, pad: space.sm });
+  const bottomInset = chatDockRoom({ bottom: insets.bottom, tabRoom: shape.tabRoom, pane: !!paneId, nativeTabInset: Platform.OS === "ios" && !Platform.isPad && !shape.phoneDock, pad: space.sm, rail: shape.duo && !!shape.rail });
   const spacer = useAnimatedStyle(() => ({ height: Math.max(Math.abs(keyboard.height.value), bottomInset) }));
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -1586,9 +1586,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const [pillHeight, setPillHeight] = useState(44);
   const [titleRowWidth, setTitleRowWidth] = useState(0);
   const individual = !!bot && !group && !projectChat;
-  const corners = chatHeaderEdges(box, shape.duo && !sheet, !paneId && !sheet);
-  const inset = sheet ? 0 : rowTop(insets.top) + corners.top;
+  const corners = chatHeaderEdges(box, shape.duo && !sheet);
+  const inset = sheet ? 0 : rowTop(insets.top + corners.top);
   const inlineHeader = individual || !!paneId || !!sheet || shape.duo;
+  // Every chat on iPhone Duo has the landing chat's header: glass on the buttons, nothing behind the title.
+  const floating = shape.duo && !sheet;
   const topBar = individual ? inset + (paneBar || 50) + space.xs : inlineHeader ? paneBar : 0;
   const threadsButton = onList && <ThreadsToggleButton compact={compact} listShown={listShown} onList={() => {
     if (selected) closeWork();
@@ -1655,7 +1657,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
   const collapseViews = spare < 44 + (showGoal ? 44 : 0) + (meter ? 44 : 0);
   const menu = chatMenu(compactSheet, collapseViews, fit.overflow);
   // The Inbox sheet and native Liquid Glass headers already supply the background.
-  const groupMenu = (controls: ReactNode) => goalButton && !sheet && (bar || paneId || !hasGlass()) ? (
+  const groupMenu = (controls: ReactNode) => goalButton && !sheet && !floating && (bar || paneId || !hasGlass()) ? (
     <Glass style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.pill }}>{controls}</Glass>
   ) : controls;
   const barEnd = (
@@ -1672,6 +1674,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     status: chat.main ? "Main chat" : chat.title || model.name, state: headerAvatarState, docked,
     todos: todoButton, agents: agentsButton,
     meter: bar ? null : meter, goal: goalButton, views: headerAction, menu: chatMenu, onHeight: setPaneBar, dismiss: dismissRail, draft: draftStore,
+    ...(floating && { floating }),
   };
   const header = individual && bot ? (
     <View pointerEvents="box-none" style={{ position: "absolute", top: inset, left: paneId || shape.duo ? corners.left : insets.left, right: paneId || shape.duo ? corners.right : insets.right, zIndex: 2 }}>
@@ -1685,14 +1688,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
     <View onLayout={event => setPaneBar(Math.ceil(event.nativeEvent.layout.height))} style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
       {sheet.header(<ChatTitleRow title={title} onWidth={setTitleRowWidth}>{barEnd}</ChatTitleRow>)}
     </View>
-  ) : paneId || shape.duo ? (
+  ) : floating ? (
+    <View pointerEvents="box-none" onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={{
+      position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: inset, paddingBottom: space.xs,
+      paddingLeft: corners.left + space.sm, paddingRight: corners.right + space.sm,
+    }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 50, paddingHorizontal: space.xs }}>
+        <Glass style={{ flexDirection: "row", borderRadius: radius.pill }}>
+          {paneId ? threadsButton : <IconButton icon={ChevronLeft} size={44} label="Back" onPress={leave} />}
+        </Glass>
+        <ChatTitleRow title={title} gap={space.sm} onWidth={setTitleRowWidth}><Glass style={{ borderRadius: radius.pill }}>{barEnd}</Glass></ChatTitleRow>
+      </View>
+    </View>
+  ) : paneId ? (
     <View onLayout={(event) => setPaneBar(Math.round(event.nativeEvent.layout.height))} style={{
       position: "absolute", top: 0, left: 0, right: 0, zIndex: 2, paddingTop: inset,
       paddingLeft: corners.left, paddingRight: corners.right,
       paddingBottom: space.xs, backgroundColor: colors.canvas, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line,
     }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: onList ? space.sm : space.lg, paddingRight: space.sm }}>
-          {paneId ? threadsButton : <IconButton icon={ChevronLeft} size={44} label="Back" onPress={leave} />}
+          {threadsButton}
           <ChatTitleRow title={title} gap={space.sm} onWidth={setTitleRowWidth}>{barEnd}</ChatTitleRow>
         </View>
     </View>
@@ -1801,7 +1816,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
         </View>
         {viewsOpen && <Tap accessibilityLabel="Dismiss chat views" hitSlop={0} feel="none" sink={1}
           style={StyleSheet.absoluteFill} onPress={() => setViewsOpen(false)} />}
-        {(individual || sheet) && <Frost edge="top" veilOnly whole={Math.max(0, topBar - 20)} end={topBar} />}
+        {(individual || sheet || floating) && <Frost edge="top" veilOnly whole={Math.max(0, topBar - 20)} end={topBar} />}
         {inlineHeader && header}
         <Animated.View onLayout={(event) => setBanners(Math.round(event.nativeEvent.layout.height))} style={[{ position: "absolute", top: topBar, left: 0, right: 0 }, individual && followHeader]}>
           {viewsOpen && (
@@ -1884,7 +1899,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, l
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
                   {!docked && <ComposerWithDraft
                     key={chatId}
-                    onShareScreen={screenAction && !screenAction.sharing ? screenAction.onPress : undefined}
                     coveredByDecision={!!openRequest}
                     dictationHost={focused && shown && (sheet?.live ?? true) && chatUncovered && online && canChat && picker.live && picker.voice && !talking && !calling ? planHost : undefined}
                     chatId={chatId}

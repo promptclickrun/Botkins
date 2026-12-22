@@ -28,15 +28,15 @@ export function safeRect({ width, height, insets, shape, bounds }: WindowBox): R
   return r;
 }
 
-/** The cover can report zero at its top strip. The inner display needs only the measured
- * safe area: horizontal corner adaptation already keeps the menu off its rounded edge. */
-export function chatHeaderEdges(box: WindowBox, duo: boolean, pushed = false) {
+/** What to add to the reported insets for a chat's header. With a rail, showing a chat's Touch Bar
+ * items reveals the navigation bar and iOS adds about 22 points to the safe top, though nothing is
+ * drawn there. Drop that top, so the header rests in one place in every chat. Only a camera moves it. */
+export function chatHeaderEdges(box: WindowBox, duo: boolean) {
   if (!duo) return { top: 0, left: 0, right: 0 };
-  const { width, height, insets, shape } = box;
-  const cover = pushed && shape.rail && height > width && !shape.wide;
-  const safe = safeRect(box);
+  const { width, insets, shape } = box;
+  const safe = safeRect(shape.rail ? { ...box, insets: { ...insets, top: 0 } } : box);
   return {
-    top: Math.max(safe.y, cover ? 24 : 0) - insets.top,
+    top: safe.y - insets.top,
     left: safe.x - insets.left,
     right: Math.max(0, width - safe.x - safe.width - insets.right),
   };

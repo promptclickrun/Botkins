@@ -172,7 +172,7 @@ function loadComposer(overrides: {
     "./rail": rail,
     "./native": { documentPickerModule: () => null, imagePickerModule: () => overrides.picker ?? null, NEEDS_UPDATE: "" },
     // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
-    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
+    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children },
     "./Suggestions": {
       botOptions: () => [],
       findTrigger: compose.findTrigger,
@@ -198,22 +198,19 @@ function loadComposer(overrides: {
   return { ComposerMod, hapticCalls, drafts: split.drafts };
 }
 
-test("Share screen lives in Attachments after sketch and does not pick, upload or send a file", async t => {
-  const share = t.mock.fn();
-  const upload = t.mock.fn(async () => ({ path: "unexpected" }));
-  const { ComposerMod } = loadComposer({ upload });
-  const props = { chatId: "screen", bots: new Map(), model: { name: "Model" }, value: "draft", onChange() {},
-    inputRef: createRef(), onSend: t.mock.fn(), keyboardProgress: { value: 0 } };
-  const tree = await mount(el(ComposerMod.Composer, { ...props, onShareScreen: share }));
-  t.after(tree.unmount);
-  const menu = () => tree.root.root.findByType("MenuView" as never).props;
-  assert.deepEqual(menu().actions.map((a: { title: string }) => a.title), ["Take photo", "Photo library", "Choose files", "Draw a sketch", "Share screen", "Mention someone or a file"]);
-  await act(async () => menu().onPressAction({ nativeEvent: { event: "share-screen" } }));
-  assert.equal(share.mock.callCount(), 1);
-  assert.equal(upload.mock.callCount(), 0);
-  assert.equal(props.onSend.mock.callCount(), 0);
-  await act(async () => tree.root.update(el(ComposerMod.Composer, props)));
-  assert.equal(menu().actions.some((a: { id: string }) => a.id === "share-screen"), false);
+test("the attach menu holds only Camera, Photos, Files and Draw, with visible icons and Camera on top", async t => {
+  for (const platform of ["ios", "android"]) {
+    const { ComposerMod } = loadComposer({ platform });
+    const tree = await mount(el(ComposerMod.Composer, { chatId: "attach", botId: "pip", dictationHost: "mac", bots: new Map(), model: { name: "Model" },
+      value: "draft", onChange() {}, inputRef: createRef(), onSend: t.mock.fn(), keyboardProgress: { value: 0 } }));
+    t.after(tree.unmount);
+    const { actions } = tree.root.root.findByType("MenuView" as never).props;
+    assert.ok(actions.every((a: { imageColor?: string }) => a.imageColor), "an unset color draws a clear icon");
+    const rows = actions.map((a: { title: string; image: string }) => [a.title, a.image]);
+    // iOS lists a menu that opens upward from the bottom.
+    assert.deepEqual(platform === "ios" ? rows.reverse() : rows,
+      [["Camera", "camera"], ["Photos", "photo"], ["Files", "paperclip"], ["Draw", "pencil.tip"]]);
+  }
 });
 
 test("Photo library sends a photo, video and animated GIF together and restores the files if send fails", async t => {
@@ -252,8 +249,7 @@ test("Photo library sends a photo, video and animated GIF together and restores 
   await open("sketch");
   await act(async () => screen.root.root.findByType("SketchSheet" as never).props.onAdd("file:///Sketch.png"));
   const actions = menu().actions as { id: string; attributes?: { disabled: boolean } }[];
-  assert.deepEqual(actions.filter(action => action.attributes?.disabled).map(action => action.id), ["camera", "library", "file", "sketch"]);
-  assert.ok(actions.some(action => action.id === "mention" && !action.attributes?.disabled));
+  assert.ok(actions.every(action => action.attributes?.disabled));
   assert.equal(drafts.get("gif").files.length, 4);
 });
 
@@ -1435,18 +1431,14 @@ test("the microphone drafts speech, handles corrections and cancels cleanly on d
   assert.equal(recognizer.start.mock.callCount(), 3, "no microphone after leaving during the permission prompt");
 });
 
-test("the plus menu opens mention and skill pickers without replacing the draft", async t => {
+test("a channel's @ button opens the mention picker without replacing the draft", async t => {
   const { ComposerMod } = loadComposer();
   const onChange = t.mock.fn();
   const onSend = t.mock.fn();
-  const screen = await mount(el(ComposerMod.Composer, { chatId: "helpers", botId: "pip", bots: new Map(), model: { name: "Model" },
+  const screen = await mount(el(ComposerMod.Composer, { chatId: "helpers", botId: "pip", topicChannel: true, bots: new Map(), model: { name: "Model" },
     value: "Please review", onChange, inputRef: createRef(), onSend, keyboardProgress: { value: 0 } }));
   t.after(screen.unmount);
-  const menu = screen.root.root.findByType("MenuView" as never).props;
-  for (const event of ["mention", "tools"]) {
-    assert.ok(menu.actions.some((a: { id: string }) => a.id === event));
-    await act(async () => menu.onPressAction({ nativeEvent: { event } }));
-  }
-  assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Please review @", "Please review /"]);
+  await act(async () => screen.root.root.find(n => n.props.accessibilityLabel === "Mention an agent" && !!n.props.onPress).props.onPress());
+  assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Please review @"]);
   assert.equal(onSend.mock.callCount(), 0);
 });
