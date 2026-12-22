@@ -16,6 +16,7 @@ import {
   edgeStripHitSlop,
   isInAndroidInnerBand,
 } from "../src/ui/edgeSwipe";
+import { initialForwardHistoryState, reduceForwardHistory, snapshotFromRootState } from "../src/state/forwardHistoryLogic";
 import { mount, phoneModule } from "./render-phone";
 
 const load = createRequire(__filename);
@@ -397,8 +398,8 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     const rn = makeRN({ width: 390, height: 844, os: opts.os, rtl: opts.rtl });
     const actions: string[] = [];
     const routes = opts.canGoBack
-      ? [{ key: "t", name: "(tabs)" }, { key: "c", name: "chat/[id]", params: { id: "c", sheet: opts.sheet ? "1" : undefined } }]
-      : [{ key: "t", name: "(tabs)" }];
+      ? [{ key: "t", name: "face" }, { key: "c", name: "chat/[id]", params: { id: "c", sheet: opts.sheet ? "1" : undefined } }]
+      : [{ key: "t", name: "face" }];
 
     const mod = phoneModuleForPlatform("../src/ui/EdgeSwipeHost", opts.os, {
       "react-native": rn,
@@ -470,6 +471,18 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   });
   assert.deepEqual(rootIos.actions, ["open-leading", "forward"]);
   await rootIos.unmount();
+
+  // Home > chat > Back: Home is on top with the chat ahead of it, and the forward swipe reopens it.
+  const home = { key: "t", name: "face" };
+  const visit = (...over: { key: string; name: string; params?: object }[]) => snapshotFromRootState({ index: over.length, routes: [home, ...over] } as never)!;
+  const history = [visit(), visit({ key: "c", name: "chat/[id]", params: { id: "c" } }), visit()].reduce(reduceForwardHistory, initialForwardHistoryState());
+  assert.deepEqual(history.stack.map((entry) => entry.href), ["/chat/c"]);
+  const onHome = await runScenario({ os: "ios", canGoBack: false, hasLeading: false, hasTrailing: false, canGoForward: history.stack.length > 0 });
+  assert.equal(onHome.trailingPan.enabled, true, "Home is a page, not a sheet");
+  assert.equal(onHome.leadingPan.enabled, false, "nothing is behind Home");
+  await act(async () => onHome.trailingPan.onDeactivate?.({ canceled: false, translationX: -72, translationY: 0, velocityX: -100, velocityY: 0 }));
+  assert.deepEqual(onHome.actions, ["forward"]);
+  await onHome.unmount();
 
   // 2. iOS pushed screen leaves leading edge DISABLED for native react-native-screens pop; trailing opens side pane.
   const pushedIos = await runScenario({ os: "ios", canGoBack: true, hasLeading: true, hasTrailing: true, canGoForward: true });

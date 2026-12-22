@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams } from "expo-router";
 import { LayoutGrid } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { HeaderHeightContext } from "expo-router/react-navigation";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { FlatList, type ListViewToken, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { searchToolkits } from "@/composio/catalog";
@@ -25,6 +26,9 @@ export default function Category() {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
+  // Over a backdrop the header is see-through and lies on the page, so the list starts under it, as in Page.
+  const headerHeight = useContext(HeaderHeightContext) ?? 0;
+  const top = hasBackdrop ? headerHeight : 0;
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const catalog = useComposio((state) => state.catalog);
@@ -62,7 +66,7 @@ export default function Category() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
+    <View style={{ flex: 1, paddingTop: top, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       <Stack.Screen options={{ title }} />
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       <FlatList
@@ -77,7 +81,7 @@ export default function Category() {
         initialNumToRender={14}
         maxToRenderPerBatch={16}
         windowSize={9}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}

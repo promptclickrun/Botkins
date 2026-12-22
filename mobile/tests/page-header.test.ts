@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createContext, createElement as el, useImperativeHandle } from "react";
 import { mount, phoneModule } from "./render-phone";
@@ -116,4 +117,53 @@ test("the stack's header draws a page's own title, buttons and Cancel in place o
   assert.equal(editor.root.root.findAllByType("IconButton").length, 0);
   assert.equal(editor.root.root.findAllByType("Cancel").length, 1);
   assert.equal(editor.root.root.findAllByType("Picker").length, 1);
+});
+
+for (const [backdrop, room] of [["mesh", 103], ["clean", 0]] as const) test(`${backdrop} backdrop: a category's search field and first rows start under the header`, async t => {
+  const { default: Category } = phoneModule("../src/features/market/Category", {
+    "expo-router": { Stack: { Screen: "NativeOptions" }, useLocalSearchParams: () => ({ id: "all" }) },
+    "expo-router/react-navigation": { HeaderHeightContext: createContext(103) },
+    "lucide-react-native": {}, "react-native": { FlatList: "List", View: "View" },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34 }) },
+    "@/composio/catalog": { searchToolkits: (all: unknown[]) => all },
+    "@/composio/store": { useComposio: Object.assign((pick: (state: object) => unknown) => pick({ catalog: { categories: [], toolkits: [{ slug: "a" }] } }), { getState: () => ({ boot() {} }) }) },
+    "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ backdrop }) },
+    "@/ui": { BackdropLayer: "Backdrop", EmptyState: "Empty", T: "Text", space: { sm: 8, xl: 20, xxl: 24 }, useTheme: () => ({ colors: {} }) },
+    "./parts": { ListCell: "Cell", RowSkeleton: "Skeleton", SearchField: "SearchField" },
+  });
+  const screen = await mount(el(Category));
+  t.after(screen.unmount);
+  const frame = screen.root.root.findAllByType("View")[0];
+  assert.equal(frame.props.style.paddingTop, room);
+  // The list itself starts there, so rows never scroll up behind the see-through title.
+  assert.equal(frame.findByType("List").props.contentInsetAdjustmentBehavior, "never");
+});
+
+test("New flow draws its own header in every state, on a route that adds no second one", async t => {
+  for (const [name, can, saved] of [["choices", true, false], ["saving", true, true], ["not allowed", false, false]] as const) {
+    const { NewFlow } = phoneModule("../src/features/workflows/NewFlow", {
+      "expo-router": { router: {} }, "lucide-react-native": {}, "react-native": { View: "View" },
+      "@/features/face/FacePage": { FacePage: "FacePage" }, "@/features/face/tokens": { useFaceType: () => ({}) },
+      "@/state/hooks": { useBots: () => [{ id: "b", name: "Harper" }], useChats: () => [], useCan: () => can },
+      "@/state/link": { api: { workflowCreate: () => new Promise(() => {}) }, attempt: (made: unknown) => made },
+      "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },
+      "@/state/unified": {}, "@/ui": { Loading: "Loading", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
+      "./AskBot": { AskBot: "AskBot" }, "./flowKit": { BotPicker: "BotPicker", Heading: "Heading", useFlowColors: () => ({}), useHairline: () => ({}) },
+    });
+    const screen = await mount(el(NewFlow));
+    t.after(screen.unmount);
+    if (saved) await act(async () => screen.root.root.findAllByType("Tap").at(-1)!.props.onPress());
+    const pages = screen.root.root.findAllByType("FacePage");
+    assert.deepEqual(pages.map(node => node.props.title), ["New flow"], name);
+    assert.equal(pages[0].findAllByType("Loading").length, saved ? 1 : 0, name);
+  }
+  const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /const destination = \{[^;]*headerShown: false/);
+  for (const route of ["workflow/[id]", "workflow/edit", "routine/[id]"]) assert.ok(layout.includes(`name="${route}" options={destination}`), route);
+});
+
+test("no screen leaves its top to the system, which cannot see the stack's own header", () => {
+  const src = new URL("../src/", import.meta.url);
+  const files = readdirSync(src, { recursive: true }).map(String).filter(file => file.endsWith(".tsx"));
+  assert.deepEqual(files.filter(file => readFileSync(new URL(file, src), "utf8").includes('contentInsetAdjustmentBehavior="automatic"')), []);
 });
