@@ -29,6 +29,8 @@ import {
   Store,
   X,
   ShieldCheck,
+  Menu,
+  Sparkles,
 } from "lucide-react";
 import { useAssignment, AssignmentControls } from "./desk/Assignment";
 import { ViewSwitch, Wordmark, type Destination } from "./desk/Navigation";
@@ -39,7 +41,15 @@ import Inbox from "./InboxPage";
 import { inboxNeeds, visibleInboxNeeds } from "./inboxQueue";
 import { useInboxDay } from "./useInboxDay";
 import { useInboxDismissals } from "./useInboxDismissals";
-import { readStartScreen } from "./startScreen";
+import { readStartScreen, START_SCREEN_EVENT } from "./startScreen";
+import FaceHome, { type FaceEntry } from "./face/FaceHome";
+import FaceMenu, { type FacePlace } from "./face/FaceMenu";
+import FaceProfile from "./face/FaceProfile";
+import { faceColors, faceStatus, homePose, modelFamily, type FaceActivity } from "./face/faceModel";
+import { flyHome, flyIntoChat, flyToProfile } from "./face/faceMotion";
+import { lookOf, colorOf, type AvatarState } from "./botkins";
+import { FaceEscape, faceVars } from "./face/FaceChat";
+import "./face/face.css";
 import InboxSheet from "./InboxSheet";
 import { inboxBots, inboxMain, inboxSession, inboxThreadSession } from "./inboxView";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
@@ -67,7 +77,7 @@ import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
 import { BotsSection, ChatListColumn, ChatsPage, HomePage, type PageActions, type WorkerLinks } from "./Pages";
-import { BotRow } from "./BotRow";
+import { BotRow, rowBots } from "./BotRow";
 import { FoldSide, SideColumn, WorkColumn, type SideColumnResize, type WorkPlace } from "./SideColumn";
 import { autoCompactSide, clampSideColumnWidth, maxSideColumnWidth } from "./sideColumnWidth";
 import { storageKey } from "./storage";
@@ -308,7 +318,17 @@ function App() {
     const timer = window.setTimeout(() => warmMarketCache(state), 2500);
     return () => window.clearTimeout(timer);
   }, [marketHostKey]);
-  const [startScreen] = useState(readStartScreen);
+  const [startScreen, setStartScreen] = useState(readStartScreen);
+  // Preferences can switch to or from Face while the window is open (src/startScreen.ts).
+  useEffect(() => {
+    const changed = () => setStartScreen(readStartScreen());
+    window.addEventListener(START_SCREEN_EVENT, changed);
+    return () => window.removeEventListener(START_SCREEN_EVENT, changed);
+  }, []);
+  // Face (src/face): the menu sheet and the profile sheet, each with what opened it for focus.
+  const [faceMenu, setFaceMenu] = useState<{ trigger: HTMLElement | null } | null>(null);
+  const [faceProfile, setFaceProfile] = useState<{ botId: string; from: "home" | "chat"; trigger: HTMLElement | null } | null>(null);
+  const [faceReturn, setFaceReturn] = useState<{ botId: string; n: number }>();
   const [page, setPage] = useState<Page>(() => startScreen === "inbox" ? "Inbox" : "Home");
   const [studioRequest, setStudioRequest] = useState<{ chatId: string; session: string; panelId?: string }>();
   const lastStudio = useRef<{ chatId: string; session: string } | undefined>(undefined);
@@ -1558,6 +1578,40 @@ function App() {
   const canCreateBot = teamCan(state, "agents", "create");
   const canChat = teamCan(state, "agents", "chat");
   const canStart = teamCan(state, "chats", "create");
+  // Face (src/face): Home is a portrait of the team, and a bot's chat wears its color under a
+  // floating header. Other places keep the side menu; Face's own menu reaches the main ones.
+  const faceMode = startScreen === "face" && canViewAgents && rowBots(state).length > 0 && !hostDown;
+  const faceChatOpen = faceMode && deferredPage === "Home" && !!deferredChat && !!deferredBot && !deferredChat.topicChannel
+    && (deferredChat.botIds?.length ?? 0) <= 1 && !sheet && !workspaceProject && !deferredProfileBot;
+  const faceHomeOpen = faceMode && deferredPage === "Home" && !deferredChat && !deferredProfileBot && !mainPending;
+  const faceDark = () => document.documentElement.dataset.mode === "dark";
+  const faceColorsOf = (b: Bot) => faceColors(lookOf(b), colorOf(b));
+  const faceEntry = (b: Bot, now: number): FaceEntry => {
+    const activity = botActivity(state, b.id) as FaceActivity;
+    const unread = botUnreadChats(state.chats, b.id).length;
+    const last = state.chats.reduce((t, c) => (c.botId === b.id && c.time > t ? c.time : t), 0) || undefined;
+    const status = faceStatus(activity, unread, last, now);
+    return { bot: b, colors: faceColorsOf(b), status, pose: homePose(activity, status) as AvatarState };
+  };
+  // A band opens its bot's Main chat; the face flies to the header while the chat mounts beneath.
+  const faceOpen = (b: Bot, band: HTMLElement, face: HTMLElement) => {
+    const colors = faceColorsOf(b);
+    const roster = band.closest<HTMLElement>("[data-face-roster]");
+    if (roster) flyIntoChat({ roster, band, face, fill: colors.fill, wash: faceDark() ? colors.washDark : colors.wash,
+      target: () => document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar") });
+    botChat(b, "Home");
+  };
+  // Back to Home: the chat's face returns to its band, and the band gets focus.
+  const faceGoHome = () => {
+    if (!deferredBot) return nav("Home");
+    const b = deferredBot;
+    const from = document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar");
+    const colors = faceColorsOf(b);
+    if (from) flyHome({ from, fill: colors.fill, wash: faceDark() ? colors.washDark : colors.wash,
+      band: () => document.querySelector<HTMLElement>(`[data-face-band="${CSS.escape(b.id)}"]`) });
+    setFaceReturn((r) => ({ botId: b.id, n: (r?.n ?? 0) + 1 }));
+    nav("Home");
+  };
   const placeAllowed = (place: string): boolean => {
     // The Market adds apps, bots and skills: whoever may manage plugins sees it.
     if (place === "Market") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp") || teamCan(state, "agents", "create");
@@ -1615,7 +1669,7 @@ function App() {
   // it last showed, else the primary one. With no bot to show, or no right to chat, it is the bots page.
   const goMain = () => {
     const b = state.bots.find((x) => x.id === lastMainBot.current && !x.hidden) ?? state.bots[0];
-    if (startScreen === "list") nav("Home");
+    if (startScreen === "list" || faceMode) nav("Home");
     else if (b && canStart) botChat(b);
     else nav("Home");
   };
@@ -1805,7 +1859,7 @@ function App() {
     <ThinkingAppearance.Provider value={state.settings.appearance}>
     <OpenWorkerChat.Provider value={workerOpen}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
-    <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "")} style={shellStyle} inert={modal === "settings"}>
+    <div data-page={inCanvas ? "Canvas" : deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className={"shell collapsed team-shell" + (sideShown ? " with-side" : "") + (resizingSide ? " resizing-side" : "") + (faceHomeOpen || faceChatOpen ? " face-shell" : "")} style={shellStyle} inert={modal === "settings"}>
       <aside aria-label="Side menu" inert={sheet}>
         <div className="team-head">
           {sideShown && <Wordmark />}
@@ -1998,15 +2052,31 @@ function App() {
           />
           </ProjectWorkspace>
         ) : deferredChat && deferredBot ? (
-          <div className={sheet ? "chat-with-list inbox-chat" : "chat-with-list"} role={sheet ? "dialog" : undefined}
-            aria-modal={sheet || undefined} aria-label={sheet ? (deferredChat.main ? "Main chat" : deferredChat.title || "Chat") : undefined}>
+          <div className={sheet ? "chat-with-list inbox-chat" : "chat-with-list" + (faceChatOpen ? " face-chat" : "")} role={sheet ? "dialog" : undefined}
+            aria-modal={sheet || undefined} aria-label={sheet ? (deferredChat.main ? "Main chat" : deferredChat.title || "Chat") : undefined}
+            style={faceChatOpen ? faceVars(faceColorsOf(deferredBot)) : undefined}>
+          {faceChatOpen && <FaceEscape home={faceGoHome} />}
           {sheet && <InboxSheet main={!!deferredChat.main} close={() => setChatId("")} expand={() => setSheetOrigin(origin => origin && { ...origin, full: true })} />}
           <ChatView
             {...studioProps}
             workspace={host}
             paneAsDrawer={sheet}
+            faceHead={faceChatOpen ? {
+              menu: <button type="button" className="face-round face-menu-button" aria-label="Menu" title="Menu" aria-haspopup="dialog"
+                onClick={(e) => setFaceMenu({ trigger: e.currentTarget })}><Menu size={20} aria-hidden="true" /></button>,
+              mark: (() => {
+                const choice = deferredChat.model ?? chatDefault(state.settings, deferredChat, deferredBot);
+                const label = "Model: " + modelLabel(choice, chatModels, chatProviderDefault);
+                const family = modelFamily(choice.model, choice.provider ?? chatProviderDefault);
+                const icon = family ? <ProviderIcon provider={family} size={20} /> : <Sparkles size={19} aria-hidden="true" />;
+                return teamCan(state, "agents", "manage")
+                  ? <button type="button" className="face-round face-model" aria-label={label} title={label} onClick={() => setModal("model")}>{icon}</button>
+                  : <span className="face-round face-model" role="img" aria-label={label} title={label}>{icon}</span>;
+              })(),
+              profile: (from) => setFaceProfile({ botId: deferredBot.id, from: "chat", trigger: from }),
+            } : undefined}
             row={
-              deferredPage === "Home" && collapsed && canViewAgents && !deferredChat.topicChannel && (deferredChat.botIds?.length ?? 0) <= 1 ? (
+              !faceChatOpen && deferredPage === "Home" && collapsed && canViewAgents && !deferredChat.topicChannel && (deferredChat.botIds?.length ?? 0) <= 1 ? (
                 <BotRow state={state} bot={deferredBot} face={botActivity(state, deferredBot.id)} actions={actions} canAdd={teamCan(state, "agents", "create")} />
               ) : undefined
             }
@@ -2048,6 +2118,18 @@ function App() {
             newThread={canStart ? () => void newThread(deferredBot.id).catch(fail) : undefined}
           />
           </div>
+        ) : faceHomeOpen ? (
+          <FaceHome
+            entries={rowBots(state).map((b) => faceEntry(b, Date.now()))}
+            open={faceOpen}
+            profile={(b, face) => {
+              setFaceProfile({ botId: b.id, from: "home", trigger: face.closest<HTMLElement>("[data-face-band]") });
+              flyToProfile(face, () => document.querySelector<HTMLElement>("[data-face-profile-art] .bot-avatar"));
+            }}
+            menu={(trigger) => setFaceMenu({ trigger })}
+            focusBot={faceReturn?.botId}
+            focusKey={faceReturn?.n}
+          />
         ) : deferredProfileBot ? (
           <div className="content">
             <BotProfile
@@ -2119,7 +2201,9 @@ function App() {
             {deferredPage === "Bots" && (
               <div className="page home-page" role="region" aria-label="All bots">
                 <div className="inbox-directory-head">
-                  <button type="button" className="link-button" onClick={() => nav("Inbox")}><ChevronLeft size={16} />Back to Inbox</button>
+                  {faceMode
+                    ? <button type="button" className="link-button" onClick={() => nav("Home")}><ChevronLeft size={16} />Back to Home</button>
+                    : <button type="button" className="link-button" onClick={() => nav("Inbox")}><ChevronLeft size={16} />Back to Inbox</button>}
                   {canCreateBot && <button type="button" className="btn primary" onClick={actions.addBot}><UserPlus size={16} />New bot</button>}
                 </div>
                 {canViewAgents && state.bots.length ? <BotsSection state={state} actions={actions} className="main-column" /> : <p>No bots available.</p>}
@@ -2227,6 +2311,42 @@ function App() {
           </div>
         )}
       </main>
+      {faceMode && faceMenu && (
+        <FaceMenu
+          places={{
+            ...(canViewAgents && { Bots: () => nav("Bots") }),
+            ...(placeAllowed("Chats") && { Channels: () => nav("Chats") }),
+            ...(placeAllowed("Routines") && { Flows: () => routines() }),
+            ...(placeAllowed("Market") && { Marketplace: () => nav("Market") }),
+            Settings: () => settings("Overview"),
+          } satisfies Partial<Record<FacePlace, () => void>>}
+          home={faceHomeOpen ? undefined : faceChatOpen ? faceGoHome : () => nav("Home")}
+          close={() => setFaceMenu(null)}
+          returnFocus={faceMenu.trigger}
+        />
+      )}
+      {faceMode && faceProfile && (() => {
+        const b = state.bots.find((x) => x.id === faceProfile.botId);
+        if (!b) return null;
+        const entry = faceEntry(b, Date.now());
+        const close = () => setFaceProfile(null);
+        return (
+          <FaceProfile
+            key={b.id}
+            state={state}
+            bot={b}
+            colors={entry.colors}
+            status={entry.status}
+            pose={entry.pose}
+            close={close}
+            returnFocus={faceProfile.trigger}
+            openChat={faceProfile.from === "home" ? () => { close(); botChat(b, "Home"); } : undefined}
+            edit={canViewAgents ? () => { close(); botPage(b.id); } : undefined}
+            defaults={teamCan(state, "agents", "manage") ? () => { close(); settings("Bot", b.id); } : undefined}
+            activity={placeAllowed("Activity") ? () => { close(); nav("Activity"); } : undefined}
+          />
+        );
+      })()}
       {paletteSource && (
         <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}

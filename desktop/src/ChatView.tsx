@@ -448,7 +448,14 @@ function ChatViewBody({
   workspaceNavigation,
   studioRequest,
   studioOpened,
+  faceHead,
 }: {
+  /**
+   * Face (src/face): a bot's Main chat opened from Face Home. The header floats over the wash with
+   * the menu at the leading edge, the live face centered (it opens the bot's profile) and the
+   * model's family mark trailing, before the chat's own tools.
+   */
+  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void };
   workspaceNavigation?: ReactNode;
   studioRequest?: { chatId: string; panelId?: string };
   studioOpened?: (id: string) => void;
@@ -2285,7 +2292,8 @@ function ChatViewBody({
       {/* The header keeps what a person reaches for in every chat: the chat list (or back), who
           this is with one line of status, the project, a context ring, the side pane and the ⋯
           menu. Details keeps its own model and context controls. */}
-      <div className={"chathead" + (row ? " with-row" : "")}>
+      <div className={"chathead" + (row ? " with-row" : "") + (faceHead ? " face-head" : "")}>
+        {faceHead?.menu}
         {(backToInbox || (!chat.main && !paneAsDrawer)) && (
           <button className="chathead-back" aria-label={backToInbox ? "Back to Inbox" : "Back to threads"} title={backToInbox ? "Back to Inbox" : "Back to threads"} onClick={back}>
             <ArrowLeft size={18} />
@@ -2297,6 +2305,11 @@ function ChatViewBody({
               <BotAvatar key={m.id} bot={m} state={botActivity(state, m.id)} size={28} animated />
             ))}
           </span>
+        ) : faceHead ? (
+          <button type="button" className="face-head-avatar" data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
+            onClick={(event) => faceHead.profile(event.currentTarget)}>
+            <BotAvatar bot={bot} state={face} size={60} animated />
+          </button>
         ) : (
           <BotAvatar bot={bot} state={face} size={row ? 32 : 40} animated />
         )}
@@ -2316,6 +2329,7 @@ function ChatViewBody({
           </small>
         </div>}
         <div className="chathead-tools">
+          {faceHead?.mark}
           {project && (!paneAsDrawer || project.folder) && (
             <div className="project-tag">
               {!paneAsDrawer && <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>

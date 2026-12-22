@@ -1,0 +1,883 @@
+/*
+ * Face (Botkins Face design kit 1.0). Home is a full-window team portrait; a face opens its bot's
+ * Main chat, and the bot's color follows it there as the ambient wash. Tokens: source/tokens.json.
+ * Every loop and transition stops for Reduce Motion; the screens then crossfade in 100 ms.
+ */
+@font-face {
+  font-family: "Gabarito";
+  src: url("../fonts/Gabarito.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  --face-display: "Gabarito", var(--font-display, system-ui);
+  --face-ease: cubic-bezier(.2, .8, .22, 1);
+}
+
+/* ---- The shell gives Face the whole window ------------------------------------------------- */
+:root .shell.face-shell,
+:root .shell.face-shell.collapsed,
+:root .shell.face-shell.collapsed.with-side {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shell.face-shell > aside {
+  display: none;
+}
+:root .shell.face-shell > main,
+:root[data-backdrop]:not([data-backdrop="clean"]) .shell.face-shell > main {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+/* ---- Home ---------------------------------------------------------------------------------- */
+.face-home {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  font-family: var(--face-display);
+}
+.face-home.scrolls {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.face-roster {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+.face-home.scrolls .face-roster {
+  height: auto;
+  min-height: 100%;
+}
+.face-group {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.face-home.scrolls .face-group {
+  flex: none;
+  height: max(180px, 24vh);
+}
+.face-home.scrolls .face-group:first-child {
+  height: max(300px, 46vh);
+}
+.face-home.kind-stack.scrolls .face-group {
+  height: auto;
+  min-height: 80px;
+}
+.face-cell {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 80px;
+}
+.face-home.arriving .face-cell {
+  animation: face-rise 560ms var(--face-ease) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes face-rise {
+  from { opacity: 0; transform: translateY(18px) scale(.985); }
+}
+
+.face-band {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  display: block;
+  flex: 1;
+  overflow: hidden;
+  cursor: pointer;
+  container-type: size;
+  color: var(--band-ink);
+  background: var(--band);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: filter 130ms ease;
+}
+.face-band:hover {
+  background-color: var(--band);
+  filter: saturate(1.06);
+}
+.face-band:active {
+  filter: brightness(.965) saturate(1.04);
+}
+.face-band:focus-visible {
+  outline: 3px solid var(--band-ink);
+  outline-offset: -7px;
+  border-radius: 4px;
+}
+/* Light follows the pointer across the band. */
+.face-band-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms ease;
+  background: radial-gradient(circle at calc(50% + var(--gx, 0) * 42%) calc(40% + var(--gy, 0) * 40%),
+    rgb(255 255 255 / .34), transparent 58%);
+}
+/* Decorative: it follows a mouse, so touch screens have nothing to reveal. */
+@media (hover: hover) {
+  .face-band:hover .face-band-light {
+    opacity: 1;
+  }
+}
+.face-band:focus-visible .face-band-light {
+  opacity: 1;
+}
+
+/* The face: large, partly off the band's edge, as in the kit. Its glance follows the pointer. */
+.face-art {
+  position: absolute;
+  aspect-ratio: 1;
+  pointer-events: none;
+  right: -4cqw;
+  top: 50%;
+  width: min(94cqh, 56cqw);
+  translate: calc(var(--gx, 0) * 9px) calc(-50% + var(--gy, 0) * 7px);
+  rotate: calc(var(--gx, 0) * 2.2deg);
+  transition: translate 420ms var(--face-ease), rotate 420ms var(--face-ease), scale 260ms var(--face-ease);
+}
+.face-band:hover .face-art,
+.face-band:focus-visible .face-art {
+  scale: 1.035;
+}
+.face-band:active .face-art {
+  scale: .975;
+  transition-duration: 100ms;
+}
+@container (aspect-ratio < 1.05) {
+  .face-art {
+    right: auto;
+    left: 50%;
+    top: 40%;
+    width: min(96cqw, 66cqh);
+    translate: calc(-50% + var(--gx, 0) * 9px) calc(-50% + var(--gy, 0) * 7px);
+  }
+}
+@container (aspect-ratio > 2.6) {
+  .face-art {
+    width: min(128cqh, 40cqw);
+    right: 2cqw;
+  }
+}
+.face-art .bot-avatar {
+  width: 100% !important;
+  height: 100% !important;
+}
+.face-art .botkin-typing {
+  display: none;
+}
+.face-band.hero .face-art {
+  filter: drop-shadow(0 18px 34px color-mix(in srgb, var(--band-ink) 16%, transparent));
+}
+
+.face-words {
+  position: absolute;
+  left: clamp(16px, 5.5cqw, 44px);
+  right: 40%;
+  bottom: clamp(12px, 8cqh, 46px);
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  pointer-events: none;
+  translate: calc(var(--gx, 0) * -3px) 0;
+  transition: translate 420ms var(--face-ease);
+}
+@container (aspect-ratio < 1.05) {
+  .face-words { right: 16px; }
+}
+@container (aspect-ratio > 2.6) {
+  .face-words { bottom: auto; top: 50%; translate: calc(var(--gx, 0) * -3px) -50%; }
+}
+.face-name {
+  font: 800 var(--name-size, 40px) / .95 var(--face-display);
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.face-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 560 clamp(13px, calc(var(--name-size, 40px) * .3), 22px) / 1.2 var(--face-display);
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+}
+.face-state i {
+  width: .55em;
+  height: .55em;
+  border-radius: 50%;
+  background: var(--band-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--band-ink) 16%, transparent);
+}
+
+/* Holding a band fills a hairline along its foot until the profile opens. */
+.face-hold {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--band-ink);
+  opacity: .5;
+  transform: scaleX(0);
+  transform-origin: left;
+  pointer-events: none;
+}
+.face-band[data-holding] .face-hold {
+  animation: face-hold 460ms linear 90ms forwards;
+}
+@keyframes face-hold {
+  to { transform: scaleX(1); }
+}
+
+.face-menu-trigger {
+  all: unset;
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--band-ink);
+  cursor: pointer;
+  transition: background-color 130ms ease, scale 100ms ease;
+}
+.face-menu-trigger:hover {
+  background: color-mix(in srgb, white 34%, transparent);
+}
+.face-menu-trigger:active {
+  scale: .94;
+}
+.face-menu-trigger:focus-visible {
+  outline: 3px solid var(--band-ink);
+  outline-offset: 1px;
+}
+
+/* ---- Main chat ----------------------------------------------------------------------------- */
+.chat-with-list.face-chat {
+  --face-wash-now: var(--band-wash);
+  background:
+    radial-gradient(130% 48% at 50% -8%, color-mix(in srgb, var(--band) 34%, transparent), transparent 72%),
+    var(--face-wash-now);
+}
+:root[data-mode="dark"] .chat-with-list.face-chat {
+  --face-wash-now: var(--band-wash-dark);
+  background:
+    radial-gradient(130% 48% at 50% -8%, color-mix(in srgb, var(--band) 16%, transparent), transparent 72%),
+    var(--face-wash-now);
+}
+.face-chat .conversation,
+.face-chat .chat-main {
+  background: transparent;
+}
+.face-chat .chat-main {
+  position: relative;
+}
+/* The header floats: a menu at the leading edge, the face centered, the model's family trailing. */
+.face-chat .chathead.face-head {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+.face-chat .chathead.face-head > * {
+  pointer-events: auto;
+}
+.face-head .chathead-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.face-head .face-head-avatar {
+  all: unset;
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  translate: -50% 0;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 22px;
+  cursor: pointer;
+  transition: scale 100ms ease;
+}
+.face-head .face-head-avatar:hover {
+  scale: 1.05;
+}
+.face-head .face-head-avatar:active {
+  scale: .95;
+}
+.face-head .face-head-avatar:focus-visible {
+  outline: 3px solid var(--band-ink);
+  outline-offset: 2px;
+}
+.face-head .face-head-avatar .bot-avatar {
+  width: 60px !important;
+  height: 60px !important;
+}
+.face-round {
+  all: unset;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  box-shadow: 0 1px 1px rgb(0 0 0 / .04), 0 6px 18px rgb(0 0 0 / .07), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  cursor: pointer;
+  transition: scale 100ms ease, background-color 130ms ease;
+}
+.face-round:hover {
+  background: var(--raised);
+}
+.face-round:active {
+  scale: .94;
+}
+.face-round:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.face-head .chathead-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Context and the composer's model button move: context to the profile, the model to the header. */
+.face-head .context-meter,
+.face-head .project-tag .project-label,
+.face-chat .composer-model-pick {
+  display: none;
+}
+.face-head .chathead-details > span {
+  display: none;
+}
+.face-head .chathead-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .06), inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+}
+/* Messages pass softly under the floating header rather than meeting a hard toolbar edge. */
+.face-chat .messages-wrap {
+  padding-top: 0;
+}
+.face-chat .messages-wrap .messages {
+  padding-top: 96px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
+  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px);
+}
+.face-chat .user-msg .bubble,
+.face-chat .msg.user .bubble {
+  background: color-mix(in srgb, var(--band) 55%, var(--canvas));
+  color: var(--band-ink);
+}
+:root[data-mode="dark"] .face-chat .user-msg .bubble,
+:root[data-mode="dark"] .face-chat .msg.user .bubble {
+  background: color-mix(in srgb, var(--band) 30%, var(--canvas));
+  color: var(--ink);
+}
+.face-chat .conversation {
+  animation: face-settle 420ms var(--face-ease) 160ms backwards;
+}
+@keyframes face-settle {
+  from { opacity: 0; transform: translateY(14px); }
+}
+
+/* ---- The handoff overlay (faceMotion.ts) --------------------------------------------------- */
+.face-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  pointer-events: none;
+  contain: strict;
+}
+.face-flight > * {
+  position: fixed;
+  margin: 0;
+}
+.face-flight-roster {
+  overflow: hidden;
+}
+.face-flight-roster .face-menu-trigger {
+  display: none;
+}
+.face-proxy {
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.face-proxy > * {
+  width: 100% !important;
+  height: 100% !important;
+  position: absolute !important;
+  inset: 0 !important;
+  translate: none !important;
+  rotate: none !important;
+  scale: none !important;
+  left: 0 !important;
+  top: 0 !important;
+}
+.face-proxy .bot-avatar {
+  width: 100% !important;
+  height: 100% !important;
+}
+.face-proxy .botkin-typing {
+  display: none;
+}
+
+/* ---- Menu ---------------------------------------------------------------------------------- */
+.face-menu-layer,
+.face-profile-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+}
+.face-menu-scrim,
+.face-profile-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(20 10 16 / .16);
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+  backdrop-filter: blur(6px) saturate(1.2);
+  animation: face-fade 320ms var(--face-ease) both;
+}
+.face-menu {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 12px;
+  width: min(380px, calc(100vw - 72px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 14px;
+  border-radius: 32px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raised) 84%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  backdrop-filter: blur(30px) saturate(1.7);
+  box-shadow: 0 30px 80px rgb(0 0 0 / .22), inset 0 0 0 1px color-mix(in srgb, white 40%, transparent);
+  animation: face-slide-in 320ms var(--face-ease) both;
+  font-family: var(--face-display);
+}
+:root[data-mode="dark"] .face-menu {
+  box-shadow: 0 30px 80px rgb(0 0 0 / .5), inset 0 0 0 1px var(--line);
+}
+@keyframes face-slide-in {
+  from { opacity: 0; transform: translateX(-28px) scale(.985); }
+}
+@keyframes face-fade {
+  from { opacity: 0; }
+}
+.face-menu-layer[data-closing] .face-menu {
+  animation: face-slide-out 190ms var(--face-ease) forwards;
+}
+.face-menu-layer[data-closing] .face-menu-scrim,
+.face-profile-layer[data-closing] .face-profile-scrim {
+  animation: face-fade-out 190ms ease forwards;
+}
+@keyframes face-slide-out {
+  to { opacity: 0; transform: translateX(-24px); }
+}
+@keyframes face-fade-out {
+  to { opacity: 0; }
+}
+.face-menu header {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.face-menu h2 {
+  grid-column: 2;
+  margin: 0;
+  text-align: center;
+  font: 700 16px/1 var(--face-display);
+  letter-spacing: -.01em;
+}
+.face-menu-close {
+  all: unset;
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.face-menu-close:hover,
+.face-menu-row:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.face-menu-close:focus-visible,
+.face-menu-row:focus-visible,
+.face-menu-home:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.face-menu nav {
+  display: grid;
+  gap: 2px;
+}
+.face-menu-row {
+  all: unset;
+  display: grid;
+  grid-template-columns: 28px 1fr 20px;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 12px;
+  border-radius: 18px;
+  cursor: pointer;
+  font: 760 25px/1 var(--face-display);
+  letter-spacing: -.035em;
+  animation: face-row-in 360ms var(--face-ease) both;
+  animation-delay: calc(60ms + var(--i, 0) * 32ms);
+  transition: background-color 130ms ease, translate 160ms var(--face-ease);
+}
+.face-menu-row:hover {
+  translate: 3px 0;
+}
+.face-menu-row:active {
+  scale: .985;
+}
+.face-menu-chev {
+  color: var(--muted);
+}
+@keyframes face-row-in {
+  from { opacity: 0; transform: translateX(-10px); }
+}
+.face-menu-home {
+  all: unset;
+  align-self: flex-start;
+  margin: 10px 12px 0;
+  padding: 12px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  font: 650 15px/1 var(--face-display);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  animation: face-row-in 360ms var(--face-ease) 240ms both;
+}
+.face-menu-home:hover {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+
+/* ---- Profile ------------------------------------------------------------------------------- */
+.face-profile {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(410px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 32px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--band-wash) 70%, var(--raised));
+  box-shadow: 0 30px 80px rgb(0 0 0 / .22), inset 0 0 0 1px color-mix(in srgb, white 40%, transparent);
+  overflow: hidden;
+  animation: face-sheet-in 320ms var(--face-ease) both;
+}
+:root[data-mode="dark"] .face-profile {
+  background: color-mix(in srgb, var(--band-wash-dark) 60%, var(--raised));
+  box-shadow: 0 30px 80px rgb(0 0 0 / .5), inset 0 0 0 1px var(--line);
+}
+@keyframes face-sheet-in {
+  from { opacity: 0; transform: translateX(32px) scale(.99); }
+}
+.face-profile-layer[data-closing] .face-profile {
+  animation: face-sheet-out 190ms var(--face-ease) forwards;
+}
+@keyframes face-sheet-out {
+  to { opacity: 0; transform: translateX(28px); }
+}
+@media (max-width: 640px) {
+  .face-profile {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: 86vh;
+    animation-name: face-sheet-up;
+  }
+  @keyframes face-sheet-up {
+    from { opacity: 0; transform: translateY(40px); }
+  }
+}
+.face-profile-top {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  padding: 12px 12px 0;
+  font: 650 14px/1 var(--face-display);
+  text-align: center;
+}
+.face-profile-top span {
+  grid-column: 2;
+}
+.face-profile-close {
+  all: unset;
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.face-profile-close:hover,
+.face-door:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.face-profile-close:focus-visible,
+.face-door:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.face-profile-hero {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+.face-profile-art {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+}
+.face-profile-who h2 {
+  margin: 0;
+  font: 800 30px/1 var(--face-display);
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+.face-profile-who p {
+  margin: 6px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.face-profile-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.face-profile-dot.tone-needs { background: var(--warning, #c7891a); }
+.face-profile-dot.tone-busy { background: var(--band); box-shadow: 0 0 0 3px color-mix(in srgb, var(--band) 30%, transparent); }
+.face-profile-dot.tone-answer { background: var(--success, #2f8a4c); }
+.face-profile-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 22px 22px;
+}
+.face-profile-body > section {
+  padding: 16px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+.face-profile-body > section:last-child {
+  border-bottom: 0;
+}
+.face-profile-body h3 {
+  margin: 0 0 8px;
+  font: 700 13px/1 var(--face-display);
+}
+.face-profile-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.face-ring-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.face-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 10%, transparent);
+  stroke-width: 6;
+}
+.face-ring-fill {
+  fill: none;
+  stroke: var(--band);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 26px 26px;
+  transition: stroke-dashoffset 600ms var(--face-ease);
+}
+.face-ring-row text {
+  font: 700 12px var(--face-display);
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: var(--ink);
+}
+.face-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.face-plan + .face-plan {
+  margin-top: 14px;
+}
+.face-plan-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 7px;
+  font-size: 13.5px;
+}
+.face-plan-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  overflow: hidden;
+}
+.face-plan-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--band) 78%, var(--band-ink));
+  transform-origin: left;
+  animation: face-grow 700ms var(--face-ease) 120ms backwards;
+}
+@keyframes face-grow {
+  from { transform: scaleX(0); }
+}
+.face-todos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.face-todos li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  font-size: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.face-todos li:last-child {
+  border-bottom: 0;
+}
+.face-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+}
+.face-todos li[data-status="done"] .face-check {
+  background: var(--band);
+  color: var(--band-ink);
+  box-shadow: none;
+}
+.face-todos li[data-status="done"] > span:nth-child(2) {
+  color: var(--muted);
+}
+.face-todos li[data-status="in_progress"] .face-check {
+  box-shadow: inset 0 0 0 2px var(--band-ink);
+}
+.face-profile-doors {
+  display: grid;
+  gap: 2px;
+}
+.face-door {
+  all: unset;
+  display: grid;
+  grid-template-columns: 28px 1fr 18px;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0 10px;
+  margin: 0 -10px;
+  border-radius: 16px;
+  cursor: pointer;
+}
+.face-door strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 620;
+}
+.face-door small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.face-door > svg {
+  color: var(--muted);
+}
+
+/* ---- Reduce Motion: show the settled frame, crossfade screens in 100 ms ------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .face-home,
+  .chat-with-list.face-chat {
+    animation: face-fade 100ms linear both;
+  }
+  .face-home.arriving .face-cell,
+  .face-chat .conversation,
+  .face-menu,
+  .face-menu-row,
+  .face-menu-home,
+  .face-profile,
+  .face-menu-scrim,
+  .face-profile-scrim,
+  .face-plan-bar i {
+    animation: none;
+  }
+  /* The glance never starts with Reduce Motion (FaceHome), so faces keep their resting place. */
+  .face-art,
+  .face-words,
+  .face-band,
+  .face-band-light,
+  .face-ring-fill {
+    transition: none;
+  }
+  .face-band[data-holding] .face-hold {
+    animation: none;
+    transform: scaleX(1);
+    opacity: .25;
+  }
+}

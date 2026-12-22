@@ -1,0 +1,233 @@
+// Face (src/face) in the production renderer with an isolated workspace: Home's roster, the
+// band-to-header handoff, Escape back to the same band, hold for the profile, the menu, the
+// model mark, narrow and dark windows, and Reduce Motion. No live provider is used.
+//
+//   xvfb-run -a node test/face-smoke.mjs
+//   BOTKINS_FACE_SHOTS=/tmp/face xvfb-run -a node test/face-smoke.mjs   also saves screenshots and
+//                                                                       slowed handoff frames
+import { _electron, expect } from "@playwright/test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { home } from "./welcome-helper.mjs";
+import { seedApp } from "./starter.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "botkins-face-"));
+const shots = process.env.BOTKINS_FACE_SHOTS;
+const env = { ...process.env, BOTKINS_DATA_DIR: dir };
+delete env.ELECTRON_RUN_AS_NODE;
+process.on("exit", () => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+seedApp(dir);
+const file = join(dir, "data", "workspace.json");
+const ws = JSON.parse(readFileSync(file, "utf8"));
+const now = Date.now();
+// The kit's six: each head in its original colors, so each band is its signed pair.
+const team = [
+  ["gordie", "Gordie", "mallow", "Chief of staff"],
+  ["glory", "Glory", "orbit", "Research"],
+  ["alfie", "Alfie", "clover", "Reviewer"],
+  ["proof", "Proof", "wisp", "Editor"],
+  ["chirp", "Chirp", "ripple", "Social"],
+  ["warren", "Warren", "dune", "Finance"],
+];
+ws.settings.onboarded = true;
+ws.bots = team.map(([id, name, head, role]) => ({ id, name, role, instructions: "Help " + role.toLowerCase() + ".", face: "idle", look: { head, palette: "original" } }));
+ws.chats = [];
+ws.runs = [];
+const chat = (botId, title, time, messages, extra = {}) => {
+  const id = randomUUID();
+  const runId = randomUUID();
+  ws.chats.push({ id, botId, title, time, established: true, ...extra,
+    messages: messages.map(([role, text]) => ({ role, runId, text })) });
+  ws.runs.push({ id: runId, chatId: id, title, time, status: "Completed", detail: "" });
+  return { id, runId };
+};
+chat("gordie", "Main", now - 4 * 60_000, [
+  ["user", "What’s on for tomorrow?"],
+  ["assistant", "Three things. The Fieldnotes issue goes to Proof at 10, Glory’s island research lands by noon, and Warren wants a yes on the studio invoice.\n\nWant me to block an hour after lunch for the issue?"],
+  ["user", "Yes, and remind me about the invoice at 4."],
+  ["assistant", "Done. Lunch is protected, the issue hour is on your calendar, and I’ll nudge you about Warren’s invoice at 4."],
+], { main: true });
+const working = chat("glory", "Island sources", now - 60_000, [["user", "Check the ferry times to Kalsoy."]]);
+ws.runs.find((r) => r.id === working.runId).status = "Working";
+chat("alfie", "Review the draft", now - 20 * 60_000, [["user", "Review the draft."], ["assistant", "Two notes on the opening."]], { unread: true });
+chat("proof", "Copy edit", now - 2 * 24 * 60 * 60_000, [["user", "Copy edit the intro."], ["assistant", "Done."]]);
+chat("chirp", "Launch post", now - 40 * 60_000, [["user", "Draft the launch post."], ["assistant", "Here it is."]]);
+chat("warren", "Invoice", now - 30 * 60_000, [["user", "Is the invoice right?"], ["assistant", "It is."]]);
+writeFileSync(file, JSON.stringify(ws));
+
+const app = await _electron.launch({ args: ["."], env });
+let page;
+const errors = [];
+const resize = (w, h) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h]);
+const shot = async (name, settle = 420) => {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.waitForTimeout(settle);
+  await page.screenshot({ path: join(shots, name + ".png") });
+};
+const bands = () => page.locator("[data-face-band]");
+const band = (name) => page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) });
+const flights = () => page.locator(".face-flight");
+
+/** Plays the next handoff at a tenth of its speed and saves frames of it, for the motion capture. */
+async function film(name, act, frames = 34) {
+  if (!shots) return act();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+  const out = join(shots, name);
+  mkdirSync(out, { recursive: true });
+  await page.screenshot({ path: join(out, "000.png") });
+  await act();
+  for (let i = 1; i <= frames; i++) await page.screenshot({ path: join(out, String(i).padStart(3, "0") + ".png") });
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+  await cdp.detach();
+}
+
+try {
+  page = await home(app);
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await resize(1440, 900);
+  await page.evaluate(async () => {
+    await window.botkins.setPreferences({ appearance: { theme: "light" } });
+    localStorage.setItem("botkins.startScreen.v1", "face");
+  });
+  await page.reload();
+
+  // Home: one band per bot, in the person's order, primary first, each with its state.
+  await page.locator(".face-home").waitFor();
+  await expect(bands()).toHaveCount(6);
+  assert.deepEqual(await page.locator(".face-name").allTextContents(), team.map((t) => t[1]));
+  await expect(page.locator(".shell.face-shell")).toHaveCount(1);
+  await expect(page.locator(".shell > aside")).toBeHidden();
+  await expect(band("Gordie")).toHaveAttribute("aria-label", /^Gordie, /);
+  await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Has an answer");
+  await expect(band("Proof")).toHaveAttribute("aria-label", "Proof, Asleep");
+  await expect(band("Gordie")).toHaveClass(/hero/);
+  // Each band is its kit pair.
+  await page.mouse.move(1000, 300);
+  await shot("01-home-wide");
+  const fill = await band("Gordie").evaluate((el) => [getComputedStyle(el).backgroundColor, el.style.getPropertyValue("--band"), getComputedStyle(el).getPropertyValue("--band")].join(" | "));
+  assert.equal(fill.split(" | ")[0], "rgb(255, 157, 189)", fill);
+
+  // Keyboard: arrows walk the one list.
+  await band("Gordie").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(band("Glory")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(band("Warren")).toBeFocused();
+
+  // Tap: the band hands its face to the chat header, then the overlay is gone.
+  await film("handoff-in", () => band("Gordie").click({ position: { x: 120, y: 120 } }));
+  const chatPane = page.locator(".chat-with-list.face-chat");
+  await chatPane.waitFor();
+  await expect(page.locator(".face-head-avatar")).toBeVisible();
+  await expect(page.locator(".face-head-avatar")).toHaveAccessibleName("Gordie’s profile");
+  await expect(page.locator(".chathead.face-head [aria-label='Menu']")).toBeVisible();
+  await expect(page.locator(".chathead.face-head .face-model")).toHaveAccessibleName(/^Model: /);
+  await expect(flights()).toHaveCount(0, { timeout: 4000 });
+  await expect(page.locator(".face-chat .bot-avatar").first()).toBeVisible();
+  const wash = await chatPane.evaluate((el) => getComputedStyle(el).getPropertyValue("--band-wash").trim());
+  assert.match(wash, /^#[0-9a-f]{6}$/);
+  await expect(page.locator(".face-chat textarea").first()).toBeVisible();
+  await shot("02-chat");
+
+  // Escape from the composer stays with the composer; from the chat it goes Home, focus on the band.
+  await page.locator(".face-chat textarea").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(chatPane).toBeVisible();
+  await page.evaluate(() => document.activeElement?.blur());
+  await film("handoff-home", () => page.keyboard.press("Escape"), 26);
+  await page.locator(".face-home").waitFor();
+  await expect(band("Gordie")).toBeFocused();
+  await expect(flights()).toHaveCount(0, { timeout: 4000 });
+
+  // Hold: the profile, not the chat. Moving off the band cancels a hold.
+  const glory = await band("Glory").boundingBox();
+  await page.mouse.move(glory.x + 60, glory.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(glory.x + 90, glory.y + 60);
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  await expect(page.locator(".face-profile")).toHaveCount(0);
+  await page.mouse.move(glory.x + 60, glory.y + 60);
+  await page.mouse.down();
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  const profile = page.getByRole("dialog", { name: /Glory/ });
+  await expect(profile).toBeVisible();
+  await expect(page.locator(".face-chat")).toHaveCount(0);
+  await expect(profile).toContainText("Glory");
+  await shot("03-profile", 520);
+  await page.keyboard.press("Escape");
+  await expect(profile).toHaveCount(0);
+  await expect(band("Glory")).toBeFocused();
+  // Shift+Enter opens it from the keyboard too.
+  await page.keyboard.press("Shift+Enter");
+  await expect(page.getByRole("dialog", { name: /Glory/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // The menu: five places; Bots goes to the bots page, which leads back Home.
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const menu = page.getByRole("dialog", { name: "Botkins" });
+  await expect(menu).toBeVisible();
+  assert.deepEqual(await menu.locator(".face-menu-row span").allTextContents(), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
+  await expect(menu.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
+  await shot("04-menu", 520);
+  await menu.getByRole("button", { name: "Bots" }).click();
+  await expect(page.getByRole("region", { name: "All bots" })).toBeVisible();
+  await expect(page.locator(".shell.face-shell")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to Home" }).click();
+  await page.locator(".face-home").waitFor();
+
+  // The chat's avatar opens the profile; the menu there offers Back to Home.
+  await band("Gordie").click();
+  await page.locator(".face-head-avatar").click();
+  await expect(page.getByRole("dialog", { name: /Gordie/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".face-head-avatar")).toBeFocused();
+  await page.locator(".chathead.face-head [aria-label='Menu']").click();
+  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  await page.locator(".face-home").waitFor();
+
+  // Narrow and short windows keep the order; dark mode uses the dark wash.
+  await resize(760, 600);
+  await page.waitForFunction(() => document.querySelector(".face-group")?.getBoundingClientRect().width < innerWidth / 2);
+  await expect(bands()).toHaveCount(6);
+  assert.deepEqual(await page.locator(".face-name").allTextContents(), team.map((t) => t[1]));
+  await shot("05-home-compact");
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
+  await expect(page.locator(":root[data-mode='dark']")).toHaveCount(1);
+  await resize(1440, 900);
+  await shot("06-home-dark");
+  await band("Gordie").click();
+  await page.locator(".face-chat").waitFor();
+  await expect(flights()).toHaveCount(0, { timeout: 4000 });
+  await shot("07-chat-dark");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  await page.locator(".face-home").waitFor();
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
+
+  // Reduce Motion: no flight at all, the screens simply swap.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await band("Chirp").click();
+  await page.locator(".face-chat").waitFor();
+  assert.equal(await flights().count(), 0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  // Other start screens are untouched: switching back to Inbox leaves Face entirely.
+  await page.evaluate(() => localStorage.setItem("botkins.startScreen.v1", "inbox"));
+  await page.reload();
+  await page.locator(".inbox").first().waitFor();
+  await expect(page.locator(".face-home, .face-chat")).toHaveCount(0);
+
+  assert.deepEqual(errors, []);
+  console.log("face smoke: ok");
+} finally {
+  await app.close();
+}
