@@ -1,0 +1,58 @@
+[
+  {
+    "source": "desktop/src/shared/inboxDecisions.ts",
+    "client": "Desktop and phone",
+    "route": "Face Home band, a bot's Main chat and its profile; Inbox",
+    "test": "desktop/test/face-attention.test.mjs",
+    "action": "List today's decisions as Inbox does, then an open request from the day before, with an expired and a detached one beside it.",
+    "outcome": "Inbox keeps only today's. Face also lists the older request that still holds up its turn, after today's, and never the expired or detached one."
+  },
+  {
+    "source": "desktop/src/face/FaceAttention.tsx",
+    "client": "Desktop",
+    "route": "Face Home > a band that needs you > Main, and the bot's profile",
+    "test": "desktop/test/face-attention-smoke.mjs",
+    "action": "Open Main from the band, approve the request that waits in another thread, open the profile, open the thread of a new answer, then a flow and a to-do from their notifications, in light and dark and at the narrowest window.",
+    "outcome": "The original request is answered once by its own id and leaves Main, Home and the profile together. The next one stays closed, listing reads nothing, and only opening the thread reads its answer."
+  },
+  {
+    "source": "desktop/src/WorkflowDecision.tsx",
+    "client": "Desktop",
+    "route": "Inbox and Face > a flow that waits for approval",
+    "test": "desktop/test/face-attention-smoke.mjs",
+    "action": "Open the flow from its notification and press Approve.",
+    "outcome": "The answer goes to that run and step once, and the row leaves the primary bot's Main."
+  },
+  {
+    "source": "desktop/src/Inbox.tsx",
+    "client": "Desktop",
+    "route": "Inbox > a flow that waits for approval",
+    "test": "desktop/test/face-attention-smoke.mjs",
+    "action": "Move the flow's decision into its own file, used by Inbox and Face.",
+    "outcome": "The same card, note and buttons show in Inbox, and Face sends the same answer."
+  },
+  {
+    "source": "desktop/src/face/TodoSheet.tsx",
+    "client": "Desktop",
+    "route": "The primary bot's profile > My to-dos, and a to-do's reminder",
+    "test": "desktop/test/face-attention-smoke.mjs",
+    "action": "Open a to-do's notification.",
+    "outcome": "The person's to-dos open in a sheet with a way to add one."
+  },
+  {
+    "source": "mobile/src/features/face/FaceAttention.tsx",
+    "client": "Phone",
+    "route": "Face Home > a band that needs you > Main, and the bot's profile",
+    "test": "mobile/tests/face-attention.test.ts",
+    "action": "Mount the list with every kind of request, with a flow, with another bot waiting, with the computer away and as a team member, and press each row.",
+    "outcome": "The first request is answered in place and each other row opens its exact original. A secret's words are not shown, an offline request offers no answer, and a member sees only what their role may answer."
+  },
+  {
+    "source": "mobile/src/features/face/FaceProfile.tsx",
+    "client": "Phone",
+    "route": "Face Home > hold a band > the bot's profile",
+    "test": "mobile/tests/face-profile.test.ts",
+    "action": "Open the profile of a bot with something waiting and of one without.",
+    "outcome": "What waits comes first and closes the profile before it opens anything. A quiet bot shows no such section, and only the primary has My to-dos."
+  }
+]

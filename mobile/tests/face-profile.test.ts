@@ -3,10 +3,7 @@
 // permission it has elsewhere, and Main chat is offered from Home but not from the chat itself.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { EventEmitter } from "node:events";
 import { act, createElement as el } from "react";
-import { Interactions } from "../../desktop/desktop/interactions.mjs";
-import { requestViews } from "./decision-kit";
 import { mount, phoneModule } from "./render-phone";
 
 const HOUR = 3_600_000;
@@ -14,13 +11,12 @@ const glory = { id: "a", name: "Glory", role: "Coder", hostId: "one", look: { he
 const orbit = { id: "b", name: "Orbit", role: "", look: { head: "orbit", palette: "original" } };
 const mainOf = (botId: string, extra = {}) => ({ id: "main-" + botId, botId, main: true, time: 1, ...extra });
 const worker = (id: string, status: string, extra = {}) => ({ id, chatId: "main-b", label: "Worker " + id, status, kind: "subagent", started: Date.now() - 5000, steps: 1, model: "m", ...extra });
-const ask = (id: string, extra = {}) => ({ id, botId: "b", chatId: "main-b", kind: "permission", title: "Run " + id, ...extra });
 const quiet = { streams: {}, intents: {}, speakers: {}, requests: [] };
 
 type Options = {
   bot?: string; from?: string; bots?: object[]; chats?: object[]; context?: object; view?: object; running?: object;
   workers?: object[]; usage?: object[]; can?: string[]; places?: string[]; member?: boolean; arrange?: boolean; viewer?: object | null; ready?: boolean;
-  live?: object; runs?: object[]; model?: object; panel?: unknown; props?: object;
+  live?: object; runs?: object[]; model?: object; waiting?: string[]; props?: object;
 };
 
 async function open(t: TestContext, options: Options = {}) {
@@ -40,7 +36,6 @@ async function open(t: TestContext, options: Options = {}) {
     "react-native": { View: box("View"), useWindowDimensions: () => ({ width: 390, height: 844 }), Alert: { alert: (title: string, _: string, buttons: never) => alerts.push({ title, buttons }) } },
     "react-native-svg": { __esModule: true, default: box("Svg"), Circle: "Circle" },
     "@/features/chat/navigate": { openChat: (id: string) => calls.push("chat " + id) },
-    "@/features/chat/RequestPanel": { RequestPanel: options.panel ?? "RequestPanel" },
     "@/features/all/usePlaces": { usePlaces: () => options.places ?? ["activity"] },
     "@/features/bots/menus": { toggleHidden: (bot: { id: string }) => calls.push("hide " + bot.id) },
     "@/features/chat/TodoList": { TodoList: "TodoList", TodoSummaryLine: "TodoSummaryLine" },
@@ -69,6 +64,8 @@ async function open(t: TestContext, options: Options = {}) {
       useFaceState: () => ({ status: { label: "Free", tone: "free" }, pose: "idle", colors: { fill: "#fff", ink: "#000" } }),
     },
     "./tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }), useFaceRoles: () => ({ accent: "#b0305a" }) },
+    "./FaceAttention": { FaceAttention: "FaceAttention" },
+    "./useFaceAttention": { useFaceAttention: () => ({ bots, attentionFor: (id: string) => (options.waiting?.includes(id) ? [{}] : []) }) },
   });
   const screen = await mount(el(FaceProfile, options.props));
   t.after(screen.unmount);
@@ -78,7 +75,6 @@ async function open(t: TestContext, options: Options = {}) {
   return {
     calls, alerts, tree, all, row,
     /** The computer sent a new live state. */
-    sync: (live: object) => act(async () => { state.parts.live = { ...quiet, ...live } as never; screen.root.update(el(FaceProfile, { key: "again" })); }),
     labels: all("Label").map((node) => node.props.children),
     rows: all("Row").map((node) => node.props.title),
     texts: all("T").map((node) => [node.props.children].flat().join("")),
@@ -223,52 +219,21 @@ test("while it works, the current assignment comes first and opens that turn", a
   assert.deepEqual(await page.press("Side"), ["back", "chat side"], "without its turn yet, the chat");
 });
 
-test("a waiting decision comes before everything, as the original request", async (t) => {
-  const first = ask("r1"), second = ask("r2", { chatId: "side" });
-  const page = await open(t, {
-    chats: [mainOf("b", { title: "Main chat" }), { id: "side", botId: "b", title: "Book the ferry", time: 2 }],
-    live: { streams: { "main-b": false }, requests: [ask("other", { botId: "a" }), first, second, ask("gone", { expiresAt: 1 })] },
-  });
-  assert.deepEqual(page.labels, ["Needs you", "Working on", "Manage"]);
-  assert.equal(page.all("RequestPanel").length, 1);
-  assert.equal(page.all("RequestPanel")[0].props.request, first, "the same request, not a copy");
-  assert.ok(page.texts.includes("In Main chat"));
-  assert.equal(page.row("Run r2")!.props.subtitle, "In Book the ferry");
-  assert.deepEqual(await page.press("Run r2"), ['push {"pathname":"/chat/request","params":{"id":"r2","chatId":"side"}}']);
-  for (const options of [{ viewer: { live: false } }, { viewer: { personId: "sam" }, member: true }])
-    assert.equal((await open(t, { live: { requests: [first] }, ...options })).all("RequestPanel").length, 0, "only who may answer sees it");
+test("what waits comes before everything, and it closes the profile before it opens anything", async (t) => {
+  const page = await open(t, { waiting: ["b"], live: { streams: { "main-b": false } } });
+  assert.deepEqual(page.labels, ["Waiting for you", "Working on", "Manage"]);
+  const [list] = page.all("FaceAttention");
+  assert.equal(list.props.bot, orbit);
+  assert.equal(list.props.mainId, undefined, "everything of the bot's, Main's own requests too");
+  list.props.leave(() => page.calls.push("opened"));
+  assert.deepEqual(page.calls, ["back", "opened"]);
+  assert.equal((await open(t, { waiting: ["a"] })).all("FaceAttention").length, 0);
 });
 
-test("answering in the profile answers the chat's own request once, and clears it there too", async (t) => {
-  const chat = { ...mainOf("b", { title: "Main chat" }), messages: [] as { receipt?: boolean }[] };
-  const task = { run: { id: "turn" } };
-  const host = new Interactions({ events: new EventEmitter(), active: new Map([[chat.id, task]]), notify() {}, save() {}, state: { chats: [chat], settings: {} } } as never);
-  t.after(() => host.cancel(chat.id));
-  let continued = 0;
-  const pending = host.permission(chat as never, task as never, { title: "Send the proof?", kind: "tool" }).then((answer: unknown) => { continued++; return answer; });
-  const asked = host.snapshot()[0].id;
-  const replies: unknown[][] = [];
-  const { RequestPanel } = requestViews(async (...args) => { replies.push(args); return host.respond(...(args as [string, object])); });
-  const page = await open(t, { chats: [chat], live: { requests: host.snapshot() }, panel: RequestPanel });
-  assert.equal(page.labels[0], "Needs you");
-  assert.equal(page.all("Button").length, 0, "nothing is approved from the glance itself");
-  const respond = page.all("Tap").find((node) => node.findAll((one) => one.props.children === "Respond").length > 0)!;
-  await act(async () => respond.props.onPress());
-  await act(async () => {
-    const body = page.all("ScrollView")[0].props;
-    body.onLayout({ nativeEvent: { layout: { height: 400 } } });
-    body.onContentSizeChange(320, 150);
-  });
-  const approve = page.all("Button").find((node) => /^(Allow|Approve)/.test(node.props.title))!;
-  await act(async () => { approve.props.onPress(); approve.props.onPress(); });
-  await pending;
-  assert.equal(replies.length, 1, "a double tap answers once");
-  assert.equal(replies[0][0], asked);
-  assert.equal(continued, 1, "the turn goes on once");
-  assert.equal(chat.messages.filter((message) => message.receipt).length, 1);
-  assert.equal(host.snapshot().length, 0);
-  await page.sync({ requests: host.snapshot() });
-  assert.ok(!page.all("Label").some((node) => node.props.children === "Needs you"));
+test("the primary bot keeps the person's own to-dos", async (t) => {
+  const page = await open(t, { bot: "a" });
+  assert.deepEqual(await page.press("My to-dos"), ["back", "push /face-todos"]);
+  assert.equal((await open(t)).row("My to-dos"), undefined);
 });
 
 test("pin, primary, duplicate and hide go to the computer; delete asks first", async (t) => {

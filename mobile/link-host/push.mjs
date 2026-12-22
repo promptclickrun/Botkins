@@ -595,7 +595,7 @@ export class Push {
    * One plain reminder that something is left waiting on a person (the app decides when: once for each
    * thing, never in quiet hours, a few a day). It goes only to that person's own devices, by their own
    * "A bot needs me" choice, and not to a phone that is showing that chat. Its title is the bot's name and
-   * what it waits on; its text is shown only with previews on.
+   * what it waits on; its text is shown only with previews on. For a request it names it (`r`), so a tap opens it.
    */
   onReminder(sends, targets, reminder, chats) {
     const chat = chats.get(reminder.chatId);
@@ -607,7 +607,7 @@ export class Push {
       if (!this.wants(device, "requests") || this.present(device.id, reminder.chatId)) continue;
       const record = this.store.push(device.id);
       const text = record.prefs.previews ? firstLine(reminder.body) || "Open Botkins to see it." : "Open Botkins to see it.";
-      sends.push(this.alert(device.id, record, { t: String(reminder.title ?? "Botkins").slice(0, 80), m: text, c: reminder.chatId, k: "reminder" }, { expiration: 3600 }));
+      sends.push(this.alert(device.id, record, { t: String(reminder.title ?? "Botkins").slice(0, 80), m: text, c: reminder.chatId, k: "reminder", ...(reminder.requestId && { r: reminder.requestId }) }, { expiration: 3600 }));
     }
   }
 

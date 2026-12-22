@@ -63,6 +63,7 @@ export function fakeHost(answers = {}) {
       send: note("window.send", true),
       openChat: note("window.openChat"),
       openSettings: note("window.openSettings"),
+      openItem: note("window.openItem"),
       peerToPeer: note("window.peerToPeer"),
     },
   });
