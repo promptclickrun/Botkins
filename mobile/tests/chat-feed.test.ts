@@ -32,7 +32,11 @@ const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as
 function animatedDots(events: number[]) {
   const rn = {
     ...native, Easing: { linear: (t: number) => t },
-    Animated: { View: "Dot", timing: () => ({ start: () => events.push(1), stop: () => events.push(0) }) },
+    Animated: {
+      View: "Dot",
+      timing: () => ({ start() {}, stop() {} }),
+      loop: () => ({ start: () => events.push(1), stop: () => events.push(0) }),
+    },
     useAnimatedValue: () => useState(() => ({ setValue() {}, interpolate: (value: unknown) => value }))[0],
   };
   const motion = phoneModule("../src/ui/chatMotion", {
@@ -320,7 +324,7 @@ test("Ripple stays mounted below tools, replies and quiet gaps, but only moves a
     assert.equal(dots()[0], mark, "a text or tool boundary must not replace the clock");
     t.mock.timers.tick(120);
   }
-  assert.deepEqual(phases, [1], "the native pass survives every row update");
+  assert.deepEqual(phases, [1], "the native loop survives every row update");
   const renders = list.calls.renders;
   await act(async () => list.scrollTo(2210));
   assert.equal(phases.at(-1), 0, "the footer is under the dock despite being inside the list viewport");
@@ -391,7 +395,7 @@ test("the turn's work goes with Ripple at the end of the list: the dots stay las
   await act(async () => box.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
   assert.equal(list.calls.renders, renders, "the trail's height is read without drawing the list");
   t.mock.timers.tick(120);
-  assert.deepEqual(phases, [1], "opening work never restarts the native pass");
+  assert.deepEqual(phases, [1], "opening work never restarts the native loop");
 });
 
 test("a card the person touched stays mounted when they scroll away, with what they entered; the newest cards always do", async (t) => {

@@ -2,23 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { createStore } from "zustand/vanilla";
-import { startRipple } from "../../desktop/src/shared/ripple";
 import { countPhoneTimers } from "./phone-timers";
 import { mount, phoneModule } from "./render-phone";
 
-test("one native pass survives tool changes, rests without frames and stops when hidden", async t => {
+test("the dots and arc loop without a rest, the label sweep rests, and hiding stops both", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const visible = createStore<boolean>(() => true);
   const progress = { setValue() {}, interpolate: (config: unknown) => config };
-  let starts = 0, stops = 0, allowed = true;
+  let starts = 0, stops = 0, loops = 0, loopStops = 0, allowed = true;
   let finish!: (result: { finished: boolean }) => void;
   const native = {
     View: "View", StyleSheet: {}, useAnimatedValue: () => progress, Easing: { linear: (t: number) => t },
-    Animated: { View: "AnimatedView", timing: (value: unknown, config: Record<string, unknown>) => {
+    Animated: { View: "AnimatedView", loop: (pass: { duration: unknown }) => {
+      assert.equal(pass.duration, motion.LOOP_MS);
+      return { start() { loops++; }, stop() { loopStops++; } };
+    }, timing: (value: unknown, config: Record<string, unknown>) => {
       assert.equal(value, progress);
       assert.equal(config.useNativeDriver, true);
       assert.equal(config.isInteraction, false);
-      assert.equal(config.duration, motion.PASS_MS);
+      if (config.duration !== motion.PASS_MS) return { duration: config.duration };
       return { start(done: typeof finish) { starts++; finish = done; }, stop() { stops++; } };
     } },
   };
@@ -50,14 +52,15 @@ test("one native pass survives tool changes, rests without frames and stops when
   const transforms = screen.root.root.findAllByType("AnimatedView" as never).map(node => node.props.style.transform[0]);
   const waves = transforms.slice(0, 3).map(t => t.translateY.outputRange);
   assert.equal(waves.length, 3);
-  assert.deepEqual(waves.map(values => values.indexOf(-5)), [8, 14, 20]);
+  assert.deepEqual(waves.map(values => values.indexOf(-5)), [10, 16, 22]);
+  assert.ok(waves[2].at(-2) < 0, "the last dot is still landing as the loop restarts");
   for (const wave of waves) {
     assert.ok(wave[0] === 0 && wave.at(-1) === 0);
     assert.ok(wave.every((v: number, i: number) => !i || Math.abs(v - wave[i - 1]) < 1));
   }
   const spin = transforms[3].rotate.outputRange;
-  assert.equal(spin[0], "0deg");
-  assert.equal(spin.at(-1), "360deg");
+  assert.deepEqual(spin, ["0deg", "360deg"]);
+  assert.equal(loops, 1);
   await measure(100);
   assert.equal(starts, 1);
   await act(async () => screen.root.update(render("Searching 5 websites")));
@@ -71,8 +74,10 @@ test("one native pass survives tool changes, rests without frames and stops when
   assert.equal(starts, 1);
   t.mock.timers.tick(1);
   assert.equal(starts, 2);
+  assert.equal(loops, 1, "the sweep's passes never restart the loop");
   finish({ finished: true });
   await act(async () => visible.setState(false, true));
+  assert.equal(loopStops, 1);
   t.mock.timers.tick(motion.REST_MS * 2);
   assert.equal(starts, 2);
   assert.equal(stops, 1);
@@ -95,12 +100,6 @@ test("one native pass survives tool changes, rests without frames and stops when
 test("ten seconds of visible work uses four JS rest timers and no animation frame timers", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const timers = countPhoneTimers(t);
-  const stop = startRipple(() => {});
-  for (let i = 0; i < 1000; i++) t.mock.timers.tick(10);
-  stop();
-  const before = timers.snapshot().fired["shared/ripple.ts"];
-  assert.equal(before, 35);
-  timers.reset();
 
   let finish: ((result: { finished: boolean }) => void) | undefined;
   const phase = { setValue() {} };
@@ -108,7 +107,10 @@ test("ten seconds of visible work uses four JS rest timers and no animation fram
     "./useMotion": { useMotion: (on: boolean) => on, useLoopLedger() {} },
     "react-native": {
       useAnimatedValue: () => phase, Easing: { linear: (t: number) => t },
-      Animated: { timing: () => ({ start(done: typeof finish) { finish = done; }, stop() { finish = undefined; } }) },
+      Animated: {
+        timing: () => ({ start(done: typeof finish) { finish = done; }, stop() { finish = undefined; } }),
+        loop: () => ({ start() {}, stop() {} }),
+      },
     },
   });
   const visible = createStore<boolean>(() => true);
@@ -129,5 +131,5 @@ test("ten seconds of visible work uses four JS rest timers and no animation fram
   t.mock.timers.tick(60_000);
   assert.deepEqual(timers.snapshot().active, []);
   assert.equal(timers.snapshot().fired["ui/chatMotion.tsx"], after);
-  t.diagnostic(JSON.stringify({ previousRippleTicks: before, sharedRestTicks: after, hiddenTicks: 0 }));
+  t.diagnostic(JSON.stringify({ sharedRestTicks: after, hiddenTicks: 0 }));
 });

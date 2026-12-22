@@ -140,7 +140,6 @@ test("Ripple runs without JS step timers and leaves no pending pass after the re
     }
   });
   assert.ok(!timers.snapshot().active.includes("ui/shimmerSteps.ts"));
-  assert.ok(!timers.snapshot().active.includes("shared/ripple.ts"));
   assert.ok(!timers.snapshot().active.includes("ui/chatMotion.tsx"), "no JS timer while the native pass is in motion");
   assert.ok(!timers.snapshot().active.includes("features/chat/useElapsedClock.ts"));
   // The reply lands and the turn ends: the footer unmounts and releases the native pass.
@@ -154,7 +153,6 @@ test("Ripple runs without JS step timers and leaves no pending pass after the re
   t.diagnostic(JSON.stringify({ shimmerTicksAfter: fired["ui/shimmerSteps.ts"] ?? 0, clockTicksAfter: fired["features/chat/useElapsedClock.ts"] ?? 0 }));
   assert.equal(fired["ui/shimmerSteps.ts"] ?? 0, 0);
   assert.equal(fired["features/chat/useElapsedClock.ts"] ?? 0, 0);
-  assert.equal(fired["shared/ripple.ts"] ?? 0, 0);
   assert.deepEqual(active, ["link/client.ts", "ui/avatarRest.ts"]);
 });
 

@@ -1,10 +1,8 @@
 // Ripple: three dots throughout the working turn. The adjacent action supplies the turn's
-// status (LiveSegment.tsx), so the bubble is hidden from screen readers. The timing is the phone's
-// (src/shared/ripple.ts): one timer, started only while the bubble is on screen, the window shows and
-// has focus, no sheet covers it and motion is on. Each step writes the dots' transform and opacity
-// directly, so it neither renders React nor moves layout.
+// status (LiveSegment.tsx), so the bubble is hidden from screen readers. chat.css loops the dots'
+// transform and opacity while the bubble has `data-moving`: only while it is on screen, the window
+// shows and has focus, no sheet covers it and motion is on. No timer, React render or layout.
 import { useLayoutEffect, useRef } from "react";
-import { rippleLift, startRipple } from "./shared/ripple";
 import type { Run } from "./types";
 import { observeVisibleAnimation } from "./visibleAnimation";
 
@@ -14,34 +12,21 @@ export function rippleShows(run: Pick<Run, "status"> | undefined, streaming: boo
 }
 
 /** Moves the dots while someone can see them; returns what stops it. With `animate` off they rest. */
-export function rippleMotion(bubble: HTMLElement, dots: readonly HTMLElement[], animate: boolean) {
-  const paint = (phase: number) => {
-    dots.forEach((dot, i) => {
-      const lift = rippleLift(phase, i);
-      dot.style.transform = lift ? `translateY(-${lift}px)` : "";
-      dot.style.opacity = phase !== 0 && lift === 0 ? "0.72" : "";
-    });
-  };
-  paint(0);
+export function rippleMotion(bubble: HTMLElement, animate: boolean) {
+  bubble.toggleAttribute("data-moving", false);
   if (!animate) return () => {};
 
   let seen = false;
   const list = bubble.closest(".messages");
   const composer = bubble.closest(".chat-main")?.querySelector<HTMLElement>(".composewrap");
   let aboveComposer = !list || !composer;
-  let stop: (() => void) | undefined;
   // Inline confirmations also use role="alertdialog". Only a modal or inert view covers the chat.
   const covered = () => {
     const sheet = Array.from(document.querySelectorAll('dialog:modal, [aria-modal="true"]')).at(-1);
     return !!bubble.closest("[inert]") || (!!sheet && !sheet.contains(bubble));
   };
   const check = () => {
-    const go = seen && aboveComposer && document.hasFocus() && !covered();
-    if (go && !stop) stop = startRipple(paint);
-    else if (!go && stop) {
-      stop();
-      stop = undefined;
-    }
+    bubble.toggleAttribute("data-moving", seen && aboveComposer && document.hasFocus() && !covered());
   };
   const selector = 'dialog, [aria-modal="true"]';
   const sheetIn = (node: Node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector));
@@ -120,7 +105,7 @@ export function Ripple({ animate }: { animate: boolean }) {
   useLayoutEffect(() => {
     const element = bubble.current;
     if (!element) return;
-    return rippleMotion(element, Array.from(element.children) as HTMLElement[], animate);
+    return rippleMotion(element, animate);
   }, [animate]);
   return (
     <div ref={bubble} className="ripple" aria-hidden="true">

@@ -1,8 +1,7 @@
 // Ripple (src/Ripple.tsx): one incoming bubble for the entire working turn.
 // 1. Tool calls, intermediate replies and Thinking never suppress it.
-// 2. Its one timer (startRipple in src/shared/ripple.ts) runs only while the bubble is on screen,
-//    the window is shown and focused, no sheet covers it and motion is on. Each step writes the
-//    dots' styles directly, without a React render.
+// 2. The dots loop in CSS, with no rest or timer, only while the bubble has `data-moving`: on
+//    screen, the window shown and focused, no sheet over it and motion on.
 // 3. With avatar animations off or Reduce Motion, the dots rest.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,22 +15,6 @@ import { build } from "esbuild";
 const outFile = join(new URL(".", import.meta.url).pathname, `.ripple-bundle-${process.pid}.mjs`);
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
-// The timing is the shared file's. Here a stand-in records each timer and its stop.
-const timers = [];
-globalThis.__ripple = {
-  start(onPhase) {
-    const timer = { onPhase, stopped: false };
-    timers.push(timer);
-    onPhase(1);
-    return () => {
-      timer.stopped = true;
-      onPhase(0);
-    };
-  },
-  lift: (phase, dot) => (phase === 0 ? 0 : [5, 2, 0][(dot + phase) % 3]),
-};
-const running = () => timers.filter((timer) => !timer.stopped);
-
 await build({
   stdin: { contents: `export { Ripple, rippleMotion, rippleShows } from "./Ripple";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
@@ -40,17 +23,6 @@ await build({
   platform: "node",
   jsx: "automatic",
   external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
-  plugins: [{
-    name: "stubs",
-    setup(b) {
-      b.onResolve({ filter: /\/shared\/ripple$/ }, () => ({ path: "ripple", namespace: "stub" }));
-      b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-        contents: "export const startRipple = (f) => globalThis.__ripple.start(f); export const rippleLift = (p, d) => globalThis.__ripple.lift(p, d);",
-        loader: "js",
-      }));
-      b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
-    },
-  }],
 });
 
 let mod;
@@ -99,19 +71,19 @@ globalThis.MutationObserver = class {
 };
 
 function bubble({ inert = false } = {}) {
-  const props = new Map();
   const element = {
-    style: { setProperty: (k, v) => props.set(k, v) },
+    moving: false,
+    toggleAttribute(name, on) {
+      assert.equal(name, "data-moving");
+      this.moving = on;
+    },
+    style: { setProperty() {} },
     closest: (selector) => (inert && selector.includes("[inert]") ? element : null),
   };
-  const dots = [0, 1, 2].map(() => ({ style: { transform: "", opacity: "" } }));
-  return { element, dots };
+  return element;
 }
-const at = (dots) => dots.map((dot) => [dot.style.transform, dot.style.opacity]);
-const resting = [["", ""], ["", ""], ["", ""]];
 
 function reset() {
-  timers.length = 0;
   page.focused = true;
   page.sheets = [];
   page.reduced = false;
@@ -133,41 +105,32 @@ test("Ripple is one hidden bubble of three dots, so the rail stays the only stat
   assert.equal(html, '<div class="ripple" aria-hidden="true"><i></i><i></i><i></i></div>');
 });
 
-test("rippleMotion runs one timer only while the bubble is seen, and writes the dots directly", () => {
+test("the dots move only while the bubble is seen", () => {
   reset();
-  const { element, dots } = bubble();
-  const stop = rippleMotion(element, dots, true);
-  assert.equal(timers.length, 0, "offscreen until the observer says otherwise");
+  const element = bubble();
+  const stop = rippleMotion(element, true);
+  assert.equal(element.moving, false, "offscreen until the observer says otherwise");
   intersection.show(element, true);
-  assert.equal(running().length, 1);
-  assert.deepEqual(at(dots), [["translateY(-2px)", ""], ["", "0.72"], ["translateY(-5px)", ""]]);
-  timers[0].onPhase(2);
-  assert.deepEqual(at(dots), [["", "0.72"], ["translateY(-5px)", ""], ["translateY(-2px)", ""]]);
-  intersection.show(element, true);
-  assert.equal(timers.length, 1, "seen again starts no second timer");
-
+  assert.equal(element.moving, true);
   intersection.show(element, false);
-  assert.equal(running().length, 0, "scrolled away");
-  assert.deepEqual(at(dots), resting);
-
+  assert.equal(element.moving, false, "scrolled away");
   intersection.show(element, true);
   document.visibilityState = "hidden";
   document.fire("visibilitychange");
-  assert.equal(running().length, 0, "window hidden");
+  assert.equal(element.moving, false, "window hidden");
   document.visibilityState = "visible";
   document.fire("visibilitychange");
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
 
   stop();
-  assert.equal(running().length, 0, "unmounted");
-  assert.deepEqual(at(dots), resting);
+  assert.equal(element.moving, false, "unmounted");
   assert.equal(win.count("focus") + win.count("blur"), 0, "no listeners left behind");
   assert.ok(mutations.every((m) => !m.on));
 });
 
 test("the composer can cover a still-intersecting bubble; a resize replaces its observer and rejects late callbacks", () => {
   reset();
-  const { element, dots } = bubble();
+  const element = bubble();
   const rail = { getBoundingClientRect: () => ({ top: 609, left: 310, right: 480 }) };
   const area = {
     offsetHeight: 195,
@@ -183,104 +146,101 @@ test("the composer can cover a still-intersecting bubble; a resize replaces its 
     unobserve() {}
     disconnect() {}
   };
-  const stop = rippleMotion(element, dots, true);
+  const stop = rippleMotion(element, true);
   const windowObserver = intersection;
   windowObserver.show(element, true);
   const original = intersection;
   assert.equal(original.options.rootMargin, "0px 0px -138px 0px", "the centered tool does not cover the left side");
   const show = (observer, ratio) => observer.callback([{ target: element, intersectionRatio: ratio }], observer);
   show(original, 0.5);
-  assert.equal(running().length, 0);
+  assert.equal(element.moving, false);
   show(original, 1);
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
   rail.getBoundingClientRect = () => ({ top: 609, left: 36, right: 420 });
   resize();
   assert.equal(intersection.options.rootMargin, "0px 0px -195px 0px", "the wider tool overlaps the bubble");
   show(intersection, 0);
   show(original, 1);
-  assert.equal(running().length, 0, "a stale observation cannot restart the timer");
+  assert.equal(element.moving, false, "a stale observation cannot restart the dots");
   show(intersection, 1);
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
   windowObserver.show(element, false);
   show(intersection, 1);
-  assert.equal(running().length, 0);
+  assert.equal(element.moving, false);
   stop();
   delete globalThis.ResizeObserver;
 });
 
 test("an inline confirmation leaves Ripple running, but a modal alert stops it", t => {
   reset();
-  const { element, dots } = bubble();
+  const element = bubble();
   const alert = { contains: () => false };
   let modal = false;
   t.mock.method(document, "querySelectorAll", selector => {
     const matches = selector.includes('[role="alertdialog"]') || (modal && selector.includes('[aria-modal="true"]'));
     return matches ? [alert] : [];
   });
-  const stop = rippleMotion(element, dots, true);
+  const stop = rippleMotion(element, true);
   t.after(stop);
   intersection.show(element, true);
-  assert.equal(running().length, 1, "an inline alertdialog is part of the transcript");
+  assert.equal(element.moving, true, "an inline alertdialog is part of the transcript");
   const observer = mutations.find(m => m.on);
   modal = true;
   observer.sheetOpened();
-  assert.equal(running().length, 0);
+  assert.equal(element.moving, false);
   modal = false;
   observer.sheetOpened();
-  assert.equal(running().length, 1, "one clock resumes when the modal closes");
+  assert.equal(element.moving, true, "the dots resume when the modal closes");
 });
 
 test("rippleMotion rests while the window is inactive or a sheet covers the chat", () => {
   reset();
-  const { element, dots } = bubble();
-  const stop = rippleMotion(element, dots, true);
+  const element = bubble();
+  const stop = rippleMotion(element, true);
   intersection.show(element, true);
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
 
   page.focused = false;
   window.fire("blur");
-  assert.equal(running().length, 0, "another app is in front");
+  assert.equal(element.moving, false, "another app is in front");
   page.focused = true;
   window.fire("focus");
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
 
   page.sheets = [{ contains: () => false }];
   mutations.find((m) => m.on).sheetOpened();
-  assert.equal(running().length, 0, "a sheet covers it");
-  assert.deepEqual(at(dots), resting);
+  assert.equal(element.moving, false, "a sheet covers it");
   page.sheets = [];
   mutations.find((m) => m.on).sheetOpened();
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
   stop();
 
   const inert = bubble({ inert: true });
-  const release = rippleMotion(inert.element, inert.dots, true);
-  intersection.show(inert.element, true);
-  assert.equal(running().length, 0, "an inert view behind a modal");
+  const release = rippleMotion(inert, true);
+  intersection.show(inert, true);
+  assert.equal(inert.moving, false, "an inert view behind a modal");
   release();
 });
 
 test("rippleMotion holds the dots still with animations off or Reduce Motion", () => {
   reset();
   const off = bubble();
-  const release = rippleMotion(off.element, off.dots, false);
-  intersection.show(off.element, true);
-  assert.equal(timers.length, 0, "avatar animations off");
-  assert.deepEqual(at(off.dots), resting);
+  const release = rippleMotion(off, false);
+  intersection.show(off, true);
+  assert.equal(off.moving, false, "avatar animations off");
   release();
 
   page.reduced = true;
-  const { element, dots } = bubble();
-  const stop = rippleMotion(element, dots, true);
+  const element = bubble();
+  const stop = rippleMotion(element, true);
   intersection.show(element, true);
-  assert.equal(timers.length, 0, "Reduce Motion");
+  assert.equal(element.moving, false, "Reduce Motion");
   page.reduced = false;
   motion.fire("change");
-  assert.equal(running().length, 1);
+  assert.equal(element.moving, true);
   page.reduced = true;
   motion.fire("change");
-  assert.equal(running().length, 0);
-  assert.deepEqual(at(dots), resting);
+  assert.equal(element.moving, false);
   stop();
 });
 
@@ -297,4 +257,5 @@ test("ChatView puts one Ripple under the working turn and chat.css draws the bub
   assert.match(rule, /border-radius: 6px 21px 21px 21px;/);
   assert.match(rule, /gap: 5px;/);
   assert.match(css, /\.ripple > i \{[^}]*width: 8px;[^}]*height: 8px;/);
+  assert.match(css, /\.ripple\[data-moving\] > i \{[^}]*animation: ripple-wave 1\.2s ease-in-out infinite;/);
 });
