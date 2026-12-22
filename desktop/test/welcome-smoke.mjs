@@ -339,9 +339,18 @@ try {
   // 4. Settings: the side menu reaches every section, by click and by arrow keys. A launch nobody
   // chose a start screen for opens on Face (src/startScreen.ts), where Settings is the last place on its menu.
   await page.locator(".face-home").waitFor();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  // No phone is paired yet, so the menu offers Pair a phone: two clicks from Home to a code.
+  await button("Menu").click();
+  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Pair a phone" }).click();
+  await dialog.getByRole("img", { name: "Pairing QR code" }).waitFor();
+  await dialog.getByRole("switch", { name: "Let a phone connect" }).click();
+  await expect(dialog.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.locator(".face-home").waitFor();
   await button("Menu").click();
   await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
   const sections = [
     "Overview",
     "Models & thinking",

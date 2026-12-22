@@ -327,6 +327,16 @@ function App() {
   }, []);
   // Face (src/face): the menu sheet and the profile sheet, each with what opened it for focus.
   const [faceMenu, setFaceMenu] = useState<{ trigger: HTMLElement | null } | null>(null);
+  // The Face menu offers Pair a phone until this computer has a phone paired (src/face/FaceMenu.tsx).
+  const [facePairable, setFacePairable] = useState(false);
+  useEffect(() => {
+    if (!faceMenu || state?.remote?.using) return setFacePairable(false);
+    let live = true;
+    api.phoneLink()
+      .then((link) => live && setFacePairable(!link.managed && !link.locked && !link.devices.some((d) => (d.kind ?? "phone") === "phone")))
+      .catch(() => live && setFacePairable(false));
+    return () => { live = false; };
+  }, [faceMenu, state?.remote?.using, state?.phones?.revision]);
   const [faceProfile, setFaceProfile] = useState<{ botId: string; from: "home" | "chat"; trigger: HTMLElement | null } | null>(null);
   const [faceReturn, setFaceReturn] = useState<{ botId: string; n: number }>();
   const [page, setPage] = useState<Page>(() => startScreen === "inbox" ? "Inbox" : "Home");
@@ -2326,6 +2336,7 @@ function App() {
             Settings: () => settings("Overview"),
           } satisfies Partial<Record<FacePlace, () => void>>}
           home={faceHomeOpen ? undefined : faceChatOpen ? faceGoHome : () => nav("Home")}
+          pair={facePairable ? () => settings("phone:pair") : undefined}
           close={() => setFaceMenu(null)}
           returnFocus={faceMenu.trigger}
         />

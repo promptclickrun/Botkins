@@ -1,7 +1,7 @@
 // The Face menu: five places and a way back (spec page 6). Home is the roster; the menu is a route
 // to management and shared work. The primary bot is a shortcut on Home, never a sixth destination.
 
-import { ChevronRight, Hash, LayoutGrid, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, Hash, LayoutGrid, SlidersHorizontal, Smartphone, Store, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { FACE_MOTION } from "../shared/face";
 
@@ -9,9 +9,14 @@ export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Setting
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };
 const ORDER: FacePlace[] = ["Bots", "Channels", "Flows", "Marketplace", "Settings"];
 
-export default function FaceMenu({ places, home, close, returnFocus }: {
+export default function FaceMenu({ places, home, pair, close, returnFocus }: {
   /** The places this person may open, by name. */
   places: Partial<Record<FacePlace, () => void>>;
+  /**
+   * Pair a phone, while no phone is paired yet: a control, not a sixth place (Face spec, Five
+   * places). It goes once a phone is paired; Settings › Devices › Phone stays its home.
+   */
+  pair?: () => void;
   /** Back to Home, when the menu was opened somewhere else. */
   home?: () => void;
   close: () => void;
@@ -83,6 +88,12 @@ export default function FaceMenu({ places, home, close, returnFocus }: {
             );
           })}
         </nav>
+        {pair && (
+          <button type="button" className="face-menu-home face-menu-pair" onClick={() => leave(pair)}>
+            <Smartphone size={17} aria-hidden="true" />
+            Pair a phone
+          </button>
+        )}
         {home && <button type="button" className="face-menu-home" onClick={() => leave(home)}>Back to Home</button>}
       </div>
     </div>

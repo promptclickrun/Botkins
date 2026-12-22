@@ -95,7 +95,7 @@ let recent: PreferenceChange[] = [];
 export default function Settings(props: SettingsProps) {
   const state = useMemo(() => settingsState(props.state), [props.state]);
   const [problem, setProblem] = useState("");
-  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : sectionFor(props.initialTab));
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : sectionFor(props.initialTab));
   if (!state) return <div className="settings-page settings-study">
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
@@ -436,7 +436,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             (state.remote?.using && !state.remote.using.capabilities?.includes("owner-host-v1") ? (
               <UpdateHost name={state.remote.using.name} what="manage its phones and computers from here" />
             ) : (
-              <PhoneSettings state={state} />
+              <PhoneSettings state={state} pairNow={/^phone:pair$/i.test(initialTab.trim())} />
             ))}
           {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}

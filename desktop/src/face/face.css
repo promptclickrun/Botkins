@@ -589,6 +589,11 @@
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   animation: face-row-in 360ms var(--face-ease) 240ms both;
 }
+.face-menu-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .face-menu-home:hover {
   background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
