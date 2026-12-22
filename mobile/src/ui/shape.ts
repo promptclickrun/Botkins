@@ -26,6 +26,8 @@ export type Shape = {
   /** The fold's band, in window points, while the hinge is partly open. */
   fold: Rect | null;
   occlusions?: Rect[];
+  /** The system's last word on the fold and the rail is about another window size: a newer one is on its way. */
+  stale?: boolean;
 };
 
 /** The narrowest content that gets a second pane: the opened iPhone Duo (669 points upright) and up. */
@@ -83,7 +85,7 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   const fold = band && band.width >= 0 && band.height >= 0 ? band : null;
   const occlusions = regions?.filter(r => r.active && r.kind === "occlusion").map(r => r.frame);
   const pose = !fold ? "flat" : fold.height >= fold.width ? "book" : "laptop";
-  return { rail, left, right, wide: hasWideRoom(width - left - right, height), pose, fold, ...(occlusions?.length && { occlusions }) };
+  return { rail, left, right, wide: hasWideRoom(width - left - right, height), pose, fold, ...(occlusions?.length && { occlusions }), ...(native && !sample && { stale: true }) };
 }
 
 /** The list's width beside what it opens: a list column while flat, and the page before the fold in

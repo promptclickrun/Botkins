@@ -4,8 +4,7 @@
 import { type Href, router, usePathname } from "expo-router";
 import { ChevronRight, Hash, House, LayoutGrid, Search, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
 import { useRef } from "react";
-import { Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { I18nManager, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { openAllBots, openChannels, openPlace, openSearch } from "@/features/all/open";
 import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
@@ -13,6 +12,8 @@ import { useCan } from "@/state/hooks";
 import { FaceCover, Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
 import { goFaceHome } from "./navigation";
 import { useFaceType } from "./tokens";
+import { drawerPlace, faceLayout, place } from "./layout/geometry";
+import { useFaceWindow } from "./layout/useFaceWindow";
 
 export type FacePlace = "Bots" | "Channels" | "Flows" | "Marketplace" | "Settings";
 const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash, Flows: Workflow, Marketplace: Store, Settings: SlidersHorizontal };
@@ -35,7 +36,9 @@ export function useFacePlaces() {
 
 export function FaceMenu({ visible, close }: { visible: boolean; close: () => void }) {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
+  const box = useFaceWindow();
+  const rtl = I18nManager.isRTL;
+  const { drawer, pad } = drawerPlace(box, faceLayout(box, undefined, rtl), rtl);
   const motion = useMotion(visible);
   const places = useFacePlaces();
   const type = useFaceType();
@@ -69,10 +72,11 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
       supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
       {/* The faces behind it rest while it is open. */}
       <FaceCover>
-      <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, flexDirection: "row" }}>
-        <Glass style={{ width: "86%", maxWidth: 380, height: "100%", borderTopRightRadius: 32, borderBottomRightRadius: 32, overflow: "hidden",
-          backgroundColor: tint(colors.surface, 0.96) }}>
-          <ScrollView contentContainerStyle={{ paddingTop: insets.top + space.sm, paddingBottom: insets.bottom + space.lg, paddingLeft: insets.left + space.lg, paddingRight: space.lg }}>
+      <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1 }}>
+        <Tap accessibilityLabel="Close menu" onPress={close} feel="none" sink={1} hitSlop={0}
+          style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.28)" }]} />
+        <Glass style={[place(drawer, box.width, rtl), { borderTopEndRadius: 32, borderBottomEndRadius: 32, overflow: "hidden", backgroundColor: tint(colors.surface, 0.96) }]}>
+          <ScrollView contentContainerStyle={{ paddingTop: pad.top + space.sm, paddingBottom: pad.bottom + space.lg, paddingStart: pad.start + space.lg, paddingEnd: space.lg }}>
             <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48 }}>
               <IconButton icon={Search} size={44} label="Search" onPress={search} />
               <T variant="headline" accessibilityRole="header" style={{ flex: 1, textAlign: "center" }}>Botkins</T>
@@ -85,8 +89,6 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
             </View>
           </ScrollView>
         </Glass>
-        <Tap accessibilityLabel="Close menu" onPress={close} feel="none" sink={1} hitSlop={0}
-          style={[StyleSheet.absoluteFill, { left: "86%", backgroundColor: "rgba(0,0,0,0.28)" }]} />
       </View>
       </FaceCover>
     </Modal>

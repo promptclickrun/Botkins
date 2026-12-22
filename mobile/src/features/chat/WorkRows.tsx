@@ -4,8 +4,8 @@
 // Code's live row; the owner's pick, 2026-11-23). It shares the chat’s native pass and rests off screen.
 // With less motion it is in ink, still. A failed step has its icon and a small X
 // in the danger color. Nothing else here moves. The bot's thinking and its updates are in Aside.tsx.
+import { openActivity } from "@/features/face/layout/beside";
 import { Ban, Bot, ChevronDown, ChevronRight, Eye, FilePlus, Globe, LayoutTemplate, ListTodo, type LucideIcon, MessageCircleQuestionMark, PanelsTopLeft, Plug, Search, Sparkles, SquarePen, SquareTerminal, Wrench, X } from "lucide-react-native";
-import { router } from "expo-router";
 import { useState } from "react";
 import { WORK_FACE } from "./fold";
 import { View } from "react-native";
@@ -100,7 +100,7 @@ export function StepLine({ chatId, runId, step, helperName, height = 28, live = 
       {expanded && <View style={{ paddingStart: 8 }}>
         <StepDetailBody key={step.id} step={step} chatId={chatId} runId={runId} />
         <Tap testID="work-call-activity" accessibilityRole="button" accessibilityLabel="Open in Activity"
-          onPress={() => router.push({ pathname: "/chat/activity", params: { chatId, runId, stepId: step.id } })}
+          onPress={() => openActivity(chatId, runId, step.id)}
           style={{ minHeight: 44, justifyContent: "center" }}>
           <T variant="footnote" color="muted" weight="600">Open in Activity ↗</T>
         </Tap>

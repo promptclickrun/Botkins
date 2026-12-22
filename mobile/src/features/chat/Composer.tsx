@@ -11,14 +11,14 @@ import { ArrowUp, AtSign, AudioLines, Check, CircleAlert, FileText, Film, Lightb
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Alert, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Touchable } from "react-native-gesture-handler";
 import Animated, { FadeIn, ReduceMotion, type SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { BoardItem, Bot, Capability, MentionInput } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useCan, useChat, usePart, useSettings } from "@/state/hooks";
 import { chatMentionPeople, myPlace, myself } from "./people";
-import { acceptDraftAttachment, drafts, keepDraft } from "./split";
+import { acceptDraftAttachment, drafts, joinKept, keepDraft, keepPlace, onLateDraft, places } from "./split";
 import { draftStore } from "./continuity";
 import { useMessageEditor } from "./MessageEditor";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
@@ -551,8 +551,13 @@ export function Composer({
   const teamworkOn = useSettings()?.teamwork;
 
   const [focused, setFocused] = useState(false);
-  const [caret, setCaret] = useState(value.length);
-  const selection = useRef({ start: value.length, end: value.length });
+  // The person was typing here when the screen was made again: their selection and keyboard come back.
+  const [resumed] = useState(() => {
+    const at = value ? places.get(chatId)?.caret : undefined;
+    return at && at[0] <= at[1] && at[1] <= value.length ? at : undefined;
+  });
+  const [caret, setCaret] = useState(resumed?.[1] ?? value.length);
+  const selection = useRef({ start: resumed?.[0] ?? value.length, end: resumed?.[1] ?? value.length });
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelBlur = () => {
     if (!blurTimer.current) return;
@@ -570,6 +575,12 @@ export function Composer({
   const [mentions, setMentions] = useState<DraftMention[]>(() => drafts.get(chatId)?.mentions ?? []);
   const [refs, setRefs] = useState<RailRef[]>(() => drafts.get(chatId)?.refs ?? []);
   const [files, setFiles] = useState<Attachment[]>(() => drafts.get(chatId)?.files ?? []);
+  useEffect(() => onLateDraft((id, draft) => {
+    if (id !== chatId) return;
+    setMentions((now) => joinKept(draft.mentions, now, mentionKey));
+    setRefs((now) => joinKept(draft.refs, now, refKey));
+    setFiles((now) => joinKept(draft.files, now, (file) => file.key));
+  }), [chatId]);
   const [sketch, setSketch] = useState(false);
   useEffect(() => {
     keepDraft(chatId, { mentions, refs, files: files.filter((file) => file.status === "done") });
@@ -579,8 +590,8 @@ export function Composer({
     for (const controller of transfers.values()) controller.abort();
     transfers.clear();
   }, [transfers]);
-  const placeCaret = useRef<number | null>(null);
-  const rangeEnd = useRef<number | null>(null);
+  const placeCaret = useRef<number | null>(resumed?.[0] ?? null);
+  const rangeEnd = useRef<number | null>(resumed?.[1] ?? null);
   const typingRef = useRef({ active: false, lastSent: 0 });
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canTypingRef = useRef(canTyping);
@@ -1220,6 +1231,7 @@ export function Composer({
                     editor?.field.onSelectionChange(event);
                     selection.current = event.nativeEvent.selection;
                     setCaret(selection.current.end);
+                    if (focused) keepPlace(chatId, { caret: [selection.current.start, selection.current.end] });
                   }}
                   onFocus={() => {
                     cancelBlur();
@@ -1227,6 +1239,8 @@ export function Composer({
                   }}
                   onBlur={() => {
                     stopTyping();
+                    // Leaving the foreground takes the keyboard too, and is not putting it away.
+                    if (AppState.currentState === "active") keepPlace(chatId, { caret: undefined });
                     // Defer hiding suggestions by a beat so a tap on a suggestion row never gets dropped
                     // if the native keyboard/TextInput blurs on touch-down before the row's onPress fires.
                     cancelBlur();

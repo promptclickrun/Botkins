@@ -3,10 +3,14 @@
 // button opens the five places. What moves is in face-roster.test.ts and face-flight.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, Fragment } from "react";
+import { act, createElement as el, Fragment, useEffect, useImperativeHandle, useState } from "react";
 import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
 import { countAttention } from "../../desktop/src/shared/faceAttention";
 import { create } from "zustand";
+import { bottom, faceLayout } from "../src/features/face/layout/geometry";
+import { firstShown, homePlan } from "../src/features/face/layout/homePlan";
+import { type Insets, type NativeFoldState, type Rect, shapeOf } from "../src/ui/shape";
+import type { WindowBox } from "../src/ui/duoLayout";
 import { mount, phoneModule } from "./render-phone";
 
 const bots = [
@@ -15,37 +19,61 @@ const bots = [
   { id: "c", name: "Clover", look: { head: "clover", palette: "original" } },
 ];
 
-function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number; rtl?: boolean; more?: boolean; left?: string; motion?: boolean } = {}) {
+function windowOf(width: number, height: number, more: Partial<Insets> = {}, hinge?: Rect): WindowBox {
+  const insets = { top: 0, right: 0, bottom: 0, left: 0, ...more };
+  const native = { hinge: hinge ? "partial" : "open", fold: hinge ?? null, window: { width, height } } as NativeFoldState;
+  return { width, height, insets, shape: shapeOf({ width, height, insets, native }) };
+}
+
+type Options = { bots?: { id: string; name: string; role?: string; look: { head: string; palette: string } }[]; font?: boolean; fontScale?: number; rtl?: boolean; more?: boolean; dark?: boolean; left?: string; motion?: boolean; window?: WindowBox;
+  /** The real RosterWindow, with a screen reader on so that every band is mounted. */ roster?: boolean };
+function load(options: Options = {}) {
   const calls: string[] = [];
   /** The bots so far, the ones scrolled out of the window, and whether a band is flying into its chat. */
   const now = create(() => ({ bots: options.bots ?? bots, gone: [] as string[], opening: false }));
   const reader = !!options.left;
+  /** Every scroll the app asked for, and how tall what it scrolled is. */
+  const scrolled: { y: number; height: number }[] = [];
+  const useWindow = create(() => ({ box: options.window ?? windowOf(390, 844, { top: 47, bottom: 34 }) }));
+  const useFaceWindow = () => useWindow((state) => state.box);
   const passthrough = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
   const focus: unknown[] = [];
   const chain = { delay: () => chain, duration: () => chain, easing: () => chain };
-  const { default: FaceHome, fitName, rosterCells } = phoneModule("../src/features/face/FaceHome", {
+  const animated = { __esModule: true, default: { View: passthrough("AnimatedView") }, FadeInDown: chain, Easing: { bezier: () => (t: number) => t },
+    useAnimatedStyle: (style: () => object) => style(), useSharedValue: (value: number) => useState({ value })[0], withTiming: (value: number) => value };
+  const native = {
+    View: passthrough("View"), I18nManager: { isRTL: options.rtl ?? false },
+    ScrollView: (props: Record<string, unknown>) => {
+      useImperativeHandle(props.ref as never, () => ({ scrollTo: ({ y }: { y: number }) => scrolled.push({ y, height: (props.contentContainerStyle as { height: number }).height }) }));
+      return el("ScrollView", props, props.children as never);
+    },
+    AccessibilityInfo: { sendAccessibilityEvent: (_: unknown, what: string) => focus.push(what), isScreenReaderEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: options.fontScale ?? 1 }),
+  };
+  const reveals = new Set<(id: string) => boolean>();
+  const real = options.roster && phoneModule("../src/features/face/RosterWindow", {
+    "react-native": native, "react-native-reanimated": animated,
+    "@/ui": { FaceViewport: ({ style, children }: { style: unknown; children: (handlers: object) => never }) => el("Viewport", { style }, children({ onScroll() {}, onContentSizeChange() {} })) },
+    "./FaceFlight": { away: { value: 0 }, useFlight: () => null, useFlightReveal: (run: (id: string) => boolean) => useEffect(() => { reveals.add(run); return () => void reveals.delete(run); }, [run]) },
+  });
+  const { default: FaceHome, fitName } = phoneModule("../src/features/face/FaceHome", {
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "expo-font": { useFonts: () => [options.font ?? true] },
     "expo-router": {
       Stack: { Screen: "Stack.Screen" },
       router: { push: (path: string | object) => calls.push("push " + (typeof path === "string" ? path : JSON.stringify(path))) },
-      useFocusEffect: (run: () => () => void) => { run(); },
+      useFocusEffect: (run: () => (() => void) | void) => useEffect(run, [run]),
     },
     "lucide-react-native": { Menu: "MenuIcon" },
-    "react-native": {
-      View: "View", I18nManager: { isRTL: options.rtl ?? false },
-      AccessibilityInfo: { sendAccessibilityEvent: (_: unknown, what: string) => focus.push(what) },
-      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: options.fontScale ?? 1 }),
-    },
-    "react-native-reanimated": { __esModule: true, default: { View: passthrough("AnimatedView") }, FadeInDown: chain, Easing: { bezier: () => (t: number) => t } },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
+    "react-native": native, "react-native-reanimated": animated,
+    "./layout/useFaceWindow": { useFaceWindow },
     "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
     "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
     "@/state/hooks": { useBots: () => now((s) => s.bots), useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
     "@/state/prefs": { setPrefs: (patch: { homeBot: string }) => calls.push("home " + patch.homeBot) },
     "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
     "@/ui": {
-      T: "T", useMotion: () => options.motion ?? false,
+      T: "T", useMotion: () => options.motion ?? false, useTheme: () => ({ colors: { canvas: "#fff" }, dark: options.dark ?? false }),
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./useFaceAttention": { useAttentionCount: (id: string) => countAttention(id === "b" ? [{ group: "answer" }, { group: "answer" }] : []) },
@@ -54,9 +82,9 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     "./FaceFlight": {
       openingChat: () => now.getState().opening,
       flyToChat: ({ bot, go }: { bot: { id: string }; go: () => void }) => { calls.push("fly " + bot.id); go(); },
-      revealBand: (id: string) => calls.push("reveal " + id), takeLeft: () => { const id = options.left; options.left = undefined; return id; }, useFlightBand: () => {},
+      revealBand: (id: string) => { calls.push("reveal " + id); for (const reveal of [...reveals]) reveal(id); }, takeLeft: () => { const id = options.left; options.left = undefined; return id; }, useFlightBand: () => {},
     },
-    "./RosterWindow": {
+    "./RosterWindow": real || {
       useScreenReader: () => !!options.left || reader,
       RosterWindow: ({ cells, render }: { cells: { id: string }[]; render: (cell: unknown, near: boolean) => never }) => {
         const gone = now((s) => s.gone);
@@ -65,7 +93,7 @@ function load(options: { bots?: typeof bots; font?: boolean; fontScale?: number;
     },
     "./tokens": { useMoreContrast: () => options.more ?? false },
   });
-  return { now, FaceHome, calls, focus, fitName, rosterCells };
+  return { now, FaceHome, calls, focus, fitName, scrolled, fold: (next: WindowBox) => act(async () => useWindow.setState({ box: next })) };
 }
 
 test("Face Home shows the team in order, in each bot's band, with one face and one state each", async (t) => {
@@ -116,7 +144,7 @@ test("the bands rise in once, when the first bots arrive, and never again when o
   const { FaceHome, now } = load({ motion: true, bots: [] });
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
-  const rising = () => screen.root.root.findAllByType("AnimatedView" as never).map((view) => !!view.props.entering);
+  const rising = () => screen.root.root.findAllByType("AnimatedView" as never).filter((view) => "entering" in view.props).map((view) => !!view.props.entering);
   assert.deepEqual(rising(), []);
   await act(async () => now.setState({ bots }));
   assert.deepEqual(rising(), [true, true, true], "the bots loaded after Home was drawn");
@@ -156,15 +184,19 @@ test("text on a band is at full strength, and as strong as it can be with more c
 });
 
 test("larger type makes the bands taller and the roster scroll, and a long name stays inside its room", () => {
-  const { rosterCells, fitName } = load();
-  const ids = ["a", "b", "c", "d", "e", "f"];
-  const usual = rosterCells(ids, 390, 844, 1, false), large = rosterCells(ids, 390, 600, 2, false);
-  assert.equal(usual.height, 844);
-  assert.ok(large.height > 600 && large.cells.every((cell: { paint: { height: number } }) => cell.paint.height >= 160));
-  assert.deepEqual(rosterCells(Array.from({ length: 100 }, (_, i) => "b" + i), 390, 844, 1, false).cells.map((c: { id: string }) => c.id), Array.from({ length: 100 }, (_, i) => "b" + i));
+  const { fitName } = load();
+  const plan = (count: number, width: number, height: number, scale = 1, rtl = false) => {
+    const box = windowOf(width, height);
+    return homePlan(Array.from({ length: count }, (_, i) => "b" + i), faceLayout(box, undefined, rtl), { width, height, rail: null }, scale, rtl).areas[0]!;
+  };
+  const large = plan(6, 390, 600, 2);
+  assert.equal(Math.round(plan(6, 390, 844).height), 844);
+  assert.ok(large.height > 600 && large.cells.every((cell) => cell.paint.height >= 160));
+  assert.deepEqual(plan(6, 390, 600, 3), large, "bands and names stop growing at the same type size");
+  assert.deepEqual(plan(100, 390, 844).cells.map((cell) => cell.id), Array.from({ length: 100 }, (_, i) => "b" + i));
   // A field of bands reads from the right in right-to-left text.
-  const [first, second] = rosterCells(ids, 860, 400, 1, true).cells;
-  assert.ok(first.paint.x > second.paint.x);
+  const [first, second] = plan(6, 860, 400, 1, true).cells;
+  assert.ok(first!.paint.x > second!.paint.x);
   assert.equal(fitName("Proof", 40, 300, 1), 40);
   assert.equal(fitName("Proof", 40, 300, 2), 80);
   assert.ok(fitName("Donaudampfschifffahrt", 40, 200, 2) < 20);
@@ -176,6 +208,75 @@ test("coming back from a chat shows its band and puts a screen reader on it", as
   t.after(screen.unmount);
   assert.deepEqual(calls, ["reveal b"]);
   assert.deepEqual(focus, ["focus"]);
+});
+
+const team = Array.from({ length: 14 }, (_, i) => ({ id: "b" + i, name: "Bot " + i, look: { head: "mallow", palette: "original" } }));
+const cover = windowOf(466, 678, { right: 84 }), openWide = windowOf(951, 669, { right: 84 });
+const book = windowOf(951, 669, { right: 84 }, { x: 465, y: 0, width: 21, height: 669 });
+const table = windowOf(669, 951, {}, { x: 0, y: 465, width: 669, height: 21 });
+
+test("folding keeps every bot, its order and the reader's place, and opens nothing", async (t) => {
+  const { FaceHome, calls, scrolled, fold } = load({ bots: team, window: cover, roster: true });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const names = () => tree.findAllByType("Tap" as never).map((tap) => tap.props.accessibilityLabel.split(",")[0]);
+  const list = tree.findAllByType("ScrollView" as never).find((node) => node.props.scrollEnabled)!;
+  await act(async () => list.props.onScroll({ nativeEvent: { contentOffset: { y: 420 } } }));
+  for (const posture of [windowOf(678, 466, { right: 84 }), book, table, windowOf(669, 951), openWide, cover]) {
+    await fold(posture);
+    assert.deepEqual(names(), team.map((bot) => bot.name));
+  }
+  assert.ok(Math.abs(scrolled.at(-1)!.y - 420) < 160, "back on the cover it shows the same bot first, at " + scrolled.at(-1)!.y);
+  assert.deepEqual(calls, [], "folding is not navigation");
+});
+
+test("with two parts, coming back scrolls the one holding that bot, and a fold keeps the first bot on show", async (t) => {
+  const plan = (box: WindowBox) => homePlan(team.map((bot) => bot.id), faceLayout(box), { width: box.width, height: box.height, rail: box.shape.rail }).areas;
+  const { FaceHome, calls, scrolled, fold } = load({ bots: team, window: book, roster: true, left: "b9" });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  assert.deepEqual(tree.findAllByType("Viewport" as never).map((part) => [part.props.style.left, part.props.style.width]), plan(book).map((part) => [part.frame.x, part.frame.width]));
+  assert.deepEqual(calls, ["reveal b9"]);
+  const [hero, others] = plan(book);
+  const nine = others!.cells.find((cell) => cell.id === "b9")!.paint;
+  assert.equal(scrolled.length, 1, "the primary's page stays still");
+  const [{ y, height }] = scrolled as [{ y: number; height: number }];
+  assert.ok(Math.abs(height - others!.height) < 1 && Math.abs(height - hero!.height) > 1);
+  assert.ok(nine.y >= y && bottom(nine) <= y + others!.frame.height, "b9 is all on show");
+
+  const anchor = firstShown(others!, y)!;
+  assert.notEqual(anchor, "b1");
+  for (const posture of [table, cover, windowOf(669, 951), book, table, book]) {
+    await fold(posture);
+    const part = plan(posture).at(-1)!, at = scrolled.at(-1)!;
+    assert.ok(Math.abs(at.height - part.height) < 1, "the scrolling part is the one that moved");
+    const paint = part.cells.find((cell) => cell.id === anchor)!.paint;
+    assert.ok(Math.abs(at.y - Math.min(paint.y, part.height - part.frame.height)) < 1, anchor + " is first again, as far as the list goes");
+  }
+  assert.deepEqual(calls, ["reveal b9"], "folding is not navigation");
+});
+
+test("beside a rail the clock is off the bands and keeps the app's own ink, also after a fold", async (t) => {
+  const { FaceHome, fold } = load({ bots: team, window: windowOf(669, 951), dark: true });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const ink = () => screen.root.root.findAllByType("Stack.Screen" as never).map((node) => node.props.options.statusBarStyle);
+  assert.deepEqual(ink(), ["dark"], "over the first band");
+  await fold(openWide);
+  assert.deepEqual(ink(), ["light"]);
+  await fold(windowOf(669, 951));
+  assert.deepEqual(ink(), ["dark"]);
+});
+
+test("in right-to-left text the same arrangement is read from the other side, mirrored once", async (t) => {
+  const { FaceHome } = load({ bots: team.slice(0, 6), window: book, roster: true, rtl: true });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const parts = screen.root.root.findAllByType("Viewport" as never).map((part) => part.props.style);
+  // `left` is mirrored by the system: 84 there is the page that ends at 867, before the rail.
+  assert.deepEqual(parts.map((style) => [style.left, style.width]), [[84, 381], [486, 465]]);
 });
 
 test("the menu button opens the five places and closes again", async (t) => {
@@ -210,8 +311,8 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
     "./tokens": { useFaceType: () => ({ display: {} }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "react-native": { Modal: "Modal", Platform: { OS }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
+    "react-native": { I18nManager: { isRTL: false }, Modal: "Modal", Platform: { OS }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
+    "./layout/useFaceWindow": { useFaceWindow: () => windowOf(390, 844) },
     "@/features/all/open": { openAllBots: () => opened.push("all bots"), openChannels: () => opened.push("channels"), openPlace: (id: string) => opened.push("place " + id), openSearch: () => opened.push("search") },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },

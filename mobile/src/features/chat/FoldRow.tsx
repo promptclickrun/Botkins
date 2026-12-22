@@ -17,6 +17,7 @@ import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { create } from "zustand";
 import type { Run, Step } from "@/link/types";
 import { space, T, Tap, useTheme } from "@/ui";
+import { openActivity } from "@/features/face/layout/beside";
 import { workWidth } from "./bits";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { stepHeadline } from "./activityModel";
@@ -49,7 +50,7 @@ const RULE = { left: 6, gap: 13 } as const;
 /** A worker started by another worker sits this much further in. */
 const NEST = 14;
 
-const activity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
+const activity = openActivity;
 
 /** A thought (or what the bot said): one muted line clamped to two, then "more", which shows it whole. */
 function NoteLine({ line }: { line: Extract<StoryLine, { kind: "thought" | "said" | "person" }> }) {

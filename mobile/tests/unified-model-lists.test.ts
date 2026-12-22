@@ -680,3 +680,23 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
     });
   }
 });
+
+test("Escape in the search closes the picker, by its own way back or the chat's page beside it", async (t) => {
+  const { hooks } = createHooksHarness(async () => []);
+  const calls: string[] = [];
+  const Picker = loadModelPicker(hooks, { scope: "global" }, {
+    "expo-router": { router: { push: () => {}, back: () => calls.push("back"), dismissTo: () => {} }, useLocalSearchParams: () => ({ scope: "global" }) },
+    "./ModelPickerHost": { usePickerHost: () => ({ id: "host-b", live: true, unified: true, settings: {}, access: { member: false, manage: true, capabilities: [] } }) },
+    "@/state/hooks": { ...hooks, useModelsFor: () => ({ value: [{ provider: "claude", providerName: "Claude", available: true, id: "opus", name: "Claude Opus", efforts: [] }] }), useProvidersFor: () => ({ value: [] }) },
+  }) as React.ComponentType<{ scope?: string; close?: () => void }>;
+  for (const [props, expected] of [[{}, "back"], [{ scope: "global", close: () => calls.push("close") }, "close"]] as const) {
+    calls.length = 0;
+    const view = await mount(el(Picker, props));
+    t.after(view.unmount);
+    const press = (key: string) => act(async () => view.root.root.findByType("TextInput" as never).props.onKeyPress({ nativeEvent: { key } }));
+    await press("a");
+    assert.deepEqual(calls, []);
+    await press("Escape");
+    assert.deepEqual(calls, [expected]);
+  }
+});

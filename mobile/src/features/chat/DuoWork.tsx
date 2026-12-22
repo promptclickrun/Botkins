@@ -1,13 +1,9 @@
 import { requireNativeView } from "expo";
 import { Activity, Ellipsis, GitPullRequest, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
-import { Keyboard, Modal, Pressable, StyleSheet, View, type ViewProps } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useLayoutEffect, useRef } from "react";
+import { Keyboard, type ViewProps } from "react-native";
 import { Fold } from "../../../modules/botkins-fold";
 import { Row, Sheet, useEdgePaneRegistration, useTheme } from "@/ui";
-import { WorkPage } from "@/ui/Screen";
-import { SwipeAway } from "@/ui/SwipeAway";
-import { menuBounds, type WindowBox } from "@/ui/duoLayout";
 import type { WorkAction, WorkKey } from "./duoActions";
 import { useElapsedClock } from "./useElapsedClock";
 import { clock } from "../../../../desktop/src/shared/contextRail";
@@ -73,26 +69,4 @@ export function WorkChoices({ actions, pick }: Props) {
     return <Row key={item.key} title={item.label} leading={<Icon color={colors.ink} size={20} />} onPress={() => pick(item.key)} />;
   });
   return <Sheet title="Chat work">{rows}</Sheet>;
-}
-
-/** A chat's work page: beside the chat, under the fold, or over the chat. Dragged away by its top or its leading edge (SwipeAway). */
-export function WorkSurface({ box, modal, close, children }: { box: WindowBox; modal: boolean; close: () => void; children: ReactNode }) {
-  const { colors } = useTheme();
-  const body = <WorkPage.Provider value={close}>
-    <SwipeAway close={close} leaves style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-      <View onAccessibilityEscape={close} style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.canvas, overflow: "hidden", borderRadius: modal ? 24 : 0 }}>
-        {children}
-      </View>
-    </SwipeAway>
-  </WorkPage.Provider>;
-  if (!modal) return body;
-  return <Modal visible transparent animationType="fade" onRequestClose={close} supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
-    {/* Android delivers no gestures inside a Modal without a root of its own. */}
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1, ...menuBounds(box) }}>
-        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} onPress={close} accessibilityRole="button" accessibilityLabel="Dismiss chat work" />
-        {body}
-      </View>
-    </GestureHandlerRootView>
-  </Modal>;
 }

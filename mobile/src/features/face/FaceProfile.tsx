@@ -5,6 +5,7 @@
 // the plans it draws on, and the doors to the rest. It is a door to one bot's work, not a second
 // dashboard: empty groups are left out, and a reading nobody gave is unknown, never zero.
 // Beside a chat in its second pane it is the same component, told its bot, chat and way out by props.
+import { openActivity } from "@/features/face/layout/beside";
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Activity, Bookmark, Copy, Eye, EyeOff, ListChecks, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
@@ -159,7 +160,7 @@ function Assignment({ bot, accent }: { bot: Bot; accent: string }) {
           const doing = live.intents[chat.id]?.trim() || activityLabel(chatActivity(live, chat.id));
           return (
             <Row key={chat.id} leading={<TurningRing color={accent} />} title={run?.title || chat.title} titleLines={3} subtitle={doing || undefined} subtitleLines={2} chevron
-              onPress={() => (run ? router.push({ pathname: "/chat/activity", params: { chatId: chat.id, runId: run.id } }) : leave(() => openChat(chat.id)))} />
+              onPress={() => (run ? openActivity(chat.id, run.id) : leave(() => openChat(chat.id)))} />
           );
         })}
       </Group>

@@ -3,7 +3,6 @@
 // no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or a project's
 // chat shows its Lead and its name. Hold the face, or tap a name, for the chat's options.
 import { LinearGradient } from "expo-linear-gradient";
-import { type Href, router } from "expo-router";
 import { ListChecks, Menu, Sparkles, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, View, type ViewInstance } from "react-native";
@@ -24,6 +23,7 @@ import { BotSwipe } from "./BotSwipe";
 import { faceChatColors, GLOW } from "./faceChat";
 import { FlightTarget } from "./FaceFlight";
 import { FaceMenu } from "./FaceMenu";
+import { openFaceProfile } from "@/features/face/layout/beside";
 import { FACE_TOUCH as SIDE, useFaceType } from "./tokens";
 
 /** What a name keeps beside its face before the chat's work takes room in the row. */
@@ -143,7 +143,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
       <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, follow]}>
         <BotSwipe style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
           <Tap feel="select" sink={0.94} testID="face-avatar" disabled={!bot} preserveOpacity
-            onPress={() => { if (active && bot) router.push(("/face-profile?bot=" + encodeURIComponent(bot.id) + "&from=chat") as Href); }}
+            onPress={() => { if (active && bot) openFaceProfile(bot.id); }}
             onLongPress={open}
             accessibilityLabel={[bot?.name ?? "Bot", title && "Lead of " + title, about, "profile"].filter(Boolean).join(", ")}
             accessibilityHint={open ? "Hold for chat options" : undefined}

@@ -95,23 +95,6 @@ export function pageMargins(box: WindowBox): { marginRight?: number; marginBotto
     : { marginBottom: box.height - box.shape.fold!.y };
 }
 
-export function chatWorkLayout(box: WindowBox, available: number, open: boolean) {
-  const pages = foldPages(box);
-  const width = Math.max(0, available);
-  if (pages?.axis === "row" && width >= pages.first.width + pages.second.width + box.shape.fold!.width - 1)
-    return { kind: "book" as const, width: pages.first.width, gap: box.shape.fold!.width };
-  if (pages?.axis === "column") return { kind: "table" as const, width, gap: box.shape.fold!.height };
-  if (!pages && box.width > box.height && width >= 720 && box.height >= 500 && open)
-    return { kind: "wide" as const, width: width - 326, gap: 0 };
-  return { kind: "sheet" as const, width, gap: 0 };
-}
-
-/** A null ceiling keeps the normal scrolling list and its measured composer inset. */
-export function tabletopCanvas(fold: Rect | null, work: boolean, height: number, bottom: number, keyboard: number, dock: number) {
-  if (!fold || (!work && keyboard <= 0)) return null;
-  return Math.max(0, Math.min(fold.y, height - Math.max(bottom, keyboard) - dock));
-}
-
 /** The Duo rail shares one height between the expanded island and status indicators,
  * and chat actions. Budget in points, rounding the cover's 245pt
  * status area and 51pt button stride up. Leave the gap outside both glass groups. */

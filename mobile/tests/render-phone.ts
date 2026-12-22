@@ -7,6 +7,13 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const load = createRequire(__filename);
 
+/** Small modules many screens use: links go through the test's own router, and nothing is kept on a disk. */
+const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
+  "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
+    : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
+  "@/state/keptChats": () => ({ readKept() {}, saveKept() {}, flushKept() {}, resetKept() {}, whenPersonKnown() {}, forgetKeptChats() {} }),
+};
+
 export function phoneModule(path: string, imports: Record<string, unknown>, platform: "ios" | "android" | "web" = "ios") {
   const file = load.resolve(path);
   const { code } = transformFileSync(file, {
@@ -20,7 +27,7 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
     if (Object.hasOwn(imports, name)) return imports[name];
     // The way Home is the real one, on the test's own router.
     if (name === "@/features/face/navigation") return phoneModule("../src/features/face/navigation", { "expo-router": imports["expo-router"] ?? { router: {} }, "./FaceFlight": { flyHome: (go: () => void) => go() } }, platform);
-    return fromFile(name);
+    return SHARED[name]?.(imports) ?? fromFile(name);
   };
   mod._compile(code, file);
   return mod.exports;

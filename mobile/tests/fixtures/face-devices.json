@@ -1,0 +1,152 @@
+[
+  {
+    "id": "dp",
+    "family": "Duo",
+    "label": "Folded · portrait",
+    "w": 466,
+    "h": 678,
+    "layout": "single",
+    "rail": "right",
+    "hinge": null
+  },
+  {
+    "id": "dl",
+    "family": "Duo",
+    "label": "Folded · landscape",
+    "w": 678,
+    "h": 466,
+    "layout": "short",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "book",
+    "family": "Duo",
+    "label": "Half · landscape",
+    "w": 951,
+    "h": 669,
+    "layout": "book",
+    "rail": "right",
+    "hinge": [
+      465,
+      0,
+      21,
+      669
+    ]
+  },
+  {
+    "id": "table",
+    "family": "Duo",
+    "label": "Half · portrait",
+    "w": 669,
+    "h": 951,
+    "layout": "table",
+    "rail": "none",
+    "hinge": [
+      0,
+      465,
+      669,
+      21
+    ]
+  },
+  {
+    "id": "openp",
+    "family": "Duo",
+    "label": "Open · portrait",
+    "w": 669,
+    "h": 951,
+    "layout": "single",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "openl",
+    "family": "Duo",
+    "label": "Open · landscape",
+    "w": 951,
+    "h": 669,
+    "layout": "pair",
+    "rail": "right",
+    "hinge": null
+  },
+  {
+    "id": "ios",
+    "family": "iPhone",
+    "label": "Portrait",
+    "w": 393,
+    "h": 852,
+    "layout": "single",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "iosl",
+    "family": "iPhone",
+    "label": "Landscape",
+    "w": 852,
+    "h": 393,
+    "layout": "short",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "android",
+    "family": "Android",
+    "label": "Portrait",
+    "w": 412,
+    "h": 915,
+    "layout": "single",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "androidl",
+    "family": "Android",
+    "label": "Landscape",
+    "w": 915,
+    "h": 412,
+    "layout": "short",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "tabp",
+    "family": "Tablet",
+    "label": "Portrait",
+    "w": 834,
+    "h": 1194,
+    "layout": "single",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "tabl",
+    "family": "Tablet",
+    "label": "Landscape",
+    "w": 1194,
+    "h": 834,
+    "layout": "pair",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "des",
+    "family": "Desktop",
+    "label": "Wide",
+    "w": 1440,
+    "h": 900,
+    "layout": "wide",
+    "rail": "none",
+    "hinge": null
+  },
+  {
+    "id": "window",
+    "family": "Desktop",
+    "label": "Narrow",
+    "w": 640,
+    "h": 760,
+    "layout": "single",
+    "rail": "none",
+    "hinge": null
+  }
+]

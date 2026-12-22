@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { act, createElement as el, Fragment, useRef } from "react";
 import { create } from "zustand";
-import { exitOf, FLIGHT, headerGuess, windowOf } from "../src/features/face/flightPath";
+import { exitOf, FLIGHT, headerGuess, overlaps, windowOf } from "../src/features/face/flightPath";
 import { mount, phoneModule } from "./render-phone";
 
 const page = { x: 0, y: 0, width: 390, height: 844 };
@@ -28,11 +28,13 @@ test("a list has what shows ready, and one screen each way", () => {
 const bot = { id: "a", name: "Glory" };
 const colors = { fill: "#ff9dbd", wash: "#fff4f8", washDark: "#1e1820" };
 
-async function stage(t: TestContext, moves = true) {
+type Box = [number, number, number, number];
+type Layer = { page?: typeof page; safe?: typeof page; fold?: typeof page | null };
+async function stage(t: TestContext, moves = true, where: { boxes?: Record<string, Box>; layer?: Layer } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-  const motion = create(() => ({ on: moves, chat: false }));
+  const motion = create(() => ({ on: moves, chat: false, layer: where.layer ?? {} as Layer }));
   const values: { value: number }[] = [];
-  const boxes: Record<string, [number, number, number, number]> = { band: [0, 300, 390, 120], face: [250, 310, 100, 100], header: [165, 55, 60, 60] };
+  const boxes: Record<string, [number, number, number, number]> = { band: [0, 300, 390, 120], face: [250, 310, 100, 100], header: [165, 55, 60, 60], ...where.boxes };
   const flight = phoneModule("../src/features/face/FaceFlight", {
     "react-native": { StyleSheet: { absoluteFill: {} }, View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }) },
     "react-native-reanimated": {
@@ -46,7 +48,7 @@ async function stage(t: TestContext, moves = true) {
     flight.useFlightBand("a", a, b);
     return el(Fragment, null, el("View", { ref: a, name: "band" }), el("View", { ref: b, name: "face" }));
   };
-  const Page = () => el(Fragment, null, el(Home), motion((s) => s.chat) && el(flight.FlightTarget, { bot: bot as never, colors, children: null }), el(flight.FaceFlightLayer, { top: 47 }));
+  const Page = () => el(Fragment, null, el(Home), motion((s) => s.chat) && el(flight.FlightTarget, { bot: bot as never, colors, children: null }), el(flight.FaceFlightLayer, { top: 47, ...motion((s) => s.layer) }));
   /** Answers to layout questions, held back while `late` is a list. */
   let late: (() => void)[] | null = null;
   const nodes = { createNodeMock: ({ props }: { props: { name?: string } }) => ({ measureInWindow: (done: (...b: number[]) => void) => {
@@ -210,4 +212,64 @@ test("leaving the app ends a flight where it was going, and Reduce Motion has no
   await s.open();
   assert.deepEqual(s.calls, ["chat", "home", "chat"]);
   assert.equal(s.flying(), false);
+});
+
+// iPhone Duo in book, with its rail on the right: the chat is on the left page.
+const left = { x: 0, y: 0, width: 465, height: 669 }, crease = { x: 465, y: 0, width: 21, height: 669 };
+const folded = { layer: { page: left, safe: left, fold: crease } };
+
+test("beside a fold a band grows over the chat's page only", async (t) => {
+  const s = await stage(t, true, { ...folded, boxes: { band: [0, 0, 465, 669], face: [100, 200, 200, 200], header: [202, 51, 60, 60] } });
+  await s.open();
+  assert.deepEqual(s.sheet(), left);
+  assert.equal(s.away.value, 1);
+  await s.tick(FLIGHT.covered);
+  await s.tick(40);
+  await s.tick(FLIGHT.enter);
+  await s.tick(FLIGHT.handover);
+  assert.deepEqual([s.calls, s.flying()], [["chat"], false]);
+  assert.ok(overlaps(left, left) && !overlaps({ x: 486, y: 0, width: 381, height: 669 }, left), "the bands on the other page make no room");
+});
+
+test("from the other side of a fold the color and the face fade in where the chat is, and nothing crosses", async (t) => {
+  const s = await stage(t, true, { ...folded, boxes: { band: [486, 200, 381, 120], face: [700, 200, 100, 100], header: [202, 51, 60, 60] } });
+  const still = () => {
+    assert.deepEqual(s.sheet(), left);
+    assert.ok(s.face().x + s.face().size <= crease.x);
+    assert.equal(s.away.value, 0, "no band moves");
+  };
+  await s.open();
+  still();
+  assert.deepEqual(s.face(), headerGuess(left, 47));
+  await s.tick(FLIGHT.covered);
+  await s.tick(40);
+  still();
+  await s.tick(FLIGHT.enter);
+  await s.tick(FLIGHT.handover);
+  assert.deepEqual([s.calls, s.flying()], [["chat"], false]);
+  // And back: the color goes where it is, once Home is under it.
+  await s.home();
+  still();
+  await s.tick(FLIGHT.lift);
+  assert.deepEqual(s.calls, ["chat", "home"]);
+  still();
+  await s.tick(40);
+  await s.tick(FLIGHT.handover);
+  still();
+  assert.deepEqual([s.calls, s.flying(), s.openingChat()], [["chat", "home"], false, false]);
+});
+
+test("a fold ends a flight where it was going, also when the window keeps its size", async (t) => {
+  const s = await stage(t);
+  await s.open();
+  await s.tick(100);
+  await act(async () => s.motion.setState({ layer: folded.layer }));
+  assert.deepEqual([s.calls, s.flying(), s.away.value], [["chat"], false, 0]);
+});
+
+test("beside a rail the color fills the window and the face lands in the middle of the rest", async (t) => {
+  const s = await stage(t, true, { layer: { page, safe: { ...page, width: 306 }, fold: null } });
+  await s.open();
+  assert.deepEqual(s.sheet(), page);
+  assert.equal(s.face().x, 123);
 });

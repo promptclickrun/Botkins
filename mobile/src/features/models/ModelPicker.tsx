@@ -172,13 +172,17 @@ function MoreRow({ rest, providerName, onPress }: { rest: number; providerName?:
  * routines model), a bot, a chat, a project chat's next message ("message": handed back to the composer; `id` is the agent), or a routine being edited ("routine": the choice goes back to the
  * editor, which saves it with the routine; `id` is the routine's bot).
  */
-export default function ModelPicker() {
-  const { scope = "global", id } = useLocalSearchParams<{ scope?: string; id?: string }>();
+export default function ModelPicker(props: { scope?: Scope; id?: string; close?: () => void } = {}) {
+  const route = useLocalSearchParams<{ scope?: string; id?: string }>();
+  // Beside a chat it is told what to pick for and how it closes; as a route it reads its own.
+  const { scope = "global", id } = props.scope ? props : route;
   if (!isScope(scope)) return <Sheet title="Model"><EmptyState title="Unknown model setting" /></Sheet>;
-  return <Picker key={JSON.stringify([scope, id])} scope={scope} id={id} />;
+  return <Picker key={JSON.stringify([scope, id])} scope={scope} id={id} close={props.close ?? goBack} />;
 }
 
-function Picker({ scope, id }: { scope: Scope; id?: string }) {
+const goBack = () => router.back();
+
+function Picker({ scope, id, close }: { scope: Scope; id?: string; close: () => void }) {
   const chat = useChat(scope === "chat" ? id : undefined);
   const bot = useBot(scope === "chat" ? chat?.botId : ITEM_SCOPES.includes(scope) ? id : undefined);
   const [routine] = useState(() => scope === "routine" ? heldRoutineModel() : null);
@@ -195,15 +199,16 @@ function Picker({ scope, id }: { scope: Scope; id?: string }) {
   const scopes = pickerScopes(scope, host.access, context);
   if (openedOn && openedOn !== host.id) return <Sheet title="Model"><EmptyState title="Computer changed" text="Close this sheet and choose the model again." /></Sheet>;
   if (!scopes.includes(scope)) return <Sheet title="Model"><EmptyState title="You can't change this model" /></Sheet>;
-  return <Editor key={JSON.stringify([host.id, host.access.memberId, bot?.id, scope, host.live])} target={pickerTarget(scope, context)} host={host} itemHost={itemHost} itemHostName={chat?.hostName ?? bot?.hostName} bot={bot} held={held} chatId={chat?.id} />;
+  return <Editor key={JSON.stringify([host.id, host.access.memberId, bot?.id, scope, host.live])} target={pickerTarget(scope, context)} host={host} itemHost={itemHost} itemHostName={chat?.hostName ?? bot?.hostName} bot={bot} held={held} chatId={chat?.id} close={close} />;
 }
 
 type EditorProps = {
   target: PickerTarget; host: ReturnType<typeof usePickerHost>; bot?: Bot; chatId?: string;
   itemHost?: string; itemHostName?: string; held: ReturnType<typeof heldRoutineModel>;
+  close: () => void;
 };
 
-function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: EditorProps) {
+function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close }: EditorProps) {
   const { scope, saved, inherited, source, savedSpeed, inheritedSpeed } = target;
   const { colors } = useTheme();
   const type = useFaceType();
@@ -310,7 +315,7 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: Edi
     if (scope === "routine" || scope === "message") {
       if (!held || held !== (scope === "routine" ? heldRoutineModel() : heldMessageModel())) return;
       held.set(choice);
-      router.back();
+      close();
       return;
     }
     setBusy(true);
@@ -319,7 +324,7 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: Edi
     const done = await attempt(request.then(() => true));
     if (!mounted.current) return;
     setBusy(false);
-    if (done) router.back();
+    if (done) close();
   };
 
   const levels = activeModel?.available ? activeModel.efforts : [];
@@ -393,7 +398,7 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: Edi
           {models.length > 0 && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <View style={{ flex: 1 }}>
-                <SearchField value={query} onChange={search} />
+                <SearchField value={query} onChange={search} close={close} />
               </View>
               <IconButton icon={Star} label="Favorites only" variant={favoritesOnly ? "accent" : "soft"} accessibilityState={{ selected: favoritesOnly }} size={44} onPress={() => { setFavoritesOnly(!favoritesOnly); setSearchPages(1); }} />
               {groups.length > 1 && !searching && <IconButton icon={allFolded ? ChevronsUpDown : ChevronsDownUp} label={allFolded ? "Open every provider" : "Fold every provider"} size={44} onPress={foldAll} />}
@@ -479,7 +484,7 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId }: Edi
   );
 }
 
-function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+function SearchField({ value, onChange, close }: { value: string; onChange: (text: string) => void; close: () => void }) {
   const { dark, type } = useTheme();
   const roles = useRoles();
   return (
@@ -488,7 +493,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (text: stri
       <TextInput
         value={value}
         onChangeText={onChange}
-        onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Escape") router.back(); }}
+        onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Escape") close(); }}
         placeholder="Search"
         placeholderTextColor={roles.muted}
         keyboardAppearance={dark ? "dark" : "light"}

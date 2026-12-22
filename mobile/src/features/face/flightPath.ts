@@ -35,6 +35,10 @@ export const FLIGHT = {
 export const headerGuess = (page: Rect, top: number): FlightPose["face"] =>
   ({ x: page.x + page.width / 2 - FLIGHT.size / 2, y: Math.max(page.y, top) + 4, size: FLIGHT.size });
 
+/** Whether two parts of the window share more than an edge. */
+export const overlaps = (a: Rect, b: Rect) =>
+  a.x + 1 < b.x + b.width && a.x + a.width > b.x + 1 && a.y + 1 < b.y + b.height && a.y + a.height > b.y + 1;
+
 /**
  * How far a cell moves to leave the page when `band` grows to fill it: pushed out by the edge of the
  * band that is next to it, so nothing overlaps on the way.

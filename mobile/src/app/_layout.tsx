@@ -34,7 +34,10 @@ import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
 import { FaceStackHeader, backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, railEdges, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { rootLeft } from "@/state/lastPlace";
 import { SwipeAway } from "@/ui/SwipeAway";
+import { chatPage, faceLayout, place, sheetPlace } from "@/features/face/layout/geometry";
+import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { WindowRegion } from "@/ui/windowRegion";
 import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
@@ -94,6 +97,9 @@ export default function RootLayout() {
   const pendingProfile = useProfile((state) => !!state.attempt);
   const pathname = usePathname();
   const resumeChecked = useRef(false);
+  const inFront = useRef(pathname);
+  inFront.current = pathname;
+  useEffect(() => () => { if (Platform.OS === "android") rootLeft(inFront.current); }, []);
 
   // Keep the same cabin mounted across boot. Only an uncached pairing waits for the link.
   const hydrated = useApp((state) => state.hydrated);
@@ -212,6 +218,9 @@ export default function RootLayout() {
   const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
   // Outside taps and swipes both go through navigation so unsaved changes keep their guards.
   const duoSheets = shape.duo;
+  const faceWindow = useFaceWindow();
+  const facePages = faceLayout(faceWindow, undefined, I18nManager.isRTL);
+  const duoSheet = sheetPlace(faceWindow, facePages);
   const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void } }) => {
     const screen = settingsLayout(props);
     if (!duoSheets || !isSheet(props.route.name)) return screen;
@@ -220,12 +229,11 @@ export default function RootLayout() {
       if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
     };
     return (
-      <View accessibilityViewIsModal style={{ flex: 1, paddingTop: shape.top + 8, paddingLeft: shape.left,
-        paddingRight: shape.right + (shape.margins.marginRight ?? 0), paddingBottom: shape.margins.marginBottom }}>
+      <View accessibilityViewIsModal style={{ flex: 1 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss sheet" onPress={close}
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <SwipeAway close={close} style={{ flex: 1, width: "100%", maxWidth: 640, alignSelf: "center",
-          borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
+        <SwipeAway close={close} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
+          borderRadius: duoSheet.floats ? 28 : 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
           {screen}
         </SwipeAway>
       </View>
@@ -493,7 +501,7 @@ export default function RootLayout() {
           </Stack>
           </DecisionBackdrop>
           </EdgeSwipeHost>
-          <FaceFlightLayer top={shape.viewport.insets.top} />
+          <FaceFlightLayer top={shape.viewport.insets.top} page={chatPage(faceWindow, facePages)} safe={facePages.chat} fold={facePages.fold} />
           <ScreenShareBar />
           <ToastHost />
           </WindowRegion.Provider>

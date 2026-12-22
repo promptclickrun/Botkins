@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { act, createContext, createElement as el } from "react";
+import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { countPhoneTimers } from "./phone-timers";
 import { fitHeaderWork, workActions, workMenu, workPlacement } from "../src/features/chat/duoActions";
-import { menuBounds, workSlots } from "../src/ui/duoLayout";
+import { workSlots } from "../src/ui/duoLayout";
 
 test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
   const portrait = { duo: true, tablet: false, active: true, sheet: false, rail: false, ready: false };
@@ -39,11 +39,10 @@ test("Duo native overflow and portrait chat work never duplicate the shortcuts",
 test("active Duo cover keeps Todos, Side panes and an ellipsis within its height", async t => {
   const { DuoBar, WorkChoices } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
-    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
     "react-native": {}, "lucide-react-native": { Users: "Users", Activity: "Activity", GitPullRequest: "PR" },
-    "@/ui/Screen": {}, "@/ui": { Row: "Row", Sheet: "Sheet", useTheme: () => ({ colors: {} }) },
+    "@/ui": { Row: "Row", Sheet: "Sheet", useTheme: () => ({ colors: {} }) },
   });
   const actions = workActions({ todos: "3/4", panes: 1, agents: "1 done", activity: "", pulls: 1, queued: 0 });
   const { buttons, choices } = workMenu(actions, workSlots(466), true);
@@ -81,10 +80,9 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
   let edge: { active: boolean; trailing: { open: () => void; label: string } | null };
   const { useWorkPicker } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": {},
-    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Keyboard: { dismiss: () => record("dismiss") } },
-    "lucide-react-native": {}, "@/ui/Screen": {},
+    "lucide-react-native": {},
     "@/ui": { useEdgePaneRegistration: (options: typeof edge) => { edge = options; } },
   });
   function Probe({ selected, tabs = 0, phone = false }: { selected?: string; tabs?: number; phone?: boolean }) {
@@ -113,37 +111,6 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
   await act(() => root.update(el(Probe, { phone: true })));
   swipe();
   assert.deepEqual(events, ["ledger"], "the phone ledger handles its own keyboard");
-});
-
-test("chat work uses one safe portal page and keeps escape local after resizing inline", async t => {
-  const { WorkSurface } = phoneModule("../src/features/chat/DuoWork", {
-    "./useElapsedClock": {},
-    expo: {}, "../../../modules/botkins-fold": { Fold: null },
-    "react-native": { Modal: "Modal", View: "View", Pressable: "Pressable", StyleSheet: {} },
-    "react-native-gesture-handler": { GestureHandlerRootView: "GestureRoot" }, "@/ui/SwipeAway": { SwipeAway: "SwipeAway" },
-    "lucide-react-native": {}, "@/ui/Screen": { WorkPage: createContext(null) }, "@/ui": { useTheme: () => ({ colors: {} }) },
-  });
-  const box = { width: 951, height: 669, insets: { top: 16, bottom: 21, left: 84, right: 0 },
-    shape: { pose: "book", fold: { x: 465, y: 0, width: 21, height: 669 }, left: 84, right: 0, rail: "left", wide: true } } as const;
-  let closed = 0;
-  const build = (modal: boolean) => el(WorkSurface, { box, modal, close: () => closed++ }, el("Body"));
-  const { root, unmount } = await mount(build(true));
-  t.after(unmount);
-  const portal = root.root.findByProps({ accessibilityViewIsModal: true });
-  assert.deepEqual(portal.props.style, { flex: 1, ...menuBounds(box) });
-  assert.equal(portal.props.style.paddingLeft, 92);
-  // Over the chat or beside it, the page is dragged away, and Android's Modal has a gesture root for it.
-  assert.ok(root.root.findByType("GestureRoot" as never));
-  const swipe = () => root.root.findByType("SwipeAway" as never).props;
-  assert.equal(swipe().leaves, true);
-  swipe().close();
-  assert.equal(closed, 1);
-  await act(() => root.update(build(false)));
-  const page = root.root.findByType("Body").parent;
-  assert.equal(page.props.style.marginRight, undefined, "the surrounding chat already placed the page");
-  page.props.onAccessibilityEscape();
-  swipe().close();
-  assert.equal(closed, 3);
 });
 
 test("Duo never enters the regular iPhone control path while the first hinge sample is pending", async t => {
@@ -201,11 +168,10 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled && foreground },
   });
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
-    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     "./useElapsedClock": elapsed,
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
-    "react-native": {}, "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": {},
+    "react-native": {}, "lucide-react-native": {}, "@/ui": {},
   });
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 10_000 });
   const timers = countPhoneTimers(t);
@@ -232,13 +198,12 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
 test("Todos and Activity live only in the native Touch Bar, including while attaching and rotating", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
-    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
     "react-native": { ScrollView: "ScrollView", View: "View", Modal: "Modal" },
     "lucide-react-native": { ListChecks: "Check", PanelRight: "Panes", Ellipsis: "Ellipsis", Activity: "Activity" },
     "@/ui": { Glass: "Glass", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
-    "@/ui/Screen": {},
+
   });
   const picks: string[] = [], ready: boolean[] = [];
   const actions = workActions({ todos: "3/7", panes: 2, pulls: 0, queued: 0, activity: "2:02" });
@@ -277,9 +242,8 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
 test("a missing native view cannot create a second work toolbar", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
     "./useElapsedClock": { useElapsedClock: Date.now },
-    "react-native-gesture-handler": {}, "@/ui/SwipeAway": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
-    "lucide-react-native": {}, "@/ui/Screen": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
+    "lucide-react-native": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
   });
   const { root, unmount } = await mount(el(DuoBar, { actions: workActions({ todos: "1/3", panes: 0, pulls: 0, activity: "", queued: 0 }), pick: assert.fail }));
   t.after(unmount);

@@ -1,10 +1,10 @@
 // Configures Android for background live voice and Picture-in-Picture:
-// - MainActivity supports PiP and handles PiP layout config changes without restarting
+// - MainActivity supports PiP and handles PiP and folding (another display, another density) without restarting
 // - Registers foreground-service permissions and BotkinsVoiceService (microphone type)
 const { AndroidConfig, withAndroidManifest } = require("expo/config-plugins");
 
 const SERVICE_NAME = "app.botkins.audio.BotkinsVoiceService";
-const PIP_CONFIG_CHANGES = ["screenSize", "smallestScreenSize", "screenLayout", "orientation"];
+const PIP_CONFIG_CHANGES = ["screenSize", "smallestScreenSize", "screenLayout", "orientation", "density"];
 const REQUIRED_PERMISSIONS = [
   "android.permission.FOREGROUND_SERVICE",
   "android.permission.FOREGROUND_SERVICE_MICROPHONE",
