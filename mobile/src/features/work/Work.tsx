@@ -254,10 +254,10 @@ function ProjectShelf({ chats, bots }: { chats: ChatSummary[]; bots: Map<string,
   const sorted = useMemo(() => [...(projects ?? [])].sort((a, b) => b.lastUsed - a.lastUsed), [projects]);
   return (
     <View>
-      <PartHead title="Projects" more={sorted.length ? "See all " + sorted.length : undefined} onMore={() => router.push("/projects")} />
+      <PartHead title="Channels" more={sorted.length ? "See all " + sorted.length : undefined} onMore={() => router.push("/channels")} />
       {sorted.length === 0 ? (
         <Group>
-          <Row leading={<IconTile icon={FolderClosed} />} title="Start a project" subtitle="Its chats, to-dos and files in one place" chevron onPress={() => router.push({ pathname: "/projects", params: { new: "1" } } as unknown as Href)} />
+          <Row leading={<IconTile icon={FolderClosed} />} title="Start a channel" subtitle="Its chats, to-dos and files in one place" chevron onPress={() => router.push("/topic-channel")} />
         </Group>
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.md }}>
@@ -427,19 +427,19 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
 function NewMenu({ member, canRoutine }: { member: boolean; canRoutine: boolean }) {
   const { colors } = useTheme();
   const actions = [
-    ...(member ? [] : [{ id: "project", title: "New project", image: "folder.badge.plus" }, { id: "task", title: "New task", image: "checklist" }]),
+    ...(member ? [] : [{ id: "project", title: "New channel", image: "folder.badge.plus" }, { id: "task", title: "New task", image: "checklist" }]),
     ...(canRoutine ? [{ id: "routine", title: "New routine", image: "clock.arrow.circlepath" }, { id: "workflow", title: "New workflow", image: "point.3.connected.trianglepath.dotted" }] : []),
   ];
   if (!actions.length) return null;
   const run = (id: string) => {
-    if (id === "project") router.push({ pathname: "/projects", params: { new: "1" } } as unknown as Href);
+    if (id === "project") router.push("/topic-channel");
     else if (id === "task") openTask("new");
     else if (id === "routine") openRoutine("new");
     else if (id === "workflow") openWorkflow("new");
   };
   return (
     <MenuView title="New" actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
-      <View accessible accessibilityRole="button" accessibilityLabel={member ? "New routine or workflow" : "New project, task, routine or workflow"} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
+      <View accessible accessibilityRole="button" accessibilityLabel={member ? "New routine or workflow" : "New channel, task, routine or workflow"} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" }}>
         <Plus size={22} color={colors.onAccent} strokeWidth={2.2} />
       </View>
     </MenuView>
@@ -480,7 +480,7 @@ const WorkContent = memo(function WorkContent({
       <NeedsYou key={primary} needs={needs} />
       <InboxUpdates chats={chats} tasks={allTasks} access={access} bots={bots} />
       {member && (projects || workflows) && <Group>
-        {projects && <Row title="Projects" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/projects")} />}
+        {projects && <Row title="Channels" subtitle="Checklists, chats and attached files" chevron onPress={() => router.push("/channels")} />}
         {sharedTasks && <Row title="Tasks" subtitle={tasks.length + " shared tasks"} chevron onPress={() => router.push("/work/tasks" as Href)} />}
         {workflows && <Row title="Flows" chevron onPress={() => router.push("/work/routines" as Href)} />}
       </Group>}

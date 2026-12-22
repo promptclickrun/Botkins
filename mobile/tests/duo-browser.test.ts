@@ -119,23 +119,3 @@ test("Workspace previews the chat-scoped path and drops access on a member switc
   assert.equal(root.root.findAllByType("Preview").length, 0);
   assert.equal(root.root.findByType("Empty").props.title, "Only the owner sees the computer's files");
 });
-
-test("Projects selects a real project without pushing or nesting TwoUp and keeps its index on the cover", async t => {
-  const f = fixture();
-  const projects = [{ id: "p", name: "House", todos: [] }];
-  const { default: Projects } = phoneModule("../src/features/projects/Projects", {
-    ...f.imports, "./ProjectFolders": {}, "./StudioCover": { StudioCover: "Cover" },
-    "@/state/store": { useApp: read => read({ synced: true, parts: { projects } }) },
-    "./StudioPages": { StudioPages: ({ items, children }) => children(items) }, "./ProjectPage": { ProjectIndex: "Index" },
-    "@/state/hooks": { usePart: () => projects, useMember: () => false, useReady: () => true }, "@/state/link": {},
-  });
-  const { root, unmount } = await mount(el(Projects));
-  t.after(unmount);
-  await act(async () => root.root.findByType("Row").props.onPress());
-  const index = root.root.findByType("Index");
-  assert.equal(index.props.project.id, "p");
-  f.compact(); await act(async () => f.resize());
-  assert.ok(root.root.findByType("Index") === index);
-  await act(async () => root.root.findByProps({ label: "Back to Projects" }).props.onPress());
-  assert.equal(root.root.findAllByType("Index").length, 0);
-});

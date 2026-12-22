@@ -103,6 +103,8 @@ test("a topic keeps its history and each continuing member's session through edi
   assert.equal(saved.title, "Bike shop");
   again.updateTopicChannel(id, ["pip", "scout"], "Bike shop", "Plan our launch");
   assert.notEqual(memberSessionId(saved, "pip"), pipSession);
+  await assert.rejects(again.agents.deleteBot("pip"), /Choose a new Lead/);
+  again.updateTopicChannel(id, ["scout", "pip"], "Bike shop", "Plan our launch");
   await again.agents.deleteBot("pip");
   assert.equal(again.chat(id).botId, "scout");
   assert.deepEqual(again.chat(id).botIds, ["scout"]);

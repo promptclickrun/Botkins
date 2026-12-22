@@ -369,16 +369,16 @@ export default function RootLayout() {
               <Stack.Screen name="work/activity" options={destination} />
               <Stack.Screen name="work/tasks" options={destination} />
               <Stack.Screen name="work/routines" options={destination} />
-              <Stack.Screen name="projects/[id]/index" />
-              <Stack.Screen name="projects/[id]/chats" />
-              <Stack.Screen name="projects/[id]/todos" />
-              <Stack.Screen name="projects/[id]/jobs" />
-              <Stack.Screen name="projects/[id]/coordinator" />
-              <Stack.Screen name="projects/[id]/brief" />
-              <Stack.Screen name="projects/[id]/artifacts" />
-              <Stack.Screen name="projects/[id]/spaces" />
-              <Stack.Screen name="projects/[id]/access" />
-              <Stack.Screen name="projects/[id]/folders" />
+              <Stack.Screen name="projects/[id]/index" options={destination} />
+              <Stack.Screen name="projects/[id]/chats" options={destination} />
+              <Stack.Screen name="projects/[id]/todos" options={destination} />
+              <Stack.Screen name="projects/[id]/jobs" options={destination} />
+              <Stack.Screen name="projects/[id]/coordinator" options={destination} />
+              <Stack.Screen name="projects/[id]/brief" options={destination} />
+              <Stack.Screen name="projects/[id]/artifacts" options={destination} />
+              <Stack.Screen name="projects/[id]/spaces" options={destination} />
+              <Stack.Screen name="projects/[id]/access" options={destination} />
+              <Stack.Screen name="projects/[id]/folders" options={destination} />
               <Stack.Screen name="projects/add-chats" options={tall} />
               <Stack.Screen name="projects/attach" options={tall} />
               <Stack.Screen name="projects/job" options={tall} />

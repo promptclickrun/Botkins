@@ -7,10 +7,10 @@ import type { Bot } from "@/link/types";
 import { BotAvatar } from "@/ui";
 
 export function AgentChip({ agents, value, pick, coordinatorId }: { agents: Bot[]; value: Bot | undefined; pick: (botId: string) => void; coordinatorId?: string }) {
-  const role = (bot: Bot) => (bot.id === coordinatorId ? "Coordinator" + (bot.role ? " · " + bot.role : "") : bot.role || undefined);
+  const role = (bot: Bot) => (bot.id === coordinatorId ? "Lead" + (bot.role ? " · " + bot.role : "") : bot.role || undefined);
   return (
     <MenuView
-      title="Agents"
+      title="Bots"
       actions={agents.map((bot) => ({ id: bot.id, title: bot.name, subtitle: role(bot), state: bot.id === value?.id ? "on" : "off" }))}
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
       shouldOpenOnLongPress={false}
@@ -19,7 +19,7 @@ export function AgentChip({ agents, value, pick, coordinatorId }: { agents: Bot[
       <View
         accessible
         accessibilityRole="button"
-        accessibilityLabel={"Agent for this message: " + (value?.name ?? "none") + (value && value.id === coordinatorId ? ", the coordinator" : "")}
+        accessibilityLabel={"Bot for this message: " + (value?.name ?? "none") + (value && value.id === coordinatorId ? ", the Lead" : "")}
         accessibilityHint="Chooses who answers"
         style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
       >

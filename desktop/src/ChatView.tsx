@@ -371,7 +371,7 @@ export function ChatOptions({
         {hasChat && <div role="group" aria-label="Chat">
           <b aria-hidden="true">Chat</b>
           {find && row('Find in chat', <Search />, find)}
-          {threads && row('All threads', <MessagesSquare />, threads)}
+          {threads && row(chat.topicChannel || chat.projectChat ? 'Channel details' : 'All threads', <MessagesSquare />, threads)}
           {openTodos && row('Todos', <ListChecks />, openTodos)}
           {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
           {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
@@ -454,7 +454,6 @@ function ChatViewBody({
   openBot,
   newThread,
   threads,
-  paneAsDrawer,
   backTo,
   faceHead,
 }: {
@@ -503,8 +502,6 @@ function ChatViewBody({
   /** Starts a new thread with this chat's bot: the card's Thread button. */
   newThread?: () => void;
   threads?: () => void;
-  /** An embedded thread in the project workspace has its own header and visibility. */
-  paneAsDrawer?: boolean;
   /** The place Back goes to, by name. A chat with nothing behind it, such as a Main chat, has none. */
   backTo?: string;
 }) {
@@ -868,7 +865,7 @@ function ChatViewBody({
     if (panelId === null) return showDetail("chat");
     const id = panelId ?? frontPanel(panels, chat.pane?.active)?.id;
     if (id) showItem(id);
-  }, !paneAsDrawer || onScreen);
+  }, true);
   useEffect(() => {
     if (!paneShown || !onScreen) return;
     return window.botkins.onPrefill(({ chatId }) => {
@@ -2331,8 +2328,9 @@ function ChatViewBody({
         ) : (() => {
           // The chat header's face. Under Face's floating header it is larger and opens the profile.
           const head = <BotAvatar bot={bot} state={face} size={faceHead ? chat.main ? 60 : 40 : 40} animated />;
+          const headLabel = chat.topicChannel || chat.projectChat ? chat.title + " channel" : bot.name + "’s profile";
           return faceHead ? (
-            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={bot.name + "’s profile"} title={bot.name + "’s profile"}
+            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={headLabel} title={headLabel}
               onClick={(event) => faceHead.profile(event.currentTarget)}>
               {head}
               {!chat.main && <span className="face-head-name" aria-hidden="true">{group || threadName ? chat.title : bot.name}</span>}
@@ -2344,7 +2342,7 @@ function ChatViewBody({
           <h2>{group || threadName ? chat.title : bot.name}</h2>
           <small>
             {chat.projectChat
-              ? "Project chat" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
+              ? "Channel" + (members.length ? " · " + members.map((m) => m.name).join(", ") : "")
               : chat.topicChannel
               ? ["Channel", bot.name + " (Lead)", chat.topicChannel.purpose].filter(Boolean).join(" · ")
               : group
@@ -2357,14 +2355,14 @@ function ChatViewBody({
         <div className="chathead-tools">
           <StudioReview key={target} state={state} chatId={chat.id} />
           {faceHead?.mark}
-          {project && (!paneAsDrawer || project.folder) && (
+          {project && (
             <div className="project-tag">
-              {!paneAsDrawer && <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
+              <span className="project-label" title={chat.folder ?? project.folder ?? project.name}>
                 {project.folder ? <FolderGit2 size={13} /> : <FolderKanban size={13} />}
                 <span>{project.name}</span>
                 {project.folders && project.folder && <small>{chat.folder ?? project.folder}</small>}
                 {project.folder && <em>{modeLabels[mode].label}</em>}
-              </span>}
+              </span>
               {project.folder && (
                 <button
                   className="chathead-icon"

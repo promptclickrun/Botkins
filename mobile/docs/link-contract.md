@@ -678,6 +678,38 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). Only the owner can attach and detach files. A member with `projects.files` may list and read files attached to a selected project. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## The shared work of a channel (`channel-work-v1`)
+
+A project and a topic channel are two forms of one channel. The phone lists each once (`channelList` in `desktop/src/shared/channel.ts`) and opens either by any of its ids: the project’s, the topic channel’s chat or the project’s own chat. The computer names the capability.
+
+**What a project adds**, each left out while there is nothing: `channel: { chatId?, botIds? }` (the topic channel it grew from, and the bots chosen for it), `goals` and `repo`. The Lead is the project’s `coordinator.botId`, or a topic channel’s first bot.
+
+- A goal is `{ id, text, done, author, createdAt, updatedAt, updatedBy? }`. An author is `{ kind: "person" | "bot" | "guest", id, name }`.
+- `repo` is `{ repository, base, state, pause?, tip?, syncedAt?, checkedAt?, attachedAt?, branches? }`. `state` is `synced`, `syncing`, `waiting` or `paused`. A pause is `{ reason, message, fix, at, files? }`: show `message` and `fix` as they come. A branch is `{ chatId, title, botId?, branch, state, pause?, syncedAt?, note?, recheck? }`. Show Synced only when `state` says so.
+
+The first argument of every call is the channel, by any of its ids. For `repositories` it is any id of the computer the channel will be on.
+
+| Call | Answer |
+| --- | --- |
+| `channelWork.repositories(ref)` | The names (`owner/repo`) this computer’s GitHub sign-in can open, latest first. Empty without a sign-in. |
+| `channelWork.grow(ref)` | The channel’s project id. A topic channel gets its project the first time. |
+| `channelWork.update(ref, patch, base?)` | `{ title, purpose, botIds, leadId }`, or a conflict. `patch` holds only what changed. |
+| `channelWork.saveGoal(ref, { id?, text?, done?, base? })` | The goal, or a conflict. No `id` adds one. `base` is the `updatedAt` the edit started from. |
+| `channelWork.removeGoal(ref, goalId, base?)` | `null`, or a conflict. |
+| `channelWork.saveBrief(ref, text, base)` | `{ text, updatedAt?, updatedBy? }`, or a conflict. `base` is the `updatedAt` that was read, or `null` for none. |
+| `channelWork.history(ref)` | Changes, newest first: `{ id, at, what: "details" \| "goal" \| "brief", author, before, after }`. |
+| `channelWork.restore(ref, entryId)` | Puts back what that change replaced. It is a change of its own. |
+| `channelWork.attachRepo(ref, { repository, base? })` | The `repo`, or `{ needsBase: true, branches }` when it has no `main`. Then nothing is attached and the owner chooses a branch. |
+| `channelWork.detachRepo(ref)` | `null`. The folder, the branches and all work stay. |
+| `channelWork.syncRepo(ref, accept?)` | The `repo` at once, `syncing`. How it ends arrives with the projects. `accept` takes a rewritten history, after the person confirms it. |
+| `channelWork.resolveConflict(ref, chatId)` | The id of the chat where the Lead works on that branch’s conflict. |
+
+- **A conflict** is `{ conflict: { current } }`: someone changed the same thing meanwhile and nothing was written. `current` is what is there now, or `null` when it was removed. Show both versions and let the person choose.
+- **The Lead is replaced by choice.** Taking the Lead out of `botIds` without naming another `leadId` is refused.
+- **The owner** makes every call. A member whose role may contribute to the project may also save and remove its goals.
+- With several computers the channel’s id picks the computer, and bots and chats in answers come scoped. The words of a goal or a Brief are never read as ids.
+- **Every field here is additive** and left out while there is nothing. A phone without the capability ignores them, and a computer without it sends none. The Rust host has to match this section: the same names, answers, conflicts and refusals.
+
 ## A project's notebook (`project-notebook-v1`)
 
 A project's working notes in one view: what bots left each other on its tasks and in it (a finding, a decision, a blocker or a handoff), and the owner's own. The computer's app names the capability. The shapes are shared: `desktop/src/shared/projectNotebook.ts` (`NotebookQuery`, `NotebookPage`, `NotebookNote`, `NotebookInput`).

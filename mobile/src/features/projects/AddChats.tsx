@@ -23,7 +23,7 @@ export default function AddChats() {
   if (!project)
     return (
       <Sheet title="Add chats">
-        <EmptyState title="This project is gone" />
+        <EmptyState title="This channel is no longer here" />
       </Sheet>
     );
   const add = async (chatId: string) => {

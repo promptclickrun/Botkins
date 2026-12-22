@@ -327,7 +327,7 @@ function NoteComposer({ composer, saving, writable, change, save, cancel }: { co
         <Field label="Artifact" autoCapitalize="none" autoCorrect={false} value={draft.artifact} onChangeText={(artifact) => set({ artifact })} containerStyle={{ flexGrow: 1, flexBasis: 140 }} />
       </View>
       <Group>
-        <Row title="Suggest for the wiki" subtitle="It shows beside the project's wiki. Nothing is published until you edit the page." subtitleLines={3} toggled={draft.suggestWiki} onToggle={(suggestWiki) => set({ suggestWiki })} />
+        <Row title="Suggest for the wiki" subtitle="It shows beside the channel’s wiki. Nothing is published until you edit the page." subtitleLines={3} toggled={draft.suggestWiki} onToggle={(suggestWiki) => set({ suggestWiki })} />
       </Group>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
         <Button title="Cancel" variant="ghost" onPress={cancel} />
@@ -531,7 +531,7 @@ function WikiView({ page, wikiHere, creating, writable, create, handlers, add }:
   return (
     <>
       {!wikiHere ? (
-        <EmptyState icon={BookOpen} title="This project's wiki is on another computer" text="Choose that computer to read and edit its pages." />
+        <EmptyState icon={BookOpen} title="This channel’s wiki is on another computer" text="Choose that computer to read and edit its pages." />
       ) : page.pages.length ? (
         <View>
           <Label>Wiki</Label>
@@ -553,7 +553,7 @@ function WikiView({ page, wikiHere, creating, writable, create, handlers, add }:
       ) : (
         <Group>
           <Row
-            title="No wiki page for this project yet"
+            title="No wiki page for this channel yet"
             subtitle="Create a page in the shared wiki. Suggested notes stay here until you add them."
             subtitleLines={3}
             trailing={<Button title="Create page" variant="ghost" size="sm" loading={creating} disabled={!writable} onPress={create} />}

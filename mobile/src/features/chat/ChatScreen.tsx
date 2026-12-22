@@ -1584,7 +1584,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     } : undefined
     : canPickModel(chat, picker) ? () => router.push({ pathname: "/chat/model", params: { scope: "chat", id: chatId } }) : undefined;
   const faceHeader = (leading?: ReactNode) => (
-    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={editChannel} about={individual && !chat.main ? chat.title : undefined}
+    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={individual && !chat.main ? chat.title : undefined}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
       todos={todoButton} agents={agentsButton} options={chatMenu} />

@@ -295,6 +295,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["shared_todos", "board"],
   ["todo_add", "projects"],
   ["todo_update", "projects"],
+  ["channel_goals", "projects"],
+  ["channel_goal", "projects"],
   ["update_plan", "projects"],
   // tasks
   ["task_create", "tasks"],

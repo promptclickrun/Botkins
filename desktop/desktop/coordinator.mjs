@@ -193,7 +193,9 @@ export class Coordinator {
     if (typeof text !== "string") throw new Error("Write the brief as text.");
     if (text.length > MAX_BRIEF) throw new Error("A brief holds up to " + MAX_BRIEF.toLocaleString("en-US") + " characters.");
     const clean = text.replace(/\r\n/g, "\n").trim();
-    if (clean) p.brief = { text: clean, updatedAt: Date.now(), updatedBy: by };
+    const bot = this.ws.state.bots.find((b) => b.id === by);
+    this.ws.channelWork?.record(p, { what: "brief", author: bot ? { kind: "bot", id: bot.id, name: bot.name } : this.ws.channelWork.person(by === "person" ? "owner" : by), before: p.brief?.text ?? "", after: clean });
+    if (clean) p.brief = { text: clean, updatedAt: Math.max(Date.now(), (p.brief?.updatedAt ?? 0) + 1), updatedBy: by };
     else delete p.brief;
     this.ws.save();
     return this.brief(projectId);
@@ -343,7 +345,7 @@ export class Coordinator {
    * and an event the card already shows posts nothing (returns null, so the caller neither wakes nor notifies).
    */
   postCard(project, card, agentOrigin) {
-    const chatId = this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id)?.id;
+    const chatId = (this.ws.channelWork?.chatOf(project) ?? this.ws.state.chats.find((c) => c.projectChat && c.projectId === project.id))?.id;
     if (!chatId) return null;
     const chat = this.ws.chat(chatId);
     const now = Date.now();

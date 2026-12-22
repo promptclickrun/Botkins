@@ -15,10 +15,9 @@ import { showToast } from "@/state/store";
 import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { Button, Chip, EmptyState, Group, IconTile, Loading, Row, Sheet, space, T, useTheme } from "@/ui";
 
-/** What the chosen folder is for: a new project, a project's own folder (`id`), skills, or a plugin ("plugins-v1"). */
-type Use = "project-new" | "project" | "skills" | "plugin";
+/** What the chosen folder is for: a channel's project (`id`), skills, or a plugin ("plugins-v1"). */
+type Use = "project" | "skills" | "plugin";
 const WORDS: Record<Use, { title: string; action: string }> = {
-  "project-new": { title: "Add folder", action: "Add" },
   project: { title: "Choose folder", action: "Choose" },
   skills: { title: "Add from folder", action: "Add" },
   plugin: { title: "Add a plugin", action: "Add" },
@@ -65,12 +64,6 @@ export default function FolderPicker() {
   const choose = async () => {
     if (!list || busy) return;
     setBusy(true);
-    if (use === "project-new") {
-      const made = await attempt(api.addProjectFolder(list.path));
-      setBusy(false);
-      if (made) router.replace({ pathname: "/projects/[id]", params: { id: made } });
-      return;
-    }
     if (use === "plugin") {
       // A folder plugin arrives on (an older computer added it off): its page shows what it runs.
       const added = await attempt(pluginCalls.addFolder(list.path));

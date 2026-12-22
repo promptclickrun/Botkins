@@ -1,1 +1,1 @@
-export { default } from "@/features/face/Channels";
+export { default } from "@/features/channels/ChannelsPage";

@@ -6,6 +6,7 @@ const labels = {
   createChat: "Started a chat", createGroupChat: "Started a group chat",
   createTopicChannel: "Created a channel", updateTopicChannel: "Updated a channel", deleteChat: "Deleted a chat", forkChat: "Forked a chat",
   exportChatText: "Exported a chat", respond: "Answered a request", saveWikiPage: "Edited a wiki page",
+  "channelWork.saveGoal": "Changed a channel goal", "channelWork.removeGoal": "Removed a channel goal",
   addTodo: "Added a checklist item", updateTodo: "Changed a checklist item", moveTodo: "Moved a checklist item", deleteTodo: "Removed a checklist item",
   addProjectArtifact: "Shared a file", removeProjectArtifact: "Unshared a file", "artifacts.read": "Read an attachment",
   saveTask: "Saved a task", moveTask: "Moved a task", reviewTask: "Reviewed a task", taskStageGate: "Decided a gate",
