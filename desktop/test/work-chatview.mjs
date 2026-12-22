@@ -58,6 +58,11 @@ try {
         const call = (id, name, more) => ({ id, name, label: name, started: 7, status: "Running", ...more });
         run.steps.push(call("w1", "web_search", { input: '{"query":"ferry times"}' }), call("w2", "web_search", { input: '{"query":"tides"}' }),
           call("g", "list_issues", { source: "GitHub" }), call("b", "ask_teammate", { input: '{"teammate":"Proof","message":"Shorter headline?"}' }), call("e", "edit", { label: "Editing cover" }));
+      } else if (phase === "long") {
+        const words = "The panes keep their widths while the hinge moves. ".repeat(12);
+        for (let i = 1; i <= 9; i++) messages.push({ role: "assistant", text: "Update " + i + " " + words, interim: true, runId, time: 10 + i });
+        messages.push({ role: "user", text: "Also check the hinge", steeredRunId: runId, time: 20 });
+        for (let i = 10; i <= 14; i++) messages.push({ role: "assistant", text: "Later " + i + " " + words, interim: true, runId, time: 11 + i });
       } else if (phase === "fewer") {
         for (const step of run.steps.slice(2)) Object.assign(step, { status: "Done", finished: 8 });
         state.streams = { [chatId]: "" };
@@ -229,6 +234,33 @@ try {
   await page.getByRole('button', {name:'Chat options'}).click();
   await page.getByRole('menuitem', {name:'Activity', exact:true}).click();
   await expect(page.locator('.activity-inspector')).toContainText('Read layout');
+
+  // Finishing never moves someone who is reading. The updates above their place fold away.
+  await page.reload();
+  await page.getByRole("button", { name: "Scout, Main chat", exact: true }).click();
+  await publish('long');
+  const list = page.locator('.chat-main .messages');
+  const steer = column.getByText('Also check the hinge');
+  await expect(steer).toBeAttached();
+  await list.hover();
+  for (let i = 0; i < 12 && !(await steer.evaluate(el => el.getBoundingClientRect().top > 150)); i++) { await page.mouse.wheel(0, -160); await page.waitForTimeout(60); }
+  const place = await steer.evaluate(el => el.getBoundingClientRect().top);
+  expect(place).toBeGreaterThan(0);
+  expect(place).toBeLessThan(820);
+  // Selected text keeps its turn open until the selection goes.
+  await column.getByText('Update 9 ').evaluate(el => getSelection().selectAllChildren(el));
+  await publish('done');
+  await expect(live).toHaveCount(0);
+  await expect(column.getByText('Update 9 ')).toHaveCount(1);
+  await expect(column.locator('.work-story-line')).toHaveCount(0);
+  const held = await steer.evaluate(el => el.getBoundingClientRect().top);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await expect(column.locator('.work-story-line')).toHaveCount(1);
+  await expect(column.getByText('Update 9 ')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  const after = await steer.evaluate(el => el.getBoundingClientRect().top);
+  expect(Math.abs(held - place)).toBeLessThan(2);
+  expect(Math.abs(after - place)).toBeLessThan(2);
   expect(errors).toEqual([]);
   console.log('ChatView: live action, fold placement and late background updates passed');
 } finally { await browser.close(); }

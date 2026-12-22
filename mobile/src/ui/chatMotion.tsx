@@ -4,7 +4,7 @@ import { type StoreApi, useStore } from "zustand";
 import { useLoopLedger, useMotion } from "./useMotion";
 
 // A live feed has two native clocks. ChatPhase is a pass and then a rest, for every live label's
-// sweep. ChatLoop never pauses, for the typing dots and the interim arc.
+// sweep. ChatLoop never pauses, for the typing dots and the marks beside them.
 // undefined is outside a feed (e.g. Activity). null is an explicitly still chat.
 export const ChatPhase = createContext<Animated.Value | null | undefined>(undefined);
 export const ChatLoop = createContext<Animated.Value | null>(null);
