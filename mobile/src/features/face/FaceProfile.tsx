@@ -4,7 +4,6 @@
 // then what it is working on. Under them are its Main chat's context and todos, its helpers at work,
 // the plans it draws on, and the doors to the rest. It is a door to one bot's work, not a second
 // dashboard: empty groups are left out, and a reading nobody gave is unknown, never zero.
-import { useFonts } from "expo-font";
 import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Activity, Bookmark, Copy, Eye, EyeOff, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
 import { type ReactNode, useMemo } from "react";
@@ -33,8 +32,8 @@ import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import { BotAvatar, EmptyState, Group, IconButton, IconTile, Label, Loading, radius, Row, Sheet, space, T, Tap, TurningRing, useTheme } from "@/ui";
 import { canAnswer, currentRequest } from "../../../../desktop/src/shared/inboxDecisions";
 import { sessionTodos } from "../../../link-host/session-todos";
-import { BAND_FONT, openFace, useFaceState } from "./FaceHome";
-import { FACE_FONT } from "./FaceMenu";
+import { openFace, useFaceState } from "./FaceHome";
+import { FACE_TOUCH, useFaceRoles, useFaceType } from "./tokens";
 
 /** How much of each group fits a glance. */
 const TODOS = 6;
@@ -56,8 +55,9 @@ const leave = (open: () => void) => {
 };
 
 function Profile({ bot, fromChat }: { bot: Bot; fromChat: boolean }) {
-  const [font] = useFonts(BAND_FONT);
+  const type = useFaceType();
   const { status, pose, colors } = useFaceState(bot);
+  const { accent } = useFaceRoles(colors);
   const chats = useChats();
   const viewer = useWorkAccess()(bot.id);
   const canManage = useCan("agents", "manage");
@@ -72,17 +72,17 @@ function Profile({ bot, fromChat }: { bot: Bot; fromChat: boolean }) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.fill }}>
         <BotAvatar bot={bot} state={pose} size={84} animated />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={1.4} style={{ color: colors.ink, fontFamily: font ? FACE_FONT : undefined, fontWeight: font ? undefined : "800", fontSize: 30, lineHeight: 32, letterSpacing: -1 }}>{bot.name}</T>
+          <T accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={1.4} style={[type.title, { color: colors.ink }]}>{bot.name}</T>
           <T variant="footnote" numberOfLines={2} style={{ color: colors.ink }}>{status.label + (bot.role ? " · " + bot.role : "")}</T>
         </View>
-        {canManage && <IconButton icon={Pencil} size={44} label={"Edit " + bot.name} color={colors.ink} onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
+        {canManage && <IconButton icon={Pencil} size={FACE_TOUCH} label={"Edit " + bot.name} color={colors.ink} onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
       </View>
 
       <Decisions bot={bot} />
-      <Assignment bot={bot} />
-      {!!main && <MainChat chatId={main} />}
+      <Assignment bot={bot} accent={accent} />
+      {!!main && <MainChat chatId={main} accent={accent} />}
       <Helpers bot={bot} />
-      <Plans bot={bot} />
+      <Plans bot={bot} accent={accent} />
 
       <Group>
         {!fromChat && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" subtitle={"Continue with " + bot.name} chevron onPress={() => leave(() => openFace(bot.id))} />}
@@ -134,8 +134,7 @@ function Decisions({ bot }: { bot: Bot }) {
 }
 
 /** What the bot is doing now, in every chat it answers. A row opens that turn's own activity. */
-function Assignment({ bot }: { bot: Bot }) {
-  const { colors } = useTheme();
+function Assignment({ bot, accent }: { bot: Bot; accent: string }) {
   const live = usePart("live");
   const runs = usePart("runs");
   const chats = useChats();
@@ -150,7 +149,7 @@ function Assignment({ bot }: { bot: Bot }) {
           const run = runs?.find((one) => one.chatId === chat.id && one.status === "Working");
           const doing = live.intents[chat.id]?.trim() || activityLabel(chatActivity(live, chat.id));
           return (
-            <Row key={chat.id} leading={<TurningRing color={colors.accent} />} title={run?.title || chat.title} titleLines={3} subtitle={doing || undefined} subtitleLines={2} chevron
+            <Row key={chat.id} leading={<TurningRing color={accent} />} title={run?.title || chat.title} titleLines={3} subtitle={doing || undefined} subtitleLines={2} chevron
               onPress={() => (run ? router.push({ pathname: "/chat/activity", params: { chatId: chat.id, runId: run.id } }) : leave(() => openChat(chat.id)))} />
           );
         })}
@@ -160,7 +159,7 @@ function Assignment({ bot }: { bot: Bot }) {
 }
 
 /** The bot's Main chat at a glance. It follows the chat while the profile is on show, so an open profile keeps up. */
-function MainChat({ chatId }: { chatId: string }) {
+function MainChat({ chatId, accent }: { chatId: string; accent: string }) {
   const view = useWatchedChat(chatId);
   const running = useApp((state) => state.running[chatId]);
   const context = useApp((state) => chatContext(state, state.parts.chats?.find((chat) => chat.id === chatId)));
@@ -172,7 +171,7 @@ function MainChat({ chatId }: { chatId: string }) {
       {known && (
         <Section label="Context">
           <Group>
-            <ContextRing percent={contextPercent(context)} used={tokens(context.current)} window={tokens(context.limit)} open={() => router.push({ pathname: "/chat/context", params: { id: chatId } })} />
+            <ContextRing accent={accent} percent={contextPercent(context)} used={tokens(context.current)} window={tokens(context.limit)} open={() => router.push({ pathname: "/chat/context", params: { id: chatId } })} />
           </Group>
         </Section>
       )}
@@ -190,16 +189,17 @@ function MainChat({ chatId }: { chatId: string }) {
 }
 
 /** Input held over the window this chat really has, both said beside the ring. */
-function ContextRing({ percent, used, window, open }: { percent: number; used: string; window: string; open: () => void }) {
+function ContextRing({ accent, percent, used, window, open }: { accent: string; percent: number; used: string; window: string; open: () => void }) {
   const { colors } = useTheme();
   const length = 2 * Math.PI * 32;
+  const tone = contextTone(percent);
   return (
     <Tap onPress={open} feel="select" sink={1} hitSlop={0} accessibilityLabel={`Context, ${percent}% used, ${used} of ${window}`} accessibilityHint="Shows what fills the context window"
       style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md }}>
       <View style={{ width: 72, height: 72, alignItems: "center", justifyContent: "center" }}>
         <Svg width={72} height={72} style={{ position: "absolute" }}>
           <Circle cx={36} cy={36} r={32} stroke={colors.sunken} strokeWidth={7} fill="none" />
-          {percent > 0 && <Circle cx={36} cy={36} r={32} stroke={colors[contextTone(percent)]} strokeWidth={7} fill="none" strokeLinecap="round" strokeDasharray={length} strokeDashoffset={length * (1 - percent / 100)} transform="rotate(-90 36 36)" />}
+          {percent > 0 && <Circle cx={36} cy={36} r={32} stroke={tone === "warning" || tone === "danger" ? colors[tone] : accent} strokeWidth={7} fill="none" strokeLinecap="round" strokeDasharray={length} strokeDashoffset={length * (1 - percent / 100)} transform="rotate(-90 36 36)" />}
         </Svg>
         <T variant="subhead" weight="700" maxFontSizeMultiplier={1.2} style={{ fontVariant: ["tabular-nums"] }}>{percent + "%"}</T>
       </View>
@@ -251,7 +251,7 @@ const hasReading = (limit: ProviderLimit) => limit.unlimited || limit.percentRem
  * The plans on the bot's own computer, the one its model runs on first. They belong to the
  * subscription, not to the bot. Only the computer's owner can read them; an API key has none.
  */
-function Plans({ bot }: { bot: Bot }) {
+function Plans({ bot, accent }: { bot: Bot; accent: string }) {
   const { items } = useProviderUsage(bot.hostId);
   const settings = useSettings();
   const own = (bot.model ?? settings?.model)?.provider;
@@ -262,21 +262,21 @@ function Plans({ bot }: { bot: Bot }) {
   if (!plans.length) return null;
   return (
     <Section label="Plan limits">
-      <Group>{plans.flatMap(planRows)}</Group>
+      <Group>{plans.flatMap((plan) => planRows(plan, accent))}</Group>
     </Section>
   );
 }
 
 /** A plan's windows that count every model, else one line that says the reading is unknown. */
-function planRows(plan: ProviderUsage) {
+function planRows(plan: ProviderUsage, accent: string) {
   const name = plan.plan ?? plan.name ?? plan.provider;
   const all = plan.limits.filter((limit) => !limit.model);
   const windows = all.filter(hasReading).slice(0, WINDOWS);
   const shown = windows.length ? windows : [all.find((limit) => limit.primary) ?? all[0]];
-  return shown.map((limit) => <PlanWindow key={plan.provider + ":" + (limit?.id ?? "")} name={name} plan={plan} limit={limit} />);
+  return shown.map((limit) => <PlanWindow key={plan.provider + ":" + (limit?.id ?? "")} name={name} plan={plan} limit={limit} accent={accent} />);
 }
 
-function PlanWindow({ name, plan, limit }: { name: string; plan: ProviderUsage; limit?: ProviderLimit }) {
+function PlanWindow({ name, plan, limit, accent }: { name: string; plan: ProviderUsage; limit?: ProviderLimit; accent: string }) {
   const { colors } = useTheme();
   const now = Date.now();
   const left = limit?.unlimited ? undefined : limit?.percentRemaining;
@@ -294,7 +294,7 @@ function PlanWindow({ name, plan, limit }: { name: string; plan: ProviderUsage; 
       {/* No bar without a percent, so unknown never looks like empty. */}
       {left !== undefined && (
         <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.sunken, overflow: "hidden" }}>
-          <View style={{ width: `${left}%`, minWidth: left > 0 ? 3 : 0, height: 6, borderRadius: 3, backgroundColor: tone === "out" ? colors.danger : tone === "low" ? colors.warning : colors.accent }} />
+          <View style={{ width: `${left}%`, minWidth: left > 0 ? 3 : 0, height: 6, borderRadius: 3, backgroundColor: tone === "out" ? colors.danger : tone === "low" ? colors.warning : accent }} />
         </View>
       )}
       {!!under && <T variant="footnote" color="muted">{under}</T>}

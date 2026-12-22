@@ -27,7 +27,7 @@ import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, faceStatus, FACE_MOTION, homePose, nameSize, rosterPlan, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
 
-export const BAND_FONT = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
+const BAND_FONT = { [FACE_FONT]: require("../../../assets/fonts/Gabarito-ExtraBold.ttf") };
 
 /** Where a pressed band was, for the band that grows into the chat. */
 type Grow = { x: number; y: number; w: number; h: number; fill: string };

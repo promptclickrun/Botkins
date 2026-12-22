@@ -32,7 +32,6 @@ async function open(t: TestContext, options: Options = {}) {
   const box = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
   const state = { running: options.running ? { "main-b": options.running } : {}, contexts: { "main-b": options.context }, parts: { chats: options.chats ?? [mainOf("b", { title: "Main chat" })], live: { ...quiet, ...options.live }, runs: options.runs } as Record<string, never> };
   const { default: FaceProfile } = phoneModule("../src/features/face/FaceProfile", {
-    "expo-font": { useFonts: () => [true] },
     "expo-router": {
       router: { push: (path: unknown) => calls.push("push " + said(path)), back: () => calls.push("back") },
       useLocalSearchParams: () => ({ bot: options.bot ?? "b", from: options.from ?? "home" }),
@@ -66,10 +65,10 @@ async function open(t: TestContext, options: Options = {}) {
       radius: {}, Row: "Row", Sheet: box("Sheet"), space: {}, T: "T", Tap: box("Tap"), TurningRing: "TurningRing", useTheme: () => ({ colors: {} }),
     },
     "./FaceHome": {
-      BAND_FONT: {}, openFace: (id: string) => calls.push("main " + id),
+      openFace: (id: string) => calls.push("main " + id),
       useFaceState: () => ({ status: { label: "Free", tone: "free" }, pose: "idle", colors: { fill: "#fff", ink: "#000" } }),
     },
-    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold" },
+    "./tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }), useFaceRoles: () => ({ accent: "#b0305a" }) },
   });
   const screen = await mount(el(FaceProfile));
   t.after(screen.unmount);
