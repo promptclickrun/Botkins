@@ -358,17 +358,6 @@ a.group-row:hover {
 }
 
 /* ---- Small marks -------------------------------------------------------------------------- */
-.status-dot {
-  flex: none;
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent-text);
-}
-.status-dot.working { background: var(--success); }
-.status-dot.waiting { background: var(--warning); }
-.status-dot.failed { background: var(--danger); }
 .count-badge {
   display: inline-flex;
   align-items: center;

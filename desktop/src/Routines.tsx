@@ -386,11 +386,11 @@ export default function RoutinesPage({
   const dialogs = useAsk();
   const routines = teamCan(state, "routines");
   const workflows = teamCan(state, "workflows");
-  const section = !routines ? "workflows" : !workflows ? "routines" : work.section ?? ownSection;
+  const section = !routines ? "workflows" : !workflows ? "routines" : ownSection;
   const member = memberTeam(state);
   const owns = (chat: { createdBy?: string }) => !member || chat.createdBy === member.me.memberId;
   const canCreate = teamCan(state, "routines", "create") && teamCan(state, "chats") && !!state.bots.length;
-  const setSection = work.setSection ?? setOwnSection;
+  const setSection = setOwnSection;
   const [botFilter, setBotFilter] = useState(initial?.create ? "" : initial?.botId ?? "");
   const [phoneLink, setPhoneLink] = useState<PhoneLink | null>(null);
   const remoteId = state.remote?.using?.id ?? null;
@@ -465,9 +465,6 @@ export default function RoutinesPage({
   return (
     <div className={"page work-page routines" + (section === "workflows" ? " wide wf-page" : "")}>
       <WorkBar
-        work={work}
-        tab="Routines"
-        title={section === "workflows" ? "Workflows" : undefined}
         add={section === "routines" && canCreate ? { label: "New routine", run: () => setView({ mode: "edit", botId: botFilter || undefined }) } : undefined}
         filters={section === "routines" && (owners.length > 1 || botFilter) ? <BotChips bots={owners} value={botFilter} change={setBotFilter} /> : null}
         lede={
@@ -476,7 +473,7 @@ export default function RoutinesPage({
             : "Work bots do on a schedule."
         }
       />
-      {!work.side && routines && workflows && <div className="routines-mode-bar">
+      {routines && workflows && <div className="routines-mode-bar">
         <GlassSegmented
           aria-label="Routines view"
           value={section}
@@ -491,7 +488,7 @@ export default function RoutinesPage({
         <WorkflowsView state={state} fail={actions.fail} webhookPort={phoneLink?.listening ? phoneLink.port : null} />
       ) : (
         <>
-          {!member && <WorkNeeds state={state} openChat={actions.open} openTask={() => work.go("Tasks")} fail={actions.fail} />}
+          {!member && <WorkNeeds state={state} openChat={actions.open} openTask={() => work.tasks()} fail={actions.fail} />}
       {!shown.length && (
         <div className={"work-empty" + (hasAny ? " inline" : "")}>
           <span className="icon-tile">

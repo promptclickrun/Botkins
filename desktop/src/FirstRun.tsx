@@ -4,13 +4,11 @@
 // (pair a phone and finish there, another computer, a team, a node host) are quiet links at the foot.
 //
 // The steps' own screens fill the panel: src/Welcome.tsx the first, src/FirstBot.tsx the second.
-// The third needs no screen: making the bot opens its chat, with a few things to try, or with
-// Face, Home with the new bot on the full stage.
+// The third needs no screen: Home opens with the new bot on the full stage.
 import type { ReactNode, Ref } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { isConnected, useProviders } from "./providers";
 import "./firstrun.css";
-import { readStartScreen } from "./startScreen";
 
 /** The other ways to use Botkins here, as src/SetupChoice.tsx names them. */
 export type OtherPath = "phone" | "computer" | "team" | "node";
@@ -26,7 +24,7 @@ const ADVANCED_OTHERS: { id: OtherPath; label: string }[] = [
 const STEPS = [
   { short: "Provider", title: "Connect a model provider", line: "Choose how your bots get their AI models. Your bots run on the plans you already have." },
   { short: "First bot", title: "Create your first bot", line: "Start with one of these, or write your own. You can add more later." },
-  { short: "First chat", title: "Say hello", line: "Your bot's chat opens with a few things to try. Nothing else to set up." },
+  { short: "Home", title: "Meet your bot", line: "Your bot takes the stage on Home. Tap it to say hello." },
 ];
 /** With Face, setup ends on Home with the new bot on the full stage (src/app.tsx). */
 const FACE_STEPS = [STEPS[0], STEPS[1], { short: "Home", title: "Meet your bot", line: "Your bot takes the stage on Home. Tap it to say hello." }];
@@ -59,8 +57,7 @@ export function FirstRunFrame({
   const connected = providers?.filter(isConnected) ?? [];
   // What the first step says once it is done: who is connected, in a few words.
   const signedIn = connected.length ? connected.map((p) => p.name + (p.account ? " as " + p.account : "")).join(", ") : "";
-  const steps = readStartScreen() === "face" ? FACE_STEPS : STEPS;
-  const open = steps[step - 1];
+  const open = STEPS[step - 1];
   return (
     <main className="firstrun" aria-labelledby={label} aria-busy={busy || undefined}>
       <div className="firstrun-card firstrun-guided">
@@ -71,7 +68,7 @@ export function FirstRunFrame({
             Botkins
           </h1>
           <ol className="firstrun-steps" aria-label="Setup steps">
-            {steps.map((s, i) => {
+            {STEPS.map((s, i) => {
               const n = i + 1;
               const state = n < step ? "done" : n === step ? "open" : "next";
               return (
@@ -80,7 +77,7 @@ export function FirstRunFrame({
                     {state === "done" ? <Check size={14} strokeWidth={3} /> : n}
                   </span>
                   <span className="firstrun-step-name">
-                    <span className="visually-hidden">{"Step " + n + " of " + steps.length + ": "}</span>
+                    <span className="visually-hidden">{"Step " + n + " of " + STEPS.length + ": "}</span>
                     {s.short}
                     <span className="visually-hidden">{state === "done" ? ", done" : state === "open" ? ", now" : ""}</span>
                     {state === "done" && n === 1 && signedIn && <small>{signedIn}</small>}

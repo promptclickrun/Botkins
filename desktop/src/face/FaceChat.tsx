@@ -20,7 +20,8 @@ export function faceVars(colors: FaceColors): CSSProperties {
 
 /** Whether a key press belongs to something else: typing, an open menu or dialog, a popover. */
 function claimed(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || event.isComposing) return true;
+  // Settings lies over the whole window and makes the shell inert: Escape is its own then.
+  if (event.defaultPrevented || event.isComposing || document.querySelector(".shell[inert]")) return true;
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='dialog'], [role='menu'], [role='listbox']")) return true;
   // Menus stay in the page as closed popovers; only one that shows counts.

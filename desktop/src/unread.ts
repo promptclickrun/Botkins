@@ -1,12 +1,12 @@
 import type { Chat } from "./types";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 
-/** Whether a chat counts toward its bot's unread dot in the side menu. */
+/** Whether a chat counts toward its bot's unread dot. */
 export function isUnreadChat(chat: Pick<Chat, "panelId" | "archived" | "unread" | "schedules">): boolean {
   return !chat.panelId && !chat.archived && !isRoutineChat(chat) && !!chat.unread;
 }
 
-/** The chats that make a bot's unread dot in the side menu. */
+/** The chats that make a bot's unread dot. */
 export function botUnreadChats<T extends Pick<Chat, "id" | "botId" | "panelId" | "archived" | "unread" | "schedules">>(
   chats: readonly T[],
   botId: string,
@@ -14,7 +14,7 @@ export function botUnreadChats<T extends Pick<Chat, "id" | "botId" | "panelId" |
   return chats.filter((chat) => chat.botId === botId && isUnreadChat(chat));
 }
 
-/** Bot IDs that currently have an unread dot in the side menu. */
+/** Bot IDs that currently have an unread dot. */
 export function unreadBotIds(
   chats: readonly Pick<Chat, "botId" | "panelId" | "archived" | "unread" | "schedules">[],
 ): Set<string> {
@@ -23,20 +23,6 @@ export function unreadBotIds(
     if (isUnreadChat(chat)) out.add(chat.botId);
   }
   return out;
-}
-
-/** Every non-archived, non-panel unread chat across all bots. */
-export function allUnreadChats<T extends Pick<Chat, "id" | "panelId" | "archived" | "unread" | "schedules">>(
-  chats: readonly T[],
-): T[] {
-  return chats.filter(isUnreadChat);
-}
-
-/** Spaces that currently show a changed marker in the side menu. */
-export function changedSpaces<T extends { id: string; changed: number }>(
-  spaces?: readonly T[],
-): T[] {
-  return (spaces ?? []).filter((space) => space.changed > 0);
 }
 
 /**
