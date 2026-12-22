@@ -14,6 +14,8 @@
     "activity-steps.d.mts",
     "activity-steps.mjs",
     "activityModel.mjs",
+    "ai-sharing.d.mts",
+    "ai-sharing.mjs",
     "apple-home.mjs",
     "avatar-activity.d.mts",
     "avatar-activity.mjs",

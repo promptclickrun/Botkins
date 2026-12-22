@@ -56,6 +56,7 @@ export const PREFERENCES = {
   "appearance.avatarAnimations": switches("Animate bot avatars while they work"),
   foldTools: switches("For older apps: fold the steps of a finished reply into one line (each window's Steps setting is in Settings › Chat)"),
   showThinking: switches("Show the bot's thinking; off hides it in each window where nobody picked Thinking in Settings › Chat"),
+  aiSharing: choice(["allow", "deny"], "Whether AI providers may receive messages, files, tool results, voice and a shared screen from this computer. deny stops every bot here"),
   onboarded: switches("The welcome is done"),
   linkPreviews: switches("Show a preview of a linked page (this computer fetches the page)"),
   readAloud: switches("Read replies aloud"),

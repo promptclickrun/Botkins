@@ -749,6 +749,8 @@ for (const name of [
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  "computerAccess",
+  "requestComputerAccess",
   "holdDictateStatus",
   "holdDictateRequestPermission",
   "holdDictateOpenPermissionSettings",

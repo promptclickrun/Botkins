@@ -11,6 +11,8 @@ import { Activities } from "../../../modules/botkins-activity";
 import { upload } from "@/features/chat/uploads";
 import { homeBots, homeChat } from "@/features/home/homeBot";
 import type { UploadedFile } from "@/link/types";
+import { aiAllowed, useAIChoice } from "@/state/aiChoice";
+import { AIOffLine } from "@/features/consent/AIOffLine";
 import { useBots, useCan, useCapability, useChats, useOnline } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
@@ -27,6 +29,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function OpenShare() {
+  const sharing = useAIChoice((state) => state.status === "allow");
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { colors, dark, type } = useTheme();
   const bots = useBots();
@@ -122,7 +125,7 @@ export default function OpenShare() {
   };
 
   const sendShare = useCallback(async () => {
-    if (!payload || !selectedBotId || busy || transfer.current) return;
+    if (!payload || !selectedBotId || busy || transfer.current || !aiAllowed()) return;
     if (!canChat) {
       showToast("Your team role can't start chats.", "error");
       return;
@@ -185,11 +188,11 @@ export default function OpenShare() {
   // If the fallback handoff already has a chosen bot from the Share Sheet, send once automatically
   // as soon as the app is online rather than asking the person to tap Send a second time.
   useEffect(() => {
-    if (loading || busy || autoSentRef.current) return;
+    if (loading || busy || autoSentRef.current || !sharing) return;
     if (!shouldAutoSendSharedPayload(payload, matchedRequestedBot ? selectedBotId : "", online, canChat)) return;
     autoSentRef.current = true;
     void sendShare();
-  }, [busy, canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare]);
+  }, [busy, canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare, sharing]);
 
   if (loading) {
     return (
@@ -296,7 +299,7 @@ export default function OpenShare() {
           <View style={{ flex: 2 }}>
             <Button
               title={sending ? "Sending…" : chosenBot ? `Send to ${chosenBot.name}` : "Send"}
-              disabled={busy || !online || !chosenBot}
+              disabled={busy || !online || !chosenBot || !sharing}
               loading={sending}
               onPress={() => void sendShare()}
             />

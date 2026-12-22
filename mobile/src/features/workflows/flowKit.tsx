@@ -9,6 +9,7 @@ import { openChat } from "@/features/chat/navigate";
 import { FACE_TOUCH, useFaceType } from "@/features/face/tokens";
 import type { Bot } from "@/link/types";
 import { useBots, useCan, useChats, usePart, useWorkflowRuns, useWorkflows } from "@/state/hooks";
+import { requireAI } from "@/state/aiPermit";
 import { api, hostView, startBotThread } from "@/state/link";
 import { useApp } from "@/state/store";
 import { can } from "@/state/team";
@@ -77,6 +78,7 @@ export const flowRoute = (flow: Flow) =>
 
 /** Sends a message to a bot's Main chat and opens it, so the person sees the answer. */
 export async function askBot(botId: string, text: string) {
+  await requireAI();
   const main = !!useApp.getState().parts.meta?.capabilities.includes("main-chat-v1");
   const chatId = await (main ? api.mainChat(botId) : startBotThread(botId));
   await api.send(chatId, text);

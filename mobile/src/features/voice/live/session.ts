@@ -3,6 +3,7 @@
 import type { Calls, LiveProvider } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
 import { authorizeAI, onWithdrawal } from '@/state/aiChoice';
+import { AI_OFF_ERROR } from '../../../../link-host/ai-sharing.mjs';
 import { activeFor, visualTurn, cancelQuestion } from '@/state/assist';
 import { grantFor } from '@/device/policy';
 import { callHost, holdBackgroundLink } from "@/state/link";
@@ -203,8 +204,8 @@ export class LiveSessionController {
       return;
     }
     const plan = planFor(provider, this.options.kit);
-    if (!useApp.getState().hostedDemo && !await authorizeAI(hostId,provider,'voice')) {
-      this.end('Live voice needs your permission.');return;
+    if (!useApp.getState().hostedDemo && !await authorizeAI()) {
+      this.end(AI_OFF_ERROR);return;
     }
     if(this.ended || !this.sameComputer())return;
     this.offs.push(onWithdrawal(()=>this.end('Permission withdrawn.')));

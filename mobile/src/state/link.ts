@@ -16,6 +16,7 @@ import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
 import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
+import { permitAI } from "./aiPermit";
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
@@ -367,6 +368,8 @@ function follow(pairing: Pairing) {
     ? resumeStateOf(cachedSlice, pairing, { unified: false, primaryId: null, chatSummaryDeltas: true })
     : null;
   const active = new LinkClient(pairing, {
+    // The demo has its own agreement (src/features/pair/Demo.tsx).
+    ...(!demo && { permit: permitAI }),
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
     get peer() { return !demo && AppState.currentState === "active" && nativePeerOptions(); },
     streamAppends: true,
@@ -482,6 +485,7 @@ function followUnified() {
       parts: cachedSlice ? { ...cachedSlice.parts } : {},
     };
     entry.client = new LinkClient(pairing, {
+      permit: permitAI,
       fetch: fetcher,
       hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
       get peer() { return AppState.currentState === "active" && nativePeerOptions(); },
@@ -1634,7 +1638,7 @@ export async function shortcutLink(host?: string) {
   const { kept: saved } = await readSaved();
   const pairing = host ? saved.list.find(item => item.serverId === host) : currentOf(saved);
   if (!pairing) throw new Error(host ? "This computer is no longer paired." : "Open Botkins and pair with your computer first.");
-  return { host: pairing.serverId, name: pairing.name, link: new LinkClient(pairing, { fetch: fetcher, onState() {}, onParts() {} }) };
+  return { host: pairing.serverId, name: pairing.name, link: new LinkClient(pairing, { permit: permitAI, fetch: fetcher, onState() {}, onParts() {} }) };
 }
 
 /**

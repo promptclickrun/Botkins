@@ -1,5 +1,6 @@
 // A shortcut owns its link for the duration of the call. It never changes the chat or computer
 // on screen. The same code runs against the demo computer in tests/shortcuts.test.ts.
+import { requireAI } from "@/state/aiPermit";
 import type { LinkClient } from "@/link/client";
 import type { Bot, ChatDetail, Live, Meta, ModelInfo, Preferences, ProviderStatus } from "@/link/types";
 import { chooseModel, effectiveModel, findModel, modelKey, providerName } from "@/state/models";
@@ -96,6 +97,7 @@ export async function sendShortcut(link: Link, input: ShortcutSend, signal: Abor
     }
   }
   signal.throwIfAborted();
+  await requireAI();
   const chat = await link.call<string>("createChat", bot.id);
   signal.throwIfAborted();
   if (choice) await link.call("setModel", "chat", chat, choice);

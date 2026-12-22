@@ -635,6 +635,8 @@ export type SyncBatchInfo = {
 };
 
 export type LinkOptions = {
+  /** Asked before each call. Rejecting holds the call: nothing is sent. */
+  permit?: (method: string, args: readonly unknown[]) => Promise<void> | void;
   /** Opt in to boolean live indicators and expanded text:<chatId> parts for watched chats. */
   streamAppends?: boolean;
   /** Request detailed reasoning only for explicit consumers, independently of reply streaming. */
@@ -1579,6 +1581,7 @@ export class LinkClient {
   }
 
   async callWithSignal<T>(method: string, signal: AbortSignal | undefined, ...args: unknown[]): Promise<T> {
+    await this.options.permit?.(method, args);
     const lifetime = this.lifetime;
     const replayable = REPLAYABLE_READS.has(method);
     const part = args[0];

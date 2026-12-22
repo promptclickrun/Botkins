@@ -1,24 +1,27 @@
 // The first launch's device access (design B): grouped rows with an Allow button each, and Done in
 // its own safe-area footer outside the list. Viewing the list asks nothing. Allow runs the same
-// check, request and save as Tools › Device access (../device/grant.ts), with its Apple Home levels.
+// check, request and save as Settings › Device access (../device/grant.ts), with its Apple Home levels.
 // A refusal remembers the level asked for: back from Settings, it is checked again and the row
 // offers Allow anew. Nothing turns on until the person taps Allow again.
 import { Check, CircleCheck, ExternalLink } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionSheetIOS, Alert, AppState, Linking, Platform, ScrollView, View } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Alert, AppState, Linking, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SOURCE_NAMES } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
 import { useDevicePrefs } from "@/state/devicePrefs";
-import { Button, IconTile, MascotPair, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import { useFaceRoles, useFaceType, FACE_TOUCH } from "@/features/face/tokens";
+import { BotAvatar, IconTile, space, T, Tap } from "@/ui";
+import { faceColors } from "../../../../desktop/src/shared/face";
+import { FACE_RADIUS, type FaceRoles } from "../../../../desktop/src/shared/faceTokens";
 import { groupSources } from "../../../../desktop/src/shared/guidedSetup";
 import { grantSource, type Held, levelsFor, type On, usable } from "../device/grant";
 import { SOURCE_UI } from "../device/sources";
 import { ACCESS_FOOT, ACCESS_FOOT_IOS, ACCESS_SUBTITLE, ACCESS_TITLE, levelWords, ROW_WORDS } from "./words";
 
+/** Clover's wash, as Welcome and the AI sharing page have. */
+const PAGE = faceColors({ head: "clover", palette: "original" }, "");
 const openSettings = () => void Linking.openSettings().catch(() => {});
-/** Sources whose data reaches bots only once AI sharing is allowed on this phone. */
-const NEEDS_AI = new Set<DeviceSource>(["reminders", "homekit"]);
 
 /** The choice for a source with two levels, in its own words. Resolves null when dismissed. */
 function chooseLevel(source: DeviceSource): Promise<On | null> {
@@ -53,16 +56,16 @@ export function rowState(source: DeviceSource, level: DeviceLevel, held: RowHeld
   const detail = refused ? (Platform.OS === "ios" ? "Off in iOS Settings" : "Off in Settings")
     : held.saveFailed ? "Couldn't save. Try again."
     : !on ? (held.asked && usable(held.access) ? "Allowed in Settings. Tap Allow to use it." : words.off)
-    : NEEDS_AI.has(source) && aiAllowed === false ? "Waiting for AI sharing"
+    : aiAllowed === false ? "Waiting for AI sharing"
     : state === "limited" ? "Selected items only"
     : state === "asked" ? "Managed in Health"
     : source === "homekit" && (homeLegacy || !homeV2) ? words.legacy!
     : levelWords(source, level as On, homeV2);
-  return { label, detail, refused, allowed: on && !held.saveFailed && !refused, pending: on && NEEDS_AI.has(source) && aiAllowed === false };
+  return { label, detail, refused, allowed: on && !held.saveFailed && !refused, pending: on && aiAllowed === false };
 }
 
-function AccessRow({ source, level, held, busy, aiAllowed, homeV2, onAllow }: { source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; aiAllowed: boolean | undefined; homeV2: boolean; onAllow: () => void }) {
-  const { colors } = useTheme();
+function AccessRow({ roles, source, level, held, busy, aiAllowed, homeV2, onAllow }: { roles: FaceRoles; source: DeviceSource; level: DeviceLevel; held: RowHeld; busy: boolean; aiAllowed: boolean | undefined; homeV2: boolean; onAllow: () => void }) {
+  const type = useFaceType();
   const ui = SOURCE_UI[source];
   const name = SOURCE_NAMES[source];
   // Control by name, saved before v2 (Device access calls it "By name"), stays distinct.
@@ -73,8 +76,8 @@ function AccessRow({ source, level, held, busy, aiAllowed, homeV2, onAllow }: { 
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg, minHeight: 64 }}>
       <IconTile icon={ui.icon} color={ui.color} size={36} />
       <View style={{ flex: 1, gap: 2 }}>
-        <T variant="headline">{name}</T>
-        <T variant="footnote" color={row.refused || held.saveFailed ? "danger" : "muted"}>{row.detail}</T>
+        <T style={[type.label, { fontSize: 17, lineHeight: 22, color: roles.ink }]}>{name}</T>
+        <T variant="footnote" color={row.refused || held.saveFailed ? "danger" : roles.muted}>{row.detail}</T>
       </View>
       <Tap
         onPress={action}
@@ -83,19 +86,20 @@ function AccessRow({ source, level, held, busy, aiAllowed, homeV2, onAllow }: { 
         accessibilityLabel={row.allowed ? name + ", " + (row.pending ? "allowed, waiting for AI sharing" : "allowed") : row.label + " " + name}
         accessibilityState={{ disabled: busy || !action, busy }}
         accessibilityHint={row.refused ? "Opens Settings" : undefined}
-        style={{ minHeight: 44, minWidth: 76, paddingHorizontal: space.md, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4,
-          backgroundColor: row.allowed ? tint(colors.success, 0.14) : colors.canvas, borderWidth: row.allowed ? 0 : 1, borderColor: colors.line }}
+        style={{ minHeight: FACE_TOUCH, minWidth: 76, paddingHorizontal: space.md, borderRadius: FACE_RADIUS.pill, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4,
+          backgroundColor: row.allowed ? roles.selection : roles.surface, borderWidth: row.allowed ? 0 : 1, borderColor: roles.boundary }}
       >
-        {row.allowed && <Check size={14} color={colors.success} strokeWidth={2.6} />}
-        {row.refused && <ExternalLink size={13} color={colors.ink} strokeWidth={2.2} />}
-        <T variant="subhead" weight="600" color={row.allowed ? "success" : "ink"}>{row.label}</T>
+        {row.allowed && <Check size={14} color={roles.onSelection} strokeWidth={2.6} />}
+        {row.refused && <ExternalLink size={13} color={roles.ink} strokeWidth={2.2} />}
+        <T style={[type.label, { fontSize: 15, lineHeight: 20, color: row.allowed ? roles.onSelection : roles.ink }]}>{row.label}</T>
       </Tap>
     </View>
   );
 }
 
 export function AccessList({ host, sources, homeV2 = false, aiAllowed, onDone, done }: { host: string; sources: DeviceSource[]; homeV2?: boolean; aiAllowed?: boolean; onDone: () => void; done: boolean }) {
-  const { colors } = useTheme();
+  const roles = useFaceRoles(PAGE);
+  const type = useFaceType();
   const insets = useSafeAreaInsets();
   const levels = useDevicePrefs((state) => state.sources);
   const [held, setHeld] = useState<Partial<Record<DeviceSource, RowHeld>>>({});
@@ -150,37 +154,42 @@ export function AccessList({ host, sources, homeV2 = false, aiAllowed, onDone, d
   }
 
   return (
-    <View style={{ flex: 1 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: insets.top + space.lg, paddingBottom: footer + space.lg, gap: space.lg }}
+    <View style={{ flex: 1, backgroundColor: roles.base }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: space.xl, paddingTop: insets.top + space.lg, paddingBottom: footer + space.lg, gap: space.lg }}
         accessibilityLabel="Device access">
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-            <CircleCheck size={17} color={colors.success} strokeWidth={2.2} />
-            <T variant="subhead" weight="600" color="success" numberOfLines={2} style={{ flexShrink: 1 }}>{host} connected</T>
+            <CircleCheck size={17} color={roles.accentText} strokeWidth={2.2} />
+            <T style={[type.label, { color: roles.accentText, flexShrink: 1 }]} numberOfLines={2}>{host} connected</T>
           </View>
-          <MascotPair size={44} />
+          <View style={{ flexDirection: "row" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {["orbit", "clover"].map((head) => <BotAvatar key={head} look={{ head, palette: "original" }} size={48} badge={false} still />)}
+          </View>
         </View>
         <View style={{ gap: space.sm }}>
-          <T variant="display" accessibilityRole="header">{ACCESS_TITLE}</T>
-          <T variant="body" color="muted">{ACCESS_SUBTITLE}</T>
+          <T style={[type.title, { color: roles.ink }]} accessibilityRole="header">{ACCESS_TITLE}</T>
+          <T variant="body" color={roles.muted}>{ACCESS_SUBTITLE}</T>
         </View>
         {groups.map((group) => (
           <View key={group.id} style={{ gap: space.sm }}>
-            <T variant="headline" color="ink2" accessibilityRole="header" style={{ paddingHorizontal: space.xs }}>{group.title}</T>
-            <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, overflow: "hidden" }}>
+            <T style={[type.label, { fontSize: 15, lineHeight: 20, color: roles.muted, paddingHorizontal: space.xs }]} accessibilityRole="header">{group.title}</T>
+            <View style={{ backgroundColor: roles.surface, borderRadius: FACE_RADIUS.card, borderWidth: StyleSheet.hairlineWidth, borderColor: roles.hairline, overflow: "hidden" }}>
               {group.sources.map((source, i) => (
-                <View key={source} style={i ? { borderTopWidth: 1, borderTopColor: colors.line } : undefined}>
-                  <AccessRow source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} aiAllowed={aiAllowed} homeV2={homeV2} onAllow={() => void allow(source)} />
+                <View key={source} style={i ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: roles.hairline } : undefined}>
+                  <AccessRow roles={roles} source={source} level={levels[source] ?? "off"} held={held[source] ?? {}} busy={busy === source} aiAllowed={aiAllowed} homeV2={homeV2} onAllow={() => void allow(source)} />
                 </View>
               ))}
             </View>
           </View>
         ))}
-        <T variant="footnote" color="muted">{ACCESS_FOOT}{Platform.OS === "ios" ? ACCESS_FOOT_IOS : ""}</T>
+        <T variant="footnote" color={roles.muted}>{ACCESS_FOOT}{Platform.OS === "ios" ? ACCESS_FOOT_IOS : ""}</T>
       </ScrollView>
       <View onLayout={(e) => setFooter(e.nativeEvent.layout.height)} accessibilityLabel="Done footer"
-        style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.md) + space.sm, backgroundColor: colors.canvas, borderTopWidth: 1, borderTopColor: colors.line }}>
-        <Button title="Done" size="lg" wide wrapLabel loading={done} disabled={!!busy || done} onPress={onDone} accessibilityLabel="Done, finish device access" />
+        style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.md) + space.sm, backgroundColor: roles.base, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: roles.hairline }}>
+        <Tap accessibilityRole="button" accessibilityLabel="Done, finish device access" accessibilityState={{ disabled: !!busy || done, busy: done }} disabled={!!busy || done} onPress={onDone}
+          style={{ width: "100%", maxWidth: 520, alignSelf: "center", minHeight: 56, paddingVertical: space.md, borderRadius: FACE_RADIUS.pill, alignItems: "center", justifyContent: "center", backgroundColor: roles.solid }}>
+          {done ? <ActivityIndicator color={roles.inverse} /> : <T style={[type.label, { fontSize: 18, lineHeight: 24, color: roles.inverse }]}>Done</T>}
+        </Tap>
       </View>
     </View>
   );

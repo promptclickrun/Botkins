@@ -1,9 +1,11 @@
 // Mirrors minimal Link pairing credentials into the isolated iOS Share Extension Keychain group
 // so BotkinsShare can send directly over the encrypted Link protocol without launching the app.
+// While AI sharing is off it gets none, and hands what is shared to the app instead.
 import { AppState } from "react-native";
 import { Activities } from "../../modules/botkins-activity";
 import { serializeSharePairings } from "@/features/open/share";
 import { isSavedStorageLocked } from "./link";
+import { aiAllowed, loadAIChoice, onAIChoiceChange, useAIChoice } from "./aiChoice";
 import { useApp } from "./store";
 
 let started = false;
@@ -14,8 +16,8 @@ let dirty = false;
 async function syncNow() {
   if (!Activities?.setSharePairings) return;
   const state = useApp.getState();
-  if (!state.booted || state.hostedDemo || isSavedStorageLocked()) return;
-  const json = serializeSharePairings(state.pairings, state.pairing);
+  if (!state.booted || state.hostedDemo || isSavedStorageLocked() || useAIChoice.getState().status === "reading") return;
+  const json = aiAllowed() ? serializeSharePairings(state.pairings, state.pairing) : serializeSharePairings([]);
   if (json === lastWritten) return;
   if (writing) {
     dirty = true;
@@ -45,6 +47,8 @@ export function startShareSync() {
       void syncNow();
     }
   });
+  onAIChoiceChange(() => void syncNow());
+  void loadAIChoice();
   AppState.addEventListener("change", (next) => {
     if (next === "active") void syncNow();
   });

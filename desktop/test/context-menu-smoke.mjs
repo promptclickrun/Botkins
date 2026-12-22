@@ -22,6 +22,7 @@ const long = { timeout: 120000 };
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const now = Date.now();
 for (let i = 1; i <= 3; i++) {
   ws.chats.push({ id: randomUUID(), botId: ws.bots[0].id, title: "Fence plan " + i, time: now - i * 60000, established: true, messages: [{ role: "user", text: "Plan " + i }, { role: "assistant", text: "Here is plan " + i + "." }] });

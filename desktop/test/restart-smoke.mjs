@@ -13,7 +13,7 @@ const cli = join(dir, "codex");
 const file = join(dir, "data", "workspace.json");
 seedApp(dir);
 const state = JSON.parse(readFileSync(file));
-state.settings = { onboarded: true, harness: "provider", model: { provider: "codex", model: "test" } };
+state.settings = { onboarded: true, aiSharing: "allow", harness: "provider", model: { provider: "codex", model: "test" } };
 writeFileSync(file, JSON.stringify(state));
 writeFileSync(cli, `#!/usr/bin/env node
 const { createInterface } = require("node:readline");

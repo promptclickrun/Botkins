@@ -122,8 +122,11 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
   const context = { askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended };
   let answer: DeviceAnswer;
   let sent: boolean;
-  if (apple) {
-    const consent = await import("./aiChoice");
+  const consent = await import("./aiChoice");
+  if (!apple && await consent.appChoice() !== "allow") {
+    answer = { ok: false, error: "AI sharing is off on this phone. Turn it on in Settings › Device access." };
+    sent = await send(ask.id, answer, target, live);
+  } else if (apple) {
     const controller = new AbortController();
     const signal = controller.signal;
     const stop = () => controller.abort();
@@ -143,7 +146,7 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
       const permitted = await consent.appChoice().catch(() => undefined) === "allow";
       answer = permitted && valid()
         ? await runDeviceTool(ask.tool, ask.args, { ...context, signal, isCurrent: valid, confirmDelete: summary => confirmDelete(summary, signal) })
-        : { ok: false, error: "Review AI sharing in Device access on your iPhone first." };
+        : { ok: false, error: "AI sharing is off on this phone. Turn it on in Settings › Device access." };
       sent = valid() && await send(ask.id, answer, target, valid);
     } finally {
       clearTimeout(timer);
