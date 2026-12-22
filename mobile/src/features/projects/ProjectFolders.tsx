@@ -29,7 +29,7 @@ export function FolderChoice({ project, value, change }: { project?: Project; va
   );
 }
 
-export function CloneForm({ id, name, done, defaultOpen = false }: { id?: string; name?: string; done?: (id: string) => void; defaultOpen?: boolean }) {
+export function CloneForm({ id, defaultOpen = false }: { id: string; defaultOpen?: boolean }) {
   const enabled = useCapability("project-clone-v1");
   const [open, setOpen] = useState(defaultOpen);
   const [repo, setRepo] = useState("");
@@ -42,9 +42,9 @@ export function CloneForm({ id, name, done, defaultOpen = false }: { id?: string
     <Field label="Parent folder on the computer" value={parent} onChangeText={setParent} autoCapitalize="none" autoCorrect={false} placeholder="Home folder" />
     <Button title={busy ? "Cloning…" : "Clone repository"} loading={busy} disabled={!repo.trim() || busy} onPress={async () => {
       setBusy(true);
-      const project = await attempt(api.cloneProjectRepository(repo, parent, id, { name: name?.trim() || undefined }));
+      const project = await attempt(api.cloneProjectRepository(repo, parent, id));
       setBusy(false);
-      if (project) { setOpen(false); setRepo(""); done?.(project); }
+      if (project) { setOpen(false); setRepo(""); }
     }} />
   </View>;
 }
