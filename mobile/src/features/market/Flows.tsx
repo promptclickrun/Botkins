@@ -7,7 +7,7 @@ import { useCan, useOnline } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, Chip, EmptyState, Group, Label, Page, space, T } from "@/ui";
 import { type FlowTemplate, flowTemplates } from "../../../../desktop/src/shared/flowTemplates";
-import { useAddonBots } from "./added";
+import { useAddonBots } from "./addons";
 
 export default function Flows() {
   const bots = useAddonBots().filter((bot) => !bot.hidden);

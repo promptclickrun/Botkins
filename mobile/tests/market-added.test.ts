@@ -24,7 +24,7 @@ function setup(server: object, answers: { signIn?: () => Promise<unknown>; test?
   const hooks = { useBots: () => parts((s) => s.bots), usePart: (key: string) => parts((s) => s[key]), useSkills: () => [], useWorkflows: () => [], useOnline: () => true, useCan: () => true };
   const store = { useApp: (pick: any) => pick({ unified: false, pairing: { serverId: "host" }, settingsHostId: null }), onComputerChange: () => {} };
   const link = { api, attempt: async (work: Promise<unknown>) => { try { return await work; } catch { return undefined; } } };
-  const added = phoneModule("../src/features/market/added", {
+  const added = phoneModule("../src/features/market/addons", {
     "@/features/tools/signIn": { signInTool: call("sign-in", answers.signIn) }, "@/features/market/plugins/calls": { pluginCalls: {}, pluginHref: String },
     "@/state/hooks": hooks, "@/state/link": link, "@/state/store": store,
     "@/state/unified": { hostOfId: () => "host", installHost: () => "host", parseScopedId: () => null },
@@ -34,7 +34,7 @@ function setup(server: object, answers: { signIn?: () => Promise<unknown>; test?
   const screens = phoneModule("../src/features/market/Added", {
     "expo-router": { router, useLocalSearchParams: () => ({ key: "app:notes" }) }, "lucide-react-native": icons,
     "react-native": { Alert: { alert: (...args: any[]) => alerts.push(args) }, ScrollView: "ScrollView", View: "View" },
-    "@/state/hooks": hooks, "@/state/link": link, "@/ui": ui, "./added": added,
+    "@/state/hooks": hooks, "@/state/link": link, "@/ui": ui, "./addons": added,
   });
   return { screens, calls, opened, alerts };
 }

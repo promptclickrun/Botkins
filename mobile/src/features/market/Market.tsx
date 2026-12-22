@@ -15,7 +15,7 @@ import { agentHref } from "./agents/logic";
 import { BotArt, useBotCover } from "./art";
 import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
 import { needsPerson } from "../../../../desktop/src/shared/addons";
-import { itemHref, useAdded } from "./added";
+import { itemHref, useAdded } from "./addons";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, SkillCard, SkillRow, skillsHref, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useFeaturedSkills, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { TileSkeleton } from "./parts";

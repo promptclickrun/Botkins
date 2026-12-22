@@ -50,7 +50,7 @@ export function directory(a: Access): Section[] {
   }
   const personal = group("Preferences");
   personal("appearance", "Appearance", "/settings/appearance", "theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations accessibility vibration haptics bubbles");
-  personal("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
+  personal("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project new message typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
   personal("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   personal("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);
   personal("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));

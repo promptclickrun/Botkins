@@ -8,10 +8,10 @@ import { useCan, useOnline, usePart } from "@/state/hooks";
 import { attempt } from "@/state/link";
 import { BotAvatar, Button, Chip, Dot, EmptyState, Group, IconTile, Label, Page, Row, space, T } from "@/ui";
 import { ADDON_KINDS, type AddonKind, type AddonTone, needsPerson } from "../../../../desktop/src/shared/addons";
-import { type Addon, addonHref, checkConnection, giveBot, hasAddon, itemHref, removeAddon, resumeSignIn, setOn, useAdded, useAddonBots } from "./added";
+import { type Addon, addonHref, checkConnection, giveBot, hasAddon, itemHref, removeAddon, resumeSignIn, setOn, useAdded, useAddonBots } from "./addons";
 
 const ICONS: Record<AddonKind, LucideIcon> = { bot: BotIcon, skill: BookOpen, app: AppWindow, plugin: Puzzle, flow: FlowIcon };
-const DOT: Record<AddonTone, "success" | "warning" | "danger" | "muted"> = { ok: "success", wait: "warning", warn: "warning", bad: "danger", off: "muted" };
+const DOT: Record<AddonTone, "success" | "warning" | "danger" | "neutral"> = { ok: "success", wait: "warning", warn: "warning", bad: "danger", off: "neutral" };
 const go = (href: string) => router.push(href as Href);
 
 /** Does the one step an item needs, or opens the page where it is done. */
