@@ -40,12 +40,12 @@ import { isSheet } from "@/ui/onShow";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
 import { PerfProbe } from "@/dev/PerfProbe";
+import { useKeepPrimary } from "@/features/bots/primary";
 import { settingsLayout } from "@/features/settings/SettingsGate";
 import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
 import { useElapsedMarks } from "@/state/useLaunchTiming";
 
 const LAUNCH_MARKS = [LAUNCH_STATUS_DELAY_MS, LAUNCH_SLOW_MS, LAUNCH_TIMEOUT_MS];
-const NO_BOTS: never[] = [];
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -66,6 +66,8 @@ const stackHeader = (props: Parameters<typeof FaceStackHeader>[0]) => <FaceStack
 export default function RootLayout() {
   // Goals > Following up: changes queued on this phone go to their own computer once it is back.
   useFollowingSync();
+  // Remembers who the primary bot is, so one that goes missing is asked about.
+  useKeepPrimary();
   const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
   useEffect(() => {
     if (tagFontError) console.warn("Could not load inline command icons", tagFontError);
@@ -314,8 +316,10 @@ export default function RootLayout() {
               {/* A chat's todos (src/features/chat/TodoSheet.tsx): half height, drags up to see the whole list. */}
               <Stack.Screen name="chat/todos" options={half} />
               <Stack.Screen name="bot/new" options={tall} />
+              <Stack.Screen name="bots" options={destination} />
               <Stack.Screen name="bot/agents" options={tall} />
-              <Stack.Screen name="bot/[id]/index" />
+              <Stack.Screen name="bot/takeover" options={tall} />
+              <Stack.Screen name="bot/[id]/index" options={destination} />
               <Stack.Screen name="bot/[id]/edit" options={tall} />
               <Stack.Screen name="bot/[id]/look" options={tall} />
               <Stack.Screen name="bot/[id]/bubble" options={tall} />
@@ -330,11 +334,11 @@ export default function RootLayout() {
               <Stack.Screen name="bot/[id]/proactive" />
               <Stack.Screen name="bot/[id]/proactive-setup" options={tall} />
               <Stack.Screen name="bot/access" />
-              <Stack.Screen name="today" />
-              <Stack.Screen name="today/goal" />
+              <Stack.Screen name="today" options={destination} />
+              <Stack.Screen name="today/goal" options={destination} />
               <Stack.Screen name="today/new" options={half} />
               <Stack.Screen name="today/routine" options={tall} />
-              <Stack.Screen name="space/[id]" />
+              <Stack.Screen name="space/[id]" options={destination} />
               <Stack.Screen name="space/panel" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="space/share" options={tall} />
               <Stack.Screen name="space/new-panel" options={tall} />
@@ -348,7 +352,7 @@ export default function RootLayout() {
               {/* A full page, not a sheet: the canvas fills a tablet or a phone on its side. */}
               <Stack.Screen name="workflow/edit" options={destination} />
               <Stack.Screen name="workflow/[id]" options={destination} />
-              <Stack.Screen name="task/[id]" options={tall} />
+              <Stack.Screen name="task/[id]" options={destination} />
               <Stack.Screen name="tools/index" />
               <Stack.Screen name="tools/[id]" options={tall} />
               <Stack.Screen name="skills/index" />
@@ -469,7 +473,7 @@ export default function RootLayout() {
               <Stack.Screen name="people/index" />
               <Stack.Screen name="people/[slug]" />
               <Stack.Screen name="artifacts/index" options={destination} />
-              <Stack.Screen name="artifacts/view" />
+              <Stack.Screen name="artifacts/view" options={destination} />
               <Stack.Screen
                 name="artifacts/gallery"
                 options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: "#000" }, statusBarStyle: "light" }}

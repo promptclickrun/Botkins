@@ -1,0 +1,185 @@
+/* The app's shared parts (ui.css, tasks.css, board.css) as Face draws them, on a page inside FacePage:
+   one type, hairlines in place of cards, pills in place of boxes, and the bot's color for what is
+   chosen. Put `face-parts` on the wrapper. The doubled class outranks each part's own theme rules. */
+:root .face-page .face-parts.face-parts {
+  font-family: var(--face-display);
+
+  & .page {
+    max-width: none;
+    padding: 0;
+  }
+  & :is(button, input, select, textarea, h2, h3, h4) {
+    font-family: var(--face-display);
+  }
+  & .group-label {
+    margin: 0;
+    color: var(--ink);
+    font: 760 calc(20px * var(--text-scale)) / 1.2 var(--face-display);
+    letter-spacing: -.02em;
+    text-transform: none;
+  }
+
+  /* Cards become plain rows on the page. */
+  & :is(.group, .profile-card, .task-col, .board-panel, .chatgroup, .tasks-table-wrap, .tasks-empty-panel) {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  & :is(.profile-card, .board-panel) {
+    padding: 0;
+  }
+  & .group-row {
+    min-height: 60px;
+    padding-inline: 0;
+  }
+  & .group {
+    --row-inset: 0px;
+    overflow: visible;
+  }
+  & .row-title {
+    font: 620 calc(17px * var(--text-scale)) / 1.25 var(--face-display);
+    letter-spacing: -.01em;
+  }
+  & .row-sub {
+    font-size: calc(14px * var(--text-scale));
+  }
+  & .group-row .icon-tile {
+    width: 24px;
+    height: 24px;
+    color: var(--ink);
+    background: none;
+  }
+
+  /* Controls. */
+  & .btn {
+    height: auto;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
+  }
+  & .btn.small {
+    min-height: 36px;
+    padding: 0 14px;
+  }
+  & .btn:hover {
+    background: color-mix(in srgb, var(--ink) 10%, transparent);
+  }
+  & .btn.primary {
+    color: var(--band-ink, var(--on-accent));
+    background: var(--band, var(--accent));
+  }
+  & .btn.primary:hover {
+    background: color-mix(in srgb, var(--band, var(--accent)) 88%, var(--ink));
+  }
+  & :is(.chip, .task-filter-pill) {
+    height: auto;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
+  }
+  & :is(.chip:is(.on, [aria-pressed="true"]), .task-filter-pill:is(.active, [aria-pressed="true"]), .tasks-view-toggle button[aria-selected="true"], .segmented button[aria-selected="true"]) {
+    color: var(--band-ink, var(--on-accent));
+    background: var(--band, var(--accent));
+    box-shadow: none;
+  }
+  & :is(.tasks-view-toggle, .segmented) {
+    width: fit-content;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+  & :is(.tasks-view-toggle, .segmented) button {
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: 999px;
+    color: var(--ink);
+    font-size: calc(14px * var(--text-scale));
+  }
+  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"]), textarea, select) {
+    border: 0;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    font-size: calc(16px * var(--text-scale));
+  }
+  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"]), select) {
+    min-height: 44px;
+  }
+  & label:not(.face-row, .bots-search) {
+    font: 620 calc(14px * var(--text-scale)) / 1.4 var(--face-display);
+  }
+  & .tasks-search-box {
+    min-height: 44px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+
+  /* The board: open columns under one hairline, and a tile per task. */
+  & .tasks-unified-header {
+    border: 0;
+  }
+  & .task-board {
+    gap: 20px;
+  }
+  & .task-col {
+    padding: 14px 0 0;
+    border-top: 1px solid var(--line);
+  }
+  & .task-col.drop {
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--band, var(--accent)) 14%, transparent);
+  }
+  & .task-col-head strong {
+    color: var(--ink);
+    font: 700 calc(16px * var(--text-scale)) / 1.2 var(--face-display);
+    letter-spacing: -.01em;
+    text-transform: none;
+  }
+  & .task-col-count {
+    order: 1;
+    min-width: 0;
+    padding: 0;
+    color: var(--muted);
+    background: none;
+  }
+  & .task-col-next {
+    order: 2;
+  }
+  & .task-col-empty {
+    padding: 10px 0;
+    text-align: left;
+  }
+  & .task-tile {
+    padding: 14px 16px;
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--raised) 78%, transparent);
+    box-shadow: none;
+  }
+  & .task-tile-title {
+    font: 640 calc(16px * var(--text-scale)) / 1.25 var(--face-display);
+  }
+  & .task-key-badge {
+    padding: 0;
+    border: 0;
+    color: var(--muted);
+    background: none;
+    font: 520 calc(13px * var(--text-scale)) / 1 var(--face-display);
+  }
+  & .epic-card {
+    border: 0;
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--raised) 78%, transparent);
+    box-shadow: none;
+  }
+}

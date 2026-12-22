@@ -21,8 +21,9 @@ import {
   X,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import type { BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
-import { Folded, WorkBar, type WorkNav } from "./WorkBar";
+import type { Bot, BotTask, Project, State, TaskActor, TaskPriority, TaskStatus } from "./types";
+import { Folded } from "./WorkBar";
+import { botTasks } from "./shared/botSpace";
 import { currentTaskInbox } from "./shared/inboxDecisions";
 import { useInboxDay, useWorkDecisions } from "./useInboxDay";
 import RequestPanel from "./RequestPanel";
@@ -94,13 +95,14 @@ export default function TasksPage({
   state,
   target,
   openChat,
-  work,
+  bot,
   fail,
 }: {
   state: State;
   target?: TasksTarget;
   openChat: (id: string) => void;
-  work: WorkNav;
+  /** On a bot's page: the tasks that are its own, with the whole of an Epic it is shown with. */
+  bot?: Bot;
   fail: (e: unknown) => void;
 }) {
   const [view, setView] = useState<TasksViewMode>("board");
@@ -131,7 +133,9 @@ export default function TasksPage({
 
   const allActive = useMemo(() => (state.tasks ?? []).filter((t) => t.status !== "archived"), [state.tasks]);
   const epics = useMemo(() => allActive.filter((t) => t.kind === "epic"), [allActive]);
-  const workerTasks = useMemo(() => allActive.filter((t) => t.kind !== "epic"), [allActive]);
+  const mine = useMemo(() => bot && new Set(botTasks(state.tasks, bot.id, state.bots).map((t) => t.id)), [bot?.id, state.tasks, state.bots]);
+  const workerTasks = useMemo(() => allActive.filter((t) => t.kind !== "epic" && (!mine || mine.has(t.id) || (!!epicFilter && t.parentId === epicFilter))), [allActive, mine, epicFilter]);
+  const ownEpics = useMemo(() => (mine ? epics.filter((e) => mine.has(e.id)) : epics), [epics, mine]);
   const projects = useMemo(
     () => [...(state.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
     [state.projects],
@@ -146,7 +150,7 @@ export default function TasksPage({
     return t.projectId === projectFilter;
   };
 
-  const visibleEpics = useMemo(() => epics.filter(matchesProject), [epics, projectFilter]);
+  const visibleEpics = useMemo(() => ownEpics.filter(matchesProject), [ownEpics, projectFilter]);
   const openEpics = useMemo(() => visibleEpics.filter((e) => e.status !== "done"), [visibleEpics]);
   const doneEpics = useMemo(() => visibleEpics.filter((e) => e.status === "done"), [visibleEpics]);
   const shownEpics = useMemo(() => (showDoneEpics ? [...openEpics, ...doneEpics] : openEpics), [showDoneEpics, openEpics, doneEpics]);
@@ -233,6 +237,7 @@ export default function TasksPage({
   function openNew(draft: TaskDraft) {
     setAskChangesOnOpen(false);
     setEditing({
+      ...(bot && { botId: bot.id }),
       ...draft,
       projectId: draft.projectId ?? (projectFilter && projectFilter !== "__none" ? projectFilter : undefined),
       parentId: draft.kind === "epic" ? undefined : (draft.parentId ?? (epicFilter || undefined)),
@@ -531,13 +536,6 @@ export default function TasksPage({
 
   return (
     <div className="page work-page tasks-page">
-      <WorkBar
-        add={{
-          label: "New task",
-          run: () => openNew({ status: "ready", kind: "task" }),
-        }}
-      />
-
       {/* Unified header: Project switcher, 4-view toggle, New epic */}
       <div className="tasks-unified-header" role="region" aria-label="Task controls">
         <div className="tasks-header-left">
@@ -573,11 +571,11 @@ export default function TasksPage({
               Epics
               {openEpics.length > 0 && <span className="tasks-tab-count">{openEpics.length}</span>}
             </button>
-            <button type="button" role="tab" aria-selected={view === "inbox"} onClick={() => setView("inbox")}>
+            {!bot && <button type="button" role="tab" aria-selected={view === "inbox"} onClick={() => setView("inbox")}>
               <InboxIcon size={14} aria-hidden="true" />
               Inbox
               {inboxItems.length > 0 && <span className="tasks-tab-count waiting">{inboxItems.length}</span>}
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -597,6 +595,10 @@ export default function TasksPage({
           <button type="button" className="btn soft small task-new-epic-btn" onClick={() => openNew({ status: "later", kind: "epic" })}>
             <Layers size={14} aria-hidden="true" />
             New epic
+          </button>
+          <button type="button" className="btn primary small" onClick={() => openNew({ status: "ready", kind: "task" })}>
+            <Plus size={14} aria-hidden="true" />
+            New task
           </button>
         </div>
       </div>

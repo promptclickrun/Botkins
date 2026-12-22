@@ -1,786 +1,352 @@
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
+// A bot's page, its own space (Botkins Face spec pages 7 and 28): what waits on the person, its feed,
+// ideas, goals, threads, work, activity, files and spaces, and Edit bot. A group with nothing in it is
+// left out, and one that can't be read yet has no number. What belongs to which bot, and where links to
+// the old Today, Spaces, Tasks and Activity pages go, is in shared/botSpace.ts.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
-  AudioLines,
-  Bell,
-  BellOff,
-  Copy,
-  EyeOff,
-  Eye,
-  FileText,
-  FolderKanban,
-  LibraryBig,
-  MessageSquarePlus,
-  PanelsTopLeft,
-  Palette,
-  Pencil,
-  Pin,
-  PinOff,
-  Puzzle,
-  Radio,
-  ScrollText,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Trash2,
-  TrendingUp,
-  BookmarkPlus,
-  Brain,
-  BrainCircuit,
-  CalendarClock,
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  Download,
-  KeyRound,
-  MessageCircle,
-  Zap,
-  type LucideIcon,
+  AppWindow, Archive, BookOpen, CalendarClock, ChevronRight, CircleAlert, CircleCheck, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder,
+  Lightbulb, ListChecks, MessageCircle, MessageSquare, Pencil, Plus, Search, Target, Users, Zap, type LucideIcon,
 } from "lucide-react";
-import { Switch } from "glisse";
-import { BotAvatar, activityLabel, botActivity } from "./Avatar";
-import { BotStudio } from "./BotStudio";
-import { avatarHost } from "./GenerateAvatar";
-import { availableHeads, lookOf, sameLook } from "./botkins";
-import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
-import ModelPicker from "./ModelPicker";
-import { listHost, modelName, openProviderSettings } from "./providers";
-import { ChatRow, deleteBot, keepsMainChats, useAsk, type PageActions } from "./Pages";
-import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
-import { BotRoutines, routineItems } from "./Routines";
-import BotAccess from "./BotAccess";
-import BotProactive, { showsProactive } from "./BotProactive";
-import BotLearning, { hasLearning, remoteHostFor } from "./BotLearning";
-import BotVoiceCard from "./BotVoiceCard";
-import BotCredentials from "./BotCredentials";
-import BotIntegrations from "./BotIntegrations";
-import BotMemory from "./BotMemory";
-import BotProfileFiles from "./BotProfileFiles";
-import BotTools from "./BotTools";
-import { grantSummary, type BotPageTarget } from "./access";
+import { BotAvatar, botActivity } from "./Avatar";
+import BoardPanel from "./Board";
+import { BotEdit, BotEditDetail, canOpenDetail, detailTitle } from "./BotEdit";
+import { activityRows, activityWhen, botPart, pageSpot, type ActivityRow, type BotDetail } from "./botPageModel";
+import { colorOf, lookOf } from "./botkins";
+import FacePage, { FaceAction } from "./face/FacePage";
+import { FaceRow } from "./face/FaceRow";
+import { showsProactive } from "./BotProactive";
+import { canOpenActivity } from "./inboxQueue";
+import { openMarkdown } from "./markdownSession";
+import { ChatRow, shortTime, keepsMainChats, useMenu, type MenuItem, type PageActions } from "./Pages";
+import { openPdf, pdfHost } from "./pdfSession";
+import { botCards, botPageGroups, botSpaces, botTasks, botThreads, offlineNote, taskOwner, VIEW_TITLES, type BotView } from "./shared/botSpace";
+import { faceColors, type FaceActivity, type FaceStatus } from "./shared/face";
+import { isMarkdownFile, isPdfFile } from "./shared/htmlFile";
+import { AllSpaces } from "./SpacePage";
+import { hasSpaces, spaceLine, spaceName } from "./spaces";
+import TasksPage from "./Tasks";
 import { memberTeam, teamCan } from "./teamAccess";
-import { takeBotView } from "./Settings";
-import { activityRows, activityWhen, counted, detailForView, type ActivityRow, type BotDetail, type BotGroup } from "./botPageModel";
-import "./integrations.css";
-import type { Bot, BotLook, Catalog, State } from "./types";
-import { Group, errorText } from "./SettingsRows";
+import { TeamWork } from "./TeamWork";
+import Today from "./Today";
+import type { Artifact, BoardItem, Bot, State } from "./types";
+import type { ChildWorkRow } from "./shared/childWork";
+import { ActivityPage } from "./Work";
+import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import "./agents.css";
-import "./botpage.css";
+import "./botSpace.css";
+import "./face/faceParts.css";
 
-const DETAIL_TITLES: Record<BotDetail, string> = {
-  model: "Model",
-  voice: "Voice",
-  look: "Look",
-  vault: "Credential Vault",
-  instructions: "Instructions",
-  memory: "Memory",
-  files: "Profile files",
-  apps: "Apps & Skills",
-  routines: "Routines",
-  proactive: "Proactive",
-  access: "Project access",
-  tools: "Tool loading",
-  learning: "Self-improvement",
-};
+/** What the page is asked to open: a part of it, one item there, or a row of Edit bot. `n` goes up with each ask. */
+export type BotPlace = { view?: BotView; item?: string; detail?: BotDetail; create?: boolean; n: number };
 
-/** One row of the bot's Settings: an icon tile, a name, a value and a chevron. The detail is one click deeper. */
-function SettingRow({ icon: Icon, tile, title, value, onClick }: { icon: LucideIcon; tile?: string; title: string; value?: string; onClick: () => void }) {
-  return (
-    <button type="button" className="group-row" onClick={onClick}>
-      <span className={"icon-tile" + (tile ? " " + tile : "")} aria-hidden="true">
-        <Icon size={15} />
-      </span>
-      <span className="row-main">
-        <span className="row-title">{title}</span>
-      </span>
-      {value && <span className="row-value">{value}</span>}
-      <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
-    </button>
-  );
-}
-
-/** A labelled group of rows; the first is labelled with a Brain icon. Nothing shows when it has no rows. */
-function SettingGroup({ label, children }: { label: BotGroup; children: ReactNode }) {
-  if (!Children.toArray(children).some(isValidElement)) return null;
-  return (
-    <section className="bot-group" aria-label={label}>
-      <h3 className="group-label">{label === "Brain" ? <Brain size={15} aria-hidden="true" className="bot-group-brain" /> : label}</h3>
-      <div className="group">{children}</div>
-    </section>
-  );
-}
-
-/** The bot's Settings as grouped rows: Brain, Knowledge, Actions, Safety and Advanced. */
-function BotSettingsRows({ state, bot, panels, open }: { state: State; bot: Bot; panels: number; open: (detail: BotDetail) => void }) {
-  const member = memberTeam(state);
-  const owner = !member && !state.remote?.using?.member && !bot.hostMember;
-  const manages = teamCan(state, "agents", "manage");
-  const model = bot.model ? modelName(bot.model) : "Default";
-  const routineCount = routineItems(state, bot.id).length;
-  const off = (bot.skillsOff?.length ?? 0) + (bot.mcpOff?.length ?? 0);
-  const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
-  const muted = state.settings.notifications?.mutedBots?.includes(bot.id) ?? false;
-  const toolPolicy = !state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1");
-  const profileHost = remoteHostFor(state, bot);
-  const profileFiles = profileHost === undefined || !!profileHost?.capabilities?.includes("bot-profile-files-v1");
-  return (
-    <div className="bot-settings">
-      <SettingGroup label="Brain">
-        <SettingRow icon={BrainCircuit} tile="tide" title="Model" value={model} onClick={() => open("model")} />
-        {manages && <SettingRow icon={AudioLines} tile="tide" title="Voice" onClick={() => open("voice")} />}
-        {manages && <SettingRow icon={Palette} tile="tide" title="Look" onClick={() => open("look")} />}
-        {owner && <SettingRow icon={KeyRound} tile="tide" title="Credential Vault" onClick={() => open("vault")} />}
-      </SettingGroup>
-      <SettingGroup label="Knowledge">
-        {manages && <SettingRow icon={ScrollText} tile="fern" title="Instructions" value={firstLine ? (firstLine.length > 28 ? firstLine.slice(0, 27) + "…" : firstLine) : "None yet"} onClick={() => open("instructions")} />}
-        <SettingRow icon={Brain} tile="fern" title="Memory" onClick={() => open("memory")} />
-        {owner && profileFiles && <SettingRow icon={FileText} tile="fern" title="Profile files" onClick={() => open("files")} />}
-        <SettingRow icon={LibraryBig} tile="fern" title="Wiki" onClick={() => window.dispatchEvent(new CustomEvent("botkins-open-wiki"))} />
-      </SettingGroup>
-      <SettingGroup label="Actions">
-        {owner && <SettingRow icon={Puzzle} tile="clay" title="Apps & Skills" value={off ? off + " off" : "All on"} onClick={() => open("apps")} />}
-        <SettingRow icon={CalendarClock} tile="clay" title="Routines" value={counted(routineCount, "routine")} onClick={() => open("routines")} />
-        {showsProactive(state, bot) && <SettingRow icon={Sparkles} tile="clay" title="Proactive" onClick={() => open("proactive")} />}
-        <div className="group-row bot-row-static">
-          <span className="icon-tile clay" aria-hidden="true">
-            <PanelsTopLeft size={15} />
-          </span>
-          <span className="row-main">
-            <span className="row-title">Today panels</span>
-          </span>
-          <span className="row-value">{panels}</span>
-        </div>
-      </SettingGroup>
-      <SettingGroup label="Safety">
-        <SettingRow icon={FolderKanban} tile="honey" title="Project access" value={grantSummary(state, bot)} onClick={() => open("access")} />
-        <label className="group-row bot-row-switch">
-          <span className="icon-tile honey" aria-hidden="true">
-            {muted ? <BellOff size={15} /> : <Bell size={15} />}
-          </span>
-          <span className="row-main">
-            <span className="row-title">Notifications</span>
-            <span className="row-sub">{muted ? "Replies and routines muted" : "Approvals and @mentions always come through"}</span>
-          </span>
-          <Switch
-            aria-label={"Notifications from " + bot.name}
-            checked={!muted}
-            onCheckedChange={(on) => {
-              const list = new Set(state.settings.notifications?.mutedBots ?? []);
-              if (on) list.delete(bot.id);
-              else list.add(bot.id);
-              void window.botkins.setPreferences({ notifications: { ...state.settings.notifications, mutedBots: [...list] } }).catch(() => {});
-            }}
-          />
-        </label>
-      </SettingGroup>
-      <SettingGroup label="Advanced">
-        {owner && <SettingRow icon={SlidersHorizontal} tile="rose" title="Tool loading" value={toolPolicy ? "Always, on demand or off" : "Update the computer"} onClick={() => open("tools")} />}
-        {owner && hasLearning(state, bot) && <SettingRow icon={TrendingUp} tile="rose" title="Self-improvement" value={bot.learning?.on === false ? "Off" : "On"} onClick={() => open("learning")} />}
-      </SettingGroup>
-    </div>
-  );
-}
-
-/** Apps & Skills: the skills and MCP servers this bot leaves out, Teamwork, and a way to Tool loading. */
-function BotApps({ state, bot, openTools }: { state: State; bot: Bot; openTools: () => void }) {
-  const go = (section: "skills" | "mcp" | "teamwork") => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: section === "mcp" ? "MCP servers" : section === "skills" ? "Skills" : "Teamwork" }));
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const inspect = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      setCatalog(await window.botkins.catalog(bot.id, undefined, true));
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="profile-card bot-apps">
-      <BotIntegrations state={state} bot={bot} teamworkOn={state.settings.teamwork !== false} go={go} />
-      <div className="group bot-apps-tools">
-        <SettingRow icon={SlidersHorizontal} tile="rose" title="Tool loading: always, on demand or off" onClick={openTools} />
-      </div>
-      {/* What the bot can use, as its harness sees it: kept from Settings › Bots & capabilities. */}
-      <Group title="Inspect">
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">What {bot.name} can use</span>
-            <small>Plugins, MCP servers, skills, commands and tools.</small>
-          </div>
-          <div className="set-control">
-            <button type="button" className="set-button" disabled={busy} onClick={() => void inspect()}>
-              {busy ? "Working…" : "Inspect capabilities"}
-            </button>
-          </div>
-        </div>
-        {catalog && (
-          <div className="set-row stacked inventory">
-            <h3>Available to {bot.name}</h3>
-            <small>
-              {catalog.choices.filter((c) => c.kind === "Skill").length} skills · {catalog.choices.filter((c) => c.kind === "Command").length} commands ·{" "}
-              {catalog.choices.filter((c) => c.kind === "Tool").length} tools
-            </small>
-            <details>
-              <summary>Plugins ({catalog.plugins.length})</summary>
-              {catalog.plugins.map((p, i) => (
-                <small key={i}>
-                  {p.name} · {p.enabled ? "enabled" : "disabled"}
-                </small>
-              ))}
-            </details>
-            <details>
-              <summary>MCP servers ({catalog.servers.length})</summary>
-              {catalog.servers.map((s) => (
-                <small key={s.name}>
-                  {s.name} · {s.status}
-                </small>
-              ))}
-            </details>
-            <details>
-              <summary>Commands, skills and tools</summary>
-              {catalog.choices.map((c) => (
-                <small key={c.command}>
-                  /{c.command} · {c.source}
-                  {c.exposure === "indirect" ? " · indirect" : ""}
-                </small>
-              ))}
-            </details>
-          </div>
-        )}
-      </Group>
-      {error && (
-        <p className="set-status error-text" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** The bot's Activity: work under way, routines that will run, and recent finished work. */
-function BotActivity({ state, bot, open, routines }: { state: State; bot: Bot; open: (chatId: string) => void; routines?: (target: { id?: string; botId?: string; create?: boolean }) => void }) {
-  const rows = activityRows(bot.id, state.chats, state.runs);
-  const icon = (kind: ActivityRow["kind"]) => (kind === "working" ? Zap : kind === "upcoming" ? CalendarClock : kind === "failed" ? CircleAlert : CircleCheck);
-  return (
-    <section className="page-section bot-activity" aria-labelledby="bot-activity-title">
-      <div className="group-label">
-        <h2 id="bot-activity-title">Activity</h2>
-      </div>
-      <div className="group">
-        {rows.length ? (
-          rows.map((row) => {
-            const Icon = icon(row.kind);
-            return (
-              <button
-                key={row.id}
-                type="button"
-                className={"group-row bot-activity-row " + row.kind}
-                onClick={() => (row.chatId ? open(row.chatId) : row.routineId && routines?.({ id: row.routineId }))}
-              >
-                <span className="row-main">
-                  <span className="row-title">{row.title}</span>
-                  <span className="row-sub">
-                    {row.kind === "working" ? "Working · " : row.kind === "upcoming" ? "Next run · " : ""}
-                    {row.sub} · <time dateTime={new Date(row.time).toISOString()}>{activityWhen(row.time)}</time>
-                  </span>
-                </span>
-                <span className={"bot-activity-icon " + row.kind} aria-hidden="true">
-                  <Icon size={16} />
-                </span>
-              </button>
-            );
-          })
-        ) : (
-          <p className="bot-activity-none">Nothing yet. What {bot.name} does shows here.</p>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/** The bot page: its live Botkin, editable profile, model default, capabilities, chats and actions. */
-export default function BotProfile({
-  state,
-  bot,
-  actions,
-  proactiveSetup,
-  target,
-  routines,
-}: {
+type Props = {
   state: State;
   bot: Bot;
   actions: PageActions;
+  /** After Delete. */
+  removed: () => void;
   /** Opens the setup steps of the bot's Proactive agent as the page appears (the shell's `actions.proactiveSetup`). */
   proactiveSetup?: boolean;
-  /** Opens a specific bot-page detail (and optional focus target) when requested from outside. */
-  target?: BotPageTarget & { n: number };
-  /** Opens the Routines page on a routine, a bot's routines or a new routine. */
+  place?: BotPlace;
+  /** Opens Flows on one flow, a bot's flows or a new one. */
   routines?: (target: { id?: string; botId?: string; create?: boolean }) => void;
-}) {
-  const publishedChannels = (state.channels ?? []).filter(
-    (c) => c.botId === bot.id && c.enabled && !c.paused,
-  );
-  const publishedKinds = Array.from(new Set(publishedChannels.map((c) => c.kind)));
-  const publishedLabel = publishedKinds
-    .map((k) => (k === "imessage" ? "iMessage" : k.charAt(0).toUpperCase() + k.slice(1)))
-    .join(", ");
-  const initial = {
-    name: bot.name,
-    role: bot.role,
-    summary: bot.summary ?? "",
-    instructions: bot.instructions,
-    bubbleColor: bot.bubbleColor ?? "",
-  };
-  const [draft, setDraft] = useState(initial);
-  const [customBubbleHex, setCustomBubbleHex] = useState(bot.bubbleColor || AGENT_BUBBLE_SWATCHES[1].hex);
-  const [look, setLook] = useState<BotLook>(() => lookOf(bot));
-  const [editAvatar, setEditAvatar] = useState(false);
-  const [avatarSaving, setAvatarSaving] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [templateNote, setTemplateNote] = useState("");
-  const dialogs = useAsk();
-  const owner = !memberTeam(state) && !state.remote?.using?.member && !bot.hostMember;
-  const profileHost = remoteHostFor(state, bot);
-  const hasPersonalities = profileHost === undefined || !!profileHost?.capabilities?.includes("personalities-v1");
-  const canOpenLearning = owner && hasLearning(state, bot);
-  const targetDetail = target?.detail && (target.detail !== "learning" || canOpenLearning) ? target.detail : undefined;
-  // The detail open in the Settings panel: an older "open Memory / Tools / Capabilities" lands on it, as does Proactive's setup.
-  const [detail, setDetail] = useState<BotDetail | undefined>(() => targetDetail ?? detailForView(takeBotView()) ?? (proactiveSetup ? "proactive" : undefined));
-  const handledTargetRef = useRef(target?.n ?? 0);
-  useEffect(() => {
-    if (!target) {
-      handledTargetRef.current = 0;
-      return;
-    }
-    if (target.n === handledTargetRef.current) return;
-    handledTargetRef.current = target.n;
-    if (targetDetail) setDetail(targetDetail);
-  }, [target, targetDetail]);
-  const openDetail = (next: BotDetail | undefined) => setDetail(next);
-  const primary = state.bots[0]?.id === bot.id;
-  const activity = botActivity(state, bot.id);
-  const status = activityLabel(activity);
-  const showRoutineChats = !!state.settings.showRoutineChats;
-  const chats = state.chats.filter((c) => c.botId === bot.id && (showRoutineChats || !isRoutineChat(c))).sort((a, b) => b.time - a.time);
-  const live = chats.filter((c) => !c.archived);
-  const archived = chats.length - live.length;
-  const panels = state.panels.filter((p) => p.botId === bot.id && !p.hidden).length;
-  const own = lookOf(bot);
-  const lookChanged = !sameLook(look, own);
-  const bubbleColorChanged = draft.bubbleColor.trim().toLowerCase() !== initial.bubbleColor.trim().toLowerCase();
-  const dirty =
-    lookChanged ||
-    bubbleColorChanged ||
-    (["name", "role", "summary", "instructions"] as const).some((k) => draft[k].trim() !== initial[k].trim());
-  const valid = draft.name.trim() && draft.role.trim() && draft.instructions.trim();
-  const field = (k: keyof typeof draft) => ({
-    value: draft[k],
-    onChange: (e: { target: { value: string } }) => {
-      setSaved(false);
-      setDraft((d) => ({ ...d, [k]: e.target.value }));
-    },
+  /** What the bot is up to, as its face on Home says it. */
+  status: FaceStatus;
+  /** What waits on the person from it (face/FaceAttention.tsx), and how many. */
+  waiting: { count: number; list: ReactNode };
+  openSpace: (id: string, panel?: string) => void;
+  /** Opens a chat the computer just made. */
+  openNew: (chatId: string) => void;
+  openWorker?: (row: ChildWorkRow) => void;
+  /** Opens a card that belongs to another bot, on that bot's page. */
+  openCard: (id: string) => void;
+  boardChat: (botId: string, text: string, send: boolean, item?: BoardItem) => Promise<void>;
+  /** Asks for a panel on a computer without Spaces. */
+  requestPanel: (botId: string, text: string) => Promise<void>;
+};
+
+const FILE_ICONS: Partial<Record<Artifact["kind"], LucideIcon>> = { folder: Folder, image: FileImage, video: FileVideo, audio: FileAudio };
+const ACTIVITY_ICONS: Record<ActivityRow["kind"], LucideIcon> = { working: Zap, upcoming: CalendarClock, done: CircleCheck, failed: CircleAlert };
+const ACTIVITY_WORDS: Record<ActivityRow["kind"], string> = { working: "Working · ", upcoming: "Next run · ", done: "", failed: "" };
+const PEEK = 3;
+const PAGE = 40;
+
+const fileIcon = (item: Artifact) => FILE_ICONS[item.kind] ?? (/^text\/|pdf|json|xml/.test(item.mime) ? FileText : File);
+
+export default function BotProfile(props: Props) {
+  const { state, bot, actions, place, proactiveSetup } = props;
+  const [at, setAt] = useState<Partial<BotPlace>>(() => {
+    // Proactive's setup is on its row of Edit bot.
+    const detail = place?.detail ?? (proactiveSetup && showsProactive(state, bot) ? "proactive" : undefined);
+    return detail ? { view: "edit", detail, n: place?.n } : place ? { ...place } : {};
   });
-  const act = (p: Promise<unknown>) => void p.catch(actions.fail);
-  async function save() {
-    setSaving(true);
-    try {
-      await window.botkins.updateBot(bot.id, {
-        name: draft.name.trim(),
-        role: draft.role.trim(),
-        summary: draft.summary.trim(),
-        instructions: draft.instructions.trim(),
-        ...(lookChanged ? { look } : {}),
-        ...(bubbleColorChanged ? { bubbleColor: draft.bubbleColor.trim() || null } : {}),
-      });
-      setSaved(true);
-      setEditAvatar(false);
-    } catch (e) {
-      actions.fail(e);
-    } finally {
-      setSaving(false);
-    }
-  }
+  const handled = useRef(place?.n ?? 0);
+  useEffect(() => {
+    if (!place || place.n === handled.current) return;
+    handled.current = place.n;
+    setAt(place.detail ? { view: "edit", detail: place.detail, n: place.n } : { ...place });
+  }, [place]);
+  const detail = at.view === "edit" && at.detail && canOpenDetail(state, bot, at.detail, !!props.routines) ? at.detail : undefined;
+  const colors = faceColors(lookOf(bot), colorOf(bot));
+  const home = { label: bot.name, go: () => setAt({}) };
+  const go = (view: BotView, more: Partial<BotPlace> = {}) => setAt({ view, ...more });
+  // Each part starts at its top, with the keyboard on its title.
+  const spot = pageSpot(at, detail);
+  const opened = useRef(spot);
+  useEffect(() => {
+    if (opened.current === spot) return;
+    opened.current = spot;
+    document.querySelector<HTMLElement>(".face-page h1")?.focus({ preventScroll: true });
+  }, [spot]);
+
+  if (!at.view) return <BotHome {...props} colors={colors} go={go} />;
+  if (at.view === "edit")
+    return (
+      <FacePage key={spot} title={detail ? detailTitle(detail) : VIEW_TITLES.edit} accent={colors} back={detail ? { label: "Edit bot", go: () => setAt({ view: "edit" }) } : home}>
+        <OfflineLine state={state} bot={bot} />
+        {detail
+          ? <BotEditDetail state={state} bot={bot} actions={actions} detail={detail} open={(next) => setAt({ view: "edit", detail: next })} proactiveSetup={proactiveSetup} routines={props.routines} />
+          : <BotEdit state={state} bot={bot} actions={actions} open={(next) => setAt({ view: "edit", detail: next })} removed={props.removed} />}
+      </FacePage>
+    );
   return (
-    <div className="page bot-profile">
-      {/* The bot as the phone shows it: its Botkin, its name and role, and the ways to talk to it. */}
-      <section className="profile-hero">
-        <span className="profile-portrait">
-          <BotAvatar look={look} state={activity} size={112} animated />
-        </span>
-        <div className="profile-title">
-          <h1>{bot.name}</h1>
-          <p className="profile-role">{bot.role}</p>
-          {(primary || bot.pinned || bot.hidden || status || publishedLabel) && (
-            <span className="profile-badges">
-              {status && (
-                <small className={"botstatus " + activity}>
-                  <i />
-                  {status}
-                </small>
-              )}
-              {primary && <span className="botbadge">Primary</span>}
-              {publishedLabel && (
-                <span className="botbadge" title={`Published to ${publishedLabel}`}>
-                  <Radio size={12} /> Published to {publishedLabel}
-                </span>
-              )}
-              {bot.pinned && !primary && <span className="botbadge plain"><Pin size={12} /> Pinned</span>}
-              {bot.hidden && <span className="botbadge plain"><EyeOff size={12} /> Hidden</span>}
-            </span>
-          )}
-          {bot.summary && <p className="profile-about">{bot.summary}</p>}
-          {templateNote && (
-            <p className="profile-note" role="status">
-              {templateNote}
-            </p>
-          )}
-          <div className="profile-actions">
-            {keepsMainChats(state) ? (
-              <button className="btn primary" onClick={() => actions.mainChat(bot.id)}>
-                <MessageCircle size={15} />
-                Main chat
-              </button>
-            ) : (
-              <button className="btn primary" onClick={() => actions.botChat(bot)}>
-                <MessageCircle size={15} />
-                Chat
-              </button>
-            )}
-            <button className="btn soft" onClick={() => actions.newChatWith(bot.id)}>
-              <MessageSquarePlus size={15} />
-              New chat
-            </button>
-          </div>
-        </div>
-      </section>
+    <FacePage key={spot} title={VIEW_TITLES[at.view]} accent={colors} back={home} wide={at.view === "work" || at.view === "activity" || at.view === "spaces"}>
+      <OfflineLine state={state} bot={bot} />
+      <div className={"face-parts bot-view bot-view-" + at.view}><BotPart {...props} at={at} go={go} /></div>
+    </FacePage>
+  );
+}
 
-      <div className="page-columns profile-columns bot-panels">
-        <div className="main-column profile-main bot-activity-panel">
-          <BotActivity state={state} bot={bot} open={actions.open} routines={routines} />
-          <section className="page-section profile-chats" aria-labelledby="bot-chats-title">
-            <div className="group-label">
-              <h2 id="bot-chats-title">Chats</h2>
-              <span className="spacer" />
-              <small>
-                {live.length} {live.length === 1 ? "chat" : "chats"}
-                {archived ? " · " + archived + " archived" : ""}
-              </small>
-            </div>
-            {live.length ? (
-              <div className="group">
-                {live.map((c) => (
-                  <ChatRow key={c.id} state={state} chat={c} open={actions.open} actions={actions} look="card" />
-                ))}
-              </div>
-            ) : (
-              <div className="group">
-                <button className="group-row" onClick={() => actions.newChatWith(bot.id)}>
-                  <span className="icon-tile">
-                    <MessageSquarePlus size={16} />
-                  </span>
-                  <span className="row-main">
-                    <span className="row-title">Start a chat with {bot.name}</span>
-                  </span>
-                  <ChevronRight size={16} className="row-chevron" />
-                </button>
-              </div>
-            )}
-          </section>
-        </div>
+/** Said once at the top while the bot's computer is away. */
+function OfflineLine({ state, bot }: { state: State; bot: Bot }) {
+  const host = state.remote?.using ?? (bot.hostId && bot.hostId !== "local" ? state.remote?.unifiedHosts?.find((h) => h.id === bot.hostId) : undefined);
+  const note = offlineNote(host?.name, host?.state);
+  return note ? <p className="bot-space-offline" role="status">{note}</p> : null;
+}
 
-        <div className="profile-side bot-settings-panel">
-          {detail && (detail !== "learning" || canOpenLearning) ? (
-            <section className="bot-detail" aria-labelledby="bot-detail-title">
-              <button type="button" className="link-button bot-detail-back" onClick={() => openDetail(undefined)}>
-                <ArrowLeft size={15} aria-hidden="true" />
-                Settings
-              </button>
-              <h2 id="bot-detail-title" className="bot-detail-title">{DETAIL_TITLES[detail]}</h2>
-              {detail === "model" && (
-                <>
-                  <section className="profile-card">
-                    <ModelPicker
-                      key={bot.id}
-                      scope="bot"
-                      id={bot.id}
-                      value={bot.model}
-                      speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: bot.fastMode, inherited: state.settings.fastMode } : undefined}
-                      inherited={state.settings.model}
-                      bot={bot}
-                      hostId={listHost(state, bot.hostId)}
-                      openProviders={openProviderSettings}
-                    />
-                  </section>
-                  {(!state.remote?.using || state.remote.using.capabilities.includes("model-failover-v1")) && (
-                    <section className="profile-card">
-                      <h3>Backup model</h3>
-                      <p className="muted">This bot&apos;s own backup, used before the Backup model in Settings › General when its model can&apos;t answer.</p>
-                      <ModelPicker
-                        key={bot.id + "-backup"}
-                        scope="botBackup"
-                        id={bot.id}
-                        value={bot.backupModel}
-                        inherited={state.settings.backupModel}
-                        bot={bot}
-                        hostId={listHost(state, bot.hostId)}
-                        openProviders={openProviderSettings}
-                      />
-                    </section>
-                  )}
-                </>
-              )}
-              {detail === "voice" && (
-                <BotVoiceCard
-                  bot={bot}
-                  showVoiceContext={!memberTeam(state) && !state.remote?.using?.member && (!state.remote?.using || state.remote.using.capabilities.includes("bot-voice-context-v1"))}
-                />
-              )}
-              {(detail === "look" || detail === "instructions") && (
-            <section className="profile-card profile-edit">
-              <div className="sectionhead">
-                <h2>Profile</h2>
-                <button
-                  type="button"
-                  className="link-button"
-                  aria-haspopup="dialog"
-                  onClick={() => setEditAvatar(true)}
-                >
-                  <Pencil size={14} />
-                  Bot Studio
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void save();
-                }}
-              >
-                {editAvatar && (
-                  // Bot Studio saves the look straight to the bot; the profile fields keep their own Save.
-                  <BotStudio
-                    generator={avatarHost(state.remote, bot.hostId)}
-                    downloads={!state.remote?.using || state.remote?.using.capabilities.includes("downloadable-faces-v1")}
-                    value={look}
-                    characters={availableHeads(state.remote)}
-                    saving={avatarSaving}
-                    cancel={() => setEditAvatar(false)}
-                    save={async (v) => {
-                      setAvatarSaving(true);
-                      try {
-                        await window.botkins.updateBot(bot.id, { look: v });
-                        setLook(v);
-                        setEditAvatar(false);
-                      } catch (e) {
-                        actions.fail(e);
-                      } finally {
-                        setAvatarSaving(false);
-                      }
-                    }}
-                  />
-                )}
-                <div className="profile-pair">
-                  <label>
-                    Name
-                    <input required maxLength={48} {...field("name")} />
-                  </label>
-                  <label>
-                    Role
-                    <input required maxLength={90} {...field("role")} />
-                  </label>
-                </div>
-                <label>
-                  About
-                  <textarea
-                    rows={2}
-                    maxLength={240}
-                    placeholder="A line about what this bot is for"
-                    {...field("summary")}
-                  />
-                </label>
-                <label>
-                  Instructions
-                  <textarea rows={6} required maxLength={30000} {...field("instructions")} />
-                </label>
-                <div className="profile-bubble-field">
-                  <div className="profile-bubble-head">
-                    <span>Message bubble color</span>
-                    <small>Used when Agent messages are set to Bubbles in Appearance.</small>
-                  </div>
-                  <div className="bubble-swatches">
-                    <button
-                      type="button"
-                      className={"bubble-default-btn" + (!draft.bubbleColor ? " on" : "")}
-                      aria-pressed={!draft.bubbleColor}
-                      onClick={() => {
-                        setSaved(false);
-                        setDraft((d) => ({ ...d, bubbleColor: "" }));
-                      }}
-                    >
-                      Default
-                    </button>
-                    {AGENT_BUBBLE_SWATCHES.map((swatch) => {
-                      const on = draft.bubbleColor.toLowerCase() === swatch.hex.toLowerCase();
-                      return (
-                        <button
-                          key={swatch.hex}
-                          type="button"
-                          className={"bubble-swatch" + (on ? " on" : "")}
-                          title={swatch.name}
-                          aria-label={swatch.name}
-                          aria-pressed={on}
-                          style={{ background: swatch.hex }}
-                          onClick={() => {
-                            setSaved(false);
-                            setCustomBubbleHex(swatch.hex);
-                            setDraft((d) => ({ ...d, bubbleColor: swatch.hex }));
-                          }}
-                        />
-                      );
-                    })}
-                    <input
-                      type="color"
-                      aria-label="Custom message bubble color"
-                      className="set-color"
-                      value={draft.bubbleColor || customBubbleHex}
-                      onChange={(e) => {
-                        setSaved(false);
-                        setCustomBubbleHex(e.target.value);
-                        setDraft((d) => ({ ...d, bubbleColor: e.target.value }));
-                      }}
-                    />
-                    {draft.bubbleColor && (
-                      <span
-                        className="profile-bubble-chip"
-                        style={{ background: draft.bubbleColor, color: inkOn(draft.bubbleColor) }}
-                      >
-                        {draft.bubbleColor.toUpperCase()}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="profile-save">
-                  <button className="btn primary" disabled={!dirty || !valid || saving}>
-                    {saving ? "Saving…" : "Save"}
-                  </button>
-                  {dirty && (
-                    <button
-                      type="button"
-                      className="btn soft"
-                      onClick={() => {
-                        setDraft(initial);
-                        setCustomBubbleHex(bot.bubbleColor || AGENT_BUBBLE_SWATCHES[1].hex);
-                        setLook(lookOf(bot));
-                        setEditAvatar(false);
-                      }}
-                    >
-                      Discard
-                    </button>
-                  )}
-                  <small role="status">{saved && !dirty ? "Saved" : ""}</small>
-                </div>
-              </form>
-            </section>
-              )}
-              {detail === "vault" && <BotCredentials bot={bot} />}
-              {detail === "memory" && (
-                <section className="profile-card">
-                  <BotMemory bot={bot} state={state} />
-                </section>
-              )}
-              {detail === "files" && (
-                <section className="profile-card">
-                  <BotProfileFiles key={bot.id} bot={bot} personalities={hasPersonalities} />
-                </section>
-              )}
-              {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => openDetail("tools")} />}
-              {detail === "routines" && routines && <BotRoutines state={state} bot={bot} open={routines} />}
-              {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} />}
-              {detail === "access" && <BotAccess state={state} bot={bot} />}
-              {detail === "tools" && (
-                <section className="profile-card">
-                  <BotTools bot={bot} supported={!state.remote?.using || state.remote.using.capabilities.includes("tool-policy-v1")} />
-                </section>
-              )}
-              {detail === "learning" && canOpenLearning && <BotLearning state={state} bot={bot} openChat={actions.open} />}
-            </section>
-          ) : (
-            <BotSettingsRows state={state} bot={bot} panels={panels} open={openDetail} />
-          )}
-          {/* The rest of what the bot's ⋯ menu does, as rows, as on the phone's bot page. */}
-          <section className="page-section profile-manage" aria-labelledby="bot-manage-title">
-            <h2 id="bot-manage-title" className="group-label">
-              Manage
-            </h2>
-            <div className="group">
-              <button className="group-row" onClick={() => act(window.botkins.setBotFlags(bot.id, { pinned: !bot.pinned }))}>
-                {bot.pinned ? <PinOff size={16} /> : <Pin size={16} />}
-                <span className="row-main">{bot.pinned ? "Unpin" : "Pin"}</span>
-              </button>
-              {!primary && (
-                <button className="group-row" onClick={() => act(window.botkins.makePrimary(bot.id))}>
-                  <Star size={16} />
-                  <span className="row-main">Make primary</span>
-                </button>
-              )}
-              <button
-                className="group-row"
-                onClick={() => act(window.botkins.duplicateBot(bot.id).then((id) => actions.botPage(id)))}
-              >
-                <Copy size={16} />
-                <span className="row-main">Duplicate</span>
-              </button>
-              <button
-                className="group-row"
-                onClick={() =>
-                  act(
-                    window.botkins.saveTemplate(bot.id).then(() => setTemplateNote("Saved as a template. Find it in Create a bot.")),
-                  )
-                }
-              >
-                <BookmarkPlus size={16} />
-                <span className="row-main">Save as template</span>
-              </button>
-              <button
-                className="group-row"
-                onClick={() =>
-                  act(
-                    window.botkins
-                      .exportTemplate({ botId: bot.id })
-                      .then((done) => done && setTemplateNote("Template exported. Anyone with Botkins can import it.")),
-                  )
-                }
-              >
-                <Download size={16} />
-                <span className="row-main">Export template…</span>
-              </button>
-              <button
-                className="group-row"
-                disabled={primary && !bot.hidden}
-                title={primary && !bot.hidden ? "The primary bot can't be hidden" : undefined}
-                onClick={() => act(window.botkins.setBotFlags(bot.id, { hidden: !bot.hidden }))}
-              >
-                {bot.hidden ? <Eye size={16} /> : <EyeOff size={16} />}
-                <span className="row-main">{bot.hidden ? "Show" : "Hide"}</span>
-              </button>
-              <button
-                className="group-row danger"
-                disabled={state.bots.length < 2}
-                title={state.bots.length < 2 ? "Keep at least one bot" : undefined}
-                onClick={() => act(deleteBot(bot, dialogs.ask))}
-              >
-                <Trash2 size={16} />
-                <span className="row-main">Delete…</span>
-              </button>
-            </div>
-          </section>
+/** What this person may open here. The computer enforces the same. */
+function botSees(state: State) {
+  const member = memberTeam(state);
+  const owner = !member && !state.remote?.using?.member;
+  return {
+    board: canOpenActivity(state), threads: teamCan(state, "chats"), work: teamCan(state, "tasks"), activity: teamCan(state, "chats"),
+    // The list of what a bot made is the owner's (link/team.mjs "artifacts.list").
+    files: owner && typeof window.botkins["artifacts.list"] === "function",
+    spaces: canOpenActivity(state),
+  };
+}
+
+/** The bot's files, newest first, a page at a time. `items` is undefined until the first answer. */
+function useBotFiles(state: State, bot: Bot, on: boolean) {
+  const [items, setItems] = useState<Artifact[]>();
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const turn = useRef(0);
+  const load = async (from?: string) => {
+    const mine = from ? turn.current : ++turn.current;
+    try {
+      const page = await window.botkins["artifacts.list"]({ botId: bot.id, ...(from && { cursor: from }) });
+      if (mine !== turn.current) return;
+      setItems((held) => (from ? [...(held ?? []), ...page.items] : page.items));
+      setCursor(page.nextCursor);
+      setFailed(false);
+    } catch {
+      if (mine === turn.current) setFailed(true);
+    }
+  };
+  useEffect(() => {
+    if (on) void load();
+    return () => void turn.current++;
+  }, [bot.id, on, state.artifacts?.revision]);
+  return { items, failed, more: cursor ? () => load(cursor) : undefined, retry: () => load() };
+}
+
+function openFile(state: State, item: Artifact, fail: (e: unknown) => void) {
+  if (isMarkdownFile(item)) return openMarkdown(item, false);
+  if (isPdfFile(item)) return openPdf({ item, local: false, host: pdfHost(state) });
+  const remote = !!state.remote?.using || item.id.startsWith("rh~");
+  void (item.url ? window.botkins.openLink(item.url) : remote ? window.botkins.artifactCopy(item.id, "open") : window.botkins.openChatPath(item.path, "open")).catch(fail);
+}
+
+const isRoutineOf = (state: State) => (state.settings.showRoutineChats ? undefined : (chat: State["chats"][number]) => isRoutineChat(chat));
+
+type Go = (view: BotView, more?: Partial<BotPlace>) => void;
+
+function BotHome(props: Props & { colors: ReturnType<typeof faceColors>; go: Go }) {
+  const { state, bot, actions, colors, go, routines, status, waiting } = props;
+  const menu = useMenu();
+  const sees = botSees(state);
+  const files = useBotFiles(state, bot, sees.files);
+  const now = Date.now();
+  const activity = botActivity(state, bot.id) as FaceActivity;
+  const primary = state.bots[0]?.id === bot.id;
+  const channels = [...new Set((state.channels ?? []).filter((c) => c.botId === bot.id && c.enabled && !c.paused).map((c) => (c.kind === "imessage" ? "iMessage" : c.kind[0].toUpperCase() + c.kind.slice(1))))];
+  const isRoutine = isRoutineOf(state);
+
+  const cards = (["feed", "idea", "goal"] as const).map((kind) => [kind, botCards(state.board, bot.id, kind, now).filter((c) => !c.parentGoalId).sort((a, b) => Number(a.read) - Number(b.read) || b.updatedAt - a.updatedAt)] as const);
+  const board = Object.fromEntries(cards) as Record<"feed" | "idea" | "goal", BoardItem[]>;
+  const threads = botThreads(state.chats, bot.id, { isRoutine });
+  const member = !!memberTeam(state);
+  const tasks = member ? memberTasks(state, bot) : botTasks(state.tasks, bot.id, state.bots);
+  const openTasks = tasks.filter((t) => t.status !== "done");
+  const rows = activityRows(bot.id, state.chats, state.runs, now, PEEK);
+  const spaces = hasSpaces(state) ? botSpaces(state.spaces, state.panels, bot.id, state.bots) : [];
+  const panels = state.panels.filter((p) => p.botId === bot.id);
+  // Finished, archived or hidden things keep their group, without a number, so they can still be found.
+  const count = (open: number, rest: boolean, known = true) => (!known || (!open && rest) ? undefined : open);
+  const groups = botPageGroups({
+    updates: waiting.count,
+    feed: count(board.feed.length, botCards(state.board, bot.id, "feed", now, true).length > 0, !!state.board),
+    idea: count(board.idea.length, botCards(state.board, bot.id, "idea", now, true).length > 0, !!state.board),
+    // The follow-ups of every bot are on the primary's Goals.
+    goal: count(board.goal.length, botCards(state.board, bot.id, "goal", now, true).length > 0 || (primary && !!state.improvement?.following.length), !!state.board),
+    threads: count(threads.length, botThreads(state.chats, bot.id, { archived: true, isRoutine }).length > 0),
+    work: count(openTasks.length, tasks.length > 0, !!state.tasks),
+    activity: rows.length ? undefined : 0,
+    // Not drawn while the first page is on its way; without a number when there is more, or it couldn't be read.
+    files: files.failed ? undefined : files.more ? undefined : files.items?.length ?? 0,
+    spaces: hasSpaces(state) ? spaces.length : panels.length,
+  }, sees);
+
+  const peek: Record<Exclude<BotView, "edit">, () => ReactNode> = {
+    updates: () => waiting.list,
+    feed: () => cardRows("feed"),
+    idea: () => cardRows("idea"),
+    goal: () => cardRows("goal"),
+    threads: () => threads.slice(0, PEEK).map((c) => <FaceRow key={c.id} icon={c.botIds && c.botIds.length > 1 ? <Users size={20} /> : <MessageSquare size={20} />} title={c.title} time={shortTime(c.time)} unread={c.unread} onClick={() => actions.open(c.id)} />),
+    work: () => openTasks.slice(0, PEEK).map((t) => <FaceRow key={t.id} icon={<ListChecks size={20} />} title={t.title} sub={TASK_WORDS[t.status]} onClick={() => go("work", { item: t.id })} />),
+    activity: () => rows.slice(0, PEEK).map((row) => {
+      const Icon = ACTIVITY_ICONS[row.kind];
+      return <FaceRow key={row.id} icon={<Icon size={20} />} title={row.title} sub={ACTIVITY_WORDS[row.kind] + row.sub} time={activityWhen(row.time, now)} onClick={() => (row.routineId ? routines?.({ id: row.routineId }) : go("activity", { item: row.id.slice(2) }))} />;
+    }),
+    files: () => files.items?.slice(0, PEEK).map((item) => <FileRow key={item.id} state={state} item={item} fail={actions.fail} />),
+    spaces: () => hasSpaces(state)
+      ? spaces.slice(0, PEEK).map((s) => <FaceRow key={s.id} icon={<AppWindow size={20} />} title={spaceName(s)} sub={spaceLine(s)} unread={s.changed > 0} onClick={() => (s.apps && s.builtin === "today" ? go("spaces") : props.openSpace(s.id))} />)
+      : panels.slice(0, PEEK).map((p) => <FaceRow key={p.id} icon={<AppWindow size={20} />} title={p.title} onClick={() => go("spaces")} />),
+  };
+  function cardRows(kind: "feed" | "idea" | "goal") {
+    const Icon = kind === "goal" ? Target : kind === "idea" ? Lightbulb : BookOpen;
+    return board[kind].slice(0, PEEK).map((card) => <FaceRow key={card.id} icon={<Icon size={20} />} title={card.title} time={shortTime(card.createdAt)} unread={!card.read} onClick={() => go(kind, { item: card.id })} />);
+  }
+
+  const chat = teamCan(state, "chats", "create");
+  const start: MenuItem[] = [
+    ...(chat ? [{ label: "New chat", icon: MessageSquare, run: () => actions.newChatWith(bot.id) }] : []),
+    ...(sees.work && !member ? [{ label: "New task", icon: ListChecks, run: () => go("work", { create: true }) }] : []),
+    ...(sees.board && teamCan(state, "today", "use") ? [{ label: "New goal", icon: Target, run: () => go("goal", { create: true }) }] : []),
+    ...(sees.spaces && chat && teamCan(state, "today", "create") ? [{ label: "New space", icon: AppWindow, run: () => go("spaces", { create: true }) }] : []),
+    ...(routines && teamCan(state, "routines", "create") ? [{ label: "New flow", icon: CalendarClock, run: () => routines({ botId: bot.id, create: true }) }] : []),
+  ];
+  return (
+    <FacePage title={bot.name} accent={colors} actions={<>
+      {start.length > 0 && <FaceAction aria-haspopup="menu" className="menu-button" onClick={(e) => menu.show(e, "New", start)}><Plus size={17} aria-hidden="true" />New</FaceAction>}
+      <FaceAction onClick={() => go("edit")}><Pencil size={16} aria-hidden="true" />Edit bot</FaceAction>
+      {chat && <FaceAction primary onClick={() => (keepsMainChats(state) ? actions.mainChat(bot.id) : actions.botChat(bot))}><MessageCircle size={17} aria-hidden="true" />{keepsMainChats(state) ? "Main chat" : "Chat"}</FaceAction>}
+    </>}>
+      <div className="bot-space-hero">
+        <BotAvatar bot={bot} state={activity} size={112} animated />
+        <div>
+          <p className="bot-space-role">{bot.role}</p>
+          <p className="bot-space-status"><i className={"bots-dot tone-" + status.tone} aria-hidden="true" />{[status.label, primary && "Primary", bot.pinned && !primary && "Pinned", bot.hidden && "Hidden", channels.length > 0 && "On " + channels.join(", ")].filter(Boolean).join(" · ")}</p>
+          {bot.summary && <p className="bot-space-about">{bot.summary}</p>}
         </div>
       </div>
-      {dialogs.node}
-    </div>
+      <OfflineLine state={state} bot={bot} />
+      {groups.map((group) => (
+        <section key={group.view} className="bot-space-group" aria-label={group.title}>
+          <h2>
+            <button type="button" onClick={() => go(group.view)} aria-label={"All " + group.title.toLowerCase()}>
+              {group.title}{group.count !== undefined && <small>{group.count}</small>}<ChevronRight size={18} aria-hidden="true" />
+            </button>
+          </h2>
+          {peek[group.view]()}
+        </section>
+      ))}
+      {!groups.length && <p className="bot-space-quiet">Nothing here yet. What {bot.name} makes, plans and finishes shows on this page.</p>}
+      {menu.node}
+    </FacePage>
+  );
+}
+
+const TASK_WORDS: Record<string, string> = { blocked: "Blocked", review: "In review", working: "Working", ready: "Ready", later: "Later" };
+
+/** A member's shared tasks: the bot's own, and on the first bot those with no bot. */
+const memberTasks = (state: State, bot: Bot) => (state.tasks ?? []).filter((t) => t.status !== "archived" && (taskOwner(t, state.bots) ?? state.bots[0]?.id) === bot.id);
+
+function FileRow({ state, item, fail }: { state: State; item: Artifact; fail: (e: unknown) => void }) {
+  const Icon = item.url ? ExternalLink : fileIcon(item);
+  return <FaceRow icon={<Icon size={20} />} title={item.name} sub={item.chatTitle} time={shortTime(item.time)} onClick={() => openFile(state, item, fail)} />;
+}
+
+/** One part of the bot's page in full. */
+function BotPart(props: Props & { at: Partial<BotPlace>; go: Go }) {
+  const { state, bot, actions, at } = props;
+  const primary = state.bots[0]?.id === bot.id;
+  const sees = botSees(state);
+  // The same pages as before, given only this bot's part of the workspace.
+  const own = useMemo<State>(() => ({ ...state, ...botPart(state, bot.id) }), [state, bot.id]);
+  const [filter, setFilter] = useState("All");
+  const [run, setRun] = useState<string | undefined>(at.view === "activity" ? at.item : undefined);
+  switch (at.view) {
+    case "updates":
+      return props.waiting.count ? props.waiting.list : <Quiet>Nothing needs you from {bot.name}.</Quiet>;
+    case "feed": case "idea": case "goal":
+      return sees.board ? (
+        <BoardPanel key={at.view} state={state} only={at.view} bot={bot} everyone={primary} cards={(state.board ?? []).filter((card) => card.botId === bot.id)} focus={at.item} startGoal={at.create}
+          startChat={props.boardChat} openChat={actions.open} openCard={props.openCard} fail={actions.fail} />
+      ) : <NotShared />;
+    case "threads":
+      return sees.threads ? <BotThreads state={state} bot={bot} actions={actions} /> : <NotShared />;
+    case "work":
+      return !sees.work ? <NotShared />
+        : memberTeam(state) ? <TeamWork state={state} tab="Tasks" bot={bot} openChat={actions.open} />
+        : <TasksPage state={state} bot={bot} target={{ taskId: at.item, create: at.create, n: at.item || at.create ? 1 : 0 }} openChat={actions.open} fail={actions.fail} />;
+    case "activity":
+      return sees.activity ? <ActivityPage state={own} actions={actions} filter={filter} setFilter={setFilter} routines={(target) => props.routines?.(target ?? {})} selected={run} select={setRun} openWorker={props.openWorker} /> : <NotShared />;
+    case "files":
+      return sees.files ? <BotFiles state={state} bot={bot} fail={actions.fail} /> : <NotShared />;
+    case "spaces":
+      return !sees.spaces ? <NotShared />
+        : hasSpaces(state) ? <AllSpaces state={state} bot={bot} startNew={at.create} openSpace={props.openSpace} openNew={props.openNew} fail={actions.fail} />
+        : <Today state={own} open={actions.open} fail={actions.fail} request={(text) => props.requestPanel(bot.id, text)} />;
+  }
+  return null;
+}
+
+const Quiet = ({ children }: { children: ReactNode }) => <p className="bot-space-quiet">{children}</p>;
+const NotShared = () => <Quiet>This isn’t shared with you.</Quiet>;
+
+function BotThreads({ state, bot, actions }: { state: State; bot: Bot; actions: PageActions }) {
+  const [query, setQuery] = useState("");
+  const [archived, setArchived] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  const isRoutine = isRoutineOf(state);
+  const chats = botThreads(state.chats, bot.id, { archived, query, isRoutine });
+  const kept = botThreads(state.chats, bot.id, { archived: true, isRoutine }).length;
+  return (
+    <>
+      <div className="bot-view-tools">
+        <label className="bots-search">
+          <Search size={18} aria-hidden="true" />
+          <input type="search" aria-label={"Search threads with " + bot.name} placeholder="Search threads" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} />
+        </label>
+        {(kept > 0 || archived) && <FaceAction aria-pressed={archived} onClick={() => { setArchived(!archived); setLimit(PAGE); }}><Archive size={16} aria-hidden="true" />Archived</FaceAction>}
+      </div>
+      {chats.slice(0, limit).map((c) => <ChatRow key={c.id} state={state} chat={c} open={actions.open} actions={actions} look="card" />)}
+      {!chats.length && <Quiet>{query.trim() ? "No threads match." : archived ? "Nothing archived." : "No threads yet. Main chat is always there."}</Quiet>}
+      {chats.length > limit && <FaceAction onClick={() => setLimit(limit + PAGE)}>Show more</FaceAction>}
+    </>
+  );
+}
+
+function BotFiles({ state, bot, fail }: { state: State; bot: Bot; fail: (e: unknown) => void }) {
+  const { items, failed, more, retry } = useBotFiles(state, bot, true);
+  return (
+    <>
+      {failed && <div className="bot-view-tools"><Quiet>The files couldn’t be read from {bot.hostName ?? state.remote?.using?.name ?? "this computer"}.</Quiet><FaceAction onClick={() => void retry()}>Try again</FaceAction></div>}
+      {items?.map((item) => <FileRow key={item.id} state={state} item={item} fail={fail} />)}
+      {items && !items.length && !failed && <Quiet>Nothing made yet.</Quiet>}
+      {more && <FaceAction onClick={() => void more()}>Show more</FaceAction>}
+    </>
   );
 }

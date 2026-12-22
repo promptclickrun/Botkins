@@ -90,7 +90,7 @@ test("every picker for a bot, chat, routine or task reads its own computer's mod
   assert.match(picker, /ITEM_SCOPES[^\n]*\["chat", "bot", "botBackup", "routine", "message"\]/);
   assert.match(source("../src/features/chat/ChatScreen.tsx"), /useModelsFor\(chat\?\.hostId\)/);
   assert.match(source("../src/features/work/RoutineEditor.tsx"), /useModelsFor\(bot\?\.hostId\)/);
-  assert.match(source("../src/features/bots/BotPage.tsx"), /useModelsFor\(bot\.hostId\)/);
+  assert.match(source("../src/features/bots/BotEdit.tsx"), /useModelsFor\(bot\.hostId\)/);
   assert.match(source("../src/features/chat/ContextSheet.tsx"), /useModelsFor\(chat\?\.hostId\)/);
 });
 

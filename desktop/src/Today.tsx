@@ -322,14 +322,12 @@ export default function Today({
   open,
   request,
   fail,
-  board,
 }: {
   state: State;
   open: (id: string) => void;
-  request: (id: string, text: string) => Promise<void>;
+  /** Asks the bot for a panel. */
+  request: (text: string) => Promise<void>;
   fail: (e: unknown) => void;
-  /** Feed, Ideas and Goals, shown above the panels. */
-  board?: ReactNode;
 }) {
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
@@ -351,9 +349,6 @@ export default function Today({
   return (
     <div className="page wide today-page">
       <div className="page-head">
-        <div className="page-heading">
-          <h1 className="page-title">Today</h1>
-        </div>
         <div className="page-actions">
           <button className="btn primary" onClick={() => setCreating(true)}>
             <Plus size={16} />
@@ -361,11 +356,10 @@ export default function Today({
           </button>
         </div>
       </div>
-      {board}
       {hiddenCount > 0 && (
         <div className="chip-row">
           <button className="chip" aria-pressed={!hidden} onClick={() => showHidden(false)}>
-            On Today
+            Shown
           </button>
           <button className="chip" aria-pressed={hidden} onClick={() => showHidden(true)}>
             Hidden · {hiddenCount}
@@ -403,10 +397,9 @@ export default function Today({
             onSubmit={async (e) => {
               e.preventDefault();
               if (asking) return;
-              const form = new FormData(e.currentTarget);
               setAsking(true);
               try {
-                await request(String(form.get("bot")), prompt);
+                await request(prompt);
                 setCreating(false);
               } catch (e) {
                 setErr(String(e));
@@ -415,16 +408,6 @@ export default function Today({
               }
             }}
           >
-            <label>
-              Bot
-              <select name="bot">
-                {state.bots.map((b) => (
-                  <option value={b.id} key={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label htmlFor="panel-request">What should the panel show?</label>
             <MarkdownField
               id="panel-request"

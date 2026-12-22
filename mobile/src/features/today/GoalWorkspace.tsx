@@ -16,7 +16,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react-native";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { discussBoardItem } from "@/features/chat/open";
 import type { BoardItem, Bot, GoalWorkspaceDetail } from "@/link/types";
@@ -35,7 +35,7 @@ import {
   Label,
   lift,
   Loading,
-  Page,
+  PlainRows,
   radius,
   Row,
   space,
@@ -45,6 +45,10 @@ import {
   useTheme,
 } from "@/ui";
 import { A2uiSurface } from "../chat/A2uiSurface";
+import { FacePage, leaveFacePage } from "@/features/face/FacePage";
+import { FaceScroll } from "@/features/bots/FaceScroll";
+import { colorOf, lookOf } from "@/data/botLook";
+import { faceColors } from "../../../../desktop/src/shared/face";
 import { panelText } from "../../../../desktop/src/shared/legacyCard";
 
 export const GOAL_CATEGORY_ORDER = [
@@ -85,6 +89,7 @@ function SurfaceCard({ children, accent }: { children: ReactNode; accent?: boole
   const theme = useTheme();
   const { colors, dark } = theme;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  if (useContext(PlainRows)) return <View style={{ paddingVertical: space.lg, gap: space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>{children}</View>;
   if (hasBackdrop) {
     return (
       <View style={lift(theme)}>
@@ -133,6 +138,7 @@ export function GoalsList({
   showFinished = false,
   showHostLabel = false,
   spaceId,
+  botId,
   onGoalSeen,
 }: {
   items: BoardItem[];
@@ -141,6 +147,8 @@ export function GoalsList({
   showFinished?: boolean;
   showHostLabel?: boolean;
   spaceId?: string;
+  /** On a bot's page: a goal added here is that bot's. */
+  botId?: string;
   onGoalSeen?: (goal: BoardItem) => void;
 }) {
   const canCreate = useCan("today", "create");
@@ -202,7 +210,7 @@ export function GoalsList({
     setSaving(true);
     try {
       const created = await attempt(
-        api.goalCreate({ title, category: newCategory, ...(spaceId ? { spaceId } : {}) }),
+        api.goalCreate({ title, category: newCategory, ...(botId ? { botId } : spaceId ? { spaceId } : {}) }),
         "Goal added",
       );
       if (created) {
@@ -503,33 +511,32 @@ export default function GoalWorkspaceScreen() {
 
   if (loading && !detail && !goal) {
     return (
-      <Page title="Goal">
+      <FacePage title="Goal">
         <Loading />
-      </Page>
+      </FacePage>
     );
   }
 
   if (!goal) {
     return (
-      <Page title="Goal">
-        <EmptyState title={error ?? "This goal is no longer available."} action="Go back" onAction={() => router.back()} />
-      </Page>
+      <FacePage title="Goal">
+        <EmptyState title={error ?? "This goal is no longer available."} action="Go back" onAction={leaveFacePage} />
+      </FacePage>
     );
   }
 
   const finished = goal.status !== "open";
 
   return (
-    <Page
-      title={goal.title}
-      caption={[categoryLabel(goal.category), finished ? "Finished" : "Active", bot?.name].filter(Boolean).join(" · ")}
-      keyboard
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        void load(true);
-      }}
-    >
+    <FacePage title={goal.title} scroll={false} accent={bot && faceColors(lookOf(bot), colorOf(bot)).fill}>
+      <FaceScroll
+        refreshing={refreshing}
+        onRefresh={() => {
+          setRefreshing(true);
+          void load(true);
+        }}
+      >
+      <T variant="subhead" color="muted">{[categoryLabel(goal.category), finished ? "Finished" : "Active", bot?.name].filter(Boolean).join(" · ")}</T>
       <View style={{ gap: space.lg }}>
         {/* Summary and primary actions */}
         <SurfaceCard>
@@ -917,6 +924,7 @@ export default function GoalWorkspaceScreen() {
           )}
         </View>
       </View>
-    </Page>
+      </FaceScroll>
+    </FacePage>
   );
 }

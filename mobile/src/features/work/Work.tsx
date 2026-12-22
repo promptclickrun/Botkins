@@ -5,13 +5,14 @@
 import { type Href, router } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
 import { Activity as ActivityIcon, CircleDashed, FolderClosed, Plus } from "lucide-react-native";
-import { type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ComponentRef, createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { type AccessFor, type Waiting, decisionFingerprint, waitingItems } from "@/features/home/briefActivity";
 import { InboxUpdates, NeedsYou } from "@/features/home/InboxUpdates";
 import { useInboxDay } from "@/state/useInboxDay";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
+import { FaceScroll } from "@/features/bots/FaceScroll";
 import { projectColor } from "@/features/projects/colors";
 import type { Bot, BotTask, ChatSummary, Project } from "@/link/types";
 import { type RoutineEntry, useBots, useCan, useChats, useMember, useOwnsRoutine, usePart, useRoutines, useWorkflowRuns, useWorkflows, useReady } from "@/state/hooks";
@@ -30,6 +31,9 @@ import { findPipeline, stageChip } from "./pipelines";
 import { effectiveAssignee } from "./taskViews";
 
 export const openTask = (id: string) => router.push({ pathname: "/task/[id]", params: { id } });
+/** A task shared with a member for review opens where its review is (TeamWork.tsx). */
+export const openAnyTask = (task: Pick<BotTask, "id" | "projectId" | "sharedReview">) =>
+  task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id);
 const openRoutine = (id: string) => router.push({ pathname: "/routine/[id]", params: { id } });
 const openWorkflow = (id: string, runId?: string) => router.push({ pathname: "/workflow/[id]", params: { id, ...(runId && { runId }) } });
 export const openProject = (id: string) => router.push({ pathname: "/projects/[id]", params: { id } });
@@ -43,7 +47,7 @@ export type Need = { key: string; item: Waiting; dismissed: boolean; bot?: Bot; 
 // These pages use a ScrollView. Only working avatars need visibility checks.
 const TaskViewport = createContext<Set<() => void> | null>(null);
 
-export function TaskPage(props: PageProps) {
+function TaskPage(props: PageProps) {
   const [checks] = useState(() => new Set<() => void>());
   const check = useCallback(() => checks.forEach((measure) => measure()), [checks]);
   return (
@@ -51,6 +55,13 @@ export function TaskPage(props: PageProps) {
       <Page {...props} onViewportChange={check} />
     </TaskViewport.Provider>
   );
+}
+
+/** The same for a Face page's scroller. */
+export function TaskScroll(props: Omit<ComponentProps<typeof FaceScroll>, "onViewportChange">) {
+  const [checks] = useState(() => new Set<() => void>());
+  const check = useCallback(() => checks.forEach((measure) => measure()), [checks]);
+  return <TaskViewport.Provider value={checks}><FaceScroll {...props} onViewportChange={check} /></TaskViewport.Provider>;
 }
 
 export function WorkingFace({ bot }: { bot: Bot }) {
@@ -379,6 +390,17 @@ function RoutinePart({ routines }: { routines: RoutineEntry[] }) {
   );
 }
 
+/** The tasks this person may open. Undefined until the computer has sent them. */
+const ownTasks = (tasks: BotTask[] | undefined, access: AccessFor) => tasks?.filter((task) => {
+  const viewer = access(task.id);
+  return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
+});
+export function useOwnTasks() {
+  const tasks = usePart("tasks");
+  const access = useWorkAccess();
+  return useMemo(() => ownTasks(tasks, access), [tasks, access]);
+}
+
 /** Open a decision by request ID, not just chat ID. Node jobs retain their own approval flow. */
 export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, access: AccessFor): Need[] {
   const day = useInboxDay();
@@ -418,7 +440,7 @@ export function useNeeds(tasks: BotTask[] | undefined, bots: Map<string, Bot>, a
       const { task } = item;
       const bot = task.botId ? bots.get(task.botId) : undefined;
       const caption = [bot?.name, task.hostName, task.status === "blocked" ? "Blocked" : item.summary].filter(Boolean).join(" · ");
-      return { ...row, bot, title: task.title, caption, onPress: () => task.sharedReview ? router.push({ pathname: "/work/tasks", params: { projectId: task.projectId, taskId: task.id } } as Href) : openTask(task.id) };
+      return { ...row, bot, title: task.title, caption, onPress: () => openAnyTask(task) };
     });
   }, [requests, workflowRuns, tasks, chats, bots, access, day, dismissed]);
 }
@@ -465,10 +487,7 @@ const WorkContent = memo(function WorkContent({
 }) {
   const access = useWorkAccess();
   const bots = useMemo(() => new Map(allBots.filter((bot) => access(bot.id)?.view).map((bot) => [bot.id, bot])), [allBots, access]);
-  const tasks = useMemo(() => (allTasks ?? []).filter((task) => {
-    const viewer = access(task.id);
-    return task.status !== "archived" && viewer && (task.sharedReview !== undefined || memberCanAccessTask(task, viewer.personId));
-  }), [allTasks, access]);
+  const tasks = useMemo(() => ownTasks(allTasks, access) ?? [], [allTasks, access]);
   const needs = useNeeds(allTasks, bots, access);
   const primary = useApp(state => state.pairing?.serverId ?? state.parts.meta?.serverId ?? "");
   const projects = useCan("projects", "view");

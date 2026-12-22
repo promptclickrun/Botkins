@@ -64,6 +64,7 @@ function previewFixture(id = pdf.id) {
     "@/features/chat/PlanReview": { MarkdownReader: "MarkdownReader" },
     "@/state/markdownFiles": { markdownTarget: (rawId: string) => ({ rawId, serverId: useRevisions.getState().pairing.serverId }) },
     "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions(), useHostMember: () => false, useHostCapability: () => useRevisions(s => s.writable) },
+    "@/features/bots/FaceScroll": { useFaceInsets: () => ({}) }, "@/features/face/FacePage": { FacePage: "Page" },
     "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View: "View", Text: "NativeText" }, "react-native-webview": { WebView: "WebView" },
@@ -158,10 +159,10 @@ test("losing the PDF process or its computer releases the pinned draft and back 
   const { PdfEditor } = phoneModule("../src/features/artifacts/PdfEditor.tsx", {
     "expo-asset": { Asset: { fromModule: () => ({ downloadAsync: async () => ({ localUri: "file:///editor" }) }) } },
     "../../../assets/pdf-editor.html": 1, "expo-file-system": { File: class { async text() { return "<html></html>"; } } },
-    "expo-router": { Stack: { Screen: "Screen" } }, "lucide-react-native": {}, "react-native": { View: "View", Platform: { OS: "ios" } },
+    "@/features/face/FacePage": { FacePage: "Page" }, "lucide-react-native": {}, "react-native": { View: "View", Platform: { OS: "ios" } },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) },
     "react-native-webview": { WebView: "WebView" }, "@/state/store": { useApp }, "@/state/files": {}, "@/link/crypto": {},
-    "@/ui": { Page: "Page", Button: "Button", T: "Text", Loading: "Loading", EmptyState: "EmptyState", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/ui": { Button: "Button", T: "Text", Loading: "Loading", EmptyState: "EmptyState", space: {}, useTheme: () => ({ colors: {} }) },
     "@/ui/useDraftExit": { useDraftExit: (value: boolean) => { guarded = value; } },
     "../../../modules/botkins-export": {}, "../chat/split": {}, "../chat/uploads": {},
   });

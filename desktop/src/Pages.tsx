@@ -1,7 +1,5 @@
 import { orderedRowBots } from "./botRowOrder";
-import { storageKey } from "./storage";
 import { HostChip } from "./RemoteHosts";
-import { useBotDrag } from "./useBotDrag";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
 import {
   memo,
@@ -13,7 +11,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react";
 import { isPrimaryPointerPress } from "./transcriptViewport";
 import { placeMenu } from "./menuPlacement";
@@ -24,7 +21,6 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileDown,
@@ -44,23 +40,23 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Plus,
   RotateCw,
-  Search,
   Star,
   Trash2,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Input, SearchField } from "glisse";
-import { BotAvatar, activityLabel, botActivity, chatActivity, type AvatarState } from "./Avatar";
-import { previewOf, previewOfMessage, shortTimeFrom, startOfDay } from "./chatListItems";
+import { Button, Input } from "glisse";
+import { BotAvatar, botActivity, chatActivity, type AvatarState } from "./Avatar";
+import { previewOfMessage, shortTimeFrom, startOfDay } from "./chatListItems";
 import { useStableFunctions } from "./stable";
 import "./chatlist.css";
+import { keepAs, primaryKey } from "./primaryKept";
+import { replacements } from "./shared/botSpace";
 import type { Bot, Chat, Section, State } from "./types";
 import { memberTeam, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
-import { botUnreadChats, unreadBotIds } from "./unread";
+import { botUnreadChats } from "./unread";
 import { benchCount } from "./benchCount";
 import "./agents.css";
 import "./groups.css";
@@ -269,11 +265,13 @@ type Ask = {
   danger?: boolean;
   /** Set to ask for text; the answer is the trimmed text. */
   field?: { label: string; value: string; max: number; emoji?: boolean };
+  /** Set to ask for one of these; the answer is its value. The first is picked. */
+  choices?: { label: string; options: { value: string; label: string }[] };
 };
 
 function AskDialog({ ask, done }: { ask: Ask; done: (answer: string | null) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [value, setValue] = useState(ask.field?.value ?? "");
+  const [value, setValue] = useState(ask.field?.value ?? ask.choices?.options[0]?.value ?? "");
   useEffect(() => {
     ref.current?.showModal();
     if (ask.field?.emoji) void window.botkins.showEmojiPanel();
@@ -292,7 +290,7 @@ function AskDialog({ ask, done }: { ask: Ask; done: (answer: string | null) => v
         method="dialog"
         onSubmit={(e) => {
           e.preventDefault();
-          done(ask.field ? value.trim() : "ok");
+          done(ask.field ? value.trim() : ask.choices ? value : "ok");
         }}
       >
         <h2>{ask.title}</h2>
@@ -308,6 +306,14 @@ function AskDialog({ ask, done }: { ask: Ask; done: (answer: string | null) => v
               onValueChange={setValue}
               onFocus={(e) => e.currentTarget.select()}
             />
+          </label>
+        )}
+        {ask.choices && (
+          <label>
+            {ask.choices.label}
+            <select value={value} onChange={(e) => setValue(e.target.value)}>
+              {ask.choices.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
           </label>
         )}
         <div className="ask-actions">
@@ -445,7 +451,7 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
       icon: Trash2,
       danger: true,
       disabled: state.bots.length < 2,
-      run: () => run(actions, deleteBot(b, ask)),
+      run: () => run(actions, deleteBot(b, ask, state)),
     },
   ];
   const kept = items.filter((item) => {
@@ -459,18 +465,32 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
   return kept.filter((item, index) => item !== "separator" || (index > 0 && index < kept.length - 1 && kept[index - 1] !== "separator"));
 }
 
-export async function deleteBot(b: Bot, ask: AskFn) {
-  const ok = await ask({
+/** Asks, then deletes. The primary bot goes only once the person has said who takes over. */
+export async function deleteBot(b: Bot, ask: AskFn, state: State) {
+  const { bots } = state;
+  const others = bots.filter((one) => one.id !== b.id);
+  const next = bots[0]?.id !== b.id ? [] : replacements(bots, b.id).length ? replacements(bots, b.id) : others;
+  const answer = await ask({
     title: "Delete " + b.name + "?",
-    body:
-      "This removes " +
-      b.name +
-      " and all of its chats, Today panels and history. You can't undo this.",
+    body: "This removes " + b.name + " and all of its chats, panels and history. You can't undo this.",
+    ...(next.length > 0 && { choices: { label: "Your new primary bot", options: next.map((one) => ({ value: one.id, label: one.name })) } }),
     confirm: "Delete bot",
     danger: true,
   });
-  if (ok) await api().deleteBot(b.id);
-  return !!ok;
+  if (!answer) return false;
+  if (next.length) {
+    await api().makePrimary(answer);
+    // Chosen here, so it isn't offered again when both changes arrive at once.
+    keepAs(primaryKey(state), next.find((one) => one.id === answer)!);
+  }
+  try {
+    await api().deleteBot(b.id);
+  } catch (e) {
+    // A bot that is still answering stays, and stays primary.
+    if (next.length) await api().makePrimary(b.id).catch(() => {});
+    throw e;
+  }
+  return true;
 }
 
 /** The person's section order with one section moved up (-1) or down (1), or null when it is already at that end. */
@@ -483,7 +503,7 @@ export function movedSection(sections: Section[], id: string, by: -1 | 1): strin
   return ids;
 }
 
-function sectionMenuItems(sections: Section[], section: Section, actions: PageActions, ask: AskFn): MenuItem[] {
+export function sectionMenuItems(sections: Section[], section: Section, actions: PageActions, ask: AskFn): MenuItem[] {
   const order = (by: -1 | 1) => movedSection(sections, section.id, by);
   const move = (by: -1 | 1) => {
     const ids = order(by);
@@ -531,386 +551,6 @@ function sectionMenuItems(sections: Section[], section: Section, actions: PageAc
 }
 
 /* ------------------------------------------------------------- bot cards */
-
-/**
- * Each bot's latest conversation and the bots with an unread chat, in one walk over the chats: the
- * conversation the default bot selection opens (its Main chat, when that is the choice), as in the
- * side menu, so a bot's row says the same thing in both places.
- */
-function botLatest(state: State) {
-  const showMain = keepsMainChats(state) && (state.settings.botTap ?? "main") === "main";
-  const creator = memberTeam(state)?.me.memberId;
-  const latest = new Map<string, Chat>();
-  for (const c of state.chats) {
-    if (c.panelId || c.archived) continue;
-    if (showMain && (!c.main || c.createdBy !== creator)) continue;
-    const seen = latest.get(c.botId);
-    if (!seen || c.time > seen.time) latest.set(c.botId, c);
-  }
-  return { latest, unread: unreadBotIds(state.chats) };
-}
-
-/** A bot as a row of a card, as on the phone: its avatar, its name, one quiet line, the time and the unread dot. */
-function BotCard({
-  state,
-  bot: b,
-  actions,
-  menu,
-  drag,
-  chat,
-  unread,
-  selected,
-}: {
-  state: State;
-  bot: Bot;
-  actions: PageActions;
-  menu: (e: ReactMouseEvent<HTMLElement>, b: Bot) => void;
-  drag: ReturnType<ReturnType<typeof useBotDrag>["row"]>;
-  /** The bot's latest conversation, for the quiet line and the time. */
-  chat?: Chat;
-  unread?: boolean;
-  /** Keep the active bot in the same position as the rest of the roster. */
-  selected?: boolean;
-}) {
-  const activity = botActivity(state, b.id);
-  const status = activityLabel(activity);
-  const primary = state.bots[0]?.id === b.id;
-  const hostChip = state.remote?.unified && b.hostName ? <HostChip name={b.hostName} local={b.hostId === "local"} /> : null;
-  const last = chat?.messages.at(-1)?.text;
-  // What it is doing, else what was said last, else what it is for.
-  const line = status || (selected ? b.role || "Ready" : last ? previewOf(last) : b.role);
-  const hasMeta = primary || !!hostChip;
-  return (
-    <div
-      {...drag}
-      className={"botcard-wrap group-row" + (b.hidden ? " is-hidden" : "") + (selected ? " selected" : "")}
-      onContextMenu={(e) => menu(e, b)}
-    >
-      <button className="botcard" aria-current={selected ? "true" : undefined} onClick={() => actions.botChat(b)}>
-        <BotAvatar bot={b} state={activity} size={44} />
-        <span className="botcard-text">
-          <span className="botcard-top">
-            <strong>{b.name}</strong>
-            {!primary && b.pinned && <Pin size={12} className="botcard-flag" aria-label="Pinned" />}
-            {b.hidden && <EyeOff size={12} className="botcard-flag" aria-label="Hidden" />}
-            {chat && <time className={unread ? "unread" : undefined}>{shortTime(chat.time)}</time>}
-          </span>
-          <span className="botcard-line">
-            <small className={status ? "botcard-status " + activity : undefined}>{line}</small>
-            {unread && <i className="unread-dot" aria-label="Unread" />}
-          </span>
-          {hasMeta && (
-            <span className="botcard-meta">
-              {primary && <span className="botbadge">Primary</span>}
-              {hostChip}
-            </span>
-          )}
-        </span>
-      </button>
-      <button
-        className="menu-button icon-btn"
-        aria-label={"Options for " + b.name}
-        aria-haspopup="menu"
-        onPointerDown={(e) => menu(e, b)}
-        onClick={(e) => menu(e, b)}
-      >
-        <Ellipsis size={16} />
-      </button>
-    </div>
-  );
-}
-
-const collapsedKey = storageKey("collapsedSections");
-function readCollapsed(): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(collapsedKey) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-/**
- * The bots as the phone lists them: the primary bot and the pinned ones in the first card, then each
- * section as an uppercase label (it folds, and has its ⋯) over a card of its bots. A search or a
- * filter shows one card of the matches. Rows drag between sections.
- */
-export function BotCards({
-  state,
-  actions,
-  query = "",
-  filter = "All",
-  selected,
-}: {
-  state: State;
-  actions: PageActions;
-  query?: string;
-  filter?: string;
-  /** The bot whose chat is open beside the list. */
-  selected?: string;
-}) {
-  const menu = useMenu();
-  const dialogs = useAsk();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
-  const botMenu = (e: ReactMouseEvent<HTMLElement>, b: Bot) =>
-    menu.show(e, b.name, botMenuItems(state, b, actions, dialogs.ask));
-  const drag = useBotDrag(state.bots, actions.fail);
-  const { latest, unread } = botLatest(state);
-  const card = (b: Bot) => (
-    <BotCard
-      key={b.id}
-      state={state}
-      bot={b}
-      actions={actions}
-      menu={botMenu}
-      drag={drag.row(b)}
-      chat={latest.get(b.id)}
-      unread={unread.has(b.id)}
-      selected={selected === b.id}
-    />
-  );
-  function toggle(id: string) {
-    const next = collapsed.includes(id) ? collapsed.filter((x) => x !== id) : [...collapsed, id];
-    setCollapsed(next);
-    try {
-      localStorage.setItem(collapsedKey, JSON.stringify(next));
-    } catch {
-      /* per-viewer convenience only */
-    }
-  }
-  const q = query.trim().toLowerCase();
-  let body: ReactNode;
-  if (q || filter !== "All") {
-    const matches = state.bots.filter(
-      (b) =>
-        (filter === "Hidden" ? b.hidden : filter === "Pinned" ? b.pinned && !b.hidden : !b.hidden) &&
-        (!q || (b.name + " " + b.role + " " + (b.summary ?? "") + " " + (b.hostName ?? "")).toLowerCase().includes(q)),
-    );
-    body = matches.length ? (
-      <div className="group bots">{matches.map(card)}</div>
-    ) : (
-      <p className="group-foot bots-none">
-        {filter === "Hidden" ? "No hidden bots." : filter === "Pinned" ? "No pinned bots. Pin one from its ⋯ menu." : "No matching bots."}
-      </p>
-    );
-  } else {
-    const { primary, pinned, sections, rest } = arrangeBots(state);
-    // In unified mode, two computers can have sections with the same name (e.g. "Engineering").
-    // Show a quiet computer name beside duplicates so each section's origin is clear at a glance.
-    const sectionNameCounts = new Map<string, number>();
-    if (state.remote?.unified) {
-      for (const { section } of sections) {
-        const key = section.name.trim().toLowerCase();
-        sectionNameCounts.set(key, (sectionNameCounts.get(key) ?? 0) + 1);
-      }
-    }
-    body = (
-      <>
-        <div className="group bots">
-          {primary && card(primary)}
-          {pinned.map(card)}
-          {!sections.length && rest.map(card)}
-        </div>
-        {sections.map(({ section, bots }) => {
-          const open = !collapsed.includes(section.id);
-          const sectionMenu = (e: ReactMouseEvent<HTMLElement>) =>
-            menu.show(e, section.name, sectionMenuItems(state.sections, section, actions, dialogs.ask));
-          const isDuplicateName = (sectionNameCounts.get(section.name.trim().toLowerCase()) ?? 0) > 1;
-          const sectionHost =
-            isDuplicateName
-              ? (bots.find((b) => b.hostName)?.hostName ??
-                  state.bots.find((b) => b.sectionId === section.id && b.hostName)?.hostName)
-              : undefined;
-          return (
-            <div {...drag.place({ pinned: false, sectionId: section.id })} className="botgroup" key={section.id} onContextMenu={sectionMenu}>
-              <div className="botgroup-head group-label">
-                <button className="botgroup-toggle" aria-expanded={open} onClick={() => toggle(section.id)}>
-                  <span>{section.name}</span>
-                  <small>· {bots.length}</small>
-                  <ChevronDown size={14} className="botgroup-chevron" />
-                </button>
-                <span className="spacer" />
-                {sectionHost && <span className="botgroup-host">{sectionHost}</span>}
-                <button
-                  className="menu-button icon-btn"
-                  aria-label={"Options for section " + section.name}
-                  aria-haspopup="menu"
-                  onPointerDown={sectionMenu}
-                  onClick={sectionMenu}
-                >
-                  <Ellipsis size={16} />
-                </button>
-              </div>
-              {open &&
-                (bots.length ? (
-                  <div className="group bots">{bots.map(card)}</div>
-                ) : (
-                  <p className="group-foot bots-none">
-                    {state.bots.some((b) => b.sectionId === section.id && !b.hidden)
-                      ? "Its bots are pinned above."
-                      : "No bots here yet. Use “Move to section” in a bot’s ⋯ menu."}
-                  </p>
-                ))}
-            </div>
-          );
-        })}
-        {sections.length > 0 && rest.length > 0 && (
-          <div className="botgroup">
-            <div {...drag.place({ pinned: false, sectionId: null })} className="botgroup-head group-label plain">
-              <span>Other bots · {rest.length}</span>
-            </div>
-            <div className="group bots">{rest.map(card)}</div>
-          </div>
-        )}
-      </>
-    );
-  }
-  return (
-    <>
-      {body}
-      {drag.zones(state.sections ?? [])}
-      {menu.node}
-      {dialogs.node}
-    </>
-  );
-}
-
-/**
- * Home's "Your bots" board: the All / Pinned / Hidden chips, search (behind one button, and kept open
- * while a search is typed), New section, and the bots. Add bot is in the page header.
- */
-export function BotsSection({
-  state,
-  actions,
-  className,
-  selected,
-  column,
-}: {
-  state: State;
-  actions: PageActions;
-  className?: string;
-  /** The bot whose chat is open beside the list. */
-  selected?: string;
-  /** The list as Main's side column: its head holds the column's own buttons, and the chips show only when they would do something. */
-  column?: { collapse: ReactNode; canAdd: boolean };
-}) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("All");
-  const [searching, setSearching] = useState(false);
-  const dialogs = useAsk();
-  const hidden = state.bots.filter((b) => b.hidden).length;
-  const pinned = state.bots.filter((b) => b.pinned && !b.hidden).length;
-  const search = searching || !!query;
-  const chips = !column || hidden > 0 || pinned > 0 || filter !== "All";
-  const chipBar = chips ? (
-    <div className="chip-row" role="group" aria-label="Show bots">
-      {[
-        ["All", "All"],
-        ["Pinned", pinned ? "Pinned · " + pinned : "Pinned"],
-        ["Hidden", "Hidden · " + hidden],
-      ].map(([f, label]) => (
-        <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-          {label}
-        </button>
-      ))}
-    </div>
-  ) : null;
-  const searchBar = search ? (
-    <SearchField
-      className="lg-search-compact bots-search"
-      aria-label="Search bots"
-      placeholder="Search bots"
-      autoFocus
-      value={query}
-      onValueChange={setQuery}
-    />
-  ) : null;
-  const headActions = (
-    <>
-      <span className="spacer" />
-      <button
-        className="icon-btn"
-        aria-label="Bot tools"
-        aria-expanded={search}
-        title="Search bots"
-        onClick={() => {
-          // Closing clears the search, so nothing is left filtered out of sight.
-          if (search) setQuery("");
-          setSearching(!search);
-        }}
-      >
-        <Search size={16} />
-      </button>
-      {teamCan(state, "agents", "manage") && (
-        <button
-          className="link-button"
-          title="New section"
-          onClick={() =>
-            run(
-              actions,
-              (async () => {
-                const name = await dialogs.ask({
-                  title: "New section",
-                  body: "Group bots into a section. Move bots in from their ⋯ menu.",
-                  confirm: "Create section",
-                  field: { label: "Section name", value: "", max: 40 },
-                });
-                if (name) await api().addSection(name);
-              })(),
-            )
-          }
-        >
-          <FolderPlus size={15} />
-          <span className="link-button-label">New section</span>
-        </button>
-      )}
-    </>
-  );
-  if (column) {
-    return (
-      <section className={"page-section bots-section" + (className ? " " + className : "")} aria-labelledby="home-bots-title">
-        <div className="bots-head">
-          <div className="board-head">
-            <h2 id="home-bots-title" className="board-title">
-              Your bots
-            </h2>
-            {column.collapse}
-            {headActions}
-          </div>
-          {chipBar}
-          {searchBar}
-        </div>
-        <div className="bots-scroll">
-          <BotCards state={state} actions={actions} query={query} filter={filter} selected={selected} />
-          {column.canAdd && (
-            <button type="button" className="bots-add" onClick={actions.addBot}>
-              <span aria-hidden="true">
-                <Plus size={16} />
-              </span>
-              Add a bot
-            </button>
-          )}
-        </div>
-        {dialogs.node}
-      </section>
-    );
-  }
-  return (
-    <section className={"page-section bots-section" + (className ? " " + className : "")} aria-labelledby="home-bots-title">
-      <div className="board-head">
-        <h2 id="home-bots-title" className="board-title">
-          Your bots
-        </h2>
-        {chipBar}
-        {headActions}
-      </div>
-      {searchBar}
-      <BotCards state={state} actions={actions} query={query} filter={filter} selected={selected} />
-      {dialogs.node}
-    </section>
-  );
-}
-
-/* ----------------------------------------------------------------- chats */
 
 export function regenerateTitleItem(state: State, chat: Chat, fail: (error: unknown) => void): MenuItem | undefined {
   const host = state.remote?.using;

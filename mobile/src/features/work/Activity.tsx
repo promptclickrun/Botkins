@@ -1,16 +1,20 @@
-// What the bots ran lately: Work's Activity page (the icon left of the plus), and the whole of Work
-// for a team member whose role has no routines.
+// What the bots ran lately, on each bot's page (view=activity).
 import { openChat } from "@/features/chat/navigate";
-import { memo, useMemo, useState } from "react";
+import { useLocalSearchParams } from "expo-router";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import type { Bot, RunSummary } from "@/link/types";
 import { IconStack, ShimmerLabel } from "@/features/chat/ActivityWidgets";
 import { formatFeedWork } from "@/features/chat/activityModel";
-import { useBots, useChats, usePart, useSettings, useReady } from "@/state/hooks";
+import { BotActivityItem } from "@/features/bots/BotActivityItem";
+import { buildBotActivity } from "@/features/bots/botSettingsGroups";
+import { FaceSection } from "@/features/bots/FaceScroll";
+import { OldLink } from "@/features/bots/OldLink";
+import { useBots, useChats, usePart, useRoutines, useSettings, useReady } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { useAppActive } from "@/state/useAppActive";
-import { BotAvatar, Button, Chip, Group, Label, Loading, Page, Segmented, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, Group, Label, Loading, Segmented, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { childWorkGroups, elapsedWords, isWorking, latestWords, modelWords, statusWords, workingCount, type ChildWorkFilter, type ChildWorkRow } from "@/features/chat/childWork";
 import { confirmStop } from "@/features/chat/CrewCard";
 import { useElapsedClock } from "@/features/chat/useElapsedClock";
@@ -72,11 +76,11 @@ const RunRow = memo(function RunRow({ run, name, when, chip, pulse }: RunRowProp
 });
 
 /** The latest 40 runs; a tap opens the run's chat. */
-export function ActivityList() {
+export function ActivityList({ botId: only }: { botId?: string }) {
   const inView = useAppActive(useOnShow());
   // Keep the rows in place for navigation. A covered list only needs the current runs when it comes back.
   const covered = useMemo(() => inView ? undefined : useApp.getState().parts.runs, [inView]);
-  const runs = useApp((state) => inView ? state.parts.runs : covered) ?? [];
+  const every = useApp((state) => inView ? state.parts.runs : covered) ?? [];
   const meta = usePart("meta");
   const team = usePart("team");
   const phones = usePart("phones");
@@ -85,6 +89,8 @@ export function ActivityList() {
   const allBots = useBots();
   const bots = useMemo(() => new Map<string, Bot>(allBots.map((bot) => [bot.id, bot])), [allBots]);
   const chatBot = useMemo(() => new Map(chats.map((chat) => [chat.id, chat.botId])), [chats]);
+  const own = useMemo(() => new Set(only ? chats.filter((chat) => chat.botId === only || chat.botIds?.includes(only)).map((chat) => chat.id) : []), [chats, only]);
+  const runs = only ? every.filter((run) => own.has(run.chatId)) : every;
   if (runs.length === 0)
     return (
       <T variant="callout" color="muted" center style={{ paddingVertical: space.huge }}>
@@ -154,16 +160,45 @@ export function WorkersList({ list }: { list: ChildWorkRow[] }) {
   );
 }
 
-export default function Activity() {
+/** One bot's runs and workers, with what waits or streams without a run yet, and its next routines (view=activity). */
+export function BotActivity({ bot, item }: { bot: Bot; item?: string }) {
   const synced = useReady();
-  const workers = useChildWork();
+  const runs = usePart("runs");
+  const live = usePart("live");
+  const chats = useChats();
+  const routines = useRoutines();
+  const every = useChildWork();
+  const workers = useMemo(() => every?.filter((row) => row.botId === bot.id), [every, bot.id]);
   const [view, setView] = useState<"runs" | "workers">("runs");
-  if (!synced) return <Page destination title="Activity"><Loading /></Page>;
+  const { active, upcoming } = useMemo(() => buildBotActivity({ botId: bot.id, runs, live, chats, routines }), [bot.id, runs, live, chats, routines]);
+  const waiting = active.filter((row) => !row.id.startsWith("run:"));
+  const named = item ? runs?.find((run) => run.id === item) : undefined;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!named || opened.current) return;
+    opened.current = true;
+    openChat(named.chatId);
+  }, [named]);
+  if (!synced) return <Loading />;
   return (
-    <Page destination title="Activity" viewKey={view} pinned={workers && (
-      <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
-    )}>
-      {workers && view === "workers" ? <WorkersList list={workers} /> : <ActivityList />}
-    </Page>
+    <>
+      {!!item && !!runs && !named && <T variant="callout" color="muted">This run isn’t here any more. The latest ones are below.</T>}
+      {workers && (
+        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
+      )}
+      {workers && view === "workers" ? <WorkersList list={workers} /> : (
+        <>
+          {waiting.length > 0 && <FaceSection title="Now">{waiting.map((row) => <BotActivityItem key={row.id} item={row} />)}</FaceSection>}
+          {upcoming.length > 0 && <FaceSection title="Upcoming">{upcoming.map((row) => <BotActivityItem key={row.id} item={row} />)}</FaceSection>}
+          <ActivityList botId={bot.id} />
+        </>
+      )}
+    </>
   );
+}
+
+/** The old page of every run: a run is on the page of the bot that ran it. */
+export default function Activity() {
+  const { item } = useLocalSearchParams<{ item?: string }>();
+  return <OldLink title="Activity" link={{ kind: "activity", ...(item && { runId: item }) }} />;
 }

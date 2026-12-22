@@ -347,6 +347,7 @@ function createShellHarness(options: {
   }).NeedsYou;
 
   const workMod = phoneModule("../src/features/work/Work", {
+    "@/features/bots/FaceScroll": {},
     "expo-router": expoRouter,
     "@react-native-menu/menu": { MenuView: "MenuView" },
     "lucide-react-native": icons,

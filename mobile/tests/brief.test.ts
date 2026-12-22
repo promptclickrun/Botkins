@@ -122,6 +122,7 @@ function screens(pool = []) {
     DecisionModal: ({ children, actions, ...props }) => el("DecisionModal", props, children, actions),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
+    "@/features/bots/FaceScroll": {},
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open }, useIsFocused: () => true },
     "@/state/useAppActive": { useAppActive: enabled => enabled },

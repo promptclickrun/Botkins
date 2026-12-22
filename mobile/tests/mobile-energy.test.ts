@@ -24,21 +24,22 @@ test("a working task pauses when scrolled out of the window and resumes at parti
     useImperativeHandle(ref, () => ({ measureInWindow: (read) => read(0, y, 40, 40) }));
     return children;
   }
-  const { TaskPage, WorkingFace } = phoneModule("../src/features/work/Work", {
+  const { TaskScroll, WorkingFace } = phoneModule("../src/features/work/Work", {
     "@/features/home/InboxUpdates": {},
     "@/features/home/useWorkAccess": {},
+    "@/features/bots/FaceScroll": { FaceScroll: "FaceScroll" },
     "expo-router": {}, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View, useWindowDimensions: () => ({ height: 800 }) },
-    "@/ui": { Page: "Page", BotAvatar: "Face" },
+    "@/ui": { BotAvatar: "Face" },
     "@/state/link": {}, "@/state/prefs": {}, "@/state/hooks": {}, "@/features/chat/navigate": {},
     "@/features/projects/colors": {}, "./bits": {}, "./notifyTargets": {}, "./cron": {}, "./overview": {},
   });
-  const screen = await mount(el(TaskPage, { title: "Tasks" }, el(WorkingFace, { bot: { id: "bot" } })));
+  const screen = await mount(el(TaskScroll, null, el(WorkingFace, { bot: { id: "bot" } })));
   t.after(screen.unmount);
   const still = () => screen.root.root.findByType("Face").props.still;
   const scroll = (top: number) => act(async () => {
     y = top;
-    screen.root.root.findByType("Page").props.onViewportChange();
+    screen.root.root.findByType("FaceScroll").props.onViewportChange();
   });
   assert.equal(still(), true);
   await scroll(790);

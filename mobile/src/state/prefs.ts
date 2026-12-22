@@ -9,6 +9,7 @@ import { DEFAULT_THEME, THEMES } from "@/ui/themes";
 import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
 import { normalizeAgentBubbleColor } from "@/features/chat/agentBubble";
 import { cleanSavedFilters, isSwimlaneMode, type SavedTaskFilter, type SwimlaneMode } from "@/features/work/factory";
+import { type KeptPrimary, readPrimaries } from "@/features/bots/primaries";
 import { DEFAULT_AVATAR_ANIMATIONS, readAvatarAnimations } from "./avatarPrefs";
 
 const KEY = "botkins.prefs.v1";
@@ -85,6 +86,8 @@ export type Prefs = {
   threadsMenuWidth: number | null;
   /** The Botkin that Start session on the Apple Watch talks to, for each computer (serverId → bot id). Missing: the first visible bot. */
   watchPrimary: Record<string, string>;
+  /** What this phone last knew of the person's primary bot, for each computer and person: a bot that is gone is asked about, never quietly replaced. */
+  primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
@@ -170,6 +173,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       typeof saved.threadsMenuWidth === "number" && Number.isFinite(saved.threadsMenuWidth) && saved.threadsMenuWidth > 0
         ? Math.round(Math.max(200, Math.min(600, saved.threadsMenuWidth)))
         : defaults.threadsMenuWidth,
+    primaries: readPrimaries(saved.primaries),
     watchPrimary: saved.watchPrimary && typeof saved.watchPrimary === "object" && !Array.isArray(saved.watchPrimary)
       ? Object.fromEntries(Object.entries(saved.watchPrimary).filter(([host, bot]) => isId(host) && isId(bot)).slice(0, 50)) as Record<string, string>
       : {},

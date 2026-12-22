@@ -10,6 +10,7 @@ import { shareFile } from "@/state/files";
 import { useCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt, boundApi } from "@/state/link";
 import { openPlace } from "@/features/all/open";
+import { spacesForBot } from "@/features/bots/spacesForBot";
 import { DRAG } from "@/features/home/drag";
 import { runMarkSpacesRead } from "@/features/chat/unread";
 import { onComputerChange, showToast, useApp } from "@/state/store";
@@ -30,6 +31,20 @@ export const usePanelSqliteSupported = () => useCapability(PANEL_SQLITE_CAPABILI
 /** The spaces this person can open, pinned first, in their order. Empty until the computer has answered. */
 export const useSpaces = (): SpaceSummary[] => usePart("spaces") ?? NONE;
 export const useSpace = (id: string | undefined): SpaceSummary | undefined => useSpaces().find((space) => space.id === id);
+
+/** What one bot keeps. `on` is false on a computer without spaces, where its panels stand in for them. */
+export function useBotSpaces(botId: string): { on: boolean; spaces: SpaceSummary[]; count?: number } {
+  const on = useSpacesOn();
+  const spaces = usePart("spaces");
+  const panels = usePart("panels");
+  const bots = usePart("bots");
+  return useMemo(() => {
+    if (!on) return { on, spaces: NONE, count: panels?.filter((panel) => panel.botId === botId).length };
+    const found = spacesForBot(spaces, panels, botId, bots ?? []);
+    // Whose a space is can't be told before its panels are here.
+    return { on, ...found, ...((!spaces || !panels) && { count: undefined }) };
+  }, [on, spaces, panels, bots, botId]);
+}
 
 type Held = { content?: SpaceContent; error?: string; asking?: boolean; sig?: string };
 const useContents = create<Record<string, Held>>(() => ({}));
@@ -180,7 +195,7 @@ export function useArranging(spaces: SpaceSummary[]) {
 
 // The routes are new: typed routes learn them the next time Metro starts.
 export const openSpace = (id: string) => router.push(spaceRoute(id) as unknown as Href);
-/** The list of spaces: its tab while Spaces is on the bar, otherwise its page. */
+/** The old list, which sends the person to the bot that keeps them. */
 export const openSpaces = () => openPlace("spaces");
 export const openShare = (id: string) => router.push(("/space/share?id=" + encodeURIComponent(id)) as unknown as Href);
 export const openNewPanel = (spaceId: string, standalone = false, start?: PanelStart) =>
