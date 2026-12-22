@@ -35,7 +35,7 @@ test("All defaults: Avatar generation is the owner's, Automatic by default, and 
       setup(b) {
         b.onResolve({ filter: /^\.\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
         b.onLoad({ filter: /.*/, namespace: "no-avatar" }, () => ({
-          contents: "export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
+          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
           loader: "js",
         }));
       },
@@ -76,17 +76,18 @@ test("All defaults: Avatar generation is the owner's, Automatic by default, and 
   await page.evaluate((s) => window.show(s), state({}, remote(CAPS)));
   await row.waitFor();
   assert.match(await row.innerText(), /Automatic/);
-  assert.match(await row.innerText(), /Low thinking/);
+  assert.match(await row.innerText(), /Low reasoning/);
 
-  // The picker: Automatic first, no Router, and picking a model with its own thinking level saves it to this computer.
+  // The picker: Automatic in force, no Router, and picking a model with its own thinking level saves it to this computer.
   await row.click();
   const dialog = page.getByRole("dialog", { name: "Avatar generation" });
-  await dialog.getByRole("option", { name: "Automatic" }).waitFor();
-  assert.equal(await dialog.getByRole("option", { name: "Automatic" }).getAttribute("aria-selected"), "true");
+  const automatic = dialog.getByRole("button", { name: /^Automatic/ });
+  await automatic.waitFor();
+  assert.equal(await automatic.getAttribute("aria-pressed"), "true");
   await dialog.getByRole("option", { name: /Quick One/ }).waitFor();
   assert.equal(await dialog.getByRole("option", { name: /Botkins Router/ }).count(), 0, "Router is never the avatar model");
   await dialog.getByRole("option", { name: /Quick One/ }).click();
-  await dialog.getByRole("button", { name: "Low", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Low", exact: true }).click();
   await dialog.getByRole("button", { name: "Apply" }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(calls.filter(([name]) => name === "setModel"), [["setModel", "avatar", null, { model: "quick", provider: "codex", reasoningEffort: "low" }]]);
@@ -96,7 +97,7 @@ test("All defaults: Avatar generation is the owner's, Automatic by default, and 
   await page.evaluate((s) => window.show(s), state({ avatarModel: { model: "quick", provider: "codex", reasoningEffort: "low" } }, remote(CAPS)));
   await page.waitForFunction(() => /Quick One/.test([...document.querySelectorAll(".set-row-link")].find((el) => /Avatar generation/.test(el.textContent))?.textContent ?? ""));
   await row.click();
-  await dialog.getByRole("option", { name: "Automatic" }).click();
+  await automatic.click();
   await dialog.getByRole("button", { name: "Apply" }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(calls.filter(([name]) => name === "setModel").at(-1), ["setModel", "avatar", null, null]);

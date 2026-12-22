@@ -8,7 +8,7 @@ export const renderKitStub = {
       contents: `
         export const hasHead = () => false;
         export const characters = [], palettes = [];
-        export const lookOf = () => ({}), characterOf = () => ({}), paletteOf = () => ({});
+        export const lookOf = () => ({}), characterOf = () => ({}), paletteOf = () => ({}), colorOf = () => "#ffc4d7";
         export const activityLabel = () => "", colorsOf = () => [];
       `,
       loader: "js",

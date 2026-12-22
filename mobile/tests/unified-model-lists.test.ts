@@ -223,8 +223,13 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
   return phoneModule("../src/features/models/ModelPicker.tsx", {
     "expo-router": { router: { push: () => {}, back: () => {}, dismissTo: () => {} }, useLocalSearchParams: () => params },
     "lucide-react-native": new Proxy({}, { get: (_t, name: string) => stub(name) }),
-    "react-native": { TextInput: stub("TextInput"), View: stub("View") },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    "react-native": { TextInput: stub("TextInput"), View: stub("View"), useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }) },
+    "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#ffc4d7" },
+    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceRoles: () => ({}), useFaceType: () => ({}) },
+    "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ running: {} }) },
+    "./ModelMark": { ModelMark: stub("ModelMark") },
+    "./ModelSheet": { ModelSheet: ({ children, footer, ...props }: React.PropsWithChildren<{ footer?: React.ReactNode }>) => el("ModelSheet", props, children, footer) },
+    "./ReasoningChoice": { ReasoningChoice: stub("ReasoningChoice") },
     "@/state/hooks": hooks,
     "./ModelPickerHost": { usePickerHost: (id: string) => ({ id, live: true, unified: true, access: { member: false, manage: true, capabilities: [] } }) },
     "@/state/hostListError": require("../src/state/hostListError"),
@@ -236,9 +241,9 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     "@/state/providerUsage": { useProviderUsage: () => ({ of: () => undefined }) },
     "@/ui": ui,
     "./facts": { contextFact: () => undefined },
-    "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {}, ROUTER_LEVELS: [] },
+    "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {} },
     "./thinking": require("../src/features/models/thinking"),
-    "./ThinkingSlider": { FastSwitch: stub("FastSwitch"), ThinkingSlider: stub("ThinkingSlider") },
+    "./ThinkingSlider": { FastSwitch: stub("FastSwitch") },
     "./limits": { limitLine: () => undefined, limitTone: () => "ok", primaryLimit: () => undefined },
     "./pages": require("../src/features/models/pages"),
     "./shared": phoneModule("../src/features/models/shared.ts", { "@/state/hooks": hooks }),
@@ -339,7 +344,7 @@ test("ModelPicker shows '<computer> isn't connected' with Retry on failed host l
   assert.equal(empties[0].props.title, "Studio isn't connected");
   assert.equal(empties[0].props.action, "Retry");
   assert.equal(JSON.stringify(view.root.toJSON()).includes("A model"), false, "never falls back to host A's models");
-  assert.equal(view.root.root.findByType("Sheet" as never).props.actionDisabled, true);
+  assert.equal(view.root.root.findByType("ModelSheet" as never).props.disabled, true);
 
   // Tapping Retry while B is still offline retries both lists and returns to the error state (not stuck loading).
   const beforeCalls = calls.length;
@@ -372,53 +377,93 @@ test("ModelPicker shows '<computer> isn't connected' with Retry on failed host l
   assert.equal(rendered.includes("A model"), false, "never renders host A's models");
 });
 
-test("composer picker isolates drafts, reads the chat computer's permissions and writes only the chosen scope", async (t) => {
+/** The sheet of one target on another computer, with every write recorded. */
+async function sheetOn(t: { after: (run: () => unknown) => void }, scope: string, { chat = {}, bot = {}, member, running = {}, can = ["manage"] }: { chat?: object; bot?: object; member?: string; running?: object; can?: string[] } = {}) {
   const models = [
-    { id: "standard", name: "Standard", provider: "claude", available: true, efforts: ["low", "high"], fastModes: { fast: "Fast" } },
+    { id: "standard", name: "Standard", provider: "claude", available: true, efforts: ["low", "high"], defaultEffort: "low", fastModes: { fast: "Fast" } },
+    { id: "narrow", name: "Narrow", provider: "claude", available: true, efforts: ["low", "medium"], defaultEffort: "low" },
     { id: "other", name: "Other", provider: "claude", available: true, efforts: [] },
   ];
   const { useApp, hooks } = createHooksHarness(async (_, method) => method === "models" ? models : []);
   const writes: unknown[][] = [];
-  const id = "rh~host-b~c2";
-  const chat = { id, botId: "rh~host-b~b2", hostId: "host-b", createdBy: "sam" };
-  useApp.setState({ parts: { ...useApp.getState().parts, chats: [chat] } });
-  const meta = { you: { kind: "member", memberId: "sam" }, capabilities: ["fast-mode-v1"] };
-  const parts = { meta, team: { me: { role: { perms: { agents: ["manage"] } } } }, settings: { model: { model: "standard", provider: "claude", reasoningEffort: "high" } } };
-  const link = {
-    hostView: (host: string) => ({ link: "online", parts: host === "host-b" ? parts : {} }),
-    pooledEntries: () => [{ pairing: { serverId: "host-b" }, synced: true, link: "online" }],
-    callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p,
-  };
-  const hostHooks = phoneModule("../src/features/models/ModelPickerHost.ts", { "@/state/link": link, "@/state/store": { useApp } });
-  const Picker = loadModelPicker(hooks, { scope: "chat", id }, { "./ModelPickerHost": hostHooks, "@/state/link": link });
+  const id = scope === "chat" ? "rh~host-b~c2" : scope === "bot" ? "rh~host-b~b2" : undefined;
+  const row = { id: "rh~host-b~c2", botId: "rh~host-b~b2", hostId: "host-b", createdBy: "sam", ...chat };
+  const show = (next: object) => useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...row, ...next }], bots: [{ id: "rh~host-b~b2", name: "Gordie", hostId: "host-b", ...bot }] } });
+  show({});
+  const settings = { model: { model: "standard", provider: "claude", reasoningEffort: "high" } };
+  const access = { member: !!member, memberId: member, manage: can.includes("manage"), chat: true, routine: true, capabilities: ["fast-mode-v1"] };
+  const Picker = loadModelPicker(hooks, { scope, id }, {
+    "./ModelPickerHost": { usePickerHost: () => ({ id: "host-b", live: true, unified: true, settings, access }) },
+    "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ running }) },
+    "@/state/link": { callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p },
+  });
   const { root, unmount } = await mount(el(Picker));
   t.after(unmount);
-  const tap = (label: string) => act(async () => root.root.findByProps({ accessibilityLabel: label }).props.onPress());
-  const sheet = () => root.root.findByType("Sheet" as never).props;
-  const slider = () => root.root.findByType("ThinkingSlider" as never).props;
-  assert.equal(slider().value, "high");
-  await act(async () => slider().onChange("low"));
-  assert.equal(sheet().actionDisabled, false);
-  await act(async () => slider().onChange("high"));
-  assert.equal(sheet().actionDisabled, true);
-  await act(async () => root.root.findByType("FastSwitch" as never).props.onChange(true));
-  await tap("Bot default");
-  assert.equal(sheet().actionDisabled, true);
-  await tap("Other");
-  await tap("Global default");
-  assert.equal(slider().value, "high");
-  assert.equal(writes.length, 0);
-  await tap("Other");
-  await act(async () => sheet().onAction());
-  assert.deepEqual(writes, [["host-b", "setModel", "global", null, { model: "other", provider: "claude" }]]);
-  await tap("This chat");
-  await act(async () => useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...chat, model: { model: "other", provider: "claude" }, fastMode: "off" }] } }));
-  await tap("Use the global default, Standard · High");
-  assert.equal(slider().value, "high");
-  await act(async () => sheet().onAction());
-  assert.deepEqual(writes[1], ["host-b", "setModel", "chat", "c2", null]);
-  await act(async () => useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...chat, createdBy: "elsewhere" }] } }));
-  assert.equal(root.root.findByType("EmptyState" as never).props.title, "You can't change this model");
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  return {
+    root, writes, show,
+    tap: (label: string | RegExp) => act(async () => root.root.findAll((n) => (n.type as unknown) === "Tap" && (typeof label === "string" ? n.props.accessibilityLabel === label : label.test(n.props.accessibilityLabel ?? "")))[0]!.props.onPress()),
+    sheet: () => root.root.findByType("ModelSheet" as never).props,
+    reasoning: () => root.root.findByType("ReasoningChoice" as never).props,
+    text: () => JSON.stringify(root.toJSON()),
+  };
+}
+
+test("each sheet names its one target and writes only there", async (t) => {
+  for (const [scope, title, apply, id] of [["chat", "This chat", "Apply to this chat", "c2"], ["bot", "Gordie\u2019s default", "Apply to Gordie", "b2"], ["global", "Global default", "Apply everywhere", null]] as const) {
+    const view = await sheetOn(t, scope);
+    assert.deepEqual([view.sheet().title, view.sheet().apply, view.sheet().disabled], [title, apply, true]);
+    await view.tap("Other");
+    assert.equal(view.writes.length, 0, "nothing is saved before Apply");
+    await act(async () => view.sheet().onApply());
+    assert.deepEqual(view.writes, [["host-b", "setModel", scope, id, { model: "other", provider: "claude" }]]);
+  }
+});
+
+test("an inherited value says where it comes from, and clearing a choice removes it", async (t) => {
+  const view = await sheetOn(t, "chat");
+  assert.match(view.text(), /Inherited from the global default/);
+  assert.equal(view.reasoning().value, "high");
+  // Moving a level and back is no change; a different one is this chat's own.
+  await act(async () => view.reasoning().onChange("low"));
+  assert.equal(view.sheet().disabled, false);
+  await act(async () => view.reasoning().onChange("high"));
+  assert.equal(view.sheet().disabled, true);
+
+  const own = await sheetOn(t, "chat", { chat: { model: { model: "other", provider: "claude" }, fastMode: "off" }, bot: { model: { model: "narrow", provider: "claude" } } });
+  assert.match(own.text(), /Set for this chat/);
+  await own.tap(/^Use bot default, Narrow/);
+  assert.match(own.text(), /Inherited from Gordie/);
+  await act(async () => own.sheet().onApply());
+  assert.deepEqual(own.writes, [["host-b", "setModel", "chat", "c2", null]], "null, never a copy of the bot's model");
+});
+
+test("a level the picked model lacks is explained and must be chosen again before Apply", async (t) => {
+  const view = await sheetOn(t, "chat");
+  await view.tap("Narrow");
+  assert.match(view.text(), /Narrow has no High reasoning\. Choose Low or Medium\./);
+  assert.deepEqual(view.reasoning().levels, ["low", "medium"]);
+  assert.equal(view.sheet().disabled, true);
+  await act(async () => view.reasoning().onChange("medium"));
+  assert.doesNotMatch(view.text(), /has no High/);
+  await act(async () => view.sheet().onApply());
+  assert.deepEqual(view.writes[0]!.at(-1), { model: "narrow", provider: "claude", reasoningEffort: "medium" });
+});
+
+test("a reply under way is said to keep its model, and a channel speaks of its Lead", async (t) => {
+  const view = await sheetOn(t, "chat", { chat: { topicChannel: { purpose: "" } }, bot: { model: { model: "narrow", provider: "claude" } }, running: { "rh~host-b~c2": { status: "Working" } } });
+  assert.match(view.text(), /starts with your next message/);
+  assert.equal(view.sheet().apply, "Apply to this channel");
+  assert.match(view.text(), /Inherited from the Lead, Gordie/);
+  assert.match(view.text(), /Use Lead.s default/);
+});
+
+test("someone who may not change the model gets no sheet", async (t) => {
+  for (const options of [{ member: "elsewhere" }, { member: "sam", can: [] }]) {
+    const view = await sheetOn(t, "chat", options);
+    assert.equal(view.root.root.findByType("EmptyState" as never).props.title, "You can't change this model");
+    assert.equal(view.root.root.findAllByType("ModelSheet" as never).length, 0);
+  }
 });
 
 test("a routine draft is discarded on dismissal and Apply hands it back only to its own editor", async () => {
@@ -436,7 +481,7 @@ test("a routine draft is discarded on dismissal and Apply hands it back only to 
     await act(async () => root.root.findByProps({ accessibilityLabel: "New model" }).props.onPress());
     assert.equal(drafts.length, 0);
     assert.equal(root.root.findAllByProps({ accessibilityLabel: "Global default" }).length, 0);
-    if (apply) await act(async () => root.root.findByType("Sheet" as never).props.onAction());
+    if (apply) await act(async () => root.root.findByType("ModelSheet" as never).props.onApply());
     await unmount();
     assert.equal(routine.heldRoutineModel(), null);
   }
@@ -546,13 +591,13 @@ test("the avatar picker offers Automatic and regular models only, and writes its
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   const labels = () => root.root.findAll((n) => typeof n.props.accessibilityLabel === "string").map((n) => n.props.accessibilityLabel as string);
   const tap = (label: RegExp) => act(async () => root.root.findAll((n) => label.test(n.props.accessibilityLabel ?? ""))[0]!.props.onPress());
-  const sheet = () => root.root.findByType("Sheet" as never).props;
-  assert.ok(labels().some((l) => /^Automatic, A faster model with Low thinking/.test(l)), "Automatic comes first and says what it does");
+  const sheet = () => root.root.findByType("ModelSheet" as never).props;
+  assert.ok(labels().some((l) => /^Automatic, A faster model with Low reasoning/.test(l)), "Automatic says what it does");
   assert.equal(labels().some((l) => /Botkins Router/.test(l)), false, "Router is never the avatar model");
   assert.equal(root.root.findAllByType("FastSwitch" as never).length, 0, "Fast belongs to chats, not the avatar model");
   await tap(/^Quick One/);
-  await act(async () => root.root.findByType("ThinkingSlider" as never).props.onChange("low"));
-  await act(async () => sheet().onAction());
+  await act(async () => root.root.findByType("ReasoningChoice" as never).props.onChange("low"));
+  await act(async () => sheet().onApply());
   assert.deepEqual(writes, [["host-a", "setModel", "avatar", null, { model: "quick", provider: "codex", reasoningEffort: "low" }]]);
   await unmount();
 
@@ -562,7 +607,7 @@ test("the avatar picker offers Automatic and regular models only, and writes its
   t.after(again.unmount);
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   await act(async () => again.root.root.findAll((n) => /^Automatic,/.test(n.props.accessibilityLabel ?? ""))[0]!.props.onPress());
-  await act(async () => again.root.root.findByType("Sheet" as never).props.onAction());
+  await act(async () => again.root.root.findByType("ModelSheet" as never).props.onApply());
   assert.deepEqual(writes.at(-1), ["host-a", "setModel", "avatar", null, null]);
 
   // A member, or a computer without the setting, can't open it.
@@ -602,7 +647,7 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
           ...view,
           rows,
           checked: () => rows().filter((n) => n.props.accessibilityState.checked).map((n) => n.props.accessibilityLabel),
-          sheet: () => view.root.root.findByType("Sheet" as never).props,
+          sheet: () => view.root.root.findByType("ModelSheet" as never).props,
         };
       };
       const label = `${name}, ${description}`;
@@ -621,9 +666,9 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
 
       await act(async () => picker.rows().find((n) => n.props.accessibilityLabel === label)!.props.onPress());
       assert.deepEqual(picker.checked(), [label]);
-      assert.equal(picker.root.root.findAllByType("ThinkingSlider" as never).length, 0, "no thinking levels are offered");
-      assert.equal(picker.sheet().actionDisabled, false);
-      await act(async () => picker.sheet().onAction());
+      assert.equal(picker.root.root.findAllByType("ReasoningChoice" as never).length, 0, "no reasoning levels are offered");
+      assert.equal(picker.sheet().disabled, false);
+      await act(async () => picker.sheet().onApply());
       // The alias's saved Low level is dropped, and the id is never swapped for the alias.
       assert.deepEqual(writes, [["host-b", "setModel", "global", null, { model: id, provider: "claude" }]]);
 
@@ -631,7 +676,7 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
       settings = { model: writes[0][4] as ModelChoice };
       const reopened = await open();
       assert.deepEqual(reopened.checked(), [label]);
-      assert.equal(reopened.sheet().actionDisabled, true);
+      assert.equal(reopened.sheet().disabled, true);
     });
   }
 });

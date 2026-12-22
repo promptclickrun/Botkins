@@ -100,8 +100,8 @@ try {
   await expect(page.locator(".context-open")).toBeFocused();
   await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
   const picker = page.getByRole("dialog", { name: "Model", exact: true });
-  await expect(picker.getByText("All providers", { exact: true })).toBeVisible();
-  assert.ok((await picker.boundingBox()).width >= 900);
+  await expect(picker.getByRole("listbox", { name: "Model", exact: true })).toBeVisible();
+  assert.ok((await picker.boundingBox()).width >= 420);
   if (shots) await page.screenshot({ path: join(shots, "models.png") });
   await resize(800, 560);
   await expect.poll(() => picker.evaluate(el => el.offsetWidth < 800 && el.scrollWidth <= el.clientWidth)).toBe(true);

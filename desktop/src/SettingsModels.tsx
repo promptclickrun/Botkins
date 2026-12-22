@@ -1,32 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { hasDecisionRouting } from "./DecisionRouting";
 import ModelHolds from "./ModelHolds";
 import { OrchestrationRules } from "./OrchestrationRules";
 import { ORCHESTRATION_RULES_CAP } from "./shared/orchestrationRules";
+import { ModelMark } from "./ModelMark";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { pickerHost } from "./ModelPickerHost";
 import { CompactOnResumeSettings } from "./Preferences";
-import ProviderIcon from "./ProviderIcon";
 import { effortLabel, findModel, isConnected, modelName, PROVIDER_NAMES, tokenCount, useModelCatalog, useProviders } from "./providers";
 import { hasModelRouter, RouterRow } from "./RouterSettings";
 import { SettingsLink } from "./SettingsNavigation";
 import { COMPUTER_USE_MODEL_CAP, MODEL_HELP, MODEL_INHERIT, MODEL_TITLE } from "./shared/computerUseMode";
 import { memberTeam } from "./teamAccess";
 import { Group, SwitchRow } from "./SettingsRows";
+import { levelIssue } from "./shared/modelPicker";
 import { fastFlip } from "./thinking";
 import { thinkingStyleOf, thinkingStyles } from "./shared/thinkingScene";
 import { quietLabel, type SectionId } from "./settingsLayout";
-import { ThinkingSlider } from "./ThinkingSlider";
 import { BACKDROPS, backdropOf } from "./themes";
-import type { Bot, ModelChoice, ModelHold, ModelInfo, Preferences, State } from "./types";
+import type { Bot, ModelChoice, ModelHold, Preferences, State } from "./types";
 
 /** The owner's Avatar generation model ("avatar-generation-v2", on a computer with Bot Studio's generated avatars). */
 const AVATAR_MODEL_CAPS = ["avatar-generation-v2", "generated-avatars-v1"] as const;
 const AVATAR_MODEL_TITLE = "Avatar generation";
 const AVATAR_MODEL_AUTO = "Automatic";
-const AVATAR_MODEL_HELP = "Bot Studio draws avatars with it. Automatic uses a faster model with Low thinking on your default model's plan when it can.";
+const AVATAR_MODEL_HELP = "Bot Studio draws avatars with it. Automatic uses a faster model with Low reasoning on your default model's plan when it can.";
 
 type Target = {
   scope: "global" | "bot" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup";
@@ -46,42 +46,9 @@ function PickerSheet({ target, state, bot, close, open }: {
   const speedSettings = target.scope === "global" ? { value: state.settings.fastMode } :
     target.bot ? { value: target.bot.fastMode, inherited: state.settings.fastMode } : undefined;
   return <dialog ref={ref} aria-label={target.title} className="set-model-dialog" onCancel={close}>
-    <header><h3>{target.title}</h3><button type="button" className="icon-btn" aria-label="Close picker" onClick={close}><X size={18} /></button></header>
     <ModelPicker scope={target.scope} id={target.bot?.id ?? null} value={target.value} inherited={target.inherited} bot={target.bot ?? bot} hostId={target.bot?.hostId}
       speedSettings={speed ? speedSettings : undefined} rail done={close} openProviders={() => open("account")} />
   </dialog>;
-}
-
-function DefaultThinking({ choice, info, bot, hostId, fail }: { choice: ModelChoice; info: ModelInfo; bot?: Bot; hostId?: string; fail: (error: unknown) => void }) {
-  const [draft, setDraft] = useState<string>();
-  const [saving, setSaving] = useState(false);
-  const dragging = useRef(false);
-  const pending = useRef<string | undefined>(undefined);
-  const levels = info.efforts;
-  const effort = draft ?? (choice.reasoningEffort && levels.includes(choice.reasoningEffort) ? choice.reasoningEffort : "");
-  const finish = () => {
-    dragging.current = false;
-    const next = pending.current;
-    pending.current = undefined;
-    if (next === undefined || next === (choice.reasoningEffort ?? "")) { setDraft(undefined); return; }
-    setSaving(true);
-    const { reasoningEffort, ...model } = choice;
-    void window.botkins.setModel("global", hostId ? { hostId } : null, next ? { ...model, reasoningEffort: next } : model)
-      .catch(fail).finally(() => { setSaving(false); setDraft(undefined); });
-  };
-  return <div className="set-thinking" onPointerDownCapture={(e) => {
-    dragging.current = !saving && e.button === 0 && e.isPrimary && !!(e.target as Element).closest(".ts-track");
-  }} onPointerUp={finish} onLostPointerCapture={() => { if (dragging.current) finish(); }} onPointerCancel={() => {
-    dragging.current = false; pending.current = undefined; setDraft(undefined);
-  }}>
-    <div className="set-thinking-title">Thinking <span>{effort ? effortLabel(effort) : info.defaultEffort ? `Default (${effortLabel(info.defaultEffort)})` : "Default"}</span></div>
-    <ThinkingSlider levels={levels} value={effort} defaultEffort={info.defaultEffort} bot={bot} disabled={saving} onChange={(level) => {
-      pending.current = level;
-      setDraft(level);
-      if (!dragging.current) finish();
-    }} />
-    <small>{!effort ? "Uses the model's default thinking level." : <>Bots with their own model keep their settings. <button type="button" className="set-link" disabled={saving} onClick={() => { pending.current = ""; finish(); }}>Use default</button></>}</small>
-  </div>;
 }
 
 export function SettingsModels({ page, state, bots, preferences, bot, change, open, fail }: {
@@ -140,12 +107,15 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       <button type="button" className="set-link" onClick={() => open("defaults")}>Manage overrides <ChevronRight size={14} /></button>
     }>
       <button type="button" className="set-row set-row-link set-default" onClick={() => edit(global)}>
-        <span className="set-model-mark"><ProviderIcon provider={provider} name={providerName} size={26} /></span>
+        <span className="set-model-mark"><ModelMark model={choice?.model} name={info?.name} provider={provider} size={26} /></span>
         <span className="set-label"><strong>{choice ? modelName(choice, catalog.models, fallback) : "Choose a model"}</strong><small>{modelDetail}</small></span>
         <span className="set-change">Change</span><ChevronRight size={16} className="set-chevron" />
       </button>
-      {choice && info?.available && (info.efforts.length > 1 ? <DefaultThinking key={JSON.stringify([choice.provider, choice.model, choice.source])} choice={choice} info={info} bot={bot} hostId={hostId} fail={fail} /> :
-        <div className="set-row">Thinking <span className="set-value">{info.efforts[0] ? effortLabel(info.efforts[0]) : "Automatic"}</span></div>)}
+      {choice && info?.available && <button type="button" className="set-row set-row-link" onClick={() => edit(global)}>
+        <span className="set-label"><span>Reasoning</span>{levelIssue(choice, info, effortLabel) && <small>{levelIssue(choice, info, effortLabel)}</small>}</span>
+        <span className="set-value">{!info.efforts.length ? "Set by the model" : choice.reasoningEffort ? effortLabel(choice.reasoningEffort) : info.defaultEffort ? `Model default · ${effortLabel(info.defaultEffort)}` : "Model default"}</span>
+        <ChevronRight size={16} className="set-chevron" />
+      </button>}
       {page === "general" && supports("fast-mode-v1") && choice && info?.available && (fast?.fast || fast?.ultrafast || speed !== "off") && (
         <SwitchRow label="Fast mode" help={fast?.fast || fast?.ultrafast ? "Uses more of your plan." : "Unavailable for this model."} checked={speed !== "off"} disabled={savingSpeed} onChange={() => {
           setSavingSpeed(true);
@@ -161,7 +131,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       {notifications && <SettingsLink page="quiet" tile="blue" value={quietLabel(notifications.quietHours)} open={open} />}
     </Group> : <>
       {page === "defaults" && !!available.length && <Group title="By task">{available.map(row)}</Group>}
-      <Group title={page === "defaults" ? "By bot" : "Overrides"} footer={page === "defaults" ? "Choose ‘Use the global default’ to remove a model override." : "Chats and bots with their own model keep it."}>
+      <Group title={page === "defaults" ? "By bot" : "Overrides"} footer={page === "defaults" ? "Choose ‘Use global default’ to remove a model override." : "Chats and bots with their own model keep it."}>
         {bots.filter((item) => page === "defaults" || item.id === bot?.id || item.model || item.fastMode).map((item) => row({ scope: "bot", title: item.name, value: item.model, inherited: choice, bot: item,
           help: item.fastMode ? (item.fastMode === "off" ? "Standard speed" : "Fast mode") : undefined }))}
         {page === "general" && available.filter((item) => item.scope === "routines" || item.scope === "subagents").map(row)}
