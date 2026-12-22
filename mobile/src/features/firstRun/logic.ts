@@ -46,7 +46,7 @@ export function openStage(record: FirstRunRecord, host: string | undefined): "ac
 
 /** Only the plain start screens are replaced by resumed setup. A link or notification keeps its route. */
 export function resumesOver(pathname: string): boolean {
-  return pathname === "/" || pathname === "/brief" || pathname === "/conversation" || pathname === "/welcome";
+  return pathname === "/" || pathname === "/face" || pathname === "/brief" || pathname === "/conversation" || pathname === "/welcome";
 }
 
 // ---- The first bot, after device access ----

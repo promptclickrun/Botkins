@@ -1,5 +1,5 @@
 import { MenuView } from "@react-native-menu/menu";
-import { Bell, ChevronsUpDown, CircleCheck, Ellipsis, Inbox, MessageCircle, SquarePen, Users } from "lucide-react-native";
+import { Bell, ChevronsUpDown, CircleCheck, Ellipsis, Inbox, LayoutPanelTop, MessageCircle, SquarePen, Users } from "lucide-react-native";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { usePlaces } from "@/features/all/usePlaces";
 import { isAppTab, visibleTabs } from "@/state/tabs";
@@ -18,16 +18,34 @@ import { hostOfId, unscopeId } from "@/state/unified";
 import { useAppActive } from "@/state/useAppActive";
 import { BotAvatar, Button, Glass, Row, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
 import { inboxHeader } from "../../../../desktop/src/shared/inboxSky";
+import { faceColors } from "../../../../desktop/src/shared/face";
+import { colorOf, lookOf } from "@/data/botLook";
 import { homeBots, pickHomeBot } from "./homeBot";
 import { inboxChatChoices } from "./inbox";
 import { InboxCoast } from "./InboxCoast";
 import { useWorkAccess } from "./useWorkAccess";
 
 type Screen = Prefs["mainChat"];
-const labels = { brief: "Inbox", carousel: "Chat", list: "Bots" };
-const icons = { brief: Inbox, carousel: MessageCircle, list: Users };
+const labels = { face: "Face", brief: "Inbox", carousel: "Chat", list: "Bots" };
+const icons = { face: LayoutPanelTop, brief: Inbox, carousel: MessageCircle, list: Users };
 const dockIcons = { ...PLACE_ICONS, index: MessageCircle, inbox: Inbox, all: Ellipsis };
-const options: Screen[] = ["carousel", "brief", "list"];
+const options: Screen[] = ["face", "carousel", "brief", "list"];
+/** The first-run choice stays between the two views it has always offered. */
+const firstOptions: Screen[] = ["carousel", "brief"];
+
+/** Face: the first bots as bands in their own colors, the way Home shows them (src/features/face). */
+function FacePreview({ bots }: { bots: Bot[] }) {
+  const shown = bots.slice(0, 4);
+  return <View accessible accessibilityLabel="Face preview" style={{ borderRadius: 22, overflow: "hidden", height: 228 }}>
+    {shown.map((item, index) => {
+      const colors = faceColors(lookOf(item), colorOf(item));
+      return <View key={item.id} style={{ flex: index === 0 ? 1.8 : 1, flexDirection: "row", alignItems: "center", paddingLeft: space.md, backgroundColor: colors.fill, overflow: "hidden" }}>
+        <T numberOfLines={1} style={{ flex: 1, color: colors.ink, fontWeight: "800", fontSize: index === 0 ? 26 : 18 }}>{item.name}</T>
+        <BotAvatar bot={item} size={index === 0 ? 96 : 54} still style={{ marginRight: -8 }} />
+      </View>;
+    })}
+  </View>;
+}
 
 // A preview never mounts a real chat, reads messages or creates a Main chat.
 function Preview({ screen, bots, bot }: { screen: Screen; bots: Bot[]; bot?: Bot }) {
@@ -121,7 +139,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
           <T center variant="title1" accessibilityRole="header">{first ? "Where should Botkins open?" : "Start screen"}</T>
           <T center color="muted" variant="subhead">{first ? "Try both views. You can change this later in Settings › Appearance." : "Choose what opens on this phone."}</T>
           <View style={{ flexDirection: stack ? "column" : "row", padding: 4, borderRadius: 26, backgroundColor: colors.sunken }}>
-            {options.slice(0, first ? 2 : 3).map(value => {
+            {(first ? firstOptions : options).map(value => {
               const Icon = icons[value];
               return <Tap key={value} accessibilityRole="tab" accessibilityLabel={labels[value]} accessibilityState={{ selected: screen === value }}
                 hitSlop={0} onPress={() => choose(value)} style={{ flex: stack ? undefined : 1, flexDirection: "row", justifyContent: "center", alignItems: "center", minHeight: 44, borderRadius: 22, gap: 5, backgroundColor: screen === value ? colors.surface : undefined }}>
@@ -129,7 +147,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
               </Tap>;
             })}
           </View>
-          <Preview screen={screen} bot={bot} bots={screen === "list" ? homeBots(bots) : choices} />
+          {screen === "face" ? <FacePreview bots={homeBots(bots, access)} /> : <Preview screen={screen} bot={bot} bots={screen === "list" ? homeBots(bots) : choices} />}
           {screen === "carousel" ? <>
             <MenuView isAnchoredToRight actions={[{ id: "primary", title: "Primary bot", state: !target && followPrimary ? "on" : "off" },
               { id: "last", title: "Last used", state: !target && !followPrimary ? "on" : "off" },
@@ -148,7 +166,7 @@ function StartPicker({ first, close, onShow }: { first?: boolean; close: () => v
               </View>
             </MenuView>
             {!canSave && <T variant="footnote" color="muted">Choose an available bot or wait for your computer to connect.</T>}
-          </> : <T center variant="footnote" color="muted">{screen === "brief" ? "See updates and what needs your attention." : "See all your bots in one list."}</T>}
+          </> : <T center variant="footnote" color="muted">{screen === "face" ? "See your whole team at a glance. Tap a bot to talk." : screen === "brief" ? "See updates and what needs your attention." : "See all your bots in one list."}</T>}
           <Button wide size="lg" wrapLabel title={first ? "Set as default" : "Save changes"} onPress={save} disabled={!canSave} style={{ borderRadius: 30 }} />
           <Button wide variant="ghost" wrapLabel title={first ? "Keep current setting" : "Cancel"} onPress={close} />
         </ScrollView>

@@ -69,7 +69,7 @@ test("a legacy start preference skips the prompt, including explicitly saved Inb
   assert.equal(locked.usePrefsReady.getState(), false);
 });
 
-test("new phones open the primary Main directly, and browsing never overwrites that choice", async () => {
+test("new phones open Face, and browsing never overwrites the primary choice", async () => {
   const prefs = preferences(null);
   await prefs.loadPrefs();
   prefs.setPrefs({ haptics: false });
@@ -77,10 +77,12 @@ test("new phones open the primary Main directly, and browsing never overwrites t
   const again = prefs.restart();
   await again.loadPrefs();
   const saved = again.usePrefs.getState();
-  assert.equal(saved.mainChat, "carousel");
+  assert.equal(saved.mainChat, "face");
   assert.equal(saved.startPromptSeen, true);
-  assert.equal(homeSelection(saved), "primary");
-  browseHome("b", homeSelection(saved), again.setPrefs);
+  // Chosen later, Chat still opens the primary bot's Main.
+  const chat = { ...saved, mainChat: "carousel" as const };
+  assert.equal(homeSelection(chat), "primary");
+  browseHome("b", homeSelection(chat), again.setPrefs);
   assert.equal(useApp.getState().browsingHome, "b");
   assert.equal(again.usePrefs.getState().homeBot, null);
   useApp.setState({ browsingHome: undefined });
@@ -103,6 +105,7 @@ async function picker(prefs: ReturnType<typeof preferences>, settings = false) {
     "@/state/hooks": { useBots: () => bots, useBot: (id: string) => bots.find(b => b.id === id) },
     "@/state/prefs": prefs, "@/state/useAppActive": { useAppActive: () => true },
     "@/features/settings/changes": { changeAppearance: prefs.setPrefs },
+    "@/data/botLook": { lookOf: () => ({ head: "orbit", palette: "original" }), colorOf: () => "#7ba6ff" },
     "./InboxCoast": { InboxCoast: "Coast" }, "./useWorkAccess": { useWorkAccess: () => () => viewer },
     "@/ui": { BotAvatar: "Face", Button: "Button", Glass: "Glass", Row: "Row", space: {}, T: "T", Tap: "Tap", tint: () => "highlight", useMotion: () => false, useTheme: () => ({ colors: {} }) },
   });

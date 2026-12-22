@@ -1,0 +1,132 @@
+// Face Home on the phone (src/features/face/FaceHome.tsx): the roster keeps the person's order and
+// each bot's band color, a tap opens that bot's Main chat, a hold reaches its menu, and the menu
+// button opens the five places. Faces stay still, as in every list.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { act, createElement as el } from "react";
+import { faceColors, faceStatus } from "../../desktop/src/shared/face";
+import { mount, phoneModule } from "./render-phone";
+
+const bots = [
+  { id: "a", name: "Glory", look: { head: "mallow", palette: "original" } },
+  { id: "b", name: "Orbit", look: { head: "orbit", palette: "original" } },
+  { id: "c", name: "Clover", look: { head: "clover", palette: "original" } },
+];
+
+function load(options: { motion?: boolean; bots?: typeof bots } = {}) {
+  const calls: string[] = [];
+  const passthrough = (name: string) => (props: Record<string, unknown>) => el(name, props, props.children as never);
+  const chain = { delay: () => chain, duration: () => chain, easing: () => chain };
+  const { default: FaceHome } = phoneModule("../src/features/face/FaceHome", {
+    "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
+    "expo-font": { useFonts: () => [true] },
+    "expo-router": { router: { push: (path: string) => calls.push("push " + path) } },
+    "lucide-react-native": { Menu: "MenuIcon" },
+    "react-native": {
+      ScrollView: passthrough("ScrollView"), View: passthrough("View"),
+      useWindowDimensions: () => ({ width: 390, height: 844 }),
+    },
+    "react-native-reanimated": {
+      __esModule: true, default: { View: passthrough("AnimatedView") }, FadeInDown: chain,
+      Easing: { bezier: () => (t: number) => t }, runOnJS: (fn: () => void) => fn,
+      useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (value: number) => value,
+    },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 47, left: 0, right: 0, bottom: 34 }) },
+    "@/features/home/BotBoard": { BotMenu: ({ bot, children }: { bot: { id: string }; children: never }) => el("BotMenu", { botId: bot.id }, children) },
+    "@/features/home/homeBot": { homeBots: (list: typeof bots) => list },
+    "@/features/home/useWorkAccess": { useWorkAccess: () => ({}) },
+    "@/features/chat/unread": { botUnreadChats: (_: unknown, id: string) => (id === "b" ? [{}, {}] : []) },
+    "@/state/hooks": { useBots: () => options.bots ?? bots, useChats: () => [], useBotActivity: (id: string) => (id === "c" ? "working" : "idle") },
+    "@/state/homeTarget": {
+      browseHome: (id: string) => calls.push("home " + id),
+      homeSelection: () => ({}),
+    },
+    "@/state/prefs": { setPrefs: () => {}, usePrefs: { getState: () => ({}) } },
+    "@/data/botLook": { lookOf: (bot: { look: unknown }) => bot.look, colorOf: () => "#888888" },
+    "@/ui": {
+      BotAvatar: "BotAvatar", T: "T", useMotion: () => options.motion ?? false,
+      IconButton: "IconButton", Tap: passthrough("Tap"),
+    },
+    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
+  });
+  return { FaceHome, calls };
+}
+
+test("Face Home shows the team in order, in each bot's band, with still faces and one state each", async (t) => {
+  const { FaceHome } = load();
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const taps = tree.findAllByType("Tap" as never);
+  const working = faceStatus("working", 0, undefined, 0).label;
+  assert.deepEqual(taps.map((tap) => tap.props.accessibilityLabel), ["Glory, Asleep", "Orbit, 2 new answers", "Clover, " + working]);
+  assert.equal(taps[0].props.style.backgroundColor, faceColors({ head: "mallow", palette: "original" }, "#888888").fill);
+  assert.notEqual(taps[0].props.style.backgroundColor, taps[1].props.style.backgroundColor);
+  const avatars = tree.findAllByType("BotAvatar" as never);
+  assert.equal(avatars.length, 3);
+  assert.ok(avatars.every((avatar) => avatar.props.still === true), "faces in the roster do not animate");
+  assert.deepEqual(tree.findAllByType("BotMenu" as never).map((menu) => menu.props.botId), ["a", "b", "c"], "holding any band reaches its bot's menu");
+  for (const tap of taps) assert.ok(tap.props.accessibilityHint?.includes("Hold"));
+});
+
+test("tapping a band opens that bot's Main chat; Reduce Motion skips the growing band", async (t) => {
+  const { FaceHome, calls } = load({ motion: false });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const taps = screen.root.root.findAllByType("Tap" as never);
+  await act(async () => taps[1].props.onPress());
+  assert.deepEqual(calls, ["home b", "push /main"]);
+});
+
+test("the menu button opens the five places and closes again", async (t) => {
+  const { FaceHome } = load();
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const button = tree.findAllByType("IconButton" as never).find((node) => node.props.label === "Menu")!;
+  assert.ok(button.props.size >= 44, "the menu button is a full touch target");
+  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
+  await act(async () => button.props.onPress());
+  assert.equal(tree.findByType("FaceMenu" as never).props.visible, true);
+  await act(async () => tree.findByType("FaceMenu" as never).props.close());
+  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
+});
+
+test("Face is the phone's start screen unless the person chose another", () => {
+  const { readPrefs, startPath } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
+  assert.equal(startPath({ mainChat: "face" }), "/face");
+  assert.equal(startPath({ mainChat: "brief" }), "/brief");
+  assert.equal(readPrefs({}).mainChat, "face");
+  assert.equal(readPrefs({ mainChat: "brief" }).mainChat, "brief");
+  assert.equal(readPrefs({ mainChat: "carousel" }).mainChat, "carousel");
+  assert.equal(readPrefs({ mainChat: "face" }).mainChat, "face");
+});
+
+test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
+  const opened: string[] = [];
+  const load = (places: string[], bots = true) => phoneModule("../src/features/face/FaceMenu", {
+    "expo-router": { router: { push: (path: string) => opened.push(path) } },
+    "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
+    "react-native": { Modal: "Modal", ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
+    "@/features/all/open": { openAllBots: () => opened.push("all bots"), openPlace: (id: string) => opened.push("place " + id) },
+    "@/features/all/usePlaces": { usePlaces: () => places },
+    "@/state/hooks": { useCan: () => bots },
+    "@/ui": { Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
+  }).FaceMenu;
+  let closed = 0;
+  const FaceMenu = load(["chats", "routines", "market", "projects"]);
+  const screen = await mount(el(FaceMenu, { visible: true, close: () => closed++ }));
+  t.after(screen.unmount);
+  const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
+  assert.deepEqual(rows().map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
+  for (const row of rows()) await act(async () => row.props.onPress());
+  assert.deepEqual(opened, ["all bots", "place chats", "place routines", "place market", "/settings"]);
+  assert.equal(closed, 5, "choosing a place closes the menu");
+
+  const Limited = load(["chats"], false);
+  const limited = await mount(el(Limited, { visible: true, close: () => {} }));
+  t.after(limited.unmount);
+  const labels = limited.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem").map((row) => row.props.accessibilityLabel);
+  assert.deepEqual(labels, ["Channels", "Settings"], "a member without those places sees only what they can open; Settings is always there");
+});

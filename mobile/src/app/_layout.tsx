@@ -263,6 +263,8 @@ export default function RootLayout() {
               <Stack.Screen name="place/[id]" options={destination} />
               <Stack.Screen name="inbox-update" options={half} />
               {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
+              {/* Face Home, the roster of bots (src/features/face). A chat opens over it as /main. */}
+              <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
@@ -493,7 +495,7 @@ export default function RootLayout() {
           </Stack>
           </DecisionBackdrop>
           </EdgeSwipeHost></DrawerMotion>
-          {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
+          {cover === "off" && (pathname === "/brief" || pathname === "/conversation" || pathname === "/face") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
           <ScreenShareBar />
           <ToastHost />
           </WindowRegion.Provider>

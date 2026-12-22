@@ -68,8 +68,8 @@ export type Prefs = {
   inboxDismissed?: { day: number; refs: string[] };
   /** The name under the bot on the first tab stays on show. Off, it shows while the person changes bots there and fades soon after (Settings › Appearance). */
   nameTag: boolean;
-  /** The chosen start screen, stored under the original Main chat key. */
-  mainChat: "brief" | "carousel" | "list";
+  /** The chosen start screen, stored under the original Main chat key. Face (src/features/face) for anyone who hasn't chosen. */
+  mainChat: "face" | "brief" | "carousel" | "list";
   startPromptSeen: boolean;
   startPrimary: boolean;
   startBot: StartBot | null;
@@ -107,7 +107,7 @@ export type Prefs = {
 export type AutomationsView = "routines" | "workflows";
 export type PanelPin = { spaceId: string; panelId: string };
 export const INBOX_CLEAR_LIMIT = 400;
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "carousel", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], bar: USUAL_BAR, barLayout: [], allOrder: [], allHidden: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], nameTag: true, mainChat: "face", startPromptSeen: true, startPrimary: true, startBot: null, openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, automationsDefault: "routines", watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -177,7 +177,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
       ? { day: dismissed.day, refs: fingerprints(dismissed.refs) } : undefined,
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     nameTag: typeof saved.nameTag === "boolean" ? saved.nameTag : defaults.nameTag,
-    mainChat: saved.mainChat === "brief" || saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
+    mainChat: saved.mainChat === "face" || saved.mainChat === "brief" || saved.mainChat === "list" || saved.mainChat === "carousel" ? saved.mainChat : defaults.mainChat,
     // A previously selected Chat without a named bot meant "Last used".
     startPrimary: !startBot && (saved.startPrimary === true || (saved.startPrimary === undefined && !saved.mainChat && !isId(saved.homeBot))),
     // Older builds serialized Inbox even when the person saved unrelated settings.
@@ -211,7 +211,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
 }
 
 export function startPath({ mainChat }: Pick<Prefs, "mainChat">) {
-  return mainChat === "brief" ? "/brief" : "/conversation";
+  return mainChat === "face" ? "/face" : mainChat === "brief" ? "/brief" : "/conversation";
 }
 
 export async function loadPrefs() {
