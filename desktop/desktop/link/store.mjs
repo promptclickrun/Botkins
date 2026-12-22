@@ -139,6 +139,8 @@ export class LinkStore {
           // A device paired before kinds were kept has none: it gets the one its platform makes it.
           devices: Array.isArray(saved.devices) ? saved.devices.filter((d) => d?.id && d.publicKey).map((d) => ({ ...d, kind: deviceKind(d.kind, d.platform), ...(typeof d.memberId === "string" && d.memberId ? { memberId: d.memberId } : {}) })) : [],
           looks: saved.looks && typeof saved.looks === "object" ? saved.looks : {},
+          // What bots had before their retired characters were replaced (syncLooks). Nothing draws it.
+          ...(saved.oldLooks && typeof saved.oldLooks === "object" && { oldLooks: saved.oldLooks }),
           screen: SCREEN_MODES.includes(saved.screen) ? saved.screen : "off",
           // The phone that last set the level from afar (a headless host), or nothing when it was set here.
           screenSetBy: setBy(saved.screenSetBy),
@@ -228,7 +230,7 @@ export class LinkStore {
   save() {
     // A store that couldn't open its key never overwrites the file it failed to read.
     if (this.data.locked) return;
-    const { keys, serverId, port, enabled, name, devices, looks, screen, screenSetBy, relay, push, sources, profiles, team } = this.data;
+    const { keys, serverId, port, enabled, name, devices, looks, oldLooks, screen, screenSetBy, relay, push, sources, profiles, team } = this.data;
     const secret = b64u(keys.privateKey);
     const body = {
       version: 1,
@@ -241,6 +243,7 @@ export class LinkStore {
       name,
       devices,
       looks,
+      ...(oldLooks && { oldLooks }),
       screen,
       ...(screenSetBy && { screenSetBy }),
       push,

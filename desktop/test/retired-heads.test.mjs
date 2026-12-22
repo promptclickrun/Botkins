@@ -73,6 +73,11 @@ test("a retired id from an older app, file or link is mapped, never refused", (t
   assert.deepEqual(store.data.oldLooks.old, sent);
   store.syncLooks(["old"]);
   assert.deepEqual(store.data.looks.old, drawn);
+  // Both survive a restart, and later saves.
+  new LinkStore(dir).setLook("new", drawn);
+  const reopened = new LinkStore(dir);
+  assert.deepEqual(reopened.data.looks.old, drawn);
+  assert.deepEqual(reopened.data.oldLooks.old, sent);
 
   const gadget = botkinRenderer();
   assert.equal(gadget.lookId(sent), gadget.lookId(drawn));
