@@ -80,6 +80,8 @@ type Chrome = {
   dismiss?: RefObject<(() => void) | null>;
   draft?: StoreApi<string>;
   bannerOffset?: SharedValue<number>;
+  /** Glass around the buttons only, as on the landing chat. Every chat on iPhone Duo uses it. */
+  floating?: boolean;
 };
 
 /** Pages, Inbox and split Threads keep their own navigation and never change the startup bot. */
@@ -118,7 +120,7 @@ type Phase = "closed" | "opening" | "open" | "closing";
 type Props = Chrome & HomeBar & { home?: boolean };
 const face = 34;
 
-export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, onMove, free, back, status, state, docked, active = true, leading, extraLeading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos, agents }: Props) {
+export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick, home, floating = home, onMove, free, back, status, state, docked, active = true, leading, extraLeading, expand, meter, goal, views, menu, onHeight, dismiss, draft, bannerOffset, todos, agents }: Props) {
   const focused = useIsFocused();
   const shown = useOnShow(focused && active);
   const visible = useAppActive(shown && focused && active);
@@ -242,10 +244,10 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
   const pick = useCallback((id: string) => settle(false, id), [settle]);
   const rail = { bots, chosen, width, onMove, free, onPreview: setPreview, onBusy: setBusy, onPick: pick, hiddenId: open ? undefined : bot?.id };
   const subtitle = bot?.id === chosen ? status ?? "Main chat" : bot?.role;
-  // The landing chat leaves its portrait and name on the canvas. Only the
+  // A floating header leaves the portrait and name on the canvas. Only the
   // controls get glass. Keep the exact same gesture surface and flight origin.
-  const Header = home ? View : Glass;
-  const Controls = home ? Glass : View;
+  const Header = floating ? View : Glass;
+  const Controls = floating ? Glass : View;
   return (
     <View pointerEvents="box-none" style={{ marginHorizontal: space.sm, height: height + (mounted ? STRIP.face : 0), zIndex: 2 }}
       onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>
@@ -260,7 +262,7 @@ export const BotChatHeader = memo(function BotChatHeader({ bots, chosen, onPick,
         onHeight?.(next);
       }}>
         <Header style={{ flexDirection: "row", alignItems: "center", minHeight: 50, borderRadius: radius.pill, paddingHorizontal: space.xs }}>
-          {home && left ? <Glass style={{ borderRadius: radius.pill }}>{left}</Glass> : left}
+          {floating && left ? <Glass style={{ flexDirection: "row", borderRadius: radius.pill }}>{left}</Glass> : left}
           <GestureDetector gesture={gesture}>
             <View collapsable={false} accessible accessibilityRole="button" accessibilityLabel={`${bot?.name}, ${subtitle ?? ""}, bot page`}
               accessibilityActions={[{ name: "activate" }]} onAccessibilityAction={profile}

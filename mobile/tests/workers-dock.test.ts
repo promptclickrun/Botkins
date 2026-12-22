@@ -834,7 +834,7 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     "./rail": { addRef: (list: unknown[], ref: unknown) => [...list, ref], MAX_RAIL_REFS: 12, refKey: () => "", refLabel: () => "" },
     "./native": { documentPickerModule: () => null, imagePickerModule: () => null, NEEDS_UPDATE: "" },
     // The paste package (expo-paste-input) and the clipboard need native code: stand-ins that pass the field through.
-    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children, useClipboardImage: () => false, clipboardAttachment: async () => ({ error: "" }) },
+    "./pasteInput": { PasteWrap: (p: { children?: unknown }) => p.children },
     "./Suggestions": {
       botOptions: () => [],
       findTrigger: () => null,

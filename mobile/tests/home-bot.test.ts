@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edgeRoom, faceScale, faceShown, frostUnder, indexAt, middleOf, offsetOf, STRIP, headerSlots, finishPull } from "../src/features/home/strip";
-import { chatDockRoom, phoneDockMetrics } from "../src/ui/shape";
+import { chatDockRoom, dockGap, phoneDockMetrics } from "../src/ui/shape";
 
 test("the bot in the middle of the row is the one on show, whatever the row's width", () => {
   for (const width of [139, 281, 290, 328]) {
@@ -70,6 +70,9 @@ test("the message box leaves the tab bar's room once, and only the home indicato
   assert.equal(chatDockRoom({ bottom: 85, tabRoom: 64, pane: true, nativeTabInset: true, pad: 8 }), 85);
   // With the bar in the side rail there is no bar's room, and the safe area is the home indicator's.
   assert.equal(chatDockRoom({ bottom: 21, tabRoom: 0, pane: true, nativeTabInset: true, pad: 8 }), 21);
+  // Beside the Duo's rail the box ends level with the rail's tabs, 24 points up, in a tab and on a page.
+  for (const pane of [true, false]) for (const bottom of [0, 21, 34])
+    assert.equal(chatDockRoom({ bottom, tabRoom: 0, pane, nativeTabInset: true, pad: 8, rail: true }) + dockGap(pane, 8), 24);
   // Elsewhere the safe area is the screen's own, and the bar's room is added to it.
   assert.equal(chatDockRoom({ bottom: 24, tabRoom: 96, pane: true, nativeTabInset: false, pad: 8 }), 120);
   // On a page the box's own padding sits inside the home indicator's room: it rests 34 points up, not 42.
@@ -143,7 +146,6 @@ test("a short drag never changes state and cancellation restores the starting po
 
 test("the row sits as close to the top as is safe on every phone, and the message box close to the bottom", async () => {
   const { rowTop, rowTopGap } = await import("../src/features/home/strip");
-  const { dockGap } = await import("../src/ui/shape");
   // The safe area already clears the Dynamic Island (59), the notch (47), an Android status bar (24, 48).
   for (const top of [59, 62, 47, 50, 24, 48]) {
     assert.equal(rowTop(top), top + 2, "2 points under the safe area at " + top);

@@ -5,8 +5,8 @@
 //
 // What the system hands over: the package `expo-paste-input` reports a paste as text, as pictures
 // (still images, GIFs and WebP, saved as temporary files) or as "unsupported". It reports no video,
-// audio or document, so those cannot be pasted into the field itself; "Paste" in the attach menu
-// (`expo-clipboard`) covers a picture on the clipboard, and Choose files covers the rest.
+// audio or document, so those cannot be pasted into the field itself; Files in the attach menu
+// covers them.
 
 /** What `expo-paste-input`'s `onPaste` gives (its `PasteEventPayload`). */
 export type PastePayload = { type: "text"; value: string } | { type: "images"; uris: string[] } | { type: "unsupported" };
@@ -60,30 +60,4 @@ export function pastedFiles(payload: PastePayload | null | undefined, sizeOf: (u
     out.push({ name: pastedPictureName(uri, out.length, now), uri, size: sizeOf(uri), kind: "image" });
   }
   return out;
-}
-
-/** A picture on the clipboard as `expo-clipboard` gives it: a data address of base64 text. */
-export interface ClipboardPicture {
-  data: string;
-  size?: { width: number; height: number };
-}
-
-export const NO_PICTURE = "There's no picture on the clipboard.";
-
-/**
- * What to write to a file from the clipboard's picture: its base64 text and a name, or the words
- * for why there is nothing to attach.
- */
-export function clipboardPicture(picture: ClipboardPicture | null | undefined, now: Date = new Date()): { base64: string; name: string } | { error: string } {
-  const data = typeof picture?.data === "string" ? picture.data : "";
-  const comma = data.indexOf(",");
-  const base64 = data.startsWith("data:") && comma > 0 ? data.slice(comma + 1) : data;
-  if (!base64 || !/^[A-Za-z0-9+/\s]+={0,2}\s*$/.test(base64)) return { error: NO_PICTURE };
-  const kind = /^data:image\/([a-z0-9.+-]+)/i.exec(data)?.[1]?.toLowerCase();
-  return { base64: base64.replace(/\s+/g, ""), name: "Pasted image " + stamp(now) + "." + (kind === "jpeg" ? "jpg" : kind && ENDINGS.has(kind) ? kind : "png") };
-}
-
-/** Whether "Paste" shows in the attach menu: the clipboard holds a picture and files may be attached. */
-export function showPasteRow(hasPicture: boolean, attachBlocked: string | null): boolean {
-  return hasPicture && !attachBlocked;
 }
