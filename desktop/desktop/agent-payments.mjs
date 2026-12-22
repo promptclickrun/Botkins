@@ -1063,7 +1063,9 @@ export class AgentPayments {
   async #fill(state, { tabId, browser, submit = false }, selected) {
     this.#check(state);
     if (state.localCard && !selected) throw new Error("Approve this order in Wallet.");
-    if ((!state.manual && !state.reviewed) || (submit && state.intent !== "purchase")) throw new Error("This operation requires explicit owner review and Link approval.");
+    // Approving in Link is the owner's review, with or without the chat card.
+    const linkApproved = !state.acp && !state.localCard && state.approval === "approved";
+    if ((!state.manual && !state.reviewed && !linkApproved) || (submit && state.intent !== "purchase")) throw new Error("This operation requires explicit owner review and Link approval.");
     if (state.filling || state.dispatched) throw new Error("This payment request is already in use.");
     if (state.acp) {
       if (!submit || tabId != null || browser != null) throw new Error("Use payment_status to resume a reviewed ACP order.");

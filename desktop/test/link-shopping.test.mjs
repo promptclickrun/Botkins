@@ -1454,6 +1454,19 @@ test("callback only wakes a matching poll to re-read Link; a callback is never a
   assert.equal(f.wallet.notifySpendRequestChanged(f.spend.id), false);
 });
 
+test('#1291 approving in Link alone lets payment_fill place the order', realCheckout, async t => {
+  const { f, buy, counts, tools, tabId } = await browserCheckout(t, 'Link', true);
+  const purchase = buy();
+  await waitForReview(f, purchase);
+  f.spend.status = 'approved';
+  const approved = JSON.parse(await purchase);
+  assert.equal(approved.status, 'approved', JSON.stringify(approved));
+  assert.equal(counts.submissions, 0);
+  const result = JSON.parse(await tools.payment_fill({ handle: approved.handle, tabId, submit: true }));
+  assert.equal(result.ordered, true, JSON.stringify(result));
+  assert.equal(counts.submissions, 1);
+});
+
 for (const [name, summary, ordered] of [
   ['a matching item count', 'Subtotal (2 items) $30.00', true],
   ['a different item count', 'Subtotal (3 items) $30.00', false],
