@@ -107,28 +107,28 @@ test("Marketplace top-level categories lead with Bots, Apps, Skills and group Pl
   const settings = marketCategories({ includeDiscover: false, canReadSkills: true, recipesAllowed: true });
   assert.deepEqual(
     settings.primary.map((item) => [item.value, item.label]),
-    [["agents", "Bots"], ["apps", "Apps"], ["skills", "Skills"]],
+    [["agents", "Bots"], ["skills", "Skills"], ["apps", "Apps"], ["plugins", "Plugins"]],
   );
   assert.deepEqual(
     settings.more.map((item) => [item.value, item.label]),
-    [["plugins", "Plugins"], ["recipes", "Recipes"], ["pi", "Pi packages"]],
+    [["recipes", "Recipes"], ["pi", "Pi packages"]],
   );
 
   const page = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true, personalitiesAllowed: true });
   assert.deepEqual(
     page.primary.map((item) => [item.value, item.label]),
-    [["home", "Discover"], ["agents", "Bots"], ["personalities", "Personalities"], ["apps", "Apps"], ["skills", "Skills"]],
+    [["home", "Discover"], ["agents", "Bots"], ["skills", "Skills"], ["apps", "Apps"], ["plugins", "Plugins"]],
   );
   assert.deepEqual(
     page.more.map((item) => item.value),
-    ["plugins", "recipes", "pi"],
+    ["personalities", "recipes", "pi"],
   );
 
   const restricted = marketCategories({ includeDiscover: false, canReadSkills: false, recipesAllowed: true });
-  assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps"]);
-  assert.deepEqual(restricted.more.map((item) => item.value), ["plugins", "pi"]);
+  assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps", "plugins"]);
+  assert.deepEqual(restricted.more.map((item) => item.value), ["pi"]);
 
-  assert.equal(isMoreMarketView("plugins"), true);
+  assert.equal(isMoreMarketView("plugins"), false);
   assert.equal(isMoreMarketView("recipes"), true);
   assert.equal(isMoreMarketView("pi"), true);
   assert.equal(isMoreMarketView("agents"), false);
@@ -137,7 +137,7 @@ test("Marketplace top-level categories lead with Bots, Apps, Skills and group Pl
   assert.equal(isMoreMarketView("home"), false);
 
   assert.equal(moreMarketLabel("apps", settings.more), "More");
-  assert.equal(moreMarketLabel("plugins", settings.more), "Plugins");
+  assert.equal(moreMarketLabel("pi", settings.more), "Pi packages");
   assert.equal(moreMarketLabel("recipes", settings.more), "Recipes");
   assert.equal(moreMarketLabel("pi", settings.more), "Pi packages");
 });

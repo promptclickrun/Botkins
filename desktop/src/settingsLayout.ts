@@ -4,6 +4,8 @@
 //
 // Top-level entries and drill-downs use stable ids, independent of the words on the screen.
 
+import { CONTROLS } from "./settingsControls.ts";
+
 export type SectionId =
   | "overview"
   | "history"
@@ -145,7 +147,7 @@ export function parentOf(id: SectionId): SectionId {
 /** Search public labels only, never profile data, secrets or the contents of a form. */
 export function searchText(id: SectionId): string {
   const s = SECTION_TEXT[id];
-  return (s.label + " " + (s.words ?? "") + " " + (id === parentOf(id) ? "" : SECTION_TEXT[parentOf(id)].label)).toLowerCase();
+  return (s.label + " " + (s.words ?? "") + " " + (CONTROLS[id]?.join(" ") ?? "") + " " + (id === parentOf(id) ? "" : SECTION_TEXT[parentOf(id)].label)).toLowerCase();
 }
 
 /** Whether a page answers to a search: every word typed is in its text. Every page answers to an empty one. */
@@ -160,7 +162,7 @@ export function searchPages(query: string, allowed: SectionId[]): SectionId[] {
   const rank = (id: SectionId) => {
     const label = SECTION_TEXT[id].label.toLowerCase();
     if (label === q) return 0;
-    if (label.includes(q)) return 1;
+    if (label.includes(q) || CONTROLS[id]?.some((name) => name.toLowerCase() === q)) return 1;
     return SECTION_TEXT[id].words?.includes(q) ? 2 : 3;
   };
   return GROUPS.flatMap(({ ids }) => ids.flatMap((id) => [id, ...(CHILDREN[id] ?? [])]))

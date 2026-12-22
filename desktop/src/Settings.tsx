@@ -53,6 +53,7 @@ import ProviderLimits from "./ProviderLimits";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import "./settings.css";
 import "./settingsStudy.css";
+import "./settingsFace.css";
 
 const api = window.botkins;
 
