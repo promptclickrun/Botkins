@@ -300,7 +300,7 @@ export async function installNavigationGuard(cdp, sessionId, { lookup = dnsLooku
                 reason,
               };
               // Still block the request. A background lookup must not mask a later navigation.
-              if (guard.cardFillOnly && (resourceType === 'XHR' || resourceType === 'Fetch') &&
+              if (guard.cardFillOnly && ['XHR', 'Fetch', 'Ping'].includes(resourceType) &&
                   !carriesSecret(url, guard.secrets) && !carriesSecret(request.postData, guard.secrets)) {
                 guard.backgroundRequestBlocked = true;
               } else if (!guard.blocked) {

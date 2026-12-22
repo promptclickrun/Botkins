@@ -108,7 +108,7 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
       const box = node.getBoundingClientRect();
       if (['hidden','clip'].includes(css.overflowX) && (box.width === 0 || r.left >= box.right || r.right <= box.left)) return false;
       if (node !== doc.body && node !== doc.documentElement && /auto|scroll/.test(css.overflowY) &&
-          node.scrollHeight > node.clientHeight && box.height > 0) r = box;
+          node.scrollHeight > node.clientHeight && box.height > 0) r = { left: r.left, right: r.right, top: box.top, bottom: box.bottom };
       else if (['hidden','clip'].includes(css.overflowY) && (box.height === 0 || r.top >= box.bottom || r.bottom <= box.top)) return false;
     }
     return !(r.right + scrollX <= 0 || r.bottom + scrollY <= 0 ||
