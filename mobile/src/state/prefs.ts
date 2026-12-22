@@ -52,6 +52,7 @@ export type Prefs = {
   homeBot: string | null;
   /** Display order for each person and computer, or their unified view. */
   carouselOrders: Record<string, string[]>;
+  /** The order of the old Inbox's bots. Nothing reads it; it is kept because every save writes these choices whole. */
   inboxOrders: Record<string, string[]>;
   /** Local, viewer-scoped event fingerprints. Clearing an update never changes its source. */
   inboxCleared: string[];

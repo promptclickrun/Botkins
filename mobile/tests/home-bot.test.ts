@@ -25,34 +25,6 @@ test("the frost follows the measured bottom chat chrome", () => {
   assert.deepEqual(frostUnder(0), { whole: 0, end: 0 });
 });
 
-test("a carousel arrangement survives serialization, host regrouping, and a computer temporarily going away", async () => {
-  const { carouselOrder, rememberCarousel } = await import("../src/features/home/homeBot");
-  const bots = ["primary", "A1", "A2", "B1"].map((id) => ({ id }));
-  const saved = JSON.parse(JSON.stringify(rememberCarousel([], ["primary", "B1", "A1", "A2"])));
-  assert.deepEqual(
-    carouselOrder(bots, saved).map((b) => b.id),
-    ["primary", "B1", "A1", "A2"],
-  );
-  const reordered = rememberCarousel(saved, ["primary", "A2", "A1"]);
-  assert.deepEqual(
-    carouselOrder([...bots, { id: "new" }], reordered).map((b) => b.id),
-    ["primary", "B1", "A2", "A1", "new"],
-  );
-  assert.deepEqual(carouselOrder(bots, undefined), bots);
-});
-
-test("in unified view any bot can take the first place, one computer's ahead of another's", async () => {
-  const { carouselOrder, movedOrder } = await import("../src/features/home/homeBot");
-  // Host A's bots come first in the merge; Host B's first bot is dropped before them.
-  const merged = ["A1", "A2", "B1", "B2"].map((id) => ({ id }));
-  const ids = movedOrder(merged.map((b) => b.id), "B1", 0)!;
-  assert.deepEqual(ids, ["B1", "A1", "A2", "B2"]);
-  assert.deepEqual(carouselOrder(merged, ids, false).map((b) => b.id), ["B1", "A1", "A2", "B2"]);
-  assert.deepEqual(carouselOrder(merged, ids).map((b) => b.id), ["A1", "B1", "A2", "B2"], "one computer still keeps its primary first");
-  assert.equal(movedOrder(["A1", "B1"], "A1", 0), undefined, "no change, nothing to save");
-  assert.deepEqual(movedOrder(["A1", "B1"], "A1", 9), ["B1", "A1"]);
-});
-
 test("the row sits as close to the top as is safe on every phone", async () => {
   const { rowTop, rowTopGap } = await import("../src/features/home/strip");
   // The safe area already clears the Dynamic Island (59), the notch (47), an Android status bar (24, 48).

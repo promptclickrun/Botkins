@@ -94,11 +94,10 @@ export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
     color: brand.fern,
     labels: { read: "While open", interact: "Always" },
     says: {
-      off: "Location is off for bots and Inbox weather",
-      read: "Bots and Inbox weather can use location while Botkins is open",
+      off: "Location is off for bots",
+      read: "Bots can use location while Botkins is open",
       interact: "Bots can get your precise location, even with Botkins in the background",
     },
-    note: "Weather sends a nearby station’s coordinates to the US National Weather Service, or a station ID to Bright Sky outside the US or during outages. Neither receives your phone’s coordinates.",
     check: (level) => locationAccess(level),
     ask: (level) => askLocation(level),
   },

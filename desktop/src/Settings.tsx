@@ -31,7 +31,7 @@ import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
-import InstalledPi from "./InstalledPi";
+import PiPackages from "./PiPackages";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -316,7 +316,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                   persist={state.settings.nativeBrowserPersist !== false}
                 />
               </div>
-              {teamCan(state, "plugins") && <InstalledPi key={host} state={state} />}
+              {teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
               {supports("claude-artifacts-v1") && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}

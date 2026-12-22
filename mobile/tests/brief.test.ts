@@ -109,7 +109,7 @@ test("a secondary computer's worktree and last speaker don't claim the primary c
   assert.equal(result.resume?.id, "chat");
 });
 
-function screens(pool = [], inboxPinView = "half") {
+function screens(pool = []) {
   const usePrefs = create(() => ({ backdrop: "clean", inboxOrders: {}, inboxCleared: [] }));
   const prefs = { usePrefs, setPrefs: usePrefs.setState, INBOX_CLEAR_LIMIT: 400 };
   const opened: unknown[] = [];
@@ -122,7 +122,7 @@ function screens(pool = [], inboxPinView = "half") {
     DecisionModal: ({ children, actions, ...props }) => el("DecisionModal", props, children, actions),
   }, { get: (o, key) => key in o ? o[key] : String(key) });
   const imports = {
-    "./InboxAlarms": { InboxAlarms: () => null }, "@/features/bots/FaceScroll": {},
+    "@/features/bots/FaceScroll": {},
     "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
     "expo-router": { router: { push: open }, useIsFocused: () => true },
     "@/state/useAppActive": { useAppActive: enabled => enabled },
@@ -131,27 +131,17 @@ function screens(pool = [], inboxPinView = "half") {
     "@react-native-menu/menu": { MenuView: "Menu" },
     "@/ui": kit, "@/state/hooks": { ...hooks, useHostCapability: () => true }, "@/state/prefs": prefs,
     "@/state/link": { attempt: async result => result, api: { setBotFlags: (id, flags) => open({ id, flags }) } },
-    "@/features/chat/navigate": { openChat: (id, params) => open({ id, params }) }, "@/features/chat/open": { openInboxMain: open },
+    "@/features/chat/navigate": { openChat: (id, params) => open({ id, params }) }, "@/features/chat/open": {},
     "@/features/chat/RequestPanel": { RequestPanel: "RequestPanel" },
     "@/features/projects/colors": { projectColor: () => "blue" },
     "@/features/all/open": phoneModule("../src/features/all/open", { "expo-router": { router: { navigate: open } }, "@/state/prefs": prefs }),
-    "@/features/projects/StudioCover": { StudioCover: "StudioCover" },
-    "./Search": { openInboxSearch: () => open("/search") }, "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
+    "./bits": { SplitRow: "SplitRow", taskSubtitle: () => "" },
   };
   const presentation = phoneModule("../src/features/chat/open", {
     ...imports, "./navigate": imports["@/features/chat/navigate"], "./compose": {},
-    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ inboxPinView }) } },
+    "@/state/chatPrefs": {},
   });
   Object.assign(imports["@/features/chat/open"], { openInboxChat: presentation.openInboxChat });
-  const inbox = phoneModule("../src/features/home/InboxBots", {
-    ...imports,
-    "react-native-reanimated": { ScrollView: "ScrollView", View: "AnimatedView", useReducedMotion: () => false, useAnimatedStyle: style => style() },
-    "@/features/spaces/useSortScroll": { useSortScroll: () => ({ scroll: { ref: { current: null }, offset: { value: 0 } } }) },
-    "@/features/spaces/sortable": {
-      useSorter: ({ build, onDrop }) => ({ items: build(), sorter: { onDrop } }),
-      SortArea: "SortArea", SortHandle: "SortHandle", SortCell: "SortCell",
-    },
-  });
   const updates = phoneModule("../src/features/home/InboxUpdates", {
     ...imports,
     "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
@@ -160,8 +150,7 @@ function screens(pool = [], inboxPinView = "half") {
     "react-native-worklets": { scheduleOnRN: fn => fn() },
   });
   const work = phoneModule("../src/features/work/Work", { ...imports, "@/features/home/InboxUpdates": updates });
-  const loadBrief = () => phoneModule("../src/features/home/Brief", { ...imports, "./InboxBots": inbox, "./InboxUpdates": updates, "@/features/work/Work": work }).default;
-  return { Work: work.default, loadBrief, opened, usePrefs, imports };
+  return { Work: work.default, opened, usePrefs, imports };
 }
 
 const item = { id: "learned", botId: "pip", kind: "feed", title: "Pip learned from recent chats", body: "Updated a skill.", status: "open", read: false, createdAt: today + 10 };
@@ -170,7 +159,7 @@ const online = { unified: false, pairing: { serverId: "a" }, synced: true, link:
 
 async function mountUpdate(t, { initial = online, id = item.id, pool = [], clear = async () => {} } = {}) {
   const previous = useApp.getState();
-  const { imports, opened, loadBrief } = screens(pool);
+  const { imports, opened, Work } = screens(pool);
   const calls = [];
   const errors = [];
   const empty = [];
@@ -207,7 +196,7 @@ async function mountUpdate(t, { initial = online, id = item.id, pool = [], clear
   const title = () => screen.root.root.findByType("EmptyState").props.title;
   const pressClear = () => act(async () => screen.root.root.findByProps({ title: "Clear" }).props.onPress());
   const show = (...board) => act(async () => useApp.setState({ parts: { ...parts, board } }));
-  return { screen, Route, title, calls, opened, empty, errors, navigation, emit, pressClear, show, loadBrief };
+  return { screen, Route, title, calls, opened, empty, errors, navigation, emit, pressClear, show, Work };
 }
 
 const read = { ...item, read: true };
@@ -228,12 +217,12 @@ test("clearing the last Inbox update goes back once, without rendering an empty 
   assert.deepEqual(empty, []);
 });
 
-test("a confirmed clear returns to the same Inbox group with unrelated updates still visible", async t => {
+test("a confirmed clear returns to the same list with unrelated updates still visible", async t => {
   const other = { ...item, id: "second", title: "A new update" };
   const recommendation = { ...item, alert: { runId: "suggestion", offer: "Check hours" } };
   const initial = { ...online, parts: { ...parts, board: [recommendation, other] } };
-  const { screen, loadBrief, opened, empty, calls, pressClear, show } = await mountUpdate(t, { initial });
-  const inbox = await mount(el(loadBrief()));
+  const { screen, Work, opened, empty, calls, pressClear, show } = await mountUpdate(t, { initial });
+  const inbox = await mount(el(Work));
   t.after(inbox.unmount);
   const page = inbox.root.root.findByType("Page");
   const viewKey = page.props.viewKey;
@@ -387,26 +376,24 @@ test("Needs you opens a pending card at its message and reconnects only from the
   assert.equal(actions().length, 0);
 });
 
-test("selective and bulk dismissal reconcile the Inbox, bot status, Work and badge without acting on requests", async t => {
-  const { Work, loadBrief, usePrefs, opened, imports } = screens();
+test("selective and bulk dismissal reconcile the list and its count without acting on requests", async t => {
+  const { Work, usePrefs, opened } = screens();
   const previous = useApp.getState();
-  const { useWaitingCount } = imports["@/features/home/useWorkAccess"];
   const permission = { ...request, id: "perm", kind: "permission", title: "Publish?", time: today + 30 };
   const secure = { ...request, id: "sec", kind: "secure", title: "Private label", time: today + 40 };
   const card = { key: "ask", kind: "form", time: today + 20, at: 2 };
   const chat = { id: "chat", botId: "pip", title: "Trip", main: true, count: 3, time: today, inboxActions: [card] };
   const base = { meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "pip", name: "Pip" }],
     chats: [chat], live: { active: [], streams: {}, speakers: {}, requests: [permission, secure] }, workflowRuns: [pending] };
-  function Probe({ Page }) {
-    const count = useWaitingCount(usePrefs(state => state.inboxDismissed));
-    return el("Badge", { count }, el(Page));
-  }
   useApp.setState({ ...online, parts: base });
-  const screen = await mount(el(Probe, { Page: loadBrief() }));
+  const screen = await mount(el("App", {}, el(Work)));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
   const row = title => tree.findAllByType("Row").find(node => node.props.title === title);
-  const badge = () => tree.findByType("Badge").props.count;
+  const badge = () => {
+    const saved = usePrefs.getState().inboxDismissed;
+    return needsYou(useApp.getState().parts, () => brief.workAccess(base, true), Date.now(), saved?.day === today ? new Set(saved.refs) : undefined);
+  };
   const press = title => act(async () => tree.findByProps({ title }).props.onPress());
   const pick = title => act(async () => tree.findAllByType("Tap").find(node => node.props.accessibilityRole === "checkbox" && node.props.accessibilityLabel.startsWith(title)).props.onPress());
   const sync = parts => act(async () => useApp.setState({ parts }));
@@ -438,8 +425,7 @@ test("selective and bulk dismissal reconcile the Inbox, bot status, Work and bad
   assert.doesNotMatch(JSON.stringify(usePrefs.getState().inboxDismissed), /Private label|Publish|perm|pip|Trip/);
   await sync(base);
   assert.equal(badge(), 0);
-  assert.ok(!tree.findAllByProps({ accessibilityLabel: "Pip, Main chat, Needs you" }).length);
-  await act(async () => screen.root.update(el(Probe, { Page: Work })));
+  await act(async () => screen.root.update(el("App", {}, el(Work, { key: "opened again" }))));
   assert.equal(row("Approvals"), undefined);
   await press("Restore dismissed (4)");
   assert.equal(badge(), 4);
@@ -459,12 +445,12 @@ test("selective and bulk dismissal reconcile the Inbox, bot status, Work and bad
 test("Unified dismissal names both computers and never reselects a workflow after reconnect", async t => {
   const previous = useApp.getState();
   const pool = ["a", "b"].map(serverId => ({ pairing: { serverId }, synced: true, link: "online", parts: { meta: { serverId } } }));
-  const { loadBrief, opened } = screens(pool);
+  const { Work, opened } = screens(pool);
   const hosts = state => [{ id: "a", primary: true, state: "online" }, { id: "b", state }];
   const workflowRuns = [{ ...pending, hostId: "a", hostName: "Studio" },
     { ...pending, id: scopeId("b", pending.id), workflowId: scopeId("b", pending.workflowId), hostId: "b", hostName: "Laptop" }];
   useApp.setState({ ...online, unified: true, unifiedHosts: hosts("online"), parts: { chats: [], workflowRuns } });
-  const screen = await mount(el(loadBrief()));
+  const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
   const press = title => act(async () => tree.findByProps({ title }).props.onPress());
@@ -512,37 +498,28 @@ test("Work keeps assigned tasks reachable without owner controls and opens the e
   ]);
 });
 
-for (const view of ["half", "full"]) test(`Inbox ${view} sends ordinary chats to Threads from Resume, progress, updates and review cards`, async t => {
-  const { loadBrief, opened } = screens([], view);
+test("an ordinary chat opens as a page from an update and a review card, and a Main chat as a sheet", async t => {
+  const { Work, opened } = screens();
   const previous = useApp.getState();
-  const chat = { id: "chosen", botId: "pip", count: 2, title: "Second conversation", time: Date.now() };
-  const data = {
-    meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "pip", name: "Pip" }],
-    chats: [chat, { ...chat, id: "main", title: "Main", main: true, time: 1 }],
-    live: { active: [], streams: {}, speakers: {}, requests: [] },
-  };
-  useApp.setState({ link: "online", synced: true, parts: data });
-  const screen = await mount(el(loadBrief()));
+  const time = Date.now();
+  const chat = { id: "chosen", botId: "pip", count: 2, title: "Second conversation", time };
+  const answered = { unread: true, last: { role: "assistant", text: "Answer", time } };
+  const show = (...chats: object[]) => act(async () => useApp.setState({ link: "online", synced: true, parts: { meta: { serverId: "a" }, bots: [{ id: "pip", name: "Pip" }], chats } } as never));
+  await show({ ...chat, ...answered }, { ...chat, ...answered, id: "main", title: "Main", main: true });
+  const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
-  const row = () => tree.findByProps({ title: chat.title }).props.onPress();
-  row();
-  await act(async () => useApp.setState({ parts: { ...data, live: { ...data.live, active: [chat.id] } } }));
-  row();
-  const time = Date.now();
-  await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, unread: true, last: { role: "assistant", text: "Answer", time } }] } }));
   await act(async () => tree.findByProps({ title: "While you were away" }).props.onPress());
-  tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.includes(chat.title)).props.onPress();
-  await act(async () => useApp.setState({ parts: { ...data, chats: [{ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] }] } }));
+  for (const title of [chat.title, "Main"]) tree.findAllByType("Tap").find(tap => tap.props.accessibilityLabel?.startsWith(title + ","))!.props.onPress();
+  await show({ ...chat, inboxActions: [{ key: "one", kind: "form", at: 0, time }] });
   await act(async () => tree.findByProps({ title: "Chat cards" }).props.onPress());
   assert.equal(tree.findAllByProps({ title: "Respond" }).length, 0);
   tree.findByProps({ title: "Open request" }).props.onPress();
-  assert.deepEqual(opened, [...Array(3).fill({ id: chat.id, params: undefined }), { id: chat.id, params: { at: "0" } }]);
+  assert.deepEqual(opened, [{ id: chat.id, params: undefined }, { id: "main", params: { sheet: "1" } }, { id: chat.id, params: { at: "0" } }]);
 });
 
 test("Review advances on resolution, keeps skipped items pending and routes protected requests through their own screens", async (t) => {
-  const { loadBrief, opened } = screens();
-  const Brief = loadBrief();
+  const { Work, opened } = screens();
   const previous = useApp.getState();
   const data = {
     meta: { serverId: "a", capabilities: ["main-chat-v1"] },
@@ -555,18 +532,14 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
     workflowRuns: [pending],
   };
   useApp.setState({ link: "online", synced: true, parts: data });
-  const screen = await mount(el(Brief));
+  const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
   const tap = (label: string) => act(async () => tree.findAllByType("Tap").find((node) => node.props.accessibilityLabel === label)!.props.onPress());
   const press = (label: string) => tree.findAllByType("Button").find(node => node.props.title === label)!.props.onPress();
   const row = (title: string) => tree.findAllByType("Row").find((node) => node.props.title === title);
-  const headings = () => tree.findAllByType("T").filter(node => node.props.accessibilityRole === "header").map(node => node.props.children);
-  assert.deepEqual(headings().slice(0, 2), ["Your bots", "Needs you · 5"]);
   assert.equal(row("Questions")?.props.value, "3");
   assert.equal(row("Approvals")?.props.value, "2");
-  assert.ok(tree.findAllByType("BotAvatar").every((node) => node.props.bot.id === "pip" && node.props.still));
-  await tap("Pip, Main chat, Needs you");
   await act(async () => press("Respond"));
   assert.equal(tree.findByType("RequestPanel").props.request.id, "ask");
   const arrived = { ...request, id: "new", time: today + 100 };
@@ -586,103 +559,21 @@ test("Review advances on resolution, keeps skipped items pending and routes prot
   press("Respond");
   await act(async () => press("Skip for now"));
   press("Respond");
-  row("Weekend")!.props.onPress();
-  assert.equal(row("Last trip"), undefined);
   await act(async () => useApp.setState({ parts: { ...data, live: undefined, workflowRuns: [] } }));
-  assert.equal(headings()[0], "Your bots");
-  assert.equal(headings().includes("Needs you"), false);
   assert.equal(tree.findAllByType("Button").some(node => node.props.title === "Respond"), false);
-  row("Route home")!.props.onPress();
-  assert.deepEqual(opened, ["pip", { pathname: "/chat/request", params: { chatId: "chat", id: "secure" } },
+  assert.deepEqual(opened, [{ pathname: "/chat/request", params: { chatId: "chat", id: "secure" } },
     { pathname: "/node-approval", params: { request: "node", chat: "node-job-1" } },
-    { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } },
-    { pathname: "/projects/[id]", params: { id: "trip" } }, { id: "recent", params: undefined }]);
-  await act(async () => useApp.setState({ parts: { ...data, ...member } }));
-  assert.equal(row("Weekend"), undefined);
-  assert.equal(headings().includes("Needs you"), false);
-  assert.equal(tree.findAllByType("Menu").length, 0);
-  assert.ok(headings().includes("Your bots"), "a viewer without chat access can still browse bots");
-  assert.equal(tree.findAllByProps({ accessibilityLabel: "Edit pinned bots" }).length, 0);
-  await tap("All bots");
-  assert.deepEqual(opened.at(-1), "/bots");
-});
-
-test("All bots opens the Bots page from the solo row without editing pins or switching the start tab", async t => {
-  const previous = useApp.getState();
-  const { loadBrief, opened, usePrefs } = screens();
-  const before = usePrefs.getState();
-  const bots = [{ id: "pip", name: "Pip", pinned: true }, { id: "mira", name: "Mira" }];
-  const meta = { serverId: "a", capabilities: ["main-chat-v1"] };
-  useApp.setState({ synced: true, link: "online", parts: { meta, bots } });
-  const screen = await mount(el(loadBrief()));
-  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const tree = screen.root.root;
-  assert.deepEqual(tree.findAllByType("BotAvatar").map(node => node.props.bot.name), ["Pip"]);
-  await act(async () => tree.findByProps({ accessibilityLabel: "All bots" }).props.onPress());
-  assert.deepEqual(opened, ["/bots"]);
-  assert.equal(usePrefs.getState(), before);
-  assert.equal(tree.findAllByType("Row").some(row => row.props.onToggle), false);
-  await act(async () => tree.findByProps({ accessibilityLabel: "Edit pinned bots" }).props.onPress());
-  assert.deepEqual(tree.findAllByType("Row").filter(row => row.props.onToggle).map(row => row.props.title), ["Pip", "Mira"]);
-  assert.equal(opened.length, 1);
-});
-
-test("Inbox keeps unified bots tappable during reconnect and reorders pins with matching local ids", async (t) => {
-  const previous = useApp.getState();
-  const second = scopeId("b", "pip");
-  const pool = ["a", "b"].map((serverId, index) => ({
-    pairing: { serverId }, synced: !index, link: index ? "connecting" : "online", parts: { meta: { capabilities: ["main-chat-v1"], you: { kind: "owner" } } },
-  }));
-  const { loadBrief, opened, usePrefs } = screens(pool);
-  const bots = [
-    { id: "pip", hostId: "a", name: "First" },
-    { id: second, hostId: "b", hostName: "Laptop", name: "Second", pinned: true },
-    ...["3", "4", "5"].map(id => ({ id, name: id, hostId: "a", pinned: true })),
-  ];
-  useApp.setState({ unified: true, unifiedHosts: [{ id: "a", primary: true }, { id: "b" }], link: "online", synced: true, parts: { bots, chats: [] } });
-  const screen = await mount(el(loadBrief()));
-  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const tree = screen.root.root;
-  const buttons = () => tree.findAllByType("Tap").filter(node => node.props.accessibilityActions);
-  const labels = () => buttons().map(node => node.props.accessibilityLabel.split(",")[0]);
-  assert.equal(tree.findByType("Page").props.title, "Inbox");
-  assert.deepEqual(labels(), ["Second", "3", "4", "5"]);
-  const area = tree.findByType("SortArea");
-  await act(async () => area.parent.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
-  const strip = () => area.findByType("ScrollView").props;
-  assert.ok(strip().snapToInterval >= 96);
-  assert.equal(buttons()[0].findByType("BotAvatar").props.size, 96);
-  assert.match(buttons()[0].props.accessibilityLabel, /Laptop/);
-  assert.deepEqual(buttons()[0].findAllByType("T").map(node => node.props.children), ["Second"]);
-  assert.ok(!buttons()[0].props.disabled);
-  buttons()[0].props.onPress();
-  assert.deepEqual(opened, [second]);
-  await act(async () => buttons()[1].props.onAccessibilityAction({ nativeEvent: { actionName: "left" } }));
-  assert.deepEqual(labels(), ["3", "Second", "4", "5"]);
-  const last = tree.findAllByType("SortHandle").at(-1).props.itemKey;
-  await act(async () => tree.findByType("SortArea").props.sorter.onDrop(last, "bots", 0));
-  assert.deepEqual(labels(), ["5", "3", "Second", "4"]);
-  assert.equal(usePrefs.getState().inboxOrders.unified.length, 4);
-  await act(async () => useApp.setState({ parts: { bots: bots.filter(bot => bot.hostId === "a") } }));
-  assert.equal(strip().scrollEnabled, false);
-  assert.equal(strip().snapToInterval, undefined);
-  await act(async () => useApp.setState({ parts: { bots } }));
-  assert.deepEqual(labels(), ["5", "3", "Second", "4"]);
-  await act(async () => tree.findByProps({ accessibilityLabel: "Edit pinned bots" }).props.onPress());
-  const pins = tree.findAllByType("Row").filter(row => row.props.onToggle);
-  assert.equal(pins.find(row => row.props.title === "Second").props.disabled, true);
-  await act(async () => pins.find(row => row.props.title === "First").props.onToggle(true));
-  assert.deepEqual(opened.at(-1), { id: "pip", flags: { pinned: true } });
+    { pathname: "/workflow/[id]", params: { id: "wf", runId: "older" } }]);
 });
 
 test("the recap and review queue roll over at local midnight without waiting for a new sync", async t => {
   const now = new Date(2026, 2, 8, 23, 59, 59).getTime();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
   const previous = useApp.getState();
-  const { loadBrief } = screens();
+  const { Work } = screens();
   const chat = { id: "c", botId: "bot", title: "Trip", unread: true, last: { role: "assistant", text: "Ready", time: now } };
   useApp.setState({ link: "online", synced: true, parts: { chats: [chat], live: { requests: [{ ...request, time: now }] } } });
-  const screen = await mount(el(loadBrief()));
+  const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const updates = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "While you were away").length;
   const questions = () => screen.root.root.findAllByType("Row").filter(row => row.props.title === "Questions").length;
@@ -692,29 +583,6 @@ test("the recap and review queue roll over at local midnight without waiting for
   assert.equal(questions(), 0);
   assert.equal(updates(), 0);
   assert.equal(useApp.getState().parts.chats[0].unread, true);
-});
-
-test("New bot works without a roster and follows the live role, independently of chat permissions", async t => {
-  const previous = useApp.getState();
-  const { loadBrief, opened } = screens();
-  const meta = { serverId: "a", capabilities: [] };
-  useApp.setState({ link: "online", synced: true, parts: { meta, bots: [] } });
-  const screen = await mount(el(loadBrief(), { onNewTodo: () => opened.push("todo") }));
-  t.after(async () => { await screen.unmount(); useApp.setState(previous); });
-  const menu = () => screen.root.root.findByType("Menu").props;
-  const titles = () => menu().actions.map(action => action.title);
-  assert.deepEqual(titles(), ["New bot", "To do"]);
-  menu().onPressAction({ nativeEvent: { event: "bot" } });
-  assert.deepEqual(opened, ["/bot/new"]);
-  const bots = [{ id: "pip", name: "Pip" }];
-  await act(async () => useApp.setState({ parts: { meta, bots } }));
-  assert.deepEqual(titles(), ["Chat", "New bot", "To do"]);
-  await act(async () => useApp.setState({ parts: { ...member, bots } }));
-  assert.deepEqual(titles(), ["To do"]);
-  menu().onPressAction({ nativeEvent: { event: "bot" } });
-  assert.deepEqual(opened, ["/bot/new"]);
-  await act(async () => useApp.setState({ parts: { meta }, synced: false }));
-  assert.deepEqual(titles(), ["To do"]);
 });
 
 test("Unified New bot uses the eligible computer even with no bots and a read-only Settings role", async t => {
@@ -728,13 +596,8 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   pool[2].link = "offline";
   useApp.setState({ pairing: pool[0].pairing, unified: true, unifiedHosts: hosts(), settingsHostId: "a", synced: true, link: "online",
     parts: { ...pool[0].parts, bots: [{ id: "pip", name: "Pip", hostId: "a" }] } });
-  const { loadBrief, imports, opened } = screens(pool);
-  const inbox = await mount(el(loadBrief()));
-  t.after(async () => { await inbox.unmount(); await act(async () => useApp.setState(previous)); });
-  const menu = inbox.root.root.findByType("Menu").props;
-  assert.deepEqual(menu.actions.map(action => action.title), ["New bot"]);
-  menu.onPressAction({ nativeEvent: { event: "bot" } });
-  assert.deepEqual(opened, ["/bot/new"]);
+  const { imports, opened } = screens(pool);
+  t.after(() => act(async () => useApp.setState(previous)));
 
   const writes = [];
   const agentCalls = [];
@@ -805,52 +668,36 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
   assert.equal(writes.length, 1);
   pool[2].link = "offline";
   await act(async () => useApp.setState({ unifiedHosts: hosts() }));
-  assert.equal(inbox.root.root.findAllByType("Menu").length, 0);
   assert.equal(tree.findAllByProps({ title: "Create bot" }).length, 0);
 });
 
-test("Brief slots preserve Search and New actions, scoped swipe clear and Undo in the final row", async t => {
+test("a swipe or its button clears one update here only, a canceled swipe does not, and Undo brings it back", async t => {
   const previous = useApp.getState();
-  const { loadBrief, opened, usePrefs } = screens();
+  const { Work, usePrefs } = screens();
   const feed = { id: "item", botId: "bot", kind: "feed", title: "Update", body: "Notes", status: "open", createdAt: Date.now() };
-  useApp.setState({ link: "online", synced: true, parts: {
-    meta: { serverId: "a", capabilities: ["main-chat-v1"] }, bots: [{ id: "bot", name: "A" }, { id: "second", name: "B" }], board: [feed],
-  } });
-  const slots = { renderHeader: actions => el("Header", {}, actions), onViewportChange: () => opened.push("viewport"),
-    todos: el("Todos"), onNewTodo: () => opened.push("todo"), renderUpdateArt: () => el("Artwork") };
-  const screen = await mount(el(loadBrief(), slots));
+  useApp.setState({ link: "online", synced: true, parts: { meta: { serverId: "a" }, bots: [{ id: "bot", name: "A" }], board: [feed] } });
+  const screen = await mount(el(Work));
   t.after(async () => { await screen.unmount(); useApp.setState(previous); });
   const tree = screen.root.root;
-  const page = tree.findByType("Page");
-  assert.equal(page.props.title, undefined);
-  page.props.onViewportChange();
-  const header = tree.findByType("Header");
-  header.findByProps({ label: "Search" }).props.onPress();
-  const menu = header.findByType("Menu");
-  assert.deepEqual(menu.props.actions.map(action => action.title), ["Chat", "Group chat", "New bot", "To do"]);
-  for (const event of ["one", "group", "bot", "todo"]) menu.props.onPressAction({ nativeEvent: { event } });
-  assert.deepEqual(opened, ["viewport", "/search", { pathname: "/chat/new", params: { inbox: "one" } }, { pathname: "/chat/new", params: { inbox: "group" } }, "/bot/new", "todo"]);
-  assert.equal(tree.findAllByType("Todos").length, 1);
+  const cleared = () => usePrefs.getState().inboxCleared.length;
   const showUpdates = () => act(async () => tree.findByProps({ title: "While you were away" }).props.onPress());
   await showUpdates();
-  assert.equal(tree.findAllByType("Artwork").length, 1);
   const swipe = tree.findByType("GestureDetector").props.gesture;
   await act(async () => swipe.onDeactivate({ translationX: -100, velocityX: 0, canceled: true }));
-  assert.equal(usePrefs.getState().inboxCleared.length, 0);
+  assert.equal(cleared(), 0);
   await act(async () => swipe.onDeactivate({ translationX: -100, velocityX: 0, canceled: false }));
-  assert.equal(usePrefs.getState().inboxCleared.length, 1);
-  assert.equal(tree.findAllByType("Artwork").length, 0);
+  assert.equal(cleared(), 1);
   await act(async () => tree.findByProps({ title: "Undo" }).props.onPress());
-  assert.equal(usePrefs.getState().inboxCleared.length, 0);
+  assert.equal(cleared(), 0);
   await showUpdates();
   await act(async () => tree.findByProps({ label: "Clear update: Update" }).props.onPress());
-  assert.equal(usePrefs.getState().inboxCleared.length, 1);
+  assert.equal(cleared(), 1);
   assert.deepEqual(useApp.getState().parts.board, [feed]);
 });
 
-test("clear all hides only optional cards and updates across Work and Inbox; Undo preserves earlier clears and new arrivals", async t => {
+test("clear all hides only optional cards and updates; Undo preserves earlier clears and new arrivals", async t => {
   const previous = useApp.getState();
-  const { Work, loadBrief, usePrefs, opened } = screens();
+  const { Work, usePrefs, opened } = screens();
   const card = { key: "personal", optional: true, kind: "question", time: today + 15, revision: today + 20, at: 0 };
   const chat = { id: "c", botId: "bot", title: "Travel", inboxActions: [card, { ...card, key: "approval", kind: "approval" }] };
   const feed = { botId: "bot", kind: "feed", title: "Update", status: "open", createdAt: Date.now() };
@@ -860,25 +707,24 @@ test("clear all hides only optional cards and updates across Work and Inbox; Und
   const earlier = "a".repeat(32);
   usePrefs.setState({ inboxCleared: [earlier] });
   const work = await mount(el(Work));
-  const inbox = await mount(el(loadBrief()));
-  t.after(async () => { await work.unmount(); await inbox.unmount(); useApp.setState(previous); });
+  t.after(async () => { await work.unmount(); useApp.setState(previous); });
   const tree = work.root.root;
   const tap = label => act(async () => tree.findByProps({ accessibilityLabel: label }).props.onPress());
   await tap("Clear all 406");
-  assert.equal(inbox.root.root.findAllByProps({ title: "While you were away" }).length, 0);
-  assert.ok(inbox.root.root.findAllByProps({ title: "Respond", variant: "accent" }).length);
+  assert.equal(tree.findAllByProps({ title: "While you were away" }).length, 0);
+  assert.ok(tree.findAllByProps({ title: "Respond", variant: "accent" }).length);
   assert.equal(usePrefs.getState().inboxCleared.length, 407);
   await act(async () => useApp.setState({ parts: { ...parts, board: [...board, { ...feed, id: "new" }] } }));
   assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "1");
   await act(async () => tree.findByProps({ title: "Undo" }).props.onPress());
   assert.deepEqual(usePrefs.getState().inboxCleared, [earlier]);
   assert.equal(tree.findByProps({ title: "While you were away" }).props.value, "406");
-  assert.equal(inbox.root.root.findByProps({ title: "Chat cards" }).props.value, "1");
+  assert.equal(tree.findByProps({ title: "Chat cards" }).props.value, "1");
   assert.deepEqual(opened, []);
   assert.equal(useApp.getState().parts.chats[0], chat);
 });
 
-async function newChatPicker(t, inbox, bots, projects = [], pool = [], { defaultProject, project, threads, result, focused = () => true, savesMode = false }: {
+async function newChatPicker(t, kind: "one" | "group", bots, projects = [], pool = [], { defaultProject, project, threads, result, focused = () => true, savesMode = false }: {
   defaultProject?: string; project?: string; threads?: ReturnType<typeof threadsScreen>; result?: string; focused?: () => boolean; savesMode?: boolean;
 } = {}) {
   const previous = useApp.getState();
@@ -897,7 +743,7 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
     }),
     "./navigate": threads?.navigate ?? {},
     "expo-router": {
-      useLocalSearchParams: () => ({ inbox, project, ...(typeof route === "object" && route.params) }),
+      useLocalSearchParams: () => ({ project, ...(typeof route === "object" && route.params) }),
       useNavigation: () => ({ isFocused: focused }),
       router: threads?.router ?? { replace() {} },
     },
@@ -911,6 +757,7 @@ async function newChatPicker(t, inbox, bots, projects = [], pool = [], { default
   const screen = await mount(el(NewChat));
   t.after(async () => { await screen.unmount(); await act(async () => useApp.setState(previous)); });
   const tree = screen.root.root;
+  if (kind === "group") await act(async () => tree.findByType("Segmented").props.onChange("group"));
   const pick = (label: string) => act(async () => tree.findByProps({ accessibilityLabel: label }).props.onPress());
   const update = parts => act(async () => useApp.setState(s => ({ parts: { ...s.parts, ...parts } })));
   const checked = () => tree.findAllByType("Tap").filter(node => node.props.accessibilityState?.checked).map(node => node.props.accessibilityLabel);
@@ -930,13 +777,13 @@ test("the ordinary New thread picker hides read-only computers and sends to the 
     { pairing: { serverId: "b" }, synced: true, link: "online", parts: { meta: { serverId: "b" } } },
   ];
   const bots = [{ id: "one", hostId: "a", name: "Restricted" }, { id: scopeId("b", "one"), hostId: "b", name: "Allowed" }];
-  const { tree, pick, calls } = await newChatPicker(t, undefined, bots, [], pool);
+  const { tree, pick, calls } = await newChatPicker(t, "one", bots, [], pool);
   assert.equal(tree.findAllByProps({ accessibilityLabel: "Restricted" }).length, 0);
   await pick("Allowed");
   assert.deepEqual(calls, [["one", scopeId("b", "one")]]);
 });
 
-test("New group chat opens in group mode and only submits bots on the same permitted computer", async t => {
+test("New group chat only submits bots on the same permitted computer", async t => {
   const pool = ["a", "b"].map(serverId => ({ pairing: { serverId }, synced: true, link: "online", parts: { meta: { capabilities: [] } } }));
   const bots = ["a", "b"].flatMap(hostId => ["1", "2"].map(n => ({ id: hostId === "a" ? n : scopeId(hostId, n), hostId, name: hostId + n })));
   const { tree, pick, start, calls } = await newChatPicker(t, "group", bots, [], pool);
@@ -1014,7 +861,7 @@ for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as co
     const [route] = threads.routes;
     assert.equal(typeof route === "string" ? route : route.pathname, "/chat/new");
     const id = "created-" + kind;
-    const picker = await newChatPicker(t, undefined, pickerBots, [{ id: "p", name: "Project P" }], [], { threads, result: id });
+    const picker = await newChatPicker(t, "one", pickerBots, [{ id: "p", name: "Project P" }], [], { threads, result: id });
     if (kind === "project") await picker.select("Project P");
     if (kind === "group") {
       await act(async () => picker.tree.findByType("Segmented").props.onChange("group"));
@@ -1057,11 +904,11 @@ for (const kind of ["one", "group", "project", "empty", "tablet", "phone"] as co
   });
 }
 
-for (const source of ["inbox", "project", "dock", "dismissed"]) {
+for (const source of ["threads", "project", "dock", "dismissed"]) {
   test(`New chat from ${source}: only a live picker can take the new thread to Threads`, async t => {
     const threads = threadsScreen({ chats: [], split: { active: false, id: "held" } });
     threads.routes.push("/chat/new");
-    const picker = await newChatPicker(t, source === "inbox" ? "one" : undefined, pickerBots, [{ id: "p", name: "Project P" }], [], {
+    const picker = await newChatPicker(t, "one", pickerBots, [{ id: "p", name: "Project P" }], [], {
       threads, result: "created", project: source === "project" ? "p" : undefined, focused: () => source !== "dismissed",
     });
     await picker.pick("1");
@@ -1072,7 +919,7 @@ for (const source of ["inbox", "project", "dock", "dismissed"]) {
 
 test("Threads starts with the phone's project, respects a one-off choice and clears a lost project", async t => {
   const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
-  const { pick, select, projectChoice, update, calls } = await newChatPicker(t, undefined, pickerBots, projects, [], { defaultProject: scopeId("a", "p") });
+  const { pick, select, projectChoice, update, calls } = await newChatPicker(t, "one", pickerBots, projects, [], { defaultProject: scopeId("a", "p") });
   assert.equal(projectChoice("First").state, "on");
   await pick("1");
   await select("No project");
@@ -1086,7 +933,7 @@ test("Threads starts with the phone's project, respects a one-off choice and cle
 
 test("New thread from a project wins over the default", async t => {
   const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
-  const { pick, update, calls } = await newChatPicker(t, undefined, pickerBots, [], [], { defaultProject: scopeId("a", "p"), project: "q" });
+  const { pick, update, calls } = await newChatPicker(t, "one", pickerBots, [], [], { defaultProject: scopeId("a", "p"), project: "q" });
   await pick("2");
   assert.deepEqual(calls, [], "Don't start outside the requested project while it loads.");
   await update({ projects });
@@ -1096,7 +943,7 @@ test("New thread from a project wins over the default", async t => {
 
 test("New thread in a project uses its settings without a folder or mode prompt", async t => {
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a", mode: "plan" };
-  const { tree, pick, calls } = await newChatPicker(t, undefined, pickerBots, [project], [], { project: "p", savesMode: true });
+  const { tree, pick, calls } = await newChatPicker(t, "one", pickerBots, [project], [], { project: "p", savesMode: true });
   assert.equal(tree.findByProps({ accessibilityLabel: "Thread options" }).props.accessibilityState.expanded, false);
   assert.equal(tree.findAllByType("FolderChoice").length, 0);
   assert.equal(tree.findAllByType("Segmented").length, 0);
@@ -1106,7 +953,7 @@ test("New thread in a project uses its settings without a folder or mode prompt"
 
 test("an intentional folder override survives closing Thread options", async t => {
   const project = { id: "p", name: "First", folders: ["a", "b"], folder: "a" };
-  const { tree, pick, calls } = await newChatPicker(t, undefined, pickerBots, [project], [], { project: "p" });
+  const { tree, pick, calls } = await newChatPicker(t, "one", pickerBots, [project], [], { project: "p" });
   await pick("Thread options");
   await act(async () => tree.findByType("FolderChoice").props.change("b"));
   await pick("Thread options");
@@ -1134,7 +981,7 @@ test("Unified matches the computer and checks its own grants before selecting th
   assert.deepEqual(calls, [["project", [scopeId("b", "1")], scopeId("b", "p"), "default", undefined]]);
 });
 
-test("Inbox drops a group default if the project gains a folder", async t => {
+test("a group drops its default project if it gains a folder", async t => {
   const projects = [{ id: "p", name: "First" }, { id: "q", name: "Second" }];
   const { pick, start, projectChoice, update, calls } = await newChatPicker(t, "group", pickerBots, projects, [], { defaultProject: scopeId("a", "p") });
   assert.equal(projectChoice("First").state, "on");
@@ -1231,24 +1078,4 @@ test("a removed folder cannot be submitted when the selected project remains", a
   await update({ projects: [{ ...project, folders: ["a"] }] });
   await pick("1");
   assert.deepEqual(calls, [["project", ["1"], "p", "default", undefined]]);
-});
-
-test("offline bot taps use the right person's cached main thread and avoid writes", async (t) => {
-  const previous = useApp.getState();
-  t.after(() => useApp.setState(previous));
-  const opened = [];
-  const botId = scopeId("second", "pip");
-  const { openBotChat } = phoneModule("../src/features/chat/open", {
-    "expo-router": { router: { push: target => opened.push(target) } },
-    "./navigate": { openChat: id => opened.push(id) }, "@/state/chatPrefs": {}, "@/state/link": {},
-    "@/state/timezones": {}, "./compose": {},
-  });
-  useApp.setState({ parts: { chats: [
-    { botId, id: "wrong", time: 12, main: true },
-    { botId, id: "mine", time: 3, main: true, createdBy: "me" },
-  ] } });
-  const viewer = { live: false, main: true, personId: "me", createChat: true, viewChats: true };
-  await openBotChat(botId, "main", viewer);
-  await openBotChat("other", "main", viewer);
-  assert.deepEqual(opened, ["mine", { pathname: "/bot/[id]", params: { id: "other" } }]);
 });

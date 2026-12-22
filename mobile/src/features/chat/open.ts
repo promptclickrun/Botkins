@@ -1,10 +1,8 @@
-import { router } from "expo-router";
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
-import { workAccess } from "@/features/home/briefActivity";
 import { byId } from "@/state/byId";
 import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread } from "@/state/link";
-import { hostOfId, parseScopedId } from "@/state/unified";
+import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
 import type { BotTap } from "./habits";
 import { primaryMainChatId } from "@/state/homeTarget";
@@ -53,19 +51,12 @@ export async function markChatsPageRead() {
  * Selecting a bot opens its Main chat. An older saved choice for this ("When you select a bot") stays
  * on the phone unread.
  */
-export async function openBotChat(botId: string, tap: BotTap = "main", viewer?: { live: boolean; main: boolean; personId: string; createChat: boolean; viewChats: boolean }, openThread = openChat) {
+export async function openBotChat(botId: string, tap: BotTap = "main") {
   const { chats = [], meta } = useApp.getState().parts;
-  // In the unified Inbox the merged meta can belong to an entirely different computer.
-  const main = viewer?.main ?? meta?.capabilities.includes("main-chat-v1");
-  const person = viewer?.personId ?? (meta?.you?.kind === "member" ? meta.you.memberId : "owner");
+  const main = meta?.capabilities.includes("main-chat-v1");
+  const person = meta?.you?.kind === "member" ? meta.you.memberId : "owner";
   // Don't reopen an unrelated empty chat in place of a new project thread.
   const held = tap === "new" && defaultThreadProject(botId) ? null : chatForTap(chats, botId, tap === "main" && !main ? "latest" : tap, person);
-  if (viewer && (!viewer.live || !viewer.createChat || !viewer.viewChats)) {
-    // A cached chat can open while reconnecting. Never create, unarchive or mark read offline.
-    if (viewer.viewChats && held && !held.archived) openThread(held.id);
-    else router.push({ pathname: "/bot/[id]", params: { id: botId } });
-    return;
-  }
   // An empty chat that was archived when it was left is used again.
   if (held?.archived) api.setChatFlags(held.id, { archived: false }).catch(() => {});
   const wantsMain = tap === "main" && main;
@@ -73,37 +64,14 @@ export async function openBotChat(botId: string, tap: BotTap = "main", viewer?: 
   if (!wantsMain) void markBotRead(botId, { quiet: true });
   const id = held?.id ?? (await attempt(wantsMain ? api.mainChat(botId) : startBotThread(botId)));
   if (!id) return;
-  if (wantsMain) openThread(id, undefined, { main: true });
-  else openThread(id);
+  if (wantsMain) openChat(id, undefined, { main: true });
+  else openChat(id);
 }
 
-function openMainSheet(id: string, extra?: { at?: string }) {
-  openChat(id, { ...extra, sheet: "1" });
-}
-
-export function openInboxChat(id: string, extra?: { at?: string }, options?: { main?: boolean }) {
-  if (options?.main || byId(useApp.getState().parts.chats, id)?.main) return openMainSheet(id, extra);
-  openChat(id, extra);
-}
-
-/** Unlike a bot tap elsewhere, an Inbox pin always opens this person's Main. It never marks
- * the bot's other chats read or falls back to an ordinary chat on older computers. */
-export async function openInboxMain(botId: string, viewer: ReturnType<typeof workAccess>, host: string, visible: () => boolean, open: (id: string) => void = openMainSheet) {
-  const currentHost = (id: string) => hostOfId(id, useApp.getState().pairing?.serverId ?? null) === host;
-  if (!viewer.view || !viewer.chat || !viewer.viewChats || !visible() || !currentHost(botId)) return;
-  const { chats = [] } = useApp.getState().parts;
-  const held = chatForTap(chats.filter(chat => !chat.archived), botId, "main", viewer.personId);
-  if (held && currentHost(held.id)) return open(held.id);
-  if (!viewer.live || !viewer.createChat || !viewer.main) {
-    showToast(viewer.live ? "Main chat isn’t available on this computer." : "Reconnect to open Main chat.");
-    return;
-  }
-  const { api: bound, isCurrent } = boundApi();
-  const id = await attempt(bound.mainChat(botId));
-  if (!id || !visible() || !isCurrent() || !currentHost(id)) return;
-  const source = hostView(host);
-  const now = workAccess(source.parts, source.link === "online");
-  if (source.parts.meta && now.live && now.view && now.chat && now.viewChats && now.personId === viewer.personId) open(id);
+/** From a list of what waits (Work): a Main chat opens as a sheet over it, and any other as a page. */
+export function openInboxChat(id: string, extra?: { at?: string }) {
+  if (byId(useApp.getState().parts.chats, id)?.main) openChat(id, { ...extra, sheet: "1" });
+  else openChat(id, extra);
 }
 
 /** Starts a fresh chat with a bot. */

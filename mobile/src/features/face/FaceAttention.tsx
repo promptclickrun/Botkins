@@ -4,7 +4,7 @@
 // Listing something never marks it read: opening its thread does.
 import { type Href, router } from "expo-router";
 import { ChevronRight, CircleAlert, CircleHelp, KeyRound, type LucideIcon, MessageCircle, Newspaper, Plug, ShieldCheck, SquareCheck, Workflow, X } from "lucide-react-native";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { RequestPanel } from "@/features/chat/RequestPanel";
@@ -13,22 +13,25 @@ import type { Bot, WorkflowRun } from "@/link/types";
 import { useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { routeForPendingRequest } from "@/state/pushRouting";
-import { BotAvatar, Button, Group, IconButton, IconTile, InlineCard, Row, space, T, Tap, useTheme } from "@/ui";
+import { BotAvatar, Button, Group, IconButton, IconTile, InlineCard, Label, Row, space, T, Tap, useTheme } from "@/ui";
+import { shownText } from "@/ui/shownText";
 import { type AttentionKind, attentionName, elsewhere, waitingBots } from "../../../../desktop/src/shared/faceAttention";
-import { type PhoneAttention, useFaceAttention } from "./useFaceAttention";
+import { type PhoneAttention, useFaceAttention, useLooseAttention } from "./useFaceAttention";
 
 const ICONS: Record<AttentionKind, LucideIcon> = {
   approval: ShieldCheck, question: CircleHelp, form: CircleHelp, secure: KeyRound, card: CircleHelp, connection: Plug, review: SquareCheck,
   workflow: Workflow, failure: CircleAlert, answer: MessageCircle, update: Newspaper,
 };
-/** Rows shown before "Show more". */
+/** Rows shown before "Show more": in a chat, and on a Home with no bots. */
 const FIRST = 3;
+const FIRST_HOME = 8;
 
 /** What an item is called here. A request that asks for a secret never shows its words outside its own field. */
 function titleOf({ request, title }: PhoneAttention): string {
   if (request && (request.kind === "secure" || (request.kind === "question" && looksSecret(request.title, request.label))
     || (request.kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field))))) return "Secure input";
-  return title;
+  // Another computer or an agent can have written it.
+  return shownText(title);
 }
 
 /** Opens the original, at its exact place. */
@@ -52,8 +55,6 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
 }) {
   const { attentionFor, bots } = useFaceAttention();
   const { height } = useWindowDimensions();
-  const [all, setAll] = useState(false);
-  const canUse = useCan("today", "use");
   const list = attentionFor(bot.id);
   const items = mainId ? elsewhere(list, mainId) : list;
   const others = mainId && openBot ? waitingBots(attentionFor, bots, bot.id) : [];
@@ -62,8 +63,6 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
   const [head] = items;
   const inline = head && head.group === "decision" && !head.offline && (head.request && !head.request.nodeJob || head.workflow) ? head : undefined;
   const rest = inline ? items.slice(1) : items;
-  const shown = all ? rest : rest.slice(0, inline ? FIRST - 1 : FIRST);
-  const more = rest.length - shown.length;
   const asker = (item: PhoneAttention) => bots.find((entry) => entry.id === item.botId) ?? bot;
   return (
     <View accessibilityLabel="Waiting for you" style={{ gap: space.sm }}>
@@ -74,29 +73,59 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
         </View>
       )}
       {inline?.workflow && <FlowDecision key={inline.key} run={inline.workflow} open={() => leave(() => openAttention(inline))} />}
-      {(shown.length > 0 || others.length > 0) && (
-        <Group>
-          {[
-            ...shown.map((item) => {
-              const title = titleOf(item);
-              const where = item.workflow?.workflowName ?? (item.chat && item.chat.title !== title ? item.chat.title : undefined);
-              const seen = item.offline ? undefined : item.kind === "answer" || item.kind === "failure" && !item.task ? () => api.setChatFlags(item.chatId!, { unread: false })
-                : item.entry && canUse ? () => api.boardAct(item.entry!.id, "read") : undefined;
-              return <Row key={item.key} leading={<IconTile icon={ICONS[item.kind]} />} title={title} titleLines={2}
-                subtitle={[attentionName(item), where, item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ")} subtitleLines={2} chevron={!seen}
-                trailing={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} />}
-                onPress={() => leave(() => openAttention(item))} />;
-            }),
-            ...others.map(({ botId, count }) => {
-              const other = bots.find((entry) => entry.id === botId)!;
-              return <Row key={botId} leading={<BotAvatar bot={other} size={32} still state="waiting" />} title={other.name + " needs you"}
-                subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => openBot!(botId)} />;
-            }),
-          ]}
-        </Group>
-      )}
-      {(more > 0 || all) && <Button title={all ? "Show fewer" : `Show ${more} more`} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setAll(!all)} />}
+      <AttentionRows items={rest} first={inline ? FIRST - 1 : FIRST} leave={leave}>
+        {others.map(({ botId, count }) => {
+          const other = bots.find((entry) => entry.id === botId)!;
+          return <Row key={botId} leading={<BotAvatar bot={other} size={32} still state="waiting" />} title={other.name + " needs you"}
+            subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => openBot!(botId)} />;
+        })}
+      </AttentionRows>
     </View>
+  );
+}
+
+/**
+ * Home while it shows no bots: what waits then has no band, Main or profile to be in. Every item is a
+ * row. A request's own page checks again who may answer, and that its computer is there.
+ */
+export function HomeAttention() {
+  const items = useLooseAttention();
+  if (!items.length) return null;
+  return (
+    <View>
+      <Label>{"Waiting for you · " + items.length}</Label>
+      <AttentionRows items={items} first={FIRST_HOME} />
+    </View>
+  );
+}
+
+/** The items as rows, each to its original, then `children`. */
+function AttentionRows({ items, first, leave = (open) => open(), children = [] }: { items: PhoneAttention[]; first: number; leave?: (open: () => void) => void; children?: ReactNode[] }) {
+  const [all, setAll] = useState(false);
+  const canUse = useCan("today", "use");
+  const shown = all ? items : items.slice(0, first);
+  const more = items.length - shown.length;
+  if (!shown.length && !children.length) return null;
+  return (
+    <>
+      <Group>
+        {[
+          ...shown.map((item) => {
+            const title = titleOf(item);
+            const from = [item.request?.sourceBotName, item.request?.sourceHostName].filter(Boolean).join(" on ");
+            const where = from ? shownText(from) : item.workflow?.workflowName ?? (item.chat && item.chat.title !== title ? item.chat.title : undefined);
+            const seen = item.offline ? undefined : item.kind === "answer" || item.kind === "failure" && !item.task ? () => api.setChatFlags(item.chatId!, { unread: false })
+              : item.entry && canUse ? () => api.boardAct(item.entry!.id, "read") : undefined;
+            return <Row key={item.key} leading={<IconTile icon={ICONS[item.kind]} />} title={title} titleLines={2}
+              subtitle={[attentionName(item), where, item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ")} subtitleLines={2} chevron={!seen}
+              trailing={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} />}
+              onPress={() => leave(() => openAttention(item))} />;
+          }),
+          ...children,
+        ]}
+      </Group>
+      {(more > 0 || all) && <Button title={all ? "Show fewer" : `Show ${more} more`} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setAll(!all)} />}
+    </>
   );
 }
 
