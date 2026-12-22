@@ -328,6 +328,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["hooks-market-v1", ["market.hookPreview", "market.hookInstall"]],
     ["project-notebook-v1", ["projectNotebook", "saveProjectNote", "resolveProjectNote"]],
     ["provider-cli-setup-v1", ["providerCliSetup"]],
+    ["channel-guests-v1", ["guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests"]],
   ]) {
     gated.add(capability);
     assert.ok(linkCapabilities(new Set(methods)).includes(capability));

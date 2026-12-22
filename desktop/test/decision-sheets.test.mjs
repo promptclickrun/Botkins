@@ -266,6 +266,8 @@ test("desktop decision sheets", async (t) => {
       window.review();
     });
     const trigger = page.locator(".frost-trigger");
+    // The review is drawn after this call returns, so wait for it before counting.
+    await trigger.waitFor();
     assert.equal(await page.locator('.frost-launcher .response-line svg').count(), 1);
     await trigger.click();
     await button("Request changes").click();
