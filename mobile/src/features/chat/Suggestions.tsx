@@ -188,7 +188,7 @@ export function botOptions(query: string, roster: Bot[], group: boolean, iconCol
     q,
   ).map((bot) => ({ key: "bot:" + bot.id, group: heading, title: bot.name, subtitle: channelLead === bot.id && roster.length > 1 ? "Lead" : bot.role || undefined, leading: <BotAvatar bot={bot} size={22} />, ref: { kind: "bot", id: bot.id, name: bot.name } }));
   // The desktop asks every member for "@everyone" (desktop/groups.mjs, `responders`).
-  if (group && !channelLead && roster.length > 1 && has(q, "everyone", "all"))
+  if (group && roster.length > 1 && has(q, "everyone", "all"))
     out.push({ key: "bot:everyone", group: heading, title: "everyone", subtitle: "Every member answers", leading: <Users size={16} color={iconColor} strokeWidth={2.2} />, ref: { kind: "everyone" } });
   for (const name of externalNames) {
     if (has(q, name)) out.push({ key: "external:" + name, group: "Teammates", title: name, subtitle: "External agent",

@@ -83,7 +83,7 @@ type Props = {
   /** The provider of that model, for the mark on the model button. */
   modelProvider?: string;
   pickModel?: () => void;
-  /** Text-only groups and channels. Channels get a single reply, so do not offer @everyone. */
+  /** The bots of a text-only group or channel, which "@" addresses. */
   members?: Bot[];
   topicChannel?: boolean;
   /** Teammates available to @mention in a one-bot chat (when Teamwork is on). */
@@ -238,7 +238,7 @@ export default function Composer({
   const pulls = useProjectPulls(listPulls && triggerOpen && trigger?.sigil === "#" ? chatId : undefined, trigger?.query ?? "");
   const records = found.data?.externalNames && trigger && draft.slice(0, trigger.start).trim()
     ? { ...found.data, externalNames: undefined } : found.data;
-  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates, topicChannel) : [];
+  const mentionChoices = trigger ? mentionOptions(trigger.sigil, trigger.query, records, members, pulls.value?.items, people, teammates) : [];
   // Spaces are allowed while the text still matches something.
   const mentioning = triggerOpen && (!/\s/.test(trigger!.query) || mentionChoices.length > 0 || pulls.loading);
   const mentionAt = Math.min(index, Math.max(0, mentionChoices.length - 1));
@@ -516,11 +516,11 @@ export default function Composer({
   const slash = slashMenu(parsed, knownCaps);
   const argument = showCatalog && slashArgumentHint(parsed, knownCaps);
   const segments = useMemo(() => {
-    const agents = members?.length ? topicChannel ? members : [...members, { name: "everyone" }] : teammates ?? [];
+    const agents = members?.length ? members.length > 1 ? [...members, { name: "everyone" }] : members : teammates ?? [];
     return promptSegments(draft, knownCaps, referenceLabels(
       refs.map(refLabel), mentions, [...(people ?? []), ...agents], found.data,
     ));
-  }, [draft, knownCaps, refs, mentions, people, members, topicChannel, teammates, found.data]);
+  }, [draft, knownCaps, refs, mentions, people, members, teammates, found.data]);
   const labels = useMemo(() => tagLabels(segments), [segments]);
   const activeMentions = mentions.filter(m => m.kind === "board" || labels.includes("#" + m.label));
   useEffect(() => {

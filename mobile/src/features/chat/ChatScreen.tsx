@@ -456,7 +456,7 @@ function Hello({ chat, bot, bots, projects, settings, onPick, canChooseProject }
           <View style={{ gap: space.sm }}>
             {!!chat.topicChannel.purpose && <T center>{chat.topicChannel.purpose}</T>}
             <T center variant="subhead" color="muted">
-              {group ? "Mention an agent with @ for a specific reply. " + (bot?.name ?? "The Lead") + " answers when it’s unclear who should help." : (bot?.name ?? "Your agent") + " replies here."}
+              {group ? "Mention one or more agents with @, or @everyone. " + (bot?.name ?? "The Lead") + " answers when it’s unclear who should help." : (bot?.name ?? "Your agent") + " replies here."}
             </T>
           </View>
         )}

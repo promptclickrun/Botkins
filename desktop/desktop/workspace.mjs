@@ -288,6 +288,8 @@ import {
   beginCall,
   endCall,
   noteCallModel,
+  wokenBy,
+  GROUP_REPLY_MAX,
 } from "./groups.mjs";
 import { Apps } from "./apps.mjs";
 import { createComposio } from "./composio.mjs";
@@ -7895,12 +7897,7 @@ export class Workspace {
       delete chat.planApplied;
     }
   }
-  /**
-   * One person message in a group chat. Each responder answers in turn from its own Copilot
-   * session, after reading what the others said since its last turn. Stop ends the whole turn;
-   * a member that fails is recorded on the run and the others still answer.
-   */
-  /** A topic or project chat has one responder. Ordinary groups can have several. */
+  /** Who a message asks first. A project chat has one responder; groups and channels can have several. */
   speakersOf(chat, prompt, run, author) {
     if (run?.inbox) return this.state.bots.filter(b => b.id === run.inbox.botId && chat.botIds.includes(b.id));
     if (run?.childBotId || run?.recipeEvent) {
@@ -7945,10 +7942,18 @@ export class Workspace {
     void this.stop(task.chatId);
     return true;
   }
+  /**
+   * One message in a group chat or channel. Each responder answers in turn from its own session,
+   * after reading what the others said since its last turn. A reply that @mentions another member
+   * queues it too (not in project chats), up to GROUP_REPLY_MAX replies. Stop ends the whole turn;
+   * a member that fails is recorded on the run and the others still answer.
+   */
   async executeGroupTurn(chat, prompt, run, task) {
     const bots = this.state.bots;
     const members = chat.botIds.map((id) => bots.find((b) => b.id === id)).filter(Boolean);
-    const order = this.speakersOf(chat, prompt, run, task.author);
+    // Members woken by a mention before a retry or restart stay queued.
+    const woken = run.recovery?.woken ?? [];
+    const order = [...this.speakersOf(chat, prompt, run, task.author), ...woken.flatMap((w) => members.find((b) => b.id === w.botId) ?? [])];
     run.speakers = order.map((b) => b.id);
     const caller = this.callerOf(chat, prompt, run, task, order);
     // The / menu and side questions can't borrow a member session mid-turn.
@@ -7962,13 +7967,25 @@ export class Workspace {
     if (!compacting && !("routerInherited" in run)) run.routerInherited = policyField(run.routerPolicy) ?? null;
     const failures = run.failures ?? [];
     let failureEnding = "failed";
+    let turn = 0;
+    // Records how many queued turns are over, so a retry or restart never repeats one. A bot's next
+    // turn starts its own recovery checkpoint.
+    const done = () => { (run.recovery ??= {}).done = turn + 1; delete run.recovery.botId; };
     try {
-      for (const bot of order) {
+      // The queue grows while it runs.
+      for (turn = 0; turn < order.length; turn++) {
         if (task.stopped || this.closing) break;
-        if (run.recovery?.silentMembers?.includes(bot.id)) continue;
-        if (chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id) || failures.some((f) => f.botId === bot.id)) continue;
-        Object.assign(task, { speaker: bot.id, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
-        const call = caller && !compacting ? beginCall(run, bot, caller) : undefined;
+        if (turn < (run.recovery?.done ?? 0)) continue;
+        const bot = order[turn];
+        const nth = order.slice(0, turn + 1).filter((b) => b.id === bot.id).length;
+        if (nth === 1 && (run.recovery?.silentMembers?.includes(bot.id) || failures.some((f) => f.botId === bot.id) ||
+            chat.messages.some((m) => m.runId === run.id && (compacting ? m.role === "command" : m.role === "assistant") && !m.interim && m.botId === bot.id))) continue;
+        // A bot's second turn must not take up the updates of its first.
+        const replyFrom = chat.messages.findLastIndex((m) => m.runId === run.id && m.role === "assistant" && !m.interim && m.botId === bot.id) + 1;
+        Object.assign(task, { speaker: bot.id, replyFrom, stream: "", streamTime: undefined, committedMessage: undefined, thinking: "", intent: "", streamMessage: undefined, streamBreak: false });
+        const wokenFrom = woken.find((w) => w.turn === turn)?.from;
+        const by = wokenFrom ? { via: "mention", fromBotId: wokenFrom } : caller;
+        const call = by && !compacting ? beginCall(run, bot, by, Date.now(), nth) : undefined;
         // memberTurn notes the model on this call as soon as the session says it (also on a retry).
         task.call = call;
         this.notify();
@@ -7979,6 +7996,7 @@ export class Workspace {
             await this.compactGroupMember(chat, bot, members, run, task);
             if (task.stopped || this.closing || task.retry) break;
             markSeen(chat, bot.id);
+            done();
             this.save();
             continue;
           }
@@ -7997,7 +8015,22 @@ export class Workspace {
           if ((silentTail || (task.reactedBy === bot.id && !text && !task.stream)) && !hasCommittedInterim(chat, run, task)) {
             (run.recovery.silentMembers ??= []).push(bot.id);
             task.stream = "";
-          } else this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
+          } else {
+            this.commitAssistantReply(chat, run, task, silentTail ? "" : text, bot);
+            // Members this reply @mentions answer next, unless they are already waiting to.
+            if (!chat.projectChat && !run.reaction && !run.inbox && !drafting(run)) {
+              const said = chat.messages.slice(replyFrom).filter((m) => m.runId === run.id && m.role === "assistant" && m.botId === bot.id).map((m) => m.text).join("\n\n");
+              for (const next of wokenBy(chat, bots, bot, said)) {
+                if (order.length >= GROUP_REPLY_MAX) break;
+                if (order.slice(turn + 1).some((b) => b.id === next.id) || failures.some((f) => f.botId === next.id)) continue;
+                woken.push({ turn: order.length, botId: next.id, from: bot.id });
+                (run.recovery ??= {}).woken = woken;
+                order.push(next);
+                run.speakers.push(next.id);
+              }
+            }
+          }
+          done();
           endCall(call, "done");
           if (task.route?.choice) {
             this.holds.succeeded(this.withProvider(task.route.choice));
@@ -8027,6 +8060,7 @@ export class Workspace {
               : task.filterDetail ?? task.failoverDetail ?? error.message,
           });
           run.failures = failures;
+          done();
           this.settleSpeaker(chat, run, bot.id);
           this.save();
         }

@@ -69,8 +69,8 @@ test("topic channels use one named member, one clear specialist, or the Lead", (
   assert.deepEqual(ids("Can you debug this code?"), ["patch"]);
   assert.deepEqual(ids("Research the bug and refactor the code."), ["pip"]);
   assert.deepEqual(ids("@Scout, what about this bug?"), ["scout"]);
-  assert.deepEqual(ids("@all @Patch, then @Scout"), ["patch"]);
-  assert.deepEqual(ids("@everyone"), ["pip"]);
+  assert.deepEqual(ids("@Patch, then @Scout"), ["patch", "scout"]);
+  assert.deepEqual(ids("@everyone"), ["pip", "scout", "patch"]);
   assert.deepEqual(ids("Send it to hello@scout.com"), ["pip"]);
   assert.deepEqual(ids("Ask @ScoutX or @scout"), ["scout"]);
   ws.bot("patch").role = "Research partner";

@@ -540,7 +540,7 @@ export const chatsCommands = {
             summary: "Start a channel with a Lead and up to five other bots",
             usage: "botkins chats channel create <title> <lead> [<bot>…] [--purpose <text>]",
             options: { purpose: { type: "string", value: "text", about: "What this channel is for" } },
-            details: "The first bot is the Lead. A specialist can answer a clear request. The Lead answers when it’s unclear who should reply. Use @ to ask a specific bot.",
+            details: "The first bot is the Lead. A specialist can answer a clear request. The Lead answers when it’s unclear who should reply. Use @ to ask one or more bots, or @everyone. Bots can @mention each other to hand off.",
             async run(context) {
               const [title, ...bots] = context.args;
               if (!bots.length || bots.length > 6) throw usage("Give the channel a title, then name 1 to 6 bots, Lead first.");

@@ -688,7 +688,7 @@ export function Composer({
     ? (members ?? []).flatMap((id) => bots.get(id) ?? [])
     : teammates([...bots.values()], botId, teamworkOn);
   const segments = /[/@#]/.test(value) ? promptSegments(value, knownCaps, referenceLabels(
-    refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group && !topicChannel ? [{ name: "everyone" }] : [])], records.data,
+    refs.map(refLabel), mentions, [...chatPeople, ...roster, ...(group && roster.length > 1 ? [{ name: "everyone" }] : [])], records.data,
   )) : [];
   const labels = tagLabels(segments);
   const tagIcon = useTagIcon();

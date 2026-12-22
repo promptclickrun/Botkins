@@ -125,9 +125,8 @@ export function mentionOptions(
   pulls: PullRequest[] = [],
   people: { id: string; name: string; hint?: string }[] = [],
   teammates: Bot[] | undefined = undefined,
-  topicChannel = false,
 ): MentionOption[] {
-  return buildMentionOptions({ sigil, query, data, members, teammates, pulls, people, topicChannel }).map((item) => ({
+  return buildMentionOptions({ sigil, query, data, members, teammates, pulls, people }).map((item) => ({
     key: item.key,
     group: item.group,
     name: item.name,
