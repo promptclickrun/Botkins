@@ -195,6 +195,47 @@ test("the official Claude and Codex catalogs come with the app and read their ow
   assert.deepEqual(markets.map((item) => [item.name, item.builtIn]), [["Claude", true], ["Codex", true]]);
 });
 
+test("a plugin whose repository was renamed still opens; any other redirect is refused", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "botkins-plugin-renamed-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  const source = (repo) => ({ source: "url", url: "https://github.com/" + repo + ".git", sha });
+  const redirects = {
+    renamed: "https://api.github.com/repositories/42/git/trees/" + sha + "?recursive=1",
+    "other-host": "https://example.com/repositories/42/git/trees/" + sha + "?recursive=1",
+    "other-commit": "https://api.github.com/repositories/42/git/trees/" + "b".repeat(40) + "?recursive=1",
+    "other-path": "https://api.github.com/user",
+    twice: "https://api.github.com/repositories/43/git/trees/" + sha + "?recursive=1",
+  };
+  const names = Object.keys(redirects);
+  fakeGithub(t, {
+    "anthropics/claude-plugins-official": { ".claude-plugin/marketplace.json": JSON.stringify({ name: "claude-plugins-official", plugins: [
+      ...names.map((name) => ({ name, description: name, source: source("old/" + name) })),
+      { name: "odd", description: { toString: 1 }, author: { name: {} }, keywords: [{ toString: 1 }, "kept"], source: "./plugins/odd" },
+    ] }) },
+    "old/renamed": { ".claude-plugin/plugin.json": JSON.stringify({ name: "renamed" }), "skills/review/SKILL.md": "---\nname: review\ndescription: Reviews\n---\nReview it." },
+  });
+  const github = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    asked.push(url);
+    const name = /^https:\/\/api\.github\.com\/repos\/old\/([^/]+)\//.exec(url)?.[1];
+    if (name) return new Response("", { status: 301, headers: { location: redirects[name] } });
+    if (url === redirects.renamed) return github("https://api.github.com/repos/old/renamed/git/trees/" + sha + "?recursive=1");
+    if (url === redirects.twice) return new Response("", { status: 301, headers: { location: redirects.renamed } });
+    return github(input, init);
+  };
+  const catalog = new PluginCatalog(root);
+  const listed = (await catalog.browse({ marketplace: "claude-plugins-official" })).plugins;
+  const odd = listed.find((item) => item.name === "odd");
+  assert.deepEqual([odd.description, odd.author, odd.keywords], [undefined, undefined, ["kept"]]);
+  assert.deepEqual((await catalog.preview("renamed@claude-plugins-official")).contents.skills, ["skills/review/SKILL.md"]);
+  asked.length = 0;
+  for (const name of names.slice(1)) await assert.rejects(catalog.preview(name + "@claude-plugins-official"), /HTTP 301/, name);
+  assert.ok(!asked.some((url) => url.includes("example.com") || url.endsWith("/user") || url === redirects.renamed));
+});
+
 test("a Codex description that failed to load is asked for again, and an oversized manifest is given up on", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "botkins-plugin-describe-"));
   t.after(() => rm(root, { recursive: true, force: true }));
