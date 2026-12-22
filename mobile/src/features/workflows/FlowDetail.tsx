@@ -115,7 +115,7 @@ function Detail({ flow, runId }: { flow: Flow; runId?: string }) {
         {!!flow.timezone && <Fact name="Time zone">{flow.timezone.replaceAll("_", " ")}</Fact>}
         <Fact name="Result goes to">{flow.result}</Fact>
         <Fact name="Notifications">{alerts}</Fact>
-        <Fact name="Last result" dot={flow.last && <ResultDot tone={flow.last.tone} />}>{flow.last ? flow.last.label + ", " + past(flow.last.at) : "No runs yet"}</Fact>
+        <Fact name="Last result" dot={flow.last && <ResultDot tone={flow.last.tone} />}>{flow.last ? flow.last.label + " · " + past(flow.last.at) : "No runs yet"}</Fact>
         {flow.kind === "routine" && !!chat && (!entry?.script || entry.followUp) && <Fact name="Model">{describeChoice(chat.model ?? routineDefault(settings, bot), undefined).label}</Fact>}
         {entry?.deleteAfterRun && <Fact name="After it runs">Deletes itself</Fact>}
         {entry?.lightContext && <Fact name="Context">Light, without the bot’s memory</Fact>}

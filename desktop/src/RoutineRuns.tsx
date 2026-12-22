@@ -83,16 +83,7 @@ export function RoutineRuns({
 
   if (failed) return <p className="routine-runs-empty">The runs couldn't be read: {failed}</p>;
   if (!list) return <p className="routine-runs-empty">Loading runs…</p>;
-  if (!runs.length)
-    return (
-      <div className="routine-runs-empty">
-        <p>No runs yet.</p>
-        <button type="button" className="btn primary small" disabled={busy || running} onClick={runNow}>
-          <Zap size={14} aria-hidden="true" />
-          Run now
-        </button>
-      </div>
-    );
+  if (!runs.length) return <p className="routine-runs-empty">No runs yet.</p>;
   return (
     <div className="routine-runs">
       <div className="chip-row routine-runs-filters" role="toolbar" aria-label="Show runs">

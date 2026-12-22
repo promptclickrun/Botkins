@@ -57,7 +57,7 @@ const FlowRow = memo(function FlowRow({ flow, bot }: { flow: Flow; bot?: Bot }) 
   const host = useFlowHost(flow);
   const canManage = host.online && flowCan(host, flow, "manage");
   const next = nextWords(flow, upcoming);
-  const last = flow.status === "needs-you" && flow.last ? "Since " + past(flow.last.at) : flow.last ? flow.last.label + ", " + past(flow.last.at) : "No runs yet";
+  const last = flow.status === "needs-you" && flow.last ? "Asked · " + past(flow.last.at) : flow.last ? flow.last.label + " · " + past(flow.last.at) : "No runs yet";
   const loud = flow.status === "needs-you" || flow.status === "attention";
   const who = bot && bot.name + (flow.botIds.length > 1 ? " and " + (flow.botIds.length - 1) + " more" : "");
   return (

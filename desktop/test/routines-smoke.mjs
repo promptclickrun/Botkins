@@ -287,6 +287,9 @@ try {
   await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
 
   // The bot page lists the bot's routines and opens one.
+  await navTo("Main");
+  const unfold = page.getByRole("button", { name: "Show side column", exact: true });
+  if (await unfold.isVisible()) await unfold.click();
   await page.locator("aside .botnav-item", { hasText: "Pip" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Bot page" }).click();
   await main().getByRole("heading", { name: "Pip", level: 1 }).waitFor();

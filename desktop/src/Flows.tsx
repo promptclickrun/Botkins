@@ -245,7 +245,7 @@ function FlowRow({ state, flow, open, fail }: { state: State; flow: Flow; open: 
         </span>
         <span className="flow-when">
           <span className={"flow-next " + flow.status}>{nextWords(flow, whenLabel)}</span>
-          <small>{flow.status === "needs-you" && flow.last ? "Since " + whenLabel(flow.last.at) : flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label}, {whenLabel(flow.last.at)}</> : "No runs yet"}</small>
+          <small>{flow.status === "needs-you" && flow.last ? "Asked · " + whenLabel(flow.last.at) : flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label} · {whenLabel(flow.last.at)}</> : "No runs yet"}</small>
         </span>
         <ChevronRight className="flow-chevron" size={18} aria-hidden="true" />
       </button>
@@ -372,7 +372,7 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, edit, show, 
           {flow.timezone && <Fact name="Time zone">{flow.timezone.replaceAll("_", " ")}</Fact>}
           <Fact name="Result goes to">{flow.result}</Fact>
           <Fact name="Notifications">{alerts}</Fact>
-          <Fact name="Last result">{flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label}, {whenLabel(flow.last.at)}</> : "No runs yet"}</Fact>
+          <Fact name="Last result">{flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label} · {whenLabel(flow.last.at)}</> : "No runs yet"}</Fact>
           {flow.kind === "routine" && chat && (!entry?.script || entry.followUp) && <Fact name="Model"><ModelBadge choice={chat.model ?? state.settings.routineModel ?? bot?.model ?? state.settings.model} size={14} hostId={listHost(state, chat.hostId)} /></Fact>}
           {entry?.deleteAfterRun && <Fact name="After it runs">Deletes itself</Fact>}
           {entry?.lightContext && <Fact name="Context">Light, without the bot’s memory</Fact>}

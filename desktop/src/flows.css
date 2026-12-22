@@ -104,7 +104,7 @@
 }
 .flow-when {
   display: flex;
-  flex: 0 1 220px;
+  flex: 0 1 280px;
   flex-direction: column;
   align-items: flex-end;
   min-width: 0;
