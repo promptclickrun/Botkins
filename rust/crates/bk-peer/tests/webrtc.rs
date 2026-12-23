@@ -177,7 +177,10 @@ fn host() -> (PeerHost, Arc<FakeLink>) {
             }
         })
     });
-    let options = PeerOptions { from_env: false, timings: bk_peer::Timings { gather: Duration::from_secs(2), ..fast() }, ..PeerOptions::default() };
+    // The other tests' 200 ms for the next piece of a frame are over before a slow computer has sent it: the host then closes the
+    // channel, as it should. Here it waits as long as it really does.
+    let timings = bk_peer::Timings { gather: Duration::from_secs(2), assembly_idle: bk_peer::Timings::default().assembly_idle, ..fast() };
+    let options = PeerOptions { from_env: false, timings, ..PeerOptions::default() };
     let host = PeerHost::new(options, link.clone(), Arc::new(WebRtc::bound_to(vec!["127.0.0.1:0".to_owned()]))).unwrap();
     (host, link)
 }

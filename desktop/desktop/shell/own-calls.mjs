@@ -140,14 +140,14 @@ export function createOwnCalls(ports) {
 
   // This computer's own permissions, whichever computer the window shows: the host answers what it
   // needs for computer use and the Mac's tools, and the shell what only it can see.
-  const here = (op, id) => ports.callHost("computerAccess", [{ op, ...(id && { id }) }]);
+  const askHost = (op, id) => ports.callHost("computerAccess", [{ op, ...(id && { id }) }]);
   const access = createComputerAccess({
     platform,
-    computerUse: { status: () => here("status"), requestPermission: (id) => here("request", id) },
+    computerUse: { status: () => askHost("status"), requestPermission: (id) => askHost("request", id) },
     dictation: () => ({ status: () => ports.hold.status(), requestPermission: (kind) => ports.hold.requestPermission(kind), openPermissionSettings: (kind) => calls.holdDictateOpenPermissionSettings(kind) }),
-    mac: { available: async () => (await here("status")).mac === true, detect: { fullDisk: async () => (await here("status")).fullDisk === true }, grant: (id) => here("request", id) },
+    mac: { available: async () => (await askHost("status")).mac === true, detect: { fullDisk: async () => (await askHost("status")).fullDisk === true }, grant: (id) => askHost("request", id) },
     systemPreferences: ports.systemPreferences,
-    notifications: { supported: () => ports.notifies?.() === true, test: () => here("request", "notifications") },
+    notifications: { supported: () => ports.notifies?.() === true, test: () => askHost("request", "notifications") },
     openExternal: (url) => ports.shell.openExternal(url),
   });
 
