@@ -100,7 +100,7 @@ export function NativeBrowserSection({
   const ready = enabled && status?.available;
 
   return (
-    <section aria-label="Built-in browser">
+    <section className="access-cua" aria-label="Built-in browser">
       <Group footer={ready ? "Public pages only. Private networks and downloads stay blocked." : undefined}>
         <SwitchRow
           label="Built-in browser"
@@ -201,7 +201,7 @@ export function ComputerUseSection({ enabled, remote, modes }: { enabled: boolea
   }
 
   return (
-    <section aria-label="Computer use">
+    <section className="access-cua" aria-label="Computer use">
       <Group>
         <SwitchRow
           label="Computer use on this computer"

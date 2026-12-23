@@ -34,6 +34,10 @@
   display: grid;
   gap: 18px;
 }
+/* The gap spaces them. */
+.access-settings > section {
+  margin-top: 0;
+}
 .edit-list.access-bots > li {
   padding: 2px;
 }
