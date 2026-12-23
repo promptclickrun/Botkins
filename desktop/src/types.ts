@@ -3285,6 +3285,8 @@ declare global {
       dockDrag(phase: "start" | "end" | "cancel", grip?: { x: number; y: number }): Promise<void>;
       /** Whether the pointer is over the glass: elsewhere in the dock's window, clicks go to what is behind it. */
       dockHit(over: boolean): Promise<void>;
+      /** The person is done with the dock: the keyboard goes back to the app they came from. */
+      dockLeave(): Promise<void>;
       /** Shows the main window, on a chat or on a page of Settings. */
       dockOpenInBotkins(chatId?: string, settings?: string): Promise<void>;
       computerAccess(): Promise<ComputerAccess[]>;

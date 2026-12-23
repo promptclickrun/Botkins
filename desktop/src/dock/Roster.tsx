@@ -4,7 +4,7 @@
 import { LayoutGrid } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { Dock, Entry } from "./model";
-import { Badge, callIt, CallPanel, FaceArt, Field, Reply, roomOf, speaksUp, StageRoot, useGrip, useHeight, useStage } from "./parts";
+import { Badge, callIt, CallMark, CallPanel, FaceArt, Field, Reply, roomOf, speaksUp, StageRoot, useGrip, useHeight, useStage } from "./parts";
 import type { Face, Piece } from "./stage";
 
 const THICK = 74, CELL = 58, EDGE = 10, FACE = 46, MOST = 8, WIDE = 516, FIELD = 380, CARD = 452;
@@ -115,6 +115,10 @@ export default function Roster({ dock }: { dock: Dock }) {
   }, [dock.sending]);
 
   const rim = useGrip(dock, {});
+  // On the bot it is with, or at the end of the bar where that bot isn't shown.
+  const callAt = dock.caller ? shown.findIndex((one) => one.bot.id === dock.caller!.bot.id) : -1;
+  const mark = busy && !vertical ? (dock.caller?.bot.id === entry.bot.id ? { x: middle - WIDE / 2 + 39 + 20, y: THICK / 2 + 20 } : { x: middle + WIDE / 2 - 12, y: 6 })
+    : callAt < 0 ? { x: rest.x + rest.w / 2 - 12, y: rest.y - rest.h / 2 + 8 } : { x: cell(callAt).x + 18, y: cell(callAt).y + 18 };
   return (
     <StageRoot dock={dock} refs={{ root, canvas }}>
       <Reply dock={dock} width={CARD} most={most} height={cardRef} />
@@ -125,7 +129,7 @@ export default function Roster({ dock }: { dock: Dock }) {
           <Fragment key={one.bot.id}>
             <Pick dock={dock} entry={one} spot={busy && !vertical ? null : cell(i)} over={setTip} pick={() => {
               held.current?.faces.get(one.bot.id)?.hop();
-              if (dock.call && one.bot.id === entry.bot.id && mode !== "call") dock.enter("call");
+              if (dock.call && one.bot.id === dock.caller?.bot.id && mode !== "call") dock.resume();
               else dock.openChat(one.bot);
             }} press={() => held.current?.faces.get(one.bot.id)?.press()} />
             <FaceArt dock={dock} entry={one} size={FACE} name={"bot-" + one.bot.id} />
@@ -139,6 +143,7 @@ export default function Roster({ dock }: { dock: Dock }) {
       </div>
       <div data-piece="field" className="dock-piece dock-well" data-hit={chatting || undefined}><Field dock={dock} on={chatting} width={fieldAt.w} height={fieldRef} /></div>
       <CallPanel dock={dock} width={fieldAt.w} />
+      <CallMark dock={dock} {...mark} />
       {busy && !vertical && (
         <div role="group" aria-label="Other bots">
           {others.map((one, i) => (
@@ -162,7 +167,7 @@ function Pick({ dock, entry, spot, over, pick, press }: { dock: Dock; entry: Ent
   const grip = useGrip(dock, { tap: pick, press, hold: () => void dock.talk(entry.bot) });
   if (!spot) return null;
   return (
-    <button type="button" className="dock-pick" data-hit="" style={{ left: spot.x - CELL / 2, top: spot.y - CELL / 2 }} aria-label={callIt(entry)} aria-pressed={dock.mode !== "rest" && entry.bot.id === dock.entry.bot.id}
+    <button type="button" className="dock-pick" data-hit="" style={{ left: spot.x - CELL / 2, top: spot.y - CELL / 2 }} aria-label={callIt(entry, dock)} aria-pressed={dock.mode !== "rest" && entry.bot.id === dock.entry.bot.id}
       onPointerEnter={() => over(entry)} onFocus={(event) => event.currentTarget.matches(":focus-visible") && over(entry)} onBlur={() => over(null)} {...grip}>
       <Badge entry={entry} />
     </button>

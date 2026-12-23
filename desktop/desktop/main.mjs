@@ -72,8 +72,9 @@ import { installTeamworkPeers } from "./teamwork-peers.mjs";
 import { ProfileManager } from "./profile.mjs";
 import { asPerson } from "./device-call.mjs";
 import { createQuickChatManager, quickChatField } from "./quick-chat.mjs";
-import { DOCK_CALLS, savedDock } from "./dock.mjs";
+import { checkDockCall, savedDock } from "./dock.mjs";
 import { createDock } from "./dock-window.mjs";
+import { createVoicePage } from "./voice-page.mjs";
 import { createHoldDictateManager, holdDictateField, SYSTEM_SETTINGS_URLS } from "./hold-dictate.mjs";
 
 // Use the Botkins path for an existing installation. A development run never changes it.
@@ -99,8 +100,8 @@ let win,
   dictationWin,
   // The dock over other apps (desktop/dock-window.mjs).
   dock,
-  // The page a live call is on: this window's, or the dock's.
-  callPage = null,
+  // Which page a live voice is on: this window's, or the dock's (desktop/voice-page.mjs).
+  voicePage,
   quickChatManager,
   computerAccess,
   holdDictateManager,
@@ -658,7 +659,11 @@ function openWindow() {
       win.hide();
     }
   });
+  const closing = win;
   win.on("closed", () => {
+    // A dock doesn't keep the app running: with "Keep running" off, it goes with the last window beside it.
+    const left = BrowserWindow.getAllWindows().filter((one) => one !== closing && !one.isDestroyed());
+    if (!quitting && !updateQuit && left.length && left.every((one) => one === dock?.window())) app.quit();
     pdfDirty = false;
     remote?.stopScreen();
     panelOpenFrames = new Set();
@@ -720,10 +725,14 @@ else
     // anything of the person's in the system keychain, browses a folder of its own and stays quiet
     // on the network (desktop/runtime.mjs says what each environment variable asks for instead).
     const trial = home.from === "override";
+    voicePage = createVoicePage({
+      main: () => (win && !win.isDestroyed() ? win.webContents : null),
+      end: async (id) => (await remoteHere.call("endLiveVoice", [id], LOCAL_HOST_ID)).handled || runtime.handlers.endLiveVoice(id),
+    });
     const host = electronHost({
       window: () => win,
       showWindow,
-      callPage: () => (callPage && !callPage.isDestroyed() ? callPage : null),
+      voicePage,
       viewing: () => viewingChat,
       // A saved credential is typed into the page a chat's website viewer shows, and only there.
       fillSecurePage: (plan, values, signal) => {
@@ -1382,6 +1391,7 @@ else
       dockOpen: (on, options) => dock.calls.open(on, options),
       dockDrag: (phase, grip) => dock.calls.drag(phase, grip),
       dockHit: (over) => dock.calls.hit(over),
+      dockLeave: () => dock.calls.leave(),
       dockOpenInBotkins: (chatId, settings) => dock.openInBotkins(chatId, settings),
       quickChatStatus: () => quickChatManager.status(),
       quickChatHide: () => {
@@ -1732,33 +1742,8 @@ else
     ]);
     // What this computer answers itself while another computer is in use: file dialogs, live voice, a picked skill file.
     const remoteHere = remoteWindow({ remote, host, local: (name, args) => handlers[name](...asPerson(name, args)) });
-    for (const [name, fn] of Object.entries(handlers))
-      ipcMain.handle(name, async (event, ...args) => {
-        const senderUrl = event.senderFrame?.url ?? "";
-        const isMainSender =
-          !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && senderUrl === htmlUrl;
-        const isQuickChatSender =
-          !!quickChatWin &&
-          !quickChatWin.isDestroyed() &&
-          event.sender === quickChatWin.webContents &&
-          event.senderFrame === quickChatWin.webContents.mainFrame &&
-          senderUrl === quickChatUrl;
-        const isDictationSender =
-          !!dictationWin &&
-          !dictationWin.isDestroyed() &&
-          event.sender === dictationWin.webContents &&
-          event.senderFrame === dictationWin.webContents.mainFrame &&
-          senderUrl === dictationCaptureUrl &&
-          DICTATION_IPC_ALLOWLIST.has(name);
-        const dockPage = dock?.window()?.webContents;
-        const isDockSender = !!dockPage && event.sender === dockPage && event.senderFrame === dockPage.mainFrame && senderUrl === dockUrl && DOCK_CALLS.has(name);
-        if (!isMainSender && !isQuickChatSender && !isDictationSender && !isDockSender)
-          throw new Error("Unknown window");
-        // One call at a time, whichever page it is on: a new one ends the call the other page holds.
-        if (name === "beginLiveVoice") {
-          if (callPage && callPage !== event.sender && !callPage.isDestroyed()) callPage.send("live-voice", { sessionId: "", type: "taken" });
-          callPage = event.sender;
-        }
+    for (const [name, fn] of Object.entries(handlers)) {
+      const answer = async (args, isMainSender) => {
         if (!isMainSender && (WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name))) throw new Error("Open Wallet in the main window.");
         // Nothing a person writes, says or shares here leaves for an AI provider, on this computer or
         // another, before they allowed it in this window (src/AIConsent.tsx).
@@ -1886,7 +1871,32 @@ else
         }
         // The window is the person: what they send, or send again, may be a script command (desktop/device-call.mjs).
         return fn(...asPerson(name, args));
+      };
+      ipcMain.handle(name, async (event, ...args) => {
+        const senderUrl = event.senderFrame?.url ?? "";
+        const isMainSender =
+          !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && senderUrl === htmlUrl;
+        const isQuickChatSender =
+          !!quickChatWin &&
+          !quickChatWin.isDestroyed() &&
+          event.sender === quickChatWin.webContents &&
+          event.senderFrame === quickChatWin.webContents.mainFrame &&
+          senderUrl === quickChatUrl;
+        const isDictationSender =
+          !!dictationWin &&
+          !dictationWin.isDestroyed() &&
+          event.sender === dictationWin.webContents &&
+          event.senderFrame === dictationWin.webContents.mainFrame &&
+          senderUrl === dictationCaptureUrl &&
+          DICTATION_IPC_ALLOWLIST.has(name);
+        const dockPage = dock?.window()?.webContents;
+        const isDockSender = !!dockPage && event.sender === dockPage && event.senderFrame === dockPage.mainFrame && senderUrl === dockUrl;
+        if (isDockSender) checkDockCall(name, args);
+        if (!isMainSender && !isQuickChatSender && !isDictationSender && !isDockSender)
+          throw new Error("Unknown window");
+        return voicePage.run(event.sender, name, args, () => answer(args, isMainSender));
       });
+    }
     // "Run at startup" names this program by its path: said again on every start, so an app that was
     // moved or updated keeps starting. A refusal here is not worth stopping for.
     try {

@@ -754,6 +754,7 @@ for (const name of [
   "dockOpen",
   "dockDrag",
   "dockHit",
+  "dockLeave",
   "dockOpenInBotkins",
   "computerAccess",
   "requestComputerAccess",

@@ -2,7 +2,7 @@
 // and in a call the field itself becomes the call.
 import { useLayoutEffect, useRef } from "react";
 import type { Dock } from "./model";
-import { Badge, callIt, CallPanel, FaceArt, FaceTray, Field, Reply, roomOf, speaksUp, StageRoot, traySize, useGrip, useHeight, useStage } from "./parts";
+import { Badge, callIt, CallMark, CallPanel, FaceArt, FaceTray, Field, Reply, roomOf, speaksUp, StageRoot, traySize, useGrip, useHeight, useStage } from "./parts";
 import type { Face, Piece } from "./stage";
 
 const TALL = 140, BAR = 60, FACE = 84, CARD = 420;
@@ -64,7 +64,7 @@ export default function Composer({ dock }: { dock: Dock }) {
     press: () => held.current?.face.press(),
     tap: () => {
       held.current?.face.hop();
-      if (mode === "rest" && dock.call) return dock.enter("call");
+      if (mode === "rest" && dock.call) return dock.resume();
       if (mode === "rest") dock.openChat(entry.bot);
       else if (mode === "chat") dock.leave();
     },
@@ -81,10 +81,11 @@ export default function Composer({ dock }: { dock: Dock }) {
         <div className="dock-swap" data-on={!calling || undefined}><Field dock={dock} on={!calling} width={wide} switcher height={fieldRef} /></div>
         <div className="dock-swap" data-on={calling || undefined}><CallPanel dock={dock} width={wide} piece={null} /></div>
       </div>
-      <button type="button" className="dock-stand" data-hit="" style={{ left: wide / 2 - FACE / 2, top: 0, width: FACE, height: TALL - BAR }} aria-label={callIt(entry) + ". Open the chat"} aria-expanded={mode !== "rest"} title="Click to open, hold to talk, drag to move" {...grip}>
+      <button type="button" className="dock-stand" data-hit="" style={{ left: wide / 2 - FACE / 2, top: 0, width: FACE, height: TALL - BAR }} aria-label={callIt(entry, dock) + ". Open the chat"} aria-expanded={mode !== "rest"} title="Click to open, hold to talk, drag to move" {...grip}>
         {mode === "rest" && <Badge entry={entry} />}
       </button>
       <FaceArt dock={dock} entry={entry} size={FACE} />
+      <CallMark dock={dock} x={wide / 2 + 44} y={TALL - BAR - 14} />
     </StageRoot>
   );
 }

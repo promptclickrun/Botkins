@@ -61,13 +61,14 @@ export function useStage(dock: Dock, build: (stage: Stage) => void) {
     if (stage) place(stage);
   }, [stage, dock.at]);
   // The glass takes the bot's color while it speaks.
-  const speaks = dock.mode === "call" && dock.call?.speaking === "bot";
+  const speaks = dock.mode === "call" && dock.call?.speaking === "bot", held = !!dock.call && dock.mode !== "call";
   useEffect(() => {
     if (!stage) return;
-    stage.glow = (hexToRgb(dock.entry.colors.fill) ?? [255, 157, 189]).map((v) => v / 255);
-    stage.glowAmount.to(speaks ? 0.9 : 0);
+    stage.glow = (hexToRgb((dock.caller ?? dock.entry).colors.fill) ?? [255, 157, 189]).map((v) => v / 255);
+    // A call that goes on out of sight keeps some of it, held still.
+    stage.glowAmount.to(speaks ? 0.9 : held ? 0.6 : 0);
     stage.wake(true);
-  }, [stage, speaks, dock.entry.colors.fill]);
+  }, [stage, speaks, held, (dock.caller ?? dock.entry).colors.fill]);
   return { root, canvas, stage };
 }
 
@@ -180,7 +181,7 @@ export function Badge({ entry }: { entry: Entry }) {
   return count ? <span className="dock-badge" data-tone={entry.status.tone} aria-hidden="true">{Math.min(99, count)}</span> : null;
 }
 
-export const callIt = (entry: Entry) => entry.bot.name + ", " + entry.status.label;
+export const callIt = (entry: Entry, dock?: Dock) => entry.bot.name + ", " + (dock?.call && dock.caller?.bot.id === entry.bot.id ? "In a call" : entry.status.label);
 
 /** The other bots, to talk with one of them instead. Its faces lie as they will, whatever size the glass has on the way there. */
 export function FaceTray({ dock, on, size }: { dock: Dock; on: boolean; size: ReturnType<typeof traySize> }) {
@@ -230,7 +231,8 @@ export function Field({ dock, on, width, switcher, height }: { dock: Dock; on: b
           <ChevronsUpDown size={18} aria-hidden="true" />
         </button>
       )}
-      <textarea ref={input} rows={1} value={draft} placeholder={"Message " + entry.bot.name} aria-label={"Message " + entry.bot.name}
+      {/* At rest it can be clicked but takes no words: Chromium types into the last box it knew, also one that lost the focus. */}
+      <textarea ref={input} rows={1} value={draft} readOnly={!chatting} placeholder={"Message " + entry.bot.name} aria-label={"Message " + entry.bot.name}
         onFocus={() => dock.mode === "rest" && dock.openChat(entry.bot)} onChange={(event) => dock.setDraft(event.target.value)} onKeyDown={key} />
       {streaming && !ready ? (
         <button type="button" className="dock-round solid" aria-label="Stop reply" title="Stop" onClick={dock.stop}>
@@ -268,7 +270,7 @@ export function Reply({ dock, width, most, height }: { dock: Dock; width: number
     <section data-piece="card" className="dock-piece" data-hit={on || undefined} inert={!on} aria-label={"Chat with " + entry.bot.name}>
       <div className="dock-card" ref={height} style={{ width, "--most": most + "px" } as CSSProperties}>
         <header>
-          <strong>{entry.bot.name}</strong>
+          <strong>{entry.bot.name}{dock.title && <small>{dock.title}</small>}</strong>
           <button type="button" className="dock-round small" aria-label="Open in Botkins" title="Open in Botkins" onClick={() => dock.openBotkins()}>
             <ArrowUpRight size={17} aria-hidden="true" />
           </button>
@@ -289,7 +291,7 @@ export function Reply({ dock, width, most, height }: { dock: Dock; width: number
         {note && (
           <p className="dock-note" role={note.error ? "alert" : "status"} data-error={note.error || undefined}>
             <span>{note.text}</span>
-            {note.settings && <button type="button" className="dock-pill" onClick={() => dock.openBotkins("Voice")}>Open Voice settings</button>}
+            {note.settings && <button type="button" className="dock-pill" onClick={() => dock.openBotkins({ settings: "Voice" })}>Open Voice settings</button>}
           </p>
         )}
         {dock.aiOff && <AIOffLine review={() => dock.openBotkins()} />}
@@ -301,10 +303,12 @@ export function Reply({ dock, width, most, height }: { dock: Dock; width: number
 /* ------------------------------------------------------------------ a call */
 
 export function CallPanel({ dock, width, piece = "call" }: { dock: Dock; width: number; /** The glass it lies in, or none when it takes the field's place. */ piece?: string | null }) {
-  const { call, entry } = dock;
+  const { call, asks } = dock;
+  const entry = dock.caller ?? dock.entry;
   const on = dock.mode === "call" && !!call;
-  const { first, second } = call ? liveLines(call, entry.bot.name) : { first: "", second: "" };
   const failed = call?.status === "error";
+  // A question or an approval comes before the caption: the call may be waiting for it.
+  const { first, second } = !call ? { first: "", second: "" } : asks && !failed ? { first: asks.bot.name + " needs you", second: asks.next?.title ?? asks.status.label } : liveLines(call, entry.bot.name);
   const body = (
     <div className="dock-call" style={{ width }} inert={!on} role="region" aria-label="Live voice">
       <Meter level={call?.status === "live" ? call.level : 0} who={call?.speaking} />
@@ -317,7 +321,8 @@ export function CallPanel({ dock, width, piece = "call" }: { dock: Dock; width: 
           {call?.muted ? <MicOff size={19} aria-hidden="true" /> : <Mic size={19} aria-hidden="true" />}
         </button>
       )}
-      {!failed && (
+      {!failed && asks && <button type="button" className="dock-pill" aria-label={"Open in Botkins: " + asks.bot.name + " needs you"} onClick={() => dock.openBotkins({ chatId: asks.next?.chatId ?? (asks === dock.caller ? call?.chatId : undefined) })}>Open</button>}
+      {!failed && !asks && (
         <button type="button" className="dock-round" aria-label="Type a message" title="Type a message" onClick={() => dock.openChat(entry.bot)}>
           <Keyboard size={19} aria-hidden="true" />
         </button>
@@ -328,6 +333,17 @@ export function CallPanel({ dock, width, piece = "call" }: { dock: Dock; width: 
     </div>
   );
   return piece ? <section data-piece={piece} className="dock-piece" data-hit={on || undefined}>{body}</section> : body;
+}
+
+/** The mark of a call that goes on while the dock rests or shows a chat: it is seen, and one click ends it. `x` and `y` are its middle. */
+export function CallMark({ dock, x, y }: { dock: Dock; x: number; y: number }) {
+  if (!dock.call || dock.mode === "call" || dock.dragging) return null;
+  const failed = dock.call.status === "error", name = dock.caller?.bot.name ?? "";
+  return (
+    <button type="button" className="dock-mark" data-hit="" style={{ left: x - 15, top: y - 15 }} aria-label={failed ? "Close the call that failed" : "End live voice with " + name} title={failed ? "The call failed. Close it" : "In a call with " + name + ". End it"} onClick={dock.hangUp}>
+      {failed ? <X size={15} aria-hidden="true" /> : <PhoneOff size={15} aria-hidden="true" />}
+    </button>
+  );
 }
 
 /** Escape takes one step back: the bot's own words first, then the choices, then the dock closes. */
@@ -391,7 +407,17 @@ export function useHits(at: Dock["at"]) {
       last.current = over;
       void api.dockHit(over);
     };
+    // On Windows a resting window ends where the glass does, and nothing moves in it any more.
+    const out = () => {
+      if (last.current === false) return;
+      last.current = false;
+      void api.dockHit(false);
+    };
     window.addEventListener("pointermove", move);
-    return () => window.removeEventListener("pointermove", move);
+    document.documentElement.addEventListener("pointerleave", out);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      document.documentElement.removeEventListener("pointerleave", out);
+    };
   }, [at]);
 }

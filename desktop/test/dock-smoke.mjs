@@ -1,7 +1,9 @@
 // The dock smoke: the real app with the dock on, on a Mac, Windows and Linux. No model runs.
 // Checks what the system does with the window and not only what the app asks for: it is there, clear,
 // on top and without the focus, stands where each place says, opens without moving, follows a drag,
-// keeps the droplet's spot, comes and goes with the setting, and draws nothing at rest.
+// keeps the droplet's spot, comes and goes with the setting, and draws nothing at rest. Then what a person
+// must be able to trust: nothing is sent once it is closed, the keyboard goes back to the app they were in,
+// a call never goes on unseen, and it doesn't keep the app running.
 // Set DOCK_SHOTS to a folder to save a picture of each step.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
 import { DOCK_EDGE, DOCK_PAD, DOCK_PLACES, DOCK_STYLES, dockBox } from "../desktop/dock.mjs";
+import { openDesk } from "./fixtures/desk.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-dock-"));
 const shots = process.env.DOCK_SHOTS;
@@ -21,6 +24,9 @@ const team = [["gordie", "Gordie", "mallow"], ["glory", "Glory", "orbit"], ["alf
 const bots = team.map(([id, name, head]) => ({ id, name, role: "", instructions: name, face: "idle", look: { head, palette: "original" } }));
 const chats = bots.map((bot, i) => ({ id: "main-" + bot.id, botId: bot.id, title: bot.name, main: true, time: now - i * HOUR, established: false, ...(i === 2 && { unread: true }),
   messages: [{ role: "user", text: "Are the ferry times in?", time: now - 2 * HOUR }, { role: "assistant", text: "Out 7:40 AM, back 4:10 PM.", time: now - HOUR }] }));
+// A thread of Glory's has an answer that nobody has read: her number leads there, not to her Main.
+chats.push({ id: "thread-glory", botId: "glory", title: "Cover proofs", time: now - HOUR / 2, established: false, unread: true,
+  messages: [{ role: "user", text: "Send me the proofs.", time: now - HOUR }, { role: "assistant", text: "Three layouts are up.", time: now - HOUR / 2 }] });
 mkdirSync(join(dir, "data"), { recursive: true });
 writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], settings: { onboarded: true, aiSharing: "allow", dock: { enabled: true } } }));
 
@@ -36,7 +42,7 @@ async function until(what, test, ms = 15_000) {
   assert.fail(what + " (last: " + JSON.stringify(last) + ")");
 }
 
-let app;
+let app, desk;
 const errors = [];
 try {
   app = await _electron.launch({ args: ["."], env });
@@ -67,8 +73,8 @@ try {
   }
 
   // ---- There, on top, and not in the way.
-  const first = await until("the dock is shown", async () => ((await seen())?.visible ? seen() : null));
-  assert.deepEqual([first.top, first.focused], [true, false]);
+  const first = await until("the dock is shown, on top", async () => { const now = await seen(); return now?.visible && now.top ? now : null; });
+  assert.equal(first.focused, false);
   const asks = await dock.evaluate(() => ["prefers-reduced-transparency: reduce", "prefers-reduced-motion: reduce", "prefers-contrast: more"].filter((one) => matchMedia("(" + one + ")").matches));
   console.log("work area", JSON.stringify(first.area), "on", process.platform, asks.length ? "with " + asks.join(", ") : "", await dock.evaluate(() => (document.querySelector(".dock-stage[data-plain]") ? "without WebGL" : "")));
   // A Mac focuses a new window's first button by itself. No one is using the keyboard, so there is no ring.
@@ -100,6 +106,8 @@ try {
     await dock.keyboard.insertText("Which cover?");
     await wait(500);
     await shot(style + "-open");
+    // A draft is kept from one style to the next, so this one is taken out again.
+    await dock.locator(".dock-field textarea").fill("");
     await dock.keyboard.press("Escape");
     await until(style + " is back at rest", async () => !(await state()).open && (await glass()).right && near(await glass(), want));
     // The keyboard was used, so the focus that came back is seen.
@@ -134,7 +142,155 @@ try {
   }));
   assert.equal(frames, 0, "frames asked for at rest");
 
+  // ---- Closed, it is closed: what is typed next goes to no bot, and the keyboard goes back.
+  const chat = async (id) => (await page.evaluate(() => window.botkins.snapshot())).chats.find((one) => one.id === id);
+  const written = async () => (await page.evaluate(() => window.botkins.snapshot())).chats.reduce((sum, one) => sum + (one.count ?? one.messages.length), 0);
+  await set({ style: "composer", place: "top" });
+  await until("the composer is back", async () => (await state()).style === "composer" && (await glass()).right);
+  const before = await written();
+  const field = dock.locator(".dock-field textarea");
+  await field.click();
+  await until("it is open", async () => (await state()).open);
+  await dock.keyboard.insertText("Half a thought");
+  await dock.keyboard.press("Escape");
+  await dock.keyboard.insertText(" and a password");
+  await dock.keyboard.press("Enter");
+  await until("it is closed", async () => !(await state()).open);
+  await dock.keyboard.press("Enter");
+  await wait(400);
+  assert.deepEqual([await field.inputValue(), await written(), (await seen()).focused], ["Half a thought", before, false]);
+
+  // ---- Another style keeps the chat and the draft.
+  await field.click();
+  await until("it is open again", async () => (await state()).open);
+  await set({ style: "roster" });
+  await until("the roster has the draft", async () => (await state()).style === "roster" && (await state()).open && (await field.inputValue().catch(() => "")) === "Half a thought");
+  await dock.keyboard.press("Escape");
+  await until("the roster is at rest", async () => !(await state()).open);
+
+  // ---- A number leads to the thread that waits, and what is read here is read.
+  assert.equal((await chat("thread-glory")).unread, true);
+  await dock.getByRole("button", { name: /^Glory/ }).first().click();
+  await until("Glory's thread", () => dock.locator(".dock-card header small").textContent().then((text) => text === "Cover proofs", () => false));
+  await until("it is read", async () => !(await chat("thread-glory")).unread);
+  await shot("thread");
+  await dock.keyboard.press("Escape");
+  await until("back at rest", async () => !(await state()).open);
+
+  // ---- Links to the web and Copy work from a reply, and no other kind of link does.
+  await dock.evaluate(() => window.botkins.copyText("Miss the last boat"));
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "Miss the last boat");
+  await assert.rejects(dock.evaluate(() => window.botkins.openLink("file:///etc/hosts")), /Open this link in Botkins/);
+
+  // ---- Only the page whose voice needs it may connect peer to peer.
+  const policies = () => app.evaluate(({ BrowserWindow }) => {
+    const all = BrowserWindow.getAllWindows().map((one) => one.webContents), is = (mode) => all.find((one) => (mode ? one.getURL().includes("mode=dock") : one.getURL().endsWith("index.html")));
+    return [is(false), is(true)].map((one) => (one.getWebRTCIPHandlingPolicy() === "default_public_interface_only" ? "open" : "shut"));
+  });
+  const voice = (where, name, ...args) => where.evaluate(([name, args]) => window.botkins[name](...args), [name, args]);
+  const bound = { provider: "elevenlabs", selection: (await page.evaluate(() => window.botkins.snapshot())).remote?.selection };
+  await voice(page, "beginLiveVoice", "main-gordie", bound);
+  await voice(page, "startLiveVoice", "main-gordie", { prepare: true });
+  assert.deepEqual(await policies(), ["open", "shut"]);
+  await voice(dock, "beginLiveVoice", "main-gordie", bound);
+  assert.deepEqual(await policies(), ["shut", "shut"], "the main window's call was taken over");
+  await voice(dock, "startLiveVoice", "main-gordie", { prepare: true });
+  assert.deepEqual(await policies(), ["shut", "open"]);
+  await voice(dock, "endLiveVoice", "");
+  await voice(page, "previewLiveVoice", { prepare: true });
+  assert.deepEqual(await policies(), ["open", "shut"], "a preview in Settings after a call in the dock");
+  await voice(page, "previewLiveVoice", { stop: true });
+  assert.deepEqual(await policies(), ["shut", "shut"]);
+
+  // ---- A call that is put aside is still seen, survives another style and place, and one click ends it.
+  const ended = () => app.evaluate(() => globalThis.__ended ?? []);
+  await app.evaluate(({ ipcMain }) => {
+    // The provider is a stand-in that never answers: the call stays "starting".
+    ipcMain.removeHandler("voiceSettings");
+    ipcMain.handle("voiceSettings", () => ({ ready: true, live: { provider: "elevenlabs" }, providers: { codex: {}, openai: {}, azure: {}, gemini: {}, elevenlabs: { hasKey: true } } }));
+    ipcMain.removeHandler("startLiveVoice");
+    ipcMain.handle("startLiveVoice", () => new Promise(() => {}));
+  });
+  await dock.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+  });
+  const mark = dock.getByRole("button", { name: "End live voice with Gordie" });
+  const call = async (style) => {
+    await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+    await until("open for a call", async () => (await state()).open);
+    await dock.getByRole("button", { name: style === "droplet" ? "Talk" : "Talk with Gordie", exact: true }).click();
+    await until("the call", () => dock.locator(".dock-call strong").textContent().then((text) => /Gordie/.test(text)));
+  };
+  // The droplet holds the bot the person was with last.
+  await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+  await until("with Gordie", async () => (await state()).open);
+  await dock.keyboard.press("Escape");
+  await until("Gordie is put aside", async () => !(await state()).open);
+  await set({ style: "droplet", place: "top" });
+  await until("the droplet", async () => (await state()).style === "droplet" && (await glass()).right);
+  await call("droplet");
+  assert.equal(await mark.count(), 0);
+  await set({ place: "right" });
+  await until("the call goes on at the right side", async () => (await state()).open && (await dock.locator(".dock-call:not([inert])").count()) === 1);
+  await set({ style: "composer", place: "top" });
+  await until("the call goes on in the composer", async () => (await state()).style === "composer" && (await state()).open && (await dock.locator(".dock-call:not([inert])").count()) === 1);
+  await set({ style: "droplet" });
+  await until("and back in the droplet", async () => (await state()).style === "droplet" && (await state()).open && (await dock.locator(".dock-call:not([inert])").count()) === 1);
+  // A click puts it aside.
+  await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+  await until("at rest with a call", async () => !(await state()).open && (await mark.count()) === 1);
+  await wait(500);
+  await shot("call-at-rest");
+  await mark.click();
+  await until("the call is over", async () => (await mark.count()) === 0);
+  assert.equal((await state()).open, false);
+
+  // ---- What the system says, on a Mac and Windows.
+  desk = await openDesk(dir);
+  if (desk) {
+    const pid = await app.evaluate(() => process.pid), box = async () => (await seen()).bounds;
+    const other = await desk.other();
+    await until(other + " is in front", async () => (await desk.front()).app.toLowerCase() === other.toLowerCase(), 25_000);
+    const at = await box();
+    if (desk.at) {
+      // The corner of the resting window is the other app's, or the desktop's. The glass is the dock's.
+      assert.equal((await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title, "Botkins dock");
+      assert.notEqual((await desk.at(at.x + 3, at.y + 3)).title, "Botkins dock", "the clear corner takes clicks");
+      await desk.click(at.x + at.width / 2, at.y + at.height / 2);
+      await until("a real click opens it", async () => (await state()).open);
+      await until("and gives it the keyboard", async () => (await seen()).focused);
+    } else {
+      await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+      await dock.getByRole("button", { name: "Message", exact: true }).click();
+      await until("it has the keyboard", async () => (await seen()).focused);
+      assert.equal((await desk.front()).app, other, "a panel takes the keyboard and leaves the other app in front");
+    }
+    await dock.keyboard.press("Escape");
+    await until("it gives the keyboard back", async () => !(await seen()).focused);
+    assert.equal((await desk.front()).app.toLowerCase(), other.toLowerCase());
+    await until("it rests", async () => !(await state()).open);
+    const rested = await seen();
+    assert.deepEqual([rested.visible, rested.top], [true, true]);
+
+    // An app in full screen: Settings › Dock says what happens, and this is where that is checked.
+    await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html"));
+      main.show();
+      main.setFullScreen(true);
+    });
+    await wait(3000);
+    const over = desk.at ? (await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title === "Botkins dock"
+      : (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.x - at.x) < 3 && Math.abs(one.width - at.width) < 3);
+    console.log("over an app in full screen:", over);
+    assert.equal(over, process.platform === "win32");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html")).setFullScreen(false));
+    await wait(1500);
+    if (desk.shown) await until("it is back beside the other windows", async () => (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.width - at.width) < 3));
+  }
+
   // ---- Off, it is gone; on again, it is where it was put.
+  await set({ style: "droplet", spot: saved });
+  await until("the droplet is back on its spot", async () => near(await glass(), put, 3));
   await set({ enabled: false });
   await until("the window is gone", async () => (await seen()) === null);
   await set({ enabled: true });
@@ -142,8 +298,15 @@ try {
   const back = await seen();
   assert.ok(near({ x: back.bounds.x + DOCK_PAD, y: back.bounds.y + DOCK_PAD }, put, 3), JSON.stringify({ back: back.bounds, put }));
   assert.deepEqual(errors, []);
+
+  // ---- With "Keep running" off, it goes with the last window beside it.
+  await page.evaluate(() => window.botkins.setPreferences({ background: { keepRunning: false } }));
+  const over = new Promise((resolve) => app.process().once("exit", resolve));
+  await app.evaluate(({ BrowserWindow }) => void setTimeout(() => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html")).close(), 50));
+  await Promise.race([over, wait(12_000).then(() => assert.fail("the dock alone keeps the app running"))]);
   console.log("dock smoke passed");
 } finally {
+  await desk?.close();
   await app?.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

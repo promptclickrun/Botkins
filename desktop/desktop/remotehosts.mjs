@@ -94,6 +94,7 @@ export const HERE = new Set([
   "dockOpen",
   "dockDrag",
   "dockHit",
+  "dockLeave",
   "dockOpenInBotkins",
   // This computer's own system permissions (desktop/computer-access.mjs).
   "computerAccess",

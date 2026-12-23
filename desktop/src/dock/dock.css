@@ -191,6 +191,22 @@ html:not([data-keys]) .dock-stage :focus-visible {
   background: #b3261e;
   color: #ffffff;
 }
+/* A call that goes on: small, on the bot it is with, and as red as the button that ends it. */
+.dock-stage .dock-mark {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #b3261e;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--face-surface);
+}
+.dock-stage .dock-mark:hover {
+  background: #98201a;
+}
 .dock-stage .dock-round[aria-pressed="true"],
 .dock-stage .dock-round[aria-expanded="true"] {
   background: var(--face-selection);
@@ -356,6 +372,12 @@ html:not([data-keys]) .dock-stage :focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 720 15px/20px var(--face-display);
+}
+.dock-card header small {
+  display: inline;
+  margin-left: 7px;
+  font: 480 13px/18px var(--face-display);
+  color: var(--face-ink-2, color-mix(in srgb, var(--face-ink) 76%, transparent));
 }
 .dock-said {
   min-height: 0;

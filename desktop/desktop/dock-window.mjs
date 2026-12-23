@@ -11,7 +11,7 @@
  * change at most every two seconds, and only when there was one. While it is open it gets the same
  * live updates as the main window. There is no timer when nothing happens.
  */
-import { DOCK_PAD, DOCK_PLATFORMS, dockDrop, dockField, dockHeld, dockLayout } from "./dock.mjs";
+import { DOCK_PAD, DOCK_PLATFORMS, dockDrop, dockField, dockHeld, dockLayout, dockShape } from "./dock.mjs";
 
 /** How long a dock at rest waits before it is told that something changed. */
 export const RESTING_MS = 2000;
@@ -39,6 +39,11 @@ export function createDock({ electron, name, html, preload, platform = process.p
   const supported = forced || DOCK_PLATFORMS.includes(platform);
   /** Only these pass a pointer's movement on to a window that lets its clicks through. */
   const passes = platform === "darwin" || platform === "win32";
+  /**
+   * Windows does that with a hook on every movement of the mouse, whatever app it is in. A dock at rest
+   * is there all day, so its window is cut to the glass instead, and the hook is only there while it is open.
+   */
+  const cuts = platform === "win32";
   let win = null;
   let bots = 1;
   let open = false;
@@ -46,6 +51,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
   let drag = null;
   let gliding = null;
   let resting = null;
+  let over = false;
   // What was just asked for and is not saved yet: the dock stays where it was put meanwhile.
   let asked = null;
   let crashes = [];
@@ -76,6 +82,14 @@ export function createDock({ electron, name, html, preload, platform = process.p
     if (gliding) cancel(gliding.timer);
     gliding = null;
   }
+  /** Cuts a resting window to the glass, and gives it back whole while the pointer is on it, for what shows beside it then. */
+  function cut() {
+    if (cuts && page()) win.setShape(open || over || drag ? [] : dockShape(current().style, layout().rest.bar));
+  }
+  /** Gives the keyboard back to the app the person came from. */
+  function release() {
+    if (page() && win.isFocused()) win.blur();
+  }
   /** Puts the window where it belongs. `glide` moves it there from where it is. */
   function place({ glide = false } = {}) {
     if (!page() || drag) return;
@@ -87,6 +101,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
     const far = Math.hypot(to.x - from.x, to.y - from.y) > 1;
     if (!glide || !far || !win.isVisible() || reducedMotion()) {
       win.setBounds(to);
+      cut();
       return tell();
     }
     // Middle to middle, at the size it has: a roster that turns does so once it has arrived.
@@ -98,6 +113,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
       const part = Math.min(1, (now() - start) / GLIDE_MS);
       if (part === 1) {
         win.setBounds(to);
+        cut();
         return tell();
       }
       const eased = 1 - (1 - part) ** 3;
@@ -140,6 +156,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
     win = null;
     open = false;
     fitted = false;
+    over = false;
     old?.destroy();
     if (was) onLive();
   }
@@ -202,6 +219,14 @@ export function createDock({ electron, name, html, preload, platform = process.p
     if (!page()) return make();
     place({ glide });
   }
+  /** What a resting dock knows may be two seconds old. It opens on what is there now. */
+  function fresh() {
+    if (resting !== null) cancel(resting);
+    resting = null;
+    const state = snapshot();
+    if (state) page()?.webContents.send("changed", state);
+  }
+
   const screensChanged = () => sync();
   if (supported) for (const change of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(change, screensChanged);
 
@@ -239,15 +264,23 @@ export function createDock({ electron, name, html, preload, platform = process.p
       const next = on === true;
       if (next !== open) {
         open = next;
+        over = false;
         if (passes) win.setIgnoreMouseEvents(false);
         place();
         onLive();
+        if (next) fresh();
       }
       if (next && focus) win.focus();
+      if (!next) release();
     },
+    /** The person is done with it. The keyboard goes back at once, while the glass still closes. */
+    leave: release,
     /** The pointer is over the glass, or over the clear room round it: clicks there belong to what is behind. */
-    hit(over) {
-      if (page() && passes && !drag) win.setIgnoreMouseEvents(over !== true, { forward: true });
+    hit(on) {
+      if (!page() || !passes || drag) return;
+      over = on === true;
+      if (cuts && !open) cut();
+      else win.setIgnoreMouseEvents(!over, { forward: true });
     },
     /** "start", "end" or "cancel". The page says when, and where on the glass it was taken hold of; the system's own pointer says the rest. */
     drag(phase, grip) {
@@ -262,6 +295,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
         letGo();
         const held = grip && Number.isFinite(grip.x) && Number.isFinite(grip.y) && Math.abs(grip.x) < 2000 && Math.abs(grip.y) < 2000;
         drag = { box, bar, window, grip: held ? { x: grip.x, y: grip.y } : { x: at.x - box.x, y: at.y - box.y }, on: display(), at: null, timer: null };
+        cut();
         follow();
       } else if (drag && phase === "end") {
         cancel(drag.timer);
@@ -271,9 +305,11 @@ export function createDock({ electron, name, html, preload, platform = process.p
         asked = { ...asked, ...patch };
         place({ glide: true });
         void keep(patch);
+        release();
       } else if (drag && phase === "cancel") {
         letGo();
         place({ glide: true });
+        release();
       }
     },
   };

@@ -54,6 +54,7 @@ test("the search jumps to the page each word belongs to, across every group", ()
   assert.equal(sectionFor("Model pool"), "pool");
   assert.deepEqual(searchPages("Decision model", ["overview"]), []);
   assert.equal(first("thinking style"), "sliders");
+  assert.deepEqual([first("dock"), parentOf("dock")], ["dock", "appearance"]);
   assert.equal(first("nothing like this"), undefined);
   assert.deepEqual(searchPages("vault", ["overview", "permissions"]), []);
   assert.deepEqual(searchPages("cache", ["harness", "storage"]), ["storage", "harness"]);

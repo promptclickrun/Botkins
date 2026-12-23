@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { DOCK_CALLS, DOCK_PAD, defaultDock, dockField, dockLayout } from "../desktop/dock.mjs";
+import { checkDockCall, DOCK_CALLS, DOCK_PAD, defaultDock, dockField, dockLayout, dockShape } from "../desktop/dock.mjs";
 import { createDock, RESTING_MS } from "../desktop/dock-window.mjs";
 
 const HOME = { id: 1, workArea: { x: 0, y: 33, width: 1512, height: 889 } };
@@ -34,7 +34,10 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     getBounds() { return { ...this.bounds }; }
     setBounds(bounds) { this.bounds = { ...bounds }; }
     showInactive() { this.shown = true; }
-    focus() { this.calls.push("focus"); }
+    focus() { this.focused = true; this.calls.push("focus"); }
+    blur() { this.focused = false; this.calls.push("blur"); }
+    isFocused() { return !!this.focused; }
+    setShape(rects) { this.shape = rects; }
     setIgnoreMouseEvents(...args) { this.ignores = args; }
     setAlwaysOnTop(...args) { this.top = args; }
     setVisibleOnAllWorkspaces(...args) { this.spaces = args; }
@@ -116,7 +119,10 @@ test("the window is a clear, quiet one that takes the keyboard only when asked",
   assert.deepEqual([t.dock.shown(), t.win.calls], [true, []]);
   t.dock.calls.open(true, { focus: true });
   assert.deepEqual(t.win.calls, ["focus"]);
-  assert.equal("type" in (lab({ platform: "win32" }).dock.sync(), t.win.options) && lab({ platform: "win32" }).dock.supported, true);
+  // A panel is a Mac's kind of window.
+  const pc = lab({ platform: "win32" });
+  pc.dock.sync();
+  assert.equal("type" in pc.win.options, false);
 });
 
 test("opening makes room and moves nothing", () => {
@@ -212,7 +218,11 @@ test("at rest it hears of a change once every two seconds at most, and open it l
   }
   t.pass(RESTING_MS);
   assert.equal(t.sent.filter(([channel]) => channel === "changed").length, 3);
+  // What happened in the last two seconds is there when it opens.
+  t.dock.changed();
+  t.sent.length = 0;
   t.dock.calls.open(true);
+  assert.deepEqual(t.sent.filter(([channel]) => channel === "changed"), [["changed", { whole: true }]]);
   t.sent.length = 0;
   t.dock.changed();
   t.pass(RESTING_MS * 2);
@@ -230,6 +240,63 @@ test("clicks beside the glass go to what is behind, and come back when it opens"
   t.dock.calls.hit(false);
   t.dock.calls.open(true);
   assert.deepEqual(t.win.ignores, [false]);
+});
+
+test("a dock that closes gives the keyboard back, at once and only if it has it", () => {
+  const t = lab();
+  t.dock.sync();
+  t.dock.calls.fit(1);
+  t.dock.calls.open(true, { focus: true });
+  t.dock.calls.leave();
+  assert.deepEqual([t.win.calls, t.dock.live()], [["focus", "blur"], true], "while the glass still closes");
+  t.dock.calls.open(false);
+  assert.deepEqual(t.win.calls, ["focus", "blur"]);
+  t.dock.calls.open(true, { focus: true });
+  t.dock.calls.open(false);
+  assert.deepEqual(t.win.calls.slice(2), ["focus", "blur"]);
+  // Taking hold of it brought it the focus: it goes back when the dock is let go.
+  t.win.focused = true;
+  t.dock.calls.drag("start", { x: 5, y: 5 });
+  t.dock.calls.drag("end");
+  assert.equal(t.win.focused, false);
+});
+
+test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {
+  const t = lab({ platform: "win32", dock: { style: "roster" } });
+  t.dock.sync();
+  t.dock.calls.fit(3);
+  const { bar, window } = dockLayout(t.setting, HOME.workArea, 3).rest;
+  const inside = (x, y) => t.win.shape.some((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+  assert.ok(inside(bar.x + 1, bar.y + bar.height / 2) && inside(bar.x + bar.width - 1, bar.y + bar.height / 2) && inside(bar.x + bar.width / 2, bar.y));
+  assert.ok(!inside(2, 2) && !inside(bar.x + bar.width / 2, window.height - 4), "the room for a name belongs to the app behind");
+  t.dock.calls.hit(false);
+  assert.equal(t.win.ignores, undefined);
+  // The pointer is on it: whole, for the name beside it, and still nothing is watched.
+  t.dock.calls.hit(true);
+  assert.deepEqual([t.win.shape, t.win.ignores], [[], undefined]);
+  t.dock.calls.hit(false);
+  assert.ok(t.win.shape.length > 0);
+  t.dock.calls.open(true);
+  t.dock.calls.hit(false);
+  assert.deepEqual([t.win.shape, t.win.ignores], [[], [true, { forward: true }]], "open, it needs to hear the pointer come back");
+  t.dock.calls.open(false);
+  assert.deepEqual([t.win.shape.length > 0, t.win.ignores], [true, [false]]);
+  // A Mac has no such hook, and no shapes.
+  const mac = lab();
+  mac.dock.sync();
+  mac.dock.calls.fit(1);
+  assert.equal(mac.win.shape, undefined);
+});
+
+test("the cut follows the glass of every style, and stays in its window", () => {
+  for (const style of ["droplet", "composer", "roster"]) for (const place of ["top", "left", "bottom-right"]) {
+    const { bar, window } = dockLayout({ ...defaultDock(), style, place }, HOME.workArea, 6).rest;
+    const rows = dockShape(style, bar);
+    assert.ok(rows.length < 200 && rows.every((r) => Number.isInteger(r.x) && r.width > 0 && r.x >= 0 && r.y >= 0 && r.x + r.width <= window.width && r.y + r.height <= window.height), style + " " + place);
+  }
+  // Beside the bot standing on the message box there is clear room.
+  const { bar } = dockLayout({ ...defaultDock(), style: "composer" }, HOME.workArea, 6).rest;
+  assert.equal(dockShape("composer", bar).some((r) => bar.x + 60 >= r.x && bar.x + 60 < r.x + r.width && bar.y + 30 >= r.y && bar.y + 30 < r.y + r.height), false);
 });
 
 test("a page that ends is replaced, and not for ever", () => {
@@ -266,7 +333,11 @@ test("its page makes only the calls it needs, and every one of them is there", (
   for (const name of DOCK_CALLS) assert.match(preload, new RegExp('"' + name.replace(".", "\\.") + '"'), name);
   for (const never of ["setPreferences", "approve", "saveCredential", "walletProfile.get", "openChatPath", "artifacts.read"]) assert.equal(DOCK_CALLS.has(never), false, never);
   const main = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
-  assert.match(main, /isDockSender = .*senderUrl === dockUrl && DOCK_CALLS\.has\(name\)/);
+  assert.match(main, /isDockSender = .*senderUrl === dockUrl;\n\s*if \(isDockSender\) checkDockCall\(name, args\);/);
+  checkDockCall("copyText", ["words"]);
+  checkDockCall("openLink", ["https://botkins.app/docs"]);
+  assert.throws(() => checkDockCall("setPreferences"), /Unknown window/);
+  for (const link of ["botkins://join/team", "file:///etc/hosts", "javascript:alert(1)", "", undefined]) assert.throws(() => checkDockCall("openLink", [link]), /Open this link in Botkins/);
 });
 
 test("nothing of Electron or of a host is loaded, so the Rust host's shell can use the same file", () => {

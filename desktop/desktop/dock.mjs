@@ -158,6 +158,31 @@ export function dockLayout(setting, area, bots = 1) {
   return { rest: { window: rest, bar: inside(rest) }, open: { window: open, bar: inside(open) }, dir, align, vertical };
 }
 
+/**
+ * The part of a resting window that is more than clear room, as rows of rectangles: the glass and its
+ * shadow. Windows gives everything else to the app behind, with no need to watch the pointer for it.
+ */
+export function dockShape(style, bar) {
+  const boxes = style === "composer"
+    ? [{ x: bar.x + bar.width / 2 - 42, y: bar.y, width: 84, height: 84, r: 30 }, { x: bar.x, y: bar.y + bar.height - 60, width: bar.width, height: 60, r: 30 }]
+    : [{ ...bar, r: Math.min(bar.width, bar.height) / 2 }];
+  // The shadow lies six points lower and is gone sixteen away (src/dock/glass.ts).
+  const soft = 16, drop = 6, step = 2;
+  return boxes.flatMap((box) => {
+    const r = box.r + soft, x = box.x - soft, y = box.y - soft + drop, width = box.width + 2 * soft, height = box.height + 2 * soft;
+    const rows = [{ x, y: y + r, width, height: Math.max(0, height - 2 * r) }];
+    for (let at = 0; at < r; at += step) {
+      const tall = Math.min(step, r - at), inset = r - Math.sqrt(r * r - (r - at - tall) ** 2);
+      const row = { x: x + inset, width: width - 2 * inset, height: tall };
+      rows.push({ ...row, y: y + at }, { ...row, y: y + height - at - tall });
+    }
+    return rows.map((row) => {
+      const left = Math.floor(row.x), top = Math.floor(row.y);
+      return { x: left, y: top, width: Math.ceil(row.x + row.width) - left, height: Math.ceil(row.y + row.height) - top };
+    }).filter((row) => row.width > 0 && row.height > 0);
+  });
+}
+
 /** A box being dragged, held inside the screen it is over. */
 export function dockHeld(box, area) {
   return {
@@ -201,6 +226,7 @@ export const DOCK_CALLS = new Set([
   "dockOpen",
   "dockDrag",
   "dockHit",
+  "dockLeave",
   "dockOpenInBotkins",
   // Talking with a bot, as Quick Chat does.
   "mainChat",
@@ -219,4 +245,13 @@ export const DOCK_CALLS = new Set([
   "liveVoiceTranscript",
   "liveVoiceTool",
   "endLiveVoice",
+  // What a reply holds: Copy, and links to the web.
+  "copyText",
+  "openLink",
 ]);
+
+/** Refuses what the dock's page may not ask. A link of Botkins' own (a recipe, a team, a space) opens from the main window. */
+export function checkDockCall(name, args = []) {
+  if (!DOCK_CALLS.has(name)) throw new Error("Unknown window");
+  if (name === "openLink" && !/^https?:\/\//i.test(String(args[0] ?? ""))) throw new Error("Open this link in Botkins.");
+}

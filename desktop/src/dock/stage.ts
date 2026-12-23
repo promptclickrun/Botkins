@@ -292,5 +292,9 @@ export class Stage {
     document.removeEventListener("visibilitychange", this.seen);
     this.reduce.removeEventListener("change", this.seen);
     this.glass?.drop();
+    // Whoever waits for it to come to rest waits no longer: the dock still closes when its style changes on the way.
+    const then = this.resting;
+    this.resting = null;
+    then?.();
   }
 }

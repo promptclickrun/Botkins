@@ -36,8 +36,7 @@ export default function Dock() {
   if (!bots) return <Empty at={at} />;
   return (
     <AvatarAnimations enabled={appearance?.avatarAnimations !== false}>
-      {/* Another style, or a bar that turned, starts from its own resting shape. */}
-      <Shown key={at.style + at.vertical + at.rest.bar.width} store={store} state={state} at={at} />
+      <Shown store={store} state={state} at={at} />
     </AvatarAnimations>
   );
 }
@@ -47,7 +46,8 @@ function Shown({ store, state, at }: { store: WindowState; state: State; at: At 
   useEscape(dock);
   useHits(at);
   const Style = at.style === "composer" ? Composer : at.style === "roster" ? Roster : Droplet;
-  return <main className="dock" aria-label="Botkins dock"><Style dock={dock} /></main>;
+  // Another style, or a bar that turned, starts from its own resting shape. The chat, the draft and the call go on in it.
+  return <main className="dock" aria-label="Botkins dock"><Style key={at.style + at.vertical + at.rest.bar.width} dock={dock} /></main>;
 }
 
 /** No bots yet: the way to make the first one. */

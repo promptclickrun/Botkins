@@ -4,7 +4,7 @@
 import { AudioLines, MessageCircle } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { Dock } from "./model";
-import { Badge, callIt, CallPanel, FaceArt, FaceTray, Field, Reply, roomOf, speaksUp, StageRoot, traySize, useGrip, useHeight, useStage } from "./parts";
+import { Badge, callIt, CallMark, CallPanel, FaceArt, FaceTray, Field, Reply, roomOf, speaksUp, StageRoot, traySize, useGrip, useHeight, useStage } from "./parts";
 import type { Face, Piece } from "./stage";
 
 const MID = 44, DROP = 84, FACE = 66, GAP = 10, FIELD = 364, CALL = 380;
@@ -70,10 +70,10 @@ export default function Droplet({ dock }: { dock: Dock }) {
   const tall = chatting ? Math.max(56, fieldHeight) : 56;
   const start = MID + down * (Math.max(DROP / 2, tall - 28) + 12);
   const most = Math.max(140, down > 0 ? bottom - start : start - top);
+  const dropX = chatting && centered ? middle - span / 2 + DROP / 2 : calling && !centered ? MID + side * 20 : MID;
   useLayoutEffect(() => {
     const h = held.current;
     if (!stage || !h) return;
-    const dropX = chatting && centered ? middle - span / 2 + DROP / 2 : calling && !centered ? MID + side * 20 : MID;
     const dropY = calling ? MID + down * 20 : MID;
     const size = calling ? 118 : DROP;
     h.drop.to({ x: dropX, y: dropY, w: size, h: size });
@@ -103,11 +103,11 @@ export default function Droplet({ dock }: { dock: Dock }) {
   const grip = useGrip(dock, {
     press: () => held.current?.face.press(),
     tap: () => {
-      if (mode === "rest" && dock.call) return dock.enter("call");
+      if (mode === "rest" && dock.call) return dock.resume();
       if (mode !== "rest") return dock.leave();
       held.current?.face.hop();
       // Something is waiting: that is what a click is for. Otherwise the choices.
-      if (entry.status.tone === "answer") dock.openChat(entry.bot);
+      if (entry.next || entry.status.tone === "answer") dock.openChat(entry.bot);
       else dock.enter("options");
     },
     hold: () => void dock.talk(),
@@ -126,10 +126,11 @@ export default function Droplet({ dock }: { dock: Dock }) {
       <FaceTray dock={dock} on={showTray} size={tray} />
       <Reply dock={dock} width={span} most={most} height={cardRef} />
       <CallPanel dock={dock} width={CALL} />
-      <button type="button" data-piece="drop" className="dock-drop" data-hit="" aria-label={callIt(entry) + ". Open the dock"} aria-expanded={mode !== "rest"} title="Click to open, hold to talk, drag to move" {...grip}>
+      <button type="button" data-piece="drop" className="dock-drop" data-hit="" aria-label={callIt(entry, dock) + ". Open the dock"} aria-expanded={mode !== "rest"} title="Click to open, hold to talk, drag to move" {...grip}>
         {mode === "rest" && <Badge entry={entry} />}
       </button>
       <FaceArt dock={dock} entry={entry} size={FACE} />
+      <CallMark dock={dock} x={dropX + 30} y={MID + 30} />
     </StageRoot>
   );
 }

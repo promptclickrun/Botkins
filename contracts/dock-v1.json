@@ -6,7 +6,7 @@
   "styles": ["droplet","composer","roster"],
   "places": ["top","left","right","bottom-left","bottom-right"],
   "default": {"enabled":false,"style":"droplet","place":"top","along":0.5,"spot":null,"display":null},
-  "calls": ["snapshot","installedFaces","dockState","dockFit","dockOpen","dockDrag","dockHit","dockOpenInBotkins","mainChat","createChat","startProjectChat","send","stop","setChatFlags","artifactMessagePage","voiceSettings","remoteHosts","beginLiveVoice","startLiveVoice","liveVoiceTranscript","liveVoiceTool","endLiveVoice"],
+  "calls": ["snapshot","installedFaces","dockState","dockFit","dockOpen","dockDrag","dockHit","dockLeave","dockOpenInBotkins","mainChat","createChat","startProjectChat","send","stop","setChatFlags","artifactMessagePage","voiceSettings","remoteHosts","beginLiveVoice","startLiveVoice","liveVoiceTranscript","liveVoiceTool","endLiveVoice","copyText","openLink"],
   "fields": [
     {"current":{"enabled":false,"style":"droplet","place":"top","along":0.5,"spot":null,"display":null},"out":{"enabled":false,"style":"droplet","place":"top","along":0.5,"spot":null,"display":null}},
     {"value":{},"current":{"enabled":true,"style":"droplet","place":"left","along":0.2,"spot":{"x":0.25,"y":0.75},"display":"2"},"out":{"enabled":true,"style":"droplet","place":"left","along":0.2,"spot":{"x":0.25,"y":0.75},"display":"2"}},

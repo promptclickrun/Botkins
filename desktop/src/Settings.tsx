@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
-import { DOCK_HERE, DockSettings } from "./DockSettings";
+import { DockSettings, offersDock } from "./DockSettings";
 import { dockWhere } from "./shared/dock";
 import { SettingsModels } from "./SettingsModels";
 import { preferenceChange, undoPatch, type PreferenceChange } from "./settingsHistory";
@@ -120,7 +120,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "hooks") return !memberHost;
     if (id === "node" && !supports("node-remote-v1")) return false;
     // This computer's own, whichever computer Settings shows.
-    if (id === "dock") return DOCK_HERE || !!settings.dock?.enabled;
+    if (id === "dock") return offersDock(settings);
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
     if (id === "decision" && !hasDecisionRouting(state)) return false;

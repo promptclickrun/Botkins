@@ -63,7 +63,7 @@ export type SectionGroup = { title?: string; ids: SectionId[] };
 export const GROUPS: SectionGroup[] = [
   { ids: ["overview"] },
   { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
-  { title: "You", ids: ["appearance", "dock", "chats", "personalities", "voice", "notifications"] },
+  { title: "You", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
   { title: "Bots and people", ids: ["roster", "tools", "permissions"] },
   { title: "This setup", ids: ["this", "advanced"] },
 ];
@@ -77,7 +77,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   general: ["defaults", "decision"],
   account: ["limits"],
   router: ["pool"],
-  appearance: ["sliders"],
+  appearance: ["sliders", "dock"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
   tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
