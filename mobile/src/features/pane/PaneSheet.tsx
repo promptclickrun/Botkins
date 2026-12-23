@@ -251,13 +251,13 @@ export function ChatPaneContent({ chatId, wanted, select, close, embedded }: {
         ) : <T variant="footnote" color="muted" style={{ flex: 1 }}>{from}</T>}
         <MenuView
           actions={[
-            { id: panel.pinned ? "unpin" : "pin", title: panel.pinned ? "Unpin" : "Pin", image: panel.pinned ? "pin.slash" : "pin" },
-            { id: "remove", title: "Remove", image: "trash", attributes: { destructive: true } },
+            { id: panel.pinned ? "unpin" : "pin", title: panel.pinned ? "Stop keeping in front" : "Keep in front", image: panel.pinned ? "pin.slash" : "pin" },
+            { id: "remove", title: "Remove from this chat…", image: "trash", attributes: { destructive: true } },
           ]}
           onPressAction={({ nativeEvent }) => {
             const action = nativeEvent.event as "pin" | "unpin" | "remove";
             if (action !== "remove") return void attempt(api.sidePane(chatId, action, panel.id));
-            Alert.alert("Remove " + (panel.title || "this view") + "?", "It closes in this chat on all your devices.", [
+            Alert.alert("Remove “" + (panel.title || "Untitled") + "”?", "This removes it from this chat on all your devices.", [
               { text: "Cancel", style: "cancel" },
               { text: "Remove", style: "destructive", onPress: () => {
                 void attempt(api.sidePane(chatId, "remove", panel.id));

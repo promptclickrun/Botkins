@@ -245,7 +245,7 @@ export default function ContextSheet() {
 
 /** A 1h cache was asked for but only 5m writes came back: said in sight, not under More details. */
 function CacheWarning({ cache }: { cache?: ChatCacheState | null }) {
-  if (!cache || !resolveCacheState(cache, Date.now()).ttlMismatch) return null;
+  if (!cache?.ttlMismatch) return null;
   return (
     <T variant="footnote" color="warning">
       1h cache was requested, but only 5m writes were observed in this session.

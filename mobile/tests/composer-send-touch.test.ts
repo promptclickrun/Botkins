@@ -1003,12 +1003,20 @@ test("SuggestionList rows use RNGH ScrollView and Touchable so first tap attache
 
   const rows = screen.root.root.findAll((n) => n.type === ("RNGHTouchable" as never));
   assert.equal(rows.length, 3, "every suggestion row uses native RNGH Touchable instead of RN Pressable");
+  // A kind is written once over its rows. A row writes only where a command comes from, and says its kind to a screen reader.
+  const words = () => screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.variant === "footnote").map((n) => n.props.children);
+  assert.deepEqual(words(), ["Projects", "This chat's project", "Bots", "Coding partner", "Pull requests", "open"]);
+  assert.equal(rows[1].props.accessibilityLabel, "Glory, Bot, Coding partner");
 
   await act(async () => {
     (rows[0].props.onPress as () => void)();
   });
   assert.deepEqual(picked, ["project:p1"]);
   assert.equal(haptics, 1);
+
+  const command = (name: string, source: string) => ({ key: name, group: "Commands", title: name, subtitle: "Does " + name, leading: "Icon", slashCommand: name, capability: { name, command: name, kind: "Command", source } });
+  await act(async () => screen.root.update(el(SuggestionsMod.SuggestionList, { options: [command("review", "Copilot"), command("deploy", "Script"), command("lint", "plugin")], onPick() {}, label: "Commands" })));
+  assert.deepEqual(words(), ["Commands", "Does review", "Does deploy", "Script", "Does lint", "Plugin"]);
 
   // slashOptions includes Tools alongside Skills, and mid-prompt (atStart=false) omits chat-control Commands
   const catalog = [
