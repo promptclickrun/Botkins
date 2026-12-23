@@ -48,7 +48,7 @@ Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `sr
 
 ## The dock over other apps
 
-Keep its rules in `desktop/dock.mjs` and its window in `desktop/dock-window.mjs`, with nothing of Electron or a host imported, because the Rust host's shell loads both files as they are. After a change to the setting or the geometry, update `contracts/dock-v1.json`. Its page (`src/dock/`) makes only the calls in `DOCK_CALLS`. A frame that moves something must not ask for another by itself (`stage.ts`). Run `node test/dock-smoke.mjs` for the real window; CI runs it on a Mac and Windows.
+Keep its rules in `desktop/dock.mjs` and its window in `desktop/dock-window.mjs`, with nothing of Electron or a host imported, because the Rust host's shell loads both files as they are. The same goes for `desktop/voice-page.mjs`, which knows whether a live voice is the main window's or the dock's. After a change to the setting or the geometry, update `contracts/dock-v1.json`. Its page (`src/dock/`) makes only the calls in `DOCK_CALLS`. A frame that moves something must not ask for another by itself (`stage.ts`). Run `node test/dock-smoke.mjs` for the real window; CI runs it on a Mac and Windows.
 
 ## Design and style
 

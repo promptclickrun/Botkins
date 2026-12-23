@@ -179,8 +179,11 @@ try {
   await wait(500);
   console.log("hidden and shown while it gave the keyboard back:", await dock.evaluate(() => window.__hid));
   assert.deepEqual([await field.inputValue(), await written()], ["Half a thought", before]);
-  // On a Mac the page's focus is on the bot now, and Enter opened it: a test's keys reach a window that has no keyboard.
-  if ((await state()).open) await dock.keyboard.press("Escape");
+  // A Mac's page gave its focus to the next button, and Enter opened the choice of bots. Escape goes back a step at a time.
+  for (let steps = 0; steps < 2 && (await state()).open; steps++) {
+    await dock.keyboard.press("Escape");
+    await wait(900);
+  }
   await until("it is at rest", async () => !(await state()).open);
 
   // ---- Another style keeps the chat and the draft.

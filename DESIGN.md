@@ -228,12 +228,15 @@ A fold, turn or resize moves the layout and never the person's place. Keep one m
 
 ### The dock
 
-A product decision made after the specification: on a Mac or Windows PC, the person can keep their bots over other apps. It is off until they turn it on in Settings › Dock.
+A product decision made after the specification: on a Mac or Windows PC, the person can keep their bots over other apps. It is off until they turn it on in Settings › Appearance › Dock.
 
 - **Three styles.** Droplet (the default) is one drop of glass. Composer is the primary bot standing on a message box. Roster is every bot, with a number where something waits. All three show the same roster order, status words and poses as Home.
 - **Place.** It starts at the top center. A bar slides along the top or a side, or snaps into a bottom corner. The bottom center belongs to the system's own dock. The droplet stays exactly where it is dragged.
 - **Opening moves nothing.** The resting glass stays put, and everything opens toward the free side of the screen and never off it.
 - **Glass.** A window can't blur or bend the apps behind it, so the dock never pretends to. Panels with text keep at least 92% of their own color, and only a bare face sits on clearer glass. Less transparency makes it solid, and more contrast gives it an outline.
+- **Closed is closed.** The keyboard goes back to the app the person came from, and a dock at rest takes no text and sends nothing. The draft stays.
+- **A call is never out of sight.** Put aside, it leaves a red mark on the bot it is with, and one click on the mark ends it. When a bot needs an answer, the call says so before its caption.
+- **A number leads somewhere.** It opens the thread that waits, and what is read there is read everywhere.
 - **Without a pointer.** Every action has a button, Escape takes one step back, and Settings moves the dock without dragging.
 
 ## 7. Interaction contracts
