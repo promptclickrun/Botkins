@@ -287,10 +287,11 @@ export function TaskDrawer({
   const currentProject = useMemo(() => (current?.projectId ? projects.find((p) => p.id === current.projectId) : undefined), [current?.projectId, projects]);
   const showShipMergeRules = useMemo(() => {
     if (kind === "epic") return false;
+    if (shipBypass !== "inherit") return true;
     if (selectedProject && (selectedProject.folder || selectedProject.folders?.length || selectedProject.defaultPipelineId || selectedProject.shipBypassRules)) return true;
     const effPipe = pipelineId || pipelineIdOf({ id: current?.id ?? "new", status: current?.status ?? "later", parentId: parentId || undefined, projectId: projectId || undefined, pipelineId: current?.pipelineId }, { tasks: state.tasks ?? [], projects });
     return Boolean(effPipe || current?.branch || current?.prUrl || typeof current?.shipBypassRules === "boolean");
-  }, [kind, selectedProject, pipelineId, current, parentId, projectId, state.tasks, projects]);
+  }, [kind, shipBypass, selectedProject, pipelineId, current, parentId, projectId, state.tasks, projects]);
 
   if (!editing) return null;
 
@@ -416,6 +417,8 @@ export function TaskDrawer({
   const placed = isNew && "status" in editing && !!((editing as TaskDraft).projectId || (editing as TaskDraft).parentId);
   const startProject = projects.find((p) => p.id === (current?.projectId ?? editing.projectId ?? draftEpic?.projectId));
   const startsBypassed = isOwner && (current?.shipBypassRules ?? !!startProject?.shipBypassRules);
+  // Access stays in sight: said outside the fold for whatever is chosen now.
+  const allowsBypass = isOwner && kind !== "epic" && (shipBypass === "bypass" || (shipBypass === "inherit" && !!selectedProject?.shipBypassRules));
   const startedWithFiles = !!current?.attachments?.length;
   const projectField = (
     <label>
@@ -928,6 +931,8 @@ export function TaskDrawer({
             </div>
           )}
 
+          {allowsBypass && <small className="task-ship-bypass-note" role="status">Ship can merge past branch rules once required checks pass.</small>}
+
           {/* Everything else a task can have. Open from the start when Ship may merge past branch rules. */}
           <More key={"more-" + editKey} label={current ? "More" : "More options"} open={startsBypassed}>
             {!startedWithFiles && attachmentsBox}
@@ -1091,9 +1096,6 @@ export function TaskDrawer({
                     </button>
                   ))}
                 </div>
-                {(shipBypass === "bypass" || (shipBypass === "inherit" && selectedProject?.shipBypassRules)) && (
-                  <small className="task-ship-bypass-note">Ship can merge past branch rules once required checks pass.</small>
-                )}
               </div>
             )}
 

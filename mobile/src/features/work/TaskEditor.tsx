@@ -540,10 +540,11 @@ function Editor({
   const taskProject = useMemo(() => (task?.projectId ? allProjects.find((p) => p.id === task.projectId) : undefined), [task?.projectId, allProjects]);
   const showShipMergeRules = useMemo(() => {
     if (isEpic) return false;
+    if (shipBypass !== "inherit") return true;
     if (selectedProject && (selectedProject.folder || selectedProject.folders?.length || selectedProject.defaultPipelineId || selectedProject.shipBypassRules)) return true;
     const effPipe = pipelineId || pipelineIdOf({ id: task?.id ?? "new", status: task?.status ?? "later", parentId: parentId ?? undefined, projectId: projectId ?? undefined, pipelineId: task?.pipelineId }, { tasks: allTasks, projects: allProjects });
     return Boolean(effPipe || task?.branch || task?.prUrl || typeof task?.shipBypassRules === "boolean");
-  }, [isEpic, selectedProject, pipelineId, task, parentId, projectId, allTasks, allProjects]);
+  }, [isEpic, shipBypass, selectedProject, pipelineId, task, parentId, projectId, allTasks, allProjects]);
 
   const pickFiles = async () => {
     if (!canUpload) {
