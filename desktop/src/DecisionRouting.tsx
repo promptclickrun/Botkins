@@ -136,7 +136,7 @@ export function CoordinatorRoutingSettings({ state, project, current, save, busy
             busy={busy}
             extra={[
               { value: "", label: global ? "From Settings (" + decisionModelName(global.model) + ")" : "From Settings (off)" },
-              { value: "off", label: "Off for this project" },
+              { value: "off", label: "Off for this channel" },
             ]}
             onChange={(v) => void update({ model: v === "off" ? "off" : parse(v) ?? undefined })}
           />
@@ -158,7 +158,7 @@ export function CoordinatorRoutingSettings({ state, project, current, save, busy
         <label className="check-row">
           <input type="checkbox" checked={!!routing.gateWakes} disabled={busy} onChange={(e) => void update({ gateWakes: e.target.checked })} />
           <span>
-            Skip waking the coordinator for result cards that need nothing
+            Skip waking the Lead for result cards that need nothing
             <small className="pw-muted"> Failures, blockers and gates waiting on you always wake it.</small>
           </span>
         </label>
@@ -205,7 +205,7 @@ function TestRouting({ project }: { project: Project }) {
               <li key={o.botId} className={o.botId === result.botId ? "chosen" : undefined}>
                 <span className="routing-name">
                   {o.name}
-                  {o.coordinator ? " (coordinator)" : ""}
+                  {o.coordinator ? " (Lead)" : ""}
                 </span>
                 <span className="routing-bar" aria-hidden="true">
                   <span style={{ width: o.percent + "%" }} />

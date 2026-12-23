@@ -207,15 +207,15 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
                       {item.url ? "Open on claude.ai" : "Open"}
                     </button>
                     {item.chatId && state.chats.some((c) => c.id === item.chatId) && (
-                      <button type="button" className="icon-button" aria-label={"Go to the chat of " + item.name} title="Go to chat" onClick={() => openChat(item.chatId!, item.messageIndex)}>
+                      <button type="button" className="icon-button" aria-label={"Open the chat of " + item.name} title="Open chat" onClick={() => openChat(item.chatId!, item.messageIndex)}>
                         <MessageCircle size={16} />
                       </button>
                     )}
                     {canAddToProject(state) && <button
                       type="button"
                       className="icon-button"
-                      aria-label={"Remove " + item.name + " from project"}
-                      title="Remove from project"
+                      aria-label={"Remove " + item.name + " from channel"}
+                      title="Remove from channel"
                       onClick={() => act(confirmAndRemoveProjectArtifact(dialogs.ask, api.removeProjectArtifact, project, item))}
                     >
                       <X size={16} />
@@ -233,7 +233,7 @@ export function ProjectArtifacts({ state, project, openChat }: { state: State; p
             )}
           </div>
         )}
-        <p className="group-foot">{count ? plural(count, "artifact") : "Nothing attached yet."}</p>
+        {!count && <p className="group-foot">Nothing attached yet.</p>}
       </section>
       {picking && <AttachArtifactDialog state={state} project={project} close={() => setPicking(false)} />}
       {dialogs.node}

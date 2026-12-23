@@ -381,7 +381,6 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
   const sections = state.sections ?? [];
   const hasUnread = botUnreadChats(state.chats, b.id).length > 0;
   const items: MenuItem[] = [
-    ...(keepsMainChats(state) ? [{ label: "Main chat", icon: MessageSquarePlus, run: () => actions.mainChat(b.id) }] : []),
     { label: "New chat", icon: MessageSquarePlus, run: () => actions.newChatWith(b.id) },
     { label: "Bot page", icon: UserRound, run: () => actions.botPage(b.id) },
     ...(hasUnread ? [{ label: "Mark as read", icon: MailOpen, run: () => actions.markBotRead(b.id) }] : []),
@@ -427,25 +426,19 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
         },
       ],
     },
-    {
-      label: "Make primary",
-      icon: Star,
-      disabled: primary,
-      run: () => run(actions, api().makePrimary(b.id)),
-    },
+    ...(!primary ? [{ label: "Make primary", icon: Star, run: () => run(actions, api().makePrimary(b.id)) }] : []),
+    // The backend refuses to hide the primary bot.
+    ...(!primary || b.hidden ? [{
+      label: b.hidden ? "Show" : "Hide",
+      icon: b.hidden ? Eye : EyeOff,
+      run: () => run(actions, api().setBotFlags(b.id, { hidden: !b.hidden })),
+    }] : []),
+    "separator",
     {
       label: "Duplicate",
       icon: Copy,
       run: () => run(actions, api().duplicateBot(b.id)),
     },
-    {
-      label: b.hidden ? "Show" : "Hide",
-      icon: b.hidden ? Eye : EyeOff,
-      // The backend refuses to hide the primary bot.
-      disabled: primary && !b.hidden,
-      run: () => run(actions, api().setBotFlags(b.id, { hidden: !b.hidden })),
-    },
-    "separator",
     {
       label: "Delete…",
       icon: Trash2,
@@ -596,7 +589,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
     ...(!isRoutineChat(chat)
       ? [
           {
-            label: chat.unread ? "Mark read" : "Mark unread",
+            label: chat.unread ? "Mark as read" : "Mark as unread",
             icon: chat.unread ? MailOpen : Mail,
             run: () => run(actions, api().setChatFlags(chat.id, { unread: !chat.unread })),
           },
@@ -652,9 +645,9 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       icon: chat.archived ? ArchiveRestore : Archive,
       run: () => run(actions, api().setChatFlags(chat.id, { archived: !chat.archived })),
     },
-    // A chat in a project can leave it. Its next turn carries the transcript.
+    // A chat in a channel can leave it. Its next turn carries the transcript.
     ...(!member && !chat.topicChannel && chat.projectId
-      ? [{ label: "Remove from project", icon: FolderMinus, run: () => run(actions, api().setChatProject(chat.id, null, "default")) }]
+      ? [{ label: "Remove from channel", icon: FolderMinus, run: () => run(actions, api().setChatProject(chat.id, null, "default")) }]
       : []),
     ...(canDelete ? ["separator", {
       label: "Delete…",
@@ -677,11 +670,11 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
   ];
 }
 
-/** The ⋯ menu of a chat row: everything a chatting person can do with it, else Mark read. */
+/** The ⋯ menu of a chat row: everything a chatting person can do with it, else Mark as read. */
 export function rowMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem[] {
   return teamCan(state, "agents", "chat")
     ? chatMenuItems(state, chat, actions, ask)
-    : [{ label: "Mark read", icon: MailOpen, run: () => run(actions, api().setChatFlags(chat.id, { unread: false })) }];
+    : [{ label: "Mark as read", icon: MailOpen, run: () => run(actions, api().setChatFlags(chat.id, { unread: false })) }];
 }
 
 /**

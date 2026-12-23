@@ -44,11 +44,7 @@ export default function ChannelsPage({ state, active, open, created }: {
           })}
         </ul>
       ) : (
-        <div className="empty face-channels-empty">
-          <Hash size={24} aria-hidden="true" />
-          <strong>No channels yet</strong>
-          <small>A channel keeps one topic and its bots together.</small>
-        </div>
+        <p className="channel-quiet">No channels yet. A channel keeps one topic and its bots together.</p>
       )}
       {making && <ChannelForm state={state} active={active} close={() => setMaking(false)} created={created} />}
     </FacePage>

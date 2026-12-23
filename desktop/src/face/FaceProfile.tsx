@@ -1,9 +1,9 @@
 // A face is a control, not a badge (spec pages 7 and 28). Holding a band on Home or pressing the
 // avatar in a chat opens one profile for one bot: its context, the plans it draws on, its todos and
-// doors to its space, its defaults and its activity. It is a door to one bot's work, not a second
+// doors to its page, its intelligence and its activity. It is a door to one bot's work, not a second
 // dashboard: empty groups are left out, and a reading a provider didn't give is unknown, never zero.
 
-import { Activity, Bookmark, Check, ChevronRight, ListChecks, MessageCircle, Pencil, SlidersHorizontal, X } from "lucide-react";
+import { Activity, Check, ChevronRight, ListChecks, MessageCircle, Pencil, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { BotAvatar } from "../Avatar";
 import type { AvatarState } from "../botkins";
@@ -96,7 +96,6 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
         <div className="face-profile-scrim" onClick={dismiss} aria-hidden="true" />
         <div ref={sheet} className="face-profile" role="dialog" aria-modal="true" aria-labelledby="face-profile-name">
           <header className="face-profile-top">
-            <span>Bot profile</span>
             <button type="button" className="face-profile-close" aria-label="Close profile" onClick={dismiss}><X size={19} aria-hidden="true" /></button>
           </header>
           {content}
@@ -176,22 +175,22 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
           </section>
         )}
         <section className="face-profile-doors" aria-label="More">
-          {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" line={"Continue with " + bot.name} run={() => leave(openChat)} />}
-          {space && <Door icon={<Bookmark size={18} />} title={bot.name + "’s space"} line="Updates, threads, work and goals" run={() => leave(space)} />}
-          {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" line="Your own list, with reminders" run={() => leave(myTodos)} />}
-          {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Bot defaults" line="Model and reasoning" run={() => leave(defaults)} />}
-          {activity && <Door icon={<Activity size={18} />} title="Activity log" line="Recent runs and their steps" run={() => leave(activity)} />}
+          {openChat && <Door icon={<MessageCircle size={18} />} title="Main chat" run={() => leave(openChat)} />}
+          {space && <Door icon={<UserRound size={18} />} title="Bot page" run={() => leave(space)} />}
+          {myTodos && <Door icon={<ListChecks size={18} />} title="My to-dos" run={() => leave(myTodos)} />}
+          {defaults && <Door icon={<SlidersHorizontal size={18} />} title="Intelligence" run={() => leave(defaults)} />}
+          {activity && <Door icon={<Activity size={18} />} title="Activity" run={() => leave(activity)} />}
         </section>
       </div>
     </WorkDetail>
   );
 }
 
-function Door({ icon, title, line, run }: { icon: ReactNode; title: string; line: string; run: () => void }) {
+function Door({ icon, title, run }: { icon: ReactNode; title: string; run: () => void }) {
   return (
     <button type="button" className="face-door" onClick={run}>
       <span aria-hidden="true">{icon}</span>
-      <span><strong>{title}</strong><small>{line}</small></span>
+      <strong>{title}</strong>
       <ChevronRight size={17} aria-hidden="true" />
     </button>
   );

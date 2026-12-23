@@ -1600,7 +1600,8 @@
 .task-stage-outcome.sent_back,
 .task-stage-outcome.failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .task-stage-outcome.now { color: var(--warning); background: var(--warning-soft); }
-.task-pipeline-picker { display: grid; gap: 4px; }
+.task-pipeline-picker { display: grid; gap: 4px; min-width: 0; }
+.task-pipeline-picker select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 
 .pipeline-settings { display: grid; gap: 10px; }
 .pipeline-settings .actionrow { align-items: end; flex-wrap: wrap; }

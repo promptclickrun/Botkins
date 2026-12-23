@@ -389,7 +389,7 @@ test("the shared logic: card badges, thread filters, the next agent and the Brie
   assert.equal(shared.nextAgent({ botId: "pip", lastAgent: "pip" }, agents, undefined, "scout").id, "scout", "the coordinator before the last agent");
   assert.equal(shared.nextAgent({ botId: "pip" }, agents, "pip", "scout").id, "pip", "the person's pick first");
   assert.equal(shared.nextAgent({ botId: "pip", lastAgent: "scout" }, agents, undefined, "gone").id, "scout", "a coordinator who can't answer is skipped");
-  assert.equal(shared.coordinatorSummary(null, () => ""), "No coordinator. You pick the agent for each message.");
+  assert.equal(shared.coordinatorSummary(null, () => ""), "No Lead. You pick the bot for each message.");
   assert.equal(shared.coordinatorSummary({ botId: "p", model: { model: "m" }, thinking: "xhigh" }, () => "Pip", () => "Model M"), "Pip · Model M · Extra high thinking");
   const now = Date.now();
   assert.equal(shared.briefByline({ text: "x", updatedAt: now - 5 * 60000, updatedBy: "pip" }, () => "Pip", now), "Updated 5 min ago by Pip");

@@ -15,7 +15,6 @@ import {
   MAX_STAGES,
   SOFTWARE_AUTONOMOUS_PIPELINE,
   SOFTWARE_AUTONOMOUS_PIPELINE_ID,
-  SOFTWARE_PIPELINE_ID,
   STAGE_STATUSES,
   actionChoice,
   blankStage,
@@ -59,6 +58,7 @@ export function PipelinePicker({
           <option key={p.id} value={p.id}>
             {p.name}
             {p.builtin ? " (built in)" : ""} · {p.stages.map((s) => s.name).join(" → ")}
+            {p.id === SOFTWARE_AUTONOMOUS_PIPELINE_ID ? ", no human approval on Spec or Ship" : ""}
           </option>
         ))}
       </select>
@@ -193,8 +193,8 @@ export function TaskPipelinePanel({
 export const hasPipelines = (state: State) => !!api.setProjectPipeline && (!state.remote?.using || !!state.remote.using.capabilities?.includes("task-pipelines-v1"));
 
 /**
- * A project's default pipeline (its settings' Pipeline card): pick one, use the built-in Software pipeline in one
- * click, or make and edit the project's own pipeline of stages.
+ * A project's default pipeline (its settings' Pipeline card): pick one, or make and edit the project's own pipeline of
+ * stages. A new one starts as a copy of the one that is set.
  */
 export function ProjectPipelineSettings({ state, project, fail }: { state: State; project: { id: string; name: string; defaultPipelineId?: string; shipBypassRules?: boolean }; fail: (e: unknown) => void }) {
   const bypassId = useId();
@@ -225,32 +225,14 @@ export function ProjectPipelineSettings({ state, project, fail }: { state: State
   };
   return (
     <div className="pipeline-settings">
-      <p className="pw-text" aria-live="polite">
-        {current ? "New tasks in " + project.name + " move through " + current.name + ": " + current.stages.map((s) => s.name).join(" → ") + "." : "New tasks use the plain lanes: Later, Ready, Working, Review, Blocked, Done."}
-      </p>
       <div className="actionrow">
-        <PipelinePicker state={state} projectId={project.id} value={project.defaultPipelineId ?? ""} disabled={busy} label="Default pipeline" onChange={(id) => void set(id || null)} />
-        {!current && (
-          <>
-            <button type="button" className="btn primary small" disabled={busy} onClick={() => void set(SOFTWARE_PIPELINE_ID)}>
-              Use Software pipeline
-            </button>
-            <button type="button" className="btn soft small" disabled={busy} onClick={() => void set(SOFTWARE_AUTONOMOUS_PIPELINE_ID)}>
-              Use Software (Autonomous)
-            </button>
-          </>
-        )}
+        <PipelinePicker state={state} projectId={project.id} value={project.defaultPipelineId ?? ""} disabled={busy} label="Default pipeline" noneLabel="None · Later, Ready, Working, Review, Blocked, Done" onChange={(id) => void set(id || null)} />
         {current && !current.builtin && (
-          <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing(current)}>
+          <button type="button" className="textbutton" disabled={busy} onClick={() => setEditing(current)}>
             Edit stages
           </button>
         )}
-        {current?.builtin && (
-          <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing({ ...current, id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
-            Customize copy…
-          </button>
-        )}
-        <button type="button" className="btn soft small" disabled={busy} onClick={() => setEditing({ ...(current ?? SOFTWARE_AUTONOMOUS_PIPELINE), id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
+        <button type="button" className="textbutton" disabled={busy} onClick={() => setEditing({ ...(current ?? SOFTWARE_AUTONOMOUS_PIPELINE), id: "", builtin: false, name: project.name + " pipeline", projectId: project.id })}>
           New pipeline…
         </button>
       </div>

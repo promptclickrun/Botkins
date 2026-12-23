@@ -1,5 +1,5 @@
-// New channel and Edit channel: a topic, what it is for, its bots and their Lead, and under Advanced a GitHub
-// repository. The Lead is replaced by choice: taking it out asks who follows, and nothing is saved until then.
+// New channel and Edit channel: a topic, what it is for, its bots and their Lead, and a GitHub repository
+// for those who want one. The Lead is replaced by choice: taking it out asks who follows, and nothing is saved until then.
 // What was chosen stays when the computer refuses it, and a channel that was made is never made twice.
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -125,7 +125,7 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
       {made ? (
         <form method="dialog" onSubmit={(e) => { e.preventDefault(); void connect(made.id, repository.trim()); }}>
           <h2>{draft.title.trim()} is ready</h2>
-          <p className="channel-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, under Advanced on the channel’s page."}</p>
+          <p className="channel-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, in Settings on the channel’s page."}</p>
           <AttachRepo channelId={made.id} value={repository} change={(value) => { setRepository(value); setMade({ id: made.id }); }} branches={made.branches} busy={busy}
             follow={(branch) => void connect(made.id, repository.trim(), branch)} />
           {refused && <p className="channel-hint bad" role="alert">{refused}</p>}
@@ -178,14 +178,13 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
             </label>
           )}
           <p className={"channel-hint" + (picked.length && !lead ? " bad" : "")} role="status">
-            {!picked.length ? "Choose one or more bots for this topic."
+            {!picked.length ? "Choose one or more bots."
               : !lead ? "The Lead is no longer in this channel. Choose who leads it now."
-              : picked.length > 1 ? "The Lead replies when it’s unclear who should answer. The channel wears its color."
-              : nameOf(lead) + " will answer in this channel."}
+              : picked.length > 1 ? "The Lead answers when it’s unclear who should." : ""}
           </p>
           {!channel && work && (
             <div className="channel-advanced">
-              <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><ChevronRight size={15} aria-hidden="true" />Advanced</button>
+              <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><ChevronRight size={15} aria-hidden="true" />Connect a GitHub repository</button>
               {advanced && <AttachRepo channelId={first?.id ?? ""} value={repository} change={setRepository} busy={busy} />}
             </div>
           )}

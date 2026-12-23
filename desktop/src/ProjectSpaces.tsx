@@ -64,10 +64,11 @@ export default function ProjectSpaces({
   return (
     <div className="project-spaces">
       <div className="project-spaces-head">
+        <h3 className="card-title">Spaces and panels</h3>
         <span className="project-attach-anchor">
           <button
             ref={button}
-            className="primary space-add"
+            className="secondary space-add"
             aria-haspopup="menu"
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
@@ -159,6 +160,7 @@ export default function ProjectSpaces({
           </ul>
         </section>
       )}
+      {!attached.length && !panels && <p className="group-foot">Nothing attached yet.</p>}
       {panels}
       {adding && today && (
         <NewPanel

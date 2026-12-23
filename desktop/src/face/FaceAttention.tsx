@@ -127,6 +127,8 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
   const where = [attentionName(item), item.workflow?.workflowName ?? (chat && chat.title !== title ? chat.title : undefined), item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ");
   // A card is answered in the message that holds it, so its row goes straight there.
   const direct = !answersHere(item) && !task && (item.kind === "card" || !!item.chat?.inboxActions?.some((action) => action.key === item.itemId));
+  // A row that is reviewed in place has no other way to where it came from. The rest say "Open chat" or "Open task" inside.
+  const inPlace = !!item.request || !!item.workflow || !!item.entry || !!task && canReview(state, task);
   const go = chatId && chat ? () => openThread(chatId, item.at, item.requestId) : task ? () => openTask(task.id) : item.workflow ? openFlow : undefined;
   // A question's draft outlives closing its row. A secret's doesn't.
   const [seen, setSeen] = useState(false);
@@ -140,7 +142,7 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
           <span><strong>{title}</strong><small>{where}</small></span>
           {direct ? <ArrowUpRight size={17} aria-hidden="true" /> : <ChevronDown className="face-wait-turn" size={17} aria-hidden="true" />}
         </button>
-        {!direct && go && (
+        {!direct && inPlace && go && (
           <button type="button" className="face-wait-go" onClick={go} aria-label={(chat ? "Open in " + chat.title : task ? "Open task " + task.title : "Open flow")} title={chat ? "Open in " + chat.title : task ? "Open task" : "Open flow"}>
             <ArrowUpRight size={17} aria-hidden="true" />
           </button>
@@ -183,7 +185,7 @@ function Body({ item, state, bot, go, fail }: { item: DesktopAttention; state: S
     {text && <p className="face-wait-text">{safeStreamingText(text, true)}</p>}
     <div className="inbox-actions">
       {chat && <button type="button" className="btn soft" onClick={() => void window.botkins.setChatFlags(chat.id, { unread: false }).catch(fail)}>Mark as read</button>}
-      <button type="button" className="btn primary" onClick={go}>Open thread</button>
+      <button type="button" className="btn primary" onClick={go}>Open chat</button>
     </div>
   </>;
 }

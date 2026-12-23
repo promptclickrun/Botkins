@@ -121,7 +121,7 @@ export type ThreadFilter = "all" | "mine" | "coordinator" | "tasks";
 export const THREAD_FILTERS: { id: ThreadFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "mine", label: "Mine" },
-  { id: "coordinator", label: "Coordinator" },
+  { id: "coordinator", label: "Lead" },
   { id: "tasks", label: "Tasks" },
 ];
 
@@ -153,9 +153,9 @@ const THINKING: Record<string, string> = { low: "Low", medium: "Medium", high: "
 export const THINKING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
 export const thinkingLabel = (level: string | undefined) => (level ? THINKING[level] ?? level : "Default");
 
-/** One line that says who coordinates a project, on which model and thinking. */
+/** One line that says who leads a channel, on which model and thinking. */
 export function coordinatorSummary(setting: CoordinatorSetting | undefined | null, botName: (id: string) => string | undefined, modelName?: (model: string) => string): string {
-  if (!setting) return "No coordinator. You pick the agent for each message.";
+  if (!setting) return "No Lead. You pick the bot for each message.";
   const name = botName(setting.botId) ?? "A removed bot";
   const parts = [name];
   if (setting.model) parts.push(modelName ? modelName(setting.model.model) : setting.model.model);
@@ -169,7 +169,7 @@ export const SENSITIVITY_OPTIONS: { id: DecisionSensitivity; label: string; deta
 ];
 
 const REASONS: Record<string, string> = {
-  coordinator: "the coordinator was the best fit",
+  coordinator: "the Lead was the best fit",
   "low-confidence": "not sure enough",
   "close-call": "too close to call",
   "needs-planning": "needs planning",
@@ -192,9 +192,9 @@ export function routedLabel(trace: RoutedTrace | undefined, botName: (id: string
 
 /** One line on how a project routes: off, inheriting Settings, or its own model, with its sensitivity and wake gating. */
 export function routingSummary(routing: CoordinatorRouting | undefined, global: DecisionModel | undefined | null): string {
-  if (routing?.model === "off") return "Off for this project. Messages that name no bot go to the coordinator.";
+  if (routing?.model === "off") return "Off for this channel. Messages that name no bot go to the Lead.";
   const model = routing?.model ?? global;
-  if (!model) return "Off. Messages that name no bot go to the coordinator.";
+  if (!model) return "Off. Messages that name no bot go to the Lead.";
   const sens = SENSITIVITY_OPTIONS.find((o) => o.id === (routing?.sensitivity ?? "conservative"))?.label ?? "Conservative";
   return "On with " + decisionModelName(model.model) + (routing?.model ? "" : " (from Settings)") + " · " + sens + (routing?.gateWakes ? " · gates result-card wakes" : "");
 }
