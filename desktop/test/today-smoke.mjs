@@ -234,8 +234,8 @@ try {
     );
     await app.evaluate(({ app }) => app.emit("activate"));
     await button("Manage Sample count").click();
-    await button("Pause routine").click();
-    await button("Resume routine").waitFor();
+    await button("Pause flow").click();
+    await button("Resume flow").waitFor();
     await button("Close dialog").click();
     const updated = (await snapshot()).panels[0];
     await app.close();

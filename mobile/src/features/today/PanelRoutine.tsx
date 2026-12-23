@@ -1,9 +1,9 @@
 // A Today panel's own routine: when it refreshes itself, in which time zone, and with what
-// instructions (the computer's Today › Manage › "Set a routine", its RoutineForm in src/Today.tsx).
+// instructions (the computer's Today › Manage › "Set a flow", its RoutineForm in src/Today.tsx).
 import { router, useLocalSearchParams } from "expo-router";
 import { Pause, Play, Trash2 } from "lucide-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import type { Panel } from "@/link/types";
 import { useCan, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -25,13 +25,20 @@ function knownZone(zone: string) {
   }
 }
 
+/** Asks before a panel loses the flow that refreshes it. */
+export const confirmRemoveFlow = (panel: Pick<Panel, "title">, remove: () => void) =>
+  Alert.alert("Remove the flow?", panel.title + " stays, and stops refreshing by itself.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Remove flow", style: "destructive", onPress: remove },
+  ]);
+
 export default function PanelRoutine() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const panel = usePart("panels")?.find((item) => item.id === id);
   const synced = useApp((state) => state.synced);
   const canManage = useCan("today", "manage");
-  if (!canManage) return <Sheet title="Panel routine"><EmptyState title="Your team role can't manage panel routines" /></Sheet>;
-  if (!panel) return <Sheet title="Panel routine">{synced ? <EmptyState title="This panel is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
+  if (!canManage) return <Sheet title="Panel flow"><EmptyState title="Your team role can't manage panel flows" /></Sheet>;
+  if (!panel) return <Sheet title="Panel flow">{synced ? <EmptyState title="This panel is gone" action="Close" onAction={() => router.back()} /> : <Loading />}</Sheet>;
   return <Form key={panel.id} panel={panel} />;
 }
 
@@ -57,7 +64,7 @@ function Form({ panel }: { panel: Panel }) {
   const save = async () => {
     if (!ready) return;
     setSaving(true);
-    const ok = await attempt(api.routine(panel.id, { action: "set", cron: cronFromCadence(cadence), timezone: cleanZone, prompt: prompt.trim() }).then(() => true), "Routine saved");
+    const ok = await attempt(api.routine(panel.id, { action: "set", cron: cronFromCadence(cadence), timezone: cleanZone, prompt: prompt.trim() }).then(() => true), "Flow saved");
     setSaving(false);
     if (ok) router.back();
   };
@@ -67,7 +74,7 @@ function Form({ panel }: { panel: Panel }) {
   };
 
   return (
-    <Sheet title="Panel routine" action="Save" onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
+    <Sheet title="Panel flow" action="Save" onAction={() => void save()} actionDisabled={!ready} actionLoading={saving}>
       <T variant="subhead" color="muted" numberOfLines={2} style={{ marginTop: -space.sm }}>
         {panel.title}
       </T>
@@ -88,11 +95,11 @@ function Form({ panel }: { panel: Panel }) {
       {routine && (
         <Group>
           {routine.enabled ? (
-            <Row leading={<IconTile icon={Pause} color={colors.ink2} />} title="Pause routine" onPress={() => act("pause", "Routine paused")} />
+            <Row leading={<IconTile icon={Pause} color={colors.ink2} />} title="Pause flow" onPress={() => act("pause", "Flow paused")} />
           ) : (
-            <Row leading={<IconTile icon={Play} />} title="Resume routine" onPress={() => act("resume", "Routine resumed")} />
+            <Row leading={<IconTile icon={Play} />} title="Resume flow" onPress={() => act("resume", "Flow resumed")} />
           )}
-          {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Remove routine" tone="danger" onPress={() => act("remove", "Routine removed")} />}
+          {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Remove flow" tone="danger" onPress={() => confirmRemoveFlow(panel, () => act("remove", "Flow removed"))} />}
         </Group>
       )}
     </Sheet>

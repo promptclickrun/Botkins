@@ -315,15 +315,15 @@ try {
   await openApp(page, "Reading list");
   const reading = page.getByRole("dialog", { name: "Reading list", exact: true });
   await reading.getByRole("button", { name: "Manage Reading list" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Edit routine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Edit flow" }).click();
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Weekdays" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Once" })).toHaveCount(0);
   await page.getByRole("dialog").getByRole("radio", { name: "Daily" }).click();
   await page.getByRole("dialog").getByLabel("Time", { exact: true }).fill("10:15");
   await shot("panel-routine");
-  await page.getByRole("dialog").getByRole("button", { name: "Save routine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save flow" }).click();
   await wait(async () => (await snap()).panels[0].routine.cron).toBe("15 10 * * *");
-  await expect(page.getByRole("button", { name: "Save routine" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save flow" })).toHaveCount(0);
   await reading.getByRole("button", { name: "Back to Spaces" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
 

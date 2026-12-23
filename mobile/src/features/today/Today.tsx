@@ -22,6 +22,7 @@ import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
 import { botCards } from "@/features/bots/botSpace";
 import { FollowingUp } from "./FollowingUp";
 import { GoalsList, openGoal } from "./GoalWorkspace";
+import { confirmRemoveFlow } from "./PanelRoutine";
 
 type Segment = "feed" | "idea" | "goal" | "panels";
 const SEGMENTS: { value: Segment; label: string }[] = [
@@ -256,8 +257,7 @@ export function FeedBriefHeader() {
       const next = res.text ?? draft.trim();
       setSavedText(next);
       setDraft(next);
-      if (!res.changed) setStatus("No changes to save.");
-      else setStatus("Saved.");
+      setStatus("Saved.");
     } finally {
       setSaving(false);
     }
@@ -270,7 +270,7 @@ export function FeedBriefHeader() {
           Topics important to you
         </T>
         {!!status && (
-          <T variant="caption" color="accentText" numberOfLines={1} style={{ flexShrink: 1 }}>
+          <T variant="caption" color="accentText" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>
             {status}
           </T>
         )}
@@ -287,9 +287,9 @@ export function FeedBriefHeader() {
         placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
         accessibilityLabel="Topics important to you"
       />
-      {canEdit && (
+      {canEdit && (dirty || saving) && (
         <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-          <Button title={saving ? "Saving…" : "Save"} variant={dirty ? "primary" : "secondary"} size="sm" disabled={!dirty || saving} onPress={() => void save()} />
+          <Button title={saving ? "Saving…" : "Save"} size="sm" disabled={saving} onPress={() => void save()} />
         </View>
       )}
     </Card>
@@ -479,16 +479,16 @@ function PanelMenu({ panel, first, last }: { panel: Panel; first: boolean; last:
     routine
       ? {
           id: "routine",
-          title: "Routine",
+          title: "Flow",
           subtitle: cronLabel(routine.cron) + " · " + routine.timezone,
           image: "calendar.badge.clock",
           subactions: [
-            { id: "routine:edit", title: "Edit routine", image: "pencil" },
-            routine.enabled ? { id: "routine:pause", title: "Pause routine", image: "pause" } : { id: "routine:resume", title: "Resume routine", image: "play" },
-            ...(canDelete ? [{ id: "routine:remove", title: "Remove routine", image: "trash", attributes: { destructive: true } }] : []),
+            { id: "routine:edit", title: "Edit flow", image: "pencil" },
+            routine.enabled ? { id: "routine:pause", title: "Pause flow", image: "pause" } : { id: "routine:resume", title: "Resume flow", image: "play" },
+            ...(canDelete ? [{ id: "routine:remove", title: "Remove flow", image: "trash", attributes: { destructive: true } }] : []),
           ],
         }
-      : { id: "routine:edit", title: "Set a routine", image: "calendar.badge.clock" },
+      : { id: "routine:edit", title: "Set a flow", image: "calendar.badge.clock" },
     {
       id: "chats",
       title: "Chats",
@@ -503,9 +503,9 @@ function PanelMenu({ panel, first, last }: { panel: Panel; first: boolean; last:
     ...(canDelete ? [{ id: "delete", title: "Remove panel", image: "trash", attributes: { destructive: true } } as MenuAction] : []),
   ];
   const remove = () =>
-    Alert.alert(routine ? "Remove " + panel.title + " and its refresh routine?" : "Remove " + panel.title + "?", undefined, [
+    Alert.alert(routine ? "Remove " + panel.title + " and the flow that refreshes it?" : "Remove " + panel.title + "?", undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: routine ? "Remove panel and routine" : "Remove panel", style: "destructive", onPress: () => void attempt(api.changePanel(panel.id, "delete"), "Panel removed") },
+      { text: routine ? "Remove panel and flow" : "Remove panel", style: "destructive", onPress: () => void attempt(api.changePanel(panel.id, "delete"), "Panel removed") },
     ]);
   return (
     <MenuView
@@ -517,9 +517,9 @@ function PanelMenu({ panel, first, last }: { panel: Panel; first: boolean; last:
         else if (action.startsWith("size:")) void attempt(api.changePanel(panel.id, action.slice(5) as Panel["size"]));
         else if (action === "earlier" || action === "later") void attempt(api.changePanel(panel.id, action));
         else if (action === "routine:edit") openPanelRoutine(panel.id);
-        else if (action === "routine:pause") void attempt(api.routine(panel.id, { action: "pause" }), "Routine paused");
-        else if (action === "routine:resume") void attempt(api.routine(panel.id, { action: "resume" }), "Routine resumed");
-        else if (action === "routine:remove") void attempt(api.routine(panel.id, { action: "remove" }), "Routine removed");
+        else if (action === "routine:pause") void attempt(api.routine(panel.id, { action: "pause" }), "Flow paused");
+        else if (action === "routine:resume") void attempt(api.routine(panel.id, { action: "resume" }), "Flow resumed");
+        else if (action === "routine:remove") confirmRemoveFlow(panel, () => void attempt(api.routine(panel.id, { action: "remove" }), "Flow removed"));
         else if (action === "chat") openChat(panel.chatId);
         else if (action === "history" && panel.refreshChatId) openChat(panel.refreshChatId);
         else if (action === "hide") void attempt(api.changePanel(panel.id, panel.hidden ? "show" : "hide"), panel.hidden ? "Shown on Today" : "Hidden");
@@ -539,10 +539,10 @@ function useRefreshing(panel: Panel) {
   return panelRefreshing(streams, panel.refreshChatId);
 }
 
-/** "Updated 5m", or "Refreshing…"; then "Next Tomorrow 9:00 AM" or "Routine paused" when it has a routine. */
+/** "Updated 5m", or "Refreshing…"; then "Next Tomorrow 9:00 AM" or "Flow paused" when it has a flow. */
 function panelCaption(panel: Panel, bot: Bot | undefined, refreshing: boolean) {
   const parts = [bot?.name, refreshing ? "Refreshing…" : "Updated " + ago(panel.updatedAt)];
-  if (panel.routine) parts.push(panel.routine.enabled && panel.routine.nextAt ? "Next " + upcoming(panel.routine.nextAt) : "Routine paused");
+  if (panel.routine) parts.push(panel.routine.enabled && panel.routine.nextAt ? "Next " + upcoming(panel.routine.nextAt) : "Flow paused");
   return parts.filter(Boolean).join(" · ");
 }
 
