@@ -173,7 +173,7 @@ export default function LocationPlaceEditor() {
             />
           </View>
         </View>
-        <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
           This stays on this phone. Your computer and bots never get it.
         </T>
       </View>

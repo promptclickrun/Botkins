@@ -27,7 +27,7 @@ import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_
 import { useSettingsAccess } from "./SettingsGate";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
-export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "Always ask", read: "Reading", assisted: "Model decides", all: "Everything" };
+export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "Ask every time", read: "Reading", assisted: "Model decides", all: "Everything" };
 
 const icons: Record<string, LucideIcon> = {
   models: BrainCircuit, providers: Boxes, router: Route, usage: ChartColumn, appearance: Palette, chat: MessageCircle,

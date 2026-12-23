@@ -673,7 +673,7 @@ export default function ConvertToNodeWizard({
           <div className="ncw-card">
             <h4 className="ncw-card-title">
               {busy
-                ? "Converting this computer to a Node host…"
+                ? "Converting this computer to a node host…"
                 : job?.status === "paused" || job?.status === "failed"
                   ? "Conversion paused safely"
                   : "Conversion progress"}
@@ -741,7 +741,7 @@ export default function ConvertToNodeWizard({
         <>
           {undoResult ? (
             <div className="ncw-banner success">
-              <strong>Conversion undone.</strong> Restored {undoResult.restoredBots} bot(s) and {undoResult.restoredChats} chat(s) from the backup{" "}
+              <strong>Conversion undone.</strong> Restored {plural(undoResult.restoredBots, "bot")} and {plural(undoResult.restoredChats, "chat")} from the backup{" "}
               <span className="ncw-mono">{undoResult.snapshotId}</span>.
               {undoResult.pausedToPreventDupes.length > 0 && (
                 <div>

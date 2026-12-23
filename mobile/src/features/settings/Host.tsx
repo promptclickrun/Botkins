@@ -178,7 +178,7 @@ export function HostPage({ id }: { id: string }) {
                 />
                 {!!last && update.last && <Row leading={<IconTile icon={History} color={update.last.ok ? colors.ink2 : colors.danger} />} title="Last update" subtitle={last} subtitleLines={0} />}
                 {typeof update.auto === "boolean" && (
-                  <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" toggled={update.auto} onToggle={setAuto} />
+                  <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" subtitle="Restarts to install when its bots are idle" subtitleLines={2} toggled={update.auto} onToggle={setAuto} />
                 )}
                 {typeof update.preview === "boolean" && (
                   <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Preview builds" subtitle={previewLine(update)} subtitleLines={0} toggled={update.preview} disabled={busy} onToggle={setPreview} />
@@ -226,7 +226,7 @@ export function HostPage({ id }: { id: string }) {
       )}
       {!inUse && host.state !== "away" && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          To unpair it, turn off the one view and use it first.
+          To unpair it, turn off “Operate all bots in one view” and use it first.
         </T>
       )}
     </Page>

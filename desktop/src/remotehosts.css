@@ -1,4 +1,4 @@
-/* Using another computer's Botkins: the switcher, the line across the top, the state while it can't be reached, the pairing and team join forms and Settings › Computers and teams (src/RemoteHosts.tsx). */
+/* Using another computer's Botkins: the switcher, the line across the top, the state while it can't be reached, the pairing and team join forms and Settings › Computers (src/RemoteHosts.tsx). */
 .host-error {
   display: block;
   color: var(--danger);
@@ -104,7 +104,7 @@
   gap: 8px;
 }
 
-/* Settings › Computers and teams: the list, then Connect another computer and Join a team. */
+/* Settings › Computers: the list, then Connect another computer and Join a team. */
 .host-row {
   position: relative;
   gap: 12px;

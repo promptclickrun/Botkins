@@ -129,7 +129,7 @@ function SectionBody({ section }: { section: SectionKey }) {
     if (installingSim) return;
     setInstallingSim(true);
     try {
-      const res = await attempt(api["simulators.install"](), "Simulator toolchain installed");
+      const res = await attempt(api["simulators.install"](), "Simulator tools installed");
       if (res) setSimStatus(res);
     } finally {
       setInstallingSim(false);
@@ -173,7 +173,7 @@ function SectionBody({ section }: { section: SectionKey }) {
             <Group>
               <Row
                 title="Device simulators"
-                subtitle="iOS Simulator and Android Emulator screens in chats."
+                subtitle="iOS Simulator and Android Emulator screens in chats"
                 trailing={
                   <Switch
                     value={simEnabled}
@@ -185,8 +185,8 @@ function SectionBody({ section }: { section: SectionKey }) {
               {simEnabled && (
                 <Row
                   title="Allow bots to control simulators"
-                  subtitle="Off: bots can open and screenshot them. Only you tap, swipe or type."
-                  subtitleLines={3}
+                  subtitle="Open, screenshot, tap, swipe, type and close, only in your own chats. Never in flows, background tasks or for team members."
+                  subtitleLines={4}
                   trailing={
                     <Switch
                       value={simAgent}
@@ -198,7 +198,7 @@ function SectionBody({ section }: { section: SectionKey }) {
               )}
               {simEnabled && simStatus && !simStatus.toolchain.installed && !simStatus.toolchain.nativeTouch && (simStatus.capabilities.ios || simStatus.capabilities.android) && (
                 <Row
-                  title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
+                  title={installingSim ? "Installing simulator tools…" : "Install simulator tools"}
                   subtitle={simStatus.capabilities.ios ? "Adds touch input on this Mac" : "Optional streaming tools for this computer"}
                   onPress={installingSim ? undefined : () => void installSimToolchain()}
                   chevron={!installingSim}

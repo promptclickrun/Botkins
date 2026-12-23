@@ -256,21 +256,19 @@ export default function Storage() {
       <View style={{ gap: space.md }}>
         <View>
           <Label>Downloads and cache</Label>
-          {cache && (
-            <Group>
-              <Row title="Browser cache" value={megabytes(cache.bytes)} />
-              <Row
-                title="Clear cache"
-                subtitle={canClear ? "Keeps your chats, bots, panels and flows" : "Update the app on your computer"}
-                subtitleLines={2}
-                disabled={!canClear || !online || clearing}
-                onPress={() => Alert.alert("Clear cache?", "Your computer will rebuild the cache as needed.", [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "Clear cache", style: "destructive", onPress: () => void clearCache() },
-                ])}
-              />
-            </Group>
-          )}
+          <Group>
+            <Row title="Browser cache" value={cache ? megabytes(cache.bytes) : online ? "Measuring…" : "—"} />
+            <Row
+              title="Clear cache"
+              subtitle={canClear ? "Keeps your chats, bots, panels and flows" : "Update the app on your computer"}
+              subtitleLines={2}
+              disabled={!canClear || !online || clearing}
+              onPress={() => Alert.alert("Clear cache?", "Your computer will rebuild the cache as needed.", [
+                { text: "Cancel", style: "cancel" },
+                { text: "Clear cache", style: "destructive", onPress: () => void clearCache() },
+              ])}
+            />
+          </Group>
         </View>
         <DownloadStorage />
       </View>

@@ -681,7 +681,7 @@ function HostFilterMenu({
           {
             id: "all",
             title: "All computers",
-            subtitle: `${hosts.length} in unified view`,
+            subtitle: `${hosts.length} in one view`,
             state: value === "all" ? ("on" as const) : ("off" as const),
           },
         ]
