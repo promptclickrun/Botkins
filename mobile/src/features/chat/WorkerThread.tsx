@@ -17,12 +17,16 @@ import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-cont
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createStore } from "zustand";
 import type { AgentRequest, ChildWorkDetail, ChildWorkStep } from "@/link/types";
+import { colorOf, lookOf } from "@/data/botLook";
+import { useMoreContrast } from "@/features/face/tokens";
 import { api, hostView } from "@/state/link";
 import { useBots, useCan, useChat, useHostCapability, useWatchedChat } from "@/state/hooks";
 import { useAppActive } from "@/state/useAppActive";
 import { showToast, useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { faceColors } from "../../../../desktop/src/shared/face";
+import { sendColors } from "../../../../desktop/src/shared/faceTokens";
 import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { FEED } from "./feedModel";
@@ -87,7 +91,8 @@ function workerReads(chatId: string, id: string) {
 }
 
 export default function WorkerThread() {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
+  const contrast = useMoreContrast();
   const insets = useSafeAreaInsets();
   const { chatId, id } = useLocalSearchParams<{ chatId: string; id: string }>();
   useWatchedChat(chatId);
@@ -95,6 +100,7 @@ export default function WorkerThread() {
   const parent = useChat(chatId);
   const bots = useBots();
   const parentBot = bots.find((bot) => bot.id === (row?.botId ?? parent?.botId));
+  const chatBot = bots.find((bot) => bot.id === row?.workerBotId) ?? parentBot;
   const onShow = useAppActive(useOnShow());
   const now = useElapsedClock(!!row && isWorking(row) && onShow);
   const liveRequests = useApp((state) => state.parts.live?.requests);
@@ -345,7 +351,7 @@ export default function WorkerThread() {
             <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
               {canStop && <Button title={row.kind === "mcp" ? "Request stop" : "Stop worker"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
               {canWrite ? (
-                <WorkerMessageBox key={row.id} row={row} working={working} send={send} />
+                <WorkerMessageBox key={row.id} row={row} working={working} send={send} colors={chatBot && sendColors(faceColors(lookOf(chatBot), colorOf(chatBot)), dark, contrast)} />
               ) : needsUpdate ? (
                 <T variant="footnote" color="muted" style={{ textAlign: "center" }}>
                   {`Update ${hostName} to do this from here.`}

@@ -77,6 +77,14 @@ test("one waiting notice for a mirrored request, none if already in the request 
   assert.match(readFileSync(new URL("../src/chat.css", import.meta.url), "utf8"), /\.work-notice\[data-status="waiting"\] \{ color: var\(--warning\)/);
 });
 
+test("a failed helper or command is a row in the activity, never a notice beside it", () => {
+  const jobs = backgroundWork(run, [row("broken", "failed"), row("asks", "waiting")]);
+  const notices = render(WorkNotices, jobs);
+  assert.match(notices, /asks needs you/);
+  assert.doesNotMatch(notices, /broken/);
+  assert.match(render(WorkJobs, jobs), /broken.*Failed/);
+});
+
 test("the composer keeps room for the rail, the capsule sits centred over it, and nothing moves with reduced motion", () => {
   const css = readFileSync(new URL("../src/childwork.css", import.meta.url), "utf8");
   const rule = (selector) => css.split("}").find((r) => r.trim().replace(/\/\*[^]*?\*\//g, "").trim().startsWith(selector + " {")) ?? "";
