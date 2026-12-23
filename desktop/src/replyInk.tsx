@@ -41,6 +41,11 @@ export class Ink {
     this.runs.push({ from: same, to: text.length, pace: release.pace, start: Math.max(release.at, last ? last.start + (last.to - last.from) * last.pace : 0) });
   }
 
+  /** Whether every letter has come in. The block is then drawn as plain text. */
+  rests(now: number) {
+    return this.text !== undefined && this.runs.every((run) => run.start + (run.to - run.from) * run.pace + REPLY_FADE.LETTER_MS <= now);
+  }
+
   /** When the letter at `index` starts, or undefined if it is at rest. */
   private startOf(index: number): number | undefined {
     const run = this.runs.find((r) => index >= r.from && index < r.to);

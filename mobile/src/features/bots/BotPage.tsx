@@ -31,7 +31,7 @@ import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useMe
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { AvatarMotion, BotAvatar, Button, Dot, EmptyState, FaceViewport, Field, HoldMenu, IconButton, IconTile, LinkBanner, Loading, Row, space, T, Tap, useFaceMotion, useTheme } from "@/ui";
+import { AvatarMotion, BotAvatar, Button, Dot, EmptyState, Field, HoldMenu, IconButton, IconTile, LinkBanner, Loading, Row, space, T, Tap, useFaceMotion, useTheme } from "@/ui";
 import { galleryApps } from "../../../../desktop/src/shared/spaceApps";
 import { type FaceActivity, faceColors } from "../../../../desktop/src/shared/face";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -87,7 +87,7 @@ function Space({ bot }: { bot: Bot }) {
   return (
     <FacePage title={bot.name} accent={accentOf(bot)} scroll={false}
       actions={<IconButton icon={canManage ? Pencil : Settings2} label={canManage ? "Edit bot" : "Bot settings"} variant="soft" size={48} onPress={() => router.push(botHref(bot.id, "edit"))} />}>
-      <FaceViewport style={{ flex: 1 }}>{({ onScroll }) => <FaceScroll onViewportChange={onScroll}>
+      <FaceScroll>
         <View style={{ alignItems: "center", gap: space.lg }}>
           <Portrait bot={bot} state={activity} />
           <View style={{ alignItems: "center", gap: space.xs }}>
@@ -104,7 +104,7 @@ function Space({ bot }: { bot: Bot }) {
           {!!offline && <T variant="footnote" color="muted" center>{offline}</T>}
         </View>
         <Groups bot={bot} />
-      </FaceScroll>}</FaceViewport>
+      </FaceScroll>
     </FacePage>
   );
 }

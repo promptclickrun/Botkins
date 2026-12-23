@@ -56,6 +56,8 @@ type UrlPolicy = { sanitize: (url: string, context: "navigation" | "media" | "em
 type UrlBlockedIssue = { code: "URL_BLOCKED"; severity: "warning" | "error"; context: string; message: string };
 
 let windowSize = { width: 390, height: 844 };
+/** What every bot is doing now. */
+let botActivity = "idle";
 
 function loadSurface(
   calls: Calls,
@@ -124,6 +126,7 @@ function loadSurface(
       useWindowDimensions: () => windowSize,
     },
     "@/state/hooks": {
+      useBotActivity: () => botActivity,
       useBots: () => [
         { id: "bot-alfie", name: "Alfie", role: "Chief of Staff" },
         { id: "bot-gordie", name: "Gordie", role: "Household" },
@@ -3472,4 +3475,28 @@ test("urlPolicy: dynamic data and policy updates re-check media URLs", async (t)
   assert.equal(tree.findAllByType("Image" as never).length, 0, "a new policy must re-check already rendered media");
   assertRedacted(webHtml(), ["media.ok.example"], "WebView html after policy change");
   assert.ok(issues.length > before, "policy change that blocks media must warn");
+});
+
+test("a saved working face moves only while the work it belongs to is live", async (t) => {
+  t.after(() => { botActivity = "idle"; });
+  const { A2uiSurface } = loadSurface(makeCalls());
+  const surface: A2uiSurfaceData = {
+    surfaceId: "face", version: "1.0", catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    components: [{ id: "root", component: "BotAvatar", name: "Alfie", botId: "bot-alfie", status: "working" }], dataModel: {},
+  };
+  const face = async (activity: string, workingRow?: boolean) => {
+    botActivity = activity;
+    const screen = await mount(el(A2uiSurface, { chatId: "c1", surface, rich: true, workingRow }));
+    const { state, animated } = screen.root.root.findByType("BotAvatar" as never).props;
+    await screen.unmount();
+    return [state, animated];
+  };
+  // In a run: that run says whether it goes on.
+  assert.deepEqual(await face("idle", true), ["working", true]);
+  assert.deepEqual(await face("coding", true), ["coding", true], "the live state");
+  assert.deepEqual(await face("idle", false), ["idle", false], "the run ended");
+  assert.deepEqual(await face("coding", false), ["idle", false], "other work doesn't wake an old card");
+  // Outside one: what the bot is doing now.
+  assert.deepEqual(await face("idle"), ["idle", false]);
+  assert.deepEqual(await face("coding"), ["coding", true]);
 });

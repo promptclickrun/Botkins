@@ -5,6 +5,7 @@ import { Pressable, View } from "react-native";
 import { useAppActive } from "@/state/useAppActive";
 import { usePrefs } from "@/state/prefs";
 import { useOnShow } from "@/ui";
+import { useModalCovered } from "@/ui/cover";
 import { useReducedMotion } from "@/ui/liquid-glass/useReducedMotion";
 
 export const MediaInView = createContext(true);
@@ -15,9 +16,11 @@ export function LocalGif({ uri, size, corner }: { uri: string; size: number; cor
 }
 
 export function useGifMotion(active = true, identity?: string) {
-  const shown = useOnShow(active);
+  // Playing is drawing, so it rests under a sheet or a modal too.
+  const shown = useOnShow(active, true);
+  const covered = useModalCovered(active);
   const inView = useContext(MediaInView);
-  const visible = useAppActive(active && shown && inView);
+  const visible = useAppActive(active && shown && !covered && inView);
   const reduced = useReducedMotion();
   const animations = usePrefs((prefs) => prefs.avatarAnimations);
   const [requested, request] = useState<boolean>();

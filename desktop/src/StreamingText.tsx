@@ -11,7 +11,7 @@ import { replyParts, writingMarkdown, type Photo } from "./shared/replyParts";
 import type { MentionDirectory } from "./PersonBadge";
 import type { ChatFiles } from "./ChatFileLink";
 import { Ink } from "./replyInk";
-import { createReplyPacer, type Release, releaseIn, replyArrivals } from "./shared/replyPace";
+import { createReplyPacer, REPLY_FADE, type Release, releaseIn, replyArrivals } from "./shared/replyPace";
 import { safeStreamingText } from "./transcriptViewport";
 import { observeVisibleAnimation } from "./visibleAnimation";
 
@@ -80,9 +80,14 @@ export const StreamingText = memo(function StreamingText({
  */
 export function LandedAnswer({ chatId, id, runId, animate, ...props }: AnswerProps & { chatId: string; id: string; runId?: string; animate: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const [release] = useState(() => animate ? replyArrivals.landed(chatId, id, runId, props.text) : undefined);
+  const [release, setRelease] = useState(() => animate ? replyArrivals.landed(chatId, id, runId, props.text) : undefined);
+  useLayoutEffect(() => {
+    if (!release) return;
+    // Once its last letter is in, the message is plain text like any other.
+    const timer = setTimeout(() => setRelease(undefined), release.at + (release.to - release.from) * release.pace + REPLY_FADE.LETTER_MS + 50 - Date.now());
+    return () => clearTimeout(timer);
+  }, [release]);
   const moves = useReplyMotion(box, !!release);
-  if (!release) return <AnswerText {...props} />;
   return <div ref={box}><AnswerText {...props} ink={moves} release={moves ? release : undefined} /></div>;
 }
 
@@ -134,8 +139,9 @@ const Prose = memo(function Prose({ text, files, mentions, streaming, ink, relea
     from = start + block.length;
     if (index === last && openFence) return <OpenCodeBlock key={index} language={openFence.language} code={openFence.code} />;
     if (!block) return null;
-    // A block keeps its ink once it has any, so its last words finish while the next block starts.
+    // A block keeps its ink until its last words are in, while the next block starts.
     const part = ink ? releaseIn(release, start, index === last ? Math.max(from, text.length) : from) : undefined;
+    if (index !== last && !part && inks.get(index)?.rests(Date.now())) inks.delete(index);
     if (ink && !inks.has(index) && (part || (streaming && index === last))) inks.set(index, new Ink());
     return <RichBody key={index} text={block} files={files} mentions={mentions} fresh={index === last && streaming} ink={ink ? inks.get(index) : undefined} release={part} />;
   })}</>;

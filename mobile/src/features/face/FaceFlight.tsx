@@ -313,8 +313,8 @@ export function FaceFlightLayer({ top, page: given, safe, fold = null }: {
   fold?: Rect | null;
 }) {
   const { width, height } = useWindowDimensions();
-  // Leaving the app, Reduce Motion or Animations off ends a flight where it was going.
-  const moves = useMotion();
+  // Leaving the app, Reduce Motion or Animations off ends a flight where it was going. Its own cover must not.
+  const moves = useMotion(true, { movesWhenCovered: "the flight covers the page itself" });
   const now = useFlight();
   const page = given ?? { x: 0, y: 0, width, height };
   useLayoutEffect(() => {

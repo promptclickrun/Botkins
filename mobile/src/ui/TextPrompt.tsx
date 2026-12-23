@@ -1,7 +1,8 @@
 import { type ReactNode, useState } from "react";
-import { Alert, Modal, Platform, Pressable, View } from "react-native";
+import { Alert, Platform, Pressable, View } from "react-native";
 import { Button } from "./Button";
 import { Field } from "./Field";
+import { Modal } from "./Modal";
 import { T } from "./Text";
 import { lift, radius, space, useTheme } from "./theme";
 

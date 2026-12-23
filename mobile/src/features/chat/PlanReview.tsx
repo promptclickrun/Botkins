@@ -1,6 +1,6 @@
 import { CalendarCheck, CalendarClock, CheckCircle2, ChevronRight, Download, X } from "lucide-react-native";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Alert, Modal, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from "react-native";
+import { Alert, ScrollView, type ScrollViewInstance, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePageInsets } from "@/ui/windowRegion";
 import { downloadMarkdown } from "@/state/files";
@@ -8,6 +8,7 @@ import { chatPlanAction } from "@/state/link";
 import { planDraft } from "@/state/planDrafts";
 import { showToast, useApp } from "@/state/store";
 import { Button, IconButton, InlineCard, radius, space, T, Tap, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { planAction, type AcceptedPlan, type PlanReview as Review } from "../../../../desktop/src/shared/chatPlan";
 import { pdfFileSlug } from "../../../../desktop/src/shared/messageExport";
 import Document, { type DocumentHandle } from "./PlanDocument.dom";

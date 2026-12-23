@@ -1,11 +1,11 @@
 // What fills a Face page (features/face/FacePage.tsx): a scroller the page has a handle on,
 // which draws every group in it as plain hairline rows (PlainRows), and a section under a heading.
 import { ChevronRight } from "lucide-react-native";
-import { Children, isValidElement, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
-import { RefreshControl, View } from "react-native";
+import { Children, isValidElement, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { RefreshControl, View, type ViewInstance } from "react-native";
 import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 import { useFaceType } from "@/features/face/tokens";
-import { Group, LinkBanner, PlainRows, space, T, Tap, useShape, useTheme } from "@/ui";
+import { FaceViewport, Group, LinkBanner, PlainRows, space, T, Tap, useShape, useTheme } from "@/ui";
 
 /** Where a Face page's own content starts and ends, the same as `FacePage` gives its own scroller. */
 export function useFaceInsets() {
@@ -15,7 +15,7 @@ export function useFaceInsets() {
 
 type Props = {
   children: ReactNode;
-  scrollRef?: Ref<KeyboardAwareScrollViewRef>;
+  scrollRef?: RefObject<KeyboardAwareScrollViewRef | null>;
   /** A control that stays above the scrolling content. */
   pinned?: ReactNode;
   /** A newly chosen list starts at the top. */
@@ -41,14 +41,23 @@ export function FaceScroll({ children, scrollRef, pinned, viewKey, room = 0, ref
   return (
     <PlainRows.Provider value>
       {!!pinned && <View style={{ ...sides, paddingBottom: space.sm }}>{pinned}</View>}
-      <KeyboardAwareScrollView ref={scrollRef ?? own} style={{ flex: 1 }} bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
-        contentInsetAdjustmentBehavior="never" showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ ...sides, paddingTop: space.sm, paddingBottom: paddingBottom + room, gap: space.xl }}
-        onScrollEndDrag={onViewportChange} onMomentumScrollEnd={onViewportChange} onContentSizeChange={onViewportChange}
-        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.muted} /> : undefined}>
-        <LinkBanner />
-        {children}
-      </KeyboardAwareScrollView>
+      {/* What animates inside rests once it is scrolled away (faceMotion.tsx). */}
+      <FaceViewport frame={(scrollRef ?? own) as unknown as RefObject<ViewInstance | null>}>{(seen) => {
+        const moved = () => {
+          onViewportChange?.();
+          seen.onScroll();
+        };
+        return (
+          <KeyboardAwareScrollView ref={scrollRef ?? own} style={{ flex: 1 }} bottomOffset={24} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
+            contentInsetAdjustmentBehavior="never" showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ ...sides, paddingTop: space.sm, paddingBottom: paddingBottom + room, gap: space.xl }}
+            onScrollEndDrag={moved} onMomentumScrollEnd={moved} onContentSizeChange={moved} onLayout={seen.onLayout}
+            refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.muted} /> : undefined}>
+            <LinkBanner />
+            {children}
+          </KeyboardAwareScrollView>
+        );
+      }}</FaceViewport>
     </PlainRows.Provider>
   );
 }

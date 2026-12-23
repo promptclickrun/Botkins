@@ -1,9 +1,10 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { type Ref, useRef, useState } from "react";
-import { Alert, Modal, Platform, Pressable, ScrollView, View, type ViewProps } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePageInsets } from "@/ui/windowRegion";
 import { radius, space, T, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { NEEDS_UPDATE } from "./native";
 
 type Canvas = { clear(): Promise<void>; undo(): Promise<void>; redo(): Promise<void>; save(): Promise<string> };

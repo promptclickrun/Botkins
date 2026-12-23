@@ -8,15 +8,6 @@ import { motionAllowed } from "../src/ui/motion";
 
 const SRC = join(import.meta.dirname, "..", "src");
 
-/**
- * Files whose infinite loops are gated another way, with the reason. BotAvatar reads the same
- * switch (prefs.avatarAnimations), Reduce Motion, useOnShow and useAppActive itself (avatarCanMove),
- * and also needs a per-call `animated` that useMotion has no place for.
- */
-const GATED_ELSEWHERE: Record<string, string> = {
-  "ui/BotAvatar.tsx": "avatarCanMove + useOnShow + useAppActive, the same four inputs",
-};
-
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -67,19 +58,24 @@ test("the loop counter finds infinite loops and leaves finite ones", () => {
   assert.equal(infiniteLoops("startSteps(value, plan)"), 1);
 });
 
-test("every infinite animation loop under src reads useMotion", () => {
+test("every infinite animation loop under src reads useMotion, or useFaceMotion which adds the scroller", () => {
   const strays: string[] = [];
   let gated = 0;
   for (const path of files(SRC)) {
     const text = readFileSync(path, "utf8");
     if (!infiniteLoops(text)) continue;
     const name = relative(SRC, path).split("\\").join("/");
-    if (GATED_ELSEWHERE[name] || name === "ui/workSteps.ts" || name === "ui/shimmerSteps.ts") continue;
-    if (/\buseMotion\(/.test(text)) gated++;
+    if (name === "ui/workSteps.ts" || name === "ui/shimmerSteps.ts") continue;
+    if (/\buse(Face)?Motion\(/.test(text)) gated++;
     else strays.push(name);
   }
   assert.deepEqual(strays, [], "an infinite loop that ignores the Animations switch");
   assert.ok(gated >= 5, "the loaders, the shimmer, the working marks and the thinking slider read it");
+});
+
+test("every modal is the app's own, which rests what it covers", () => {
+  const native = files(SRC).filter((path) => /^import\s[^;]*\bModal\b(?!Props)[^;]*from "react-native";/m.test(readFileSync(path, "utf8")));
+  assert.deepEqual(native.map((path) => relative(SRC, path).split("\\").join("/")), ["ui/Modal.tsx"], 'import { Modal } from "@/ui/Modal"');
 });
 
 test("chat motion uses gated native animations without JS frames or independent timers", () => {

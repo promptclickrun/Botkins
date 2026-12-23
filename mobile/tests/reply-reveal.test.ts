@@ -14,8 +14,8 @@ const start = { ...usePhone.getState() };
 const reveal = phoneModule("../src/features/chat/replyReveal", {
   "@/state/chatPrefs": { useChatPrefs: (select: (prefs: { animateReplies: boolean }) => unknown) => usePhone(select) },
   "@/state/useAppActive": { useAppActive: (on = true) => usePhone((s) => s.active) && on },
-  "@/ui/BotAvatar": { useReducedMotion: () => usePhone((s) => s.reduced) },
-  "@/ui/faceMotion": { useCovered: () => usePhone((s) => s.covered) },
+  "@/ui/reducedMotion": { useReducedMotion: () => usePhone((s) => s.reduced) },
+  "@/ui/cover": { useModalCovered: (on = true) => usePhone((s) => s.covered) && on },
   "@/ui/useOnShow": { useOnShow: (on = true) => usePhone((s) => s.shown) && on },
   "./GifMedia": { MediaInView },
   "../../../../desktop/src/shared/replyPace": require("../../desktop/src/shared/replyPace"),

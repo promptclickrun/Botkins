@@ -110,6 +110,7 @@ function loadMobileSurface(workflow?: { alert: Function; action: Function }) {
       useWindowDimensions: () => ({ width: 390, height: 844 }),
     },
     "@/state/hooks": {
+      useBotActivity: () => "idle",
       useBots: () => [
         { id: "bot-glory", name: "Glory", role: "Coding" },
         { id: "bot-bob", name: "Big Bob", role: "Review" },

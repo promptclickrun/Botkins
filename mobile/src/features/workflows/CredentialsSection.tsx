@@ -3,7 +3,7 @@
 // with inline Unlock for locked managers and external-trigger opt-in warning/switch.
 import { Check, KeyRound, Lock, Plus, RefreshCw, TriangleAlert, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, Switch, View } from "react-native";
+import { Switch, View } from "react-native";
 import { SecretField } from "@/features/credentials/shared";
 import type {
   PasswordManagerId,
@@ -14,6 +14,7 @@ import type {
 } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { Button, Field, Group, IconButton, Loading, radius, Row, Sheet, space, switchColors, T, Tap, tint, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { hasExternalTrigger } from "./graph";
 
 const MAX_CREDENTIALS = 10;

@@ -115,6 +115,7 @@ import { ChatFindBar } from "./ChatFindBar";
 import { clampMatch, closeChatFind, followMatch, findMatches, openChatFind, useChatFind } from "./find";
 import { ComposerWithDraft, type SendOptions, useComposerDraft } from "./Composer";
 import { MediaInView } from "./GifMedia";
+import { Unseen } from "@/ui/cover";
 import { ChangesView } from "./Changes";
 import { clearThreadTarget, drafts, keepPlace, loadKept, openFromList, places, setChatListShown, useChatSplit } from "./split";
 import { computerEpoch, holdChat, markWrote, quoteStore, restoreDraft, restoreQuote, setUnsure, useUnsureSends } from "./continuity";
@@ -539,11 +540,19 @@ const TimelineRow = memo(function TimelineRow({ item, chatId, group, bot, bots, 
   return (
     <>
       {!isUserBubble && highlightSeq > 0 && <RowHighlightBackdrop seq={highlightSeq} />}
-      <MediaInView.Provider value={inView}>{row}</MediaInView.Provider>
+      <RowOnScreen rows={viewport.rows} id={item.key}>
+        <MediaInView.Provider value={inView}>{row}</MediaInView.Provider>
+      </RowOnScreen>
     </>
   );
 });
 const NO_MEDIA: never[] = [];
+
+/** What moves in a row that is scrolled away rests (cover.tsx). The list says which rows are on screen; the row isn't drawn again. */
+function RowOnScreen({ rows, id, children }: { rows: ReturnType<typeof createChatViewport>["rows"]; id: string; children: ReactNode }) {
+  const seen = useStore(rows, (on) => on.has(id));
+  return <Unseen covered={!seen}>{children}</Unseen>;
+}
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
 function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, resume, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
@@ -1715,6 +1724,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       {showingGoal && <ChatGoalSheet key={chat.id} id={chat.id} goal={chat.chatGoal} agent={nextAgent} online={online && picker.live} close={() => setGoalChat(undefined)} />}
       {/* The chat fills this; banners and the message box sit cleanly over it. */}
       <View style={{ flex: 1 }}>
+        <Unseen covered={decisionOpen}>
         <BlurTargetView ref={requestSource} style={{ flex: 1 }} accessibilityElementsHidden={!!openRequest} importantForAccessibility={openRequest ? "no-hide-descendants" : "auto"}>
         <View style={canvasHeight === null ? { flex: 1 } : { position: "absolute", top: 0, left: 0, right: 0, height: canvasHeight, overflow: "hidden" }}>
         {!view && !pending.length ? (
@@ -1865,6 +1875,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           </View>
         </View>
         </BlurTargetView>
+        </Unseen>
         {!member && chat.acceptedPlan && !openRequest && (
           <View pointerEvents="box-none" style={{ position: "absolute", top: room.top + space.sm, left: 0, right: 0, height: 44, zIndex: 2 }}>
             <PlanButton plan={chat.acceptedPlan} top={0} />

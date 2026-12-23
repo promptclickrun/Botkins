@@ -8,10 +8,9 @@
 // The bot's own eye style takes the place of the kit's open "oval" eyes; a state with an expression
 // of its own (curious, smiling, sleepy) keeps it.
 import { Image, type ImageRef } from "expo-image";
-import { memo, type ReactNode, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { AccessibilityInfo, Animated, Easing, type StyleProp, useAnimatedValue, View, type ViewStyle } from "react-native";
+import { memo, type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import { Animated, Easing, type StyleProp, useAnimatedValue, View, type ViewInstance, type ViewStyle } from "react-native";
 import { trackResource } from "@/state/ledger";
-import { useAppActive } from "@/state/useAppActive";
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from "react-native-svg";
 import { type BotkinClip, type BotkinState, CLIPS, MOUTHS } from "@/data/botkinMotion";
 import { useFaces, type FaceImage } from "@/data/downloadedFaces";
@@ -23,7 +22,8 @@ import { type AvatarFrame, isWorkingState, sampleAvatarFrame, seedFromName, STAT
 import { useAvatarMotion } from "./avatarMotion";
 import { faceBlinks, faceMove, firstMove } from "../../../desktop/src/shared/faceMoves";
 import { avatarBeat, avatarCanMove, avatarMotion, schedulePasses, scheduleRestPasses } from "./avatarRest";
-import { useOnShow } from "./useOnShow";
+import { useFaceMotion } from "./faceMotion";
+import { useReducedMotion } from "./reducedMotion";
 
 const CLIP_FOR: Record<AvatarState, BotkinState> = {
   idle: "idle",
@@ -229,52 +229,7 @@ function fxFrontSvg(state: AvatarState, primary: string, secondary: string, spar
   return null;
 }
 
-/** Shared Reduce Motion subscription: one native listener across every mounted avatar and indicator. */
-let reducedMotionValue = true;
-let reducedMotionSub: { remove(): void } | null = null;
-let reducedMotionPending = false;
-const reducedMotionListeners = new Set<() => void>();
-
-function notifyReducedMotion(value: boolean) {
-  if (reducedMotionValue === value) return;
-  reducedMotionValue = value;
-  for (const listener of reducedMotionListeners) listener();
-}
-
-function subscribeReducedMotion(listener: () => void) {
-  reducedMotionListeners.add(listener);
-  if (!reducedMotionSub) {
-    let acceptInitial = true;
-    reducedMotionSub = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      acceptInitial = false;
-      notifyReducedMotion(value);
-    });
-    if (!reducedMotionPending) {
-      reducedMotionPending = true;
-      void AccessibilityInfo.isReduceMotionEnabled().then(
-        (value) => {
-          reducedMotionPending = false;
-          if (acceptInitial && reducedMotionListeners.size > 0) notifyReducedMotion(value);
-        },
-        () => {
-          reducedMotionPending = false;
-        },
-      );
-    }
-  }
-  return () => {
-    reducedMotionListeners.delete(listener);
-    if (reducedMotionListeners.size === 0 && reducedMotionSub) {
-      reducedMotionSub.remove();
-      reducedMotionSub = null;
-    }
-  };
-}
-
-/** Hold still until the phone answers, and follow changes while any avatar or dot is mounted. */
-export function useReducedMotion() {
-  return useSyncExternalStore(subscribeReducedMotion, () => reducedMotionValue, () => true);
-}
+export { useReducedMotion };
 
 export type BotAvatarProps = {
   /** A bot (its saved look, or its default character), or a look by itself. */
@@ -287,8 +242,8 @@ export type BotAvatarProps = {
   /**
    * Left out, an avatar moves only inside an `AvatarMotion` screen (a bot's page). In a chat the
    * header face, the working capsule's face and the live voice dock pass true; nothing else does
-   * (avatarMotion.tsx). The phone-wide setting and Reduce Motion still them all, and an avatar whose
-   * screen can't be seen, or whose app isn't active, holds still by itself.
+   * (avatarMotion.tsx). The phone-wide setting and Reduce Motion still them all, and an avatar that
+   * can't be seen (useFaceMotion: covered, scrolled away, app in the back) holds still by itself.
    */
   animated?: boolean;
   /** Hold the whole portrait still even if the screen or caller asks it to move. */
@@ -432,10 +387,10 @@ function AnimatedAvatar({
 }: AvatarRenderProps) {
   const { head, ink } = look;
   const unit = inner / 256;
-  // Under another page, or in a tab that isn't selected, the head holds the pose it has: nothing
-  // jumps while the next screen slides over it, and it starts its clip again when it is seen.
-  const visible = useOnShow(true);
-  const seen = useAppActive(visible);
+  // Covered, scrolled away or with the app in the back (faceMotion.tsx), the head holds the pose it
+  // has: nothing jumps while the next screen slides over it, and it starts its clip again when seen.
+  const frame = useRef<ViewInstance>(null);
+  const seen = useFaceMotion(frame);
   const dotsMove = !!dots;
 
   const phase = useAnimatedValue(0);
@@ -685,7 +640,7 @@ function AnimatedAvatar({
       )}
     </View>
   );
-  return <View style={style}>{figure}</View>;
+  return <View ref={frame} collapsable={false} style={style}>{figure}</View>;
 }
 
 /** A face that blinks and now and then moves a little. Each pass is one short native animation. */

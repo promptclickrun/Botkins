@@ -6,7 +6,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { AlertCircle, ChevronRight, ListFilter } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import type { ChannelAuditEntry, ChannelConnection } from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -26,6 +26,7 @@ import {
   Tap,
   useTheme,
 } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   type ActivityFilter,
   auditEntryDisplay,

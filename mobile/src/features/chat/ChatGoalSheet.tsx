@@ -1,6 +1,6 @@
 import { BookMarked, Check, ChevronLeft, CircleDot, ExternalLink, GitPullRequest, Link2, Pause, Pencil, Play, Plus, Square, Target, X } from "lucide-react-native";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
-import { Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, type ScrollViewInstance, StyleSheet, type TextInputInstance, useWindowDimensions, View } from "react-native";
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, type ScrollViewInstance, StyleSheet, type TextInputInstance, useWindowDimensions, View } from "react-native";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +8,7 @@ import { WindowRegion } from "@/ui/windowRegion";
 import { api, attempt } from "@/state/link";
 import { Button, Field, FrostLayer, FullTextScale, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
 import { openLink } from "@/ui/LinkHold";
+import { Modal } from "@/ui/Modal";
 import { goalLink, goalLinkUrl, type ChatGoal, type ChatGoalChange, type ChatGoalDraft, type GoalAgent } from "../../../../desktop/src/shared/chatGoal";
 
 const labels = { active: "Active", paused: "Paused", complete: "Completed" };

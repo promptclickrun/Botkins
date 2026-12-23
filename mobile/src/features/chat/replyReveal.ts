@@ -3,8 +3,8 @@
 import { useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useAppActive } from "@/state/useAppActive";
-import { useReducedMotion } from "@/ui/BotAvatar";
-import { useCovered } from "@/ui/faceMotion";
+import { useModalCovered } from "@/ui/cover";
+import { useReducedMotion } from "@/ui/reducedMotion";
 import { useOnShow } from "@/ui/useOnShow";
 import { createReplyPacer, type Release, replyArrivals } from "../../../../desktop/src/shared/replyPace";
 import { MediaInView } from "./GifMedia";
@@ -12,17 +12,21 @@ import { MediaInView } from "./GifMedia";
 /** What a reply's text needs to fade its new words in. `ink` undefined: this text never does. False: not now. */
 export type ReplyInk = { ink?: boolean; release?: Release };
 
+/** Whether the chat can be seen: the app in front, its page on show and nothing over it. */
+function useSeenChat(enabled = true): boolean {
+  const onShow = useOnShow(enabled, true);
+  const covered = useModalCovered(enabled);
+  return useAppActive(enabled && onShow && !covered);
+}
+
 /**
  * Whether a reply's words may animate: the setting is on, Reduce Motion is off, the app is in front, the row
- * is on screen, and no sheet or modal covers the chat. The same rule as useFaceMotion, with its own setting.
+ * is on screen, and no page, sheet or modal covers the chat. The rule of useMotion, with its own setting.
  */
 function useReplyMotion(enabled: boolean): boolean {
   const reduced = useReducedMotion();
   const inView = useContext(MediaInView);
-  const covered = useCovered();
-  const wanted = enabled && !reduced && inView && !covered;
-  const shown = useOnShow(wanted, true);
-  return useAppActive(wanted && shown);
+  return useSeenChat(enabled && !reduced && inView);
 }
 
 const quiet = () => () => {};
@@ -54,8 +58,7 @@ export function useLandedReply(chatId: string, id: string, run: string | undefin
 
 /** Tells what the person sees of a chat, so a reply is new only once. The chat screen calls it. */
 export function useReplyArrivals(chatId: string, run: string | undefined) {
-  const shown = useOnShow(true, true);
-  const seen = useAppActive(shown);
+  const seen = useSeenChat();
   useLayoutEffect(() => (seen ? replyArrivals.watch(chatId) : undefined), [chatId, seen]);
   useLayoutEffect(() => replyArrivals.turn(chatId, run), [chatId, run, seen]);
 }

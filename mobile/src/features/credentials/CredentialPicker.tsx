@@ -3,12 +3,13 @@
 import { router } from "expo-router";
 import { KeyRound, Plus, Search, X } from "lucide-react-native";
 import { useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import Animated, { SlideInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Credential, CredentialKind, CredentialRef } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { Field, Group, IconButton, IconTile, lift, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { byName, CredentialMark, credentialLine, useSupported } from "./shared";
 
 export type CredentialPickerProps = {

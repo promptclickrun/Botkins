@@ -23,6 +23,19 @@ const dismissed = (imports: Record<string, unknown>) => phoneModule("../src/feat
   "react-native": imports["react-native"], "lucide-react-native": imports["lucide-react-native"], "@/ui": imports["@/ui"],
   "@/state/dismissals": imports["@/state/dismissals"] ?? dismissalsOf(imports),
 });
+/** faceMotion with no scroller and no modal: a test's own gates say what moves. */
+function faceMotion(imports: Record<string, unknown>) {
+  type Gate = (on: boolean) => boolean;
+  const ui = imports["@/ui"] as { useMotion?: Gate } | undefined;
+  const motion = ((imports["./useMotion"] ?? imports["../useMotion"]) as { useMotion?: Gate } | undefined)?.useMotion ?? ui?.useMotion;
+  const gate = (_ref: unknown, enabled = true) => {
+    if (motion) return motion(enabled);
+    const shown = (imports["./useOnShow"] as { useOnShow: Gate } | undefined)?.useOnShow(enabled) ?? enabled;
+    return (imports["@/state/useAppActive"] as { useAppActive: Gate } | undefined)?.useAppActive(enabled && shown) ?? (enabled && shown);
+  };
+  return { useFaceMotion: gate, useSeen: gate, FaceViewport: ({ children }: { children: (handlers: object) => unknown }) => children({}) };
+}
+const modal = (imports: Record<string, unknown>) => phoneModule("../src/ui/Modal", { "react-native": imports["react-native"] });
 /** Small modules many screens use: links go through the test's own router, and nothing is kept on a disk. */
 const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
@@ -32,6 +45,9 @@ const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   // Text as it comes. tests/reply-reveal.test.ts has the pace.
   "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}) }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
+  "./faceMotion": faceMotion, "../faceMotion": faceMotion,
+  "./reducedMotion": (imports) => phoneModule("../src/ui/reducedMotion", { "react-native": imports["react-native"] }),
+  "./Modal": modal, "@/ui/Modal": modal,
   "@/state/keptChats": () => ({ readKept() {}, saveKept() {}, flushKept() {}, resetKept() {}, whenPersonKnown() {}, forgetKeptChats() {} }),
 };
 
