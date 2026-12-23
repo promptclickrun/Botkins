@@ -28,6 +28,7 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { brand, Glass, haptic, HoldMenu, radius, space, T, Tap, tint, useTheme } from "@/ui";
+import { useSendColors } from "@/ui/theme";
 import { useDictation, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, findSlashParent, insertSlashTag, joinDictation, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
 import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
@@ -125,9 +126,10 @@ function SendButton({
   children: ReactNode;
 }) {
   const { colors } = useTheme();
+  const { send } = useSendColors();
   const pressed = useSharedValue(0);
   const visual = useAnimatedStyle(() => ({ opacity: 1 - pressed.value * 0.3 }));
-  const fill = tone === "stop" ? colors.ink : disabled ? tint(colors.ink, 0.12) : colors.primary;
+  const fill = tone === "stop" ? colors.ink : disabled ? tint(colors.ink, 0.12) : send;
   const fade = disabled && tone !== "stop";
   const box = chrome.slot === SEND_SLOT ? SEND_HIT_BOX : sendHitBox(chrome.slot);
   return (
@@ -521,6 +523,7 @@ export function Composer({
   const compactionPill = useCompactionPill(chatId);
   const compacting = compactionPill?.status === "compacting";
   const { colors, dark, type, control } = useTheme();
+  const { onSend: sendInk } = useSendColors();
   const chrome = composerChrome((Platform.OS === "ios" && Platform.isPad) || control?.size === "large");
   const enterSends = useChatPrefs((prefs) => prefs.enterSends);
   const compressed = useChatPrefs(prefs => prefs.composerStyle === "compressed");
@@ -1063,7 +1066,7 @@ export function Composer({
       {stop ? (
         <Square size={chrome.icon - 4} color={colors.canvas} fill={colors.canvas} strokeWidth={2} />
       ) : (
-        <ArrowUp size={chrome.icon} color={sendDisabled ? colors.ink : colors.onPrimary} strokeWidth={2.6} />
+        <ArrowUp size={chrome.icon} color={sendDisabled ? colors.ink : sendInk} strokeWidth={2.6} />
       )}
     </SendButton>
   );

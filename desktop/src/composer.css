@@ -217,7 +217,7 @@
   margin-inline-end: -2px;
 }
 
-/* ---- Send (and Live voice in its place): a 32px circle in the action colour ----------------- */
+/* ---- Send (and Live voice in its place): a 32px circle in the bot's colour ----------------- */
 .composer-send,
 .composer-stop {
   position: relative;
@@ -240,15 +240,18 @@
   pointer-events: none;
 }
 .composer-send {
-  background: var(--accent);
-  color: var(--on-accent);
+  /* In a bot's chat Send wears the bot's color, as the page and the bubbles do (faceTokens.css). */
+  --send: var(--face-send, var(--accent));
+  --on-send: var(--face-on-send, var(--on-accent));
+  background: var(--send);
+  color: var(--on-send);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--on-accent) 16%, transparent),
-    0 1px 2px color-mix(in srgb, var(--accent) 24%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--on-send) 16%, transparent),
+    0 1px 2px color-mix(in srgb, var(--send) 24%, transparent);
 }
 .composer-send:hover:not(:disabled) {
   scale: 1.05;
-  background: color-mix(in srgb, var(--accent) 90%, var(--canvas));
+  background: color-mix(in srgb, var(--send) 90%, var(--canvas));
   filter: none;
 }
 .composer-send:active:not(:disabled) {

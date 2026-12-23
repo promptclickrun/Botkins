@@ -89,7 +89,7 @@ try {
   await expect(page.locator('.work-notice')).toHaveText('Glory needs you');
   await expect(page.locator('.work-notice')).toHaveCSS('color','rgb(174, 100, 0)');
   await show({live:false, worker:'failed'});
-  await expect(page.locator('.work-notice')).toHaveText('Glory failed');
+  await expect(page.locator('.work-notice'), 'a failed helper stays inside the activity').toHaveCount(0);
   await action.click();
   await expect(page.locator('.work-jobs button')).toHaveCount(2);
   expect(await page.evaluate(() => window.clocks)).toBe(0);
