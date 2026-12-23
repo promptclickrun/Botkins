@@ -81,6 +81,9 @@ export type FaceRoles = {
   /** The person's own message and its text. */
   bubble: string;
   onBubble: string;
+  /** Send in the bot's chat: a darker shade of its color under white in light, a lighter one under a dark icon in dark. */
+  send: string;
+  onSend: string;
 };
 
 /** What each role must reach, as [role, the colors it is drawn on, ratio, ratio with more contrast]. */
@@ -94,6 +97,7 @@ export const FACE_CONTRAST: readonly [keyof FaceRoles, readonly (keyof FaceRoles
   ["inverse", ["solid"], 4.5, 7],
   ["onSelection", ["selection"], 4.5, 7],
   ["onBubble", ["bubble"], 4.5, 7],
+  ["onSend", ["send"], 4.5, 7],
 ];
 
 /** `color` moved toward `end` only as far as it needs to reach `ratio` on every background. */
@@ -110,6 +114,14 @@ const GLASS = 0.89;
 /** Text on a bot's band: its own ink, or a stronger one at 7:1 when the person asks for more contrast. */
 export const bandInk = ({ fill, ink }: Pick<FaceColors, "fill" | "ink">, more: boolean) =>
   more ? readable(ink, [fill], 7, contrast("#000000", fill) > contrast("#ffffff", fill) ? "#000000" : "#ffffff") : ink;
+
+/** Send's circle and its icon in a bot's chat. The shade moves until the icon reads on it. */
+export function sendColors({ fill, ink }: Pick<FaceColors, "fill" | "ink">, dark: boolean, more = false): { send: string; onSend: string } {
+  const ratio = more ? 7 : 4.5;
+  if (!dark) return { send: readable(mix(fill, "#000000", 0.3), ["#ffffff"], ratio, "#000000"), onSend: "#ffffff" };
+  const send = mix(fill, "#ffffff", 0.3);
+  return { send, onSend: readable(ink, [send], ratio, "#000000") };
+}
 
 const alpha = (hex: string, amount: number) => hex + Math.round(amount * 255).toString(16).padStart(2, "0");
 
@@ -147,6 +159,7 @@ export function faceRoles(colors: Pick<FaceColors, "fill" | "ink" | "wash" | "wa
     onSelection: readable(ink, [selection], text, end),
     bubble,
     onBubble: readable(ink, [bubble], text, end),
+    ...sendColors(colors, dark, more),
   };
 }
 

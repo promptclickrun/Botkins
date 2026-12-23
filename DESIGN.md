@@ -248,7 +248,7 @@ Show it with the bot that asked: on its band, at the top of Main and on its prof
 - **Scroll.** Rest on a slight accent wash. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
 - **Column.** On desktop, messages, what waits on the person and the composer share one centered column of about 760 px (`--chat-column`). A narrower pane uses its full width.
 - **Messages.** Assistant text, interim and final, uses the full reading column. Never add a callout rail, an avatar gutter or a narrower cap inside it. The person's messages can be compact bubbles. Keep lists, selection, tables, code, links, cards, copy, retry and attachments.
-- **Composer.** Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. The model control belongs to the header only. Return sends only outside text composition.
+- **Composer.** Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. Send wears the bot's color (`send` and `onSend` in `faceTokens.ts`): a darker shade with a white icon in light, a lighter one with a dark icon in dark. The model control belongs to the header only. Return sends only outside text composition.
 - **Between bots.** A sideways swipe on plain reading matter moves to the next bot. Cards, code, tables and screen edges keep their own gestures.
 
 ### Profile

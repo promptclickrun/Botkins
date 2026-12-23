@@ -70,6 +70,8 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     "react-native": { Platform: { select: () => "monospace" }, StyleSheet: { hairlineWidth: 1 }, View: "View" },
     "react-native-keyboard-controller": { KeyboardStickyView: "Sticky", useKeyboardState: (pick: (state: typeof keyboard) => number) => pick(keyboard) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    "@/data/botLook": { colorOf: () => "#888888", lookOf: () => ({ head: "clover", palette: "original" }) },
+    "@/features/face/tokens": { useMoreContrast: () => false },
     "@/state/link": { api: { childWorkDetail: async () => detail, messageWorker: async (...args: string[]) => (sent.push(args), { delivery: "steer" }) }, hostView: () => ({}) },
     "@/state/hooks": { useBots: () => [{ id: "bot", name: "Glory" }], useCan: () => true, useChat: () => ({ id: "chat", title: "Fix relay" }), useHostCapability: () => true, useWatchedChat() {} },
     "@/state/store": { showToast() {}, useApp: (pick: (state: unknown) => unknown) => pick({ parts: {}, pairing: null }) },
