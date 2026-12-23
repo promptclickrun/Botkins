@@ -70,6 +70,7 @@ function ProviderBlock({
   name,
   plan,
   usage,
+  alone,
   canRedeem,
   onRedeem,
 }: {
@@ -77,6 +78,8 @@ function ProviderBlock({
   now: number;
   name: string;
   plan?: string;
+  /** On the provider's own page, which already says its name and plan. */
+  alone?: boolean;
   usage?: ProviderUsage;
   canRedeem?: boolean;
   onRedeem?: (options: ConsumeResetCreditOptions) => Promise<ConsumeResetCreditResult>;
@@ -129,19 +132,23 @@ function ProviderBlock({
 
   return (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.md }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-        <ProviderIcon provider={id} name={name} size={32} tile />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <T variant="callout" weight="600">
-            {name}
-          </T>
-          {!!tier && (
-            <T variant="footnote" color="muted">
-              {tier}
+      {alone ? (
+        !!tier && (key || !plan) && <T variant="subhead">{tier}</T>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+          <ProviderIcon provider={id} name={name} size={32} tile />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <T variant="callout" weight="600">
+              {name}
             </T>
-          )}
+            {!!tier && (
+              <T variant="footnote" color="muted">
+                {tier}
+              </T>
+            )}
+          </View>
         </View>
-      </View>
+      )}
       {usage?.limits.map((limit) => (
         <LimitLine key={limit.id} limit={limit} />
       ))}
@@ -356,6 +363,7 @@ export function Limits({
             <ProviderBlock
               key={`${view.hostId}:${row.id}`}
               now={now}
+              alone={!!provider}
               {...row}
               canRedeem={live && !view.loading && !view.error && view.canRedeemResetCredits === true}
               onRedeem={view.consumeResetCredit}
