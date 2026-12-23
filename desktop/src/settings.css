@@ -195,6 +195,7 @@ input.switch:focus-visible {
   flex: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   max-width: 62%;
 }

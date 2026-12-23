@@ -210,7 +210,7 @@ test("Desktop ProviderLimits and ProviderSettings display banked resets and gate
 
   const settingsOwner = renderToStaticMarkup(React.createElement(mod.ProviderSettings, { setup: true, windows: false, canRedeemResetCredits: true }));
   assert.match(settingsOwner, /1 model\b/);
-  assert.match(settingsOwner, /Plans &amp; limits/);
+  assert.doesNotMatch(settingsOwner, /Plans &amp; limits/, "plans have one page of their own, under Usage");
   assert.doesNotMatch(settingsOwner, /Use banked reset|ada@example|Sign out/);
   globalThis.__TEST_PROVIDERS__ = [{ ...sampleProvider, error: "private diagnostic" }];
   globalThis.__TEST_USAGE__ = [{ ...sampleUsage, error: "private diagnostic" }];

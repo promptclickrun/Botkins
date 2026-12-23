@@ -155,7 +155,7 @@ export function ProviderCommand({ cli, computer, onChanged }: { cli: ProviderCli
           </small>
         ) : (
           <small className="provider-quiet" role="status">
-            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Looking for the command on {computer}…
+            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Looking for the command on {computer === "This computer" ? "this computer" : computer}…
           </small>
         )}
         {problem && <div className="provider-cli-actions">{checkAgain}</div>}

@@ -64,8 +64,15 @@ export function RouterSettings({ state, open, fail, poolOnly }: RouterProps) {
   return <RouterPage key={host?.id} state={state} open={open} fail={fail} poolOnly={poolOnly} />;
 }
 
+/** The last status read from each computer, so going between Router and its pool shows it at once. The computer still checks every edit. */
+const lastStatus = new Map<string, RouterStatus>();
+
 function RouterPage({ state, open, fail, poolOnly }: RouterProps) {
-  const [status, setStatus] = useState<RouterStatus>();
+  const hostId = settingsComputer(state)?.id ?? "local";
+  const [status, setStatus] = useState(() => lastStatus.get(hostId));
+  useEffect(() => {
+    if (status) lastStatus.set(hostId, status);
+  }, [hostId, status]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<string>();
