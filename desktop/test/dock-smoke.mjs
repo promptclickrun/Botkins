@@ -229,7 +229,6 @@ try {
   assert.deepEqual(await policies(), ["shut", "shut"]);
 
   // ---- A call that is put aside is still seen, survives another style and place, and one click ends it.
-  const ended = () => app.evaluate(() => globalThis.__ended ?? []);
   await app.evaluate(({ ipcMain }) => {
     // The provider is a stand-in that never answers: the call stays "starting".
     ipcMain.removeHandler("voiceSettings");
@@ -256,6 +255,17 @@ try {
   await until("the droplet", async () => (await state()).style === "droplet" && (await glass()).right);
   await call("droplet");
   assert.equal(await mark.count(), 0);
+  // A bot asks meanwhile: the call says so, before its caption.
+  const asking = await page.evaluate(() => window.botkins.snapshot());
+  asking.requests = [{ id: "ask-1", chatId: "main-alfie", botId: "alfie", kind: "permission", title: "Book the 7:40 ferry?", time: Date.now() }];
+  const tell = (state) => app.evaluate(({ BrowserWindow }, state) => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes("mode=dock")).webContents.send("changed", state), state);
+  await tell(asking);
+  await until("the call says who needs an answer", async () => (await dock.locator(".dock-call strong").textContent()) === "Alfie needs you" && (await dock.locator(".dock-call small").textContent()) === "Book the 7:40 ferry?");
+  assert.equal(await dock.getByRole("button", { name: "Open in Botkins: Alfie needs you" }).count(), 1);
+  await wait(600);
+  await shot("call-asks");
+  await tell({ ...asking, requests: [] });
+  await until("and goes on when it has one", async () => /Gordie/.test(await dock.locator(".dock-call strong").textContent()));
   await set({ place: "right" });
   await until("the call goes on at the right side", async () => (await state()).open && (await dock.locator(".dock-call:not([inert])").count()) === 1);
   await set({ style: "composer", place: "top" });
