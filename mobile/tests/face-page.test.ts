@@ -69,6 +69,9 @@ test("the title is a heading in Face's type, the accent colors the wash, and a l
   assert.equal(title.props.accessibilityRole, "header");
   assert.equal(title.props.children, "Flows");
   assert.equal(title.props.numberOfLines, undefined, "a long title wraps");
+  assert.equal(title.props.fit, undefined);
+  const name = await show(t, {}, { title: "Gordiehausen", fitTitle: true });
+  assert.equal(name.root.findByType("T" as never).props.fit, true, "a bot's name shrinks instead");
   assert.equal(title.props.style.fontFamily, "Gabarito-Bold");
   assert.equal(root.findByType("Wash" as never).props.colors[0], "#ff8800");
   assert.equal(root.findAllByType("Action" as never).length, 1);

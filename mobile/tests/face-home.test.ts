@@ -203,6 +203,16 @@ test("larger type makes the bands taller and the roster scroll, and a long name 
   assert.ok(fitName("Donaudampfschifffahrt", 40, 200, 2) < 20);
 });
 
+test("a band breaks a name between words only: one word keeps to one line and shrinks", async (t) => {
+  const names = ["Al", "Gordiehausen", "Mary Jane", "Donaudampfschifffahrtsgesellschaft", "Donaudampfschifffahrtsgesellschaft Kapitän", "阿尔法机器人助手"];
+  const { FaceHome } = load({ bots: names.map((name, i) => ({ ...bots[0]!, id: "n" + i, name })), window: windowOf(390, 1600) });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const drawn = screen.root.root.findAllByType("T" as never).filter((node) => names.includes(node.props.children));
+  assert.deepEqual(drawn.map((node) => [node.props.children, node.props.numberOfLines]), names.map((name, i) => [name, i === 2 || i === 5 ? 2 : 1]));
+  assert.ok(drawn.every((node) => node.props.adjustsFontSizeToFit && node.props.minimumFontScale === 0.6));
+});
+
 test("coming back from a chat shows its band and puts a screen reader on it", async (t) => {
   const { FaceHome, calls, focus } = load({ left: "b" });
   const screen = await mount(el(FaceHome), { createNodeMock: () => ({}) } as never);

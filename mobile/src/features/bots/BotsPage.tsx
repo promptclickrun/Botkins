@@ -216,7 +216,7 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
         <BotAvatar bot={bot} size={AVATAR - 8} state={pose} still />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T variant="headline" numberOfLines={2}>{bot.name}</T>
+        <T variant="headline" fit minimumFontScale={0.75}>{bot.name}</T>
         <T variant="footnote" color={status.tone === "needs" ? "warning" : "muted"} numberOfLines={2}>{line}</T>
       </View>
     </>

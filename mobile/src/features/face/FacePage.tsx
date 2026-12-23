@@ -14,6 +14,8 @@ export { leaveFacePage } from "./navigation";
 
 export type FacePageProps = {
   title: string;
+  /** The title is a name: it stays on one line and shrinks, where other titles wrap. */
+  fitTitle?: boolean;
   /**
    * What the leading button does. Back by default: to the page before, or to Home when a link opened
    * the app here. A function replaces that (to leave a draft, say). `false` shows the menu instead.
@@ -28,7 +30,7 @@ export type FacePageProps = {
   children: ReactNode;
 };
 
-export function FacePage({ title, back = true, accent, actions, scroll = true, children }: FacePageProps) {
+export function FacePage({ title, fitTitle, back = true, accent, actions, scroll = true, children }: FacePageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -45,7 +47,7 @@ export function FacePage({ title, back = true, accent, actions, scroll = true, c
   return (
     <View onAccessibilityEscape={escape} style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <FaceHeader title={title} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
+      <FaceHeader title={title} fitTitle={fitTitle} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
         leading={back === false ? <IconButton icon={Menu} label="Menu" variant="soft" size={48} onPress={() => setMenu(true)} /> : undefined} />
       {scroll ? (
         // What animates inside rests once it is scrolled away (faceMotion.tsx).

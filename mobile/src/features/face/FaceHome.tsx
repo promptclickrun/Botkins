@@ -184,6 +184,9 @@ export function HomeInk() {
 
 const scrolls = (part: HomeArea) => part.height > part.frame.height + 1;
 
+/** A space, or a character a line may break after, such as Chinese. */
+const WRAPS = /[\s\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/;
+
 /** The size a name is drawn at: the band's own, larger with the person's type, and never too wide for its longest word. */
 export const fitName = (name: string, size: number, room: number, fontScale: number) =>
   Math.round(Math.max(18, Math.min(size * Math.min(TYPE_MOST, Math.max(0.85, fontScale)), room / wordEms(name))));
@@ -246,7 +249,9 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
   // The first bot's words stay below the Menu button.
   const under = hero && !art.tile ? nameUnder(safe.height - pad, scale) : Infinity;
   const size = Math.min(under, fitName(bot.name, art.name, room, scale));
-  const lines = size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
+  // Two lines only for a name that can wrap between words, each of which fits: the phone would break a word to fill them.
+  const wraps = WRAPS.test(bot.name.trim()) && wordEms(bot.name) * 18 <= room;
+  const lines = wraps && size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
   const moving = useAnimatedStyle(() => move ? {
     transform: [{ translateX: move.x * fold.value }, { translateY: move.y * fold.value }],
     opacity: move.fade ? 1 - fold.value : 1,
