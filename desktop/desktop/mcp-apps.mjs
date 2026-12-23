@@ -144,7 +144,9 @@ function publicHost(origin) {
 /**
  * The view's content security policy: what the server declared, cut to what Botkins allows. Origins
  * are https (and wss for connections), one host each, a leading "*." at most; nothing else is kept.
- * Scripts and styles may be inline. There are no nested frames, no forms sent anywhere and no base URL.
+ * Scripts and styles may be inline. Scripts may generate code and start workers from a blob, as in the MCP Apps
+ * reference host: libraries for maps and 3D (CesiumJS) never get ready without them. There are no nested frames,
+ * no forms sent anywhere and no base URL.
  */
 export function viewCsp(csp) {
   const origins = (list, schemes) =>
@@ -162,7 +164,8 @@ export function viewCsp(csp) {
     connectDomains: connect,
     header: [
       "default-src 'none'",
-      "script-src " + from("'unsafe-inline'"),
+      "script-src " + from("'unsafe-inline' 'unsafe-eval' blob:"),
+      "worker-src " + from("blob:"),
       "style-src " + from("'unsafe-inline'"),
       "img-src " + from("data: blob:"),
       "font-src " + from("data:"),

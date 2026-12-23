@@ -159,7 +159,10 @@ export function mcpAppCsp(csp: McpAppView["csp"]): string {
   const from = (base: string) => [base, ...resources].join(" ");
   return [
     "default-src 'none'",
-    "script-src " + from("'unsafe-inline'"),
+    // Libraries for maps and 3D (CesiumJS) generate code and start workers from a blob, and never get ready without them.
+    // The MCP Apps reference host allows both. What a page can reach is still only what its server declared.
+    "script-src " + from("'unsafe-inline' 'unsafe-eval' blob:"),
+    "worker-src " + from("blob:"),
     "style-src " + from("'unsafe-inline'"),
     "img-src " + from("data: blob:"),
     "font-src " + from("data:"),
