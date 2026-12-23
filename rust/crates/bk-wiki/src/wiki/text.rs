@@ -260,15 +260,37 @@ fn decode_uri(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// A page's title and one-line summary, from its text.
+/// The one-line `summary:` that a page's settings give, as it is meant to be read.
+fn given_summary(settings: &str) -> &str {
+    for line in settings.split(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        let Some(given) = line.strip_prefix("summary:") else { continue };
+        let given = given.trim_matches([' ', '\t']);
+        if given.is_empty() || given.starts_with(js::is_space) {
+            continue;
+        }
+        let quoted = ['"', '\''].into_iter().find_map(|quote| given.strip_prefix(quote)?.strip_suffix(quote));
+        let given = quoted.unwrap_or(given);
+        // A sign for text on the lines below (>, |) is not the summary.
+        let sign = given.strip_prefix(['>', '|']).is_some_and(|rest| rest.chars().all(|each| matches!(each, '-' | '+' | '0'..='9')));
+        return if sign { "" } else { given };
+    }
+    ""
+}
+
+/// A page's title and one-line summary, from its text. The settings between --- lines at its top aren't text, but may hold
+/// the summary.
 pub fn describe(path: &str, content: &str) -> (String, String) {
+    pattern!(SETTINGS, r"^\x{FEFF}?---\r?\n((?s:.*?))\r?\n---[ \t]*(?:\r?\n|\z)");
     pattern!(HEADING, r"^#@s+(@.+?)@s*#*$");
     pattern!(SKIP, r"^(#{1,6}@s|[-*+]@s*$|\||>|---+$|===+$|[0-9]+\.@s*$|\[\^)");
     pattern!(LEAD, r"^([-*+]|[0-9]+\.)@s+(\[[ xX]\]@s+)?");
     pattern!(IMAGE_OR_LINK, r"!?\[([^\]]*)\]\([^)]*\)");
     pattern!(MARKS, r"[*_`~]+");
     let mut title = String::new();
-    let mut summary = String::new();
+    let (mut summary, content) = match SETTINGS.captures(content) {
+        Some(found) => (clip(given_summary(found.get(1).map_or("", |inside| inside.as_str())), 180), &content[found[0].len()..]),
+        None => (String::new(), content),
+    };
     outside_code(content, |text| {
         for line in text.split('\n') {
             let trimmed = js::trim(line);

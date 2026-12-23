@@ -62,6 +62,16 @@ export const SCRIPT = [
   ["exportPages", ["goals/acme-growth.md", "projects/acme.md"]], ["exportPages", ["goals"]], ["exportPages", []], ["exportPages", "x"], ["exportPages", ["nope.md"]],
   ["exportFiles", { paths: ["goals/acme-growth.md"], title: "My wiki" }], ["exportFiles", { paths: ["goals"], title: "Goals" }], ["exportFiles", { everything: true }], ["exportFiles", { paths: [] }],
   ["catalog"],
+  // Settings between --- lines at the top of a page: not its text, but they may hold its summary.
+  ...[
+    "", "summary: What our words mean\n", 'summary: "Quoted  words"\n', "summary: 'Single'\n", "summary: \"open quote'\n", 'summary: "\n', 'summary: ""\n', "summary:\n", "summary:   \t\n", "summary: >\n  Folded words\n", "summary: |-2\n  Kept\n", 'summary: ">"\n', "summary: > said so\n",
+    "summary:\u00a0odd space\nsummary: the second one\n", "summary:\t tabbed \t\n", " summary: indented\n", "Summary: capital\n", "summary: " + "long words ".repeat(40) + "\n", "summary: **bold** [link](x.md)\n", "summary: one\u2028two\n", "list:\n  - a\nsummary: after a list\n",
+  ].flatMap((settings, n) => [["write", `notes/s${n}.md`, "---\ntitle: Settings\n" + settings + "---\n\n# Page " + n + "\n\nIts first line.\n"], ["page", `notes/s${n}.md`]]),
+  ...[
+    "---\r\nsummary: From Windows\r\n---\r\n# W\r\n\r\nText.\r\n", "\ufeff---\nsummary: With a mark\n---\nText.\n", "---\nsummary: No end\n\nText.\n", "---\n---\nText.\n", "---\n\n---\nText.\n", "---\nsummary: Alone\n---", "---\nsummary: Spaces after\n---  \t\nText.\n", "---\nsummary: Not the end\n---x\nText.\n",
+    "\n---\nsummary: Too late\n---\nText.\n", "--- \nsummary: Not a line\n---\nText.\n", "---\nsummary: First\n---\n---\nsummary: Second\n---\nText.\n", "---\n```\nsummary: In a fence\n---\n```\nText.\n",
+  ].flatMap((content, n) => [["write", `notes/t${n}.md`, content], ["page", `notes/t${n}.md`]]),
+  ["search", "settings"], ["search", "folded"], ["page", "index.md"],
 ];
 
 export const READ = [
