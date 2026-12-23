@@ -92,3 +92,15 @@ test("the setting is kept like the computer's other settings", () => {
   assert.deepEqual(on.dock, { ...Dock.defaultDock(), enabled: true, style: "roster" });
   assert.throws(() => changeSettings(settings, { dock: { place: "bottom" } }), /Choose where the dock sits/);
 });
+
+test("with Keep running off, the dock and a hidden helper are nothing to come back to", () => {
+  const shown = { isVisible: () => true }, hidden = { isVisible: () => false }, dock = { isVisible: () => true };
+  assert.equal(Dock.dockLeftAlone([dock], dock), true);
+  // Quick Chat and dictation hide once used, and a hidden one keeps nothing open.
+  assert.equal(Dock.dockLeftAlone([dock, hidden], dock, [hidden]), true);
+  assert.equal(Dock.dockLeftAlone([dock, shown], dock, [shown]), false);
+  // Another window of the app's counts, also while it is minimized.
+  assert.equal(Dock.dockLeftAlone([dock, hidden], dock, []), false);
+  // Without a dock the host's own rule stands.
+  assert.equal(Dock.dockLeftAlone([hidden], null, [hidden]), false);
+});

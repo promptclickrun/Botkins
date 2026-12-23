@@ -183,6 +183,15 @@ export function dockShape(style, bar) {
   });
 }
 
+/**
+ * With "Keep running" off: whether the windows that are left are nothing to come back to, so the app
+ * quits. `left` are the windows still there, `dock` is the dock's, and `helpers` are the Quick Chat and
+ * dictation windows, which count only while they show. Without a dock the host's own rule stands.
+ */
+export function dockLeftAlone(left, dock, helpers = []) {
+  return !!dock && left.every((one) => one === dock || (helpers.includes(one) && !one.isVisible()));
+}
+
 /** A box being dragged, held inside the screen it is over. */
 export function dockHeld(box, area) {
   return {
