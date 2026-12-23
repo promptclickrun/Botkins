@@ -9,6 +9,7 @@ import type { MarketAgent } from "@/link/types";
 import { useCan, useHostCapability, useHostMember } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
+import { FaceMenuButton } from "@/features/face/FaceMenuButton";
 import { BotAvatar, Button, Dot, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { SearchDock } from "@/ui/SearchDock";
 import { agentHref } from "./agents/logic";
@@ -144,7 +145,7 @@ export default function Market() {
     />
   );
   return (
-    <Page destination title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
+    <Page destination leading={<FaceMenuButton variant="soft" />} title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
       {!ready ? (
         <Loading />
       ) : noMatches && !synced ? (

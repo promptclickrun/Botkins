@@ -9,7 +9,6 @@
 // its face goes to the header (FaceFlight.tsx), unless Animations is off or Reduce Motion is on.
 import { useFonts } from "expo-font";
 import { type Href, router, Stack, useFocusEffect } from "expo-router";
-import { Menu } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, I18nManager, View, type ViewInstance, useWindowDimensions } from "react-native";
 import Animated, { Easing, FadeInDown, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -18,14 +17,15 @@ import { useWorkAccess } from "@/features/home/useWorkAccess";
 import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
 import { setPrefs } from "@/state/prefs";
-import { haptic, IconButton, T, Tap, useMotion, useTheme } from "@/ui";
+import { haptic, T, Tap, useMotion, useTheme } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, FACE_MOTION, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
 import { bandInk, FACE_TYPE, faceTracking } from "../../../../desktop/src/shared/faceTokens";
 import { BandFace } from "./BandFace";
 import { flyToChat, openingChat, revealBand, takeLeft, useFlightBand } from "./FaceFlight";
-import { FACE_FONT, FaceMenu } from "./FaceMenu";
+import { FACE_FONT } from "./FaceMenu";
+import { FaceMenuButton } from "./FaceMenuButton";
 import { carry, faceLayout, place } from "./layout/geometry";
 import { cellArt, firstShown, type HomeArea, type HomeCell, homePlan, MENU, offsetOf, TYPE_MOST } from "./layout/homePlan";
 import { useFaceWindow } from "./layout/useFaceWindow";
@@ -156,9 +156,8 @@ export default function FaceHome() {
         ))}
       </View>
       <View style={place({ ...plan.menu, width: MENU, height: MENU }, width, rtl)}>
-        <IconButton icon={Menu} size={MENU} label="Menu" color={bandInk(hero, more)} onPress={() => setMenu(true)} />
+        <FaceMenuButton size={MENU} color={bandInk(hero, more)} menu={{ open: menu, show: setMenu }} />
       </View>
-      <FaceMenu visible={menu} close={() => setMenu(false)} />
     </View>
     </>
   );

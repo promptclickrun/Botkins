@@ -436,7 +436,7 @@ export default function RootLayout() {
               <Stack.Screen name="market/tool" options={tall} />
               <Stack.Screen name="market/hooks" />
               <Stack.Screen name="market/hook" options={tall} />
-              <Stack.Screen name="settings/index" />
+              <Stack.Screen name="settings/index" options={destination} />
               <Stack.Screen name="settings/connections" />
               <Stack.Screen name="settings/people" />
               <Stack.Screen name="settings/personalities" />

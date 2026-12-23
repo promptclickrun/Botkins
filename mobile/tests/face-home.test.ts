@@ -330,13 +330,14 @@ test("the menu button opens the five places and closes again", async (t) => {
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const tree = screen.root.root;
-  const button = tree.findAllByType("IconButton" as never).find((node) => node.props.label === "Menu")!;
-  assert.ok(button.props.size >= 44, "the menu button is a full touch target");
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
-  await act(async () => button.props.onPress());
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, true);
-  await act(async () => tree.findByType("FaceMenu" as never).props.close());
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
+  // The button itself has its own test (tests/main-screen-menu.test.ts): Home holds the menu's state for its clock.
+  const button = () => tree.findByType("FaceMenuButton" as never).props;
+  assert.ok(button().size >= 44, "the menu button is a full touch target");
+  assert.equal(button().menu.open, false);
+  await act(async () => button().menu.show(true));
+  assert.equal(button().menu.open, true);
+  await act(async () => button().menu.show(false));
+  assert.equal(button().menu.open, false);
 });
 
 test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {

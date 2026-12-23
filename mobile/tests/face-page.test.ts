@@ -26,7 +26,11 @@ function load({ canGoBack = true, font = true } = {}) {
       useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }),
       useTheme: theme,
     },
-    "./FaceMenu": { FaceMenu: "FaceMenu" },
+    "./FaceMenuButton": phoneModule("../src/features/face/FaceMenuButton", {
+      "expo-router": { useIsFocused: () => true }, "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
+      "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => ({ hasWorkRail: false, viewport: { height: 800 } }) },
+      "./FaceMenu": { FaceMenu: "FaceMenu" },
+    }),
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
   });
   return { FacePage, went };

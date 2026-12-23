@@ -27,7 +27,7 @@ export function FlowsPage() {
   const groups = flowGroups(bot ? flows.filter((f) => f.botIds.includes(bot)) : flows);
   const create = canRoutine || canWorkflow ? () => router.push({ pathname: "/routine/[id]", params: { id: "new", ...(bot && { botId: bot }) } }) : undefined;
   return (
-    <FacePage title="Flows" actions={create && <IconButton icon={Plus} label="New flow" variant="primary" size={48} onPress={create} />}>
+    <FacePage title="Flows" back={false} actions={create && <IconButton icon={Plus} label="New flow" variant="primary" size={48} onPress={create} />}>
       {!ready ? <Loading /> : (
         <>
           {owners.length > 1 && <BotPicker bots={owners} value={bot} onChange={setBot} all label="Show flows of" />}

@@ -1,0 +1,68 @@
+// Every main screen has Menu, never Back; pages inside one keep Back. On a Duo, Menu is in the Touch Bar.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { act, createElement as el } from "react";
+import { mount, phoneModule } from "./render-phone";
+
+const src = resolve(__dirname, "../src");
+const read = (file: string) => readFileSync(resolve(src, file), "utf8");
+
+test("the main screens show Menu however they were opened, and only they do", () => {
+  const pages = ["features/bots/BotsPage.tsx", "features/channels/ChannelsPage.tsx", "features/workflows/Flows.tsx"];
+  for (const file of pages) assert.match(read(file), /<FacePage title="(Bots|Channels|Flows)" back=\{false\}/, file);
+  for (const [file, title] of [["features/market/Market.tsx", "Marketplace"], ["features/wiki/Wiki.tsx", "Wiki"], ["features/settings/Settings.tsx", "Settings"]] as const) {
+    assert.ok(read(file).includes(`<Page destination title="${title}" leading={<FaceMenuButton`) || read(file).includes(`<Page destination leading={<FaceMenuButton variant="soft" />} title="${title}"`), file);
+    assert.equal(read(file).split(`title="${title}"`).length - 1, read(file).split("leading={<FaceMenuButton").length - 1, file + " in every state");
+  }
+  assert.ok(read("app/_layout.tsx").includes('<Stack.Screen name="settings/index" options={destination} />'), "Settings draws its own header");
+  // A bot, a channel, a flow or a settings section is inside one of them: Back.
+  const others = (readdirSync(resolve(src, "features"), { recursive: true }) as string[]).map((file) => "features/" + file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".tsx") && !pages.includes(file) && /<FacePage [^>]*back=\{false\}/.test(read(file)));
+  assert.deepEqual(others, []);
+});
+
+test("Menu is in the header, or in the Touch Bar once the system has put it there", async (t) => {
+  let shape = { hasWorkRail: false, viewport: { height: 678 } };
+  let focused = true;
+  const { FaceMenuButton } = phoneModule("../src/features/face/FaceMenuButton", {
+    "expo-router": { useIsFocused: () => focused },
+    "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
+    "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => shape },
+    "./FaceMenu": { FaceMenu: "FaceMenu" },
+  });
+  const screen = await mount(el(FaceMenuButton));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const header = () => tree.findAllByType("IconButton" as never).filter((node) => node.props.label === "Menu");
+  const bars = () => tree.findAllByType("DuoBar" as never);
+  const bar = () => bars()[0]!.props;
+  const menu = () => tree.findByType("FaceMenu" as never).props;
+  assert.deepEqual([header().length, bars().length], [1, 0], "no Touch Bar");
+  await act(async () => header()[0]!.props.onPress());
+  assert.equal(menu().visible, true);
+  await act(async () => menu().close());
+
+  shape = { hasWorkRail: true, viewport: { height: 678 } };
+  await act(async () => screen.root.update(el(FaceMenuButton)));
+  assert.deepEqual(bar().actions.map((item: { key: string; label: string; pinned: string }) => [item.key, item.label, item.pinned]), [["menu", "Menu", "yes"]]);
+  assert.equal(header().length, 1, "until the system has it, the header keeps it");
+  await act(async () => bar().onReady(true));
+  assert.equal(header().length, 0, "never in both places");
+  await act(async () => bar().pick("menu"));
+  assert.equal(menu().visible, true);
+
+  // Another screen over this one has the bar to itself; coming back asks for the button again.
+  focused = false;
+  await act(async () => screen.root.update(el(FaceMenuButton)));
+  assert.equal(bars().length, 0);
+  focused = true;
+  await act(async () => screen.root.update(el(FaceMenuButton)));
+  assert.equal(bars().length, 1);
+  // Unfolded to a posture without the bar.
+  await act(async () => bar().onReady(true));
+  shape = { hasWorkRail: false, viewport: { height: 951 } };
+  await act(async () => screen.root.update(el(FaceMenuButton)));
+  assert.equal(header().length, 1);
+});

@@ -114,7 +114,7 @@ export default function ChannelsPage() {
   }, [channels, chats, bots, canView, canChat, access]);
   const row = useCallback(({ item }: { item: RowProps }) => <View style={{ flex: 1 / columns, minWidth: 0 }}><ChannelRow {...item} /></View>, [columns]);
   return (
-    <FacePage title="Channels" scroll={false}
+    <FacePage title="Channels" back={false} scroll={false}
       actions={canCreate && <IconButton icon={Plus} label="New channel" variant="primary" size={48} onPress={create} />}>
       <FlatList
         key={columns} data={rows} renderItem={row} keyExtractor={(item) => item.id} numColumns={columns}
