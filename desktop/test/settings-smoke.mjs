@@ -145,10 +145,12 @@ try {
   await defaults.waitFor();
   await defaults.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
   assert.ok(await defaults.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
-  const reasoning = defaults.getByRole("radiogroup", { name: "Reasoning" });
-  assert.deepEqual(await reasoning.getByRole("radio").allInnerTexts(), ["Minimal", "Low", "Medium", "High"]);
-  await reasoning.getByRole("radio", { name: "Medium" }).press("End");
-  assert.equal(await reasoning.getByRole("radio", { name: "High" }).getAttribute("aria-checked"), "true");
+  const reasoning = defaults.getByRole("slider", { name: "Reasoning" });
+  assert.equal(await reasoning.getAttribute("aria-valuemax"), "3");
+  await reasoning.press("Home");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "Minimal");
+  await reasoning.press("End");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "High");
   assert.equal(await page.evaluate(() => writes.length), beforeSheet);
   await sheetShot("global");
   await defaults.getByRole("button", { name: "Apply everywhere" }).click();
@@ -157,7 +159,7 @@ try {
   await go("Model defaults");
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
-  await picker.getByRole("radio", { name: "High" }).click();
+  await picker.getByRole("slider", { name: "Reasoning" }).press("End");
   assert.equal(await page.evaluate(() => writes.length), beforeSheet + 1, "the override stays staged until Apply");
   await sheetShot("bot");
   await picker.getByRole("button", { name: "Apply to Fennel", exact: true }).click();

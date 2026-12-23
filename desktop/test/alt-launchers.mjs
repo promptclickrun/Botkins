@@ -1357,7 +1357,7 @@ try {
       await dialog.getByRole("button", { name: "Approve", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await expect(revCard).toHaveCount(0);
-      await p.getByText(/Inbox is clear/).waitFor();
+      await p.getByText(/Nothing is waiting on you/).waitFor();
       r.cleared = true;
     },
   );

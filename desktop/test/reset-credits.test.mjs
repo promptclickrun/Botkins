@@ -100,6 +100,7 @@ await build({
         }));
         b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
           contents: `
+            export const useUnfold = () => {};
             import React from "react";
             export const useAsk = () => ({ ask: async () => true, node: null });
             export const errorText = e => String(e?.message ?? e);
@@ -328,6 +329,7 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
           }
           b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
             contents: `
+              export const useUnfold = () => {};
               export const useAsk = () => ({ ask: async () => globalThis.__CONFIRM__, node: null });
               export const errorText = e => String(e?.message ?? e);
               export default function ProviderIcon() { return null; }

@@ -18,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory, setLineOpen } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtHeadline } from "./activityStory";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory, setLineOpen } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings, ChatMoreSettings } from "./Preferences"; export { activeThoughtHeadline } from "./activityStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -51,7 +51,7 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { MessageFooter, WorkStory, ChatDisplaySettings, setLineOpen, activeThoughtHeadline } = mod;
+const { MessageFooter, WorkStory, ChatDisplaySettings, ChatMoreSettings, setLineOpen, activeThoughtHeadline } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
 const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
@@ -197,6 +197,12 @@ test("WorkStory hides only thoughts or tool calls when their switch is off, and 
   assert.match(settingsHtml, />Updates</);
   assert.match(settingsHtml, />Thinking</);
   assert.match(settingsHtml, />Tool calls</);
-  assert.match(settingsHtml, /Real-time emoji reactions/);
-  assert.match(settingsHtml, /When off, your bot sees reactions with your next message/);
+
+  // What few people change is in More, at the end of the page.
+  const moreHtml = renderToStaticMarkup(
+    React.createElement(ChatMoreSettings, { settings: {}, change: async () => {}, fail: () => {}, learning: null, owner: true, sharing: false }),
+  );
+  assert.match(moreHtml, /Real-time emoji reactions/);
+  assert.match(moreHtml, /When off, your bot sees reactions with your next message/);
+  assert.match(moreHtml, /Animate replies/);
 });

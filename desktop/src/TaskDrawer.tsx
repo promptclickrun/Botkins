@@ -929,7 +929,7 @@ export function TaskDrawer({
           )}
 
           {/* Everything else a task can have. Open from the start when Ship may merge past branch rules. */}
-          <More key={editKey} label={current ? "More" : "More options"} open={startsBypassed}>
+          <More key={"more-" + editKey} label={current ? "More" : "More options"} open={startsBypassed}>
             {!startedWithFiles && attachmentsBox}
             <div className="task-drawer-grid two">
               {!(kind === "epic" ? isNew : placed) && projectField}

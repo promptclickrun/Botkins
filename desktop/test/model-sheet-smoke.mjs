@@ -79,7 +79,7 @@ try {
   await expect(button.locator('[data-maker="Google"]')).toHaveCount(1);
   await expect(button).toHaveAccessibleName(/Gemini 3 Pro.*made by Google/);
 
-  const sheet = page.locator(".work-pane"); // beside the chat (src/desk/WorkDetail.tsx)
+  const sheet = page.getByRole("dialog", { name: "Model" }); // under the model button
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
   await expect(sheet).toContainText("Team default");
@@ -94,30 +94,33 @@ try {
       const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
     const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
     const page = lum(el.querySelector(".model-picker"), "backgroundColor"), fast = el.querySelector(".ts-fast-btn");
-    return Math.min(ratio(lum(el.querySelector(".mp-rail-button"), "color"), page), ratio(lum(fast, "color"), lum(fast, "backgroundColor")), ratio(lum(el.querySelector(".mp-name"), "color"), page));
+    return Math.min(ratio(lum(el.querySelector(".mp-chip"), "color"), page), fast ? ratio(lum(fast, "color"), lum(fast, "backgroundColor")) : 21, ratio(lum(el.querySelector(".mp-name"), "color"), page));
   })).toBeGreaterThan(4.5);
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   await shoot("chat");
 
   // High isn't one of the new model's levels: it says so, offers only what there is, and waits.
   const apply = sheet.getByRole("button", { name: "Apply to this chat" });
+  await sheet.getByRole("button", { name: "ChatGPT" }).click();
   await sheet.getByRole("option", { name: /GPT-5.5 mini/ }).click();
   await expect(sheet.getByRole("alert")).toHaveText("GPT-5.5 mini has no High reasoning. Choose Low or Medium.");
-  const levels = sheet.getByRole("radiogroup", { name: "Reasoning" });
-  assert.deepEqual(await levels.getByRole("radio").allInnerTexts(), ["Low", "Medium"]);
-  await expect(levels.getByRole("radio", { checked: true })).toHaveCount(0);
+  const levels = sheet.getByRole("slider", { name: "Reasoning" });
+  await expect(levels).toHaveAttribute("aria-valuemax", "1");
   await expect(apply).toBeDisabled();
   await expect(sheet).toContainText("Not applied yet");
   await shoot("level-gone");
-  await levels.getByRole("radio", { name: "Medium" }).click();
+  await levels.press("End");
+  await expect(levels).toHaveAttribute("aria-valuetext", "Medium");
   await expect(sheet.getByRole("alert")).toHaveCount(0);
   assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await resize(620, 720);
   await expect.poll(() => sheet.evaluate((el) => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)).toBe(true);
   await shoot("narrow");
   await resize(1280, 860);
+  await sheet.getByRole("button", { name: "Copilot" }).click();
   await sheet.getByRole("option", { name: /Claude Opus 5.5/ }).click();
-  await levels.getByRole("radio", { name: "High" }).click();
+  await levels.press("End");
+  await expect(levels).toHaveAttribute("aria-valuetext", "High");
   // The model is checked with the host's own catalog, which has no provider here: save it as the host would.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("setModel");
