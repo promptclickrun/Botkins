@@ -125,8 +125,9 @@ function SwipeableProjectChatRow({
             leading={<BotAvatar bot={bot ?? { id: chat.botId }} size={36} badge={false} />}
             title={chat.title || bot?.name || "Chat"}
             subtitle={subtitle}
-            trailing={
-              revealed ? (
+            trailing={revealed ? undefined : badge}
+            action={
+              revealed && (
                 <Button
                   title="Remove"
                   variant="danger"
@@ -134,8 +135,6 @@ function SwipeableProjectChatRow({
                   style={{ borderRadius: radius.pill }}
                   onPress={onRemove}
                 />
-              ) : (
-                badge
               )
             }
             chevron={!revealed}

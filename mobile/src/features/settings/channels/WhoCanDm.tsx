@@ -181,7 +181,7 @@ function SwipeableAllowedRow({
           title={name}
           subtitle={origin}
           onPress={onToggleReveal}
-          trailing={
+          action={
             showRemoveButton ? (
               <Button
                 title="Remove"

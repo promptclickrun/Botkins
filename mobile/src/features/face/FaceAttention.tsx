@@ -129,7 +129,7 @@ function AttentionRows({ items, first, leave = (open) => open(), children = [] }
               : item.entry && canUse ? () => api.boardAct(item.entry!.id, "read") : undefined;
             return <Row key={item.key} leading={<IconTile icon={ICONS[item.kind]} />} title={title} titleLines={2}
               subtitle={[attentionName(item), where, item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ")} subtitleLines={2} chevron={!seen && !item.ref}
-              trailing={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} /> || item.ref && <DismissButton item={item} title={title} />}
+              action={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} /> || item.ref && <DismissButton item={item} title={title} />}
               onPress={() => leave(() => openAttention(item))} />;
           }),
           ...children,

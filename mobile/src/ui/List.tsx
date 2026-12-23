@@ -119,7 +119,12 @@ export type RowProps = {
   leading?: ReactNode;
   /** A short value at the right, before the chevron. */
   value?: string;
+  /** A mark at the right: a badge, a check. Part of the row, so a control here can't be reached by VoiceOver. */
   trailing?: ReactNode;
+  /** A button at the right with a job of its own, beside the part that opens the row. */
+  action?: ReactNode;
+  /** The same at the left: a check box, say. */
+  leadingAction?: ReactNode;
   chevron?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
@@ -134,12 +139,12 @@ export type RowProps = {
   titleLines?: number;
 };
 
-export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 2, titleLines = 2 }: RowProps) {
+export function Row({ title, subtitle, leading, value, trailing, action, leadingAction, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 2, titleLines = 2 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
   const wrap = useContext(WrapRows);
   const content = (
-    <View style={{ minHeight: control.row, paddingHorizontal: space.lg, paddingVertical: control.size === "compact" ? 6 : control.size === "large" ? 12 : 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
+    <View style={{ minHeight: control.row, paddingStart: leadingAction ? space.md : space.lg, paddingEnd: action ? space.md : space.lg, paddingVertical: control.size === "compact" ? 6 : control.size === "large" ? 12 : 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
       {leading}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <T variant="callout" weight="500" color={tone === "danger" ? "danger" : tone === "accent" ? "accentText" : "ink"} numberOfLines={wrap ? 0 : titleLines}>
@@ -174,9 +179,10 @@ export function Row({ title, subtitle, leading, value, trailing, chevron, onPres
       {chevron && <ChevronRight size={18} color={colors.faint} strokeWidth={2.2} />}
     </View>
   );
-  if (!onPress && !onLongPress) return <View style={disabled ? { opacity: 0.5 } : undefined}>{content}</View>;
-  return (
+  const beside = !!(action || leadingAction);
+  const row = !onPress && !onLongPress ? <View style={[beside && { flex: 1 }, disabled && { opacity: 0.5 }]}>{content}</View> : (
     <Tap
+      style={beside && { flex: 1 }}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={onLongPress ? HOLD_MS : undefined}
@@ -189,4 +195,12 @@ export function Row({ title, subtitle, leading, value, trailing, chevron, onPres
       {content}
     </Tap>
   );
+  // A pressed row is one element to VoiceOver, which can't enter it: its other buttons stand beside it.
+  return beside ? (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      {leadingAction && <View style={{ paddingStart: space.lg }}>{leadingAction}</View>}
+      {row}
+      {action && <View style={{ paddingEnd: space.lg }}>{action}</View>}
+    </View>
+  ) : row;
 }
