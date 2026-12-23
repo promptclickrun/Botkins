@@ -170,9 +170,9 @@ export function SwitchRow({
  * The settings few people change, one step away at the end of a page. Closed each time the page opens.
  * A page has one at most. Search opens it when it holds the setting that was looked for (`showControl`).
  */
-export function More({ label = "More", children }: { label?: string; children: ReactNode }) {
+export function More({ label = "More", open, children }: { label?: string; /** Starts open, for when something in it is already set. */ open?: boolean; children: ReactNode }) {
   return (
-    <details className="set-more">
+    <details className="set-more" open={open}>
       <summary><span>{label}</span><ChevronRight size={16} aria-hidden="true" /></summary>
       <div className="set-more-body">{children}</div>
     </details>
