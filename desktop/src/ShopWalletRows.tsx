@@ -80,7 +80,7 @@ export function ShopWalletRows() {
       {wallet?.canConnect && (wallet.connected ? <>
         {wallet.canGrant && <button type="button" className="set-button" disabled={busy} onClick={() => { setError(""); edit(emptyGrant); }}>Add store</button>}
         <button type="button" className="set-button danger" disabled={busy} onClick={() => void stop()}>Disconnect Shop</button>
-      </> : <button type="button" className="set-button primary" disabled={busy} onClick={() => void run({ action: "connect" })}>Connect Shop</button>)}
+      </> : <button type="button" className="set-button" disabled={busy} onClick={() => void run({ action: "connect" })}>Connect Shop</button>)}
       {!wallet && !busy && <button type="button" className="set-button" onClick={() => void run()}>Retry</button>}
     </div>
     {wallet && !draft && error && <div className="set-row">{problem}</div>}
@@ -90,8 +90,8 @@ export function ShopWalletRows() {
       </div>
       {p.active && <button type="button" className="set-button danger" disabled={busy} onClick={() => void stop(p.shop, p.id)}>Stop using</button>}
     </div>)}
-    {wallet && <div className="set-row">
-      <div className="set-label"><span className="set-name">Shop orders</span>{!wallet.orders.length && <small>No orders yet.</small>}</div>
+    {wallet && (wallet.connected || wallet.orders.length > 0) && <div className="set-row">
+      <div className="set-label"><span className="set-name">Shop orders</span>{!wallet.orders.length && <small>None yet</small>}</div>
       <button type="button" className="set-button" disabled={busy} onClick={() => void run({ action: "refresh" })}>Refresh</button>
     </div>}
     {wallet?.orders.map(order => <div key={order.id} className="set-row" style={{ flexWrap: "wrap" }}>

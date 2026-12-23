@@ -1,11 +1,11 @@
-// Settings › Credentials — Link Agent Wallet section (desktop).
+// Settings › Credential Vault: Link by Stripe in the Wallet, and its payment activity (desktop).
 // Connects a personal Stripe Link wallet via OAuth 2.0 device flow (no client secret).
 // Tokens remain sealed in vault.mjs on the host and never enter the renderer.
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, CreditCard, ExternalLink, History, Link2, Lock, RefreshCw, ShieldAlert, Unlink } from "lucide-react";
+import { CreditCard, ExternalLink, RefreshCw, ShieldAlert, Unlink } from "lucide-react";
 import type { BotToolSetting, HostToolFamilyPolicy, LinkPaymentAuditEntry, LinkWalletStatus } from "./types";
 import { useAsk } from "./Pages";
-import { Group, errorText } from "./SettingsRows";
+import { EmptyRow, Group, errorText } from "./SettingsRows";
 import "./bot-tools.css";
 
 const api = window.botkins;
@@ -75,16 +75,10 @@ function verificationLabel(status?: string): { text: string; tone: string } | nu
   return { text: "Verification needed", tone: "warn" };
 }
 
-export function LinkWalletSection({
-  initialWallet,
-  initialAudit,
-}: {
-  initialWallet?: LinkWalletStatus;
-  initialAudit?: LinkPaymentAuditEntry[];
-} = {}) {
+/** Link's rows in the Wallet: connect, finish a sign-in, limits and the payment tools' default. */
+export function LinkWalletRows() {
   const dialogs = useAsk();
-  const [wallet, setWallet] = useState<LinkWalletStatus | undefined>(initialWallet);
-  const [audit, setAudit] = useState<LinkPaymentAuditEntry[] | undefined>(initialAudit);
+  const [wallet, setWallet] = useState<LinkWalletStatus>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -104,16 +98,6 @@ export function LinkWalletSection({
     try {
       const next = await api.linkWalletStatus({ refresh });
       setWallet(next);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-
-  const loadAudit = async () => {
-    if (!api?.linkWalletAudit) return;
-    try {
-      const rows = await api.linkWalletAudit({ limit: 50 });
-      setAudit(rows);
     } catch (e) {
       setError(errorText(e));
     }
@@ -139,7 +123,6 @@ export function LinkWalletSection({
               : "Connected Link wallet.",
           );
           setError("");
-          void loadAudit();
           return;
         }
         if (res.status === "pending") {
@@ -156,8 +139,7 @@ export function LinkWalletSection({
   };
 
   useEffect(() => {
-    if (!initialWallet) void loadWallet(false);
-    if (!initialAudit) void loadAudit();
+    void loadWallet(false);
     return () => stopPolling();
   }, []);
 
@@ -250,220 +232,188 @@ export function LinkWalletSection({
 
   return (
     <>
-      <Group
-        title="Agent payments (Link wallet)"
-        footer="You approve every purchase in Link. Botkins never stores your card number."
-        actions={
-          wallet?.connected ? (
-            <button type="button" className="set-button" disabled={busy} onClick={() => void loadWallet(true)}>
-              <RefreshCw size={14} aria-hidden="true" />
-              Refresh
-            </button>
-          ) : null
-        }
-      >
-        {!wallet ? (
-          <div className="set-row">
-            <small>Checking Link wallet…</small>
-          </div>
-        ) : wallet.connected ? (
-          <>
-            <div className="set-row scred-manager" role="group" aria-label="Link wallet">
-              <span className="scred-mark" aria-hidden="true">
-                <CreditCard size={17} />
-              </span>
-              <div className="set-label">
-                <span className="int-title">
-                  <span className="set-name">Link by Stripe</span>
-                  <span className="set-pill ok">Connected</span>
-                  {verif && <span className={`set-pill ${verif.tone}`}>{verif.text}</span>}
-                </span>
-                <small>
-                  {wallet.email || "Connected Link account"}
-                  {wallet.name ? ` · ${wallet.name}` : ""}
-                </small>
-                {limits && (
-                  <small>
-                    {[
-                      limits.per_transaction?.limit != null ? `Per tx: ${formatAmount(limits.per_transaction.limit, cur)}` : null,
-                      limits.daily?.remaining != null && limits.daily?.limit != null ? `Daily: ${formatAmount(limits.daily.remaining, cur)} / ${formatAmount(limits.daily.limit, cur)}` : null,
-                      limits.thirty_day?.remaining != null && limits.thirty_day?.limit != null ? `30-day: ${formatAmount(limits.thirty_day.remaining, cur)} / ${formatAmount(limits.thirty_day.limit, cur)}` : null,
-                    ].filter(Boolean).join(" · ")}
-                  </small>
-                )}
-                {isAllowedLinkUrl(wallet.verificationRequirement?.actionUrl) && (
-                  <button
-                    type="button"
-                    className="set-link scred-guide"
-                    onClick={() => openAllowedLink(wallet.verificationRequirement!.actionUrl)}
-                  >
-                    <ShieldAlert size={12} aria-hidden="true" />
-                    Complete verification in Link
-                  </button>
-                )}
-              </div>
-              <div className="set-control">
-                <button type="button" className="set-button danger" disabled={busy} onClick={() => void disconnect()}>
-                  <Unlink size={14} aria-hidden="true" />
-                  Disconnect
-                </button>
-              </div>
-            </div>
-          </>
-        ) : wallet.vaultLocked ? (
-          <div className="set-row scred-manager" role="group" aria-label="Link wallet locked">
-            <span className="scred-mark" aria-hidden="true">
-              <Lock size={17} />
+      {!wallet ? (
+        <div className="set-row">
+          <small>Checking Link…</small>
+        </div>
+      ) : wallet.connected ? (
+        <div className="set-row scred-manager" role="group" aria-label="Link wallet">
+          <div className="set-label">
+            <span className="int-title">
+              <span className="set-name">Link by Stripe</span>
+              <span className="set-pill ok">Connected</span>
+              {verif && <span className={`set-pill ${verif.tone}`}>{verif.text}</span>}
             </span>
-            <div className="set-label">
-              <span className="int-title">
-                <span className="set-name">Link by Stripe</span>
-                <span className="set-pill warn">Vault locked</span>
-              </span>
-              <small>Unlock the vault above to use Link.</small>
-            </div>
-          </div>
-        ) : wallet.pending ? (
-          <div className="set-row scred-manager" role="group" aria-label="Link wallet sign-in">
-            <span className="scred-mark" aria-hidden="true">
-              <Link2 size={17} />
-            </span>
-            <div className="set-label">
-              <span className="int-title">
-                <span className="set-name">Finish sign-in in Link</span>
-                <span className="set-pill warn">Waiting for approval</span>
-              </span>
+            <small>
+              {wallet.email || "Connected Link account"}
+              {wallet.name ? ` · ${wallet.name}` : ""}
+            </small>
+            {limits && (
               <small>
-                Confirm code <code className="int-mono">{wallet.pending.userCode}</code> in your browser.
+                {[
+                  limits.per_transaction?.limit != null ? `Per tx: ${formatAmount(limits.per_transaction.limit, cur)}` : null,
+                  limits.daily?.remaining != null && limits.daily?.limit != null ? `Daily: ${formatAmount(limits.daily.remaining, cur)} / ${formatAmount(limits.daily.limit, cur)}` : null,
+                  limits.thirty_day?.remaining != null && limits.thirty_day?.limit != null ? `30-day: ${formatAmount(limits.thirty_day.remaining, cur)} / ${formatAmount(limits.thirty_day.limit, cur)}` : null,
+                ].filter(Boolean).join(" · ")}
               </small>
-            </div>
-            <div className="set-control">
-              {isAllowedLinkUrl(wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl) && (
-                <button
-                  type="button"
-                  className="set-button primary"
-                  onClick={() => openAllowedLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)}
-                >
-                  <ExternalLink size={14} aria-hidden="true" />
-                  Open Link
-                </button>
-              )}
-              <button type="button" className="set-button" onClick={() => void cancelConnect()}>
-                Cancel
+            )}
+            {isAllowedLinkUrl(wallet.verificationRequirement?.actionUrl) && (
+              <button
+                type="button"
+                className="set-link scred-guide"
+                onClick={() => openAllowedLink(wallet.verificationRequirement!.actionUrl)}
+              >
+                <ShieldAlert size={12} aria-hidden="true" />
+                Complete verification in Link
               </button>
-            </div>
+            )}
           </div>
-        ) : (
-          <div className="set-row scred-manager" role="group" aria-label="Link wallet">
-            <span className="scred-mark" aria-hidden="true">
-              <CreditCard size={17} />
+          <div className="set-control">
+            <button type="button" className="int-icon" aria-label="Refresh Link limits" title="Refresh limits" disabled={busy} onClick={() => void loadWallet(true)}>
+              <RefreshCw size={14} aria-hidden="true" />
+            </button>
+            <button type="button" className="set-button danger" disabled={busy} onClick={() => void disconnect()}>
+              <Unlink size={14} aria-hidden="true" />
+              Disconnect
+            </button>
+          </div>
+        </div>
+      ) : wallet.vaultLocked ? (
+        <div className="set-row scred-manager" role="group" aria-label="Link wallet locked">
+          <div className="set-label">
+            <span className="int-title">
+              <span className="set-name">Link by Stripe</span>
+              <span className="set-pill warn">Vault locked</span>
             </span>
-            <div className="set-label">
-              <span className="int-title">
-                <span className="set-name">Link by Stripe</span>
-                <span className="set-pill">Not connected</span>
-              </span>
-              <small>Bots can ask to buy things. You approve each one in Link.</small>
-            </div>
-            <div className="set-control">
+            <small>Unlock the vault to use Link.</small>
+          </div>
+        </div>
+      ) : wallet.pending ? (
+        <div className="set-row scred-manager" role="group" aria-label="Link wallet sign-in">
+          <div className="set-label">
+            <span className="int-title">
+              <span className="set-name">Finish sign-in in Link</span>
+              <span className="set-pill warn">Waiting for approval</span>
+            </span>
+            <small>
+              Confirm code <code className="int-mono">{wallet.pending.userCode}</code> in your browser.
+            </small>
+          </div>
+          <div className="set-control">
+            {isAllowedLinkUrl(wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl) && (
               <button
                 type="button"
                 className="set-button primary"
-                disabled={busy || wallet.vaultLocked}
-                onClick={() => void startConnect()}
+                onClick={() => openAllowedLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)}
               >
-                <CheckCircle2 size={14} aria-hidden="true" />
-                Connect Link
+                <ExternalLink size={14} aria-hidden="true" />
+                Open Link
               </button>
-            </div>
+            )}
+            <button type="button" className="set-button" onClick={() => void cancelConnect()}>
+              Cancel
+            </button>
           </div>
-        )}
-        {showToolPolicy && toolPolicy && (
-          <div className="set-row" role="group" aria-label="Agent payment tools default">
-            <div className="set-label">
-              <span className="set-name">Agent payment tools</span>
-              <small>{paymentPolicyNote(toolPolicy)}</small>
-            </div>
-            <div className="set-control">
-              <div className="bot-tools-segment" role="radiogroup" aria-label="Host default for agent payment tools">
-                {POLICY_CHOICES.map((choice) => {
-                  const active = toolPolicy.setting === choice.value;
-                  return (
-                    <button
-                      key={choice.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={(active ? "active" : "") + (choice.value === "off" ? " off" : "")}
-                      onClick={() => {
-                        if (!active) void updatePaymentPolicy(choice.value);
-                      }}
-                    >
-                      {choice.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-        {note && (
-          <div className="set-row">
-            <small className="set-status" role="status">{note}</small>
-          </div>
-        )}
-        {error && (
-          <div className="set-row">
-            <small className="set-status error-text" role="alert">{error}</small>
-          </div>
-        )}
-      </Group>
-
-      <Group
-        title="Agent payments audit log"
-        footer="Merchant, amount, status, bot and time. Never card numbers."
-        actions={
-          <button type="button" className="set-button" onClick={() => void loadAudit()}>
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </button>
-        }
-      >
-        {audit === undefined ? (
-          <div className="set-row">
-            <small>Loading…</small>
-          </div>
-        ) : !audit.length ? (
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <History size={20} />
+        </div>
+      ) : (
+        <div className="set-row scred-manager" role="group" aria-label="Link wallet">
+          <div className="set-label">
+            <span className="int-title">
+              <span className="set-name">Link by Stripe</span>
+              <span className="set-pill">Not connected</span>
             </span>
-            <strong>No agent payments yet</strong>
-            <p>Purchase requests show up here.</p>
+            <small>Bots can ask to buy things. You approve each one in Link.</small>
           </div>
-        ) : (
-          audit.slice(0, 25).map((entry) => (
-            <div className="set-row int-item scred-audit-row" key={entry.id}>
-              <span className="int-glyph" aria-hidden="true">
-                <CreditCard size={14} />
-              </span>
-              <div className="set-label">
-                <span className="int-title">
-                  <span className="set-name">{entry.merchant}</span>
-                  <span className="int-origin">{formatAmount(entry.amount, entry.currency)}</span>
-                  <span className={"set-pill " + statusPillTone(entry.status)}>{entry.status}</span>
-                </span>
-                <small className="int-line">
-                  {entry.botName || entry.botId || "Bot"} · <code className="int-mono">{entry.spendRequestId}</code> · {formatWhen(entry.at)}
-                  {entry.cardLast4 ? ` · •••• ${entry.cardLast4}` : ""}
-                  {entry.note ? ` · ${entry.note}` : ""}
-                </small>
-              </div>
+          <div className="set-control">
+            <button
+              type="button"
+              className="set-button"
+              disabled={busy || wallet.vaultLocked}
+              onClick={() => void startConnect()}
+            >
+              Connect Link
+            </button>
+          </div>
+        </div>
+      )}
+      {showToolPolicy && toolPolicy && (
+        <div className="set-row" role="group" aria-label="Payment tools default">
+          <div className="set-label">
+            <span className="set-name">Payment tools</span>
+            <small>{paymentPolicyNote(toolPolicy)}</small>
+          </div>
+          <div className="set-control">
+            <div className="bot-tools-segment" role="radiogroup" aria-label="Default for payment tools">
+              {POLICY_CHOICES.map((choice) => {
+                const active = toolPolicy.setting === choice.value;
+                return (
+                  <button
+                    key={choice.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={(active ? "active" : "") + (choice.value === "off" ? " off" : "")}
+                    onClick={() => {
+                      if (!active) void updatePaymentPolicy(choice.value);
+                    }}
+                  >
+                    {choice.label}
+                  </button>
+                );
+              })}
             </div>
-          ))
-        )}
-      </Group>
+          </div>
+        </div>
+      )}
+      {note && (
+        <div className="set-row">
+          <small className="set-status" role="status">{note}</small>
+        </div>
+      )}
+      {error && (
+        <div className="set-row">
+          <small className="set-status error-text" role="alert">{error}</small>
+        </div>
+      )}
       {dialogs.node}
     </>
+  );
+}
+
+/** What bots asked to buy through Link. Merchant, amount and status, never a card number. */
+export function PaymentActivity({ failed }: { failed: (message: string) => void }) {
+  const [audit, setAudit] = useState<LinkPaymentAuditEntry[]>();
+  useEffect(() => {
+    const load = () => void api?.linkWalletAudit?.({ limit: 50 }).then(setAudit, (e) => failed(errorText(e)));
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+  return (
+    <Group title="Payment activity" footer={audit?.length ? "Never card numbers." : undefined}>
+      {!audit?.length ? (
+        <EmptyRow>{audit ? "Nothing yet" : "Loading…"}</EmptyRow>
+      ) : (
+        audit.slice(0, 25).map((entry) => (
+          <div className="set-row int-item scred-audit-row" key={entry.id}>
+            <span className="int-glyph" aria-hidden="true">
+              <CreditCard size={14} />
+            </span>
+            <div className="set-label">
+              <span className="int-title">
+                <span className="set-name">{entry.merchant}</span>
+                <span className="int-origin">{formatAmount(entry.amount, entry.currency)}</span>
+                <span className={"set-pill " + statusPillTone(entry.status)}>{entry.status}</span>
+              </span>
+              <small className="int-line">
+                {entry.botName || entry.botId || "Bot"} · <code className="int-mono">{entry.spendRequestId}</code> · {formatWhen(entry.at)}
+                {entry.cardLast4 ? ` · •••• ${entry.cardLast4}` : ""}
+                {entry.note ? ` · ${entry.note}` : ""}
+              </small>
+            </div>
+          </div>
+        ))
+      )}
+    </Group>
   );
 }

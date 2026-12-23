@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { MacTool, MacToolLevel, MacToolsStatus, State } from "./types";
-import { Group, SwitchRow, errorText } from "./SettingsRows";
+import { Group, More, SwitchRow, errorText } from "./SettingsRows";
 import { Choices } from "./Preferences";
-import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "./shared/sourceTrust";
 
 const api = window.botkins;
 
@@ -54,7 +54,7 @@ function Permission({ name, help, granted, busy, grant }: { name: string; help: 
  * Read and interact. Only on a Mac, and only this window can change it. While a permission macOS
  * asks for is missing, the page looks again every few seconds, since it is switched on in System Settings.
  */
-export default function MacTools({ state }: { state: State }) {
+export default function MacTools({ state, background = false }: { state: State; /** Also what bots read without being asked, folded: its one home is the MCP servers page. */ background?: boolean }) {
   const available = state.macTools?.available === true;
   const levels = state.settings.macTools ?? { imessage: "off", mail: "off" };
   const [status, setStatus] = useState<MacToolsStatus>();
@@ -118,41 +118,20 @@ export default function MacTools({ state }: { state: State }) {
       setError(errorText(e));
     }
   }
+  const readable = TOOLS.filter((tool) => levels[tool.id] !== "off");
   return (
+    <>
     <Group title="On this Mac">
       {TOOLS.map((tool) => (
-        <Fragment key={tool.id}>
-          <div className="set-row">
-            <div className="set-label">
-              <span className="set-name">{tool.name}</span>
-              <small>{help(tool, levels[tool.id])}</small>
-            </div>
-            <div className="set-control">
-              <Choices label={tool.name} value={levels[tool.id]} options={LEVELS} onChange={(level) => void run(() => api.setMacTool(tool.id, level))} />
-            </div>
+        <div className="set-row" key={tool.id}>
+          <div className="set-label">
+            <span className="set-name">{tool.name}</span>
+            <small>{help(tool, levels[tool.id])}{levels[tool.id] !== "off" && state.settings.backgroundSync?.mac?.[tool.id] === "deny" && " Only in your chats."}</small>
           </div>
-          {canBgSync && levels[tool.id] !== "off" && (
-            <SwitchRow
-              label={tool.name + " background sync"}
-              help={"Allow proactive sweeps, unattended routines, and upkeep passes to read " + tool.what + ". Deny keeps it working in interactive chats."}
-              checked={state.settings.backgroundSync?.mac?.[tool.id] !== "deny"}
-              onChange={(on) => void setBgSync(tool.id, on)}
-            />
-          )}
-          {canBgSync && trust && levels[tool.id] !== "off" && (
-            <div className="set-row">
-              <div className="set-label">
-                <span className="set-name">{tool.name} proactive source guidance</span>
-                <small>{trustSummary(trust[tool.id])}</small>
-              </div>
-              <div className="set-control">
-                <Choices label={tool.name + " proactive source guidance"} value={sourceTrust(trust[tool.id]).mode}
-                  options={TRUST_OPTIONS.filter(o => o.value !== "guide").map(({ value, label }) => ({ id: value, name: label }))}
-                  onChange={(mode) => void api.setSourceRecordTypes("mac", tool.id, connectionTrust(mode)).catch((e) => setError(errorText(e)))} />
-              </div>
-            </div>
-          )}
-        </Fragment>
+          <div className="set-control">
+            <Choices label={tool.name} value={levels[tool.id]} options={LEVELS} onChange={(level) => void run(() => api.setMacTool(tool.id, level))} />
+          </div>
+        </div>
       ))}
       {levels.imessage !== "off" && status && !status.imsg.found && (
         <div className="set-row stacked" role="status">
@@ -202,5 +181,35 @@ export default function MacTools({ state }: { state: State }) {
         </p>
       )}
     </Group>
+    {background && canBgSync && readable.length > 0 && (
+      <More>
+        <Group>
+          {readable.map((tool) => (
+            <Fragment key={tool.id}>
+              <SwitchRow
+                label={tool.name + " background sync"}
+                help={BACKGROUND_SYNC_HELP}
+                checked={state.settings.backgroundSync?.mac?.[tool.id] !== "deny"}
+                onChange={(on) => void setBgSync(tool.id, on)}
+              />
+              {trust && (
+                <div className="set-row">
+                  <div className="set-label">
+                    <span className="set-name">How bots treat {tool.name}</span>
+                    <small>{trustSummary(trust[tool.id])}</small>
+                  </div>
+                  <div className="set-control">
+                    <Choices label={"How bots treat " + tool.name} value={sourceTrust(trust[tool.id]).mode}
+                      options={TRUST_OPTIONS.filter(o => o.value !== "guide").map(({ value, label }) => ({ id: value, name: label }))}
+                      onChange={(mode) => void api.setSourceRecordTypes("mac", tool.id, connectionTrust(mode)).catch((e) => setError(errorText(e)))} />
+                  </div>
+                </div>
+              )}
+            </Fragment>
+          ))}
+        </Group>
+      </More>
+    )}
+    </>
   );
 }
