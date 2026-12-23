@@ -14,7 +14,7 @@ import type { ProactivePatch } from "@/link/types";
 import { useBot, useCan, useCapability, useChats, useHostCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
-import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { Button, Chip, EmptyState, Field, Group, Label, Loading, More, Page, Row, space, T, useTheme } from "@/ui";
 import { clockToDate, dateToClock } from "../settings/computer";
 import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, CAP, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, EVERY, logWords, minutes, personLine, PREFERENCES_HELP, PREFERENCES_TITLE, proactiveOf, proactiveRules, proactiveStanding, PROACTIVE_CAPABILITY, PROACTIVE_TEAM, recentLog, SWEEP, toggleDay, WIZARD, type ProactiveActiveHours } from "./proactive";
 import { ProfileFileField } from "./ProfileFiles";
@@ -68,7 +68,7 @@ export default function BotProactive() {
   const standing = proactiveStanding(part, entry, me);
   const watched = p.watch.filter((w) => learning || w !== "context");
   const description = learning
-    ? bot.name + " uses your goals and previous conversations" + (rules.lookAround ? " and its saved memory" : "") + " to find what you could do next, and offers to take care of it. Rate an alert in your Feed or react with 👍 or 👎 in chat to teach it what helps."
+    ? bot.name + " uses your goals" + (rules.lookAround ? ", past conversations and saved memory" : " and past conversations") + " to find what you could do next, and offers to do it."
     : bot.name + " checks for changes and tells you what needs your attention.";
   const set = (patch: ProactivePatch | null) => void attempt(api.setBotProactive(bot.id, patch));
   const setUp = () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive-setup") as Href);
@@ -79,13 +79,12 @@ export default function BotProactive() {
     ]);
   if (standing === "setup")
     return (
-      <Page title="Proactive">
-        <T variant="footnote" color="muted">{description}</T>
+      <Page title="Proactive" caption={description}>
         <Group>
           <Row title={bot.name + " looks out"} subtitle={rules.shared ? WIZARD.waiting : "The owner hasn't set this up yet"} subtitleLines={2} disabled />
         </Group>
         {rules.shared && <Button title={WIZARD.setUp} onPress={setUp} />}
-        {rules.all && entry && <Button title="Forget settings" variant="secondary" onPress={forget} />}
+        {rules.all && entry && <Button title="Forget settings…" variant="secondary" onPress={forget} />}
       </Page>
     );
   const names = new Map((team?.people ?? []).map((person) => [person.id, person.name]));
@@ -142,12 +141,12 @@ export default function BotProactive() {
     );
   };
   return (
-    <Page title="Proactive" keyboard>
-      <T variant="footnote" color="muted">{description}</T>
+    <Page title="Proactive" caption={description} keyboard>
       {(routine || (rules.mine && status)) && (
         <Group>
           <Row title="Alerts today" value={alerts.value} subtitle={hoursSupported && standing === "on" && !status?.paused ? alerts.note : undefined} subtitleLines={0} />
           {next && <Row title={next.title} value={next.time} subtitle={next.reason && next.reason[0].toUpperCase() + next.reason.slice(1)} subtitleLines={0} />}
+          {routine && <Row title="Check now" tone="accent" subtitle={checkNow.note} disabled={!checkNow.enabled} onPress={() => void attempt(api.runRoutine(routine.id))} />}
         </Group>
       )}
       <Group>
@@ -162,22 +161,19 @@ export default function BotProactive() {
           rules.shared && <Row title="Look out for me" subtitle="Your own alerts. Nobody else sees them" toggled={false} onToggle={() => set({ people: { [me]: { on: true } } })} />
         )}
       </Group>
-      {rules.all && (
-        <View>
-          <Label>Who it looks out for</Label>
-          <Group>
-            {others.map(([person, own]) => (
-              <ChoiceMenu key={person} title={nameOf(person)} subtitle={personLine(own)} value={!own.on ? "off" : own.notify ? "notified" : "quiet"} options={PERSON_CHOICES} onChange={(value) => choose(person, value)} />
-            ))}
-            <Row title="Add or remove people" chevron onPress={setUp} />
-          </Group>
-          <T variant="footnote" color="muted">
-            Each person gets their own alerts. Nobody sees another person's.
-          </T>
-        </View>
-      )}
       {rules.shared ? (
         <>
+          {rules.all && preferences ? (
+            <View style={{ gap: space.md }}>
+              <Label>{PREFERENCES_TITLE}</Label>
+              <ProfileFileField botId={bot.id} file="PROACTIVE_PREFERENCES.md" help={PREFERENCES_HELP} minHeight={220} />
+            </View>
+          ) : (
+            <View style={{ gap: space.md }}>
+              <Field label="Rules" hint={preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't."} placeholder={WIZARD.rulesPlaceholder} value={instructions} onChangeText={setDraft} maxLength={2000} area />
+              <Button title="Save rules" variant="secondary" disabled={instructions.trim() === p.instructions} onPress={() => (set({ instructions }), setDraft(undefined))} />
+            </View>
+          )}
           <Group>
             <ChoiceMenu title="Check for changes" subtitle="A check with nothing new uses no model" value={String(p.every)} options={everyOptions} onChange={(v) => set({ every: Number(v) })} />
             {rules.lookAround && <ChoiceMenu title="Look around" subtitle={WIZARD.lookAroundNote} value={String(p.sweepHours)} options={sweepOptions} onChange={(v) => set({ sweepHours: Number(v) })} />}
@@ -226,25 +222,6 @@ export default function BotProactive() {
               )}
             </View>
           )}
-          <View>
-            <Label>What Botkins watches</Label>
-            <Group>
-              {rules.watches.map((w) => (
-                <Row key={w.id} title={w.title} subtitle={w.subtitle} subtitleLines={2} toggled={watched.includes(w.id)} onToggle={(on) => set({ watch: on ? [...watched, w.id] : watched.filter((x) => x !== w.id) })} />
-              ))}
-            </Group>
-          </View>
-          {rules.all && preferences ? (
-            <View style={{ gap: space.md }}>
-              <Label>{PREFERENCES_TITLE}</Label>
-              <ProfileFileField botId={bot.id} file="PROACTIVE_PREFERENCES.md" help={PREFERENCES_HELP} minHeight={220} />
-            </View>
-          ) : (
-            <View style={{ gap: space.md }}>
-              <Field label="Rules" hint={preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't."} placeholder={WIZARD.rulesPlaceholder} value={instructions} onChangeText={setDraft} maxLength={2000} area />
-              <Button title="Save rules" variant="secondary" disabled={instructions.trim() === p.instructions} onPress={() => (set({ instructions }), setDraft(undefined))} />
-            </View>
-          )}
         </>
       ) : (
         <View>
@@ -257,17 +234,25 @@ export default function BotProactive() {
           </Group>
         </View>
       )}
-      {!!p.nextReviewAt && <Row title="Planned follow-up" value={new Date(p.nextReviewAt).toLocaleString()} />}
-      {!!p.learning?.rated && (
+      {rules.all && (others.length ? (
         <View>
-          <Label>What helped</Label>
+          <Label>Who it looks out for</Label>
           <Group>
-            <Row title="Rated suggestions" value={String(p.learning.rated)} subtitle="Ratings guide future suggestions. To silence a topic, add it to Never tell me about." />
-            {!!p.learning.preferred.length && <Row title="Preferred approaches" subtitle={p.learning.preferred.join(", ")} />}
-            {!!p.learning.retired.length && <Row title="Less helpful" subtitle={p.learning.retired.join(", ")} />}
+            {others.map(([person, own]) => (
+              <ChoiceMenu key={person} title={nameOf(person)} subtitle={personLine(own)} value={!own.on ? "off" : own.notify ? "notified" : "quiet"} options={PERSON_CHOICES} onChange={(value) => choose(person, value)} />
+            ))}
+            <Row title="Add or remove people" chevron onPress={setUp} />
           </Group>
+          <T variant="footnote" color="muted">
+            Each person gets their own alerts. Nobody sees another person's.
+          </T>
         </View>
-      )}
+      ) : (
+        <Group>
+          <Row title="Add people" subtitle="Each person gets their own alerts. Nobody sees another person's." subtitleLines={2} chevron onPress={setUp} />
+        </Group>
+      ))}
+      {!!p.nextReviewAt && <Row title="Planned follow-up" value={new Date(p.nextReviewAt).toLocaleString()} />}
       {routine && (
         <View>
           <Label>Recent</Label>
@@ -279,13 +264,12 @@ export default function BotProactive() {
               if (line.decision) return <Row key={line.runId} title={title} subtitle={[detail, line.said, time].filter(Boolean).join("\n")} subtitleLines={0} />;
               return <Row key={line.runId} title={title} subtitle={line.said ?? time} value={detail} />;
             }) : <Row title="Nothing yet" />}
-            <Row title="Check now" subtitle={checkNow.note} disabled={!checkNow.enabled} onPress={() => void attempt(api.runRoutine(routine.id))} />
           </Group>
         </View>
       )}
-      {rules.all ? <Button title="Forget settings" variant="secondary" onPress={forget} /> : rules.mine && (
+      {!rules.all && rules.mine && (
         <Button
-          title="Stop looking out for me"
+          title="Stop looking out for me…"
           variant="secondary"
           onPress={() =>
             Alert.alert("Stop " + bot.name + " looking out for you?", "Your alerts stop, and what it learned for you is removed.", [
@@ -294,6 +278,36 @@ export default function BotProactive() {
             ])
           }
         />
+      )}
+      {(rules.shared || !!p.learning?.rated) && (
+        <More>
+          {rules.shared && (
+            <View>
+              <Label>What Botkins watches</Label>
+              <Group>
+                {rules.watches.map((w) => (
+                  <Row key={w.id} title={w.title} subtitle={w.subtitle} subtitleLines={2} toggled={watched.includes(w.id)} onToggle={(on) => set({ watch: on ? [...watched, w.id] : watched.filter((x) => x !== w.id) })} />
+                ))}
+              </Group>
+            </View>
+          )}
+          {!!p.learning?.rated && (
+            <View>
+              <Label>What helped</Label>
+              <Group>
+                <Row title="Rated suggestions" value={String(p.learning.rated)} subtitle="To silence a topic, add it to Never tell me about." subtitleLines={2} />
+                {!!p.learning.preferred.length && <Row title="Preferred approaches" subtitle={p.learning.preferred.join(", ")} />}
+                {!!p.learning.retired.length && <Row title="Less helpful" subtitle={p.learning.retired.join(", ")} />}
+              </Group>
+            </View>
+          )}
+          {learning && <T variant="footnote" color="muted">Rate an alert in your Feed, or react with 👍 or 👎 in chat, to teach it what helps.</T>}
+          {rules.all && (
+            <Group>
+              <Row title="Forget settings…" tone="danger" onPress={forget} />
+            </Group>
+          )}
+        </More>
       )}
     </Page>
   );

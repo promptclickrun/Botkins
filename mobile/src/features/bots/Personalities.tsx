@@ -123,16 +123,16 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
           </Group>}
         </>}
       </> : <>
-        <Label>{market ? "Market" : "Your library"}</Label>
+        <Label>{market ? "Marketplace" : "Your library"}</Label>
         {loading && online && <Loading />}
         {!!items?.length && <Group>{items.map(p => <Row key={p.id} title={p.name} subtitle={"summary" in p ? p.summary : undefined} titleLines={0} subtitleLines={0}
           trailing={!market && library?.activeId === p.id ? <Check size={18} /> : undefined} chevron disabled={locked} onPress={() => { setDetail(true); void panel.select(p.id); }} />)}</Group>}
-        {!loading && !items?.length && !error && <T color="muted">{market ? "No personalities in this catalog." : "Create a personality or install one from Market."}</T>}
+        {!loading && !items?.length && !error && <T color="muted">{market ? "No personalities in this catalog." : "Create a personality or install one from the Marketplace."}</T>}
         {!market && <Button title="New personality" icon={Plus} disabled={locked} onPress={() => edit({ name: "", text: "" })} />}
-        <Button title={market ? "Your library" : "Browse Market"} icon={market ? undefined : Store} disabled={saving} variant="secondary" onPress={toggle} />
+        <Button title={market ? "Your library" : "Browse Marketplace"} icon={market ? undefined : Store} disabled={saving} variant="secondary" onPress={toggle} />
         {bot && !market && !!library?.current && <Group><Row title="Clear personality" tone="danger" disabled={locked} onPress={() => change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))} /></Group>}
       </>}
-      {onDone && <Button variant="ghost" title="Back to profile files" disabled={saving} onPress={onDone} />}
+      {onDone && <Button variant="ghost" title="Back" disabled={saving} onPress={onDone} />}
     </>}
   </View>;
 }

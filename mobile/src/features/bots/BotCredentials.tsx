@@ -81,17 +81,14 @@ function Body() {
   return (
     <Page title="Credential Vault" caption={bot.name} onRefresh={reload} refreshing={refreshing}>
       <T color="muted" style={{ paddingHorizontal: space.xs }}>
-        {bot.name} asks before it uses a saved credential, unless you gave it a standing grant. Values stay encrypted on your computer.
+        {bot.name} asks before it uses a saved credential{grants?.length ? ", except as you chose below" : ""}. Values stay encrypted on your computer.
       </T>
 
-      <View>
-        <Label>Standing grants</Label>
-        {grants === undefined ? (
-          <Loading />
-        ) : (
+      {grants === undefined ? <Loading /> : (grants === null || grants.length > 0) && (
+        <View>
+          <Label>Standing grants</Label>
           <Group>
             {grants === null && <Row title="Grants didn't load" value="Retry" tone="accent" onPress={() => void load()} />}
-            {grants?.length === 0 && <Row title="None" subtitle="It asks every time" />}
             {grants?.map((grant) => {
               const meta = GRANT[grant.level] ?? { label: grant.level, tone: "neutral" as const };
               const deny = grant.level === "deny";
@@ -115,8 +112,8 @@ function Body() {
               );
             })}
           </Group>
-        )}
-      </View>
+        </View>
+      )}
 
       {!!audit?.length && (
         <View>

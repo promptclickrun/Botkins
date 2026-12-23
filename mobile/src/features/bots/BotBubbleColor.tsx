@@ -76,16 +76,13 @@ export default function BotBubbleColor() {
         <Group>
           <Row
             title="Default"
-            subtitle="Uses your default agent bubble color from Appearance"
+            subtitle="The color in Settings › Appearance"
             trailing={!selected ? <Check size={18} color={colors.accentText} strokeWidth={2.6} /> : undefined}
             onPress={() => save(null)}
           />
         </Group>
 
-        <View style={{ gap: space.sm }}>
-          <T variant="footnote" weight="600" color="muted" style={{ paddingHorizontal: space.xs }}>
-            QUICK SWATCHES
-          </T>
+        <View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {AGENT_BUBBLE_SWATCHES.map((swatch) => {
               const on = selected === swatch.hex.toLowerCase();
@@ -98,9 +95,9 @@ export default function BotBubbleColor() {
                   accessibilityState={{ checked: on }}
                   accessibilityLabel={swatch.name}
                   style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 19,
+                    width: 44,
+                    height: 44,
+                    borderRadius: 22,
                     backgroundColor: swatch.hex,
                     alignItems: "center",
                     justifyContent: "center",
@@ -118,7 +115,6 @@ export default function BotBubbleColor() {
         <ColorPicker
           label="Custom bubble color"
           value={pickerHex}
-          swatches={SWATCH_HEXES}
           onDragging={setDragging}
           onChange={(next) => setDraft(next)}
           onCommit={(next) => save(next)}

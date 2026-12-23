@@ -5,16 +5,17 @@ import type { Bot } from "@/link/types";
 import { useBot, useCan } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { EmptyState, Field, Sheet, space } from "@/ui";
+import { EDIT_TITLES } from "./botSpace";
 import { counter, LIMITS } from "./limits";
 
 export default function EditBot() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
   const canManage = useCan("agents", "manage");
-  if (!canManage) return <Sheet title="Edit bot"><EmptyState title="Your team role can't edit bots" /></Sheet>;
+  if (!canManage) return <Sheet title={EDIT_TITLES.identity}><EmptyState title="Your team role can't edit bots" /></Sheet>;
   if (!bot)
     return (
-      <Sheet title="Edit bot">
+      <Sheet title={EDIT_TITLES.identity}>
         <EmptyState title="This bot is gone" />
       </Sheet>
     );
@@ -43,7 +44,7 @@ function Editor({ bot }: { bot: Bot }) {
   };
 
   return (
-    <Sheet title="Edit bot" action="Save" onAction={() => void save()} actionDisabled={!changed || !name.trim()} actionLoading={busy}>
+    <Sheet title={EDIT_TITLES.identity} action="Save" onAction={() => void save()} actionDisabled={!changed || !name.trim()} actionLoading={busy}>
       <View style={{ gap: space.lg }}>
         <Field label="Name" value={name} onChangeText={setName} maxLength={LIMITS.name} autoCapitalize="words" returnKeyType="next" error={name.trim() ? undefined : "A bot needs a name"} />
         <Field label="Role" placeholder="Writing partner" value={role} onChangeText={setRole} maxLength={LIMITS.role} />
@@ -55,7 +56,7 @@ function Editor({ bot }: { bot: Bot }) {
           onChangeText={setClarify}
           maxLength={LIMITS.clarification}
           area
-          hint={counter(clarify, LIMITS.clarification) ?? "Added to the questions in Chats & approvals."}
+          hint={counter(clarify, LIMITS.clarification) ?? "Added to the questions in Settings › Approvals."}
           style={{ minHeight: 96 }}
         />
       </View>

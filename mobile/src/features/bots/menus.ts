@@ -47,10 +47,8 @@ export function runSectionChoice(bot: Bot, event: string, ask: Ask): boolean {
   return true;
 }
 
-/** Hide or Show. The computer refuses to hide the primary bot, so that is offered disabled. */
-export function hideAction(bot: Bot, primary: boolean): MenuAction {
-  return { id: "hide", title: bot.hidden ? "Show" : "Hide", image: bot.hidden ? "eye" : "eye.slash", attributes: { disabled: primary && !bot.hidden } };
-}
+/** Hide or Show. */
+export const hideAction = (bot: Bot): MenuAction => ({ id: "hide", title: bot.hidden ? "Show" : "Hide", image: bot.hidden ? "eye" : "eye.slash" });
 
 export const toggleHidden = (bot: Bot) => void attempt(api.setBotFlags(bot.id, { hidden: !bot.hidden }), bot.hidden ? bot.name + " is shown" : bot.name + " is hidden");
 
