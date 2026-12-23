@@ -130,7 +130,7 @@ export function CredentialChoice({
       <small className="scred-pick-none">
         <KeyRound size={12} aria-hidden="true" />
         <button type="button" className="set-link" onClick={openCredentials}>
-          Save a credential in Settings › Credentials
+          Save a credential in Settings › Credential Vault
         </button>{" "}
         to answer with it next time.
       </small>
@@ -196,7 +196,7 @@ export function StructuredCredentialBar({
         <Icon size={14} aria-hidden="true" />
         <small>
           <button type="button" className="set-link" onClick={openCredentials}>
-            Save a {title} in Settings › Credentials
+            Save a {title} in Settings › Credential Vault
           </button>{" "}
           to autofill this form next time.
         </small>

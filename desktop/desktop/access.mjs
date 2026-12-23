@@ -30,7 +30,7 @@ export function projectRefusal(state, bot, project) {
   if (canUseProject(state, bot, project)) return "";
   return (
     (bot?.name ?? "This bot") + " doesn't have access to the project “" + project.name + "”. " +
-    "Grant it on " + (bot?.name ?? "the bot") + "'s page under Access, or turn on access for all bots in Settings › Access."
+    "Give access in Edit bot › Project access, or turn on access for all bots in Settings › Bot access."
   );
 }
 export function assertProject(state, bot, project) {

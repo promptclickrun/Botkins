@@ -297,6 +297,9 @@ export default function GithubSettings() {
               />
             ))}
           </Group>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
+            After you add repositories on GitHub, choose Add installation again.
+          </T>
         </View>
       )}
 

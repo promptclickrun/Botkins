@@ -29,7 +29,7 @@ const words = Object.freeze({
   provider_setup: "Couldn't start the avatar model. Check Settings › Models & thinking.",
   provider_lost: "The connection to the avatar model was lost. Try again.",
   provider_limit: "The avatar model's provider reached its limit. Try again later.",
-  provider_access: "The avatar model's provider refused the request. Check its sign-in in Settings › Models.",
+  provider_access: "The avatar model's provider refused the request. Check its sign-in in Settings › Model providers.",
   provider_filtered: "The avatar model declined that description. Try another one.",
   provider_failed: "The model couldn't draw the avatar. Try again.",
   invalid_drawing: "Couldn't draw that avatar. Try a simpler description.",

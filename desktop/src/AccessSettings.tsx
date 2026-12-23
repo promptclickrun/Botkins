@@ -13,6 +13,7 @@ import {
   connectorShortLabel,
   formatOtpRemaining,
   hostOfOrigin,
+  auditOutcomeLabel,
   permissionsRows,
   recipientChannelLabel,
   routineCapNote,
@@ -694,7 +695,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
                     <span className="int-title">
                       <span className="set-name">{a.botName || a.botId}</span>
                       <span className="int-origin">{a.recipient}</span>
-                      <span className="set-pill">{a.outcome}</span>
+                      <span className="set-pill">{auditOutcomeLabel(a.outcome)}</span>
                     </span>
                     <small className="int-line">
                       {connectorShortLabel(a.connector)} · {formatAuditTime(a.at)}
@@ -713,7 +714,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     return (
       <NavPage
         back="Bot access"
-        title="Codes"
+        title="Verification codes"
         onBack={() => setSection(null)}
       >
         <div className="access-settings">

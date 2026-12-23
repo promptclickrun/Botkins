@@ -95,7 +95,7 @@ export default function Skills() {
   // Stops using a linked folder or plugin; the folder itself stays where it is.
   const unlink = (item: { id: string; path: string }, plugin: boolean) => {
     const name = folderName(item.path);
-    Alert.alert((plugin ? "Remove the plugin " : "Remove the folder ") + name + "?", "Its skills stop working for every bot. The folder itself stays on your computer.", [
+    Alert.alert((plugin ? "Remove the plugin " : "Remove the folder ") + name + "?", (plugin ? "Its skills, commands and MCP servers" : "Its skills") + " stop working for every bot. The folder itself stays on your computer.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",

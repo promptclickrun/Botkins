@@ -52,7 +52,7 @@ test("where to save: tool definitions sent in full with every request are named,
   assert.ok(tip, "three turns that sent every tool");
   // The same kind as other long prompts, so a phone or computer from before this tip shows it under a title it knows.
   assert.equal(tip.kind, "long");
-  assert.equal(tip.text, "Tool definitions took about 53k tokens of each request in 3 turns (229 tools, all loaded up front). With Tool loading on Deferred (Settings › General › Harness), extra tools load only when a bot searches for them.");
+  assert.equal(tip.text, "Tool definitions took about 53k tokens of each request in 3 turns (229 tools, all loaded up front). With Tool loading on Deferred (Settings › Runtime), extra tools load only when a bot searches for them.");
   // Loaded on demand, or small, or too few turns to say: no tip.
   assert.equal(tipOf([heavy("l1", 11_000, 1000, "deferred"), heavy("l2", 11_000, 2000, "deferred"), heavy("l3", 11_000, 3000, "deferred")]), undefined);
   assert.equal(tipOf([heavy("s1", 9_000, 1000), heavy("s2", 9_000, 2000), heavy("s3", 9_000, 3000)]), undefined);

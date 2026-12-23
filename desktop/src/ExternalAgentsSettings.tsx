@@ -818,7 +818,7 @@ function ConnectWizard({
           <div className="set-row stacked">
             <div className="set-label">
               <strong>Private invitation</strong>
-              <small>Shown once. Botkins stores only a SHA-256 hash — save it privately or revoke and create a new invitation.</small>
+              <small>Shown once. Botkins keeps only a hash. If you lose it, revoke it and create a new invitation.</small>
             </div>
             <div className="ext-secret-box">
               {revealCode ? (
@@ -1626,7 +1626,7 @@ function BotAccessPolicyEditor({
                       {EXTERNAL_BOT_GRANT_LABELS[grant].short}
                     </th>
                   ))}
-                  <th scope="col">Block</th>
+                  <th scope="col">Deny</th>
                 </tr>
               </thead>
               <tbody>

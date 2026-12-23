@@ -786,7 +786,7 @@ function safeCredentialRetrieveError(status, data) {
             ? "upstream_unavailable"
             : "retrieve_spend_request_failed";
   const message = status === 401
-    ? "Link session expired. Reconnect Link in Settings > Payments."
+    ? "Link session expired. Reconnect Link in Settings › Credential Vault."
     : status === 403
       ? "Link denied access to retrieve this payment credential."
       : status === 429
@@ -1250,7 +1250,7 @@ export class LinkWallet {
     }
     const tokens = this.#readTokens();
     if (!tokens) {
-      throw new LinkWalletError("Link wallet is not connected. Connect Link in Settings › Credentials or run `botkins payments connect`.", {
+      throw new LinkWalletError("Link wallet is not connected. Connect Link in Settings › Credential Vault or run `botkins payments connect`.", {
         code: "not_connected",
       });
     }
@@ -1263,7 +1263,7 @@ export class LinkWallet {
       return tokens.access_token;
     }
     if (!tokens.refresh_token) {
-      throw new LinkWalletError("Link session expired and has no refresh token. Reconnect Link in Settings › Credentials.", {
+      throw new LinkWalletError("Link session expired and has no refresh token. Reconnect Link in Settings › Credential Vault.", {
         code: "session_expired",
       });
     }
@@ -1286,7 +1286,7 @@ export class LinkWallet {
       const errCode = extractOAuthErrorCode(data);
       if (errCode === "invalid_grant") {
         this.#clearTokens();
-        throw new LinkWalletError("Link authorization was revoked or expired. Reconnect Link in Settings › Credentials.", {
+        throw new LinkWalletError("Link authorization was revoked or expired. Reconnect Link in Settings › Credential Vault.", {
           code: "invalid_grant",
           status,
         });

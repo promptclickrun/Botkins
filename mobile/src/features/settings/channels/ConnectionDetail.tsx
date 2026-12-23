@@ -318,7 +318,7 @@ export default function ChannelDetail() {
       "This disconnects the channel and deletes its tokens from your computer's vault.",
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Remove", style: "destructive", onPress: () => void removeNow() },
+        { text: "Remove channel", style: "destructive", onPress: () => void removeNow() },
       ],
     );
   }
@@ -412,7 +412,7 @@ export default function ChannelDetail() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               {waitingCount > 0 && <PillBadge label={`${waitingCount} waiting`} tone="info" />}
               <T variant="subhead" color="muted" numberOfLines={1}>
-                {String(policy.allowlist.length)}
+                {policy.dm === "off" ? "No one" : policy.dm === "open" ? "Anyone" : String(policy.allowlist.length)}
               </T>
             </View>
           }

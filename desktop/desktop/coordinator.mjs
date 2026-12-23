@@ -670,7 +670,7 @@ export class Coordinator {
     if (typeof message !== "string" || !message.trim() || message.length > 4000) throw new Error("Write a sample message of up to 4,000 characters.");
     const routing = routingOf(project, this.ws.state.settings);
     const chosen = model ? routingOf({ coordinator: { routing: { model } } }, this.ws.state.settings) : routing;
-    if (!chosen) throw new Error("Choose a decision model first: Settings › Models › Decision model, or this project's Coordinator settings.");
+    if (!chosen) throw new Error("Choose a decision model first: Settings › Decision model, or this project's Coordinator settings.");
     const { coordinator, bots } = this.routable(project);
     if (!coordinator) throw new Error("Set this project's coordinator first.");
     if (!bots.length) throw new Error("Give another bot access to this project first: there is nobody to route to.");

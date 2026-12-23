@@ -107,7 +107,7 @@ export default function BotIntegrations({ state, bot, go }: {
                 <div className="set-label">
                   <span className="int-title">
                     <span className="set-name">{s.name}</span>
-                    {s.backgroundSync === "deny" && <span className="int-origin">Interactive only</span>}
+                    {s.backgroundSync === "deny" && <span className="int-origin">Only in chats</span>}
                   </span>
                   <small className="int-mono int-line" title={serverSummary(s)}>
                     {serverSummary(s)}

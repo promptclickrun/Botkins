@@ -177,7 +177,7 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
   return (
     <Page
       title={hook ? hook.name : "New hook"}
-      caption={hook ? hookEventLabel(hook.event) + (hook.source ? " · from Market, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}
+      caption={hook ? hookEventLabel(hook.event) + (hook.source ? " · from the Marketplace, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}
       keyboard
       footer={bar}
       contentStyle={{ paddingBottom: insets.bottom + 96 }}
@@ -265,22 +265,16 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
       )}
 
       <More open={!folded}>
-        <View style={{ gap: space.md }}>
-          <Label style={{ marginBottom: 0 }}>Only when</Label>
-          {tool ? (
-            <>
-              <Field label="Tools" mono hint="Tool names, such as edit, write or bash." placeholder="edit, write" value={draft.tools} onChangeText={(text) => set("tools", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
-              <Field label="Files" mono hint="Paths the tool call names, such as *.ts or src/**." placeholder="*.ts, *.tsx" value={draft.files} onChangeText={(text) => set("files", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
-              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders.
-              </T>
-            </>
-          ) : (
+        {tool && (
+          <View style={{ gap: space.md }}>
+            <Label style={{ marginBottom: 0 }}>Only when</Label>
+            <Field label="Tools" mono hint="Tool names, such as edit, write or bash." placeholder="edit, write" value={draft.tools} onChangeText={(text) => set("tools", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
+            <Field label="Files" mono hint="Paths the tool call names, such as *.ts or src/**." placeholder="*.ts, *.tsx" value={draft.files} onChangeText={(text) => set("files", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              Tool and file conditions only apply to tool events.
+              Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders.
             </T>
-          )}
-        </View>
+          </View>
+        )}
         <View style={{ gap: space.md }}>
           <Field label="Description" hint="For you. Bots don't see it." value={draft.description} onChangeText={(text) => set("description", text)} maxLength={300} />
           <Field label="Time limit" hint="Stopped after this many seconds, from 0.25 to 30." value={draft.timeout} onChangeText={(text) => set("timeout", text)} keyboardType="decimal-pad" maxLength={5} />

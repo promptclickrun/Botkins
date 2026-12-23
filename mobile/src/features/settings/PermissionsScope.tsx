@@ -61,7 +61,7 @@ export default function PermissionsScope() {
   const subtitle =
     kind === "routine"
       ? `It can do less than ${detail && "botName" in detail ? detail.botName : "its bot"}, never more.`
-      : "Applies to every chat in this Space. A bot can do less here, never more.";
+      : "Applies to every chat in this space. A bot can do less here, never more.";
 
   return (
     <Page title={title} caption={subtitle} refreshing={refreshing} onRefresh={reload}>

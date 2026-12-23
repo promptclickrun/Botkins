@@ -82,7 +82,7 @@ const NOT_SETTINGS: Record<string, string[]> = {
   "Location.tsx": ["Home and work time zones", "The computer for your places isn't paired any more", "Background location is off", "Update your computer", "No places yet"],
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
-  "PermissionsSection.tsx": ["No flows yet", "No Spaces yet", "None", "None right now"],
+  "PermissionsSection.tsx": ["No flows yet", "No spaces yet", "None", "None right now"],
   // A version, on a page that search finds.
   "Harness.tsx": ["Installed on your computer"],
   // What was sent, and a way to send more.

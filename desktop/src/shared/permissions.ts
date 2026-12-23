@@ -148,6 +148,9 @@ export function hostOfOrigin(origin: string): string {
   }
 }
 
+/** How a use of a remembered approval ended, as its pill says it. */
+export const auditOutcomeLabel = (outcome: string): string => outcome.charAt(0).toUpperCase() + outcome.slice(1).replace(/_/g, " ");
+
 /** The rows of Bot access. A subtitle says only what the count beside it does not. */
 export function permissionsRows(overview: PermissionsOverview | null): Array<{
   id: PermissionsSectionId;
@@ -161,6 +164,6 @@ export function permissionsRows(overview: PermissionsOverview | null): Array<{
     { id: "routines", title: "Flows", count: overview?.routines.count ?? 0, subtitle: narrowed(overview?.routines.scopedCount) },
     { id: "spaces", title: "Spaces", count: overview?.spaces.count ?? 0, subtitle: narrowed(overview?.spaces.scopedCount) },
     { id: "recipients", title: "Recipients", count: overview?.recipients.count ?? 0, subtitle: "People bots can write to without asking" },
-    { id: "codes", title: "Codes", count: overview?.codes.count ?? 0, subtitle: "One-time codes in use now" },
+    { id: "codes", title: "Verification codes", count: overview?.codes.count ?? 0, subtitle: "One-time codes in use now" },
   ];
 }

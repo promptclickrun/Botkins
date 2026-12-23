@@ -311,7 +311,7 @@ test("the editor hides conditions for other events, tests the saved hook and con
   await act(async () => finishes!.props.onPress());
   assert.equal(when()?.props.value, "Bot finishes", "choosing one closes the list");
   assert.equal(field("Tools"), undefined, "a non-tool event has no conditions");
-  assert.match(textOf(page.root.root as never), /only apply to tool events/);
+  assert.equal(find("Label").some((label) => label.props.children === "Only when"), false, "and no empty section for them");
 
   const test = find("Button").find((button) => button.props.icon === "Icon" && /Test/.test(button.props.title));
   await act(async () => test!.props.onPress());

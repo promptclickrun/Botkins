@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import type { HarnessStatus, ProviderStatus } from "./types";
 import { useAsk } from "./Pages";
+import { useUnfold } from "./SettingsRows";
 import { ProviderInstall } from "./ProviderSetup";
 import { UpdateHost } from "./UpdateHost";
 import { plainError } from "./providers";
@@ -107,6 +108,8 @@ export function ProviderTool({
 }) {
   const cli = useProviderCli(provider.id, supported, hostId);
   const missing = !cli.busy && !cli.problem && offersInstall(cli.scan, provider.installed);
+  // A copy that is gone or can't run needs a choice, even while the provider still answers another way.
+  useUnfold(cli.problem || cli.scan?.state === "broken" || cli.scan?.state === "incompatible");
   useEffect(() => {
     if (cli.scan && (cli.scan.state === "ready") !== provider.installed) void onChanged();
   }, [cli.scan]);

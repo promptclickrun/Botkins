@@ -5,7 +5,7 @@ import { Switch } from "glisse";
 import { Trash2 } from "lucide-react";
 import { useAsk } from "./Pages";
 import { shownText } from "../desktop/shown-text.mjs";
-import { Group, Row, errorText } from "./SettingsRows";
+import { Group, Row, errorText, useUnfold } from "./SettingsRows";
 import { teamCan } from "./teamAccess";
 import type { InstalledPiPackage, State } from "./types";
 
@@ -17,6 +17,7 @@ export default function PiPackages({ state, refreshed }: { state: State; refresh
   const removable = !host || host.capabilities.includes("pi-packages-remove-v1");
   const [installed, setInstalled] = useState<InstalledPiPackage[]>([]);
   const [error, setError] = useState("");
+  useUnfold(error);
   const [busy, setBusy] = useState("");
   const [revision, setRevision] = useState(0);
   const alive = useRef(false);

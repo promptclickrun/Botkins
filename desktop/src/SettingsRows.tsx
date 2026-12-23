@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
 import { ChevronRight } from "lucide-react";
@@ -172,12 +172,21 @@ export function SwitchRow({
  */
 export function More({ label = "More", value, open, children }: { label?: string; /** What the folded setting is now. */ value?: string; /** Starts open, for when something in it is already set. */ open?: boolean; children: ReactNode }) {
   const [start] = useState(!!open);
+  const fold = useRef<HTMLDetailsElement>(null);
+  const unfold = useCallback(() => { if (fold.current) fold.current.open = true; }, []);
   return (
-    <details className="set-more" open={start}>
+    <details ref={fold} className="set-more" open={start}>
       <summary><span>{label}</span>{value && <small>{value}</small>}<ChevronRight size={16} aria-hidden="true" /></summary>
-      <div className="set-more-body">{children}</div>
+      <div className="set-more-body"><Unfold.Provider value={unfold}>{children}</Unfold.Provider></div>
     </details>
   );
+}
+const Unfold = createContext<() => void>(() => {});
+/** Opens the More this is drawn in when something in it goes wrong, so a fold never hides a failure. */
+export function useUnfold(problem: unknown) {
+  const unfold = useContext(Unfold);
+  const failed = !!problem;
+  useEffect(() => { if (failed) unfold(); }, [failed, unfold]);
 }
 
 /** A list with nothing in it yet: one quiet line, and the way to add the first thing. */

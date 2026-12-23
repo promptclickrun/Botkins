@@ -2261,7 +2261,7 @@ export class Workspace {
     const routed = isRouterChoice(value);
     if (routed) {
       if (!ROUTER_SCOPES.includes(scope)) throw new Error("Botkins Router can't be the " + (scope === "botBackup" ? "backup" : scope) + " model.");
-      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
+      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Botkins Router first.");
     }
     // Validate before changing either setting. Three-argument callers only change the model.
     const selection = value == null ? null : routed ? routerChoice(value.reasoningEffort ?? "balanced") : validateSelection(await this.models(scope === "computerUse" ? { computerUse: true } : undefined), value);
@@ -2346,7 +2346,7 @@ export class Workspace {
     const before = this.chosenModel(chat);
     // /model router: the chat routes from its next turn, which picks its sticky model (desktop/router.mjs).
     if (isRouterChoice(value) || (value?.model === "router" && !value.provider && routerReady(this.state.settings))) {
-      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Models first.");
+      if (!routerReady(this.state.settings)) throw new Error("Turn on Botkins Router and choose its models in Settings › Botkins Router first.");
       chat.model = routerChoice(value.reasoningEffort ?? "balanced");
       await this.noteModelSwitch(chat, before, "command");
       this.clearCatalogs();
@@ -6789,7 +6789,7 @@ export class Workspace {
     // A Botkins Router choice runs on a real pool model (desktop/router.mjs); with none to run on, it says so.
     if (isRouterChoice(choice)) {
       choice = this.router.resolve(choice);
-      if (!choice) throw new Error("Botkins Router has no model to run on. Choose its models in Settings › Models, or pick another model for this chat.");
+      if (!choice) throw new Error("Botkins Router has no model to run on. Choose its models in Settings › Botkins Router, or pick another model for this chat.");
     }
     // Check for a verified local Botkins binary before picking a harness when async migration is pending.
     if (this.harnessMigrationPending && via === undefined) {

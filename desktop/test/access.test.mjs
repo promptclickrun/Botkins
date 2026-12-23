@@ -90,7 +90,7 @@ test("chats can't be created or moved into a project the bot can't use; turning 
   // Taking access away keeps the chat, refuses new turns and explains why.
   ws.access.setBotAccess("pip", { projects: [] });
   assert.equal(ws.chat(id).projectId, migration, "nothing is deleted");
-  assert.throws(() => ws.send(id, "again"), /doesn't have access to the project “Migration”.*Settings › Access/);
+  assert.throws(() => ws.send(id, "again"), /doesn't have access to the project “Migration”.*Settings › Bot access/);
   assert.throws(() => ws.submit(id, "again"), /doesn't have access/);
   ws.setPreferences({ access: { allBots: true } });
   await ws.send(id, "back");
