@@ -14,7 +14,7 @@ import type { AgentRequest, RequestAnswer } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { isNodeJobRequest } from "@/state/pushRouting";
 import { useApp } from "@/state/store";
-import { Button, DecisionModal, Loading, radius, space, T, useTheme } from "@/ui";
+import { Button, DecisionModal, LinkBanner, Loading, radius, space, T, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
 import { canAnswer } from "../../../../desktop/src/shared/inboxDecisions";
 
@@ -83,7 +83,13 @@ export default function NodeApprovalSheet() {
   };
 
   if (!ready || !synced) {
-    return <Loading />;
+    return (
+      <View style={{ flex: 1, padding: space.xl, paddingBottom: insets.bottom + space.xl, gap: space.md }}>
+        <LinkBanner animate={false} />
+        <View style={{ flex: 1, justifyContent: "center" }}><Loading /></View>
+        <Button title="Close" variant="secondary" onPress={close} />
+      </View>
+    );
   }
 
   if (!request) {

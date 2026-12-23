@@ -47,7 +47,8 @@ async fn allowed_path(core: &Core, call: &Call, args: &mut Vec<Value>) -> Result
     if call.caller.is_local() {
         return Ok(());
     }
-    let absolute = |text: &str| std::path::Path::new(text).is_absolute();
+    // As `path.isAbsolute`, and as the handler reads a folder: on Windows `\dir` is one, though it names no drive.
+    let absolute = |text: &str| std::path::Path::new(text).has_root();
     let named = match (&*call.method, args.first().and_then(Value::as_str)) {
         ("plugins.addFolder", _) => Some(args.first().and_then(Value::as_str).unwrap_or_default().to_owned()),
         ("plugins.addMarketplace", Some(path)) if absolute(path) => Some(path.to_owned()),

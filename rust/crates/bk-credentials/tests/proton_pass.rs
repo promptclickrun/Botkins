@@ -1,7 +1,8 @@
 //! The Proton Pass connection, as `desktop/test/proton-pass.test.mjs` tests it. The `pass-cli` tool is
 //! a small script (`tests/fake-pass-cli.js`, run with Node) that keeps a record of how it was called
-//! and answers with the shapes of the public documentation; no Proton account is asked. Skipped with
-//! a note when Node isn't installed.
+//! and answers with the shapes of the public documentation; no Proton account is asked. Windows runs
+//! only programs, so there `examples/fake_pass_cli.rs` stands in front of the script. Skipped with a
+//! note when Node isn't installed.
 
 use std::{
     future::Future,
@@ -38,7 +39,8 @@ impl Fetch for NoFetch {
 }
 
 fn node() -> Option<PathBuf> {
-    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|folder| folder.join("node")).collect::<Vec<_>>();
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|folder| folder.join(&name)).collect::<Vec<_>>();
     std::iter::once(PathBuf::from("/opt/homebrew/opt/node@24/bin/node"))
         .chain(on_path)
         .find(|node| Command::new(node).arg("--version").output().is_ok_and(|out| out.status.success()))
@@ -80,6 +82,26 @@ fn open(dir: &Path, clock: &Arc<AtomicI64>, timer: Option<Timer>) -> Arc<Credent
     })
 }
 
+#[cfg(unix)]
+fn install_tool(dir: &Path, _node: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let tool = dir.join("pass-cli");
+    std::fs::write(&tool, script).expect("writes the tool");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).expect("makes it runnable");
+}
+
+/// The launcher, which Cargo puts in `examples` some folders above this test, and what it is to run.
+#[cfg(windows)]
+fn install_tool(dir: &Path, node: &Path, script: &str) {
+    let here = std::env::current_exe().expect("the test's own path");
+    let launcher = here.ancestors().map(|folder| folder.join("examples/fake_pass_cli.exe")).find(|path| path.exists());
+    let launcher = launcher.expect("build the example first: cargo test -p bk-credentials builds it");
+    let file = dir.join("fake-pass-cli.js");
+    std::fs::write(&file, script).expect("writes the script");
+    std::fs::write(dir.join("pass-cli.run"), format!("{}\n{}", node.display(), file.display())).expect("says what to run");
+    std::fs::copy(launcher, dir.join("pass-cli.exe")).expect("copies the launcher");
+}
+
 /// A folder with a `pass-cli` that behaves as `mode` says. `None` when there is no Node.
 fn fixture(mode: &str, timer: Option<Timer>) -> Option<Fixture> {
     let Some(node) = node() else {
@@ -98,20 +120,15 @@ fn fixture(mode: &str, timer: Option<Timer>) -> Option<Fixture> {
         .replace("@URL@", &quote(URL))
         .replace("@PASSWORD@", &quote(PASSWORD))
         .replace("@RETRY@", &quote(&dir.path().join("retry").to_string_lossy()));
-    let tool = dir.path().join("pass-cli");
-    std::fs::write(&tool, script).expect("writes the tool");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).expect("makes it runnable");
-    }
+    install_tool(dir.path(), &node, &script);
     let clock = Arc::new(AtomicI64::new(START));
     let credentials = open(dir.path(), &clock, timer);
     Some(Fixture { dir, credentials, clock })
 }
 
 async fn until(setup: &Arc<ProtonSetup>, session: &str, predicate: impl Fn(&Value) -> bool) -> Value {
-    for _ in 0..500 {
+    // On Windows each call of the tool starts two programs, and a sign-in starts PowerShell too.
+    for _ in 0..if cfg!(windows) { 6000 } else { 500 } {
         let view = setup.read(&json!({ "session": session })).expect("reads");
         if predicate(&view) {
             return view;

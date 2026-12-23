@@ -29,6 +29,8 @@ fn normal(value: &Value, root: &str) -> Value {
         Value::String(text) if uuid.is_match(text) => json!("<uuid>"),
         Value::String(text) => {
             let text = if root.is_empty() { text.clone() } else { text.replace(root, "<tmp>") };
+            // Both answers are compared with one separator: Windows joins with `\`, and the recording may not be its own.
+            let text = if cfg!(windows) { text.replace('\\', "/") } else { text };
             let text = temp.replace_all(&text, "<os-tmp>/botkins-sim-$1-X");
             json!(home.replace_all(&text, "<home>"))
         }

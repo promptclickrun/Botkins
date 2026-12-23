@@ -65,7 +65,8 @@ mod tests {
 
     fn world() -> World {
         let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        // As the product names a file: on Windows without the `\\?\` that `canonicalize` puts before it.
+        let root = bk_base::os::realpath(dir.path()).unwrap();
         let ws = Workspace::open(Opening {
             dir: root.join("data"),
             version: "test".into(),

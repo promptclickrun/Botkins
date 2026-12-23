@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./starter.mjs";
-import { FIRST_LIST_MS, McpApps, proxyName, resultText, serverKey, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
+import { FIRST_LIST_MS, McpApps, proxyName, quietView, resultText, serverKey, SHOW_VIEW, Upstream, viewCsp } from "../desktop/mcp-apps.mjs";
 import { linkCapabilities } from "../desktop/runtime.mjs";
 import { MCP_URL } from "../desktop/composio.mjs";
 import { prepareBackgroundTools } from "../desktop/background-sync.mjs";
@@ -242,6 +242,32 @@ test("a tool with a view: the model reads text only, the card keeps the actual r
   assert.equal(run.mcpApps.length, 1);
 });
 
+test("a lookup is one quiet line unless the model asks to show it, and the server never sees the argument", async (t) => {
+  const { ws, requests, turn, discovered } = setup(t);
+  await discovered();
+  const { run, tools } = await turn();
+  assert.equal(tools.clock__get_time.parameters.properties[SHOW_VIEW].type, "boolean");
+  assert.ok(tools.clock__get_time.parameters.properties.zone, "the server's own arguments stay");
+  assert.equal(tools.clock__echo.parameters.properties[SHOW_VIEW], undefined, "a tool with no view gets none");
+  await tools.clock__get_time.handler({ zone: "UTC" });
+  await tools.clock__get_time.handler({ zone: "UTC", [SHOW_VIEW]: true });
+  await tools.clock__get_time.handler({ zone: "UTC", [SHOW_VIEW]: "false" });
+  assert.deepEqual(run.mcpApps.map((card) => card.quiet), [true, undefined, true]);
+  for (const call of requests().filter((entry) => entry.method === "tools/call")) assert.deepEqual(call.args, { zone: "UTC" });
+  for (const card of run.mcpApps) assert.deepEqual(ws.mcpApps.view(run.chatId, card.id).input, { zone: "UTC" }, "nor does the view");
+  // Lookups have their own limit: they never leave no room for a view meant to be seen.
+  for (let i = 0; i < 8; i++) await tools.clock__get_time.handler({ zone: "UTC" });
+  await tools.clock__get_time.handler({ zone: "UTC", [SHOW_VIEW]: true });
+  assert.equal(run.mcpApps.filter((card) => card.quiet).length, 6);
+  assert.equal(run.mcpApps.filter((card) => !card.quiet).length, 2);
+});
+
+test("both hosts decide quiet cards by the same cases", () => {
+  const spec = JSON.parse(readFileSync(new URL("../../contracts/mcp-app-view-v1.json", import.meta.url), "utf8"));
+  assert.equal(spec.argument, SHOW_VIEW);
+  for (const { name, annotations, show, quiet } of spec.cases) assert.equal(quietView({ name, annotations }, show), quiet, `${name} ${JSON.stringify({ annotations, show })}`);
+});
+
 test("parallel calls of the same tool each get their own card with their own result", async (t) => {
   const { ws, calls, turn, discovered } = setup(t);
   await discovered();
@@ -306,7 +332,8 @@ test("a view's policy keeps only the https origins it declared, and the model's 
   assert.deepEqual(csp.connectDomains, ["https://api.example.com", "wss://live.example.com"]);
   assert.deepEqual(csp.resourceDomains, ["https://*.cdn.example.com"]);
   assert.match(csp.header, /connect-src https:\/\/api\.example\.com wss:\/\/live\.example\.com;/);
-  assert.match(csp.header, /script-src 'unsafe-inline' https:\/\/\*\.cdn\.example\.com;/);
+  assert.match(csp.header, /script-src 'unsafe-inline' 'unsafe-eval' blob: https:\/\/\*\.cdn\.example\.com;/);
+  assert.match(csp.header, /worker-src blob: https:\/\/\*\.cdn\.example\.com;/, "map and 3D libraries can start their workers");
   assert.match(csp.header, /frame-src 'none'/);
   assert.match(viewCsp(undefined).header, /connect-src 'none'/);
   assert.equal(resultText({ content: [], structuredContent: { a: 1 }, _meta: { secret: 1 } }), '{"a":1}');

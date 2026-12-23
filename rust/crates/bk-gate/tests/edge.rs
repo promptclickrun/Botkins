@@ -159,7 +159,7 @@ fn serve(
 }
 
 fn request_follow(chat: &str) -> Value {
-    json!([{"epoch": "e", "have": {}, "watch": [chat], "wait": 0, "text": "chunks", "chatSummaries": "delta", "chatPages": "delta", "runSummaries": "delta", "runSteps": "delta"}])
+    json!([{"epoch": "e", "have": {}, "watch": [chat], "appends": {}, "wait": 0, "text": "chunks", "chatSummaries": "delta", "chatPages": "delta", "runSummaries": "delta", "runSteps": "delta"}])
 }
 
 fn pieces_of(standin: &Standin, call: u64) -> usize {

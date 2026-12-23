@@ -119,7 +119,15 @@ impl TurnEngine {
             }
         }
         checkpoint.drop_field("eventId");
-        turn.change_run(&mut ws.write(), |run| run.extra.put("recovery", checkpoint));
+        checkpoint.put(crate::cut_off::SEEN, now_ms());
+        turn.change_run(&mut ws.write(), |run| {
+            // A command in the background goes on beside another try of the same turn.
+            run.extra.list_mut(crate::cut_off::OPEN_CALLS).retain(|call| call.truthy("left"));
+            if run.extra.list(crate::cut_off::OPEN_CALLS).is_empty() {
+                run.extra.shift_remove(crate::cut_off::OPEN_CALLS);
+            }
+            run.extra.put("recovery", checkpoint);
+        });
 
         let prompt = self.told_prompt(ws, turn, session, bot, input.text("prompt").unwrap_or_default(), note, recovering);
         input.put("prompt", prompt);
@@ -170,6 +178,10 @@ impl TurnEngine {
         }
         if checkpoint.truthy("waitingShells") {
             told.push("The reply was waiting for background work. A launch receipt is not completion. Verify the existing job and its output before taking further action.".into());
+        }
+        for job in checkpoint.list(crate::cut_off::ENDED_JOBS) {
+            let (label, output) = (job.text("label").unwrap_or("a command"), job.text("output").unwrap_or_default());
+            told.push(format!("This background work has ended. Do not start it again: {label}\n{output}"));
         }
         if !draft.is_empty() {
             told.push(format!("Earlier partial reply:\n{draft}"));
@@ -333,6 +345,14 @@ impl TurnEngine {
                 }
             }
             "session.goal" => self.goal_moved(ws, turn, data),
+            // The harness says it before the call's own receipt, so the call is never seen as done in between.
+            "job.left_running" => {
+                turn.change_run(&mut ws.write(), |run| crate::cut_off::note_left_running(run, data.text("toolCallId").unwrap_or_default()));
+            }
+            "job.ended" => {
+                let output = ws.scrub(data.at("result").text("content").unwrap_or_default());
+                turn.change_run(&mut ws.write(), |run| crate::cut_off::note_ended(run, data.text("toolCallId").unwrap_or_default(), &output));
+            }
             _ => self.write_activity(ws, turn, open, kind, data, agent),
         }
         if kind == "session.background_wait" || kind == "session.background_resumed" {
@@ -342,6 +362,12 @@ impl TurnEngine {
                     run.extra.object_mut("recovery").set("waitingShells", (kind == "session.background_wait").then_some(true));
                 }
             });
+        }
+        // What a call does can outlast this process, so its start is saved now and not with the next changes: a start that
+        // finds nothing of it would go on as if the call had never been made.
+        if kind == "tool.execution_start" && !ws.policy().only_reads(data.text("toolName").unwrap_or_default()) {
+            let ws = ws.clone();
+            tokio::spawn(async move { ws.store().settle().await });
         }
         static STOPPABLE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^(?:subagent\.|tool\.(?:execution_(?:start|complete)|backgrounded)|task\.)").expect("a fixed pattern"));
@@ -485,7 +511,9 @@ impl TurnEngine {
         }
         turn.change_run(state, |run| {
             if run.extra.at("recovery").is_object() && (always || !draft.is_empty()) {
-                run.extra.object_mut("recovery").put("draft", draft);
+                let recovery = run.extra.object_mut("recovery");
+                recovery.put("draft", draft);
+                recovery.put(crate::cut_off::SEEN, now_ms());
             }
         });
     }

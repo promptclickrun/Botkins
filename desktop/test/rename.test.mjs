@@ -66,6 +66,20 @@ test("someone new gets a Botkins folder; tests name their own", (t) => {
   assert.equal(existsSync(join(appData, "Botkins")), false, "choosing a folder creates nothing");
 });
 
+test("the app's own folder is no trial's, also when BOTKINS_DATA_DIR names it", (t) => {
+  // `open` passes the caller's environment on, so a script can start the installed app this way by accident.
+  const appData = folder(t);
+  const own = join(appData, "Botkins");
+  assert.deepEqual(dataHome({ appData, override: own }), { dir: own, from: "botkins" }, "before the folder is there");
+  mkdirSync(join(own, "data"), { recursive: true });
+  symlinkSync(own, join(appData, "link"));
+  for (const name of [own, own + "/", join(own, "data", ".."), join(appData, "link")]) assert.deepEqual(dataHome({ appData, override: name }), { dir: own, from: "botkins" }, name);
+  assert.equal(dataHome({ appData, override: join(own, "data") }).from, "override", "a folder inside it is another one");
+  const earlier = folder(t);
+  const { root } = earlierFolder(earlier);
+  assert.deepEqual(dataHome({ appData: earlier, override: root }), { dir: root, from: "earlier" });
+});
+
 test("an earlier folder can be opened through Botkins while saved paths still work", (t) => {
   const appData = folder(t);
   const { root, files } = earlierFolder(appData);
@@ -162,7 +176,7 @@ test("an earlier folder that could not be linked is used where it is, with every
   assert.equal(join(ws.dir, "files", "pip"), join(appData, LEGACY_NAME, "data", "files", "pip"));
 
   // An appearance saved before themes keeps its look: the light preset decides.
-  assert.deepEqual(ws.state.settings.appearance, { theme: "dark", colorTheme: "fern", themePicked: true, darkColorTheme: null, backdrop: "clean", thinkingStyle: "coast", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "#336699", agentMessages: "canvas", agentBubble: "theme", avatarAnimations: true, lightBackground: "sage", darkBackground: "forest" });
+  assert.deepEqual(ws.state.settings.appearance, { theme: "dark", colorTheme: "fern", themePicked: true, darkColorTheme: null, backdrop: "clean", thinkingStyle: "bands", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "#336699", agentMessages: "canvas", agentBubble: "theme", avatarAnimations: true, lightBackground: "sage", darkBackground: "forest" });
 });
 
 test("the folder is chosen by which one holds a workspace", (t) => {

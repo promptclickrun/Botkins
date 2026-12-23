@@ -49,6 +49,7 @@ fn the_small_functions_and_words_are_the_javascripts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "iMessage and Mail are only on a Mac, and these answers hold its local times; feature.rs tests the refusal elsewhere")]
 async fn imessage_tools_start_what_the_javascript_starts_and_answer_what_it_answers() {
     let file = golden("mac_imsg");
     let list = cases(&file, "cases");
@@ -70,6 +71,7 @@ async fn imessage_tools_start_what_the_javascript_starts_and_answer_what_it_answ
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "iMessage and Mail are only on a Mac, and these answers hold its local times; feature.rs tests the refusal elsewhere")]
 async fn mail_tools_run_what_the_javascript_runs_and_answer_what_it_answers() {
     let file = golden("mac_mail");
     let imsg = golden("mac_imsg");

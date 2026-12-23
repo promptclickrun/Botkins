@@ -153,6 +153,10 @@ export class BotkinsSession extends OpenCodeSession {
     this.reusedWarm = false;
     this.serverRunning = null;
     this.sendTiming = null;
+    // Commands steering moved to the background this turn, by shell id, each with what waits for its end.
+    this.movedShells = new Map();
+    this.movedReceipts = new Map();
+    this.endingShells = null;
   }
   emit(type, data, id, agentId) {
     const field = type === "assistant.message_delta" ? "deltaContent" : type === "tool.shell_output" ? "text" : null;
@@ -310,6 +314,11 @@ export class BotkinsSession extends OpenCodeSession {
   }
   async finishExecution(turn) {
     if (turn.ended || this.turn !== turn) return;
+    // Stop is ending a moved command, whose receipt wakes the session: interrupt() finishes the turn.
+    if (this.endingShells) {
+      turn.waitingForShell = true;
+      return;
+    }
     // A shell can outlive one model execution. Keep its send, bridge and original
     // deadline while a result is owed, without holding a finished server launch.
     if (!turn.goal && !this.stopRequested && !this.closed && turn.stopReason !== "interrupted" &&
@@ -394,8 +403,82 @@ export class BotkinsSession extends OpenCodeSession {
       } else if (generation && entry.owner === this && this.provider.registry.get(sessionId) === entry) {
         await this.interruptGeneration(api, path, turn, generation);
       }
+      void this.releaseShells(turn);
     }
     return true;
+  }
+  /** This turn's native shell calls the engine still waits on while an accepted steer is unread. */
+  shellsHoldingSteer(turn) {
+    if (this.turn !== turn || turn.ended || turn.interrupted || !turn.steerIds?.size || this.stopRequested || this.closed || this.endingShells) return [];
+    return [...this.tools.values()].filter((tool) => tool.name === "shell" && tool.shellId && !tool.done);
+  }
+  /**
+   * The model reads a steer only when its running tools return, so a long command would hold it.
+   * The engine moves the command to the background: it keeps running, the steer is read now, and the
+   * result arrives later in this turn, as for a command whose time ran out. Other tools aren't touched.
+   * The engine gives the same empty answer when the command isn't registered yet, so this asks
+   * again, less and less often, until the command has moved or the steer is read.
+   */
+  async releaseShells(turn) {
+    const run = (turn.releasingShells = {});
+    let failed = false;
+    for (let wait = 100; turn.releasingShells === run; wait *= 2) {
+      const held = this.shellsHoldingSteer(turn);
+      if (!held.length) return;
+      // Noted before the request, so a Stop that races it still ends the command.
+      for (const { shellId } of held) if (!this.movedShells.has(shellId)) this.movedShells.set(shellId, null);
+      try {
+        const api = await this.provider.serverIfRunning();
+        if (!api) return;
+        await api.post(`/api/session/${this.sessionId}/background`, undefined, undefined, 2000);
+      } catch (error) {
+        // The steer is accepted either way: at worst it is read when the command ends.
+        if (!failed) console.warn("Could not move a command to the background for steering:", this.scrubOutput(error.message));
+        failed = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait).unref?.());
+    }
+  }
+  /**
+   * Ends the commands that steering moved to the background. The engine's interrupt no longer reaches
+   * them. Each one's end wakes the session, so this waits for that receipt: the interrupt that
+   * follows then also ends the reply it started. True when there was a command to end.
+   */
+  endMovedShells() {
+    if (this.endingShells || !this.movedShells.size) return this.endingShells ?? Promise.resolve(false);
+    const ending = (async () => {
+      const api = await this.provider.serverIfRunning();
+      if (!api) return false;
+      const ended = [...this.movedShells.keys()].map((id) => new Promise((resolve) => this.movedShells.set(id, resolve)));
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(resolve, 2000); });
+      for (const id of this.movedShells.keys()) {
+        api.delete("/api/shell/" + encodeURIComponent(id), this.location)
+          .catch((error) => console.warn("Could not stop a command:", this.scrubOutput(error.message)));
+      }
+      await Promise.race([Promise.all(ended), late]);
+      clearTimeout(timer);
+      this.movedShells.clear();
+      return true;
+    })().finally(() => { this.endingShells = null; });
+    return (this.endingShells = ending);
+  }
+  /** A moved command is over once its call or its background receipt says so. */
+  movedShellEvent(type, data) {
+    if (!this.movedShells.size || data?.sessionID !== this.sessionId) return;
+    let id;
+    if (type === "session.tool.failed" || (type === "session.tool.success" && data.metadata?.status !== "running")) id = this.tools.get(data.id)?.shellId;
+    else if (type === "session.inbox.enqueued" && data.item?.payload?.metadata?.source === "shell") {
+      id = data.item.payload.metadata.shellID;
+      // An idle session starts on the receipt only after this event. Interrupt it once it has.
+      if (this.movedShells.get(id) && (!this.turn || this.turn.ended || this.turn.waitingForShell)) {
+        this.movedReceipts.set(data.inboxID, id);
+        return;
+      }
+    } else if (type === "session.inbox.delivered") id = this.movedReceipts.get(data.inboxID);
+    if (!id || !this.movedShells.has(id)) return;
+    this.movedShells.get(id)?.();
+    this.movedShells.delete(id);
   }
   // Only interrupt the request active before admission. A later one may already include the steer.
   async interruptGeneration(api, path, turn, generation) {
@@ -500,6 +583,12 @@ export class BotkinsSession extends OpenCodeSession {
     if (turn?.goal) {
       try { await this.endGoal(); }
       catch (error) { console.warn("Pausing the interrupted goal:", this.scrubOutput(error.message)); }
+    }
+    if (this.movedShells.size) {
+      await this.cancelSteers();
+      await this.endMovedShells();
+      // Never interrupt a turn that began since.
+      if (this.turn !== turn) return;
     }
     await Promise.all([this.cancelSteers(), super.interrupt()]);
     // Interrupting an idle session (waiting for a background task) sends no ending event.
@@ -1094,6 +1183,8 @@ export class BotkinsSession extends OpenCodeSession {
     this.cacheReady = false;
     // A split reported for a request whose step never ended (a stopped turn) can't price this turn's.
     this.reportedCacheWrites = [];
+    this.movedShells.clear();
+    this.movedReceipts.clear();
     let steeringTurn;
     try {
       const reply = await super.send(message, timeoutMs, deliver => {
@@ -1106,6 +1197,8 @@ export class BotkinsSession extends OpenCodeSession {
     } catch (error) {
       this.provider.compute?.cancelSession(this.appliedEnv?.BOTKINS_EXEC_TOKEN);
       this.endNativeJobs();
+      // The turn failed while a command steering moved was still running: nothing goes on without it.
+      if (await this.endMovedShells()) await super.interrupt();
       error.message = scrubText(this, error.message);
       throw error;
     } finally {
@@ -1170,6 +1263,7 @@ export class BotkinsSession extends OpenCodeSession {
   received(event) {
     const { type, data } = event;
     const turn = this.turn;
+    this.movedShellEvent(type, data);
     if (type === "session.execution.interrupted" && turn?.preempting && data.sessionID === this.sessionId &&
         data.reason === "user" && !turn.interrupted && !this.stopRequested && !this.closed) {
       // The host keeps one turn. The engine ends only its superseded answer before resuming.
@@ -1226,7 +1320,10 @@ export class BotkinsSession extends OpenCodeSession {
     if (type === "session.tool.failed" && data?.id) this.failedCalls.add(data.id);
     if (type === "session.tool.called" && data?.name === "subagent") event = { type, data: { ...data, name: "task", input: { ...data.input, subagent_type: data.input?.agent } } };
     else if (type === "session.tool.input.started" && data?.name === "subagent") event = { type, data: { ...data, name: "task" } };
-    return super.received(event);
+    // A command that starts with a steer already waiting (after its approval, say) would hold it too.
+    const starts = type === "session.tool.progress" && data?.metadata?.shellID && this.tools.get(data.id)?.shellId !== data.metadata.shellID;
+    super.received(event);
+    if (starts && turn) void this.releaseShells(turn);
   }
 }
 

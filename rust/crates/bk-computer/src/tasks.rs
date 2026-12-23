@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// Takes a correction of the owner for the display that is being controlled. Gives whether it was taken.
-pub type Corrects = Arc<dyn Fn(String) -> BoxFuture<Result<bool>> + Send + Sync>;
+pub use bk_core::Corrects;
 
 /// Whether the person set a model of its own for computer control, or real-time control.
 pub fn uses_computer_model(settings: &Value) -> bool {
@@ -349,6 +349,7 @@ impl ComputerTasks {
                 *current = None;
             }
         }
+        (computer.neighbours.corrects)(turn, None);
         let _ = owner.done.send(true);
         outcome
     }
@@ -489,7 +490,7 @@ impl ComputerTasks {
                     })
                 };
                 active(None)?;
-                (neighbours.corrects)(&turn, computer.sessions_corrector(&ws, &turn));
+                (neighbours.corrects)(&turn, Some(computer.sessions_corrector(&ws, &turn)));
 
                 let result: Value = if !live {
                     let consent = ws

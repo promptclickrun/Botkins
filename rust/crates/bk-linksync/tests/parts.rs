@@ -7,7 +7,13 @@ use std::sync::Arc;
 
 use bk_base::{Value, json};
 use bk_core::Following;
-use bk_linksync::{inbox::Inbox, parts::Parts};
+use bk_linksync::{
+    inbox::Inbox,
+    parts::Parts,
+    side::{Principal, Side},
+    views::{Look, Views, compact_run},
+};
+use bk_team::filter::owner_parts;
 use common::{
     Desk, build, fresh,
     host::{Host, says, start},
@@ -57,6 +63,35 @@ async fn compare(kept: &mut Parts, following: &mut Following, host: &Host, desk:
     }
 }
 
+/// What the owner's device without admin mode, and one with it that follows thoughts apart, are sent of the parts. It is what
+/// the rules of the team give of all of them.
+fn compare_cuts(views: &mut Views, parts: &mut Parts, desk: &Desk, watching: &[&str], after: &str) {
+    let watching: Vec<String> = watching.iter().map(|id| (*id).to_owned()).collect();
+    let mut all = parts.values.clone();
+    all.extend(parts.watched.clone());
+    let all = Value::Object(all);
+    let records = parts.space_records().map(<[Value]>::to_vec);
+    for admin in [false, true] {
+        let principal = Principal::owner(admin);
+        let look = Look { principal: &principal, watching: &watching, reasoning_watch: &[], quiet: false, reasoning: admin, light: false };
+        let mut expected = all.clone();
+        if !admin {
+            desk.with_extra(records.as_deref(), "owner", &mut |extra| expected = owner_parts(&all, &desk.team(), extra));
+        }
+        let names = parts.names(&watching);
+        let view = views.cut(parts, desk, &look).expect("a cut");
+        for name in names {
+            let wanted = expected.get(&name).map(|value| if admin && name.starts_with("run:") { compact_run(value, false) } else { value.clone() });
+            let wanted = wanted.map(|value| serde_json::from_str::<Value>(&bk_base::js::stringify(&value)).unwrap());
+            let got = view.parts.get(&name).map(|part| serde_json::from_str::<Value>(&part.json).unwrap());
+            assert_eq!(got, wanted, "{name}, admin mode {admin}, after {after}");
+        }
+        // The rows that are told of by their changes are the ones of the list.
+        let chats = &view.parts["chats"];
+        assert_eq!(*chats.json, *chats.chats().expect("its rows").whole());
+    }
+}
+
 fn delta(message: &str, text: &str) -> (&'static str, Value) {
     ("assistant.message_delta", json!({"messageId": message, "deltaContent": text}))
 }
@@ -95,6 +130,7 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
         let desk = Desk::default();
         let mut following = host.ws.notices.follow();
         let mut kept = Parts::new("e".into(), Inbox::load(host.ws.store()).unwrap());
+        let mut views = Views::default();
         let mut random = Random(seed);
         compare(&mut kept, &mut following, &host, &desk, &["a"], "the start").await;
         for step in 0..90 {
@@ -110,6 +146,11 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
                 7 if there => {
                     let mut state = host.ws.write();
                     let chat = state.chat_mut(id).unwrap();
+                    // Somebody else's chat, which the owner sees nothing of.
+                    match random.below(4) {
+                        0 => chat.extra.insert("createdBy".into(), "m1".into()),
+                        _ => chat.extra.shift_remove("createdBy"),
+                    };
                     chat.title = Some(format!("Title {step}"));
                     chat.pinned = Some(random.below(2) == 0);
                 }
@@ -145,10 +186,13 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
                     state.bot_mut("ada").unwrap().name = format!("Ada {step}");
                 }
                 12 if there && random.below(3) == 0 => drop(host.engine.delete_chat(&host.ws, id).await),
-                13 => desk.change(json!({"members": [], "groups": [], "roles": [], "chats": {id: ["m1"]}})),
+                13 => desk.change(json!({"members": [], "groups": [], "roles": [], "chats": {id: ["m1"]},
+                    "views": {"owner": {"chatSections": {"list": [{"id": "s1", "name": "Garden"}], "of": {id: "s1"}}, "messagePins": {id: [{"index": 0}]}}}})),
                 _ => tokio::time::sleep(std::time::Duration::from_millis(3)).await,
             }
-            compare(&mut kept, &mut following, &host, &desk, &watching, &format!("step {step} ({what} on {id}) of seed {seed}")).await;
+            let after = format!("step {step} ({what} on {id}) of seed {seed}");
+            compare(&mut kept, &mut following, &host, &desk, &watching, &after).await;
+            compare_cuts(&mut views, &mut kept, &desk, &watching, &after);
         }
         gate.add_permits(1000);
         host.quiet().await;

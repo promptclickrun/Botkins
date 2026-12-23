@@ -121,8 +121,8 @@ fn chromium_flags_and_finding_a_browser_answer_as_the_javascript_host_does() {
             }
             other => panic!("unknown chromium case {other}"),
         };
-        if input["platform"] == "win32" && matches!(case["fn"].as_str(), Some("candidates" | "findChromiumExecutable")) {
-            // The generator ran where `join` uses `/`; Windows joins with `\`. Everything else is the same.
+        if (cfg!(windows) || input["platform"] == "win32") && matches!(case["fn"].as_str(), Some("candidates" | "findChromiumExecutable")) {
+            // `join` uses the separator of the system it runs on, which may not be the one the answers were recorded on.
             let flat = |value: &Value| serde_json::from_str::<Value>(&value.to_string().replace("\\\\", "/")).unwrap_or(Value::Null);
             same("chromium", case, flat(&got), &flat(want));
             continue;

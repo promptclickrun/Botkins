@@ -1,5 +1,32 @@
 export type WorkKey = "todos" | "panes" | "agents" | "pr" | "activity" | "queue" | "more";
 export type WorkAction = { key: WorkKey; label: string; symbol: string; value: string };
+/** The chat's own buttons in the native bar. */
+export type ChatKey = "call" | "model" | "menu";
+/** A button of the native bar, which takes strings only. */
+export type BarButton = {
+  key: WorkKey | ChatKey; label: string; symbol: string; value: string;
+  /** At the end of the bar, where UIKit never overflows it. */
+  pinned?: "yes";
+  /** A call is on: the button is red. */
+  live?: "yes";
+  image?: string;
+  /** The image takes the bar's ink, as a symbol does. */
+  template?: "yes";
+  hint?: string;
+};
+
+export const callLabel = (active: boolean) => (active ? "End voice call" : "Start voice call");
+export const modelLabel = (model: { name: string; effort?: string }) => "Model, " + model.name + (model.effort ? ", " + model.effort : "");
+
+/** The call, the model, then Menu, under the work. Menu is always last, so it stays put as the others come and go. */
+export function chatButtons({ call, model }: { call?: { active: boolean }; model?: { name: string; effort?: string } }) {
+  const items: BarButton[] = [];
+  const add = (key: ChatKey, label: string, symbol: string, extra?: Partial<BarButton>) => items.push({ key, label, symbol, value: "", pinned: "yes", ...extra });
+  if (call) add("call", callLabel(call.active), call.active ? "phone.down.fill" : "phone", call.active ? { live: "yes" } : undefined);
+  if (model) add("model", modelLabel(model), "sparkles", { hint: "Changes the model and thinking" });
+  add("menu", "Menu", "line.3.horizontal");
+  return items;
+}
 
 export type WorkOverflow = { todos: boolean; agents: boolean };
 export type TodoSize = "icon" | "count" | "full";
@@ -7,11 +34,13 @@ export type TodoSize = "icon" | "count" | "full";
 /** A rail inset is not proof that UIKit accepted the actions. A covered sheet or a
  * bridge without the native control must not take shortcuts away from the chat. */
 export function workPlacement(input: {
-  duo: boolean; tablet: boolean; active: boolean; sheet: boolean; rail: boolean; ready: boolean;
+  duo: boolean; tablet: boolean; active: boolean; docked?: boolean; sheet: boolean; rail: boolean; ready: boolean;
 }) {
   const bar = input.duo && input.active && !input.sheet;
   const native = bar && input.rail && input.ready;
-  return { bar, native, header: input.active && !native, agents: input.active && !native && (input.duo || input.tablet) };
+  // A docked call puts the work away, but not the bar: its own buttons stay where they are.
+  const work = input.active && !input.docked;
+  return { bar, native, header: work && !native, agents: work && !native && (input.duo || input.tablet) };
 }
 
 export function todoWidth(size: TodoSize, fraction: string) {
@@ -38,10 +67,10 @@ export function workActions(state: {
 }) {
   const items: WorkAction[] = [];
   const add = (key: WorkKey, label: string, symbol: string, value: string) => items.push({ key, label, symbol, value });
+  if (state.activity !== undefined) add("activity", `Activity ${state.activity}`.trim(), "waveform.path.ecg", state.activity);
   if (state.todos) add("todos", `Todos ${state.todos}`, "checklist", state.todos);
   if (state.panes) add("panes", `Side panes, ${state.panes}`, "rectangle.righthalf.inset.filled", String(state.panes));
   if (state.agents) add("agents", `Agents, ${state.agents}`, "person.2", state.agents);
-  if (state.activity !== undefined) add("activity", `Activity ${state.activity}`.trim(), "waveform.path.ecg", state.activity);
   if (state.pulls) add("pr", `Pull requests, ${state.pulls}`, "arrow.triangle.pull", String(state.pulls));
   if (state.queued) add("queue", `Queued messages, ${state.queued}`, "text.line.last.and.arrowtriangle.forward", String(state.queued));
   return items;
@@ -49,10 +78,12 @@ export function workActions(state: {
 
 /** Budget the ellipsis as a full button. Until UIKit accepts the group, the
  * header still owns Todos, Agents and Side panes and offers the rest in Chat work. */
-export function workMenu(items: WorkAction[], slots: number, native: boolean) {
-  const direct = items.length <= slots ? items.length : Math.max(0, slots - 1);
+export function workMenu(items: WorkAction[], slots: number, native: boolean, pinned = 0) {
+  // The chat's own buttons come out of the same room. Work keeps one place, for More.
+  const room = slots && Math.max(1, slots - pinned);
+  const direct = items.length <= room ? items.length : Math.max(0, room - 1);
   const overflow = items.slice(direct);
-  const buttons = !slots ? [] : !overflow.length ? items : [
+  const buttons = !room ? [] : !overflow.length ? items : [
     ...items.slice(0, direct),
     { key: "more" as const, label: "More chat work", symbol: "ellipsis", value: String(overflow.length) },
   ];

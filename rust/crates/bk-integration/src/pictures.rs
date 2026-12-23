@@ -137,7 +137,7 @@ mod tests {
             assert!(accepts("one", &alias));
             assert!(!accepts("two", &alias));
         }
-        let path = picture.canonicalize().unwrap();
+        let path = bk_base::os::realpath(&picture).unwrap();
         assert_eq!(cards.artifacts.ids_at(path.to_str().unwrap()).len(), 1);
     }
 }

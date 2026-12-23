@@ -49,6 +49,16 @@ Once a tool call starts, an approval is pending or the stream has changed, Botki
 that step alone. A declined interrupt leaves the correction in the inbox for the next step.
 Stop still cancels undelivered corrections.
 
+A running shell command doesn't hold a correction. Botkins asks the engine to move it to the
+background (`POST /api/session/<id>/background`). The command keeps running, the model reads the
+correction at once, and the result arrives later in the same turn. The engine gives the same
+empty answer when the command isn't registered yet, so Botkins asks again until the command has
+moved or the correction is read. A command that starts while a correction waits, for example
+after its approval, moves too. Other tools and open approvals aren't touched.
+
+The engine's interrupt doesn't reach a moved command, and the end of that command wakes the
+session. So Stop ends the command first, waits for its receipt, and then interrupts.
+
 Accepted steering releases inline teammate and subagent waits when the chat supports late
 results. If it arrives during helper selection, the call skips the wait after setup. Helpers
 keep working and report back once. Later calls wait normally. A queued message does not release waits.
@@ -60,7 +70,7 @@ from steering to the next corrected model request.
 A command can outlive the reply that started it. When the reply ends and such a command still
 runs, the harness keeps the turn open if a result is owed:
 
-- a foreground command moved to the background when its time ran out;
+- a foreground command moved to the background when its time ran out or a correction arrived;
 - the plan has open steps;
 - the reply is empty or `[SILENT]`, or it names the next step;
 - the reply says it is waiting for the command ("Waiting on the full suite", "The tests are
@@ -72,8 +82,17 @@ that reply. There is no time limit. Stop ends the wait. A question to the person
 The last rule reads words on purpose. The engine knows only that a command is running, and a test
 suite and a dev server look the same to it. Holding every task with a running command would never
 end for a server the person wanted left on. So the reply must name work that ends, such as tests,
-a build or an install. A server, a helper or a person doesn't count. Neither does CI, unless one
-of the running commands watches it (`gh`, `glab`, `curl`, `ssh` or a `sleep` loop).
+a build or an install. A server, a helper or a person doesn't count. Three rules read the running
+commands too:
+
+- *Watchers.* Tests in watch mode don't count, and nothing counts while every running command
+  watches files (`--watch`, `test:watch`, `cargo watch`, `tsc -w`, `nodemon`). A suite that runs
+  beside a watcher still holds the turn until the suite is answered.
+- *Remote work.* CI, a pull request or a deployment counts only while a running command follows it:
+  `gh`, `glab`, `ssh`, or `curl` to an `https:` address. `gh pr checks --watch` ends by itself, so
+  it is not a watcher.
+- *Checks.* "The checks" are a pull request's, unless the reply calls them local or a running
+  command is a check, a lint or a typecheck. "The CI checks" are always remote.
 
 Every host must decide the same way. `awaitsCommand` in `keep-moving.mjs` holds the words, and
 `contracts/command-wait-v1.json` holds golden cases for it. The wait applies to the default engine.

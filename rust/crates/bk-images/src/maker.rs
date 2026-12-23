@@ -613,10 +613,14 @@ impl ImageMaker {
             if !Path::new(given).is_absolute() {
                 return Err(Error::new("Give each picture's absolute path."));
             }
+            let elsewhere = || Error::new(format!("Only pictures from this chat or your own folders can be sent to the image provider: {given}"));
+            if reaches_out(given, &roots) {
+                return Err(elsewhere());
+            }
             let path = bk_base::os::realpath(given).map_err(|_| Error::new(format!("There is no picture at {given}.")))?;
             let inside = roots.iter().any(|root| path.starts_with(root));
             if !inside && !self.seams.pictures.recorded_in(&chat.id, &path) {
-                return Err(Error::new(format!("Only pictures from this chat or your own folders can be sent to the image provider: {given}")));
+                return Err(elsewhere());
             }
             let big = || Error::new(format!("A picture to change is a file of at most 20 MB: {given}"));
             let info = std::fs::metadata(&path).map_err(|_| big())?;
@@ -693,6 +697,17 @@ impl ImageMaker {
         });
         Ok(json!({"ok": true}))
     }
+}
+
+/// Whether a path names another computer or a device on which the bot has no folder. Windows goes there, and signs in,
+/// only to say what is there, so such a path is refused without a look.
+fn reaches_out(given: &str, roots: &[PathBuf]) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let path = bk_base::os::without_verbatim(PathBuf::from(given.replace('/', "\\")));
+    let top = |path: &Path| path.components().next().map(|top| top.as_os_str().to_ascii_lowercase());
+    path.as_os_str().to_string_lossy().starts_with(r"\\") && !roots.iter().any(|root| top(root) == top(&path))
 }
 
 /// Marks every item still "working" as interrupted.

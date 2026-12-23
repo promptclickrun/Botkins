@@ -334,6 +334,8 @@ mod download {
             assert_eq!(std::fs::read(dest.join("LICENSE-serve-sim")).expect("a license"), b"serve-sim license");
             assert_eq!(std::fs::read(dest.join("LICENSE-expo-device-hub")).expect("a license"), b"hub license");
             assert!(!dest.join("bin/other-thing").exists() && !dest.join("package.json").exists(), "something that was not asked for was unpacked");
+            // Windows needs a privilege to make a link, and this helper runs only on a Mac: the framework's link is not made there.
+            #[cfg(unix)]
             assert_eq!(std::fs::read_link(dest.join("bin/LiveKitWebRTC.framework/Current")).expect("a link"), Path::new("Versions/A"));
         });
     }

@@ -437,7 +437,8 @@ const long = (n, c = "a") => c.repeat(n);
 // ── Himalaya Mail ───────────────────────────────────────────────────────────────────────────────
 {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "bk-secure-mail-")));
-  const unfill = (value) => JSON.parse(JSON.stringify(value ?? null).split(dataDir).join("@data"));
+  // A Windows path is written with each backslash doubled inside the JSON text.
+  const unfill = (value) => JSON.parse(JSON.stringify(value ?? null).split(JSON.stringify(dataDir).slice(1, -1)).join("@data"));
   const inputs = [
     { provider: "gmail", email: "ann@gmail.com" }, { provider: "gmail", email: " ann@gmail.com ", username: " ann " }, { provider: "icloud", email: "ann@icloud.com" },
     { provider: "fastmail", email: "ann@fastmail.com" }, { provider: "yahoo", email: "ann@yahoo.com" }, { provider: "posteo", email: "ann@posteo.de" }, { provider: "proton", email: "ann@proton.me" },

@@ -257,7 +257,8 @@ pub fn member_in_chat(team: &Value, chat: &Value, person: &str) -> bool {
 }
 
 fn is_mark_read_only(patch: D) -> bool {
-    patch.obj().is_some_and(|fields| fields.len() == 1 && fields.get("unread") == Some(&Value::Bool(false)))
+    // Marking a chat or its updates seen asks for no more than seeing the chat.
+    patch.obj().is_some_and(|fields| fields.len() == 1 && (fields.get("unread") == Some(&Value::Bool(false)) || fields.contains_key("updatesSeenAt")))
 }
 
 fn is_member_view_prefs_only(patch: D) -> bool {

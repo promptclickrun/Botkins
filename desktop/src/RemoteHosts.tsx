@@ -496,10 +496,12 @@ function MoreMenu({ host, busy, rename, forget }: { host: RemoteHost; busy: bool
       </button>
       {open && createPortal(
         <div ref={menuRef} className="host-menu" role="menu" aria-label={"More for " + host.name} style={place}>
-          <button type="button" role="menuitem" onClick={pick(rename)}>
-            <Pencil size={15} aria-hidden="true" />
-            <span>Rename</span>
-          </button>
+          {host.state !== "locked" && (
+            <button type="button" role="menuitem" onClick={pick(rename)}>
+              <Pencil size={15} aria-hidden="true" />
+              <span>Rename</span>
+            </button>
+          )}
           <button type="button" role="menuitem" className="danger" aria-label={(host.member ? "Remove " : "Unpair ") + host.name} onClick={pick(forget)}>
             <Trash2 size={15} aria-hidden="true" />
             <span>{host.member ? "Remove from this computer" : "Unpair"}</span>
@@ -593,7 +595,8 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
   const localBots = unified ? state.bots.filter((b) => !b.hostId || b.hostId === "local").length : state.bots.length;
   const row = (host: RemoteHost) => {
     const included = host.included !== false;
-    const statusText = (host.current || (unified && included)) && host.state ? STATES[host.state] : "";
+    const locked = host.state === "locked";
+    const statusText = locked ? "Locked. Your keychain can't open this pairing right now." : (host.current || (unified && included)) && host.state ? STATES[host.state] : "";
     return (
       <div className="set-row host-row" key={host.id}>
         <span className={"host-row-glyph " + (host.member ? "team" : "computer")} aria-hidden="true">
@@ -612,7 +615,7 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
             {[
               host.member ? "Member" + (host.team && host.team !== host.name ? " · on " + host.name : "") : "",
               statusText,
-              unified && !included ? "Excluded from unified view" : "",
+              unified && !included && !locked ? "Excluded from unified view" : "",
               !host.member && !statusText && (!unified || included) ? pairedLabel(host.addedAt) : "",
             ]
               .filter(Boolean)
@@ -620,7 +623,11 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
           </small>
         </div>
         <div className="set-control">
-          {unified ? (
+          {locked ? (
+            <button type="button" className="set-button" disabled={busy} aria-label={"Try " + rowName(host) + " again"} onClick={() => void run(() => api.setUnifiedHostIncluded(host.id, true))}>
+              Try again
+            </button>
+          ) : unified ? (
             <>
               <Switch
                 checked={included}

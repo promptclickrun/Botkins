@@ -11,8 +11,9 @@ use std::{
     sync::Arc,
 };
 
-use bk_base::{Json, Map, Value, js};
-use bk_linkextras::{Part, light_run};
+use bk_base::{Json, JsonMut, Map, Value, js};
+use bk_core::OWNER;
+use bk_linkextras::{ChatRow, ChatRows, Part, light_run};
 use bk_team::filter::{Extra, filter_parts, owner_approval_chats, owner_parts};
 use indexmap::IndexMap;
 
@@ -134,21 +135,43 @@ impl Views {
         if view.stamp == stamp && (look.quiet || view.live_rev == parts.live_rev) {
             return Some(view);
         }
+        if principal.is_admin() {
+            whole(view, parts, look, view.stamp == stamp);
+            view.stamp = stamp;
+            view.live_rev = parts.live_rev;
+            return Some(view);
+        }
         let mut waiting: Vec<String> = owner_approval_chats(parts.values.get("live")).into_iter().collect();
         waiting.sort();
         // Only text was added since: every other part is cut as it was. Unless the chats that wait
         // for the owner changed too, which both cuts list.
         let live_only = view.stamp == stamp && view.waiting == waiting;
-        let raw = raw(parts, principal, &waiting, live_only);
-        let values = if principal.is_admin() { raw.clone() } else { cut(parts, side, principal, &raw) };
+        let team = side.team();
+        let raw = raw(parts, principal, &team, &waiting, live_only);
+        let values = cut(parts, side, &team, principal, &raw);
         let names = if live_only { vec!["live".to_owned()] } else { parts.names(look.watching) };
         // Before `live`, so that a full live part is always newer than its indicators.
         put(view, parts, "quietLive", js::stringify(&quiet_live(values.at("live"))));
         for name in names {
+            // What the owner's cut leaves alone isn't looked at.
+            if principal.is_owner() && raw.get(&name).is_none() && values.get(&name).is_none() {
+                take(view, parts, &name);
+                continue;
+            }
             let Some(value) = values.get(&name) else {
                 view.parts.shift_remove(&name);
                 continue;
             };
+            if name == "chats"
+                && let Some(rows) = rows(parts, &raw, value, principal.is_owner())
+            {
+                let text = rows.whole();
+                if view.parts.get(&name).is_none_or(|held| *held.json != *text) {
+                    let version = parts.next_version();
+                    view.parts.insert(name, Arc::new(Part::of_chats(version, text, Arc::new(rows))));
+                }
+                continue;
+            }
             let whole = value.as_bool() == Some(true) && raw.at(&name).as_bool() == Some(true);
             let is_run = name.starts_with("run:");
             let text: Arc<str> = if is_run && look.reasoning {
@@ -174,27 +197,105 @@ impl Views {
     }
 }
 
+/// The parts as they are, for a device of the owner's with admin mode on that follows thoughts apart from their run: only
+/// the runs that work are told in another way.
+fn whole(view: &mut View, parts: &mut Parts, look: &Look<'_>, live_only: bool) {
+    let names = if live_only { vec!["live".to_owned()] } else { parts.names(look.watching) };
+    // Before `live`, so that a full live part is always newer than its indicators.
+    take(view, parts, "quietLive");
+    for name in names {
+        match parts.watched.get(&name).filter(|_| name.starts_with("run:")) {
+            Some(run) => {
+                let text = js::stringify(&compact_run(run, look.light));
+                put(view, parts, &name, text);
+            }
+            None => take(view, parts, &name),
+        }
+    }
+    let there: HashSet<&String> = parts.held.keys().collect();
+    view.parts.retain(|name, _| there.contains(name));
+}
+
+/// Takes a part as it is.
+fn take(view: &mut View, parts: &mut Parts, name: &str) {
+    let Some(part) = parts.held.get(name).cloned() else {
+        view.parts.shift_remove(name);
+        return;
+    };
+    if view.parts.get(name).is_some_and(|held| same(&held.json, &part.json)) {
+        return;
+    }
+    let version = parts.next_version();
+    view.parts.insert(name.to_owned(), Arc::new(part.again(version)));
+}
+
+fn same(a: &Arc<str>, b: &Arc<str>) -> bool {
+    Arc::ptr_eq(a, b) || a == b
+}
+
+/// The rows of the chats somebody may see. A row the cut leaves as it is keeps the text there is.
+fn rows(parts: &Parts, raw: &Value, cut: &Value, owner: bool) -> Option<ChatRows> {
+    let held = parts.held.get("chats")?.chats()?;
+    let before: HashMap<&str, &Value> = raw.list("chats").iter().filter_map(|row| Some((row.text("id")?, row))).collect();
+    let row = |row: &Value| {
+        let id = row.text("id").unwrap_or_default();
+        // A row the owner's cut was only told the outline of is one it left as it is.
+        let left = before.get(id).is_some_and(|before| if owner { before.has(OUTLINE) } else { *before == row });
+        let text = held.get(id).filter(|_| left).cloned().unwrap_or_else(|| ChatRow::of(row));
+        (id.to_owned(), text)
+    };
+    ChatRows::new(cut.as_array()?.iter().map(row))
+}
+
 fn put(view: &mut View, parts: &mut Parts, name: &str, text: String) {
     put_text(view, parts, name, text.into());
 }
 
 fn put_text(view: &mut View, parts: &mut Parts, name: &str, text: Arc<str>) {
-    if view.parts.get(name).is_some_and(|held| *held.json == *text) {
+    if view.parts.get(name).is_some_and(|held| same(&held.json, &text)) {
         return;
     }
     let version = parts.next_version();
     view.parts.insert(name.to_owned(), Arc::new(Part::new(version, text)));
 }
 
+/// What the owner's cut reads and changes. Every other part it leaves as it is.
+const OWNERS: [&str; 10] = ["live", "chats", "runs", "childWork", "panels", "projectPanels", "board", "bots", "proactive", "meta"];
+/// Marks the row of a chat of which only so much is given as the owner's cut needs, because it keeps the row.
+const OUTLINE: &str = "\u{0}outline";
+
+/// The chats for the owner's cut. A row it keeps, which is nearly every one, is given in outline: copying thousands of rows
+/// a few times is what a change of one would cost otherwise.
+fn outlined(chats: &Value, team: &Value) -> Value {
+    let row = |row: &Value| {
+        if !bk_team::views::in_chat(team, row, OWNER) {
+            return row.clone();
+        }
+        let mut out = Map::new();
+        for key in ["id", "botId", "botIds"] {
+            out.set(key, row.get(key).cloned());
+        }
+        // It is the owner's own to the rules, whoever made it.
+        out.insert(OUTLINE.into(), true.into());
+        Value::Object(out)
+    };
+    chats.as_array().into_iter().flatten().map(row).collect()
+}
+
 /// The parts as the rules read them. An owner's pages stay whole, and stand as `true`, unless an
 /// approval can show another person's alerts in them.
-fn raw(parts: &Parts, principal: &Principal, waiting: &[String], live_only: bool) -> Value {
+fn raw(parts: &Parts, principal: &Principal, team: &Value, waiting: &[String], live_only: bool) -> Value {
+    let owner = principal.is_owner();
+    let part = |name: &str| {
+        let value = parts.values.get(name)?;
+        let shared = owner && name == "chats" && parts.held.get("chats").is_some_and(|part| part.chats().is_some());
+        Some((name.to_owned(), if shared { outlined(value, team) } else { value.clone() }))
+    };
     if live_only {
         // What the cut of the live part looks at.
-        let needed = ["live", "chats"].into_iter().filter_map(|name| Some((name.to_owned(), parts.values.get(name)?.clone())));
-        return Value::Object(needed.collect());
+        return Value::Object(["live", "chats"].into_iter().filter_map(part).collect());
     }
-    let mut raw: Map = parts.values.clone();
+    let mut raw: Map = if owner { OWNERS.into_iter().filter_map(part).collect() } else { parts.values.clone() };
     for (name, value) in &parts.watched {
         let whole = principal.is_owner() && (name.starts_with("run:") || name.strip_prefix("chat:").is_some_and(|id| !waiting.iter().any(|chat| chat == id)));
         raw.insert(name.clone(), if whole { true.into() } else { value.clone() });
@@ -202,13 +303,12 @@ fn raw(parts: &Parts, principal: &Principal, waiting: &[String], live_only: bool
     Value::Object(raw)
 }
 
-fn cut(parts: &Parts, side: &dyn Side, principal: &Principal, raw: &Value) -> Value {
-    let team = side.team();
+fn cut(parts: &Parts, side: &dyn Side, team: &Value, principal: &Principal, raw: &Value) -> Value {
     let records = parts.space_records();
     let person = principal.person();
     let mut values = Value::Null;
     match principal.member() {
-        None => side.with_extra(records, person, &mut |extra| values = owner_parts(raw, &team, extra)),
+        None => side.with_extra(records, person, &mut |extra| values = owner_parts(raw, team, extra)),
         Some(member) => {
             let devices = side.member_devices(member);
             let matches = parts.section_matches.get(member);
@@ -222,7 +322,7 @@ fn cut(parts: &Parts, side: &dyn Side, principal: &Principal, raw: &Value) -> Va
                     section_matches: matches,
                     member_devices: Some(&devices),
                 };
-                values = filter_parts(raw, &principal.value, &team, &extra);
+                values = filter_parts(raw, &principal.value, team, &extra);
             });
             // An empty part is sent when something is taken away: a missing one would leave what the
             // device holds from before.

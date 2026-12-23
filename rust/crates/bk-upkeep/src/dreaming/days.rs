@@ -112,18 +112,34 @@ pub struct DayChat {
     pub messages: Vec<DayMessage>,
 }
 
+/// Every zone's midnight falls on one of these.
+const QUARTER_MS: i64 = 15 * 60 * 1000;
+
 fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &HashSet<String>, host_key: &str) -> (Vec<DayChat>, Vec<Value>) {
     let (mut turns, mut refs) = (Vec::new(), Vec::new());
+    let reviewable = env.links.hill.review_filter(env.state, bot_id);
+    // Messages close together are of one day, and naming the day of a moment is the most of the work here.
+    let mut quarter: Option<(i64, bool)> = None;
+    let mut is_that_day = |time: i64| {
+        let at = time.div_euclid(QUARTER_MS);
+        match quarter {
+            Some((held, same)) if held == at => same,
+            _ => {
+                let same = local_date_string(time, zone) == day;
+                quarter = Some((at, same));
+                same
+            }
+        }
+    };
     for chat in env.ground.chats() {
         if !is_personal_owner_chat(env, chat, bot_id) {
             continue;
         }
         let (mut owner_refs, mut messages) = (Vec::new(), Vec::new());
-        let reviewable = env.links.hill.review_filter(env.state, bot_id);
         let rows = chat.messages.clone();
         for (index, message) in rows.iter().enumerate() {
             let Some(time) = message.time else { continue };
-            if !reviewable(chat, message) || local_date_string(time, zone) != day {
+            if !is_that_day(time) || !reviewable(chat, message) {
                 continue;
             }
             let text = js::trim(message.text.as_deref().unwrap_or_default());

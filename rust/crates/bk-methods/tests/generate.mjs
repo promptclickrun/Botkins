@@ -5,12 +5,13 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import * as M from "../../../../mobile/link-host/methods.mjs";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { SEEDS } from "./seeds.mjs";
 import * as device from "./device.mjs";
 import { CONTEXTS, CONTEXT_NAMES, contextsFile, fatten, getAt, isError, run, search, setAt, sign, wire } from "./lib.mjs";
 
-const here = new URL(".", import.meta.url).pathname;
-const root = new URL("../../../../", import.meta.url).pathname;
+const here = fileURLToPath(new URL(".", import.meta.url));
+const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const out = here + "golden/";
 mkdirSync(out, { recursive: true });
 // How large the files may grow: the cases kept per call are cut back until they fit.
@@ -312,7 +313,7 @@ const limits = { PLUGIN_LIMITS: M.PLUGIN_LIMITS, PROVIDER_LIMITS: M.PROVIDER_LIM
 writeFileSync(out + "lists.json", JSON.stringify({ lists, limits, forAPerson: device.forAPerson() }));
 
 // What runtime.mjs tells a device depends on the environment it starts in, so each answer comes from a process of its own.
-const probe = new URL("./capabilities-probe.mjs", import.meta.url).pathname;
+const probe = fileURLToPath(new URL("./capabilities-probe.mjs", import.meta.url));
 const capabilities = (env, methods) => {
   const run = spawnSync(process.execPath, [probe], { env: { ...process.env, ...env }, input: JSON.stringify(methods), encoding: "utf8" });
   if (run.status !== 0) throw new Error(run.stderr);

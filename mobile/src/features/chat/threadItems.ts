@@ -6,7 +6,7 @@
 import type { Bot, ChatSummary, MessagePin } from "@/link/types";
 import { chatBotId } from "../home/briefActivity";
 import type { ChatGroup } from "./sections";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { isUnread } from "../../../link-host/routine-chat.mjs";
 import { CHANNEL_PREVIEW, channelInfo, type ChannelProject } from "./channelRows";
 import type { ChildWorkRow } from "./childWork";
 import { messagePinKey } from "./messagePins";
@@ -160,7 +160,7 @@ function chatItem(chat: ChatSummary, env: ThreadEnv): ChatItem {
     participants: group ? chat.botIds!.map((id) => env.bots.get(id)) : [bot],
     preview: channel?.purpose || (chat.last ? (speaker ? speaker + ": " : "") + (plainPreview(chat.last.text) || "View message") : "No messages yet"),
     running: env.running.has(chat.id),
-    unread: !!chat.unread && !isRoutineChat(chat),
+    unread: isUnread(chat),
     hostName: env.unified ? chat.hostName || bot?.hostName : undefined,
     picked: env.markedId === chat.id,
     nextUnread: readToggleForChat(chat, env)?.nextUnread ?? null,

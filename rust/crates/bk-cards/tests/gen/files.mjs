@@ -27,7 +27,8 @@ mkdirSync(join(D, "files/dir"), { recursive: true });
 symlinkSync(join(D, "outside.png"), join(D, "files/link.png"));
 const folder = join(D, "files");
 const fill = (value) => (typeof value === "string" ? value.replaceAll("{D}", D) : value);
-const hide = (value) => JSON.parse(JSON.stringify(value ?? null).replaceAll(D, "{D}")) ?? undefined;
+// In JSON a `\` of a Windows path is written twice.
+const hide = (value) => JSON.parse(JSON.stringify(value ?? null).replaceAll(JSON.stringify(D).slice(1, -1), "{D}")) ?? undefined;
 
 const texts = [
   "MEDIA: chart.png", "MEDIA:chart.png", "media: chart.png", "**MEDIA:** chart.png", "**media:** chart.png", "**MEDIA: chart.png", "__MEDIA:__ chart.png", "- MEDIA: chart.png",

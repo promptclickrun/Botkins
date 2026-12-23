@@ -454,8 +454,8 @@ pub struct Frame {
     pub height: Value,
 }
 
-/// Tells the engine that a turn takes corrections for the display it controls.
-pub type Corrector = Arc<dyn Fn(&Arc<Turn>, crate::tasks::Corrects) + Send + Sync>;
+/// Tells the engine that a turn takes corrections for the display it controls, or no longer does.
+pub type Corrector = Arc<dyn Fn(&Arc<Turn>, Option<bk_core::Corrects>) + Send + Sync>;
 
 /// Everything the crate asks of others. [`Neighbours::default`] answers as a host with none of them.
 #[derive(Clone)]
@@ -477,7 +477,8 @@ pub struct Neighbours {
     pub activity: Activity,
     /// Whether a phone is watching the screen now.
     pub viewing: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Tells the engine that a turn takes corrections for the display it controls (`task.computerSteer`): called once at the start of a task.
+    /// Tells the engine that a turn takes corrections for the display it controls (`task.computerSteer`): called at the start of a
+    /// task, and with nothing at its end.
     pub corrects: Corrector,
 }
 

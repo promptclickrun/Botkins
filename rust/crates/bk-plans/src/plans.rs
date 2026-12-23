@@ -23,6 +23,7 @@ use bk_gateway::{
     HttpClient,
     keyed::{KEYED_IDS, KeyedModels, KeyedSettings, needs},
 };
+use bk_state::Run;
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::watch;
 
@@ -714,10 +715,27 @@ impl bk_core::Plans for Plans {
     }
 }
 
+/// The provider that answered a run: what the router picked, else the run's own model's.
+fn served_by(run: &Run) -> Option<String> {
+    let picked = run.extra.at("router").at("parent").filled("provider");
+    picked.or_else(|| run.model.as_ref()?.filled("provider")).map(str::to_owned)
+}
+
 impl Feature for Plans {
-    fn start(&self, _ws: &Arc<Workspace>) {
+    fn start(&self, ws: &Arc<Workspace>) {
         // Tokens kept from an earlier start go where the tools read them.
         self.signins.restore();
+        // A turn used some of its provider's plan: that one is read again, behind the turn.
+        let usage = self.usage.clone();
+        ws.events.on(move |ws, event| {
+            if let Event::Turn { run, .. } = event
+                && let Some(provider) = ws.read().run(run).and_then(served_by)
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
+                let usage = usage.clone();
+                runtime.spawn(async move { usage.turn_ended(&provider).await });
+            }
+        });
     }
 
     fn secrets(&self) -> Vec<String> {

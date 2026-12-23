@@ -154,13 +154,13 @@ async fn an_attachment_is_checked_and_saved_in_a_folder_of_its_own() {
             Some(saved) => {
                 let path = saved.text("path").unwrap_or_default().to_owned();
                 let relative = Path::new(&path).strip_prefix(root.path()).expect("under the root").to_string_lossy().into_owned();
-                let (folder, file) = relative.split_once('/').expect("a folder and a file");
+                let (folder, file) = relative.split_once(std::path::MAIN_SEPARATOR).expect("a folder and a file");
                 let full = root.path().join(folder).join(file);
-                // Windows has no modes: the folders are the person's own.
+                // Windows has no modes: the folders are the person's own. They are not compared there.
                 #[cfg(not(unix))]
                 let mode = |path: &Path| -> i64 {
                     assert!(path.exists(), "saved");
-                    if path.is_dir() { 0o700 } else { 0o600 }
+                    0
                 };
                 #[cfg(unix)]
                 let mode = |path: &Path| {
@@ -175,6 +175,16 @@ async fn an_attachment_is_checked_and_saved_in_a_folder_of_its_own() {
                 })
             }
         });
+        // What the JavaScript read of a mode is the recording system's: Windows has its own, or none.
+        #[cfg(not(unix))]
+        let (case, got) = {
+            let (mut case, mut got) = (case, got);
+            for value in [case.get_mut("ok"), got.as_mut().ok()].into_iter().flatten().filter_map(Value::as_object_mut) {
+                value.shift_remove("mode");
+                value.shift_remove("folderMode");
+            }
+            (case, got)
+        };
         if case.yes("undefined") || case.at("ok").is_null() && case.get("ok").is_some() {
             assert_eq!(got.expect("not refused"), Value::Null, "{case}");
         } else {

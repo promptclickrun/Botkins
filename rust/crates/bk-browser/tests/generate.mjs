@@ -8,11 +8,11 @@
 // browser). Nothing here reaches the network or any file but those.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../..");
-const browser = (name) => import(join(root, "desktop/desktop/browser", name));
+const browser = (name) => import(pathToFileURL(join(root, "desktop/desktop/browser", name)).href);
 const policy = await browser("policy.mjs");
 const chromium = await browser("chromium.mjs");
 const execution = await browser("execution.mjs");
@@ -20,8 +20,8 @@ const readiness = await browser("page-readiness.mjs");
 const ax = await browser("ax.mjs");
 const router = await browser("router.mjs");
 const engine = await browser("native-engine.mjs");
-const tools = await import(join(root, "desktop/desktop/browsertools.mjs"));
-const phone = await import(join(root, "mobile/link-host/browser.mjs"));
+const tools = await import(pathToFileURL(join(root, "desktop/desktop/browsertools.mjs")).href);
+const phone = await import(pathToFileURL(join(root, "mobile/link-host/browser.mjs")).href);
 
 mkdirSync(join(here, "golden"), { recursive: true });
 const write = (name, cases) => writeFileSync(join(here, "golden", `${name}.json`), JSON.stringify(cases));
@@ -119,7 +119,7 @@ const keep = (value) => JSON.parse(JSON.stringify(value ?? null));
 
 // ---- chromium ----------------------------------------------------------------------------------
 {
-  process.env.HOME = "/home/golden"; // the candidates of a Mac or Linux name the home folder
+  process.env.HOME = process.env.USERPROFILE = "/home/golden"; // the candidates of a Mac or Linux name the home folder, which Windows calls the profile
   const cases = [];
   const flags = [
     "--foo", "--foo=bar", "--FOO=BAR", "foo", "-foo", "--", "--a b", "--remote-debugging-port=9222", "--REMOTE-DEBUGGING-PIPE", "--no-sandbox", "--user-data-dir=/tmp/x",

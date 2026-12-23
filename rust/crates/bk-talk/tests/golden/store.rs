@@ -29,17 +29,16 @@ fn record(value: &Value) -> Map {
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// The mode of a file or folder. Windows has none: there it is what the case expects of the person's own.
-fn mode_of(path: &std::path::Path, meant: u32) -> u32 {
+/// The mode of a file or folder. Windows has none, and there it is not compared.
+fn mode_of(path: &std::path::Path) -> u32 {
     #[cfg(unix)]
     {
-        let _ = meant;
         std::os::unix::fs::PermissionsExt::mode(&fs::metadata(path).expect("there").permissions()) & 0o777
     }
     #[cfg(not(unix))]
     {
         let _ = path;
-        meant
+        0
     }
 }
 
@@ -135,12 +134,12 @@ fn play(scene: &Value) -> Value {
     let mut files = Vec::new();
     let mut dir_mode = Value::Null;
     if let Some(dir) = dir.as_ref().filter(|dir| dir.exists()) {
-        dir_mode = mode_of(dir, 0o700).into();
+        dir_mode = mode_of(dir).into();
         let mut names: Vec<String> = fs::read_dir(dir).expect("a folder").flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in names {
             let path = dir.join(&name);
-            let mode = mode_of(&path, 0o600);
+            let mode = mode_of(&path);
             files.push(json!({ "name": name, "mode": mode, "text": if scene.truthy("count") { Value::Null } else { fs::read_to_string(&path).expect("text").into() } }));
         }
     }
@@ -149,9 +148,23 @@ fn play(scene: &Value) -> Value {
     json!({ "rets": rets, "count": count, "dirMode": dir_mode, "files": files })
 }
 
+/// Windows has no modes, and what the JavaScript reads of one is the recording system's: they are not compared there.
+fn without_modes(answer: &mut Value) {
+    if cfg!(unix) {
+        return;
+    }
+    let Some(answer) = answer.as_object_mut() else { return };
+    answer.shift_remove("dirMode");
+    for file in answer.get_mut("files").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(file) = file.as_object_mut() {
+            file.shift_remove("mode");
+        }
+    }
+}
+
 #[test]
 fn store() {
-    replay("store", |f, a| match f {
+    replay_seen("store", &[], without_modes, |f, a| match f {
         "store" => ok(play(&a[0])),
         other => panic!("unknown case {other}"),
     });

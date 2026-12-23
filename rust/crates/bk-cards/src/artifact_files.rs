@@ -535,7 +535,18 @@ mod tests {
         for bad in ["relative", "//share/x", "\\\\share\\x", "/a/../b", "/a\nb", "/a\0b"] {
             assert!(absolute_file_path(bad).is_none(), "{bad}");
         }
+        #[cfg(unix)]
         assert_eq!(absolute_file_path("/a//b/./c/"), Some(PathBuf::from("/a/b/c")));
+        // Windows has no whole path without a drive, and takes `/` and `\` alike.
+        #[cfg(windows)]
+        {
+            for good in [r"C:\a\b\c", "C:/a//b/./c/", r"C:/a\b\.\c\"] {
+                assert_eq!(absolute_file_path(good), Some(PathBuf::from(r"C:\a\b\c")), "{good}");
+            }
+            for bad in ["/a/b", r"\a\b", "C:a", r"C:\a\..\b", r"C:\a/..\b", r"\\?\C:\a", r"\\.\pipe\a", "//?/C:/a"] {
+                assert!(absolute_file_path(bad).is_none(), "{bad}");
+            }
+        }
     }
 
     #[test]

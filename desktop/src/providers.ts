@@ -41,6 +41,9 @@ const limits = createHostLists<ProviderUsage[]>(
   { onFirstUse, plainError },
 );
 
+/** Plans and limits older than this are read again (desktop/providerusage.mjs has the same). */
+const USAGE_STALE_MS = 2 * 60_000;
+
 let watching = false;
 /** Asks a computer's lists again when its providers changed, and forgets them when it went away. */
 function watchRevision() {
@@ -51,7 +54,7 @@ function watchRevision() {
     for (const signal of watch(state as Pick<State, "remote" | "providers">)) apply(signal);
   });
   // The app read a provider's limits again behind an earlier answer.
-  api().onProviderUsage?.(() => limits.reloadLoaded());
+  api().onProviderUsage?.(() => limits.revalidateLoaded());
 }
 
 function apply(signal: HostListSignal) {
@@ -144,7 +147,17 @@ export function useProviderUsage(hostId?: string) {
   const entry = useSyncExternalStore(limits.subscribe(key), limits.getter(key));
   useEffect(() => {
     // The first subscriber already made the store ask.
-    if (limits.get(key).value) void limits.reload(key);
+    if (limits.get(key).value) void limits.revalidate(key);
+    // While they are on screen they are asked for again as they age; a window out of sight asks nothing.
+    const again = () => {
+      if (document.visibilityState === "visible") void limits.revalidate(key);
+    };
+    const timer = setInterval(again, USAGE_STALE_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", again);
+    };
   }, [key]);
   return {
     usage: entry.value,

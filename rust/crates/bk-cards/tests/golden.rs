@@ -306,7 +306,8 @@ fn walk(root: &std::path::Path, at: &std::path::Path, out: &mut Vec<String>) {
         if path.is_dir() {
             walk(root, &path, out);
         } else {
-            out.push(path.strip_prefix(root).unwrap().display().to_string());
+            // Named with `/` on every system.
+            out.push(path.strip_prefix(root).unwrap().display().to_string().replace('\\', "/"));
         }
     }
 }
@@ -530,7 +531,8 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("a folder");
-    let root = std::fs::canonicalize(dir.path()).expect("a real path");
+    // As the product names a file: on Windows without the `\\?\` that `canonicalize` puts before it.
+    let root = bk_base::os::realpath(dir.path()).expect("a real path");
     let put = |path: &str| {
         let full = root.join(path);
         std::fs::create_dir_all(full.parent().expect("a parent")).expect("folders");
