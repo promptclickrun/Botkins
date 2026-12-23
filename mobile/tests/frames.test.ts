@@ -190,6 +190,10 @@ test("a view's web view goes nowhere but its own blank page", () => {
   assert.equal(allowsLoad("about:blank", true), true);
   for (const url of ["https://example.com/?secret=1", "http://10.0.0.1/", "about:srcdoc", "file:///etc/hosts", "botkins://x", "tel:123", "data:text/html,hi", "javascript:1"]) assert.equal(allowsLoad(url, true), false, url);
   assert.equal(allowsLoad("about:blank", false), false, "no frames inside a view");
+  const home = "http://mcpview-1.invalid/";
+  assert.equal(allowsLoad(home, true, home), true, "a tool app's page has an address of its own");
+  for (const url of ["about:blank", home + "?secret=1", "http://mcpview-2.invalid/", "https://example.com/"]) assert.equal(allowsLoad(url, true, home), false, url);
+  assert.equal(allowsLoad(home, false, home), false);
 });
 
 test("heights stay within a card, and answers are paced", () => {
