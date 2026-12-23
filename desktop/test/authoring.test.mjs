@@ -63,3 +63,60 @@ test("typing at the inside of a closing marker stays formatted", async () => {
   assert.equal(project("**a**").edit("ab", 2, 3).text, "**ab**");
   assert.equal(project("**a**").edit("ab", 2, 5).text, "**a**b");
 });
+
+// Types into the field as MarkdownField does: "B" and "I" are the buttons, "<" is Backspace.
+async function typing(keys) {
+  const { project, format, carryFormat, activeFormats } = await import("../src/shared/authoring.ts");
+  let d = { text: "", start: 0, end: 0 }, carry;
+  const seen = [];
+  for (const key of keys) {
+    const action = { B: "bold", I: "italic" }[key];
+    if (action) {
+      const on = carry && activeFormats(d, carry).includes(action);
+      carry = undefined;
+      if (!on) d = format(d, action);
+    } else {
+      const view = project(d.text), at = view.toView(d.start), cut = key === "<" ? 1 : 0;
+      const edit = view.edit(view.text.slice(0, at - cut) + (cut ? "" : key) + view.text.slice(at), at + (cut ? -1 : 1), d.start);
+      ({ next: d, carry } = carryFormat(d, edit, carry));
+    }
+    seen.push(project(d.text).text);
+  }
+  return { text: d.text, seen, on: activeFormats(d, carry) };
+}
+
+test("turning a format off keeps what was typed and stops there", async () => {
+  assert.equal((await typing("BtestB")).text, "**test**");
+  assert.deepEqual((await typing("BtestB")).on, []);
+  assert.equal((await typing("BtestB next")).text, "**test** next");
+  assert.equal((await typing("ItestI next")).text, "*test* next");
+  assert.equal((await typing("BtestBBing")).text, "**testing**");
+  assert.equal((await typing("BB")).text, "");
+});
+
+test("a space in formatted typing never shows the markers", async () => {
+  const words = await typing("Btest word");
+  assert.equal(words.text, "**test word**");
+  assert.deepEqual(words.seen.slice(1), ["t", "te", "tes", "test", "test ", "test w", "test wo", "test wor", "test word"]);
+  assert.deepEqual((await typing("Btest ")).on, ["bold"]);
+  assert.equal((await typing("Btest ")).text, "**test** ");
+  assert.equal((await typing("Btest Bword")).text, "**test** word");
+  assert.equal((await typing("Btest  word")).text, "**test  word**");
+  assert.equal((await typing("Btest <s")).text, "**tests**");
+  assert.equal((await typing("Btest w<")).text, "**test** ");
+  assert.equal((await typing("Btest w<x")).text, "**test x**");
+});
+
+test("bold and italic together", async () => {
+  const { visibleText, format } = await import("../src/shared/authoring.ts");
+  assert.equal(visibleText("a ***b*** c"), "a b c");
+  assert.equal((await typing("BIa b")).text, "***a b***");
+  assert.equal(format({ text: "***ab***", start: 3, end: 5 }, "bold").text, "*ab*");
+  assert.equal(format({ text: "***ab***", start: 3, end: 5 }, "italic").text, "**ab**");
+});
+
+test("a command in the middle of a run, or on a selection, still removes the format", async () => {
+  const { format } = await import("../src/shared/authoring.ts");
+  assert.equal(format({ text: "**test**", start: 4, end: 4 }, "bold").text, "test");
+  assert.equal(format({ text: "**test**", start: 2, end: 6 }, "bold").text, "test");
+});
