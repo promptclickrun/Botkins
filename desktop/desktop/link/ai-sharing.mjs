@@ -31,6 +31,23 @@ function ends(method, args) {
   return false;
 }
 
+/**
+ * A task that goes to Ready, or back with a note, starts a bot on the person's words, and new words in a
+ * task reach the bot that is on it. Filing one for later, or a plain yes, doesn't.
+ */
+function startsTask(method, args) {
+  const words = (note) => typeof note === "string" && !!note.trim();
+  if (method === "saveTask") {
+    const task = args[0];
+    if (task?.id && (task.title !== undefined || task.body !== undefined)) return true;
+    return task?.status === "ready" && task.assignee?.kind !== "person";
+  }
+  if (method === "moveTask") return args[1] === "ready";
+  if (method === "reviewTask") return args[1] === "changes_requested" || words(args[2]);
+  if (method === "taskStageGate") return args[1] === "send_back" || words(args[2]);
+  return method === "moveTaskStage" && args[1] !== "done";
+}
+
 /** Whether this call would send something to an AI provider. */
 export function carriesToAI(method, args = []) {
   if (method === "respond") {
@@ -39,5 +56,5 @@ export function carriesToAI(method, args = []) {
     return !!answer && typeof answer === "object" && answer.action !== "deny" && answer.action !== "cancel" &&
       (answer.value !== undefined || answer.content !== undefined || answer.answers !== undefined);
   }
-  return CARRIES.has(method) && !ends(method, args);
+  return (CARRIES.has(method) && !ends(method, args)) || startsTask(method, args);
 }

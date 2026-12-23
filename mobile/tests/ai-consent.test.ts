@@ -111,10 +111,12 @@ test("the link holds every call that reaches a provider while it is off, and no 
   const policy = launch(state);
   await policy.loadAIChoice();
   const { permitAI, requireAI } = phoneModule("../src/state/aiPermit", { "./aiChoice": policy });
-  for (const [method, args] of [["send", ["c", "hi"]], ["sideQuestion", ["c", "q"]], ["retry", ["r"]], ["runRoutine", ["r"]], ["link.voice.live", [{}]], ["link.voice.transcribe", [{}]], ["link.screenAssist", [{ action: "route" }]], ["respond", ["r", { value: "words" }]]] as const) {
+  for (const [method, args] of [["send", ["c", "hi"]], ["sideQuestion", ["c", "q"]], ["retry", ["r"]], ["runRoutine", ["r"]], ["link.voice.live", [{}]], ["link.voice.transcribe", [{}]], ["link.screenAssist", [{ action: "route" }]], ["respond", ["r", { value: "words" }]],
+    ["saveTask", [{ title: "t", status: "ready" }]], ["saveTask", [{ id: "t", body: "new words" }]], ["moveTask", ["t", "ready"]], ["reviewTask", ["t", "changes_requested", "why"]], ["reviewTask", ["t", "approved", "a note"]], ["taskStageGate", ["t", "send_back"]], ["moveTaskStage", ["t", "build"]]] as const) {
     await assert.rejects(async () => permitAI(method, args), { message: AI_OFF_ERROR }, method);
   }
-  for (const [method, args] of [["link.sync", []], ["stop", ["c"]], ["mainChat", ["b"]], ["respond", ["r", true]], ["respond", ["r", { action: "deny", value: "no" }]], ["link.screenAssist", [{ action: "cancel" }]], ["link.voice.previewLive", [{ stop: true }]], ["changeChatGoal", ["c", { action: "stop" }]], ["setPreferences", [{}]]] as const) {
+  for (const [method, args] of [["link.sync", []], ["stop", ["c"]], ["mainChat", ["b"]], ["respond", ["r", true]], ["respond", ["r", { action: "deny", value: "no" }]], ["link.screenAssist", [{ action: "cancel" }]], ["link.voice.previewLive", [{ stop: true }]], ["changeChatGoal", ["c", { action: "stop" }]], ["setPreferences", [{}]],
+    ["saveTask", [{ title: "t", status: "later" }]], ["saveTask", [{ title: "t", status: "ready", assignee: { kind: "person", id: "p" } }]], ["moveTask", ["t", "done"]], ["moveTask", ["t", "archived"]], ["reviewTask", ["t", "approved", ""]], ["taskStageGate", ["t", "approve", ""]], ["moveTaskStage", ["t", "done"]]] as const) {
     assert.equal(permitAI(method, args), undefined, method);
     assert.equal(carriesToAI(method, args), false, method);
   }
