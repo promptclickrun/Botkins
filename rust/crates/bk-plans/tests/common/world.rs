@@ -154,9 +154,15 @@ impl World {
 pub fn write_program(folder: &Path, name: &str, script: &str) -> PathBuf {
     let file = folder.join(name);
     let script = if script.starts_with("#!") { script.to_owned() } else { format!("#!/bin/sh\n{script}\n") };
+    #[cfg(not(unix))]
     std::fs::write(&file, script).expect("a program");
+    // Written by a process of its own. While this one had it open for writing, a program that another test starts would have
+    // it open too for a moment, and Linux starts no file that is ("Text file busy").
     #[cfg(unix)]
-    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("its permissions");
+    {
+        let written = std::process::Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""]).arg(&file).arg(script).status();
+        assert!(written.expect("a shell").success());
+    }
     file
 }
 

@@ -62,11 +62,16 @@ jobs:
 
       - name: The terminal host, from its installer to a phone that chats
         working-directory: desktop
+        env:
+          # The bundled driver's release is looked up at GitHub, which answers nobody for long without a token.
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash test/terminal-e2e/run.sh --no-relay
 
       - name: Package the desktop app
         if: ${{ !cancelled() }}
         working-directory: desktop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           npm run build
           node scripts/package-linux.mjs --only ${{ matrix.arch }} --unsigned

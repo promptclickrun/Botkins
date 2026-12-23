@@ -19,8 +19,10 @@ const HELP: &str = "Usage: claude [options]\n  -p, --print  Print and exit\n  --
 
 fn executable(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // Written by a process of its own. While this one had it open for writing, a program that another test starts would have
+    // it open too for a moment, and Linux starts no file that is ("Text file busy").
+    let written = std::process::Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""]).arg(path).arg(text).status();
+    assert!(written.expect("a shell").success());
 }
 
 /// A Claude Code stand-in that counts its runs in `<name>.runs` beside it and records its environment in `<name>.env`.

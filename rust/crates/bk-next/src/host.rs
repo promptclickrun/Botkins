@@ -282,15 +282,18 @@ impl Host {
 
     /// New settings. True when the cache warming changed, which the engine's config holds.
     pub async fn set_settings(self: &Arc<Self>, settings: Settings) {
-        let warming_changed = {
-            let mut held = lock(&self.settings);
-            let changed = held.cache_warming != settings.cache_warming;
-            *held = settings;
-            changed
-        };
-        if warming_changed && self.running().is_some() {
+        if self.note_settings(settings) {
             let _ = self.write_config(None).await;
         }
+    }
+
+    /// Takes the settings at once. True when a running engine has to read them from its config.
+    pub(crate) fn note_settings(&self, settings: Settings) -> bool {
+        let mut held = lock(&self.settings);
+        let changed = held.cache_warming != settings.cache_warming;
+        *held = settings;
+        drop(held);
+        changed && self.running().is_some()
     }
 
     /// Texts that must never come out of a session.

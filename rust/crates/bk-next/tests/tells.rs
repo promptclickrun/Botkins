@@ -3,7 +3,7 @@
 mod support;
 
 use std::{
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -153,10 +153,10 @@ async fn an_event_that_is_not_text_is_never_merged_or_dropped() {
 
 #[tokio::test]
 async fn every_event_of_a_turn_arrives_before_the_answer_to_its_send() {
-    let host: Arc<OnceLock<Arc<bk_next::Host>>> = Arc::new(OnceLock::new());
+    let coming = Arc::new(bk_next::serve::Coming::default());
     let told = Arc::new(Mutex::new(Vec::new()));
     let (harness, workspace_side) = connect(
-        bk_next::served(host.clone(), bk_next::keys::Keys::default()),
+        bk_next::served(coming.clone(), bk_next::keys::Keys::default()),
         Reader {
             gate: {
                 let gate = CancellationToken::new();
@@ -169,7 +169,10 @@ async fn every_event_of_a_turn_arrives_before_the_answer_to_its_send() {
     );
     let workspace = PeerWorkspace::new(harness);
     let rig = Rig::with(|options| options.workspace = workspace.clone()).await;
-    assert!(host.set(rig.host.clone()).is_ok());
+    coming.arrive(rig.host.clone()).await;
+    for (method, params) in [(call::SECRETS, json!({"texts": []})), (call::SETTINGS, json!({}))] {
+        assert!(workspace_side.request::<_, bool>(method, &params).await.expect("taken in"));
+    }
     let opened: Value = workspace_side.request(call::OPEN, &json!({"spec": rig.spec("chat-t")})).await.expect("opened");
     assert!(opened.is_object());
     for round in 0..40 {

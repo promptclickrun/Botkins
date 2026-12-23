@@ -6,7 +6,7 @@ mod support;
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 use bk_gateway::{
@@ -153,10 +153,9 @@ async fn a_key_that_changes_is_used_by_the_next_request_and_shown_nowhere() {
     let (order, logged) = (Arc::new(Seen { events: Mutex::new(Vec::new()) }), Arc::new(Mutex::new(Vec::new())));
     let plans = Arc::new(plans(&pipe, &keys, &billing, &order, &logged));
     // The keys come over the connection, as the workspace tells them.
-    let host: Arc<OnceLock<Arc<bk_next::Host>>> = Arc::new(OnceLock::new());
     let (x, y) = tokio::io::duplex(4096);
     let ((xr, xw), (yr, yw)) = (tokio::io::split(x), tokio::io::split(y));
-    let _role = Peer::connect(xr, xw, bk_next::served(host.clone(), keys.clone()), Options::default());
+    let _role = Peer::connect(xr, xw, bk_next::served(Arc::default(), keys.clone()), Options::default());
     let workspace = Peer::connect(yr, yw, bk_ipc::Mute, Options::default());
     plans.start(Arc::new(bk_next::registry::Registries::default())).await.expect("started");
     for (key, expected) in [("sk-one-1111", "Bearer sk-one-1111"), ("sk-two-2222", "Bearer sk-two-2222")] {

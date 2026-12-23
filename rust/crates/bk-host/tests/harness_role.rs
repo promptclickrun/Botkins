@@ -116,20 +116,13 @@ impl RoleFixture {
             fixture.keys(json!({(PROVIDER): key})).await;
         }
         workspace.reply_to_hello.cancel();
-        // The socket accepts calls while the host is still creating its tool bridge.
-        within("the harness finishes starting", async {
-            loop {
-                match fixture.peer.request::<_, String>(call::VERSION, &json!({})).await {
-                    Ok(version) => {
-                        assert!(version.starts_with("Botkins harness "), "{version}");
-                        break;
-                    }
-                    Err(error) if error.message.contains("is starting") => tokio::time::sleep(Duration::from_millis(10)).await,
-                    Err(error) => panic!("harness.version: {error}"),
-                }
-            }
-        })
-        .await;
+        // A call that comes while the host is still creating its tool bridge waits for it, and for what it has to know.
+        let asked = fixture.peer.clone();
+        let version = tokio::spawn(async move { asked.request::<_, String>(call::VERSION, &json!({})).await });
+        assert_eq!(fixture.request(call::SECRETS, json!({"texts": []})).await, json!(true));
+        assert_eq!(fixture.request(call::SETTINGS, json!({})).await, json!(true));
+        let version = within("the harness finishes starting", version).await.expect("a task").expect("a version");
+        assert!(version.starts_with("Botkins harness "), "{version}");
         fixture
     }
 

@@ -72,8 +72,9 @@ shipScenario("ship: merge refused without a reason", { checks: { state: "passed"
 shipScenario("ship: merge already merged on GitHub", { checks: { state: "passed" }, merge: { ok: true, alreadyMerged: true, mergeCommit: "m9", url: "https://github.com/o/r/pull/9" } }, [{ op: "run", note: "Ship" }]);
 shipScenario("ship: failed checks send the task back to Build", { checks: { state: "failed", summary: "lint: 2 errors" } }, [{ op: "run", note: "Ship fails, Build again" }]);
 shipScenario("ship: failed checks without a summary", { checks: { state: "failed" } }, [{ op: "run", note: "Ship fails, Build again" }]);
-shipScenario("ship: checks still pending past the wait block the task", { checks: { state: "pending", pendingNames: ["ci", "lint"] }, maxWait: 30, poll: 100 }, [{ op: "run", note: "Ship waits" }]);
-shipScenario("ship: pending checks named from the check list", { checks: { state: "pending", checks: [{ name: "build" }, { name: "test" }] }, maxWait: 30, poll: 100 }, [{ op: "run" }]);
+// The wait is long beside any pause of a busy computer: it is looked at once before it is over, and once after.
+shipScenario("ship: checks still pending past the wait block the task", { checks: { state: "pending", pendingNames: ["ci", "lint"] }, maxWait: 1500, poll: 2000 }, [{ op: "run", note: "Ship waits" }]);
+shipScenario("ship: pending checks named from the check list", { checks: { state: "pending", checks: [{ name: "build" }, { name: "test" }] }, maxWait: 1500, poll: 2000 }, [{ op: "run" }]);
 shipScenario("ship: unreadable checks block the task", { checks: { state: "error", message: "gh is not signed in" } }, [{ op: "run", note: "Ship" }]);
 shipScenario("ship: unreadable checks without a message", { checks: { state: "error" } }, [{ op: "run", note: "Ship" }]);
 shipScenario("ship: unreadable checks but already merged", { checks: { state: "error" }, merged: [{ merged: false }, { merged: true, url: "https://github.com/o/r/pull/7", mergeCommit: "m2" }] }, [{ op: "run", note: "Ship" }]);

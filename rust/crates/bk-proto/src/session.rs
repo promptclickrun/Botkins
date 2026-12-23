@@ -26,14 +26,14 @@ pub mod call {
     pub const WARM: &str = "harness.warm";
     /// What the harness is and how it does ([`super::Status`]).
     pub const STATUS: &str = "harness.status";
-    /// Settings that apply to every session ([`super::Settings`]). An event: sent when the harness
-    /// connects and on each change.
+    /// Settings that apply to every session ([`super::Settings`]). Told when the harness connects and on each change. The
+    /// answer, `true`, says that the harness has them. Its first calls wait a moment for these and [`SECRETS`].
     pub const SETTINGS: &str = "harness.settings";
-    /// Texts that must never come out of a session: `{ texts }`. An event, like the settings.
+    /// Texts that must never come out of a session: `{ texts }`, often none. Told and answered like the settings.
     pub const SECRETS: &str = "harness.secrets";
 
-    /// The keys of the plans that have one: `{ keys: { provider: key } }`, all of them each time. An
-    /// event: sent when the harness connects and when one changes. The workspace keeps them (in the
+    /// The keys of the plans that have one: `{ keys: { provider: key } }`, all of them each time. Told
+    /// when the harness connects and when one changes, and answered with `true`. The workspace keeps them (in the
     /// vault); the harness holds them in memory alone, and never writes, logs or answers one.
     pub const KEYS: &str = "harness.keys";
     /// Opens or resumes a session: `{ spec }` ([`super::Spec`]). Answers [`super::Opened`].

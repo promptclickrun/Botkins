@@ -182,7 +182,17 @@ async fn a_device_that_does_not_keep_up_gets_the_latest_when_it_does() {
     assert_eq!(phone.parts["chats"][0].text("title"), Some("49"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// Waits until these calls have ended, however slow the computer is.
+async fn ended<T>(calls: &[&tokio::task::JoinHandle<T>]) {
+    let begun = std::time::Instant::now();
+    while !calls.iter().all(|call| call.is_finished()) {
+        assert!(begun.elapsed() < Duration::from_secs(20), "a call that had to end is still waiting");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// On one thread, so that the calls come in the order they are made here: which one is the oldest depends on it.
+#[tokio::test]
 async fn a_later_call_stands_above_an_earlier_one() {
     let folder = tempfile::tempdir().unwrap();
     let link = link(start(folder.path(), &["a"], |_, _| says("Fine.")));
@@ -197,7 +207,7 @@ async fn a_later_call_stands_above_an_earlier_one() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!first.is_finished() && !second.is_finished());
     let third = waits(&phone);
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    ended(&[&first]).await;
     assert!(first.is_finished() && !second.is_finished() && !third.is_finished());
 
     // A follow ends every wait, and a call that was late to come changes nothing.
@@ -205,7 +215,7 @@ async fn a_later_call_stands_above_an_earlier_one() {
     let late = phone.asking(CancellationToken::new());
     let (sync, asking, request, way) = (link.sync.clone(), phone.asking(CancellationToken::new()), phone.request(0), wire.clone());
     let follow = tokio::spawn(async move { sync.follow(asking, &request, &*way).await.unwrap() });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    ended(&[&second, &third]).await;
     assert!(second.is_finished() && third.is_finished() && !follow.is_finished());
     let answer: Value = serde_json::from_str(&link.sync.sync(late, &phone.request(20_000)).await.unwrap()).unwrap();
     assert_eq!(answer, json!({"epoch": "e", "v": null, "parts": {}}));

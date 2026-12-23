@@ -271,7 +271,8 @@ export default [
       await h.call("link.team.deleteGroup", "g_crew");
       await h.call("link.team.get");
       await h.call("link.devices.list");
-      await h.part("team", (team) => !team.groups.some((group) => group.id === "g_crew"));
+      // The log is written right after the change it tells of, and a phone can be sent the one before the other.
+      await h.part("team", (team) => !team.groups.some((group) => group.id === "g_crew") && team.audit[0].action === "Removed group");
     }),
   },
   {

@@ -29,6 +29,9 @@ use tokio_util::sync::CancellationToken;
 /// How long a call waits for a harness that is starting.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// How long the first calls wait until the harness says that it has what it was told.
+const TOLD: Duration = Duration::from_secs(2);
+
 /// What lists the models of the plans for the workspace: given the options of `models`
 /// (`refresh`, `computerUse`, `provider`).
 pub type Catalog = Arc<dyn Fn(Value) -> BoxFuture<Result<Value, RpcError>> + Send + Sync>;
@@ -145,26 +148,29 @@ impl Serves {
         let mut keys = self.plans.changes();
         drop(ws);
         let mut sent = Sent::default();
-        if self.tell_what_changed(&peer, &mut sent).await.is_ok() {
-            self.link.take(number, peer.clone());
-            tracing::info!("the harness is here");
-            loop {
-                let there = tokio::select! {
-                    () = peer.closed() => false,
-                    changed = relevant(&notices, &mut following) => changed,
-                    Ok(()) = keys.changed() => true,
-                };
-                if !there || self.tell_what_changed(&peer, &mut sent).await.is_err() {
-                    break;
-                }
-            }
-            self.link.let_go(number);
+        // It is told before its first call. That is a moment; should it ever take longer, the bots don't wait for it.
+        let mut knows = matches!(tokio::time::timeout(TOLD, self.tell_what_changed(&peer, &mut sent)).await, Ok(Ok(())));
+        if !knows && !peer.is_closed() {
+            tracing::warn!("the harness has not said yet that it knows what to hide: it is told again while it works");
         }
+        self.link.take(number, peer.clone());
+        tracing::info!("the harness is here");
+        while !peer.is_closed() {
+            if !knows && self.tell_what_changed(&peer, &mut sent).await.is_err() {
+                break;
+            }
+            knows = tokio::select! {
+                () = peer.closed() => break,
+                changed = relevant(&notices, &mut following) => if changed { false } else { break },
+                Ok(()) = keys.changed() => false,
+            };
+        }
+        self.link.let_go(number);
         notices.unfollow(&following);
     }
 
     /// Tells the harness the settings, the keys and the secrets that differ from what it has, and
-    /// which plans were signed in or out since.
+    /// which plans were signed in or out since. The harness says of each that it has it.
     async fn tell_what_changed(&self, peer: &Peer, sent: &mut Sent) -> Result<(), RpcError> {
         let Some(ws) = self.ws.upgrade() else { return Ok(()) };
         let settings = settings(&ws);
@@ -175,15 +181,15 @@ impl Serves {
         drop(ws);
         // First, so that nothing that comes out of a session could still hold one.
         if sent.secrets.as_ref() != Some(&secrets) {
-            peer.event(call::SECRETS, &json!({"texts": secrets})).await?;
+            told(peer, call::SECRETS, &json!({"texts": secrets})).await?;
             sent.secrets = Some(secrets);
         }
         if sent.settings.as_ref() != Some(&settings) {
-            peer.event(call::SETTINGS, &settings).await?;
+            told(peer, call::SETTINGS, &settings).await?;
             sent.settings = Some(settings);
         }
         if sent.keys.as_ref() != Some(&keys) {
-            peer.event(call::KEYS, &json!({"keys": keys})).await?;
+            told(peer, call::KEYS, &json!({"keys": keys})).await?;
             sent.keys = Some(keys);
         }
         // A harness that is new here holds nothing of their models yet.
@@ -196,6 +202,11 @@ impl Serves {
         sent.changed = Some(changed);
         Ok(())
     }
+}
+
+/// Tells the harness something, and waits until it says that it has it.
+async fn told(peer: &Peer, method: &'static str, params: &impl serde::Serialize) -> Result<(), RpcError> {
+    peer.request::<_, Value>(method, params).await.map(drop)
 }
 
 /// What a harness was told last.
