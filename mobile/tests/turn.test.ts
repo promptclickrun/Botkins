@@ -494,7 +494,7 @@ for (const timeline of [true, false]) {
       assert.ok(kinds.at(-2)?.startsWith("assistant:") && kinds.at(-1) === "fold", kinds.join(" | "));
       const fold = items.at(-1);
       assert.ok(fold?.kind === "fold");
-      assert.match(fold.line, /2 helpers finished/);
+      assert.match(fold.line, /2 agents finished/);
       // Inside the line, work before the steer and after it.
       const story = inside(items, finished.id);
       const steer = story.indexOf("you:Skip the docs");

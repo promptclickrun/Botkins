@@ -188,7 +188,7 @@ test("the crew: helpers and background commands in the order they started, with 
     ],
   );
   assert.deepEqual([crew.at, crew.running, crew.failed, crew.steps], [at(5), 2, 0, 3]);
-  assert.equal(crewLine(crew), "2 helpers · 1 command · 2 working");
+  assert.equal(crewLine(crew), "2 agents · 1 command · 2 working");
   assert.equal(crewOf({ time: at(0), steps: [step("a", 1)] }), null, "no helpers, no crew");
   // A saved run from before the flag says "background" only in its input.
   const old = crewOf({ time: at(0), steps: [step("o", 1, { name: "bash", label: "bash", input: JSON.stringify({ command: "npm run dev", run_in_background: true }) })] });
@@ -207,10 +207,10 @@ test("the crew's folded line once it ended, and Stop only for one still running 
   };
   const crew = crewOf(run);
   assert.ok(crew);
-  assert.equal(crewLine(crew), "2 helpers · 1 step · 1 failed");
+  assert.equal(crewLine(crew), "2 agents · 1 step · 1 failed");
   assert.equal(crew.members[0].stoppable, false, "a finished helper is never stoppable");
   assert.equal(crew.members[1].kind === "helper" && crew.members[1].done, "Couldn't open CHANGELOG.md");
-  assert.equal(crewLine(crewOf({ time: 0, agents: [{ id: "h", name: "A", status: "Done", started: 1, finished: 2 }] })!), "1 helper");
+  assert.equal(crewLine(crewOf({ time: 0, agents: [{ id: "h", name: "A", status: "Done", started: 1, finished: 2 }] })!), "1 agent");
 });
 
 test("lanes: the bot waits while a step that started a helper runs, and each member spans its own time", () => {

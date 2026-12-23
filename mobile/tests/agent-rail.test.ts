@@ -473,7 +473,7 @@ test("isAnswerReceipt recognizes receipt marker and legacy receipt after a reque
     ],
   });
   assert.ok(crew);
-  assert.equal(finishedCrewLine(crew), "2 helpers finished · 1 command");
+  assert.equal(finishedCrewLine(crew), "2 agents finished · 1 command");
 });
 
 const nodeAsk = (id: string, status: "working" | "answered" | "failed", host = "Mac Studio") => ({

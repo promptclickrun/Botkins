@@ -241,7 +241,7 @@ function HelperRows({ rows }: { rows: ChildWorkRow[] }) {
   const bots = useBots();
   const now = useElapsedClock(true);
   return (
-    <Section label="Helpers at work">
+    <Section label="Agents at work">
       <Group>
         {rows.map((row) => {
           const { status, elapsed } = workerStatusWords(row, now);

@@ -277,7 +277,7 @@ function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
         <Badge label={label} tone={badgeTone} />
       </View>
       <Group>
-        <Row title="Window" subtitle={detail} value={resolved.coldMisses > 0 ? resolved.coldMisses + (resolved.coldMisses === 1 ? " cold miss" : " cold misses") : undefined} />
+        <Row title="Window" subtitle={detail} value={resolved.coldMisses > 0 ? resolved.coldMisses + (resolved.coldMisses === 1 ? " full-price read" : " full-price reads") : undefined} />
       </Group>
     </View>
   );

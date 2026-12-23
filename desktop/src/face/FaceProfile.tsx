@@ -131,7 +131,7 @@ export default function FaceProfile({ state, bot, colors, status, pose, close, o
             )}
             {helpers.length > 0 && (
               <div className="face-profile-helpers">
-                <h3>Helpers</h3>
+                <h3>Agents</h3>
                 <p className="face-num">{helpers.length} working</p>
               </div>
             )}

@@ -390,6 +390,7 @@ export function ChatOptions(props: ChatOptionsProps) {
           if (!open) setPage("first");
         }}
         onKeyDown={e => {
+          if (e.key === 'ArrowRight' && (e.target as HTMLElement).closest('[aria-haspopup]')) { e.preventDefault(); return turn("more"); }
           // On the second page these go back, as in every other menu.
           if (page === "more" && (e.key === 'Escape' || e.key === 'ArrowLeft')) { e.preventDefault(); e.stopPropagation(); return turn("first"); }
           if (e.key === 'Escape' || e.key === 'Tab') {
@@ -2557,8 +2558,8 @@ function ChatViewBody({
                 <p>
                   {chat.topicChannel.purpose && <>{chat.topicChannel.purpose}<br /></>}
                   {members.length > 1
-                    ? bot.name + " leads. Type @ to ask another bot, or @everyone."
-                    : "Message " + bot.name + " to begin."}
+                    ? bot.name + " answers unless you @ someone. Use @everyone to ask them all."
+                    : bot.name + " replies here."}
                 </p>
               ) : (
                 <p>{members.map((m) => m.name).join(", ")} answer in turn. Use @ to ask one, or @everyone.</p>

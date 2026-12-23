@@ -109,7 +109,7 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
   row.kind === "teammate"
     ? row.host ? "Teammate on " + row.host : "Teammate"
-    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
+    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "task" ? "Task" : "Agent";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another

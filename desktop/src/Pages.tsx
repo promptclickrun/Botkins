@@ -107,6 +107,8 @@ export type PageActions = {
 export type MenuItem =
   | {
       label: string;
+      /** What it does, where the label can't say it all: on hover, and to a screen reader. */
+      about?: string;
       icon?: LucideIcon;
       run?: () => void;
       danger?: boolean;
@@ -200,6 +202,7 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
             aria-checked={item.checked}
             aria-haspopup={item.submenu ? "menu" : undefined}
             data-submenu={item.submenu ? "1" : undefined}
+            title={item.about}
             disabled={item.disabled}
             className={item.danger ? "danger" : undefined}
             onClick={() => {

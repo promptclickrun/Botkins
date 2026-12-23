@@ -39,8 +39,8 @@ export const HOOK_WORDS: Record<string, string> = {
   postToolUse: "After a tool runs",
   postToolUseFailure: "After a tool fails",
   agentStop: "When a reply ends",
-  subagentStart: "When a helper starts",
-  subagentStop: "When a helper ends",
+  subagentStart: "When an agent starts",
+  subagentStop: "When an agent ends",
   sessionEnd: "When a chat ends",
   errorOccurred: "When an error occurs",
 };

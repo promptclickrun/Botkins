@@ -715,7 +715,7 @@ export function WorkersTable({ state, open }: { state: State; open: (row: ChildW
   const recent = state.childWork?.length ?? 0;
   return (
     <section className="page-section cw-table-wrap" aria-label="Agents">
-      <div className="chip-row" role="group" aria-label="Which workers">
+      <div className="chip-row" role="group" aria-label="Which agents">
         <button type="button" className="chip" aria-pressed={filter === "working"} onClick={() => setFilter("working")}>
           Running<span className="count">{workingCount(state.childWork)}</span>
         </button>
