@@ -252,6 +252,8 @@ try {
   await page.waitForFunction(() => window.planHosts.length > 0);
   assert.deepEqual(await page.evaluate(() => [...new Set(window.planHosts)]), ["r"], "direct Plans must query only the selected computer");
   await go("Notifications");
+  // With All bots chosen the bots are one row, and it opens to a switch for each.
+  await page.getByRole("button", { name: /^Muted bots/ }).click();
   await page.getByText("Other bot", { exact: true }).waitFor();
   assert.equal(await page.getByText("Violet").count(), 0);
   assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
@@ -309,6 +311,7 @@ try {
   });
   await page.locator("#settings-target-host").waitFor({ state: "detached" });
   await go("Voice");
+  await page.getByRole("button", { name: /^Bot voices\b/ }).click();
   await page.getByRole("button", { name: /^Violet\b/ }).click();
   const card = page.locator(".bot-voice");
   const deployment = card.getByLabel("Deployment name");

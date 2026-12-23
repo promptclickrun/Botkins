@@ -47,11 +47,11 @@ try {
   await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Chat", exact: true }).click();
-  const picker = settings.getByLabel("Position after response completes", { exact: true });
+  const picker = settings.getByLabel("When a reply finishes", { exact: true });
   await expect(picker).toHaveValue("latest");
   await picker.selectOption("beginning");
   await expect(picker).toHaveValue("beginning");
-  if (shots) await settings.locator(".set-group").filter({ has: page.getByRole("heading", { name: "Chat", exact: true }) }).screenshot({ path: join(shots, "chat-position-setting.png") });
+  if (shots) await settings.locator(".set-group").filter({ has: picker }).screenshot({ path: join(shots, "chat-position-setting.png") });
   await settings.getByRole("button", { name: "Close dialog" }).click();
 
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), id);

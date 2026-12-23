@@ -14,6 +14,7 @@ type Props = {
   settings: DeskVoiceSettings;
   sampleHostId?: string;
   onPick: (suggestion: VoiceVibeSuggestion) => void;
+  /** Its own small heading. Empty where the page already names it. */
   title?: string;
   compact?: boolean;
 };
@@ -105,18 +106,15 @@ export default function VibeShortlist({
 
   return (
     <div className={"vibe-shortlist" + (compact ? " compact" : "")}>
-      <div className="vibe-head">
-        <span className="vibe-title">
-          <Sparkles size={14} aria-hidden="true" />
-          {title}
-        </span>
-        <small>Describe the tone you want to narrow down a shortlist.</small>
-      </div>
+      {title && <span className="vibe-title">
+        <Sparkles size={14} aria-hidden="true" />
+        {title}
+      </span>}
       <input
         type="search"
         className="vibe-input"
         value={query}
-        placeholder="Describe a vibe, like warm and calm or crisp studio"
+        placeholder="Warm and calm, crisp studio…"
         aria-label="Describe a voice vibe"
         onChange={(e) => {
           setQuery(e.target.value);
@@ -177,15 +175,11 @@ export default function VibeShortlist({
                       {playing ? "Stop" : "Preview"}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={"set-button" + (selected ? " primary" : "")}
-                    aria-pressed={selected}
-                    onClick={() => onPick(item)}
-                  >
-                    {selected && <Check size={12} aria-hidden="true" />}
-                    {selected ? "Selected" : "Use"}
-                  </button>
+                  {selected ? (
+                    <span className="voice-in-use"><Check size={14} aria-hidden="true" />In use</span>
+                  ) : (
+                    <button type="button" className="set-button" aria-label={"Use " + item.name} onClick={() => onPick(item)}>Use</button>
+                  )}
                 </div>
               </div>
             );

@@ -18,8 +18,8 @@ export function LearningSettings({ bots, fallback, rest, host = "local", marker 
   bots: Bot[];
   /** What shows when the computer has no learning policy (or it isn't in force there yet). */
   fallback: ReactNode;
-  /** The rest of self-improvement (reviews and upkeep), given whether learning is on. */
-  rest: (on: boolean) => ReactNode;
+  /** What follows on the page, given whether learning is on, or null while that isn't known. */
+  rest: (on: boolean | null) => ReactNode;
   /** The computer Settings is for: the learning calls reach it and no other (desktop/unified-hosts.mjs). */
   host?: string;
   /** Its owner-only learning marker (settings.learningRevision): another device's change reads the view again. */
@@ -29,7 +29,7 @@ export function LearningSettings({ bots, fallback, rest, host = "local", marker 
   return <HostLearning key={host} host={host} marker={marker} bots={bots} fallback={fallback} rest={rest} />;
 }
 
-function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fallback: ReactNode; rest: (on: boolean) => ReactNode; host: string; marker?: number }) {
+function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fallback: ReactNode; rest: (on: boolean | null) => ReactNode; host: string; marker?: number }) {
   const [view, setView] = useState<PolicyView | null>(null);
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,9 +45,9 @@ function HostLearning({ bots, fallback, rest, host, marker }: { bots: Bot[]; fal
   }, [marker]);
   // A record held for recovery shows why, never the earlier switches (which would not be what the computer uses).
   const held = recoveryMessage(view);
-  if (held) return <Group title={LEARNING_COPY.settingsTitle}><p role="status" className="learning-held">{held}</p></Group>;
+  if (held) return <><Group title={LEARNING_COPY.settingsTitle}><p role="status" className="learning-held">{held}</p></Group>{rest(null)}</>;
   if (failed || (view && !policyAvailable(view))) return <>{fallback}</>;
-  if (!policyAvailable(view)) return null;
+  if (!policyAvailable(view)) return <>{null}{rest(null)}</>;
   const flip = async (key: "learn" | "showUpdates", value: boolean) => {
     const existing = pending.current.get(key);
     const intent = existing && existing.change[key] === value ? existing : switchIntent(key, value, view);

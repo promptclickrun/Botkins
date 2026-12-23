@@ -20,7 +20,21 @@ const RETIRED = {
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Show your spaces": "part of the sidebar",
     "Hide the side column": "part of the sidebar",
+    "Phone geofences": "a note and never a setting; the footer says where places are set",
   },
+};
+// Still here under a plainer name: what it was called, what it is called now, and the page that holds it.
+const RENAMED = {
+  "Bot replies in bubbles": ["Bot replies", "appearance"],
+  "Agent message style": ["Bot replies", "appearance"],
+  "Use theme color for agent replies": ["Use theme color for bot replies", "appearance"],
+  "Position after response completes": ["When a reply finishes", "chats"],
+  "Proactive signals": ["Send bot alerts to", "chats"],
+  "Auto-summarize": ["Name chats automatically", "chats"],
+  "Personal continuity context": ["Use what bots know about you", "chats"],
+  "Share memory bank across bots": ["Share across your bots", "people"],
+  "Show": ["Usage shows", "chats"],
+  "Route existing bot-created Review tasks to creator": ["Bots review older tasks they made", "running"],
 };
 // An empty list says so in a row; that is not a setting.
 const isSetting = (label) => !/^No /.test(label);
@@ -50,8 +64,13 @@ test("every page from before Face is still here, or retired for a reason", () =>
 test("every control from before Face is still here, or retired for a reason", () => {
   const now = controlsNow();
   const was = [...new Set(Object.values(before.controls).flat())];
-  const missing = was.filter((label) => !now.has(label));
+  const missing = was.filter((label) => !now.has(label) && !Object.hasOwn(RENAMED, label));
   assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort(), "each removal has its reason in RETIRED, and nothing else went");
+  for (const [old, [label, page]] of Object.entries(RENAMED)) {
+    assert.ok(was.includes(old) && !now.has(old), old + " is an earlier name");
+    assert.ok(now.has(label), old + " is now " + label);
+    assert.ok(CONTROLS[page].includes(label) && searchPages(label, all).includes(page), label + " is found on " + page);
+  }
 });
 
 test("search finds every control that is left, and names it", () => {

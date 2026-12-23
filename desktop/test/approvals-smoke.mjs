@@ -125,8 +125,10 @@ try {
   const receipts = () => readFileSync(data.receipt, "utf8").trim().split("\n").length;
   assert.ok(receipts() >= 2, "the tool ran again in the second turn");
   await openPlace(page, "Settings");
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
-  await button("Clear remembered approvals").click();
+  await openApprovals();
+  await button("Forget…").click();
+  await page.getByRole("dialog", { name: "Forget remembered approvals?" }).getByRole("button", { name: "Forget", exact: true }).click();
+  await expect(page.getByText("Forgotten.", { exact: true })).toBeVisible();
   await page.getByLabel("Approval level").selectOption("all");
   await button("Close dialog").click();
   await send(
@@ -142,7 +144,7 @@ try {
   const allowed = receipts();
   assert.ok(allowed >= 3, "the tool ran in each of the three turns");
   await openPlace(page, "Settings");
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await openApprovals();
   await page.getByLabel("Approval level").selectOption("ask");
   await button("Close dialog").click();
   await send(
