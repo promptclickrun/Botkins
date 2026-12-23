@@ -89,11 +89,11 @@ export default function Profile() {
 
   if (!session) {
     return (
-      <Page quietLink title={migration ? "Use a Botkins profile" : first ? "Set up your Botkins profile" : "Botkins profile"}>
+      <Page quietLink title="Botkins profile">
         <View style={{ alignItems: "center", gap: space.md, paddingTop: space.lg }}>
           <IconTile icon={KeyRound} color={colors.accent} size={56} />
           <T variant="title2" center accessibilityRole="header">
-            {migration ? "Bring your Botkins identity with you" : "Use your Botkins identity across devices"}
+            {migration ? "Use your computers on every device" : "Set up a Botkins profile"}
           </T>
           <T variant="callout" color="muted" center>
             {migration ? PROFILE_MIGRATION_COPY : PROFILE_OPTIONAL_COPY}
@@ -109,18 +109,18 @@ export default function Profile() {
                 {profileCode(attempt.code)}
               </T>
               <T variant="footnote" color="muted" center>
-                This code matches the request in the browser.
+                The browser shows the same code.
               </T>
             </View>
             <Row leading={<IconTile icon={ExternalLink} color={colors.accent} />} title="Open profile.botkins.app" subtitle="Your passkey and email stay in the system browser" chevron disabled={busy} onPress={() => void browser()} />
-            <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Copy" chevron disabled={busy} onPress={() => void Clipboard.setStringAsync(attempt.code).then(() => showToast("Code copied", "success"))} />
-            <Row leading={<IconTile icon={Check} color={colors.success} />} title="Finish" subtitle="Return here once you finish in the browser" chevron disabled={busy} onPress={() => void finishPending()} />
-            <Row leading={<IconTile icon={KeyRound} color={colors.ink2} />} title="Start over" subtitle="Use this if the browser request expired" chevron disabled={busy} onPress={() => void restartProfileAttempt()} />
+            <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Copy code" disabled={busy} onPress={() => void Clipboard.setStringAsync(attempt.code).then(() => showToast("Code copied", "success"))} />
+            <Row leading={<IconTile icon={Check} color={colors.success} />} title="Finish" subtitle="When you are done in the browser" disabled={busy} onPress={() => void finishPending()} />
+            <Row leading={<IconTile icon={KeyRound} color={colors.ink2} />} title="Start over" subtitle="If the browser says the request expired" disabled={busy} onPress={() => void restartProfileAttempt()} />
           </Group>
         ) : (
           <Group>
             <Row leading={<IconTile icon={ShieldCheck} color={colors.success} />} title="Set up a profile" subtitle="Create one or sign in, with a passkey" chevron disabled={busy} onPress={() => void browser()} />
-            <Row leading={<IconTile icon={Monitor} color={colors.ink2} />} title="Continue without a profile" subtitle="Your local pairings stay here and are not changed" chevron onPress={noThanks} />
+            <Row leading={<IconTile icon={Monitor} color={colors.ink2} />} title="Continue without a profile" subtitle="Your computers stay on this phone" onPress={noThanks} />
           </Group>
         )}
         {!!error && <T variant="footnote" color="danger">{error}</T>}
@@ -188,12 +188,6 @@ export default function Profile() {
               title="Profile options"
               actions={[
                 { id: "refresh", title: "Refresh" },
-                {
-                  id: "email",
-                  title: "Email",
-                  subtitle: email,
-                  attributes: { disabled: true },
-                },
                 {
                   id: "delete",
                   title: "Delete profile…",
@@ -280,9 +274,9 @@ export default function Profile() {
         <T variant="title2" center accessibilityRole="header" style={{ marginTop: space.sm }}>
           {displayName}
         </T>
-        <T variant="subhead" color="muted" center>
-          Signed in with a passkey
-        </T>
+        {!!email && <T variant="subhead" color="muted" center selectable>
+          {email}
+        </T>}
         <Tap
           onPress={openEditName}
           disabled={busy}
@@ -326,7 +320,6 @@ export default function Profile() {
         <Loading label="Loading profile" />
       ) : (
         <View>
-          <Label>Your profile</Label>
           <Group inset={space.lg + 32 + space.md}>
             <Row
               leading={<IconTile icon={Monitor} color={colors.accent} />}
@@ -356,7 +349,7 @@ export default function Profile() {
         <Row
           leading={<IconTile icon={LogOut} color={colors.danger} />}
           title="Sign out"
-          subtitle="Local pairings stay on this phone"
+          subtitle="Your computers stay on this phone"
           tone="danger"
           disabled={busy}
           onPress={confirmSignOut}

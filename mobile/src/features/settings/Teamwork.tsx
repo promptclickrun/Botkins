@@ -9,8 +9,8 @@ export default function Teamwork() {
     <Page title="Teamwork">
       <Group>
         <Row
-          title="Teamwork"
-          subtitle="Bots on your linked computers can ask each other directly. Each computer keeps its own tool approvals."
+          title="Bots ask each other for help"
+          subtitle="Includes bots on your linked computers. Each computer keeps its own tool approvals."
           subtitleLines={3}
           toggled={settings?.teamwork !== false}
           disabled={!settings}

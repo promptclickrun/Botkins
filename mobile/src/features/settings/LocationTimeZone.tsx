@@ -57,7 +57,8 @@ export default function LocationTimeZonePicker() {
           <Row
             leading={<IconTile icon={Clock} color={brand.tide} />}
             title="Computer unavailable"
-            subtitle="Reconnect to the selected owner computer (with time zone support) before changing time zones."
+            subtitle="Time zones are kept on your computer. Try again when it is connected."
+            subtitleLines={2}
           />
         </Group>
       </Page>
@@ -69,7 +70,7 @@ export default function LocationTimeZonePicker() {
       <Field
         value={query}
         onChangeText={setQuery}
-        placeholder="Search IANA time zone (e.g. Chicago, Tokyo)"
+        placeholder="Search for a city"
         autoCapitalize="none"
         autoCorrect={false}
         accessibilityLabel="Search time zones"
@@ -89,7 +90,7 @@ export default function LocationTimeZonePicker() {
           {current && (
             <Row
               title={target === "home" ? "Clear home time zone" : "Clear work time zone"}
-              subtitle={target === "home" ? "Fall back to your computer's time zone" : "Leave work time zone unset"}
+              subtitle={target === "home" ? "Uses your computer's time zone again" : undefined}
               tone="danger"
               onPress={() => void choose(null)}
             />
@@ -101,7 +102,7 @@ export default function LocationTimeZonePicker() {
         <Label>{query.trim() ? `Matches (${matches.length})` : "Time zones"}</Label>
         <Group>
           {matches.length === 0 ? (
-            <Row title="No matching time zones" subtitle="Try a city or region such as New York, London, or Tokyo." />
+            <Row title="No matching time zones" subtitle="Try a large city near you." />
           ) : (
             matches.map((zone) => (
               <Row
@@ -116,7 +117,7 @@ export default function LocationTimeZonePicker() {
         </Group>
         {!query.trim() && allZones.length > matches.length && (
           <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
-            Search above to filter all {allZones.length} IANA time zones.
+            Search to see all {allZones.length}.
           </T>
         )}
       </View>

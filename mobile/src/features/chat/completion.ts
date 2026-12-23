@@ -1,6 +1,6 @@
-// "Position after response completes" (Settings › Chat): where a chat lands once a reply has
-// finished. "Keep at latest content" (the default) follows the reply to its end, as the chat always
-// did. "Show beginning of completed response" scrolls once so the top of the final reply is at the
+// "When a reply finishes" (Settings › Chat): where a chat lands once a reply has
+// finished. "Stay at the end" (the default) follows the reply to its end, as the chat always
+// did. "Go to its start" scrolls once so the top of the final reply is at the
 // top of the view, so it is read from the start. While a reply streams, both behave the same.
 //
 // The rules (the same as Hermex's, github.com/uzairansaruzi/hermex, ChatView.swift):
@@ -20,8 +20,8 @@ import type { Message, Run } from "@/link/types";
 export type CompletionPosition = "latest" | "beginning";
 
 export const COMPLETION_POSITIONS: { value: CompletionPosition; label: string; subtitle: string }[] = [
-  { value: "latest", label: "Keep at latest content", subtitle: "Follows the reply to its end" },
-  { value: "beginning", label: "Show beginning of completed response", subtitle: "Scrolls to where the reply starts" },
+  { value: "latest", label: "Stay at the end", subtitle: "Follows the reply to its end" },
+  { value: "beginning", label: "Go to its start", subtitle: "Scrolls to where the reply starts" },
 ];
 
 /** A saved choice as it is used: anything unknown is "latest". */

@@ -101,7 +101,6 @@ export default function ProfileDevices() {
                     <Row
                       leading={<IconTile icon={icon} color={colors.ink2} />}
                       title={label}
-                      subtitle="Trusted device"
                     />
                   </SwipeActionRow>
                 );
@@ -109,7 +108,7 @@ export default function ProfileDevices() {
             </Group>
             {trusted.some((d) => !d.current) && (
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
-                Swipe or long press a device to revoke it.
+                Swipe or hold a device to revoke it.
               </T>
             )}
           </View>

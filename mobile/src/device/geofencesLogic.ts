@@ -303,10 +303,10 @@ export function placeRowSubtitle(place: GeofencePlace): string {
   if (!place.enabled) return "Paused";
   const events =
     place.notifyOnEnter && place.notifyOnExit
-      ? "Enter & exit"
+      ? "Arriving and leaving"
       : place.notifyOnEnter
-        ? "Enter only"
-        : "Exit only";
+        ? "Arriving"
+        : "Leaving";
   return `${events} · ${place.radius} m`;
 }
 
@@ -321,7 +321,7 @@ export function locationSettingSummary(
   if (state.enabled) {
     parts.push(activeCount === 1 ? "1 place active" : `${activeCount} places active`);
   } else if (state.places.length > 0) {
-    parts.push("Geofences off");
+    parts.push("Places off");
   }
-  return parts.join(" · ") || "Time zones & places";
+  return parts.join(" · ") || "Time zones and places";
 }

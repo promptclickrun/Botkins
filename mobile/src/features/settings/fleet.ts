@@ -117,10 +117,11 @@ export function fleetSummary(hosts: readonly FleetHost[], updates: Readonly<Reco
   return { online, total: hosts.length, ready, line: parts.join(" · ") };
 }
 
-/** A row's line under its name: role, bots, and its version. */
+/** A row's line under its name: what it is when that says something, its bots, and its version. */
 export function hostLine(host: FleetHost, update: AppUpdate | undefined): string {
   const version = update?.current ?? host.version;
-  return [roleOf(host), host.state === "away" ? undefined : host.bots + (host.bots === 1 ? " bot" : " bots"), version && "Botkins " + version].filter(Boolean).join(" · ");
+  const role = roleOf(host);
+  return [role === "Host" ? undefined : role, host.state === "away" ? undefined : host.bots + (host.bots === 1 ? " bot" : " bots"), version && "Botkins " + version].filter(Boolean).join(" · ");
 }
 
 /** What an install this phone started says, inline on the computer's row. */

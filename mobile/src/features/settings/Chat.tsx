@@ -2,16 +2,14 @@
 import { MenuView } from "@react-native-menu/menu";
 import { ChevronsUpDown } from "lucide-react-native";
 import { View } from "react-native";
-import { useCan, useOnline, usePart, useSettings, useThreadProjects } from "@/state/hooks";
+import { useCan, useCapability, useOnline, usePart, useSettings, useThreadProjects } from "@/state/hooks";
+import { SHARE_ITEMS, SHARING_HELP } from "@/features/people/sharing";
 import { sortedProjects } from "@/features/bots/projectAccess";
 import { COMPLETION_POSITIONS } from "@/features/chat/completion";
 import { api, attempt } from "@/state/link";
 import { type ChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { changeChat as setChatPrefs } from "./changes";
-import { type Href, router } from "expo-router";
-import { ShieldCheck } from "lucide-react-native";
-import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
-import { APPROVAL_SHORT } from "./Settings";
+import { Group, Label, More, Page, Row, space, T, useTheme } from "@/ui";
 import { LearningSwitches, useLearningPolicy } from "./Learning";
 import { LEARNING_COPY } from "../../../../desktop/src/shared/learningConsent";
 
@@ -68,206 +66,117 @@ export default function Chat() {
   const online = useOnline();
   const canManage = useCan("settings", "manage");
   const canViewAgents = useCan("agents", "view");
+  const hasPeople = useCapability("people-graph-v1");
   const learning = useLearningPolicy();
   const learningOff = learning.available ? !learning.on : settings?.selfImprovement === false;
+  const learns = settings?.selfImprovement !== undefined;
+  /** Why one of the computer's choices can't change right now. */
+  const locked = canManage && online ? undefined : canManage ? "Change it when your computer is back" : "The computer's owner changes it";
   return (
     <Page title="Chat">
-      {/* Approvals live here as on the computer, whose Chat settings say when bots ask first. */}
-      {owner && (
-        <Group>
-          <Row leading={<IconTile icon={ShieldCheck} color={brand.fern} />} title="Approvals" subtitle="When bots ask you first" value={settings ? APPROVAL_SHORT[settings.approval] : undefined} chevron onPress={() => router.push("/settings/approvals" as Href)} />
-        </Group>
-      )}
+      <Group>
+        <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How work appears in chat")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
+        <ChoiceMenu title="When sending during a reply" value={prefs.busyDelivery ?? "steer"} options={BUSY_DELIVERY} onChange={(busyDelivery) => setChatPrefs({ busyDelivery })} />
+        <ChoiceMenu title="When a reply finishes" value={prefs.completionPosition} options={COMPLETION_POSITIONS} onChange={(completionPosition) => setChatPrefs({ completionPosition })} />
+        <ChoiceMenu stacked title="Default project" value={defaultProject?.ref ?? "none"}
+          options={[{ value: "none", label: "No project" }, ...projects.map(p => ({ value: p.ref, label: p.hostName ? p.name + " · " + p.hostName : p.name }))]}
+          onChange={value => {
+            if (value === "none" || projects.some(p => p.ref === value)) setChatPrefs({ defaultProject: value === "none" ? null : value });
+          }} />
+      </Group>
+
       <View>
-        <Label>What a reply shows</Label>
+        <Label>What shows</Label>
         <Group>
-          <ChoiceMenu title="Work in chat" subtitle={choiceLine(WORK, prefs.work, "How work appears in chat")} value={prefs.work} options={WORK} onChange={(work) => setChatPrefs({ work })} />
-          <Row title="Updates" subtitle="Interim assistant messages in the chat" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
-          <Row title="Thinking" subtitle="Chain of thought and reasoning in the chat" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
-          <Row title="Tool calls" subtitle="Tool calls and code steps in the chat" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />
-          <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." subtitleLines={3} toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
-          <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
-          <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
-          <Row title="Show model used under each turn" titleLines={0} subtitle="Botkins Router always shows its route" subtitleLines={0} toggled={prefs.showModelUsed} onToggle={(showModelUsed) => setChatPrefs({ showModelUsed })} />
-          <Row title="Show usage under replies" subtitle="Tokens and cost of each turn, in small text below the reply" subtitleLines={2} toggled={prefs.usageLine} onToggle={(usageLine) => setChatPrefs({ usageLine })} />
+          <Row title="Updates" subtitle="What a bot says while it works" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
+          <Row title="Thinking" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
+          <Row title="Tool calls" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />
+          <Row title="Show usage under replies" subtitle="Tokens and cost. Never sent to the model or kept in exports." toggled={prefs.usageLine} onToggle={(usageLine) => setChatPrefs({ usageLine })} />
           {/* The second row appears only with the switch on, as on the computer. */}
-          {prefs.usageLine && <ChoiceMenu title="Show" subtitle="What the line includes" value={prefs.usageLineShows} options={USAGE_LINE} onChange={(usageLineShows) => setChatPrefs({ usageLineShows })} />}
-        </Group>
-      </View>
-
-      <View>
-        <Label>Opening</Label>
-        <Group>
-          <ChoiceMenu title="Default project" value={defaultProject?.ref ?? "none"} stacked
-            options={[{ value: "none", label: "No project" }, ...projects.map(p => ({ value: p.ref, label: p.hostName ? p.name + " · " + p.hostName : p.name }))]}
-            onChange={value => {
-              if (value === "none" || projects.some(p => p.ref === value)) setChatPrefs({ defaultProject: value === "none" ? null : value });
-            }} />
-          {chatMode && <ChoiceMenu title="Proactive signals" subtitle="Where your bots send alerts delivered to chat." value={chatMode}
-            options={[{ value: "main", label: "Main chat" }, { value: "new", label: "New chat every time" }]}
-            onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}
-          <Row
-            title="Show routine chats"
-            subtitle="List chats that routines start"
-            subtitleLines={2}
-            toggled={!!settings?.showRoutineChats}
-            disabled={!online || !canViewAgents}
-            onToggle={(showRoutineChats) => void attempt(api.setPreferences({ showRoutineChats }))}
-          />
-        </Group>
-      </View>
-
-      <View>
-        <Label>Scrolling</Label>
-        <Group>
-          <ChoiceMenu
-            title="Position after response completes"
-            value={prefs.completionPosition}
-            options={COMPLETION_POSITIONS}
-            onChange={(completionPosition) => setChatPrefs({ completionPosition })}
-            stacked
-          />
-        </Group>
-      </View>
-
-      <View>
-        <Label>Text</Label>
-        <Group>
-          <Row title="Markdown" subtitle="Off shows replies as plain text" toggled={prefs.markdown} onToggle={(markdown) => setChatPrefs({ markdown })} />
-          <Row title="Color code" toggled={prefs.highlight} onToggle={(highlight) => setChatPrefs({ highlight })} disabled={!prefs.markdown} />
-          <Row title="Wrap code" subtitle="Off scrolls long lines sideways" toggled={prefs.wrapCode} onToggle={(wrapCode) => setChatPrefs({ wrapCode })} disabled={!prefs.markdown} />
+          {prefs.usageLine && <ChoiceMenu title="Usage shows" value={prefs.usageLineShows} options={USAGE_LINE} onChange={(usageLineShows) => setChatPrefs({ usageLineShows })} />}
+          {/* The computer loads the previews, so it keeps the choice for every device. */}
+          {canManage && settings?.linkPreviews !== undefined && (
+            <Row title="Show link previews" subtitle="Your computer loads public links and photos in replies." toggled={settings.linkPreviews} disabled={!online} onToggle={(linkPreviews) => void attempt(api.setPreferences({ linkPreviews }))} />
+          )}
+          {/* Its home is Voice, which only the computer's owner opens. */}
+          {!owner && <Row title="Read replies aloud" subtitle="In the chat that is open" toggled={prefs.readAloud} onToggle={(readAloud) => setChatPrefs({ readAloud })} />}
+          <Row title="Show routine chats" toggled={!!settings?.showRoutineChats} disabled={!online || !canViewAgents} onToggle={(showRoutineChats) => void attempt(api.setPreferences({ showRoutineChats }))} />
         </Group>
       </View>
 
       <View>
         <Label>Typing</Label>
         <Group>
+          <Row title="Return sends" subtitle="Off makes Return a new line" toggled={prefs.enterSends} onToggle={(enterSends) => setChatPrefs({ enterSends })} />
+          <Row title="Keep keyboard open after send" toggled={prefs.keepKeyboardOpenAfterSend} onToggle={keepKeyboardOpenAfterSend => setChatPrefs({ keepKeyboardOpenAfterSend })} />
           <ChoiceMenu title="Composer style" value={prefs.composerStyle}
             options={[{ value: "compressed", label: "Compressed" }, { value: "full", label: "Full width" }]}
             onChange={composerStyle => setChatPrefs({ composerStyle })} />
-          <ChoiceMenu
-            title="When sending during a reply"
-            subtitle={choiceLine(BUSY_DELIVERY, prefs.busyDelivery ?? "steer", "Guides the active reply when supported")}
-            value={prefs.busyDelivery ?? "steer"}
-            options={BUSY_DELIVERY}
-            onChange={(busyDelivery) => setChatPrefs({ busyDelivery })}
-            stacked
-          />
-          <Row title="Return sends" subtitle="Off makes Return a new line" toggled={prefs.enterSends} onToggle={(enterSends) => setChatPrefs({ enterSends })} />
-          <Row title="Keep keyboard open after send" toggled={prefs.keepKeyboardOpenAfterSend} onToggle={keepKeyboardOpenAfterSend => setChatPrefs({ keepKeyboardOpenAfterSend })} />
         </Group>
       </View>
 
-      <View>
-        <Label>Sound</Label>
-        <Group>
-          <Row title="Read replies aloud" subtitle="In the chat that is open" toggled={prefs.readAloud} onToggle={(readAloud) => setChatPrefs({ readAloud })} />
-        </Group>
-      </View>
-
-      {settings?.autoSummarize !== undefined && (
+      {/* With the learning policy, Learn as you go replaces the earlier switch (src/features/settings/Learning.tsx). */}
+      {learns && (
         <View>
-          <Label>Chat titles</Label>
-          <Group>
-            {canManage && online ? (
-              <ChoiceMenu
-                title="Auto-summarize"
-                subtitle="Names a chat from what it's about"
-                value={String(settings.autoSummarize)}
-                options={SUMMARY_TURNS}
-                onChange={(turns) => void attempt(api.setPreferences({ autoSummarize: Number(turns) }))}
-              />
-            ) : (
-              <Row title="Auto-summarize" subtitle={canManage ? "Change it when your computer is back" : "The computer's owner changes it"} value={SUMMARY_TURNS.find((option) => option.value === String(settings.autoSummarize))?.label} />
-            )}
-          </Group>
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
-            A new chat is named from your first message, then renamed every few turns. It uses the Default routines model. A chat you rename keeps your title.
-          </T>
-        </View>
-      )}
-
-      {settings?.selfImprovement !== undefined && (
-        <View>
-          {/* With the learning policy, Learn as you go replaces the earlier switch (src/features/settings/Learning.tsx). */}
-          <Label>{learning.available || learning.recovery ? LEARNING_COPY.settingsTitle : "Self-improvement"}</Label>
+          <Label>{LEARNING_COPY.settingsTitle}</Label>
           {learning.available && <LearningSwitches />}
           {!!learning.recovery && (
-            <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs, paddingBottom: space.sm }}>{learning.recovery}</T>
+            <T variant="footnote" color="muted" accessibilityRole="text" accessibilityLiveRegion="polite" style={{ paddingHorizontal: space.xs }}>{learning.recovery}</T>
           )}
-          <Group>
-            {!learning.available && !learning.recovery && (
-              <Row
-                title="Bots learn from chats"
-                subtitle={canManage && online ? "Each bot's switch is on its page" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
-                toggled={settings.selfImprovement !== false}
-                disabled={!canManage || !online}
-                onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))}
-              />
-            )}
-            {settings.upkeep !== undefined && (
-              <Row
-                title="Background upkeep"
-                subtitle={canManage && online ? "Quiet-moment and scheduled upkeep passes" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
-                toggled={settings.upkeep !== false}
-                disabled={!canManage || !online || learningOff}
-                onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))}
-              />
-            )}
-          </Group>
-          {settings.selfImprovementMaxChanges !== undefined && (
+          {!learning.available && !learning.recovery && (
             <Group>
-              {canManage && online ? (
-                <ChoiceMenu
-                  title="Changes per review"
-                  subtitle="For bots without their own number"
-                  value={String(settings.selfImprovementMaxChanges)}
-                  options={Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-                  onChange={(n) => void attempt(api.setPreferences({ selfImprovementMaxChanges: Number(n) }))}
-                />
-              ) : (
-                <Row title="Changes per review" subtitle={canManage ? "Change it when your computer is back" : "The computer's owner changes it"} value={String(settings.selfImprovementMaxChanges)} />
-              )}
+              <Row title="Bots learn from chats" subtitle={locked ?? "From your corrections and their own failures. Each bot has its own switch too."} subtitleLines={3} toggled={settings.selfImprovement !== false} disabled={!!locked}
+                onToggle={(selfImprovement) => void attempt(api.setPreferences({ selfImprovement }))} />
             </Group>
           )}
-          {(settings.continuityShare !== undefined || settings.continuityParts !== undefined) && (
-            <Group>
-              {settings.continuityShare !== undefined &&
-                (canManage && online ? (
-                  <ChoiceMenu
-                    title="Share memory bank across bots"
-                    subtitle="Non-sensitive entries only"
-                    value={settings.continuityShare ?? "off"}
-                    options={[
-                      { value: "off", label: "Off (separate)" },
-                      { value: "people", label: "People and groups" },
-                      { value: "all", label: "All bots" },
-                    ]}
-                    onChange={(continuityShare) => void attempt(api.setPreferences({ continuityShare: continuityShare as "off" | "people" | "all" }))}
-                  />
-                ) : (
-                  <Row
-                    title="Share memory bank across bots"
-                    subtitle={canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
-                    value={settings.continuityShare ?? "off"}
-                  />
-                ))}
-              {settings.continuityParts !== undefined && (
-                <Row
-                  title="Personal continuity context"
-                  subtitle={canManage && online ? "Include personal context parts in owner-only chats" : canManage ? "Change it when your computer is back" : "The computer's owner changes it"}
-                  toggled={settings.continuityParts !== "off"}
-                  disabled={!canManage || !online}
-                  onToggle={(on) => void attempt(api.setPreferences({ continuityParts: on ? "on" : "off" }))}
-                />
-              )}
-            </Group>
-          )}
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
-            {learning.available ? "How often agents review their chats, and quiet background upkeep. Each bot's page has its own switches." : "Bots note your corrections and their own failures, and quietly improve their own memory, instructions and skills."}
-          </T>
         </View>
       )}
+
+      <More>
+        <Group>
+          <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
+          <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
+          <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
+          <Row title="Show model used under each turn" titleLines={0} subtitle="Botkins Router always shows its route" subtitleLines={0} toggled={prefs.showModelUsed} onToggle={(showModelUsed) => setChatPrefs({ showModelUsed })} />
+          <Row title="Markdown" subtitle="Off shows replies as plain text" toggled={prefs.markdown} onToggle={(markdown) => setChatPrefs({ markdown })} />
+          <Row title="Color code" toggled={prefs.highlight} onToggle={(highlight) => setChatPrefs({ highlight })} disabled={!prefs.markdown} />
+          <Row title="Wrap code" subtitle="Off scrolls long lines sideways" toggled={prefs.wrapCode} onToggle={(wrapCode) => setChatPrefs({ wrapCode })} disabled={!prefs.markdown} />
+        </Group>
+        {/* What the computer keeps for every device. One too old to keep any of it leaves the card out. */}
+        {(!!chatMode || learns || settings?.autoSummarize !== undefined) && <Group>
+          {chatMode && <ChoiceMenu title="Send bot alerts to" value={chatMode}
+            options={[{ value: "main", label: "Main chat" }, { value: "new", label: "A new chat" }]}
+            onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}
+          {settings?.autoSummarize !== undefined && (locked ? (
+            <Row title="Name chats automatically" subtitle={locked} value={SUMMARY_TURNS.find((option) => option.value === String(settings.autoSummarize))?.label} />
+          ) : (
+            <ChoiceMenu title="Name chats automatically" subtitle="Uses the routines model. Chats you rename keep your title." subtitleLines={3} value={String(settings.autoSummarize)} options={SUMMARY_TURNS}
+              onChange={(turns) => void attempt(api.setPreferences({ autoSummarize: Number(turns) }))} />
+          ))}
+          {learns && settings.upkeep !== undefined && (
+            <Row title="Background upkeep" subtitle={locked ?? "Tidies memory and skills in quiet moments. Uses your AI plan."} toggled={settings.upkeep !== false} disabled={!!locked || learningOff}
+              onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))} />
+          )}
+          {learns && settings.selfImprovementMaxChanges !== undefined && (locked ? (
+            <Row title="Changes per review" subtitle={locked} value={String(settings.selfImprovementMaxChanges)} />
+          ) : (
+            <ChoiceMenu title="Changes per review" subtitle="The most a bot changes after it looks back at a chat" value={String(settings.selfImprovementMaxChanges)}
+              options={Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+              onChange={(n) => void attempt(api.setPreferences({ selfImprovementMaxChanges: Number(n) }))} />
+          ))}
+          {learns && settings.continuityParts !== undefined && (
+            <Row title="Use what bots know about you" subtitle={locked ?? "Your preferences, people and memory, in your own chats only."} toggled={settings.continuityParts !== "off"} disabled={!!locked}
+              onToggle={(on) => void attempt(api.setPreferences({ continuityParts: on ? "on" : "off" }))} />
+          )}
+          {/* People holds this, except on a computer too old to have People. */}
+          {learns && !hasPeople && settings.continuityShare !== undefined && (locked ? (
+            <Row title="Share across your bots" subtitle={locked} value={SHARE_ITEMS.find((option) => option.value === settings.continuityShare)?.label ?? "Off"} />
+          ) : (
+            <ChoiceMenu title="Share across your bots" subtitle={SHARING_HELP} subtitleLines={4} value={settings.continuityShare ?? "off"} options={SHARE_ITEMS}
+              onChange={(continuityShare) => void attempt(api.setPreferences({ continuityShare }))} />
+          ))}
+        </Group>}
+      </More>
     </Page>
   );
 }
