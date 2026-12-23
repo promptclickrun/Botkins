@@ -12,6 +12,7 @@ import { Choices, ReadAloudRow } from "./Preferences";
 import { useAsk } from "./Pages";
 import { canPreviewLiveProvider, playClip, previewLiveVoice, previewSystemVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import { botVoiceSummary, providerLack } from "./botVoice";
+import { HoldKeyField, holdKeyName } from "./HoldKeyField";
 import { LocalVoiceModels } from "./LocalVoiceModels";
 import { LiveModelField } from "./LiveModelField";
 import BotVoiceCard from "./BotVoiceCard";
@@ -46,15 +47,6 @@ const LIVE: { id: LiveProvider | ""; name: string }[] = [
   { id: "elevenlabs", name: "ElevenLabs key" },
 ];
 const NAMES: Record<VoiceKeyProvider, string> = { openai: "OpenAI", azure: "Azure", elevenlabs: "ElevenLabs", gemini: "Gemini", custom: "Your own server" };
-const HOLD_KEY_OPTIONS = [
-  { id: "right-option", name: "Right Option" },
-  { id: "left-option", name: "Left Option" },
-  { id: "fn", name: "Fn / Globe" },
-  { id: "right-command", name: "Right Command" },
-  { id: "right-control", name: "Right Control" },
-  { id: "f5", name: "F5" },
-  { id: "option-space", name: "Option+Space" },
-];
 const SAMPLE = "Hello. This is how Botkins reads replies aloud.";
 const LOCAL_NOTE = "Runs on this computer with no key, and nothing leaves it. Install a model under Local models.";
 
@@ -783,19 +775,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
           {holdPref.enabled && (
             <Row label="Hold key">
               {(id, describedBy) => (
-                <select
-                  id={id}
-                  aria-describedby={describedBy}
-                  disabled={holdBusy}
-                  value={holdPref.key}
-                  onChange={(e) => void saveHoldDictate({ enabled: holdPref.enabled, key: e.target.value })}
-                >
-                  {HOLD_KEY_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.name}
-                    </option>
-                  ))}
-                </select>
+                <HoldKeyField id={id} describedBy={describedBy} disabled={holdBusy} value={holdPref.key} label={holdStatus?.keyLabel} save={(key) => void saveHoldDictate({ enabled: holdPref.enabled, key })} />
               )}
             </Row>
           )}
@@ -804,7 +784,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
               <div className="voice-hold-status-bar">
                 <span className="voice-hold-status-text" role="status">
                   {holdStatus.armed
-                    ? `Ready. Hold ${HOLD_KEY_OPTIONS.find((k) => k.id === holdPref.key)?.name ?? holdPref.key} in any app.`
+                    ? `Ready. Hold ${holdKeyName(holdPref.key, holdStatus.keyLabel)} in any app.`
                     : missingMacPerms ? "Needs permission from macOS." : "Not listening yet."}
                 </span>
                 {!holdStatus.armed && <button type="button" className="set-button voice-preview" aria-label="Check again" title="Check again" disabled={holdBusy} onClick={() => void refreshHoldStatus()}>

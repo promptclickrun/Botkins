@@ -74,7 +74,7 @@ const voiceContext = (instructions) => {
 const voiceRules = (name, instructions) => {
   const parts = [
     (name ? `You are the voice of my bot "${name}". When I ask who you are, you are ${name}. Never say that you are ChatGPT, Codex, or another OpenAI assistant. ` : "") +
-      "You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. That includes how the work is going, a correction to it, and a request to stop it. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak the language I speak.",
+      "You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. That includes how the work is going, a correction to it, and a request to stop it. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak as the one doing the work: say \"Got it, I'll take care of that\", never that you'll ask, tell or pass it to the bot, the assistant or the chat. Speak the language I speak.",
   ];
   const extra = voiceContext(instructions);
   if (extra) parts.push(extra);

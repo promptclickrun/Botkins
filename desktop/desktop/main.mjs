@@ -73,6 +73,7 @@ import { ProfileManager } from "./profile.mjs";
 import { asPerson } from "./device-call.mjs";
 import { createQuickChatManager, quickChatField } from "./quick-chat.mjs";
 import { createHoldDictateManager, holdDictateField, SYSTEM_SETTINGS_URLS } from "./hold-dictate.mjs";
+import { readHeldKeys } from "./hold-keys.mjs";
 
 // Use the Botkins path for an existing installation. A development run never changes it.
 if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appData") });
@@ -1372,6 +1373,8 @@ else
         await shell.openExternal(url);
         return true;
       },
+      holdDictateKeys: (held) => readHeldKeys(held),
+      holdDictatePause: (on) => holdDictateManager.pause(on === true),
       holdDictatePhase: (payload) => {
         const phase = String(payload?.phase ?? "offline");
         const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";

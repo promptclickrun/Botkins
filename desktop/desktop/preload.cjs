@@ -756,6 +756,8 @@ for (const name of [
   "holdDictateOpenPermissionSettings",
   "holdDictateComplete",
   "holdDictatePhase",
+  "holdDictatePause",
+  "holdDictateKeys",
   "beginLiveVoice",
   "startLiveVoice",
   "liveVoiceTranscript",

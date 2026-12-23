@@ -164,6 +164,8 @@
   & .set-model-mark { display: grid; place-items: center; flex: none; width: 43px; height: 43px; border: 1px solid var(--set-edge); border-radius: 13px; }
   & .set-change { font-size: var(--set-size); font-weight: 600; color: var(--accent-text); }
   & .set-control select { min-width: min(150px, 100%); max-width: min(260px, 100%); }
+  /* In pixels, so the row is measured with it and the button stays beside the menu. */
+  & .set-control .hold-key select { min-width: 150px; }
   & .set-page > .set-foot { margin: -12px 4px 0; }
   & .set-day { height: 32px; position: relative; border-radius: 10px; overflow: hidden; background: var(--sunken); }
   & .set-day span { position: absolute; inset-block: 0; background: var(--accent); }

@@ -865,3 +865,26 @@
 .bot-voice-digest-meta {
   display: block;
 }
+
+.hold-key {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+
+.hold-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.hold-key-listen {
+  min-width: 190px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--ink);
+  text-align: center;
+}

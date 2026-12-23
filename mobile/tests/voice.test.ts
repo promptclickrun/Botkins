@@ -1408,17 +1408,19 @@ test("live voice on the computer: the chat, the app's notes and the place reach 
 });
 
 // The acknowledge-first rule: the voice says it is on it, then calls the tool, for every live provider.
-const ACK = /first say one short sentence out loud that you're on it and who or what you're asking.*and only then call the tool\. Never call a tool silently\./;
+const ACK = /first say one short sentence out loud, in the first person, that you're on it.*and only then call the tool\. Never call a tool silently\./;
 const NO_FILLER = /don't fill the silence with filler.*still working on it.*answer with it briefly/;
 
 test("live voice: the instructions and the ask_bot description both say to speak first, then call the tool", () => {
   const rule = ackFirstRule("Patch");
   assert.match(rule, ACK);
   assert.match(rule, NO_FILLER);
-  assert.match(rule, /On it, I'll ask Patch to check that\./);
+  assert.match(rule, /Got it, I'll take care of that\./);
+  assert.match(rule, /You are Patch: the work is yours\. Never say that you'll ask, tell or pass something to Patch/);
+  assert.doesNotMatch(rule + ASK_BOT_DESCRIPTION, /who you're asking|I'll ask/);
   assert.match(liveInstructions({ bot, messages: [], bots: [bot] }), ACK);
   assert.ok(liveInstructions({ bot, messages: [], bots: [bot] }).includes(ackFirstRule("Pip")), "with the bot's name");
-  assert.match(ASK_BOT_DESCRIPTION, /Always speak first: say one short sentence out loud that you're on it and who you're asking, and only then call this tool\. Never call it silently\./);
+  assert.match(ASK_BOT_DESCRIPTION, /Always speak first: say one short sentence out loud, in the first person, that you're on it, and only then call this tool\. Never call it silently\./);
   assert.ok(ASK_BOT_DESCRIPTION.length <= 2000, "within what the voice accepts for a description");
 });
 
