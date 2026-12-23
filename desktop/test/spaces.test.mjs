@@ -214,6 +214,10 @@ test("Move up and Move down keep the rest as they were", () => {
   assert.deepEqual(arrangeStep(list, "feed", -1).pinned, ["feed", "today", "launch"]);
   assert.deepEqual(arrangeStep(list, "feed", 1).pinned, ["today", "launch", "feed"]);
   assert.equal(arrangeStep(list, "today", -1), null);
+  // A bot's list without Launch: Feed goes past Today, the one above it on screen, and Launch keeps its pin.
+  const shown = list.filter((space) => space.id !== "launch");
+  assert.deepEqual(arrangeStep(list, "feed", -1, shown).pinned, ["feed", "today", "launch"]);
+  assert.deepEqual([...arrangeStep(list, "today", 1, shown).pinned].sort(), ["feed", "launch", "today"]);
   assert.equal(arrangeStep(list, "launch", 1), null);
   assert.equal(arrangeStep(list, "money", -1), null);
 });

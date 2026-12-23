@@ -2,7 +2,7 @@
 // Feed, Ideas and Goals are spaces too. The contract is spaces.md in the mobile docs. The window's
 // parts are in SpacePage.tsx and SpaceShare.tsx; this part has no window in it, so a test can read it.
 import type { BoardItem, Panel, ShownPanel, State } from "./types";
-import { arrangeSpaceMove, arrangeSpacePin, arrangeSpaceStep, buildCanonicalPinOrder, canonicalSpacePinKey, sortMergedSpaceList } from "./shared/spacePins.ts";
+import { arrangeSpaceMove, arrangeSpacePin, buildCanonicalPinOrder, canonicalSpacePinKey, sortMergedSpaceList } from "./shared/spacePins.ts";
 export { buildCanonicalPinOrder, canonicalSpacePinKey, sortMergedSpaceList };
 
 export const SPACES_CAPABILITY = "spaces-v1";
@@ -272,9 +272,16 @@ function reorder(ids: string[], id: string, target: string, after: boolean) {
   return rest;
 }
 
-/** Move up (-1) or Move down (1) for a pinned space. Null at the top or the bottom. */
-export function arrangeStep(spaces: Pick<SpaceSummary, "id" | "pinned">[], id: string, by: -1 | 1) {
-  return arrangeSpaceStep(spaces, id, by, { pinnedOnly: true });
+/**
+ * Move up (-1) or Move down (1) for a pinned space, past the next one in the list on screen, `shown`.
+ * A bot's list has only some of the person's spaces, so the order and pins are always made from `all`:
+ * what is left out would be unpinned. Null at the top or the bottom.
+ */
+export function arrangeStep(all: Pick<SpaceSummary, "id" | "pinned">[], id: string, by: -1 | 1, shown = all) {
+  const pinned = shown.filter((space) => space.pinned);
+  const at = pinned.findIndex((space) => space.id === id);
+  const next = at < 0 ? undefined : pinned[at + by];
+  return next ? arrangeSpaceMove(all, id, next.id, by > 0) : null;
 }
 
 /**

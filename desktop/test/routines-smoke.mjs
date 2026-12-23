@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { openApp } from "./spaces-helper.mjs";
-import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
+import { openApp, openBotPart } from "./spaces-helper.mjs";
+import { atHome, home, openBotPage, openPlace, search } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-routines-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -59,6 +59,8 @@ for (let i = 0; i < 40; i++) {
     usage: { input: 3000 + ((i * 7919) % 9000), output: 400 + ((i * 104729) % 1600), model: models[i % 3], cost: i % 4 ? undefined : 0.02 * (i % 7) },
   });
 }
+// Patch has a plain reminder and one finished turn.
+runs.push({ id: "seed-build", chatId: "seed-every", title: "Check the build", time: now - DAY, status: "Completed", detail: "" });
 runs.push({ id: "seed-failed", chatId: "seed-scout", title: "Scheduled · Morning scan", time: now - 3600000, status: "Interrupted", trigger: "scheduled", scheduleId: 9, detail: "Botkins closed before this reply finished." });
 runs.sort((a, b) => b.time - a.time);
 mkdirSync(join(dir, "data"), { recursive: true });
@@ -113,13 +115,19 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await atHome(page);
 
-  // Activity has counts on the chips and the failed scheduled run under Needs you.
-  await search(page, "Activity");
-  await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
-  await expect(main().getByRole("button", { name: /^All\s*41$/ })).toBeVisible();
-  await expect(main().getByRole("button", { name: /^Needs you\s*1$/ })).toBeVisible();
-  await expect(main().getByRole("button", { name: /^Completed\s*40$/ })).toBeVisible();
+  // A bot's Activity has what comes next, counts of its own runs on the chips, and the failed scheduled run under Needs you.
+  await openBotPart(page, "Patch", "Activity");
   await expect(main().getByRole("region", { name: "Upcoming" }).getByText("Check the nightly build")).toBeVisible();
+  await expect(main().getByRole("button", { name: /^All\s*1$/ })).toBeVisible();
+  // Search opens the primary bot's.
+  await search(page, "Activity");
+  await page.getByRole("heading", { name: "Activity", exact: true, level: 1 }).waitFor();
+  await expect(main().getByRole("button", { name: /^All\s*20$/ })).toBeVisible();
+  await expect(main().getByRole("button", { name: /^Needs you\s*0$/ })).toBeVisible();
+  await openBotPart(page, "Scout", "Activity");
+  await expect(main().getByRole("button", { name: /^All\s*21$/ })).toBeVisible();
+  await expect(main().getByRole("button", { name: /^Needs you\s*1$/ })).toBeVisible();
+  await expect(main().getByRole("button", { name: /^Completed\s*20$/ })).toBeVisible();
   await main().getByRole("button", { name: /^Needs you/ }).click();
   await expect(main().getByRole("button", { name: /Scheduled · Morning scan/ })).toBeVisible();
   await main().getByRole("button", { name: /^All/ }).click();
@@ -150,7 +158,7 @@ try {
   // A narrow page: the run takes the page, and Back returns to the list on the same row. The window
   // can't be made that narrow under every display, so the page is held narrow instead (the split follows
   // the page's own width, not the window's).
-  const narrowStyle = await page.addStyleTag({ content: ".content > .activity-split { width: 480px !important; max-width: 480px !important; }" });
+  const narrowStyle = await page.addStyleTag({ content: ".activity-split { width: 480px !important; max-width: 480px !important; }" });
   await second.focus();
   await page.keyboard.press("Enter");
   await expect(main().locator(".activity-split")).toHaveAttribute("data-showing", "run");
@@ -160,13 +168,7 @@ try {
   await expect(main().locator(".activity-split")).toHaveAttribute("data-showing", "list");
   await expect(second).toBeFocused();
   await narrowStyle.evaluate((el) => el.remove());
-  // Open chat leaves for the run's chat.
   await rowsOf().first().click();
-  await runPane().getByRole("button", { name: "Open chat", exact: true }).click();
-  await expect(main().locator(".activity-split")).toHaveCount(0);
-  await search(page, "Activity");
-  // The run that was open is still open after the visit to its chat.
-  await expect(runPane()).toBeVisible();
   await runPane().getByRole("button", { name: "Close run", exact: true }).click();
   await expect(runPane()).toHaveCount(0);
 
@@ -281,29 +283,31 @@ try {
   await wait(async () => (await routines()).some((x) => x.chatId === id)).toBe(false);
   await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
 
-  // The bot page lists the bot's routines and opens one.
-  await openPlace(page, "Bots");
-  await main().getByRole("button", { name: "Options for Pip", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Bot page" }).click();
-  const botPage = page.getByRole("region", { name: "Pip", exact: true });
-  await botPage.waitFor();
-  await main().getByRole("button", { name: /^Routines/ }).first().click();
+  // Edit bot lists the bot's flows and opens one.
+  await openBotPage(page, "Pip");
+  await main().getByRole("button", { name: "Edit bot", exact: true }).click();
+  await page.getByRole("region", { name: "Edit bot", exact: true }).getByRole("button", { name: /^Flows/ }).click();
   const card = main().locator(".bot-routines");
   await card.getByRole("button", { name: /Inbox review/ }).click();
   await page.getByRole("heading", { name: "Inbox review", level: 1 }).waitFor();
   await expect(main().locator(".flow-who").getByText(/Weekdays at 9:00/)).toBeVisible();
   // It was opened from the bot page, so Back goes there and not to the list.
-  await page.locator(".face-page-bar").getByRole("button", { name: /^Back/ }).click();
-  await botPage.waitFor();
+  await page.getByRole("button", { name: "Back to Edit bot", exact: true }).click();
+  await page.locator('.shell[data-page="Profile"]').waitFor();
 
   await search(page, "Usage");
   await page.getByRole("heading", { name: "Usage", exact: true }).waitFor();
-  await expect(main().getByRole("region", { name: "By model" }).getByText("GPT-5.4", { exact: true })).toBeVisible();
+  // Each model and each bot has its row in the full report.
+  await main().getByRole("button", { name: /^Full report/ }).click();
+  const part = (name) => main().getByRole("tabpanel", { name, exact: true }).getByRole("table");
+  await main().getByRole("tab", { name: "Models", exact: true }).click();
+  await expect(part("Models").getByText("GPT-5.4", { exact: true })).toBeVisible();
   // A model is shown by a name people read, never by its id.
-  await expect(main().getByRole("region", { name: "By model" }).getByText("claude-sonnet-5")).toHaveCount(0);
-  await expect(main().getByRole("region", { name: "By model" }).getByText("Claude Sonnet 5", { exact: true })).toBeVisible();
+  await expect(part("Models").getByText("claude-sonnet-5")).toHaveCount(0);
+  await expect(part("Models").getByText("Claude Sonnet 5", { exact: true })).toBeVisible();
+  await main().getByRole("tab", { name: "Bots", exact: true }).click();
   await main().getByRole("button", { name: "7 days" }).click();
-  await expect(main().getByRole("region", { name: "By bot" }).getByText("Pip", { exact: true })).toBeVisible();
+  await expect(part("Bots").getByText("Pip", { exact: true })).toBeVisible();
   await main().getByRole("button", { name: "30 days" }).click();
   await shot("usage");
 
@@ -331,7 +335,7 @@ try {
   await main().getByRole("textbox", { name: /^Script/ }).fill("echo SMOKE-SCRIPT");
   await main().getByRole("switch", { name: /Follow-up action/ }).check();
   await main().getByLabel("Instructions", { exact: true }).fill("Tell me what the script said.");
-  await expect(main().getByRole("listbox", { name: "Model" }).or(main().getByText("No model provider is connected yet."))).toBeVisible();
+  await expect(main().getByRole("listbox", { name: "Model" }).or(main().getByText("No provider connected.", { exact: true }))).toBeVisible();
   await shot("routine-script-editor");
   await button("Create flow").click();
   await page.getByRole("heading", { name: "Disk check", level: 1 }).waitFor();
@@ -360,6 +364,9 @@ try {
   await wait(async () => (await snap()).settings.notifications.quietHours).toEqual({ enabled: true, from: "21:30", to: "07:00" });
   await shot("settings-notifications");
   await dialog.getByRole("tab", { name: "Usage", exact: true }).click();
+  // The full report opens on the tab it was left on, Bots.
+  await dialog.getByRole("button", { name: /^Full report/ }).click();
+  await dialog.getByRole("tablist", { name: "Usage" }).getByRole("tab", { name: "Overview", exact: true }).click();
   await expect(dialog.getByRole("region", { name: "Tokens by day" })).toBeVisible();
   await shot("settings-usage");
   await page.getByRole("button", { name: "Close dialog" }).click();
@@ -375,6 +382,15 @@ try {
     const turn = s.runs[0];
     await wait(async () => (await snap()).runs.find((x) => x.id === turn.id).status, 180000).not.toBe("Working");
   }
+
+  // Open chat leaves for the run's chat, and Back returns to the bot's Activity with that run still open.
+  await openBotPart(page, "Scout", "Activity");
+  await rowsOf().nth(1).click();
+  const opened = (await runPane().getByRole("heading", { level: 2 }).textContent()).trim();
+  await runPane().getByRole("button", { name: "Open chat", exact: true }).click();
+  await expect(main().locator(".activity-split")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to Activity", exact: true }).click();
+  await expect(runPane().getByRole("heading", { level: 2 })).toHaveText(opened);
 
   assert.deepEqual(errors, []);
   console.log(

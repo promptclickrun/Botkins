@@ -56,7 +56,11 @@ try {
   await expect(card).toBeVisible({ timeout: 20_000 });
   ws.sidepane.front(chat, ws.bot("pip"), run, panel);
   ws.save();
+  // A bot's new panel waits as a dot on the work button; the person opens it.
   const gate = page.getByRole("button", { name: "Open computer", exact: true });
+  await expect(page.locator(".chathead-work .pane-dot")).toBeVisible();
+  await expect(gate).toHaveCount(0);
+  await page.locator(".chathead-work").click();
   await expect(gate).toBeVisible();
   assert.equal(link.screen.viewing.size, 0, "an agent can surface the panel without starting a viewer");
   await gate.click();

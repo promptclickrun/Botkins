@@ -191,7 +191,7 @@ try {
   await skipWelcome(win);
   await atHome(win);
 
-  // A summary without `apps`: the space is a row on the Spaces page, and opens as a page of panels.
+  // A summary without `apps`: the space is a row in its bot's Spaces, and opens as a page of panels.
   await openSpace(win, "Launch");
   await expect(win.getByRole("button", { name: "Open Launch board" })).toBeVisible();
 
@@ -403,13 +403,12 @@ try {
   await openSpaces(win);
   const gallery = win.locator(".app-gallery");
   await expect(gallery.locator("article")).toHaveCount(2);
-  await expect(win.locator(".all-spaces").getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
-  await win.locator(".page-head").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  await expect(win.getByRole("region", { name: "Spaces", exact: true }).getByRole("heading", { name: "Spaces", exact: true, level: 1 })).toBeVisible();
   if (shotsDir) await win.screenshot({ path: join(shotsDir, "03-gallery.png") });
   await expect(win.locator(".app-gallery iframe")).toHaveCount(0);
   await gallery.getByRole("button", { name: "Open Launch board" }).click();
   await expect(dialog.locator("iframe")).toHaveCount(1);
-  await expect(win.locator(".space-page iframe")).toHaveCount(0);
+  await expect(win.locator(".space-shell .panel-grid iframe")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Back to Spaces" })).toBeVisible();
   await expect(dialog.frameLocator("iframe").locator("#focus-inside")).toBeVisible();
   const title = dialog.frameLocator("iframe").getByRole("heading", { name: "Q2 Launch Command Board" });
@@ -431,14 +430,16 @@ try {
   await menu.getByRole("button", { name: "Close menu" }).click();
   await expect(menu).toHaveCount(0);
   await dialog.getByRole("button", { name: "Back to Spaces" }).click();
-  await expect(gallery).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await openSpaces(win);
   // The pinned app is marked in the gallery, and opens from there.
   const covers = (title) => gallery.getByRole("button", { name: "Open " + title }).locator(".app-cover svg");
   await expect(covers("Launch board")).toHaveCount(2);
   await expect(covers("Status summary")).toHaveCount(1);
   await gallery.getByRole("button", { name: "Open Launch board" }).click();
   await dialog.getByRole("button", { name: "Back to Spaces" }).click();
-  await expect(gallery).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await openSpaces(win);
   // Pinned apps come first: with only the second one pinned, it leads.
   await gallery.getByRole("button", { name: "Options for Status summary" }).click();
   await win.getByRole("menuitem", { name: "Pin", exact: true }).click();
@@ -446,6 +447,11 @@ try {
   await win.getByRole("menuitem", { name: "Unpin", exact: true }).click();
   await win.getByRole("dialog", { name: "Unpin Launch board?" }).getByRole("button", { name: "Unpin", exact: true }).click();
   await expect(gallery.locator(".app-name")).toHaveText(["Status summary", "Launch board"]);
+  // Back returns to where the app was opened from: the gallery.
+  await gallery.getByRole("button", { name: "Open Launch board" }).click();
+  await dialog.getByRole("button", { name: "Back to Spaces" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(gallery).toBeVisible();
   assert.deepEqual(errors, [], "Unexpected renderer errors: " + errors.join("; "));
   console.log("Panel open smoke passed.");
 } finally {

@@ -1,7 +1,7 @@
 // Run after npm run build. Real renderer, preload, IPC, request handlers and sandboxed
 // Electron guest. The tool caller and sign-in website are local synthetic fixtures.
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
@@ -50,7 +50,11 @@ try {
   }, { chatId, url });
   const panel = page.getByRole("region", { name: "Secure input request" });
   await expect(panel).toContainText(url);
+  // The page waits behind the work button, so it is opened first; the request stays to answer.
+  await page.getByRole("button", { name: "Close review", exact: true }).click();
+  await page.locator(".chathead-work").click();
   await expect(page.locator("webview")).toBeVisible();
+  await page.getByRole("button", { name: "Respond", exact: true }).click();
   await expect.poll(() => app.evaluate(async ({ webContents }, url) => {
     const guest = webContents.getAllWebContents().find(w => w.getType() === "webview" && w.getURL() === url);
     return guest && guest.executeJavaScript('document.querySelectorAll("input").length');
@@ -61,13 +65,14 @@ try {
   await panel.getByLabel("Use a saved credential for Password").selectOption(credential);
   await panel.getByRole("button", { name: "Allow this use" }).click();
   const result = await app.evaluate(() => globalThis.smokeResult);
-  assert.equal(result, '{"applied":true}', JSON.stringify(result));
+  assert.deepEqual(JSON.parse(result), { applied: true, filled: ["username", "password"], missing: [] }, JSON.stringify(result));
   assert.equal(await app.evaluate(async ({ webContents }, url) => {
     const guest = webContents.getAllWebContents().find(w => w.getType() === "webview" && w.getURL() === url);
     return guest.executeJavaScript('document.querySelector("[name=username]").value === "smoke-only-user" && document.querySelector("[name=password]").value === "smoke-only-password"');
   }, url), true);
   await expect(panel).toHaveCount(0);
-  await expect(page.locator("article.user").getByText("Website login · Provided Username, Password")).toBeVisible();
+  await expect(page.locator(".chat-main").getByRole("note")).toHaveText("You answered · Website login · Provided Username, Password");
+  assert.doesNotMatch(await page.locator("body").innerText(), /smoke-only-(user|password)/);
   assert.doesNotMatch(readPersistedWorkspaceText(join(data, "data")), /smoke-only-(user|password)/);
   console.log("Secure desktop prompt, submission, actual guest inputs and label-only receipt passed.");
 } finally {
