@@ -439,8 +439,8 @@ export class Voice {
    * @param options.timeouts  { request, list } in ms (a test shortens them).
    * @param options.now       Clock in ms (a test passes its own).
    */
-  constructor({ dir, protect, reveal, fetch = globalThis.fetch, adapter = () => undefined, onChange = () => {}, log = () => {}, timeouts = {}, now = Date.now }) {
-    Object.assign(this, { dir, file: join(dir, "voice.json"), protect, reveal, fetchImpl: fetch, adapter, onChange, log, now });
+  constructor({ dir, protect, reveal, permit = () => {}, fetch = globalThis.fetch, adapter = () => undefined, onChange = () => {}, log = () => {}, timeouts = {}, now = Date.now }) {
+    Object.assign(this, { dir, file: join(dir, "voice.json"), protect, reveal, permit, fetchImpl: fetch, adapter, onChange, log, now });
     this.timeouts = { request: timeouts.request ?? REQUEST_MS, list: timeouts.list ?? LIST_MS };
     this.abort = new AbortController();
     this.cache = new Map();
@@ -916,6 +916,7 @@ export class Voice {
   }
 
   async transcribe({ audio, format, language, fallbackLocal = false, expect } = {}) {
+    this.permit();
     // A recording bound to a destination goes only there: what is chosen now is compared with it before any adapter is picked.
     if (expect !== undefined) {
       const now = this.sttDestination({ fallbackLocal });
@@ -1012,6 +1013,7 @@ export class Voice {
    * gadget plays samples and has no decoder (gadget.mjs).
    */
   async speak({ text: input, voice, speed, override, samples = false } = {}) {
+    this.permit();
     // `override` is a bot's own reading voice (cleanBotVoice(bot.voice)?.tts): the shared settings fill in what it leaves out.
     const { provider, model, voice: chosenVoice, speed: chosenSpeed } = effectiveTts(this.data.tts, override);
     if (provider === "device") throw new Failure(DEVICE);
@@ -1237,6 +1239,7 @@ export class Voice {
    * helper, which answers the voice's tool call itself (the call arrives at the app, not at the caller).
    */
   async live({ provider, sdp, instructions, voice, tools, firstMessage, about, override } = {}) {
+    this.permit();
     // `override` is a bot's own live voice (cleanBotVoice(bot.voice)?.live); a provider named by the caller comes first.
     const resolved = effectiveLive(this.data.live, override, provider);
     const choice = resolved.provider;
@@ -1297,6 +1300,7 @@ export class Voice {
    *   `{ id, say }` and tears down via `{ id, stop: true }`.
    */
   async previewLive({ provider, voice, text, sdp, id, say, stop, override } = {}) {
+    if (!stop) this.permit();
     if (stop === true) {
       if (typeof id === "string" && this.previews.has(id)) this.endLive(id);
       return { ok: true };

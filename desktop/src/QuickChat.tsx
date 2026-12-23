@@ -1,3 +1,4 @@
+import { AIOffLine } from "./AIConsent";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { ArrowUp, ArrowUpRight, Plus, Square, X } from "lucide-react";
 import { applyAppearance } from "./appearance";
@@ -191,9 +192,11 @@ export default function QuickChat() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
+  /** Asked and changed in the main window (src/AIConsent.tsx); the draft stays here. */
+  const aiOff = !!state && state.settings.aiSharing !== "allow";
   async function sendMessage() {
     const prompt = draft.trim();
-    if (!prompt || !activeBot || !state || sending) return;
+    if (!prompt || !activeBot || !state || sending || aiOff) return;
     setError("");
     setSending(true);
     try {
@@ -351,6 +354,7 @@ export default function QuickChat() {
               </p>
             )}
 
+            {aiOff && <AIOffLine review={() => void api.quickChatOpenInBotkins("")} />}
             <div className="quick-chat-composer">
               <textarea
                 ref={inputRef}

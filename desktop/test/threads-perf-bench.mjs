@@ -43,6 +43,7 @@ const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : 
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const now = Date.now();
 const botId = "pip";
 const words = "The garden club met on Tuesday and talked about what to plant along the north fence, how to water it, and who brings the mulch. ";

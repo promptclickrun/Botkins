@@ -1,3 +1,4 @@
+import { launchOpen, whenLaunchOpen } from "@/state/launchGate";
 import { recipeIntent } from "@/features/market/recipeIntent";
 import { redirectSystemPath as demoIntent } from "@/features/pair/demoIntent";
 
@@ -5,6 +6,7 @@ import { redirectSystemPath as demoIntent } from "@/features/pair/demoIntent";
 const GONE = /^(?:botkins:\/\/\/?|\/)?market\/(?:skills|pi)(?:[/?#]|$)/i;
 
 export function redirectSystemPath(input: { path: string; initial: boolean }) {
-  if (GONE.test(input.path)) return "/market";
-  return recipeIntent(input.path) ?? demoIntent(input);
+  const path = GONE.test(input.path) ? "/market" : recipeIntent(input.path) ?? demoIntent(input);
+  // The router keeps the link that started the app until the pages mount. A later one waits for them here.
+  return input.initial || launchOpen() ? path : whenLaunchOpen().then(() => path);
 }

@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { openBot, openPlace, setUpHere, signedInAs, stubModels } from "./welcome-helper.mjs";
+import { allowSharing, openBot, openPlace, setUpHere, signedInAs, stubModels, passAccess } from "./welcome-helper.mjs";
 import { freePort } from "./free-port.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-first-run-"));
@@ -50,6 +50,7 @@ try {
   // ---- 1. A computer with Copilot agents ----
   mkdirSync(join(root, "home", "agents"), { recursive: true });
   await start("with-agents", "home");
+  await allowSharing(page);
   await heading("Welcome to Botkins").waitFor();
   await setUpHere(page);
   assert.deepEqual((await snapshot()).bots, [], "a new workspace has no bots");
@@ -77,9 +78,9 @@ try {
   // The whole way in is on the screen: the first step open, the other two waiting.
   // Design B: the route stays at the left, the step in hand fills one panel.
   const steps = page.locator(".firstrun-step");
-  await expect(steps).toHaveCount(3);
-  await expect(steps.locator(".firstrun-step-name")).toContainText(["Provider", "First bot", "Home"]);
-  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["open", "next", "next"]);
+  await expect(steps).toHaveCount(4);
+  await expect(steps.locator(".firstrun-step-name")).toContainText(["Provider", "Access", "First bot", "Home"]);
+  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["open", "next", "next", "next"]);
   // The other ways to use Botkins here are links at the foot.
   await page.locator("summary").filter({ hasText: "Advanced setup" }).click();
   for (const other of ["Pair my phone", "Connect to another computer", "Join a team", "Set up as a node host"]) await expect(button(other)).toBeVisible();
@@ -99,8 +100,9 @@ try {
   await shoot("step-1");
 
   await button("Continue").click();
+  await passAccess(page);
   await heading("Bring in your agents").waitFor();
-  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["done", "open", "next"]);
+  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.className.replace("firstrun-step ", ""))), ["done", "done", "open", "next"]);
   await expect(steps.first()).toContainText("GitHub Copilot as octocat");
   await expect(page.locator(".face-home")).toHaveCount(0);
   await page.getByText("Botkins found 2 agents you already use with GitHub Copilot.", { exact: false }).waitFor();
@@ -227,6 +229,7 @@ try {
   // ---- 2. A computer with no Copilot agents: the Create a bot form ----
   mkdirSync(join(root, "empty-home"), { recursive: true });
   await start("no-agents", "empty-home");
+  await allowSharing(page);
   await heading("Welcome to Botkins").waitFor();
   await setUpHere(page);
   if (!model) {
@@ -235,6 +238,7 @@ try {
     await setUpHere(page);
   }
   await button("Continue").click();
+  await passAccess(page);
   await heading("Create your first bot").waitFor();
   await expect(page.locator(".face-home")).toHaveCount(0);
   await expect(button("Bring in agents I already have")).toHaveCount(0);

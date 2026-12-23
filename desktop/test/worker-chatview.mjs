@@ -42,7 +42,7 @@ try {
       ],
       messages: [{ role: "assistant", text: "I'll run the phone relay suite first, then the desktop Link tests.", time: T + 55_000 }],
     };
-    const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Glory", role: "Engineer", instructions: "Build", pinned: true }],
+    const state = { settings: { ...settings, onboarded: true, aiSharing: "allow" }, bots: [{ id: "one", name: "Glory", role: "Engineer", instructions: "Build", pinned: true }],
       chats: [chat], requests: [], sections: [], runs: [{ id: runId, chatId, title: "Relay", time: T, finished: T + 1500, status: "Completed", stoppedOpen: true, plan: { open: 2, total: 3 } }], childWork: [worker, other, teammate],
       streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();

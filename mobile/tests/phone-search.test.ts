@@ -36,7 +36,7 @@ test("Search opens the selected chat, bot or page", async t => {
     "./useWorkAccess": { useWorkAccess: () => id => ({ view: true, chat: true, createChat: id !== "a", viewChats: true, projects: true, live: true }) },
     "@/features/all/usePlaces": { usePlaces: () => ["chats", "projects", "work"] },
     "@/state/hooks": { useBots: () => source.bots, useChats: () => source.chats, usePart: () => source.projects, useMember: () => false, useCan: () => true },
-    "@/state/link": {
+    "@/state/aiPermit": { requireAI: async () => {} }, "@/state/link": {
       attempt: promise => promise, startBotThread: async bot => `thread:${bot}`,
       api: { send: (id, prompt) => opened.push([id, prompt]) },
     },

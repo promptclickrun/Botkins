@@ -224,6 +224,7 @@ export class ImageMaker {
    * an ImageError with plain words.
    */
   async produce({ prompt, aspect, count, model, inputs = [], signal, onProgress = () => {} }) {
+    this.ws.requireAISharing?.();
     const settings = this.settings();
     const id = settings.provider;
     if (!id) throw new ImageError("setup", NOT_SET_UP);

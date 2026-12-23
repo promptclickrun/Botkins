@@ -205,7 +205,7 @@ async function createFullAppSession({
   });
 
   const state = {
-    settings: { ...defaultSettings, onboarded: true, ...(initialState.settings ?? {}) },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow", ...(initialState.settings ?? {}) },
     bots: initialState.bots ?? [makeBot()],
     chats,
     requests: initialState.requests ?? [],
@@ -223,7 +223,7 @@ async function createFullAppSession({
     remote: { using: null, hosts: [], selection: 1 },
     ...initialState,
     chats,
-    settings: { ...defaultSettings, onboarded: true, ...(initialState.settings ?? {}) },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow", ...(initialState.settings ?? {}) },
   };
 
   const syncRequests = () => {
@@ -2024,7 +2024,7 @@ try {
   const { wf: compactWf, run: compactWfRun } = makeWorkflowFixture(now);
 
   const makeCompactState = (extra = {}) => ({
-    settings: { ...defaultSettings, onboarded: true },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow" },
     bots: [makeBot()],
     chats: [baseChat],
     requests: [baseReq],

@@ -37,7 +37,7 @@ try {
     const run = { id: runId, chatId, title: "Rotation", time: 1, status: "Working", agents: [{id: "a", name: "Glory", status: "Running", started: 2}],
       steps: [{ id: "cmd", name: "bash", label: "Mobile build", started: 3, background: true, status: "Running", stoppable: true },
         { id: "file", name: "read", label: "Reading layout", started: 4, status: "Running" }] };
-    const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }, { id: "proof", name: "Proof", role: "Editor", instructions: "Edit" }],
+    const state = { settings: { ...settings, onboarded: true, aiSharing: "allow" }, bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }, { id: "proof", name: "Proof", role: "Editor", instructions: "Edit" }],
       chats: [chat], requests: [], sections: [], runs: [run], childWork: [worker], streams: { [chatId]: "" }, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
     window.publish = phase => {

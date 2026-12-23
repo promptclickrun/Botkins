@@ -13,6 +13,7 @@ import { useWorkAccess } from "./useWorkAccess";
 import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
+import { requireAI } from "@/state/aiPermit";
 import { api, attempt, startBotThread } from "@/state/link";
 import { setPrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
@@ -79,7 +80,7 @@ export default function Search() {
 
   const start = async () => {
     if (!quick) return;
-    const id = await attempt(startBotThread(quick.botId));
+    const id = await attempt(requireAI().then(() => startBotThread(quick.botId)));
     if (!id) return;
     api.send(id, quick.prompt);
     router.back();

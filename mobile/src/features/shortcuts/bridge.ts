@@ -73,6 +73,8 @@ async function run(fields: Fields, signal: AbortSignal): Promise<string> {
     const { sendShortcut, shortcutCatalog } = await import("./chat");
     if (fields.action === "catalog") return JSON.stringify({ host, name, ...(await shortcutCatalog(link, fields.models === "yes")) });
     if (fields.modelHost && fields.modelHost !== host) throw new Error("Choose a model from the agent’s computer.");
+    // Before a file is uploaded or a chat is made: the shortcut answers with what to turn on.
+    await (await import("@/state/aiPermit")).requireAI();
     return await sendShortcut(
       link,
       {

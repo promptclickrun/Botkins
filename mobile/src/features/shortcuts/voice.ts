@@ -1,3 +1,4 @@
+import { requireAI } from "@/state/aiPermit";
 import { showChat } from "@/features/open/opening";
 import { startChatVoice } from "@/features/voice/api";
 import { liveProviderFor } from "@/features/voice/state";
@@ -9,6 +10,7 @@ export async function startVoiceShortcut(host: string | undefined, bot: string |
   const agent = await shortcutTarget(host, bot, signal);
   agent.check();
   if (!liveProviderFor(agent.id) && !canTalk(agent.id)) throw new Error("Choose a live voice or turn on dictation in Botkins first.");
+  await requireAI();
   const chat = await agent.create();
   if (!chat || !(await pending())) return;
   agent.check();

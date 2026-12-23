@@ -42,6 +42,7 @@ const KEYS = [
   ["appearance.avatarAnimations", "on | off", "Animate bot avatars while they work"],
   ["foldTools", "on | off", "Fold the steps of a finished reply into one line"],
   ["showThinking", "on | off", "Show the bot's thinking"],
+  ["aiSharing", "allow | deny", "Whether AI providers may receive messages, files, tool results, voice and a shared screen from this computer (deny stops every bot here)"],
   ["onboarded", "on | off", "The welcome is done"],
   ["linkPreviews", "on | off", "Show a preview of a linked page (this computer fetches the page)"],
   ["readAloud", "on | off", "Read replies aloud"],
@@ -146,7 +147,7 @@ const WIDENS = {
   "proactive.enabled": (now, word) => (ON.includes(word) && now !== true ? { gives: "Every bot that has its own Proactive agent switched on then wakes on its own, reads what its tools reach (such as your inbox and calendar) and messages you, with nobody watching. Each wake uses the model.", question: "Turn on the Proactive agent for this computer?" } : null),
   "background.runAtStartup": (now, word) => (ON.includes(word) && now !== true ? { lead: "This changes this computer.", gives: "Botkins then starts when you log in to this computer. This adds a login item to this computer.", question: "Make Botkins start when you log in to this computer?" } : null),
 };
-const asText = (value) => (Array.isArray(value) ? (value.length ? value.join(", ") : "none") : typeof value === "boolean" ? (value ? "on" : "off") : value && typeof value === "object" ? (Object.keys(value).length ? JSON.stringify(value) : "none") : String(value));
+const asText = (value) => (value === null ? "not set" : Array.isArray(value) ? (value.length ? value.join(", ") : "none") : typeof value === "boolean" ? (value ? "on" : "off") : value && typeof value === "object" ? (Object.keys(value).length ? JSON.stringify(value) : "none") : String(value));
 const cell = (value) => {
   if (typeof value !== "string") return asText(value);
   const plain = safe(value);

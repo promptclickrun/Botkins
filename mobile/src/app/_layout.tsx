@@ -8,7 +8,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Appearance, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Appearance, AppState, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
@@ -17,6 +17,9 @@ import { screenNavigation } from "@/state/screenNavigation";
 import { useForwardHistoryTracker } from "@/state/forwardHistory";
 import { startSettingsSync } from "@/state/settingsSync";
 import { boot, noteDemoActivity } from "@/state/link";
+import { closeLaunch, openLaunch } from "@/state/launchGate";
+import { loadAIChoice, useAIChoice } from "@/state/aiChoice";
+import { LaunchConsent } from "@/features/consent/LaunchConsent";
 import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { startTelemetry } from "@/state/telemetry";
@@ -52,6 +55,8 @@ import { useElapsedMarks } from "@/state/useLaunchTiming";
 const LAUNCH_MARKS = [LAUNCH_STATUS_DELAY_MS, LAUNCH_SLOW_MS, LAUNCH_TIMEOUT_MS];
 
 void SplashScreen.preventAutoHideAsync();
+// Links and notifications wait until the pages are open (src/state/launchGate.ts).
+closeLaunch();
 
 // An error that would close the app is written down first (Settings › About shows it at the next launch).
 watchForCrashes();
@@ -95,6 +100,18 @@ export default function RootLayout() {
   const host = useApp((state) => state.pairing?.serverId);
   const setupOpen = !!openStage(firstRun, host) && !demo;
   const quietPrompts = setupOpen || firstRun.finishedNow || !firstRun.loaded;
+  // The first launch asks about AI sharing before any other page. A launch asks once: the app that is
+  // open never closes again for it, and an unreadable keychain opens it with nothing sent.
+  const sharing = useAIChoice((state) => state.status);
+  const [opened, setOpened] = useState(false);
+  const ready = booted && (opened || (sharing !== "unset" && sharing !== "reading"));
+  const asking = booted && !ready && sharing === "unset";
+  useEffect(() => {
+    if (!ready) return;
+    setOpened(true);
+    openLaunch();
+    return closeLaunch;
+  }, [ready]);
   const pendingProfile = useProfile((state) => !!state.attempt);
   const pathname = usePathname();
   const resumeChecked = useRef(false);
@@ -126,7 +143,11 @@ export default function RootLayout() {
     try { loadFaces(); } catch (error) { console.warn("Could not read downloaded faces", error); }
     startSettingsSync();
     void loadEnergySwitch();
+    void loadAIChoice();
     void boot();
+    // Started in the background with the keychain still locked: read when the person is here.
+    const front = AppState.addEventListener("change", (state) => { if (state === "active") void loadAIChoice(); });
+    return () => front.remove();
   }, []);
   // The phone's own parts (menus, keyboard, alerts) follow the chosen mode too.
   useEffect(() => {
@@ -145,19 +166,19 @@ export default function RootLayout() {
     where.current = pathname;
   }, [pathname]);
   useEffect(() => {
-    if (!booted || resumeChecked.current) return;
+    if (!ready || resumeChecked.current) return;
     resumeChecked.current = true;
     void readKept(JOIN_ATTEMPT_KEY).then((saved) => {
       const next = resumeDecision(saved, Date.now());
       if (next.kind === "drop") void forget(JOIN_ATTEMPT_KEY).catch(() => {});
       if (next.kind === "resume" && where.current !== "/join" && where.current !== "/demo" && !useApp.getState().hostedDemo) router.push({ pathname: "/join", params: { resume: "1" } });
     }, () => {});
-  }, [booted]);
+  }, [ready]);
   useEffect(() => {
     // A voice request targets its own computer. Never hold it under the cover
     // while a different computer's Home bot is still connecting.
-    if (booted) return listenForShortcuts(true, coverGone);
-  }, [booted, coverGone]);
+    if (ready) return listenForShortcuts(true, coverGone);
+  }, [ready, coverGone]);
   useEffect(() => {
     if (booted) void loadProfile(pairings.length);
   }, [booted, pairings.length]);
@@ -167,15 +188,15 @@ export default function RootLayout() {
   }, [booted]);
   // Setup that was open when the app closed comes back over the plain start screen only.
   useEffect(() => {
-    if (setupOpen && resumesOver(pathname)) router.replace("/first-run");
-  }, [setupOpen, pathname]);
+    if (ready && setupOpen && resumesOver(pathname)) router.replace("/first-run");
+  }, [ready, setupOpen, pathname]);
   // The profile offer comes over Home only: a link or a notification opens its own page, with nothing on top.
   useEffect(() => {
     const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup" || pathname === "/demo";
-    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && (quietPrompts || !resumesOver(pathname)))) return;
+    if (!ready || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && (quietPrompts || !resumesOver(pathname)))) return;
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
-  }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
+  }, [ready, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
@@ -245,7 +266,8 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
-      {booted && <KeyboardProvider>
+      {asking && <LaunchConsent onLayout={coverShown} />}
+      {ready && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <TagFontReady.Provider value={tagFontReady}>
@@ -289,6 +311,7 @@ export default function RootLayout() {
               <Stack.Protected guard={!demo} redirectTo="/">
                 <Stack.Screen name="open/share" options={tall} />
                 <Stack.Screen name="tools/device" />
+                <Stack.Screen name="ai-sharing" options={tall} />
                 <Stack.Screen name="settings/location" />
                 <Stack.Screen name="settings/location-place" />
                 <Stack.Screen name="settings/location-timezone" />
@@ -512,7 +535,7 @@ export default function RootLayout() {
         </TagFontReady.Provider>
         </PerfProbe>
       </KeyboardProvider>}
-      {cover !== "off" && <LaunchCover holding={cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
+      {!asking && cover !== "off" && <LaunchCover holding={!ready || cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );
 }

@@ -21,6 +21,7 @@ const runId = randomUUID();
 const now = Date.now();
 workspace.settings = { steps: "folded", thinking: "hidden" };
 workspace.settings.onboarded = true;
+workspace.settings.aiSharing = "allow";
 workspace.chats.unshift({ id: chatId, botId: bot.id, title: "Ordered turn", time: now, established: true, messages: [
   { role: "user", text: "Start the work", runId, time: now },
   { role: "assistant", text: "I checked the first file.", interim: true, runId, time: now + 10 },

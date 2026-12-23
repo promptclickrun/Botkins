@@ -7,9 +7,26 @@ export async function skipWelcome(page) {
     // need Home deliberately choose the documented local-only path before marking welcome done.
     const profile = await window.botkins.profileStatus();
     if (profile.migration?.needed) await window.botkins.profileOptOut();
-    await window.botkins.setPreferences({ onboarded: true });
+    await window.botkins.setPreferences({ onboarded: true, aiSharing: "allow" });
   });
   return page;
+}
+
+/** The first launch asks about AI sharing before anything else (src/AIConsent.tsx). Asked once: a later start goes straight on. */
+export async function allowSharing(page) {
+  const allow = page.getByRole("button", { name: "Allow", exact: true });
+  await allow.or(page.getByRole("heading", { name: /Connect a model provider/ })).first().waitFor({ timeout: 30000 });
+  if (await allow.count()) await allow.click();
+}
+
+/** The first run's second step, this computer's access. It is skipped where nothing applies. True when it was shown. */
+export async function passAccess(page) {
+  // The rows, not the heading: with nothing to list, the heading shows for a moment and the step moves on.
+  const access = page.getByRole("list", { name: "Access on this computer" });
+  await access.or(page.getByRole("heading", { name: /Create your first bot|Bring in your agents/ })).first().waitFor({ timeout: 30000 });
+  const shown = (await access.count()) > 0;
+  if (shown) await page.getByRole("button", { name: "Continue", exact: true }).click();
+  return shown;
 }
 
 /**
@@ -17,6 +34,7 @@ export async function skipWelcome(page) {
  * setting up on this computer is the way in, and the other ways are links at its foot. Waits for it.
  */
 export async function setUpHere(page) {
+  await allowSharing(page);
   await page.getByRole("heading", { name: /Connect a model provider/ }).waitFor({ timeout: 30000 });
   return page;
 }

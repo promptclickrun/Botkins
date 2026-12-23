@@ -24,6 +24,7 @@ const launch = () => _electron.launch({ args: process.env.BOTKINS_BINARY ? [] : 
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const bot = ws.bots[0];
 const chatId = randomUUID(), r1 = randomUUID(), r2 = randomUUID(), now = Date.now();
 ws.projects = [{ id: "p-context", name: "Context project", description: "", color: "teal", folders: [], todos: [], lastUsed: now, createdAt: now }];

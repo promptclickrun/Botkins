@@ -506,7 +506,7 @@ export class Coordinator {
 
   /** The endpoint a decision model is reached at, only when its keyed provider is switched on (the key stays in the vault). */
   decisionEndpoint(model) {
-    if (!DECISION_PROVIDERS.includes(model?.provider)) return null;
+    if (!DECISION_PROVIDERS.includes(model?.provider) || this.ws.state?.settings?.aiSharing === "deny") return null;
     const enabled = this.ws.providers?.enabled?.();
     const provider = Array.isArray(enabled) ? enabled.find((p) => p.id === model.provider) : this.ws.providers?.get?.(model.provider);
     if (!provider || provider.id !== model.provider || typeof provider.connection !== "function") return null;

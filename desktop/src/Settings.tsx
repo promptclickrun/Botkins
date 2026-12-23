@@ -19,6 +19,7 @@ import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shar
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
+import DeviceAccessSettings from "./DeviceAccess";
 import AccessSettings from "./AccessSettings";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
@@ -122,6 +123,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
+    // The choice and the permissions are this window's own, whoever the computer in use belongs to.
+    if (id === "device" || id === "permissions") return true;
     if (id === "skills") return teamCan(state, "skills");
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (id === "mcp") return teamCan(state, "mcp");
@@ -418,6 +421,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "team" && <TeamSettings state={state} initialView={teamView} />}
           {section === "access" && <AccessSettings state={state} />}
+          {section === "device" && <DeviceAccessSettings state={windowState} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
           {section === "phone" &&
             (state.remote?.using && !state.remote.using.capabilities?.includes("owner-host-v1") ? (

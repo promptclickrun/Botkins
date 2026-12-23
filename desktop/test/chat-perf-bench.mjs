@@ -104,6 +104,7 @@ process.on("exit", () => rmSync(dir, { recursive: true, force: true, maxRetries:
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const bot = ws.bots[0];
 const now = Date.now();
 const A = longChat("perf-long-a", bot.id, "Perf long chat A", MESSAGES, 7, now);

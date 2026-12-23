@@ -105,7 +105,7 @@ try {
     await p.addInitScript(
       ({ settings, chat }) => {
         const s = (window.fixture = {
-          settings: { ...settings, onboarded: true },
+          settings: { ...settings, onboarded: true, aiSharing: "allow" },
           bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }],
           chats: [chat],
           requests: [],

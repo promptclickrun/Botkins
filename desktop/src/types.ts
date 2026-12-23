@@ -3269,6 +3269,8 @@ declare global {
       quickChatStatus(): Promise<QuickChatStatus>;
       quickChatHide(): Promise<void>;
       quickChatOpenInBotkins(chatId?: string): Promise<void>;
+      computerAccess(): Promise<ComputerAccess[]>;
+      requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
       holdDictateStatus(): Promise<HoldDictateStatus>;
       holdDictateRequestPermission(kind: "accessibility" | "microphone"): Promise<{ granted: boolean; status: HoldDictateStatus }>;
       holdDictateOpenPermissionSettings(kind: "accessibility" | "microphone"): Promise<boolean>;
@@ -3462,6 +3464,12 @@ export type QuickChatStatus = {
   conflict?: boolean;
   error: string;
   presets?: { accelerator: string; label: string }[];
+};
+
+/** One system permission this computer's features use (desktop/computer-access.mjs). */
+export type ComputerAccess = {
+  id: "accessibility" | "screenRecording" | "microphone" | "notifications" | "fullDisk";
+  state: "granted" | "ask" | "denied" | "unknown";
 };
 
 export type HoldDictateStatus = {
@@ -4550,6 +4558,8 @@ export type Preferences = {
   showRoutineChats?: boolean;
   /** The person finished the welcome screen. */
   onboarded?: boolean;
+  /** The person's AI sharing choice in this computer's window. Missing until they are asked (src/AIConsent.tsx). */
+  aiSharing?: "allow" | "deny";
   /** A new workspace has no default model until a provider is connected (desktop/workspace.mjs firstDefaultModel). */
   modelUnset?: boolean;
   approval: "ask" | "read" | "assisted" | "all";

@@ -283,6 +283,7 @@ test("opening a bot's Main leaves its other threads unread; opening its latest c
       "@/features/home/briefActivity": {}, "@/state/byId": {}, "@/state/timezones": {}, "@/state/unified": {},
       "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ botTap: tap }) } },
       "@/state/homeTarget": { primaryMainChatId: () => undefined },
+      "@/state/aiPermit": { requireAI: async () => {} },
       "@/state/link": { api: client, attempt: (work: Promise<unknown>) => work, boundApi: () => ({ api: client, isCurrent: () => true }), defaultThreadProject: () => undefined },
       "@/state/store": { showToast: () => {}, useApp: { getState: () => ({ parts: { chats, meta: { capabilities: ["main-chat-v1"], you: { kind: "owner" } } } }) } },
     });

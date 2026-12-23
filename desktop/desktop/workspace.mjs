@@ -1,3 +1,4 @@
+import { AI_OFF_HERE } from "./link/ai-sharing.mjs";
 import { isolatedInput, isolatedChat, isolatedReply } from "./team-isolation.mjs";
 import { addUserMessage, recordVoiceLine } from "./link/voice-history.mjs";
 import { commitInterim, finishReply, hasCommittedInterim, wholeMessage } from "./transcript.mjs";
@@ -981,6 +982,7 @@ export class Workspace {
     // Which model providers are on is the person's choice (Settings › Model providers).
     this.state.settings.providers = providersField(this.state.settings.providers);
     this.providers.configure({
+      permit: () => this.requireAISharing(),
       enabled: (provider) => this.state.settings.providers[provider.id]?.enabled ?? provider.defaultEnabled !== false,
       // A provider that was slow to start has answered: the page looks at the providers and models again.
       changed: () => {
@@ -1890,6 +1892,14 @@ export class Workspace {
   previewOrchestration(input) {
     return previewOrchestration(this, input);
   }
+  /**
+   * Throws while the person said Don't allow to AI sharing on this computer. A choice that was never
+   * made refuses nothing here: a headless host has no window to ask in, and work that was set up before
+   * the question goes on. The window itself sends nothing until it is allowed (desktop/main.mjs).
+   */
+  requireAISharing() {
+    if (this.state.settings.aiSharing === "deny") throw new Error(AI_OFF_HERE);
+  }
   setPreferences(patch, ruleAuthor) {
     // Under the learning policy an older client's "selfImprovement" is never consent (LearningPolicy.legacyPatch).
     if (this.learningPolicy?.enabled) patch = this.learningPolicy.legacyPatch("setPreferences", patch);
@@ -1900,6 +1910,11 @@ export class Workspace {
     }
     if (patch.computerUse === false) next.realtimeComputerUse = false;
     this.state.settings = next;
+    if (next.aiSharing === "deny" && before.aiSharing !== "deny") {
+      // Turned off: running replies end now, and open conversations close.
+      for (const chatId of [...this.active.keys()]) void Promise.resolve(this.stop(chatId)).catch(() => {});
+      this.releaseServerSessions?.();
+    }
     if ((before.computerUse === true) !== (next.computerUse === true) || (before.realtimeComputerUse === true) !== (next.realtimeComputerUse === true)) {
       this.computerUse?.cancelSessions?.();
     }
@@ -2372,6 +2387,7 @@ export class Workspace {
     return effectiveChannelApproval(raw, profile);
   }
   async sideQuestion(id, question) {
+    this.requireAISharing();
     const chat = this.chat(id),
       bot = this.bot(chat.botId);
     question = textField(question, 32000, "side question");
@@ -2607,6 +2623,7 @@ export class Workspace {
   }
   send(chatId, text, options = {}) {
     if (this.closing) throw new Error("Botkins is closing");
+    this.requireAISharing();
     const { attachments: files, quote: rawQuote, mentions: rawMentions, promptTags, voiceId, clientMessageId, author, from, also: rawAlso, proactiveCheck, merged: rawMerged, allowScript, keepTitle, agent: rawAgent, routerPolicy: rawPolicy, dispatchModel: rawDispatchModel, taskResult, handoffFrom, ...context } = options;
     delete context.inbox;
     if (options[inboxAdmission]) context.inbox = options[inboxAdmission];

@@ -2367,6 +2367,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md): local models run by the
     // bundled ptts and sherpa-onnx (`local`), their install and preview (`localModels`), and Codex live voice.
+    aiSharing: () => workspace.state.settings.aiSharing,
     voice: {
       local: localSpeech,
       onGeminiConnectionChanged: () => {

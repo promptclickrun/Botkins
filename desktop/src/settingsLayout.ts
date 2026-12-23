@@ -34,6 +34,7 @@ export type SectionId =
   | "teamwork"
   | "team"
   | "access"
+  | "device"
   | "computers"
   | "node"
   | "phone"
@@ -79,7 +80,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "teamwork", "zones"],
   tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
-  permissions: ["access", "credentials"],
+  permissions: ["access", "device", "credentials"],
   this: ["computers", "phone", "storage"],
   advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
 };
@@ -113,6 +114,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
   team: { label: "Team", about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
   access: { label: "Bot access", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
+  device: { label: "Device access", about: "AI sharing, and what this computer lets Botkins use.", words: "ai sharing consent privacy accessibility screen recording microphone notifications full disk access permissions system" },
   computers: { label: "All computers", about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
   node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
   phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
@@ -257,6 +259,8 @@ export function sectionFor(tab: string): SectionId {
     speech: "voice",
     "live voice": "voice",
     access: "access",
+    "device access": "device",
+    "ai sharing": "device",
     safety: "access",
     harness: "harness",
     runtime: "harness",
