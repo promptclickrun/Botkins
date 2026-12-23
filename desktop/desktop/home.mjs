@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readlinkSync, rmdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readlinkSync, realpathSync, rmdirSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import brand from "./brand.json" with { type: "json" };
 
@@ -11,6 +11,18 @@ export const LEGACY_NAME = brand.previousName;
 export function env(name, source = process.env) {
   // An empty value counts as not set, so an empty new spelling never hides the old one.
   return source["BOTKINS_" + name] || source[LEGACY_NAME.toUpperCase() + "_" + name] || undefined;
+}
+
+/** Whether two paths lead to one folder, by any link or spelling. */
+function samePlace(a, b) {
+  const place = (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return place(a) === place(b);
 }
 
 /** True when a folder holds a workspace: the app has run there. */
@@ -25,9 +37,11 @@ export const hasWorkspace = (dir) =>
  *   or "earlier" (a folder from before the rename, kept in use).
  */
 export function dataHome({ appData, override }) {
-  if (override) return { dir: override, from: "override" };
   const own = join(appData, APP_NAME);
   const earlier = join(appData, LEGACY_NAME);
+  // The app's own folder is no trial's, also when it is named: a trial on it would find the person's sign-ins locked and
+  // save over them. `open` passes a caller's environment on to the app, so a script can name it by accident.
+  if (override && ![own, earlier].some((folder) => samePlace(folder, override))) return { dir: override, from: "override" };
   // The app's own folder wins once it holds a workspace. Until then an earlier folder that holds one is used.
   if (!hasWorkspace(own) && hasWorkspace(earlier)) return { dir: earlier, from: "earlier" };
   return { dir: own, from: "botkins" };

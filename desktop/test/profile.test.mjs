@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -223,6 +223,28 @@ test("concurrent profile connects to the same server share one in-flight connect
     await assert.rejects(stale, /session ended/);
     pendingConnects[5].resolve({ serverId: "server-2", serverKey: "key-2", secretKey: "fresh" });
     assert.deepEqual(await fresh, { id: "server-2", name: "Studio Mac" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a sign-in that doesn't open is written over only by the next sign-in", async () => {
+  const root = mkdtempSync(join(tmpdir(), "botkins-profile-"));
+  const file = join(root, "profile.json");
+  const locked = '{"protected":"another key"}\n';
+  try {
+    const lib = { profileApi: () => ({}) };
+    const protect = { wrap: (value) => "sealed:" + Buffer.from(value).toString("base64"), unwrap: () => null };
+    for (const kept of [protect, null]) {
+      writeFileSync(file, locked);
+      const manager = new ProfileManager({ file, protect: kept, lib, local: { status: () => ({}) }, remote: { list: () => [], dropProfileBound() {} } });
+      await manager.markMigrationPrompted();
+      await manager.optOut();
+      assert.equal(readFileSync(file, "utf8"), locked);
+      manager.session = { token: "new" };
+      manager.save();
+      assert.equal(readFileSync(file, "utf8") === locked, !kept, "a trial has nothing to keep a sign-in with");
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
