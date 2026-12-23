@@ -23,6 +23,10 @@ test("only affected packages run, including shared source and cross-package move
     ["profiles/src/browser.mjs", ["desktop"]],
     ["desktop/desktop/providers/example.mjs", ["desktop", "runtime"]],
     ["desktop/Dockerfile", ["desktop", "docker"]],
+    ["desktop/desktop/dock-window.mjs", ["desktop", "dock"]],
+    ["desktop/src/dock/Droplet.tsx", ["desktop", "dock"]],
+    ["desktop/src/DockSettings.tsx", ["desktop"]],
+    ["contracts/dock-v1.json", ["dock"]],
     [".github/scripts/ci-plan.mjs", ["desktop", "mobile", "relay", "mac"]],
     [".github/workflows/tests.yml", ["desktop", "mobile", "relay", "mac"]],
     ["desktop/docs/SIDE_PANE.md", []],
@@ -50,5 +54,5 @@ test("a release title only skips version manifests", () => {
 test("quick dispatch runs core suites, full dispatch and nightly include all integrations", () => {
   assert.deepEqual(checks([], { manual: true }), ["desktop", "mobile", "relay"]);
   for (const manual of [true, false]) assert.deepEqual(checks([], { manual, full: true }),
-    ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "runtime", "full"]);
+    ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "runtime", "dock", "full"]);
 });

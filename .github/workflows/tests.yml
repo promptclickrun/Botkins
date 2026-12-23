@@ -35,6 +35,7 @@ jobs:
       relay: ${{ steps.plan.outputs.relay }}
       docker: ${{ steps.plan.outputs.docker }}
       runtime: ${{ steps.plan.outputs.runtime }}
+      dock: ${{ steps.plan.outputs.dock }}
       full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@v7
@@ -163,6 +164,40 @@ jobs:
           node --test test/{mac*,startup,updates,electron-node,release-draft,terminal-*,harness-ahead,plugin-reading,plugins-manager,provider-signin,workspace-files}.test.mjs
       - name: The tests that need root
         run: sudo env "PATH=$PATH" node --test test/terminal-root.test.mjs
+
+  dock:
+    name: The dock on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.dock == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Its window, on this system
+        run: node test/dock-smoke.mjs
+        env:
+          DOCK_SHOTS: ${{ runner.temp }}/dock
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dock-${{ matrix.os }}
+          path: ${{ runner.temp }}/dock
+          retention-days: 7
 
   relay:
     name: Relay

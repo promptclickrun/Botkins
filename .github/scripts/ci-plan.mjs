@@ -27,7 +27,9 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
   const mac = workflow || terminal || touches(/^desktop\/(desktop\/(mactools|terminal\/)|scripts\/package|test\/(mac|terminal-|startup|updates))/);
   const docker = touches(/^(desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|test\/display-e2e\/|desktop\/headless\/)|\.github\/scripts\/check-image\.sh$)/);
   const runtime = touches(/^desktop\/(desktop\/(providers\/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|test\/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)/);
-  return { packages, desktop, relay, mac, terminal, update, docker, runtime, full };
+  // The dock is a window over other apps: what a system does with it can only be seen on that system.
+  const dock = touches(/^desktop\/(desktop\/(dock|main|preload|app-window|host\/electron)|src\/dock\/|test\/dock-)|^contracts\/dock-/);
+  return { packages, desktop, relay, mac, terminal, update, docker, runtime, dock, full };
 }
 
 if (import.meta.main) {

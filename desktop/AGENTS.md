@@ -46,6 +46,10 @@ Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `sr
 - When the answer starts, fold the work into one collapsed line above the reply in every mode. Keep failure counts in the danger color, stopped duration, errors and Try again.
 - Use `src/shared/workStory.ts` to group timed steps between thoughts, updates and steering. Give each failed step its own line. Open the relevant steps in Activity and the whole turn in Log. See `test/work-story.test.mjs`.
 
+## The dock over other apps
+
+Keep its rules in `desktop/dock.mjs` and its window in `desktop/dock-window.mjs`, with nothing of Electron or a host imported, because the Rust host's shell loads both files as they are. After a change to the setting or the geometry, update `contracts/dock-v1.json`. Its page (`src/dock/`) makes only the calls in `DOCK_CALLS`. A frame that moves something must not ask for another by itself (`stage.ts`). Run `node test/dock-smoke.mjs` for the real window; CI runs it on a Mac and Windows.
+
 ## Design and style
 
 - Follow [DESIGN.md](../DESIGN.md) for the Face contract. Draw a bot's or channel's surface with `face-roles` and `faceVars`, and set names, titles, labels and controls in `--face-display`. Use theme tokens where no bot owns the page. Never draw a retired robot head. Keep the 22% black veil and adjusted text colors on dark Mesh and Botkins (`src/shared/backdropVeil.ts`).
