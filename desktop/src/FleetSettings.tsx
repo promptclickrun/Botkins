@@ -8,6 +8,7 @@ import { EmptyRow, Group, Row, SwitchRow, ValueRow, errorText } from "./Settings
 import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { ComputersAndTeams } from "./RemoteHosts";
+import { useMenu } from "./Pages";
 import { plural } from "./wikiModel";
 import "./fleet.css";
 
@@ -68,6 +69,7 @@ export default function FleetSettings({ state, initialJoin, openPage }: { state:
   const [working, setWorking] = useState<"" | "check" | "install">("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const menu = useMenu();
   const live = useRef(true);
   // The list follows the hosts' connections (the snapshot changes when one comes or goes).
   const hostsKey = JSON.stringify((state.remote?.hosts ?? []).map((h) => [h.id, h.state, h.version, h.included]));
@@ -139,6 +141,7 @@ export default function FleetSettings({ state, initialJoin, openPage }: { state:
       </div>
       <ComputersAndTeams
         state={state}
+        menu={menu}
         initialJoin={initialJoin}
         open={setOpen}
         fleet={(id) => {
@@ -227,7 +230,7 @@ function HostPage({ host, view, back, changed, refresh, openPage }: { host: Flee
         </div>
       </div>
       <Group>
-        <ValueRow label="Version" value={<>{update?.current ?? host.version ?? "Unknown"} {badge && badge.label !== "Current" && <Badge {...badge} />}</>} help={failed || update?.message} />
+        <ValueRow label="Version" value={<>{update?.current ?? host.version ?? "Unknown"} {badge && !["Current", "Update ready"].includes(badge.label) && <Badge {...badge} />}</>} help={failed || update?.message} />
         {!reachable ? (
           <ValueRow label="Updates" value={host.member ? "Updated by the team's owner" : "When it reconnects"} />
         ) : (

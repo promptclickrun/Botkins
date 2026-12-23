@@ -286,7 +286,7 @@ input.switch:focus-visible {
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
-.set-value .set-button {
+.set-value .set-button:not(.primary, .danger) {
   color: var(--ink);
 }
 .set-actions {
@@ -463,11 +463,6 @@ p.set-status.error-text {
 .set-about small {
   font-size: calc(13px * var(--text-scale));
   font-variant-numeric: tabular-nums;
-}
-.set-about p {
-  margin: 8px 0 0 !important;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
 }
 
 /* ------------------------------------------------------------ segmented control */

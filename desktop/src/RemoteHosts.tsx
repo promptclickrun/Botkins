@@ -8,7 +8,8 @@ import { Check, ChevronRight, Eye, Layers, Monitor, MonitorSmartphone, MoreHoriz
 import type { ProfileHost, RemoteHost, State, TeamJoinState, TeamJoinTarget } from "./types";
 import { Switch } from "glisse";
 import { Group, SwitchRow, errorText } from "./SettingsRows";
-import { useMenu, type MenuItem } from "./Pages";
+// Types only: chats read this file for a computer's name, and don't need the pages.
+import type { MenuItem, useMenu } from "./Pages";
 import { plural } from "./wikiModel";
 import "./remotehosts.css";
 
@@ -447,8 +448,10 @@ type FleetRow = { bots?: number; version?: string | null; badge?: ReactNode; err
  * Then the one view, and the ways to add a computer, a device or a team. A team invite link opened
  * from outside lands on the join form.
  */
-export function ComputersAndTeams({ state, initialJoin, fleet, open, foot, pair }: {
+export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot, pair }: {
   state: State;
+  /** The page's shared menu, for each computer's More. */
+  menu: ReturnType<typeof useMenu>;
   initialJoin?: string;
   fleet: (id: string) => FleetRow | undefined;
   /** Opens a computer's own page. */
@@ -462,7 +465,6 @@ export function ComputersAndTeams({ state, initialJoin, fleet, open, foot, pair 
   const using = state.remote?.using ?? null;
   const unified = state.remote?.unified === true;
   const unifiedEnabled = state.remote?.unifiedEnabled === true;
-  const menu = useMenu();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");

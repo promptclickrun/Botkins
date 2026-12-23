@@ -12,6 +12,7 @@ import type {
 } from "./types";
 import { More, errorText } from "./SettingsRows";
 import { useAsk } from "./Pages";
+import { plural } from "./wikiModel";
 import "./node-convert.css";
 
 const STEPS = [
@@ -28,21 +29,21 @@ function stageLabel(stage: string) {
     case "pending":
       return "Waiting";
     case "routines_disabled":
-      return "Routines paused on source";
+      return "Flows paused here";
     case "transferring":
-      return "Transferring bundle…";
+      return "Moving…";
     case "verified":
-      return "Verified on destination";
+      return "Checked on the other computer";
     case "cleaned":
-      return "Removed from source";
+      return "Removed from this computer";
     case "done":
-      return "Moved & verified";
+      return "Moved and checked";
     case "kept":
       return "Kept here (shared)";
     case "deleted":
-      return "Deleted after snapshot";
+      return "Deleted after the backup";
     case "failed":
-      return "Stopped (source untouched)";
+      return "Stopped (nothing changed here)";
     default:
       return stage;
   }
@@ -231,7 +232,7 @@ export default function ConvertToNodeWizard({
   }
 
   async function handleUndo() {
-    if (!await dialogs.ask({ title: "Undo the conversion?", body: "Bots, chats, routines, memory and panels return to this computer from the backup.", confirm: "Undo", danger: true })) return;
+    if (!await dialogs.ask({ title: "Undo the conversion?", body: "Bots, chats, flows, memory and panels return to this computer from the backup.", confirm: "Undo", danger: true })) return;
     setLocalError(null);
     setBusy(true);
     try {
@@ -311,7 +312,7 @@ export default function ConvertToNodeWizard({
           )}
 
           <p className="ncw-sub">
-            Move, keep or delete each bot. A backup is saved first, so you can undo this. Moved routines never run in two places. Vault secrets and your phone pairing stay on this computer.
+            Move, keep or delete each bot. A backup is saved first, so you can undo this. Moved flows never run in two places. Vault secrets and your phone pairing stay on this computer.
           </p>
 
           <div className="ncw-card">
@@ -372,7 +373,7 @@ export default function ConvertToNodeWizard({
                       {bot.role && <span className="ncw-bot-role">{bot.role}</span>}
                     </div>
                     <span className="ncw-stat-note">
-                      {bot.chatCount} chats · {bot.routineCount} routines · {bot.panelCount} panels
+                      {plural(bot.chatCount, "chat")} · {plural(bot.routineCount, "flow")} · {plural(bot.panelCount, "panel")}
                     </span>
                   </div>
 
@@ -468,7 +469,7 @@ export default function ConvertToNodeWizard({
                   <div className="ncw-chips">
                     <span className="ncw-chip">{bot.chatCount} chats ({bot.messageCount} messages)</span>
                     <span className="ncw-chip">
-                      {bot.routineCount} routines{bot.routineTimezones.length ? ` (${bot.routineTimezones.join(", ")})` : ""}
+                      {plural(bot.routineCount, "flow")}{bot.routineTimezones.length ? ` (${bot.routineTimezones.join(", ")})` : ""}
                     </span>
                     <span className="ncw-chip">Memory: {formatBytes(bot.memoryBytes)}</span>
                     <span className="ncw-chip">{bot.profileFiles.length} profile files</span>
@@ -488,7 +489,7 @@ export default function ConvertToNodeWizard({
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Wiki pages</span>
                 <span className="ncw-stat-value">{inspect.shared.wiki.pageCount}</span>
-                <span className="ncw-stat-note">Kept here on node</span>
+                <span className="ncw-stat-note">Stay here</span>
               </div>
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Skills &amp; plugins</span>
@@ -556,18 +557,18 @@ export default function ConvertToNodeWizard({
                 <span className="ncw-stat-label">Moving</span>
                 <span className="ncw-stat-value">{plan.counts.moveBots}</span>
                 <span className="ncw-stat-note">
-                  {plan.counts.chatsMoving} chats · {plan.counts.routinesMoving} routines
+                  {plural(plan.counts.chatsMoving, "chat")} · {plural(plan.counts.routinesMoving, "flow")}
                 </span>
               </div>
               <div className="ncw-stat">
-                <span className="ncw-stat-label">Keeping locally</span>
+                <span className="ncw-stat-label">Keeping here</span>
                 <span className="ncw-stat-value">{plan.counts.keepBots}</span>
                 <span className="ncw-stat-note">Shared via Teamwork</span>
               </div>
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Deleting</span>
                 <span className="ncw-stat-value">{plan.counts.deleteBots}</span>
-                <span className="ncw-stat-note">After local snapshot</span>
+                <span className="ncw-stat-note">After the backup</span>
               </div>
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Vault secrets</span>
@@ -609,7 +610,7 @@ export default function ConvertToNodeWizard({
                             : "Removed after backup"}
                       </td>
                       <td>
-                        {bp.chatCount} chats, {bp.routineCount} routines, {bp.panelCount} panels
+                        {plural(bp.chatCount, "chat")}, {plural(bp.routineCount, "flow")}, {plural(bp.panelCount, "panel")}
                       </td>
                     </tr>
                   ))}
@@ -634,7 +635,7 @@ export default function ConvertToNodeWizard({
               <div className="ncw-confirm-box">
                 <label htmlFor="ncw-delete-confirm" style={{ fontWeight: 700, color: "var(--danger)" }}>
                   Confirm deletion: type {plan.deleteConfirmationPhrase} to remove {plan.counts.deleteBots} bot
-                  {plan.counts.deleteBots === 1 ? "" : "s"} after snapshot
+                  {plan.counts.deleteBots === 1 ? "" : "s"} after the backup
                 </label>
                 <input
                   id="ncw-delete-confirm"
@@ -680,7 +681,7 @@ export default function ConvertToNodeWizard({
 
             <div className="ncw-progress-row">
               <span>
-                <strong>1. Local backup snapshot</strong>
+                <strong>Backup</strong>
                 {job?.snapshotPath && (
                   <div className="ncw-stat-note ncw-mono">{job.snapshotPath}</div>
                 )}
@@ -740,11 +741,11 @@ export default function ConvertToNodeWizard({
         <>
           {undoResult ? (
             <div className="ncw-banner success">
-              <strong>Conversion undone.</strong> Restored {undoResult.restoredBots} bot(s) and {undoResult.restoredChats} chat(s) from snapshot{" "}
+              <strong>Conversion undone.</strong> Restored {undoResult.restoredBots} bot(s) and {undoResult.restoredChats} chat(s) from the backup{" "}
               <span className="ncw-mono">{undoResult.snapshotId}</span>.
               {undoResult.pausedToPreventDupes.length > 0 && (
                 <div>
-                  Paused {undoResult.pausedToPreventDupes.length} routine(s) locally because a destination host was unreachable during rollback.
+                  Paused {plural(undoResult.pausedToPreventDupes.length, "flow")} here because another computer could not be reached.
                 </div>
               )}
             </div>
@@ -778,7 +779,7 @@ export default function ConvertToNodeWizard({
                             ? item.targetHostName || item.targetHostId
                             : item.action === "keep"
                               ? `${job.nodeName} (shared bot via Teamwork)`
-                              : "Deleted (in local snapshot)"}
+                              : "Deleted (in the backup)"}
                         </td>
                         <td>
                           <span className="ncw-chip online">{stageLabel(item.stage)}</span>
