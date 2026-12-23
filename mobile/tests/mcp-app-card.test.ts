@@ -5,6 +5,7 @@ import type { McpAppCard, McpAppView } from "../src/link/types";
 import { appSurface, repeatsName } from "../../desktop/src/shared/statusSurface";
 import { deliver } from "../src/features/chat/mcpApp";
 import { useMcpStage } from "../src/features/chat/mcpStage";
+import * as cover from "../src/ui/cover";
 import * as frame from "../src/ui/frame";
 import { mount, phoneModule } from "./render-phone";
 import { findSpills, layoutBoxes } from "./yoga-layout";
@@ -28,6 +29,13 @@ const found: McpAppView = {
   },
 };
 const APP = `from ${card.server}`;
+const motion = {
+  FaceCover: cover.FaceCover,
+  useSeen: (_ref: unknown, enabled = true) => {
+    const covered = cover.useModalCovered(enabled), part = cover.useUnseen();
+    return enabled && !covered && !part.covered && !part.hidden;
+  },
+};
 const CAP = 257; // 56% of the 460 points of room.
 
 type Options = { rich?: boolean; supported?: boolean; visible?: boolean; quiet?: boolean; scale?: number; load?: () => Promise<McpAppView> };
@@ -48,7 +56,7 @@ async function render(t: TestContext, options: Options = {}) {
     "mcpApps.readResource": async (...args: unknown[]) => { calls.push(["read", ...args]); return { contents: [] }; },
   };
   const { McpAppCard: Card, McpAppViewport } = phoneModule("../src/features/chat/McpAppCard", {
-    "./GifMedia": { MediaInView }, "@/ui/frame": frame, "@/state/link": { api }, "@/state/store": {},
+    "./GifMedia": { MediaInView }, "@/ui/frame": frame, "@/state/link": { api }, "@/state/store": {}, "@/ui/faceMotion": motion,
     "@/state/hooks": { useHostCapability: (capability: string, host: string) => capability === "mcp-apps-v1" && host === viewport.serverId && options.supported !== false },
     "react-native": {
       View: "View", StyleSheet: { hairlineWidth: 1, absoluteFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } },
@@ -70,8 +78,14 @@ async function render(t: TestContext, options: Options = {}) {
       el("View", {}, surface.components.map((c: any) => (c.text || c.label) && el("T", { key: c.id }, c.text || c.label))) },
   });
   const shownCard = { ...card, ...(options.quiet && { quiet: true }) };
+  const chat = { scrolledAway: false, resting: false };
+  /** Something else that moves in the chat. */
+  const Beside = () => {
+    chat.resting = cover.useModalCovered();
+    return null;
+  };
   const row = (visible: boolean, item: McpAppCard = shownCard) => el(McpAppViewport, { ...viewport },
-    el(MediaInView.Provider, { value: visible }, el(Card, { card: item, chatId: "chat", rich: options.rich ?? true })));
+    el(Beside), el(cover.Unseen, { covered: chat.scrolledAway }, el(MediaInView.Provider, { value: visible }, el(Card, { card: item, chatId: "chat", rich: options.rich ?? true }))));
   const { root, unmount } = await mount(row(options.visible ?? true), {
     createNodeMock: node => node.type === "WebView" ? { injectJavaScript: (js: string) => scripts.push(js) } : null,
   });
@@ -104,7 +118,9 @@ async function render(t: TestContext, options: Options = {}) {
     await send("ui/initialize", { appCapabilities: {} }, 100);
     await send("ui/notifications/initialized");
   };
-  return { root, viewport, web, send, calls, scripts, told, context, words, update, press, taps, openApp, closeApp, prompts, opened, browsed, layout, size, measure, slot, portal, faded, start, all };
+  /** Whether the page was last told it can be seen. */
+  const shown = () => scripts.filter(js => js.includes("__botkinsShown")).at(-1)?.includes("(true)");
+  return { chat, shown, root, viewport, web, send, calls, scripts, told, context, words, update, press, taps, openApp, closeApp, prompts, opened, browsed, layout, size, measure, slot, portal, faded, start, all };
 }
 
 test("a saved app is interactive in the feed, with one slim header and no model text", async t => {
@@ -214,6 +230,32 @@ test("full screen moves the same page over the chat, keeps clear of its edges, a
   assert.equal(told().filter(message => message.method === "ui/notifications/tool-input").length, 1, "the page was never loaded again");
 });
 
+test("a page rests while nobody can see it; full screen it is live and the chat under it rests", async t => {
+  const { start, shown, chat, update, openApp, closeApp, web, slot } = await render(t);
+  await start();
+  const page = web();
+  assert.equal(shown(), true);
+  assert.equal(chat.resting, false);
+  chat.scrolledAway = true;
+  await update(false);
+  assert.equal(shown(), false);
+  chat.scrolledAway = false;
+  await update(true);
+  assert.equal(shown(), true);
+  await openApp();
+  assert.equal(chat.resting, true);
+  chat.scrolledAway = true; // Its row under the full screen page.
+  await update(false);
+  assert.equal(shown(), true);
+  chat.scrolledAway = false;
+  await update(true);
+  await closeApp();
+  assert.equal(chat.resting, false);
+  assert.equal(shown(), true);
+  assert.ok(web() === page);
+  assert.equal(slot(), CAP);
+});
+
 test("an app with no full screen of its own is enlarged without being told it is full screen", async t => {
   const { send, told, context, portal, layout, openApp } = await render(t);
   await layout(340, CAP);
@@ -230,7 +272,7 @@ test("an app with no full screen of its own is enlarged without being told it is
 });
 
 test("a page too tall to read whose result is links is drawn as the phone's own list", async t => {
-  const { words, measure, size, slot, portal, start, web, taps, press, browsed, openApp, closeApp, faded } = await render(t, { load: async () => found });
+  const { words, measure, size, slot, portal, start, web, taps, press, browsed, openApp, closeApp, faded, shown } = await render(t, { load: async () => found });
   await start();
   await size(1751);
   await measure(CAP, 1494);
@@ -243,10 +285,13 @@ test("a page too tall to read whose result is links is drawn as the phone's own 
   assert.ok(!words().some(word => word.includes("click +")), "nothing said to the model is shown");
   await press("Route guide 2, transit.example");
   assert.deepEqual(browsed, ["https://www.transit.example/guide/2"]);
+  assert.equal(shown(), false, "the page behind the list rests");
   await openApp();
   assert.equal(portal(), "stage");
+  assert.equal(shown(), true);
   assert.ok(web() === page);
   await closeApp();
+  assert.equal(shown(), false);
   assert.ok(words().includes("Route guide 1"));
   assert.ok(web() === page, "the page is kept for next time");
 });

@@ -12,6 +12,7 @@
 // never report a size, or report the room it was given while more of it is clipped. When a page
 // can't be read in the chat, `resultLinks` finds a list of links in the tool's result to draw instead.
 import type { McpAppView, McpToolResult } from "@/link/types";
+import { REST_PAGE } from "../../ui/frame";
 
 /** The MCP Apps protocol version this host speaks, as the official AppBridge does. */
 export const MCP_APPS_PROTOCOL = "2026-01-26";
@@ -187,6 +188,9 @@ export function mcpAppPage(view: McpAppView, nestedGuard: string): string {
   // A shadow root made from markup would hide a frame from the guard: the attribute that makes one is renamed, as on the computer.
   return "<!doctype html><html><head>" + head + "</head><body>" + String(view.html ?? "").replace(/shadowroot/gi, "data-no-shadowroot") + "</body></html>";
 }
+
+/** Runs in the page beside the bridge: `__botkinsShown(false)` rests its motion while nobody can see it. */
+export const MCP_APP_REST = "(() => { if (!window.ReactNativeWebView) return; const rest = " + REST_PAGE + "; Object.defineProperty(window, \"__botkinsShown\", { value: (shown) => rest(!shown), configurable: false, writable: false }); })();true;";
 
 /**
  * Runs in the page beside the bridge: says how tall the page is shown and how much more of it is out of

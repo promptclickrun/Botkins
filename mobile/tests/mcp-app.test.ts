@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { McpAppView } from "../src/link/types";
-import { createMcpHost, deliver, inlineFit, MCP_APP_MEASURE, MCP_APPS_PROTOCOL, mcpAppCsp, mcpAppPage, resultLinks, unusable, VIEW_MAX } from "../src/features/chat/mcpApp";
+import { createMcpHost, deliver, inlineFit, MCP_APP_MEASURE, MCP_APP_REST, MCP_APPS_PROTOCOL, mcpAppCsp, mcpAppPage, resultLinks, unusable, VIEW_MAX } from "../src/features/chat/mcpApp";
 
 const VIEW: McpAppView = {
   id: "card",
@@ -160,6 +160,31 @@ test("the measuring script counts what is out of view, holds inner lists in the 
   assert.equal(list.style.overflowY, "");
   timers.shift()!();
   assert.equal(list.style.overflowY, "", "full screen scrolls");
+});
+
+test("a page told it is out of view holds its frames, and draws them when seen again", () => {
+  const frames: ((time: number) => void)[] = [];
+  const styles: { textContent: string; remove: () => void }[] = [];
+  const window: Record<string, unknown> = { ReactNativeWebView: {}, requestAnimationFrame: (fn: (time: number) => void) => frames.push(fn), cancelAnimationFrame: () => {} };
+  runInNewContext(MCP_APP_REST, {
+    window, Map, addEventListener: () => {},
+    document: {
+      head: { appendChild: (node: (typeof styles)[number]) => styles.push(node) },
+      createElement: () => ({ textContent: "", remove: () => styles.pop() }),
+      querySelectorAll: () => [], getAnimations: () => [],
+    },
+  });
+  const rest = window.__botkinsShown as (shown: boolean) => void;
+  const frame = window.requestAnimationFrame as (fn: () => void) => number;
+  let drawn = 0;
+  rest(false);
+  assert.match(styles[0].textContent, /animation-play-state:paused/);
+  frame(() => drawn++);
+  assert.equal(frames.length, 0);
+  rest(true);
+  assert.equal(styles.length, 0);
+  frames.shift()!(16);
+  assert.equal(drawn, 1);
 });
 
 test("the view's calls go through the screen's calls, and a failure is an error answer", async () => {

@@ -527,6 +527,7 @@ test("a full screen MCP App survives the final reply and shows one safe fallback
     "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss: () => {} } }, "react-native-webview": { WebView: "WebView" },
     "./GifMedia": { MediaInView: createContext(true) }, "@/ui/frame": { NESTED_FRAME_GUARD: "" },
     "react-native-teleport": { Portal: "Portal" }, "expo-linear-gradient": { LinearGradient: "LinearGradient" }, "@/ui/LinkHold": {},
+    "@/ui/faceMotion": { FaceCover: ({ children }: { children: ReactNode }) => children, useSeen: () => true },
     "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
     "@/ui": { ...decisionKit(), T: "T", Tap: "Tap", LoadingGrid: "LoadingGrid", MessageHold: "MessageHold", useMessageLink: () => null,
       radius: { sm: 10, lg: 20 }, space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }) },

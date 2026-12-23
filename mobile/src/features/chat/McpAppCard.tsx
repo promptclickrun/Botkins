@@ -15,19 +15,20 @@ import { A2uiSurface } from "./A2uiSurface";
 import { appSurface, repeatsName } from "../../../../desktop/src/shared/statusSurface";
 import { LinearGradient } from "expo-linear-gradient";
 import { AppWindow, Maximize2, X } from "lucide-react-native";
-import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Linking, StyleSheet, View } from "react-native";
+import { createContext, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Alert, Keyboard, Linking, StyleSheet, View, type ViewInstance } from "react-native";
 import { Portal } from "react-native-teleport";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { McpAppCard as Card, McpAppView, McpToolResult } from "@/link/types";
 import { useHostCapability } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
+import { FaceCover, useSeen } from "@/ui/faceMotion";
 import { allowsLoad, NESTED_FRAME_GUARD } from "@/ui/frame";
 import { openLink as openWebLink } from "@/ui/LinkHold";
 import { LoadingGrid, radius, space, T, Tap, useTheme } from "@/ui";
 import { MediaInView } from "./GifMedia";
-import { createMcpHost, deliver, inlineFit, MCP_APP_BRIDGE, MCP_APP_MEASURE, mcpAppPage, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
+import { createMcpHost, deliver, inlineFit, MCP_APP_BRIDGE, MCP_APP_MEASURE, MCP_APP_REST, mcpAppPage, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
 import { leaveFull, showFull, useMcpStage } from "./mcpStage";
 
 /** How long a view may take to say it is ready. */
@@ -136,9 +137,22 @@ function Links({ links }: { links: ResultLink[] }) {
   );
 }
 
+/**
+ * Tells the page whether anyone can see it, so it rests when covered, scrolled away or in the back. It
+ * sits inside the page's cover: full screen it is seen, while the chat under it rests.
+ */
+function PageRest({ web, box, ready, unseen }: { web: RefObject<WebView<object> | null>; box: RefObject<ViewInstance | null>; ready: boolean; unseen: boolean }) {
+  const seen = useSeen(box, ready) && !unseen;
+  useEffect(() => {
+    if (ready) web.current?.injectJavaScript(`window.__botkinsShown&&window.__botkinsShown(${seen});true;`);
+  }, [web, seen, ready]);
+  return null;
+}
+
 function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"> & { visible: boolean; available: number; stage: string }) {
   const { colors, dark } = useTheme();
   const web = useRef<WebView<object>>(null);
+  const page = useRef<ViewInstance>(null);
   const [view, setView] = useState<McpAppView | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const full = useMcpStage((state) => state.open[stage] === card.id);
@@ -327,7 +341,8 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
           style={{ height: quiet || listing ? 0 : fit.frame, overflow: "hidden", borderRadius: radius.sm }}>
           <Portal hostName={full ? stage : undefined}>
             {/* This view is what moves. Never let it be flattened away: the web view would lose its page. */}
-            <View collapsable={false} accessibilityViewIsModal={full} onAccessibilityEscape={full ? close : undefined}
+            <FaceCover on={full}>
+            <View ref={page} collapsable={false} accessibilityViewIsModal={full} onAccessibilityEscape={full ? close : undefined}
               style={full ? [StyleSheet.absoluteFill, { backgroundColor: colors.canvas, paddingTop: room?.top, paddingRight: room?.right,
                 paddingBottom: room?.bottom, paddingLeft: room?.left }] : { height: fit.frame }}>
               {full && (
@@ -351,7 +366,7 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
                     source={source}
                     originWhitelist={["*"]}
                     onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false)}
-                    injectedJavaScriptBeforeContentLoaded={MCP_APP_BRIDGE + MCP_APP_MEASURE}
+                    injectedJavaScriptBeforeContentLoaded={MCP_APP_BRIDGE + MCP_APP_REST + MCP_APP_MEASURE}
                     onMessage={(event: WebViewMessageEvent) => { if (active.current) void host?.receive(event.nativeEvent.data); }}
                     onError={() => setPhase("failed")}
                     onRenderProcessGone={() => setPhase("failed")}
@@ -380,7 +395,9 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
                   </View>
                 </Tap>
               )}
+              <PageRest web={web} box={page} ready={ready} unseen={unseen} />
             </View>
+            </FaceCover>
           </Portal>
         </View>
       )}
