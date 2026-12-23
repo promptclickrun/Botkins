@@ -29,6 +29,8 @@ type Layers = {
   /** The finger left without pulling. */
   drop: () => void;
   open: (held: Omit<Held, "open">) => void;
+  /** The button again: its own open panel closes, any other gives way to it. */
+  toggle: (held: Omit<Held, "open">) => void;
   close: (then?: () => void) => void;
 };
 
@@ -51,17 +53,14 @@ export function PullHost({ children }: { children: ReactNode }) {
     after.current = undefined;
     then?.();
   }, []);
-  const layers = useMemo<Layers>(() => ({
-    progress,
-    ready: (next) => setHeld((now) => (now?.open ? now : { ...next, open: false })),
-    drop: () => setHeld((now) => (now?.open ? now : null)),
-    open: (next) => {
+  const layers = useMemo<Layers>(() => {
+    const open: Layers["open"] = (next) => {
       after.current = undefined;
       setHeld({ ...next, open: true });
       next.panel.onShow?.(true);
       progress.value = reduced ? withTiming(1, { duration: 150 }) : withSpring(1, SPRING);
-    },
-    close: (then) => {
+    };
+    const close: Layers["close"] = (then) => {
       // A press handler may hand its event straight to `close`.
       after.current = typeof then === "function" ? then : undefined;
       setHeld((now) => now && { ...now, open: false });
@@ -69,8 +68,15 @@ export function PullHost({ children }: { children: ReactNode }) {
         "worklet";
         if (done) scheduleOnRN(gone);
       });
-    },
-  }), [progress, reduced, gone]);
+    };
+    return {
+      progress, open, close,
+      // Panels are made anew for each press, so what closes one says which it is.
+      toggle: (next) => (shown.current?.open && shown.current.panel.dismiss === next.panel.dismiss ? close() : open(next)),
+      ready: (next) => setHeld((now) => (now?.open ? now : { ...next, open: false })),
+      drop: () => setHeld((now) => (now?.open ? now : null)),
+    };
+  }, [progress, reduced, gone]);
   return (
     <Host.Provider value={layers}>
       {/* TalkBack has no modal views: what is behind an open panel is taken out of its way. */}
@@ -116,10 +122,10 @@ export function railButton(shape: { rail: "left" | "right" | null; viewport: { w
   return { x: shape.rail === "left" ? 42 : shape.viewport.width - 42, y: shape.viewport.height - 50 - index * 52 };
 }
 
-/** Opens a panel without a finger on its button, growing from `from`: the Touch Bar's buttons. */
+/** A panel without a finger on its button, growing from `from`: the Touch Bar's buttons, which stay in reach of a second tap that closes it. */
 export function usePullOpen() {
   const host = useContext(Host);
-  return host ? (panel: PullPanel, from: PullFrom) => host.open({ panel, from }) : undefined;
+  return host ? (panel: PullPanel, from: PullFrom) => host.toggle({ panel, from }) : undefined;
 }
 
 /**
