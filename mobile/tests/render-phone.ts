@@ -27,6 +27,10 @@ const dismissed = (imports: Record<string, unknown>) => phoneModule("../src/feat
 const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
     : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
+  // The native fade shows its text as it is.
+  "./Reveal": () => ({ Reveal: ({ children }: { children?: unknown }) => children }),
+  // Text as it comes. tests/reply-reveal.test.ts has the pace.
+  "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}) }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
   "@/state/keptChats": () => ({ readKept() {}, saveKept() {}, flushKept() {}, resetKept() {}, whenPersonKnown() {}, forgetKeptChats() {} }),
 };

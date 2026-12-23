@@ -125,7 +125,7 @@ final class RevealView: ExpoView {
     let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: fresh, length: storage.length - fresh), actualCharacterRange: nil)
     let mask = CALayer()
     mask.frame = view.bounds
-    /// Room for what draws past its line: italics, accents and descenders.
+    /// Room for what draws past the text: accents and descenders.
     let spill: CGFloat = 40
     var top: CGFloat?
     let last = storage.length
@@ -143,9 +143,10 @@ final class RevealView: ExpoView {
         for (piece, rtl) in Self.directions(nsText, range) {
           let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: piece, actualCharacterRange: nil), in: container)
           guard box.width > 0 else { continue }
-          // The ends of the line reach past the text.
-          let left = box.minX <= used.minX + 0.5 ? -spill : box.minX
-          let right = box.maxX >= used.maxX - 0.5 ? frame.width + spill : box.maxX
+          // The ends of the line reach a little past the text, for italics.
+          let left = box.minX - (box.minX <= used.minX + 0.5 ? 8 : 0)
+          let right = min(box.maxX, used.maxX) + (box.maxX >= used.maxX - 0.5 ? 8 : 0)
+          guard right > left else { continue }
           body(piece, CGRect(x: frame.minX + left, y: band.minY, width: right - left, height: band.height), rtl)
         }
       }

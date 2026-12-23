@@ -181,10 +181,10 @@ class RevealView(context: Context, appContext: AppContext) : ExpoView(context, a
       val at = layout.getPrimaryHorizontal(from)
       if (rtl) box.set(layout.getLineLeft(line), 0f, at, 0f) else box.set(at, 0f, layout.getLineRight(line), 0f)
     }
-    // The ends of the line reach past the text, for italics.
+    // The ends of the line reach a little past the text, for italics.
     if (box.width() > 0) {
-      if (box.left <= layout.getLineLeft(line) + 1) box.left -= spill
-      if (box.right >= layout.getLineRight(line) - 1) box.right += spill
+      if (box.left <= layout.getLineLeft(line) + 1) box.left -= spill / 5
+      if (box.right >= layout.getLineRight(line) - 1) box.right += spill / 5
     }
     box.top = layout.getLineTop(line).toFloat()
     box.bottom = layout.getLineBottom(line) + if (line == layout.lineCount - 1) spill else 0f
