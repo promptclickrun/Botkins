@@ -193,6 +193,8 @@ const config: ExpoConfig = {
     "./plugins/withAppIcons.js",
     // Android: a sheet stays open when the page under it goes away (plugins/withScreenStackFix.js).
     "./plugins/withScreenStackFix.js",
+    // Android: a full-height sheet opens below the clock (plugins/withSheetRoomFix.js).
+    "./plugins/withSheetRoomFix.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],

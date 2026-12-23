@@ -44,7 +44,6 @@ import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { WindowRegion } from "@/ui/windowRegion";
 import { BelowStatusBar } from "@/ui/BelowStatusBar";
 import { inSheet, isSheet } from "@/ui/onShow";
-import { sheetHeights } from "@/ui/sheetHeights";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
 import { PerfProbe } from "@/dev/PerfProbe";
@@ -238,10 +237,8 @@ export default function RootLayout() {
     sheetCornerRadius: 28,
     contentStyle: shape.duo ? { backgroundColor: "transparent" } : { backgroundColor: screenBg, ...(shape.wide ? {} : sides), ...shape.margins },
   } as const;
-  const { insets, height } = shape.viewport;
-  const heights = (shares: number[]) => (isIOS ? { sheetAllowedDetents: shares } : sheetHeights(shares, insets.top, height));
-  const tall = { ...sheet, sheetGrabberVisible: false, ...heights([1]) };
-  const half = { ...sheet, ...heights(shape.duo ? [1] : [0.6, 1]) };
+  const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
+  const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
   // Outside taps and swipes both go through navigation so unsaved changes keep their guards.
   const duoSheets = shape.duo;
   const faceWindow = useFaceWindow();
@@ -349,7 +346,7 @@ export default function RootLayout() {
               <Stack.Screen name="frame" />
               <Stack.Screen name="chat/model-info" options={tall} />
               {/* A held message's drawer (src/features/chat/MessageSheet.tsx): reactions and the message's choices. */}
-              <Stack.Screen name="chat/message" options={{ ...sheet, ...heights([0.62, 1]) }} />
+              <Stack.Screen name="chat/message" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
               {/* A chat's todos (src/features/chat/TodoSheet.tsx): half height, drags up to see the whole list. */}
               <Stack.Screen name="chat/todos" options={half} />
               <Stack.Screen name="bot/new" options={tall} />
@@ -405,7 +402,7 @@ export default function RootLayout() {
               <Stack.Screen name="models/orchestration" />
               <Stack.Screen name="models/orchestration-rule" />
               <Stack.Screen name="models/[id]" />
-              <Stack.Screen name="models/signin" options={{ ...sheet, ...heights([0.75, 1]) }} />
+              <Stack.Screen name="models/signin" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
               <Stack.Screen name="projects/index" options={destination} />
               <Stack.Screen name="work/activity" options={destination} />
               <Stack.Screen name="work/tasks" options={destination} />
@@ -520,11 +517,11 @@ export default function RootLayout() {
               <Stack.Screen name="profile/index" />
               <Stack.Screen name="profile/computers" />
               <Stack.Screen name="profile/devices" />
-              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, ...heights(shape.duo ? [1] : [0.5]) }} />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: shape.duo ? [1] : [0.5] }} />
               <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", contentStyle: { backgroundColor: "#000" }, headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
-              <Stack.Screen name="pair/manual" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.62, 1]) }} />
-              <Stack.Screen name="pair/name" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.5, 1]) }} />
-              <Stack.Screen name="join" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.72, 1]) }} />
+              <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.62, 1] }} />
+              <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.5, 1] }} />
+              <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.72, 1] }} />
               <Stack.Screen name="setup" options={tall} />
             </Stack.Protected>
           </Stack>
