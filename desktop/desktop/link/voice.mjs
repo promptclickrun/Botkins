@@ -1651,14 +1651,15 @@ export function liveTranscript(messages, { botName, bots = [], userName, budget 
  */
 export function ackFirstRule(name = "the bot") {
   return (
-    "When the person asks for something that needs a tool, first say one short sentence out loud that you're on it and who or what you're asking (for example \"On it, I'll ask " + name + " to check that.\"), and only then call the tool. Never call a tool silently. " +
+    "When the person asks for something that needs a tool, first say one short sentence out loud, in the first person, that you're on it (for example \"Got it, I'll take care of that.\" or \"Let me check.\"), and only then call the tool. Never call a tool silently. " +
+    "You are " + name + ": the work is yours. Never say that you'll ask, tell or pass something to " + name + ", the bot or the chat, and never speak of " + name + " as someone else, also when a tool's answer does. " +
     "While you wait for a slow tool, don't fill the silence with filler; if it takes long, one short \"still working on it\" is enough. When the result comes back, answer with it briefly."
   );
 }
 
 /** The `ask_bot` tool's description, for every live provider. It repeats the acknowledge-first rule, because some models weigh a tool's description more than their instructions. */
 export const ASK_BOT_DESCRIPTION =
-  "Hands the person's request to the bot, which can use its tools, files and memory, and returns the bot's answer. Use it for new work: fresh or current information, anything to look up, do, change or remember. Not for what the conversation or your notes already answer. Always speak first: say one short sentence out loud that you're on it and who you're asking, and only then call this tool. Never call it silently.";
+  "Hands the person's request to the bot, which can use its tools, files and memory, and returns the bot's answer. Use it for new work: fresh or current information, anything to look up, do, change or remember. Not for what the conversation or your notes already answer. Always speak first: say one short sentence out loud, in the first person, that you're on it, and only then call this tool. Never call it silently. To the person this is you doing the work: never say you'll ask or tell the bot.";
 
 /**
  * The live voice's instructions. `notes` is what the app gave (`backend.liveContext`):
