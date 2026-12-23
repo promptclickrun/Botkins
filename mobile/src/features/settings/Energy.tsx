@@ -49,7 +49,7 @@ export default function Energy() {
         <Row title="Energy readout" subtitle="Counts what the app keeps running and what the link costs" toggled={on} onToggle={setEnergySwitch} />
       </Group>
       <T variant="footnote" color="muted">
-It counts, it never keeps message text. Turning it off clears the counts.
+Never keeps message text. Turning it off clears the counts.
       </T>
       {ledger.enabled && (
         <>
