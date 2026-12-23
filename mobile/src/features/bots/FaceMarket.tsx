@@ -75,7 +75,11 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
                         <Row
                           key={head.id}
                           title={head.name}
-                          trailing={<Button title="Remove" size="sm" variant="ghost" disabled={!!busy} onPress={() => void change(head.id)} />}
+                          trailing={<Button title="Remove" size="sm" variant="ghost" disabled={!!busy} accessibilityLabel={"Remove " + head.name}
+                            onPress={() => Alert.alert(`Remove “${head.name}”?`, "Bots using it show a built-in face until you download it again.", [
+                              { text: "Cancel", style: "cancel" },
+                              { text: "Remove", style: "destructive", onPress: () => void change(head.id) },
+                            ])} />}
                         />
                       ))}
                     </Group>
@@ -99,7 +103,7 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
                 leading={<Image cachePolicy="memory" source={{ uri: item.preview }} style={{ width: 52, height: 52 }} />}
                 trailing={
                   <Button
-                    title={busy === item.key ? "Working…" : installed.has(item.key) ? "Use face" : "Download"}
+                    title={busy === item.key ? "Downloading…" : installed.has(item.key) ? "Use face" : "Download"}
                     size="sm"
                     disabled={!!busy || (installed.has(item.key) && !supported)}
                     onPress={() => {

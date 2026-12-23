@@ -62,7 +62,7 @@ function Hero({ agent }: { agent: MarketAgent }) {
         <T variant="footnote" color="ink2" numberOfLines={2} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 108 }}>
           {[source && "By " + source, agent.categoryName].filter(Boolean).join(" · ")}
         </T>
-        <Button title="Add bot" size="sm" style={{ borderRadius: radius.pill, minHeight: 44 }} accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
+        <Button title="Add" size="sm" style={{ borderRadius: radius.pill, minHeight: 44 }} accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />
       </View>
     </LinearGradient>
   );

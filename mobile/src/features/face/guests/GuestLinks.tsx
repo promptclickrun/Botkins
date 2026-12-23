@@ -68,11 +68,11 @@ export default function GuestLinks() {
     }
     return { at: "made", made: await api.createGuestLink(id, patch) };
   });
-  const renew = (link: GuestLink) => run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }));
   const turnOff = (link: GuestLink) => Alert.alert("Turn off this link?", "Everyone who uses it loses access to this channel right away.", [
     { text: "Cancel", style: "cancel" },
     { text: "Turn off", style: "destructive", onPress: () => void run(link.id, async () => void (await api.turnOffGuestLink(id, link.id))) },
   ]);
+  const renew = (link: GuestLink) => run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }));
   const preview = () => run("preview", async () => ({ at: "preview", view: await api.previewGuests(id), from: place }));
   const back = place.at === "preview" ? () => go(place.from) : chosen && place.at !== "list" && list?.links.length ? () => go({ at: "list" }) : leaveFacePage;
   const title = { list: "Guest links", new: "New guest link", edit: "Edit guest link", renew: "Make a new address?", made: "Your guest link", preview: "What a guest sees" }[place.at];

@@ -45,7 +45,7 @@ export default function Added() {
       )}
       <PlainRows.Provider value>
       {waiting.length > 0 && <View><Label>Needs you</Label><Group>{waiting.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
-      {rest.length > 0 && <View><Label>Added</Label><Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
+      {rest.length > 0 && <View>{waiting.length > 0 && <Label>Added</Label>}<Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
       </PlainRows.Provider>
       {!shown.length && <EmptyState icon={Puzzle} title="Nothing added yet" text="Bots, apps, plugins and flows you add are listed here." />}
     </Page>

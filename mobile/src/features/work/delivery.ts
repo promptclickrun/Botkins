@@ -12,7 +12,7 @@ export const NOTIFY_TARGETS = "routine-notify-targets-v1";
 
 /** Where a result can land, in the computer's order. The chat's label names the bot when one is chosen. */
 export const PLACES: { value: Place; label: string; hint: string; image: string }[] = [
-  { value: "none", label: "No output", hint: "Works quietly, with no reply or notification", image: "moon.zzz" },
+  { value: "none", label: "No output", hint: "Never publishes or notifies", image: "moon.zzz" },
   { value: "routine", label: "Its own chat", hint: "Kept with its past runs", image: "clock.arrow.circlepath" },
   { value: "chat", label: "Chat", hint: "A message from the bot", image: "bubble.left" },
   { value: "feed", label: "Feed", hint: "On Today", image: "newspaper" },

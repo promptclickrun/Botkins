@@ -599,7 +599,8 @@ test("TaskEditor keeps unavailable/revoked external actors visible and requires 
 });
 
 test("StepSheet renders fallback for unavailable/revoked external workflow teammate without corrupting botId", async (t) => {
-  const base = makeBaseImports();
+  const asked: { title: string; message?: string; buttons?: { text?: string; style?: string; onPress?: () => void }[] }[] = [];
+  const base = makeBaseImports(asked);
   const bots = [{ id: "alfie", name: "Alfie" }];
   const revokedAgent = makePrincipal({ id: "ext_juniper", profile: { name: "Juniper" }, status: "revoked", activeCredentials: 0 });
   const parts = phoneModule("../src/features/workflows/parts", base);
@@ -670,6 +671,7 @@ test("StepSheet renders fallback for unavailable/revoked external workflow teamm
   );
 
   const changes: unknown[] = [];
+  let removed = 0;
   const node = {
     id: "n_1",
     kind: "agent",
@@ -681,9 +683,9 @@ test("StepSheet renders fallback for unavailable/revoked external workflow teamm
       workflowId: "wf_1",
       triggerNodes: [],
       node,
-      canRemove: false,
+      canRemove: true,
       onChange: (next: unknown) => changes.push(next),
-      onRemove: () => {},
+      onRemove: () => void removed++,
       onClose: () => {},
     }),
   );
@@ -710,4 +712,11 @@ test("StepSheet renders fallback for unavailable/revoked external workflow teamm
   assert.equal(updatedCfg.externalAgentName, undefined);
   assert.equal(updatedCfg.botId, "alfie");
   assert.equal(updatedCfg.botName, "Alfie");
+
+  // Removing a step takes its settings with it, so it asks first.
+  await act(async () => root.findByProps({ title: "Remove step" }).props.onPress());
+  assert.equal(removed, 0);
+  assert.equal(asked[0]?.title, "Remove “Review step”?");
+  await act(async () => asked[0]!.buttons!.find((button) => button.style === "destructive")!.onPress!());
+  assert.equal(removed, 1);
 });

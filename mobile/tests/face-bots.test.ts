@@ -6,6 +6,7 @@ import { act, createElement as el, type ReactNode } from "react";
 import { EDIT_GROUPS, EDIT_TITLES } from "../src/features/bots/botSpace";
 import { can } from "../src/state/team";
 import { useApp } from "../src/state/store";
+import { rosterItems } from "../src/features/bots/roster";
 import { homeBots } from "../src/features/home/homeBot";
 import { mount, phoneModule } from "./render-phone";
 
@@ -136,8 +137,14 @@ test("0, 1, 6 and 30 bots: a first step for the owner, a plain word for a member
   assert.equal((await show(t, el(phone().Bots()))).all("Loading").length, 1, "before the first sync nothing is said to be missing");
 });
 
+test("the list has headings only once a pin or a section gives them something to say", () => {
+  const heads = (visible: Any[]) => rosterItems({ visible, hidden: [], sections: [], query: "", showHidden: false }).items.filter((item) => item.kind === "head").length;
+  assert.equal(heads(some(3)), 0);
+  assert.ok(heads([bot("1"), bot("2", { pinned: true }), bot("3")]) > 1);
+});
+
 test("a row opens Main chat, Manage the bot's space or its profile panel, and hidden bots wait behind a count", async (t) => {
-  sync({ bots: [...some(3), bot("shy", { name: "Shy", hidden: true })], sections: [] });
+  sync({ bots: [...some(5), bot("shy", { name: "Shy", hidden: true })], sections: [] });
   const app = phone();
   const page = await show(t, el(app.Bots()));
   assert.equal(page.labels("Shy").length, 0);

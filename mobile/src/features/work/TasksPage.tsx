@@ -646,7 +646,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                                 />
                               </View>
                               <T variant="caption" color="muted">
-                                {counts.done}/{counts.total} done{orch ? " · Orch: " + actorDisplayName(orch, allBots, people) : ""}
+                                {counts.done}/{counts.total} done{orch ? " · " + actorDisplayName(orch, allBots, people) : ""}
                               </T>
                             </Tap>
                             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
@@ -818,7 +818,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                                 counts.working ? `${counts.working} working` : null,
                                 counts.review ? `${counts.review} review` : null,
                                 counts.blocked ? `${counts.blocked} blocked` : null,
-                                orch ? `Orch: ${actorDisplayName(orch, allBots, people)}` : null,
+                                orch ? `Orchestrator: ${actorDisplayName(orch, allBots, people)}` : null,
                                 epic.pipelineId ? (findPipeline(workflows, epic.pipelineId)?.name ?? "Pipeline") + " pipeline" : null,
                                 proj ? proj.name : null,
                               ]
@@ -876,7 +876,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                             {!member && (
                               <View style={{ padding: space.md, alignItems: "flex-end" }}>
                                 <Button
-                                  title="Add child task"
+                                  title="Add task"
                                   icon={Plus}
                                   variant="secondary"
                                   size="sm"
@@ -899,9 +899,9 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
           {/* INBOX VIEW */}
           {mode === "inbox" && (
             <>
-              <Label>{`Needs you · ${inboxItems.length}`}</Label>
+              {inboxItems.length > 0 && <Label>{`Needs you · ${inboxItems.length}`}</Label>}
               {inboxItems.length === 0 ? (
-                <EmptyState art={<Mascot size={96} state="happy" />} title="Inbox is clear" text="No reviews, blockers, or assignments waiting on you." />
+                <T variant="subhead" color="muted">Nothing is waiting on you.</T>
               ) : (
                 <Group inset={0}>
                   {inboxItems.map((item) => {

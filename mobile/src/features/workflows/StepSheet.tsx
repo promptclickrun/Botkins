@@ -156,7 +156,11 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCred
             analysis={analysis}
           />
         )}
-        {canRemove && <Button title={node.kind === "trigger" ? "Remove trigger" : "Remove step"} variant="danger" icon={Trash2} onPress={() => { onRemove(); onClose(); }} />}
+        {canRemove && <Button title={node.kind === "trigger" ? "Remove trigger" : "Remove step"} variant="danger" icon={Trash2} onPress={() => Alert.alert(`Remove “${node.label || title}”?`,
+          node.kind === "trigger" ? "Its settings go with it." : "Its settings go with it. The steps around it stay joined.", [
+            { text: "Cancel", style: "cancel" },
+            { text: node.kind === "trigger" ? "Remove trigger" : "Remove step", style: "destructive", onPress: () => { onRemove(); onClose(); } },
+          ])} />}
       </View>
     </Sheet>
   );
@@ -1237,7 +1241,7 @@ function AskEditor({
       {node.kind === "agent" ? (
         <View style={{ gap: space.xs }}>
           <Choice
-            label="Teammate"
+            label="Bot"
             options={[
               ...bots.map((b) => ({ value: b.id, label: b.name })),
               ...(unavailableExternal ? [{ value: unavailableExternal.value, label: unavailableExternal.label }] : []),
@@ -1309,9 +1313,9 @@ function AskEditor({
             onToggle={(quiet) => setConfig({ quiet: quiet ? true : undefined })}
           />
           <Row
-            title="Decision gate"
-            subtitle="Before the turn, the Decision model may skip this step when it's sure the inputs need nothing. Needs a Decision model in Settings."
-            subtitleLines={3}
+            title="Skip when nothing needs doing"
+            subtitle="A Decision model checks first. Choose one in Settings."
+            subtitleLines={2}
             toggled={!!cfg.gate}
             onToggle={(on) => setConfig({ gate: on ? {} : undefined })}
           />

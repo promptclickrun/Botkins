@@ -47,8 +47,10 @@ export function runSectionChoice(bot: Bot, event: string, ask: Ask): boolean {
   return true;
 }
 
-/** Hide or Show. */
-export const hideAction = (bot: Bot): MenuAction => ({ id: "hide", title: bot.hidden ? "Show" : "Hide", image: bot.hidden ? "eye" : "eye.slash" });
+/** Hide or Show. The computer refuses to hide the primary bot, so its menu has no Hide. */
+export function hideAction(bot: Bot): MenuAction {
+  return { id: "hide", title: bot.hidden ? "Show" : "Hide", image: bot.hidden ? "eye" : "eye.slash" };
+}
 
 export const toggleHidden = (bot: Bot) => void attempt(api.setBotFlags(bot.id, { hidden: !bot.hidden }), bot.hidden ? bot.name + " is shown" : bot.name + " is hidden");
 

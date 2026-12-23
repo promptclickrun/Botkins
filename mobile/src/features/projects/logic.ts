@@ -22,7 +22,7 @@ export function accessVia(settings: Pick<Preferences, "access"> | undefined, bot
 /** The desktop's words for each way. */
 export const ACCESS_REASON: Record<ReturnType<typeof accessVia>, string> = {
   everyone: "All bots have access",
-  all: "Has all channels",
+  all: "Has every channel",
   project: "Granted for this channel",
   "": "No access",
 };
@@ -405,7 +405,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
     {
       key: "access",
       group: "settings",
-      title: "Who can use it",
+      title: "Access",
       subtitle: accessSubtitle(settings, bots, project),
     },
     {

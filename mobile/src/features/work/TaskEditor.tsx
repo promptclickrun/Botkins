@@ -421,7 +421,10 @@ function Editor({
   const [body, setBody] = useState(task?.body ?? "");
   const details = useRef<TextInputInstance>(null);
   // Keep existing work and inherited assignments visible. A fresh task starts with the essentials.
-  const [moreOptions, setMoreOptions] = useState(!!task || initialKind === "epic" || !!initialParentId || !!initialProjectId);
+  const [moreOptions, setMoreOptions] = useState(() => task
+    // An existing task keeps them folded until one is set, so opening it shows the work first.
+    ? task.kind === "epic" || !!(task.parentId || task.orchestrator || task.reviewers?.length || task.pipelineId) || typeof task.shipBypassRules === "boolean"
+    : initialKind === "epic" || !!initialParentId || !!initialProjectId);
   const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : initialBotId ? { kind: "bot", id: initialBotId } : null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
     task ? effectiveOrchestrator(task) : parentEpicInit ? effectiveOrchestrator(parentEpicInit) : null,
@@ -595,10 +598,10 @@ function Editor({
         res.deliveryNote
           ? res.deliveryNote
           : res.delivery === "steered"
-            ? "Steered live into the active turn."
+            ? "Sent. The bot has it now."
             : res.delivery === "coalescing"
-              ? "Queued to steer with recent updates."
-              : "Queued for the next turn or stage.",
+              ? "Sent. The bot gets it with your other recent updates."
+              : "Sent. The bot reads it at its next turn.",
         "info",
       );
     }
@@ -743,14 +746,15 @@ function Editor({
                 />
                 <Field
                   label="Update"
-                  placeholder={working ? "Steer the working agent with an update…" : "Queue an update for the next turn or stage…"}
+                  placeholder="Tell the bot what changed"
+                  hint={working ? "Some bots read it now, others at their next turn." : "The bot reads it at its next turn."}
                   value={updateText}
                   onChangeText={setUpdateText}
                   maxLength={4000}
                   area
                 />
                 <Button
-                  title={sendingUpdate ? "Sending…" : "Send update"}
+                  title={sendingUpdate ? "Sending…" : "Send"}
                   icon={Send}
                   disabled={sendingUpdate || !updateText.trim()}
                   onPress={() => void sendUpdate()}
@@ -770,7 +774,7 @@ function Editor({
                   subtitle={`${u.byName} · ${u.kind.replace("_", " ")} · ${ago(u.at)}${u.deliveryNote ? " · " + u.deliveryNote : ""}`}
                   trailing={
                     <Badge
-                      label={u.deliveryNote ? "Next turn" : u.delivery === "steered" ? "Steered" : u.delivery === "coalescing" ? "Coalescing" : "Queued"}
+                      label={!u.deliveryNote && u.delivery === "steered" ? "Read now" : "Next turn"}
                       tone={u.delivery === "steered" ? "success" : u.deliveryNote || u.delivery === "coalescing" ? "warning" : "neutral"}
                     />
                   }
@@ -897,7 +901,7 @@ function Editor({
         <Segmented options={PRIORITIES} value={priority} onChange={setPriority} />
       </View>
 
-      {!moreOptions && !showShipMergeRules ? (
+      {!moreOptions && (task || !showShipMergeRules) ? (
         <Tap
           accessibilityLabel="More options"
           accessibilityHint="Choose who reviews the task, add it to an epic or change how it runs"
@@ -1038,13 +1042,9 @@ function Editor({
                 onChange={setShipBypass}
               />
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                {shipBypass === "bypass"
-                  ? "Allows Ship to bypass branch rules once required checks pass."
-                  : shipBypass === "require"
-                    ? "Requires normal branch rules on Ship, even if the project enables bypass."
-                    : selectedProject?.shipBypassRules
-                      ? "Inherits project setting: bypass branch rules when required checks pass."
-                      : "Inherits project setting: normal branch rules apply on Ship."}
+                {shipBypass === "bypass" || (shipBypass === "inherit" && selectedProject?.shipBypassRules)
+                  ? "Ship can merge past branch rules once required checks pass."
+                  : "Ship follows the branch rules."}
               </T>
             </View>
           )}
@@ -1073,7 +1073,7 @@ function Editor({
             <Label style={{ marginBottom: 0 }}>{"Child tasks · " + children.length}</Label>
             {!readOnly && (
               <Button
-                title="Add child"
+                title="Add task"
                 icon={Plus}
                 variant="secondary"
                 size="sm"
@@ -1211,7 +1211,7 @@ function StatusActions({
     if (canEnableBypass) {
       return (
         <View style={{ gap: space.sm }}>
-          <Button title="Enable bypass & Retry" wide loading={retryingBypass} disabled={retryingBypass} onPress={() => void enableBypassAndRetry()} />
+          <Button title="Bypass rules and retry" wide loading={retryingBypass} disabled={retryingBypass} onPress={() => void enableBypassAndRetry()} />
           <Button title="Retry" variant="secondary" wide disabled={retryingBypass} onPress={() => move("ready", "Sent back")} />
         </View>
       );

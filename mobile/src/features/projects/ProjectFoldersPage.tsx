@@ -1,15 +1,16 @@
-// Project subpage: Folders (existing folder list: make default, remove, add folder; plus existing clone form).
-import { type Href, router, useLocalSearchParams } from "expo-router";
-import { FolderMinus, FolderOpen, GitCompareArrows, Plus } from "lucide-react-native";
+// Channel subpage: Folders. Tap one to make it the default or remove it; the header adds one, and GitHub is the last way in.
+import { MenuView } from "@react-native-menu/menu";
+import { type Href, router } from "expo-router";
+import { FolderMinus, FolderOpen, Plus } from "lucide-react-native";
 import { Alert, View } from "react-native";
 import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import type { Project } from "@/link/types";
 import { useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Row, space, T, useTheme } from "@/ui";
+import { EmptyState, Group, IconButton, IconTile, Row, space, T, useTheme } from "@/ui";
 import { CloneForm } from "./ProjectFolders";
 
-export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { project: Project; defaultCloneOpen?: boolean }) {
+export function ProjectFoldersContent({ project }: { project: Project }) {
   const { colors } = useTheme();
   const canFolders = useCapability("folders-v1");
   const multiple = useCapability("project-folders-v1");
@@ -40,15 +41,8 @@ export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { p
       },
     ]);
 
-  const caption =
-    folders.length === 0
-      ? "No folder"
-      : folders.length === 1
-        ? "1 folder"
-        : `${folders.length} folders`;
-
   return (
-    <ChannelFrame project={project} title="Folders" caption={caption} actions={canFolders && <IconButton icon={Plus} label={multiple ? "Add folder" : "Choose folder"} variant="soft" size={48} onPress={pickFolder} />}>
+    <ChannelFrame project={project} title="Folders" actions={canFolders && <IconButton icon={Plus} label={multiple ? "Add folder" : "Choose folder"} variant="soft" size={48} onPress={pickFolder} />}>
 
       {folders.length === 0 ? (
         <EmptyState
@@ -63,46 +57,31 @@ export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { p
           onAction={canFolders ? pickFolder : undefined}
         />
       ) : multiple ? (
-        <View style={{ gap: space.md }}>
-          <View>
-            <Label>Folders</Label>
-            <Group inset={space.lg + 32 + space.md}>
-              {folders.map((folder, index) => (
-                <HoldMenu
-                  key={folder}
-                  actions={[
-                    ...(index > 0 ? [{ id: "default", title: "Make default", image: "star" }] : []),
-                    { id: "remove", title: "Remove folder", image: "trash", attributes: { destructive: true } },
-                  ]}
-                  onPressAction={({ nativeEvent }) => {
-                    if (nativeEvent.event === "default") void attempt(api.editProjectFolder(project.id, "default", folder));
-                    else if (nativeEvent.event === "remove") removeMulti(folder);
-                  }}
-                >
-                  <Row
-                    leading={<IconTile icon={FolderOpen} color={colors.ink2} />}
-                    title={folder}
-                    subtitle={index === 0 ? "Default folder" : "Hold for options"}
-                    titleLines={2}
-                  />
-                </HoldMenu>
-              ))}
-            </Group>
-          </View>
-          {folders.length > 1 && (
-            <Group>
-              {folders.slice(1).map((folder) => (
-                <Row
-                  key={"def-" + folder}
-                  title={`Make ${folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder} default`}
-                  tone="accent"
-                  onPress={() => void attempt(api.editProjectFolder(project.id, "default", folder))}
-                />
-              ))}
-            </Group>
-          )}
-          {canFolders && <Button title="Add folder…" variant="secondary" wide onPress={pickFolder} />}
-        </View>
+        <Group inset={space.lg + 32 + space.md}>
+          {folders.map((folder, index) => (
+            <MenuView
+              key={folder}
+              title={folder}
+              actions={[
+                ...(index > 0 ? [{ id: "default", title: "Make default", image: "star" }] : []),
+                { id: "remove", title: "Remove folder", image: "trash", attributes: { destructive: true } },
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                if (nativeEvent.event === "default") void attempt(api.editProjectFolder(project.id, "default", folder));
+                else if (nativeEvent.event === "remove") removeMulti(folder);
+              }}
+              shouldOpenOnLongPress={false}
+            >
+              <Row
+                leading={<IconTile icon={FolderOpen} color={colors.ink2} />}
+                title={folder}
+                subtitle={index === 0 ? "Default folder" : undefined}
+                titleLines={2}
+                chevron
+              />
+            </MenuView>
+          ))}
+        </Group>
       ) : (
         <Group>
           <View
@@ -120,27 +99,11 @@ export function ProjectFoldersContent({ project, defaultCloneOpen = false }: { p
         </Group>
       )}
 
-      {!!project.folder && (
-        <Group>
-          <Row
-            leading={<IconTile icon={GitCompareArrows} color={colors.ink2} />}
-            title="View changes"
-            subtitle="Inspect uncommitted edits"
-            chevron
-            onPress={() => router.push(("/chat/changes?id=" + encodeURIComponent(project.id)) as Href)}
-          />
-        </Group>
-      )}
-
-      <View>
-        <Label>Clone repository</Label>
-        <CloneForm id={project.id} defaultOpen={defaultCloneOpen} />
-      </View>
+      <CloneForm id={project.id} />
     </ChannelFrame>
   );
 }
 
 export default function ProjectFoldersPage() {
-  const { clone } = useLocalSearchParams<{ clone?: string }>();
-  return <ChannelRoute title="Folders">{(project) => <ProjectFoldersContent project={project} defaultCloneOpen={clone === "1"} />}</ChannelRoute>;
+  return <ChannelRoute title="Folders">{(project) => <ProjectFoldersContent project={project} />}</ChannelRoute>;
 }
