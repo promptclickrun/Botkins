@@ -120,7 +120,7 @@ export function Jobs({ project, standalone = false, composer = true }: { project
             />
           )}
           {!composer ? (
-            <Row title="Ask in the channel" subtitle="The Lead starts a thread on its own branch. Your checkout isn't touched until you bring one in." />
+            <Row title="Ask in the channel" subtitleLines={0} subtitle="The Lead starts a thread on its own branch. Your checkout isn't touched until you bring one in." />
           ) : bots.length === 0 ? (
             <Row title="No bot can use this channel yet" subtitle="Give one access under Access" />
           ) : (
