@@ -61,8 +61,8 @@ export function pickerTarget(scope: PickerScope, { settings, bot, chat, routineC
   };
   const channel = scope === "chat" && !!chat?.topicChannel;
   const source = useBot ? (parent ? "Project coordinator" : routine ? "Routines default" : bot?.model ? (channel ? "Lead's default" : "Bot default") : "Global default") : {
-    global: "Global default", bot: "Global default", routines: "Each bot's default", subagents: "Parent chat's model",
-    computerUse: "Current chat's model", avatar: "Automatic", compaction: "Chat model", upkeep: "Bot's cheap model", backup: "No backup model", botBackup: "Global backup",
+    global: "Global default", bot: "Team default", routines: "Each bot's default", subagents: "Parent chat's model",
+    computerUse: "Current chat's model", avatar: "Automatic", compaction: "Chat model", upkeep: "Bot's cheap model", backup: "No backup model", botBackup: "Same as Settings",
   }[scope];
   const inherited = useBot ? parent ?? (routine || bot?.model || settings?.model)
     : scope === "bot" ? settings?.model : scope === "botBackup" ? settings?.backupModel : undefined;
@@ -87,12 +87,12 @@ export function pickerWords({ scope, source, channel, kept }: PickerTarget, botN
     chat: kept ? `Kept from before ${bot}\u2019s default changed` : "Set for " + place, bot: "Set for " + bot, global: "Used wherever a bot or chat has no model of its own",
   };
   const from: Record<string, string> = {
-    "Bot default": `Inherited from ${bot}\u2019s default`, "Lead's default": `Inherited from the Lead, ${bot}`, "Global default": "Inherited from the global default",
+    "Bot default": `Inherited from ${bot}\u2019s default`, "Lead's default": `Inherited from the Lead, ${bot}`, "Global default": "Inherited from the global default", "Team default": "Team default",
     "Routines default": "Inherited from the routines default", "Project coordinator": "Inherited from the project coordinator",
   };
   // Every one of these removes the choice made here. None copies the value it goes back to.
   const clear = scope === "chat" || scope === "bot" || scope === "routine" || scope === "message"
-    ? { "Bot default": "Use bot default", "Lead's default": "Use Lead\u2019s default", "Global default": "Use global default", "Routines default": "Use routines default", "Project coordinator": "Use the project coordinator's model" }[source] ?? "Use default"
+    ? { "Bot default": "Use bot default", "Lead's default": "Use Lead\u2019s default", "Global default": "Use global default", "Team default": "Use the team default", "Routines default": "Use routines default", "Project coordinator": "Use the project coordinator's model" }[source] ?? "Use default"
     : { global: "", routines: "Use each bot's default", subagents: "Use the parent chat's model", computerUse: "Use the current chat's model", avatar: "Automatic",
       compaction: "Use the chat's model", upkeep: "Use the bot's cheap model", backup: "No backup model", botBackup: "Use the Backup model in Settings" }[scope];
   return { title, apply, clear, own: own[scope] ?? "Set here", inherited: from[source] ?? source };

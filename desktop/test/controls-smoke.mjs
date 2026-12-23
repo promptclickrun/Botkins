@@ -323,7 +323,7 @@ try {
     model.efforts.at(-1),
   );
   await openBotDefault();
-  await inherit("Use global default").click();
+  await inherit("Use the team default").click();
   await apply().click();
   await button("Close dialog").click();
   await expect(dialog()).toBeHidden();

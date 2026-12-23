@@ -197,7 +197,7 @@ export default function BotProactive({
         <div className="switch-row compact">
           <label htmlFor={baseId + "-out"}>
             <strong>{bot.name + " looks out"}</strong>
-            <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone below."}</small>
+            <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone it looks out for."}</small>
           </label>
           <Switch id={baseId + "-out"} aria-label={bot.name + " looks out"} checked={p.enabled} onCheckedChange={(on) => set({ enabled: on })} />
         </div>
@@ -391,7 +391,6 @@ export default function BotProactive({
         <More>
           <div>
             {shared && (
-              <>
               <fieldset className="checklist">
                 <legend>What Botkins watches</legend>
                 {watches.map((w) => (
@@ -403,7 +402,6 @@ export default function BotProactive({
                   </label>
                 ))}
               </fieldset>
-              </>
             )}
             {p.learning && p.learning.rated > 0 && (
               <>

@@ -378,7 +378,7 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-.int-mem-import-head strong {
+.int-mem-import-head :is(strong, button) {
   display: inline-flex;
   align-items: center;
   gap: 6px;

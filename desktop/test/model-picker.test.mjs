@@ -174,7 +174,7 @@ test("the sheet names its target, where a value comes from and what clearing goe
   const channel = words("chat", { ...plain, chat: { id: "c1", topicChannel: {} } });
   assert.deepEqual([channel.title, channel.apply, channel.clear, channel.inherited], ["This channel", "Apply to this channel", "Use Lead\u2019s default", "Inherited from the Lead, Gordie"]);
   const forBot = words("bot", plain);
-  assert.deepEqual([forBot.title, forBot.apply, forBot.clear], ["Gordie\u2019s default", "Apply to Gordie", "Use global default"]);
+  assert.deepEqual([forBot.title, forBot.apply, forBot.clear], ["Gordie\u2019s default", "Apply to Gordie", "Use the team default"]);
   assert.equal(words("global", plain).apply, "Apply everywhere");
 });
 

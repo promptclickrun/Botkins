@@ -356,7 +356,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
               <div className="set-row">
                 <span className="set-wait">Loading…</span>
               </div>
-            ) : !history?.length ? (
+            ) : history === undefined ? null : !history.length ? (
               <div className="set-row">
                 <span className="set-wait">{query.trim() || kind !== "all" ? "Nothing matches." : "Nothing remembered yet."}</span>
               </div>
@@ -371,7 +371,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                       <div className="int-mem-meta">
                         {entry.sensitivity === "sensitive" && <span className="int-mem-tag">Sensitive</span>}
                         {entry.status !== "live" && <span className="int-mem-tag">{STATUS_LABELS[entry.status] ?? entry.status}</span>}
-                        <span>{[KIND_LABELS[entry.kind] ?? entry.kind, formatSource(entry.source), formatWhen(entry.updatedAt || entry.createdAt)].filter(Boolean).join(" · ")}</span>
+                        <span>{[KIND_LABELS[entry.kind] ?? entry.kind, formatSource(entry.source).replace(/\.$/, ""), formatWhen(entry.updatedAt || entry.createdAt)].filter(Boolean).join(" · ")}</span>
                       </div>
                       <div className="int-mem-actions">
                         <button type="button" className="set-link" disabled={explainingId === entry.id} onClick={() => void toggleExplain(entry.id)}>
@@ -456,7 +456,12 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
 
       {error && (
         <p className="set-status error-text" role="alert">
-          {error}
+          {error}{" "}
+          {(tab === "current" ? saved : tab === "history" ? history : true) === undefined && (
+            <button type="button" className="set-link" onClick={() => void (tab === "current" ? loadCurrent() : loadHistory())}>
+              Try again
+            </button>
+          )}
         </p>
       )}
       {dialogs.node}

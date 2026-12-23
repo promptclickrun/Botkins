@@ -213,7 +213,7 @@ export function BotEditDetail({ state, bot, actions, detail, proactiveSetup, rou
           </section>
           {may.failover && (
             <More label="Backup model" value={bot.backupModel ? modelName(bot.backupModel) : "Same as Settings"}>
-              <p className="bot-backup-note">Used when this bot’s model can’t answer.</p>
+              <p className="muted">Used when this bot’s model can’t answer.</p>
               <ModelPicker
                 key={bot.id + "-backup"}
                 scope="botBackup"

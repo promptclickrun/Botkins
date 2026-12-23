@@ -45,7 +45,7 @@ const TITLES: Record<Detail, string> = {
   passes: "Upkeep passes",
   upkeep: "Upkeep runs",
 };
-const FROM = { bot: "This bot's own number", computer: "Same as Settings", default: "The usual number" } as const;
+const FROM = { bot: "Set for this bot", computer: "Same as Settings", default: "Same as Settings" } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
 const UPKEEP_STATUS: Record<string, string> = { promoted: "Applied", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
