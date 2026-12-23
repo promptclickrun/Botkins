@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { categories as goalCategories } from "./Board";
 import { useAsk } from "./Pages";
+import { More } from "./SettingsRows";
 import { WorkflowFieldInput } from "./WorkflowFieldInput";
 import { WorkflowCredentialsSection } from "./WorkflowCredentialsSection";
 import { ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
@@ -1645,7 +1646,7 @@ export function WorkflowInspector({
             <div className="wf-form">
               <div className="wf-field-group">
                 <label className="wf-label" htmlFor="wf-node-label">
-                  Step label
+                  Name
                 </label>
                 <input
                   id="wf-node-label"
@@ -1660,7 +1661,7 @@ export function WorkflowInspector({
                 <>
                   <div className="wf-field-group">
                     <label className="wf-label" htmlFor="wf-trigger-kind">
-                      Trigger source
+                      Starts when
                     </label>
                     <select
                       id="wf-trigger-kind"
@@ -1674,17 +1675,17 @@ export function WorkflowInspector({
                         }));
                       }}
                     >
-                      <option value="task">Task Board (created / status changed)</option>
-                      <option value="schedule">Schedule (cron + time zone)</option>
-                      <option value="manual">Manual run</option>
-                      <option value="routine">Routine finished</option>
-                      <option value="chat">Chat message / @mention</option>
-                      <option value="webhook">Webhook</option>
-                      <option value="github">GitHub issues, PRs, reviews &amp; @mentions</option>
-                      <option value="channel">External channel (Slack, Telegram, Discord, iMessage)</option>
+                      <option value="schedule">On a schedule</option>
+                      <option value="task">A task changes</option>
+                      <option value="chat">A chat message</option>
+                      <option value="channel">Channel message</option>
+                      <option value="github">GitHub activity</option>
+                      <option value="routine">Another flow finishes</option>
+                      <option value="webhook">A webhook call</option>
                       {(allowGeofence || node.triggerKind === "geofence") && (
-                        <option value="geofence">Place arrival or exit (phone geofence)</option>
+                        <option value="geofence">Place arrival or exit</option>
                       )}
+                      <option value="manual">Run by hand</option>
                     </select>
                   </div>
 
@@ -1752,7 +1753,7 @@ export function WorkflowInspector({
                     <>
                       <div className="wf-two-col">
                         <div className="wf-field-group">
-                          <label className="wf-label">Cadence</label>
+                          <label className="wf-label">How often</label>
                           <select value={node.config.cadence || "daily"} onChange={(e) => setConfig({ cadence: e.target.value, ...(e.target.value === "weekly" && !node.config.days?.length && { days: [new Date().getDay()] }) })}>
                             <option value="daily">Daily</option>
                             <option value="weekdays">Weekdays</option>
@@ -2057,13 +2058,13 @@ export function WorkflowInspector({
                         />
                       </div>
                       <div className="wf-field-group">
-                        <label className="wf-label">Transition</label>
+                        <label className="wf-label">When</label>
                         <select
                           value={node.config.event || "enter"}
                           onChange={(e) => setConfig({ event: e.target.value })}
                         >
-                          <option value="enter">When arriving (enter)</option>
-                          <option value="exit">When leaving (exit)</option>
+                          <option value="enter">Arriving</option>
+                          <option value="exit">Leaving</option>
                           <option value="both">Arriving or leaving</option>
                         </select>
                       </div>
@@ -2126,9 +2127,9 @@ export function WorkflowInspector({
                     </>
                   )}
 
-                  {/* Fixed fields reference */}
+                  {/* What the trigger hands on, by the names a prompt uses */}
+                  <More label="Details later steps can use">
                   <div className="wf-subbox">
-                    <span className="wf-label">Fields emitted by this trigger</span>
                     <div className="wf-chip-list">
                       {(TRIGGER_FIELDS[node.triggerKind || "manual"] ?? []).map((f) => (
                         <span key={f.name} className="wf-chip wf-chip-mini" title={f.description}>
@@ -2137,6 +2138,7 @@ export function WorkflowInspector({
                       ))}
                     </div>
                   </div>
+                  </More>
                 </>
               )}
 
@@ -2144,7 +2146,7 @@ export function WorkflowInspector({
               {node.kind === "agent" && (
                 <>
                   <div className="wf-field-group">
-                    <label className="wf-label" htmlFor="wf-agent-target">Teammate</label>
+                    <label className="wf-label" htmlFor="wf-agent-target">Bot</label>
                     <select id="wf-agent-target" value={externalId ? `external:${externalId}` : node.config.botId || ""} onChange={(e) => setConfig(workflowTarget(e.target.value, targets))}>
                       <option value="">Primary bot</option>
                       {externalId && !targets.some(a => a.id === externalId) && <option disabled value={`external:${externalId}`}>External agent unavailable</option>}
@@ -2176,6 +2178,11 @@ export function WorkflowInspector({
                     onAutoOpenHandled={onAutoOpenCredentialsHandled}
                     onChange={(patch) => setConfig(patch)}
                   />}
+                  <More label="More options" key={node.id} open={!!(node.config.quiet || node.config.gate || node.config.outputFields?.length || (node.config.outputKey && node.config.outputKey !== "agent_reply"))}>
+                  <OutputFieldsEditor
+                    fields={Array.isArray(node.config.outputFields) ? node.config.outputFields : []}
+                    onChange={(outputFields) => setConfig({ outputFields })}
+                  />
                   <div className="wf-field-group">
                     <label className="wf-label">Reply field name</label>
                     <input
@@ -2184,10 +2191,6 @@ export function WorkflowInspector({
                       onChange={(e) => setConfig({ outputKey: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, "") })}
                     />
                   </div>
-                  <OutputFieldsEditor
-                    fields={Array.isArray(node.config.outputFields) ? node.config.outputFields : []}
-                    onChange={(outputFields) => setConfig({ outputFields })}
-                  />
                   <div className="wf-field-group">
                     <label className="wf-check">
                       <input
@@ -2206,10 +2209,11 @@ export function WorkflowInspector({
                         checked={!!node.config.gate}
                         onChange={(e) => setConfig({ gate: e.target.checked ? {} : undefined })}
                       />
-                      <span>Decision gate</span>
+                      <span>Skip when nothing needs doing</span>
                     </label>
-                    <p className="wf-hint">Before the turn, the Decision model may skip this step when it's sure the inputs need nothing. Needs a Decision model in Settings.</p>
+                    <p className="wf-hint">A Decision model checks first. Choose one in Settings.</p>
                   </div>
+                  </More>
                 </>
               )}
 
@@ -2236,9 +2240,9 @@ export function WorkflowInspector({
                 return (
                 <>
                   <div className="wf-field-group">
-                    <label className="wf-label">Model (one-shot, no tools)</label>
+                    <label className="wf-label">Model</label>
                     <select value={selectValue} onChange={(e) => setConfig({ model: e.target.value || undefined })}>
-                      <option value="">Default workspace model</option>
+                      <option value="">Default</option>
                       {hasCustomValue && <option value={selectValue}>{selectValue}</option>}
                       {availableModels.map((m) => {
                         const value = optionValue(m);
@@ -2271,14 +2275,14 @@ export function WorkflowInspector({
                 <>
                   <div className="wf-subbox">
                     <div className="wf-subbox-head">
-                      <span className="wf-label">Rules (deterministic, no model)</span>
+                      <span className="wf-label">Rules</span>
                       <select
                         className="wf-inline-select"
                         value={node.config.match || "all"}
                         onChange={(e) => setConfig({ match: e.target.value })}
                       >
-                        <option value="all">Match all (AND)</option>
-                        <option value="any">Match any (OR)</option>
+                        <option value="all">All rules</option>
+                        <option value="any">Any rule</option>
                       </select>
                     </div>
                     {((Array.isArray(node.config.rules) ? node.config.rules : []) as WorkflowConditionRule[]).map((rule, idx) => (
@@ -2379,7 +2383,7 @@ export function WorkflowInspector({
               {node.kind === "output" && (
                 <>
                   <div className="wf-field-group">
-                    <label className="wf-label">Destination</label>
+                    <label className="wf-label">Send to</label>
                     <select
                       value={node.config.destination || "chat"}
                       onChange={(e) => {
@@ -2432,17 +2436,59 @@ export function WorkflowInspector({
                           ))}
                         </select>
                       </div>
-                      <div className="wf-field-group">
-                        <label className="wf-label">Posting bot</label>
-                        <select value={node.config.botId || ""} onChange={(e) => setConfig({ botId: e.target.value || undefined })}>
-                          <option value="">Primary bot</option>
-                          {bots.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    </>
+                  )}
+                  {node.config.destination === "github" && (
+                    <GithubOutputSettings
+                      nodeId={node.id}
+                      workflow={workflow}
+                      config={node.config}
+                      analysis={analysis}
+                      setConfig={setConfig}
+                      uncertainRun={latestGithubUncertainRunForNode(runs, node.id)}
+                      isOwner={isOwner}
+                      onRetryUncertain={async (runId) => {
+                        const targetRun = runs.find((r) => r.id === runId);
+                        const details = resolveGithubUncertainDetails(targetRun, workflow.nodes);
+                        if (!details) return;
+                        const confirmed = await confirmAndRetryUncertain(runId, details, node.id, `retry-uncertain:${node.id}`);
+                        if (confirmed) onTab("runs");
+                      }}
+                    />
+                  )}
+                  {node.config.destination === "goal" && (
+                    <div className="wf-field-group">
+                      <label className="wf-label">Goal category</label>
+                      <select value={node.config.category || "productivity"} onChange={(e) => setConfig({ category: e.target.value })}>
+                        {goalCategories.map((c) => (
+                          <option key={c} value={c}>
+                            {c[0].toUpperCase() + c.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {node.config.destination && node.config.destination !== "chat" && node.config.destination !== "github" && (
+                    <WorkflowFieldInput
+                      label="Title (optional)"
+                      multiline={false}
+                      value={node.config.title || ""}
+                      onChange={(title) => setConfig({ title })}
+                      analysis={analysis}
+                      placeholder="{{title}}"
+                    />
+                  )}
+                  {node.config.destination !== "github" && (
+                    <WorkflowFieldInput
+                      label={node.config.card || node.config.a2ui ? "Plain-text fallback (optional, for notifications)" : "Message"}
+                      value={node.config.template || ""}
+                      onChange={(template) => setConfig({ template })}
+                      analysis={analysis}
+                      placeholder="Task {{title}} is ready for review:\n{{agent_reply}}"
+                    />
+                  )}
+                  {(node.config.destination || "chat") === "chat" && (
+                    <More label="More options" key={node.id} open={!!(node.config.card || node.config.a2ui || node.config.botId)}>
                       <label className="wf-check">
                         <input
                           type="checkbox"
@@ -2665,7 +2711,7 @@ export function WorkflowInspector({
                             }
                           }}
                         />
-                        <span>Post as A2UI v1.0 interactive surface</span>
+                        <span>Post as an interactive card (A2UI)</span>
                       </label>
                       {node.config.a2ui && (() => {
                         const rawA2ui = node.config.a2ui;
@@ -2696,18 +2742,18 @@ export function WorkflowInspector({
                         return (
                           <div className="wf-card-editor">
                             <div className="wf-field-group">
-                              <label className="wf-label">When the person clicks a surface action</label>
+                              <label className="wf-label">When someone presses a button on it</label>
                               <select
                                 value={onAction}
                                 onChange={(e) => updateA2ui(payloadText, e.target.value)}
                               >
-                                <option value="bot">Send action to owning bot in chat</option>
-                                <option value="resume">Resume waiting workflow approval (or trigger)</option>
-                                <option value="trigger">Trigger this workflow with action as input</option>
+                                <option value="bot">Tell the bot in its chat</option>
+                                <option value="resume">Answer a waiting approval, or start the flow</option>
+                                <option value="trigger">Start this flow with the answer</option>
                               </select>
                             </div>
                             <WorkflowFieldInput
-                              label="A2UI v1.0 messages JSON (supports {{field}} templates)"
+                              label="A2UI messages (JSON, {{field}} works)"
                               value={payloadText}
                               onChange={(val) => updateA2ui(val, onAction)}
                               analysis={analysis}
@@ -2716,56 +2762,18 @@ export function WorkflowInspector({
                           </div>
                         );
                       })()}
-                    </>
-                  )}
-                  {node.config.destination === "github" && (
-                    <GithubOutputSettings
-                      nodeId={node.id}
-                      workflow={workflow}
-                      config={node.config}
-                      analysis={analysis}
-                      setConfig={setConfig}
-                      uncertainRun={latestGithubUncertainRunForNode(runs, node.id)}
-                      isOwner={isOwner}
-                      onRetryUncertain={async (runId) => {
-                        const targetRun = runs.find((r) => r.id === runId);
-                        const details = resolveGithubUncertainDetails(targetRun, workflow.nodes);
-                        if (!details) return;
-                        const confirmed = await confirmAndRetryUncertain(runId, details, node.id, `retry-uncertain:${node.id}`);
-                        if (confirmed) onTab("runs");
-                      }}
-                    />
-                  )}
-                  {node.config.destination === "goal" && (
-                    <div className="wf-field-group">
-                      <label className="wf-label">Goal category</label>
-                      <select value={node.config.category || "productivity"} onChange={(e) => setConfig({ category: e.target.value })}>
-                        {goalCategories.map((c) => (
-                          <option key={c} value={c}>
-                            {c[0].toUpperCase() + c.slice(1)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  {node.config.destination && node.config.destination !== "chat" && node.config.destination !== "github" && (
-                    <WorkflowFieldInput
-                      label="Title (optional)"
-                      multiline={false}
-                      value={node.config.title || ""}
-                      onChange={(title) => setConfig({ title })}
-                      analysis={analysis}
-                      placeholder="{{title}}"
-                    />
-                  )}
-                  {node.config.destination !== "github" && (
-                    <WorkflowFieldInput
-                      label={node.config.card || node.config.a2ui ? "Plain-text fallback (optional, for notifications)" : "Message template"}
-                      value={node.config.template || ""}
-                      onChange={(template) => setConfig({ template })}
-                      analysis={analysis}
-                      placeholder="Task {{title}} is ready for review:\n{{agent_reply}}"
-                    />
+                      <div className="wf-field-group">
+                        <label className="wf-label">Posting bot</label>
+                        <select value={node.config.botId || ""} onChange={(e) => setConfig({ botId: e.target.value || undefined })}>
+                          <option value="">Primary bot</option>
+                          {bots.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </More>
                   )}
                 </>
               )}
@@ -2829,7 +2837,7 @@ export function WorkflowInspector({
                       </div>
                     </div>
                     <div className="wf-run-actions">
-                      {canRun && selectedRun.status === "failed" && (
+                      {canRun && selectedRun.status === "failed" && !selectedRunUncertain && (
                         <button
                           type="button"
                           className="btn primary small"
@@ -2844,16 +2852,6 @@ export function WorkflowInspector({
                           }}
                         >
                           <RotateCcw size={12} aria-hidden="true" /> Retry failed step
-                        </button>
-                      )}
-                      {selectedRunUncertain && canShowUncertainRetry({ run: selectedRun, isOwner }) && (
-                        <button
-                          type="button"
-                          className="btn soft small wf-uncertain-btn"
-                          disabled={busyAction === "retry-uncertain"}
-                          onClick={() => void confirmAndRetryUncertain(selectedRun.id, selectedRunUncertain)}
-                        >
-                          <RotateCcw size={12} aria-hidden="true" /> Retry anyway
                         </button>
                       )}
                       {canManage && (selectedRun.status === "running" || selectedRun.status === "waiting_approval") && (
@@ -2939,7 +2937,7 @@ export function WorkflowInspector({
                             )}
                           </>
                         ) : null}
-                        {" — "}
+                        {". "}
                         {GITHUB_UNCERTAIN_WARNING}
                       </div>
                       <div className="wf-uncertain-actions">
@@ -3031,44 +3029,18 @@ export function WorkflowInspector({
                                   {stepUncertain.actionLabel}
                                   {stepUncertain.target ? ` on ${stepUncertain.target}` : ""}
                                 </span>
-                                {stepUncertain.url && (
-                                  <button
-                                    type="button"
-                                    className="wf-uncertain-link"
-                                    onClick={() => void api.openLink(stepUncertain.url!)}
-                                  >
-                                    Check on GitHub <ExternalLink size={11} aria-hidden="true" />
-                                  </button>
-                                )}
                               </div>
                             )}
                             {st.error && <div className="wf-step-err">{st.error}</div>}
-                            {canRun && st.status === "failed" && (
+                            {canRun && st.status === "failed" && !isUncertain && (
                               <div className="wf-step-actions">
                                 <button
                                   type="button"
                                   className="wf-mini-btn"
                                   onClick={() => onRetryRun(selectedRun.id, st.nodeId)}
                                 >
-                                  <RotateCcw size={11} /> Retry from here (with current settings)
+                                  <RotateCcw size={11} /> Retry from here
                                 </button>
-                                {stepUncertain && canShowUncertainRetry({ run: selectedRun, isOwner, step: st }) && (
-                                  <button
-                                    type="button"
-                                    className="wf-mini-btn wf-uncertain-btn"
-                                    disabled={busyAction === `retry-uncertain:${st.nodeId}`}
-                                    onClick={() =>
-                                      void confirmAndRetryUncertain(
-                                        selectedRun.id,
-                                        stepUncertain,
-                                        st.nodeId,
-                                        `retry-uncertain:${st.nodeId}`,
-                                      )
-                                    }
-                                  >
-                                    <RotateCcw size={11} aria-hidden="true" /> Retry anyway
-                                  </button>
-                                )}
                               </div>
                             )}
                           </div>

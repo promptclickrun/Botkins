@@ -552,7 +552,8 @@ try {
   console.log("Export as PDF: the file starts with %PDF.");
   // The whole wiki from Home, and One page with search.
   await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
-  await button("Export…", page.locator(".wiki-home-head")).click();
+  await button("Wiki options", page.locator(".wiki-home-head")).click();
+  await page.getByRole("menuitem", { name: "Export…" }).click();
   await expect(exportDialog().getByRole("radio", { name: "Whole wiki" })).toHaveAttribute("aria-checked", "true");
   await exportDialog().getByRole("radio", { name: "One page" }).click();
   await exportDialog().getByRole("searchbox", { name: "Find a page" }).fill("round");

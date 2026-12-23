@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
 import { ChevronRight } from "lucide-react";
@@ -171,8 +171,9 @@ export function SwitchRow({
  * A page has one at most. Search opens it when it holds the setting that was looked for (`showControl`).
  */
 export function More({ label = "More", open, children }: { label?: string; /** Starts open, for when something in it is already set. */ open?: boolean; children: ReactNode }) {
+  const [start] = useState(!!open);
   return (
-    <details className="set-more" open={open}>
+    <details className="set-more" open={start}>
       <summary><span>{label}</span><ChevronRight size={16} aria-hidden="true" /></summary>
       <div className="set-more-body">{children}</div>
     </details>

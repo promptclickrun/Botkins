@@ -343,9 +343,18 @@ try {
     await win.screenshot({ path: join(shots, "space-light.png") });
   }
 
+  /** A space that isn't the person's own to change: its options hold no Rename and no Delete. */
+  const onlyViewing = async (name) => {
+    await bar.getByRole("button", { name: "Options for " + name }).click();
+    await expect(win.getByRole("menuitem", { name: /^Full screen/ })).toBeVisible();
+    await expect(win.getByRole("menuitem", { name: /^(Rename|Delete)/ })).toHaveCount(0);
+    await win.keyboard.press("Escape");
+  };
+
   // ---- Pin and Unpin.
   await clearCalls();
-  await bar.getByRole("button", { name: "Unpin", exact: true }).click();
+  await bar.getByRole("button", { name: "Options for Launch" }).click();
+  await win.getByRole("menuitem", { name: "Unpin", exact: true }).click();
   await expect.poll(() => callsOf("link.spaces.arrange")).toEqual([
     [{ order: ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch", "s_reading", "s_trip", "s_maya_today", "s_maya_feed"], pinned: ["s_today", "s_feed", "s_money", "s_ideas", "s_goals"] }],
   ]);
@@ -353,8 +362,11 @@ try {
   await expect(listed("Pinned")).toHaveText(["Today", "Money"]);
   await expect(listed("More")).toHaveText(["Launch", "Reading list"]);
   await toSpace("Launch");
-  await bar.getByRole("button", { name: "Pin", exact: true }).click();
-  await expect(bar.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
+  await bar.getByRole("button", { name: "Options for Launch" }).click();
+  await win.getByRole("menuitem", { name: "Pin", exact: true }).click();
+  await bar.getByRole("button", { name: "Options for Launch" }).click();
+  await expect(win.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible();
+  await win.keyboard.press("Escape");
   await openSpaces(win);
   await expect(listed("Pinned")).toHaveText(["Today", "Money", "Launch"]);
   assert.deepEqual((await callsOf("link.spaces.arrange"))[1][0].pinned, ["s_today", "s_feed", "s_money", "s_ideas", "s_goals", "s_launch"]);
@@ -798,7 +810,7 @@ try {
   await expect(win.locator(".space-shell .live-panel")).toHaveCount(1);
   await expect(bar.getByRole("button", { name: "Add panel" })).toHaveCount(0);
   await expect(bar.getByRole("button", { name: "Share" })).toHaveCount(0);
-  await expect(bar.getByRole("button", { name: "Options for Maya's Today" })).toHaveCount(0);
+  await onlyViewing("Maya's Today");
   await expect(win.getByRole("textbox", { name: "Ask about this space, or describe a new panel" })).toHaveCount(0);
   await expect(win.getByRole("button", { name: "Manage Maya's week" })).toHaveCount(0);
   await expect(win.getByRole("button", { name: "Refresh Maya's week" })).toHaveCount(0);
@@ -840,7 +852,7 @@ try {
   await expect(win.getByRole("region", { name: "Spaces", exact: true }).getByRole("heading", { level: 1 })).toHaveText("Spaces");
   // A built-in space has no Rename or Delete.
   await toSpace("Today");
-  await expect(bar.getByRole("button", { name: "Options for Today" })).toHaveCount(0);
+  await onlyViewing("Today");
   await openSpaces(win);
   await expect(spaceRow("Today")).toHaveCount(1);
   await expect(spaceRow("Launch")).toHaveCount(0);

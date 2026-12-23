@@ -3,7 +3,7 @@ import { ArrowLeft, Plus, ShieldAlert, Sparkles } from "lucide-react";
 import { SearchField } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { colorsOf, lookOf } from "./botkins";
-import { asksFirst, botChips, botSections, deliverableLine, jobLine, tooLong } from "./marketLogic";
+import { asksFirst, botChips, botSections, jobLine, tooLong } from "./marketLogic";
 import { supportsTemplateBundles, TemplateBundle } from "./TemplateBundle";
 import { useMarketAgents } from "./marketCache";
 import { Group, errorText } from "./SettingsRows";
@@ -155,7 +155,7 @@ export function BotArt({ agent, face, className = "" }: { agent: MarketAgent | M
   );
 }
 
-/** A template as a card: a starter's tall one (job, deliverable), or a grid one (summary, category). Tap it for its page; Add starts a bot from it. */
+/** A template as a card: a starter's tall one (job), or a grid one (summary, category). Tap it for its page; Add starts a bot from it. */
 export function BotCard({ agent, starter, open, add, disabled }: { agent: MarketAgent; starter?: boolean; open: () => void; add: () => void; disabled: boolean }) {
   const size = starter ? STARTER : GRID_CARD;
   const style = { "--art": size.art + "px", ...(starter && { "--card-width": STARTER.width + "px" }) } as React.CSSProperties;
@@ -165,7 +165,6 @@ export function BotCard({ agent, starter, open, add, disabled }: { agent: Market
         <BotArt agent={agent} face={size.face} />
         <strong>{agent.name}</strong>
         <span className="bot-card-line">{starter ? jobLine(agent) : agent.summary || agent.role}</span>
-        {starter && deliverableLine(agent) && <small>{deliverableLine(agent)}</small>}
       </button>
       <div className="bot-card-foot">
         {!starter && (
@@ -174,7 +173,7 @@ export function BotCard({ agent, starter, open, add, disabled }: { agent: Market
             {asksFirst(agent) && <span className="app-badge warn">Asks first</span>}
           </span>
         )}
-        <button type="button" className="set-button primary" disabled={disabled} onClick={add} aria-label={"Add " + agent.name}>
+        <button type="button" className="set-button" disabled={disabled} onClick={add} aria-label={"Add " + agent.name}>
           Add
         </button>
       </div>
@@ -224,7 +223,7 @@ export function AgentPage({ id, back, install, bundlesSupported }: { id: string;
     ["What you get", template.deliverable],
     ["Works on day one", template.dayOne],
     ["Asks first", template.approval],
-    ["Suggested pairing", template.pairing && [template.pairing.kind === "routine" ? "Routine" : "Proactive", template.pairing.kind === "routine" ? template.pairing.cadence : "", template.pairing.note].filter(Boolean).join(" · ")],
+    ["Suggested pairing", template.pairing && [template.pairing.kind === "routine" ? "Flow" : "Proactive", template.pairing.kind === "routine" ? template.pairing.cadence : "", template.pairing.note].filter(Boolean).join(" · ")],
   ];
   return (
     <div className="plugin-detail agent-detail">

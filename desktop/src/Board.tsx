@@ -8,6 +8,7 @@ import { HostChip } from "./RemoteHosts";
 import A2uiSurface from "./A2uiSurface";
 import { panelSurface, panelText } from "./shared/legacyCard";
 import { formatDeadlineLabel, rankBoardItems } from "./shared/feedRanking";
+import { useAsk } from "./Pages";
 import { teamCan } from "./teamAccess";
 import type { BoardItem, Bot, CardProvenance, ProvenanceSource, State } from "./types";
 import type { SpaceSummary } from "./spaces";
@@ -134,13 +135,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
       const next = res?.text ?? draft.trim();
       setSavedText(next);
       setDraft(next);
-      if (!res?.changed) {
-        setStatus("No changes to save.");
-      } else if (res.queued) {
-        setStatus("Saved. Check queued.");
-      } else {
-        setStatus("Saved.");
-      }
+      setStatus("Saved.");
     } catch (e) {
       fail(e);
     } finally {
@@ -149,7 +144,7 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
   }
 
   return (
-    <div className="feed-brief" aria-label="Feed Brief">
+    <div className="feed-brief" role="group" aria-label="Topics important to you">
       <div className="feed-brief-head">
         <label htmlFor="desktop-feed-brief" className="feed-brief-label">
           Topics important to you
@@ -174,13 +169,8 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
           }}
           placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
         />
-        {canEdit && (
-          <button
-            type="button"
-            className={dirty ? "primary feed-brief-save" : "feed-brief-save"}
-            disabled={saving || !dirty}
-            onClick={() => void save()}
-          >
+        {canEdit && (dirty || saving) && (
+          <button type="button" className="primary feed-brief-save" disabled={saving} onClick={() => void save()}>
             {saving ? "Saving…" : "Save"}
           </button>
         )}
@@ -340,7 +330,11 @@ export default function BoardPanel({
     if (!focused.read) void act(focused.id, "read");
     document.querySelector(".board-item.open")?.scrollIntoView({ block: "nearest" });
   }, []);
+  const dialogs = useAsk();
   const act = (id: string, action: Parameters<typeof window.botkins.boardAct>[1], value?: string) => window.botkins.boardAct(id, action, value).catch(fail);
+  async function remove(item: BoardItem) {
+    if ((await dialogs.ask({ title: `Delete “${item.title}”?`, confirm: "Delete", danger: true })) !== null) await act(item.id, "delete");
+  }
   function toggle(item: BoardItem) {
     setWhy("");
     setOpenId(openId === item.id ? "" : item.id);
@@ -644,7 +638,7 @@ export default function BoardPanel({
                           {item.status === "retired" && <RotateCcw size={14} />}
                           {item.status === "retired" ? "Undo retire" : "Reopen"}
                         </button>
-                        <button onClick={() => act(item.id, "delete")}>Delete</button>
+                        <button onClick={() => void remove(item)}>Delete</button>
                       </div>
                     ) : (
                       <div className="actionrow">
@@ -745,6 +739,7 @@ export default function BoardPanel({
         </ul>
         {items.length > limit && <button type="button" className="link-button" onClick={() => setLimit(limit + BOARD_PAGE)}>Show more</button>}</>
       )}
+      {dialogs.node}
     </section>
   );
 }

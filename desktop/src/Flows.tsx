@@ -30,6 +30,7 @@ import { keepsMainChats, useAsk, type PageActions } from "./Pages";
 import { listHost } from "./providers";
 import { RoutineEditor, routineItems, whenLabel } from "./Routines";
 import { canShowRuns, RoutineRuns } from "./RoutineRuns";
+import { More } from "./SettingsRows";
 import { faceColors } from "./shared/face";
 import {
   changeFlowMessage,
@@ -224,9 +225,12 @@ function FlowList({ state, flows, bot, setBot, open, create, fail }: {
         ))}
         {!groups.length && (
           <div className="flow-empty">
-            <strong>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</strong>
-            <p>A flow is something a bot does on a schedule, or when something happens.</p>
-            {create && <FaceAction onClick={create}><Plus size={17} aria-hidden="true" />New flow</FaceAction>}
+            {flows.length ? <p>No flows for {owners.find((b) => b.id === bot)?.name ?? "this bot"} yet.</p> : (
+              <>
+                <strong>Nothing runs on its own yet</strong>
+                <p>A flow is something a bot does on a schedule, or when something happens.</p>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -377,7 +381,7 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, gone, edit, 
           {flow.timezone && <Fact name="Time zone">{flow.timezone.replaceAll("_", " ")}</Fact>}
           <Fact name="Result goes to">{flow.result}</Fact>
           <Fact name="Notifications">{alerts}</Fact>
-          <Fact name="Last result">{flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label} · {whenLabel(flow.last.at)}</> : "No runs yet"}</Fact>
+          {(flow.kind === "panel" || flow.kind === "schedule") && <Fact name="Last result">{flow.last ? <><i className={"flow-dot " + flow.last.tone} aria-hidden="true" />{flow.last.label} · {whenLabel(flow.last.at)}</> : "No runs yet"}</Fact>}
           {flow.kind === "routine" && chat && (!entry?.script || entry.followUp) && <Fact name="Model"><ModelBadge choice={chat.model ?? state.settings.routineModel ?? bot?.model ?? state.settings.model} size={14} hostId={listHost(state, chat.hostId)} /></Fact>}
           {entry?.deleteAfterRun && <Fact name="After it runs">Deletes itself</Fact>}
           {entry?.lightContext && <Fact name="Context">Light, without the bot’s memory</Fact>}
@@ -405,8 +409,8 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, gone, edit, 
           <section className="flow-section" aria-label="Runs">
             <h2>Runs</h2>
             {canShowRuns(state) ? (
-              <RoutineRuns state={state} chatId={flow.id} scheduleId={flow.scheduleId!} running={running} busy={busy || !can("use")} initial={runId ?? flow.last?.runId}
-                openChat={() => actions.open(flow.id)} runNow={runNow} />
+              <RoutineRuns state={state} chatId={flow.id} scheduleId={flow.scheduleId!} initial={runId ?? flow.last?.runId}
+                openChat={() => actions.open(flow.id)} />
             ) : runs.length ? (
               <ul className="flow-list">
                 {runs.slice(0, 30).map((r) => {
@@ -429,7 +433,8 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, gone, edit, 
         )}
         <div className="flow-more">
           {flow.kind === "panel" && <button type="button" onClick={openToday}><CalendarClock size={18} aria-hidden="true" />Open the panel</button>}
-          {chat && <button type="button" onClick={() => actions.open(chat.id)}><MessageCircle size={18} aria-hidden="true" />Open its chat</button>}
+          {/* A run in the list above opens the same chat. */}
+          {chat && !(runs.length && canShowRuns(state)) && <button type="button" onClick={() => actions.open(chat.id)}><MessageCircle size={18} aria-hidden="true" />Open chat</button>}
           {copies.length > 0 && <button type="button" aria-expanded={copyTo !== null} onClick={() => setCopyTo(copyTo === null ? copies[0].id : null)}><Copy size={18} aria-hidden="true" />Copy to another bot</button>}
           {copyTo !== null && (
             <form onSubmit={(e) => {
@@ -448,7 +453,7 @@ function FlowDetail({ state, flow, runId, phoneLink, actions, back, gone, edit, 
   );
 }
 
-const STEP_WORDS: Record<string, string> = { agent: "Ask a bot", model: "Ask a model", condition: "Check", approval: "Wait for approval", output: "Send the result" };
+const STEP_WORDS: Record<string, string> = { agent: "Ask a bot", model: "Ask a model", condition: "Check a condition", approval: "Wait for approval", output: "Send a result" };
 /** A workflow's steps in a plain list. Editing them opens the canvas. */
 function Steps({ workflow, bots }: { workflow: Workflow; bots: Bot[] }) {
   const steps = workflow.nodes.filter((n) => n.kind !== "trigger");
@@ -536,25 +541,26 @@ function NewFlow({ state, actions, botId, back, schedule, steps }: {
           <div className="flow-ways">
             {bot && canMakeRoutine(state) && (
               <button type="button" onClick={() => schedule(bot.id)}>
-                <CalendarClock size={22} aria-hidden="true" /><strong>On a schedule</strong><span>Pick the days and the time, and write what {bot.name} does.</span>
+                <CalendarClock size={22} aria-hidden="true" /><strong>On a schedule</strong><span>Pick the days and time.</span>
               </button>
             )}
             {canMakeWorkflow(state) && (
               <button type="button" disabled={busy} onClick={() => void make(() => api.workflowCreate(blankWorkflow(bot)))}>
-                <SlidersHorizontal size={22} aria-hidden="true" /><strong>When something happens</strong><span>Pick what starts it and lay out the steps. It stays paused until you turn it on.</span>
+                <SlidersHorizontal size={22} aria-hidden="true" /><strong>When something happens</strong><span>Pick what starts it. Paused until you turn it on.</span>
               </button>
             )}
             {canMakeWorkflow(state) && owner && (
               <button type="button" disabled={busy} onClick={() => void make(async () => (await api.workflowImport())?.workflow)}>
-                <Upload size={22} aria-hidden="true" /><strong>From a file</strong><span>Import steps someone exported. It starts paused.</span>
+                <Upload size={22} aria-hidden="true" /><strong>From a file</strong><span>Import exported steps. Starts paused.</span>
               </button>
             )}
           </div>
         </section>
         {canMakeWorkflow(state) && bot && (
           <section className="flow-section" aria-label="Start from an example">
-            <h2>Start from an example</h2>
-            <WorkflowTemplates state={state} owner={owner} busy={busy} create={(spec) => void make(() => api.workflowCreate(spec))} />
+            <More label="Start from an example">
+              <WorkflowTemplates state={state} owner={owner} busy={busy} create={(spec) => void make(() => api.workflowCreate(spec))} />
+            </More>
           </section>
         )}
       </div>

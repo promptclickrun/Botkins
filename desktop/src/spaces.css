@@ -940,6 +940,15 @@ button.space-tag:hover {
   font-weight: 700;
   color: var(--ink);
 }
+.space-hidden {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.space-hidden .group-label {
+  margin: 0;
+}
 .space-fullbar .space-changed {
   flex: 0 1 auto;
   min-width: 0;

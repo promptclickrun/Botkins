@@ -3,7 +3,7 @@
 // and the reply. The same layout as a Workflow's Runs tab. The rows come from the computer
 // (link/routine-runs.mjs) and are asked for again whenever one of the routine's runs changes.
 import { useEffect, useMemo, useState } from "react";
-import { MessageCircle, Zap } from "lucide-react";
+import { MessageCircle } from "lucide-react";
 import { useNow } from "./ChatActivity";
 import type { State } from "./types";
 import {
@@ -35,19 +35,13 @@ export function RoutineRuns({
   state,
   chatId,
   scheduleId,
-  running,
-  busy,
   openChat,
-  runNow,
   initial,
 }: {
   state: State;
   chatId: string;
   scheduleId: number;
-  running: boolean;
-  busy: boolean;
   openChat: () => void;
-  runNow: () => void;
   /** The run to open on, from a link or a notification. The newest without one. */
   initial?: string;
 }) {
@@ -126,7 +120,7 @@ export function RoutineRuns({
             </div>
           )}
         </div>
-        {selected && <RunDetail key={selected.id} chatId={chatId} run={selected} now={now} busy={busy || running} openChat={openChat} runNow={runNow} />}
+        {selected && <RunDetail key={selected.id} chatId={chatId} run={selected} now={now} openChat={openChat} />}
       </div>
     </div>
   );
@@ -137,16 +131,12 @@ function RunDetail({
   chatId,
   run,
   now,
-  busy,
   openChat,
-  runNow,
 }: {
   chatId: string;
   run: RoutineRunList["runs"][number];
   now: number;
-  busy: boolean;
   openChat: () => void;
-  runNow: () => void;
 }) {
   const [full, setFull] = useState<RoutineRunDetail | null>(null);
   useEffect(() => {
@@ -173,11 +163,7 @@ function RunDetail({
         </div>
         <button type="button" className="btn small" onClick={openChat}>
           <MessageCircle size={14} aria-hidden="true" />
-          Open in chat
-        </button>
-        <button type="button" className="btn primary small" disabled={busy} onClick={runNow}>
-          <Zap size={14} aria-hidden="true" />
-          Run again
+          Open chat
         </button>
       </header>
       <dl className="routine-run-tiles">

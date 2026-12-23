@@ -25,7 +25,7 @@
 .nb-icon.on { background: var(--accent-soft); }
 .nb-icon:disabled { opacity: 0.45; cursor: default; }
 
-/* Overview, Journal and Wiki: one segmented control under the title in every view. */
+/* Overview, Journal and Wiki: one segmented control, first in the row, in every view. */
 .nb-switch {
   display: flex;
   align-self: flex-start;
@@ -86,7 +86,6 @@
 .nb-composer { display: flex; flex-direction: column; gap: 12px; }
 .nb-composer-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .nb-link-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
-.nb-add-links { align-self: flex-start; }
 .nb-check { display: inline-flex; align-items: flex-start; gap: 8px; font: 400 13.5px/18px var(--font-body); color: var(--ink); cursor: pointer; }
 .nb-check > span { display: flex; flex-direction: column; gap: 2px; }
 .nb-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
@@ -106,6 +105,7 @@
 .nb-empty p { margin: 0; }
 .nb-empty-title { color: var(--ink); font-weight: 600; }
 .nb-empty span { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.nb-composer .set-more-body { display: flex; flex-direction: column; gap: 12px; }
 
 /* A note */
 .nb-list { list-style: none; margin: 0; padding: 0; }
@@ -166,7 +166,7 @@
   .nb-index { margin-bottom: 16px; }
   .nb-index ul { position: static; flex-direction: row; flex-wrap: wrap; }
   .nb-index-row { width: auto; }
-  .nb-switch { align-self: stretch; }
+  .nb-switch { flex: 1 1 100%; }
   .nb-switch button { flex: 1; min-width: 0; padding: 8px 4px; }
   .nb-tools { width: 100%; }
   .nb-search { flex: 1 1 auto; }

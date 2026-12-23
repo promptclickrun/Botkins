@@ -331,6 +331,7 @@ try {
   await openFlows();
   await newSchedule();
   await main().getByLabel("Name", { exact: true }).fill("Disk check");
+  await main().getByText("More options", { exact: true }).click();
   await main().getByRole("radiogroup", { name: "What runs" }).getByRole("radio", { name: "Script" }).click();
   await main().getByRole("textbox", { name: /^Script/ }).fill("echo SMOKE-SCRIPT");
   await main().getByRole("switch", { name: /Follow-up action/ }).check();

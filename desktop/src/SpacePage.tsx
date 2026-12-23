@@ -7,6 +7,8 @@ import {
   ArrowUp,
   Download,
   Ellipsis,
+  Eye,
+  EyeOff,
   History,
   LayoutGrid,
   Lightbulb,
@@ -675,7 +677,17 @@ export function SpacePage({
   const hiddenCount = view ? 0 : panels.filter((p) => p.hidden).length;
   const board = space.builtin && space.builtin !== "today" ? ({ feed: "feed", ideas: "idea", goals: "goal" } as const)[space.builtin] : undefined;
 
+  /** For everyone: Pin, full screen and hidden panels. Then, on a space of the person's own, Rename and Delete. */
   function spaceMenu(): MenuItem[] {
+    const own = space.can === "own" && !space.builtin;
+    return [
+      { label: space.pinned ? "Unpin" : "Pin", icon: space.pinned ? PinOff : Pin, run: () => void setPinned(state.spaces ?? [], space.id, !space.pinned).catch(fail) },
+      { label: (full.on ? "Exit full screen" : "Full screen") + " (" + FULLSCREEN_HINT + ")", icon: full.on ? Minimize2 : Maximize2, run: full.toggle },
+      ...(hiddenCount > 0 ? [{ label: hidden ? "Hide hidden panels" : "Show hidden panels (" + hiddenCount + ")", icon: hidden ? EyeOff : Eye, run: () => showHidden(!hidden) }] : []),
+      ...(own ? ["separator" as const, ...ownMenu()] : []),
+    ];
+  }
+  function ownMenu(): MenuItem[] {
     return [
       {
         label: "Rename",
@@ -807,7 +819,6 @@ export function SpacePage({
       </div>
     );
 
-  const fullLabel = full.on ? "Exit full screen" : "Full screen";
   return (
     <div ref={shell} className={"space-shell" + (full.on ? " fullscreen" : "")}>
       {direct ? !opened && <FacePage title="Space" accent={accent}>
@@ -822,18 +833,6 @@ export function SpacePage({
             ))}
           </span>
         )}
-        <button
-          className="icon-btn space-pin"
-          aria-label={space.pinned ? "Unpin" : "Pin"}
-          aria-pressed={space.pinned}
-          title={space.pinned ? "Unpin" : "Pin"}
-          onClick={() => void setPinned(state.spaces ?? [], space.id, !space.pinned).catch(fail)}
-        >
-          <Pin size={17} fill={space.pinned ? "currentColor" : "none"} />
-        </button>
-        <button className="icon-btn space-fullscreen" aria-label={fullLabel} aria-pressed={full.on} title={fullLabel + " (" + FULLSCREEN_HINT + ")"} onClick={full.toggle}>
-          <Maximize2 size={17} aria-hidden="true" />
-        </button>
         {space.can === "own" && !space.merged && (
           <span className="space-share-anchor">
             <button className="btn space-button" aria-expanded={sharing} aria-haspopup="dialog" onClick={() => setSharing(!sharing)}>
@@ -849,11 +848,9 @@ export function SpacePage({
             Add panel
           </button>
         )}
-        {space.can === "own" && !space.builtin && (
-          <button className="icon-btn menu-button space-menu" aria-label={"Options for " + name} aria-haspopup="menu" onClick={(e) => menu.show(e, name, spaceMenu())}>
-            <Ellipsis size={18} />
-          </button>
-        )}
+        <button className="icon-btn menu-button space-menu" aria-label={"Options for " + name} aria-haspopup="menu" onClick={(e) => menu.show(e, name, spaceMenu())}>
+          <Ellipsis size={18} />
+        </button>
       </>}>
         <div className="face-parts space-body">
           {full.on ? (
@@ -897,13 +894,11 @@ export function SpacePage({
               startChat={boardChat}
             />
           )}
-          {hiddenCount > 0 && (
-            <div className="chip-row space-filters">
-              <button className="chip" aria-pressed={!hidden} onClick={() => showHidden(false)}>
-                {name}
-              </button>
-              <button className="chip" aria-pressed={hidden} onClick={() => showHidden(true)}>
-                Hidden · {hiddenCount}
+          {hidden && hiddenCount > 0 && (
+            <div className="space-hidden">
+              <h2 className="group-label">Hidden panels</h2>
+              <button type="button" className="btn small soft" onClick={() => showHidden(false)}>
+                Done
               </button>
             </div>
           )}

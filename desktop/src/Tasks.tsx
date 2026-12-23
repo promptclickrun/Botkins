@@ -987,7 +987,7 @@ export default function TasksPage({
                     <th>Stage</th>
                     <th>Priority</th>
                     <th>Updated</th>
-                    <th><span className="sr-only">Links</span></th>
+                    <th><span className="visually-hidden">Links</span></th>
                   </tr>
                 </thead>
                 <tbody>

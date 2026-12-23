@@ -660,7 +660,6 @@ function Hero({
           ))}
         </div>
         <strong className="app-hero-title">Connect your apps</strong>
-        <p>Sign in with your own Composio account.</p>
         {!hasServer && !waiting && (
           <div className="app-hero-bots">
             <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={waiting} what="connect Composio from here" />
@@ -999,11 +998,11 @@ function AppPage({
       {canBgSync && (signedIn || app.noAuth) && (
         <Group
           title="Background sync"
-          footer={composioDenied ? "Background sync is denied on the Composio MCP server, so all Composio apps stay interactive only." : undefined}
+          footer={composioDenied ? "Off for all of Composio. Turn it on in Settings › MCP servers." : undefined}
         >
           <SwitchRow
             label={"Allow " + app.name + " in background"}
-            help="Proactive sweeps, unattended routines, and upkeep passes can read this app when enabled. Turn off to keep it interactive only."
+            help="Bots can read this app when you aren't chatting. Off keeps it to chats."
             checked={bgAllowed}
             onChange={(on) => {
               setBgError("");

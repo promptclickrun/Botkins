@@ -107,8 +107,9 @@ try {
   await flow("routine:r-brief").locator(".flow-open").click();
   await title("Morning brief");
   const facts = page.locator(".flow-facts");
-  for (const words of ["America/Chicago", "Feed", "Alerts everyone", "Completed"]) await expect(facts).toContainText(words);
+  for (const words of ["America/Chicago", "Feed", "Alerts everyone"]) await expect(facts).toContainText(words);
   await expect(page.getByRole("listbox", { name: "Runs" }).getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("listbox", { name: "Runs" })).toContainText("Completed");
   await shot("schedule");
   await page.locator(".face-page-bar").getByRole("button", { name: "Edit", exact: true }).click();
   await title("Edit Morning brief");

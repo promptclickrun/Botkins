@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { History, X } from "lucide-react";
 import { RichText } from "./RichText";
 import type { WikiVersion } from "./types";
-import { dateTime, fileOf, folderLabel, folderOf, slug } from "./wikiModel";
+import { dateTime, fileOf, folderLabel, folderOf, humanize, slug } from "./wikiModel";
 
 const api = window.botkins;
 
@@ -61,11 +61,14 @@ function FolderSelect({ folders, value, change, label }: { folders: string[]; va
 export function NewPageDialog({
   folders,
   folder,
+  templated,
   close,
   created,
 }: {
   folders: string[];
   folder: string;
+  /** Whether new pages in this section start from a template. */
+  templated: (folder: string) => boolean;
   close: () => void;
   created: (path: string) => void;
 }) {
@@ -91,7 +94,6 @@ export function NewPageDialog({
         }}
       >
         <h2>New page</h2>
-        <p>The page starts from its section's outline. You can change everything.</p>
         {/* The fields are rows of one card, as in Settings. */}
         <div className="group wiki-form-group">
           <label className="group-row wiki-form-row">
@@ -107,6 +109,7 @@ export function NewPageDialog({
           </label>
           <FolderSelect label="Section" folders={["", ...folders]} value={where} change={setWhere} />
         </div>
+        {templated(where) && <small className="group-foot wiki-hint">Starts from the {humanize(where.split("/")[0])} template.</small>}
         {error && (
           <p role="alert" className="wiki-form-error">
             {error}
@@ -164,7 +167,7 @@ export function MoveDialog({
         }}
       >
         <h2>Move or rename</h2>
-        <p>Links to “{title}” follow it. Its title is its first heading.</p>
+        <p>Links to “{title}” follow it.</p>
         <div className="group wiki-form-group">
           <FolderSelect label="Section" folders={["", ...folders]} value={where} change={setWhere} />
           <label className="group-row wiki-form-row">
@@ -230,7 +233,6 @@ export function HistoryDialog({ path, title, close, restored }: { path: string; 
           <X size={17} />
         </button>
       </div>
-      <p className="wiki-muted">Earlier versions of “{title}”, as it was before each change.</p>
       {error && (
         <p role="alert" className="wiki-form-error">
           {error}

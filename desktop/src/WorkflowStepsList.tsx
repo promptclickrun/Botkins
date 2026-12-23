@@ -62,7 +62,8 @@ interface Props {
   onAddTrigger: (triggerKind: WorkflowTriggerKind) => void;
   onConnectOrphan: (fromId: string, toId: string, branch: string) => void;
   onDeleteNode: (nodeId: string) => void;
-  onResume: () => void;
+  /** Left out for someone who may not turn it on. */
+  onResume?: () => void;
 }
 
 const STEP_CHOICES: Array<{
@@ -75,6 +76,10 @@ const STEP_CHOICES: Array<{
   icon: typeof BotIcon;
 }> = [
   { key: "agent", kind: "agent", label: "Ask a bot", desc: "Hand off work to a Botkins bot", icon: BotIcon },
+  { key: "output", kind: "output", label: "Send a result", desc: "Post to chat, Feed, Ideas, Goals, or GitHub", icon: Send },
+  { key: "condition", kind: "condition", label: "Check a condition", desc: "Branch Yes / No without a model", icon: GitBranch },
+  { key: "approval", kind: "approval", label: "Wait for approval", desc: "Pause until you approve or reject", icon: ShieldCheck },
+  { key: "model", kind: "model", label: "Ask a model", desc: "Extract structured fields in one shot", icon: Sparkles },
   {
     key: "credentials",
     kind: "agent",
@@ -84,24 +89,20 @@ const STEP_CHOICES: Array<{
     desc: "Attach saved logins, keys, or cards for a bot to use",
     icon: KeyRound,
   },
-  { key: "model", kind: "model", label: "Ask a model", desc: "Extract structured fields in one shot", icon: Sparkles },
-  { key: "condition", kind: "condition", label: "Check a condition", desc: "Branch Yes / No without a model", icon: GitBranch },
-  { key: "approval", kind: "approval", label: "Wait for approval", desc: "Pause until you approve or reject", icon: ShieldCheck },
-  { key: "output", kind: "output", label: "Send a result", desc: "Post to chat, Feed, Ideas, Goals, or GitHub", icon: Send },
 ];
 
 const TRIGGER_CHOICES: Array<{ kind: WorkflowTriggerKind; label: string; icon: typeof Zap }> = [
-  { kind: "task", label: "Task Board", icon: ClipboardCheck },
-  { kind: "schedule", label: "Schedule", icon: CalendarClock },
-  { kind: "github", label: "GitHub", icon: GitPullRequest },
-  { kind: "manual", label: "Manual", icon: Hand },
-  { kind: "routine", label: "Routine", icon: Clock },
-  { kind: "chat", label: "Chat message", icon: MessageSquare },
-  { kind: "webhook", label: "Webhook", icon: Globe },
-  { kind: "channel", label: "Channel", icon: MessageSquare },
+  { kind: "schedule", label: "On a schedule", icon: CalendarClock },
+  { kind: "task", label: "A task changes", icon: ClipboardCheck },
+  { kind: "chat", label: "A chat message", icon: MessageSquare },
+  { kind: "channel", label: "Channel message", icon: MessageSquare },
+  { kind: "github", label: "GitHub activity", icon: GitPullRequest },
+  { kind: "routine", label: "Another flow finishes", icon: Clock },
+  { kind: "webhook", label: "A webhook call", icon: Globe },
+  { kind: "manual", label: "Run by hand", icon: Hand },
 ];
 
-function triggerMeta(kind?: WorkflowTriggerKind) {
+export function triggerMeta(kind?: WorkflowTriggerKind) {
   return TRIGGER_CHOICES.find((t) => t.kind === kind) ?? { kind: "task" as const, label: "Trigger", icon: Zap };
 }
 
@@ -198,7 +199,7 @@ function StepSummaryBody({ node, bots, analysis }: { node: WorkflowNode; bots: B
           <span className="wf-pill">{bot ? bot.name : "Choose bot"}</span>
           {credBadge && (
             <span className="wf-pill wf-pill-cred" title={credTitle}>
-              🔑 {credBadge}
+              <KeyRound size={11} aria-hidden="true" /> {credBadge}
             </span>
           )}
           {cfg.outputKey && <span className="wf-pill muted">→ {cfg.outputKey}</span>}
@@ -288,13 +289,10 @@ function StepKindIcon({ node, bots }: { node: WorkflowNode; bots: Bot[] }) {
   return <Send size={15} aria-hidden="true" />;
 }
 
-function stepKindLabel(node: WorkflowNode): string {
+/** What a step does, in the words it was picked by. */
+export function stepKindLabel(node: WorkflowNode): string {
   if (node.kind === "trigger") return triggerMeta(node.triggerKind).label;
-  if (node.kind === "agent") return "Agent";
-  if (node.kind === "model") return "Model";
-  if (node.kind === "condition") return "Condition";
-  if (node.kind === "approval") return "Approval";
-  return "Output";
+  return STEP_CHOICES.find((choice) => choice.kind === node.kind)?.label ?? "Step";
 }
 
 function StepInsertControl({
@@ -495,8 +493,8 @@ export function WorkflowStepsList({
               <button
                 type="button"
                 className="wf-step-del"
-                aria-label={`Delete ${node.label || node.kind}`}
-                title="Remove step"
+                aria-label={`Remove ${node.label || stepKindLabel(node)}`}
+                title={`Remove ${node.label || stepKindLabel(node)}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDeleteNode(node.id);
@@ -610,11 +608,11 @@ export function WorkflowStepsList({
         <div className="wf-paused-banner" role="status">
           <PauseCircle size={15} />
           <span>
-            <strong>Paused.</strong> Events and schedules won't run it. Manual runs still work.
+            <strong>Paused.</strong> Only Run now works.
           </span>
-          <button type="button" className="wf-banner-btn" onClick={onResume}>
+          {onResume && <button type="button" className="wf-banner-btn" onClick={onResume}>
             <Play size={12} /> Resume
-          </button>
+          </button>}
         </div>
       )}
 
@@ -637,7 +635,7 @@ export function WorkflowStepsList({
           {/* Triggers + their flows */}
           {triggers.length === 0 ? (
             <div className="wf-steps-empty">
-              <p>This workflow has no trigger yet.</p>
+              <p>Nothing starts this flow yet.</p>
               <button type="button" className="btn primary small" onClick={() => onAddTrigger("task")}>
                 <Plus size={13} aria-hidden="true" /> Add trigger
               </button>
