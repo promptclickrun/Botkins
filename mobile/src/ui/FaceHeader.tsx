@@ -27,16 +27,19 @@ export type FaceHeaderProps = {
   top: number;
   left: number;
   right: number;
+  /** The safe sides its holder keeps clear, which the color still fills. */
+  bleed?: { left: number; right: number };
 };
 
-export function FaceHeader({ title, back = true, leading, actions, accent, top, left, right }: FaceHeaderProps) {
+export function FaceHeader({ title, back = true, leading, actions, accent, top, left, right, bleed }: FaceHeaderProps) {
   const { colors, dark } = useTheme();
   const type = useFaceType();
   const wash = accent ?? colors.accent;
   // The buttons' round edges, not their icons, line up with the text under them.
   return (
     <View style={{ paddingTop: top + space.xs, paddingBottom: space.sm, paddingLeft: Math.max(0, left - space.sm), paddingRight: Math.max(0, right - space.sm) }}>
-      <LinearGradient pointerEvents="none" colors={[tint(wash, dark ? 0.22 : 0.16), tint(wash, 0)]} style={StyleSheet.absoluteFill} />
+      <LinearGradient pointerEvents="none" colors={[tint(wash, dark ? 0.22 : 0.16), tint(wash, 0)]}
+        style={[StyleSheet.absoluteFill, { left: -(bleed?.left ?? 0), right: -(bleed?.right ?? 0) }]} />
       {/* The title wraps, and the buttons drop under it when large type leaves no room beside it. */}
       <View style={{ minHeight: 48, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexGrow: 1, flexShrink: 1, flexBasis: 176 }}>
@@ -70,6 +73,6 @@ export function FaceStackHeader({ options, route, navigation }: StackHeaderProps
   const rail = headerTransparent ? shape : { left: 0, right: 0 };
   // The navigator draws this outside the page, so it asks for itself whether a sheet holds them both.
   const held = Platform.OS === "ios" && !shape.duo && !!route && !!navigation && inSheet(navigation.getState().routes, route.key);
-  return <FaceHeader title={shown} top={held ? 0 : shape.viewport.insets.top} left={space.xl + rail.left} right={space.xl + rail.right}
+  return <FaceHeader title={shown} bleed={headerTransparent ? undefined : shape} top={held ? 0 : shape.viewport.insets.top} left={space.xl + rail.left} right={space.xl + rail.right}
     leading={(headerLeft as Slot | undefined)?.({ canGoBack: true }) ?? undefined} actions={(headerRight as Slot | undefined)?.({})} />;
 }
