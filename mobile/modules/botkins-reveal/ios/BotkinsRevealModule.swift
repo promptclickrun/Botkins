@@ -63,6 +63,8 @@ final class RevealView: ExpoView {
   }
 
   private func settle() {
+    // This view is laid out before the text inside it. The mask needs the text's new size.
+    subviews.first?.layoutIfNeeded()
     guard let (string, view, frame) = paragraph() else { return rest() }
     let next = string.string as NSString
     let now = CACurrentMediaTime()
@@ -114,7 +116,7 @@ final class RevealView: ExpoView {
     let storage = NSTextStorage(attributedString: string)
     let layout = NSLayoutManager()
     layout.usesFontLeading = false
-    let container = NSTextContainer(size: frame.size)
+    let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     container.lineBreakMode = .byClipping
     layout.addTextContainer(container)

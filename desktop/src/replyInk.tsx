@@ -12,6 +12,8 @@ type Run = { from: number; to: number; start: number; pace: number };
 /** What comes in whole, without a fade. */
 const WHOLE = new Set(["pre", "table"]);
 /** What fades as one word: code, a file, a person's tag. */
+/** Words that start within one frame of each other share a span. */
+const FRAME_MS = 16;
 const oneWord = (node: Node) => node.tagName === "code" || (node.tagName === "span" && !!node.properties && Object.keys(node.properties).some((key) => key.startsWith("data")));
 const words = (node: Node): string => node.value ?? (node.children ?? []).map(words).join("");
 /** A block's rendered text, without what comes in whole. */
@@ -52,6 +54,13 @@ export class Ink {
     return run && run.start + (index - run.from) * run.pace;
   }
 
+  /** The frame it starts in, counted from its run, so the same words share a span each time they are drawn. */
+  private frameOf(index: number): string | undefined {
+    const at = this.runs.findIndex((r) => index >= r.from && index < r.to);
+    const run = this.runs[at];
+    return run && run.start + ":" + Math.floor(((index - run.from) * run.pace) / FRAME_MS);
+  }
+
   /** Wraps the new words of a rendered block. */
   mark(tree: Node) {
     const first = this.runs[0]?.from;
@@ -69,6 +78,7 @@ export class Ink {
           if (child.type !== "text") return this.startOf(from) === undefined ? [child] : [wrap(from, [child])];
           const out: Node[] = [];
           let start = Math.max(0, first - from);
+          let frame: string | undefined;
           if (start) out.push({ type: "text", value: value.slice(0, start) });
           for (const [word] of value.slice(start).matchAll(/\s*\S+\s*$|\s*\S+|\s+/g)) {
             // A script without spaces fades a few characters at a time.
@@ -78,7 +88,10 @@ export class Ink {
               if (!/[^\u0000-\u024f\u0370-\u052f\u0590-\u08ff]/.test(word)) end = word.length;
               const begin = from + start + cut;
               const piece: Node = { type: "text", value: word.slice(cut, end) };
-              out.push(this.startOf(begin) === undefined ? piece : wrap(begin, [piece]));
+              const next = this.frameOf(begin);
+              if (next !== undefined && next === frame) out.at(-1)!.children![0]!.value += piece.value!;
+              else out.push(next === undefined ? piece : wrap(begin, [piece]));
+              frame = next;
               cut = end;
             }
             start += word.length;

@@ -83,13 +83,15 @@ test("code blocks and tables have no fade, and a block that was there stays stil
 });
 
 test("right-to-left words stay whole, and long text without spaces fades in short pieces", () => {
-  const release = (to) => ({ from: 0, to, pace: 1, at: Date.now() });
+  const release = (to, pace = 12) => ({ from: 0, to, pace, at: Date.now() });
   const arabic = "\u0627\u0644\u0645\u0633\u062a\u0634\u0641\u064a\u0627\u062a\u0648\u0627\u0644\u0645\u062f\u0627\u0631\u0633 \u0645\u0631\u062d\u0628\u0627";
   assert.equal(render(AnswerText, { text: arabic, streaming: true, ink: true, release: release(arabic.length) }).match(/ink-word/g).length, 2);
   const chinese = "\u6f22\u5b57".repeat(18);
   const html = render(AnswerText, { text: chinese, streaming: true, ink: true, release: release(36) });
   assert.equal(html.match(/ink-word/g).length, 3);
   assert.equal(plain(html), chinese);
+  const fast = render(AnswerText, { text: "one two three four five six", streaming: true, ink: true, release: release(27, .5) });
+  assert.equal(fast.match(/ink-word/g).length, 1, "words that start in the same frame share one animation");
 });
 
 test("words go on from one release to the next, and are plain text once they have come in", () => {
