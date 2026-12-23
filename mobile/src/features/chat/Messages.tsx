@@ -36,6 +36,8 @@ import { boardKindLabel, splitBoardQuote } from "./compose";
 import { AlertActions } from "@/features/bots/AlertActions";
 import { ConnectCard } from "./ConnectCard";
 import { AnswerText } from "./AnswerText";
+import { partRelease } from "./LiveTurn";
+import { useLandedReply } from "./replyReveal";
 import { McpAppCard } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { WorkflowActionCard } from "./WorkflowActionCard";
@@ -630,12 +632,13 @@ function ReadAloud({ id, text, botId }: { id: string; text: string; botId?: stri
 }
 
 /** A bot's reply. A hold opens its drawer: reactions, Turn activity (when the turn did work), Reply, Fork from here, Mark unread, Pin message, Copy message, Read aloud (or Stop reading), Select text and Share. */
-function Reply({ message, index, id, botId, bot, title, markdown, actions, activity, paths, parts, taskCard }: { message: Message; index: number; id: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; taskCard?: ReactNode; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
+function Reply({ message, index, id, chatId, botId, bot, title, markdown, actions, activity, paths, parts, taskCard }: { message: Message; index: number; id: string; chatId: string; /** The bot that wrote it, for its own voice. */ botId?: string; bot?: Bot; title?: string; markdown: boolean; actions?: MessageActions; activity?: MessageMenuActions["activity"]; paths?: PathLinks; taskCard?: ReactNode; /** The text and its MEDIA: attachments in order, when it has any the computer knows. */ parts?: MessagePart[] }) {
   const { colors } = useTheme();
   const { agentMessages, agentBubbleColor, highlight, wrapCode } = useFeedLook();
   const feedWidth = useFeedWidth();
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
+  const { ink, release } = useLandedReply(chatId, id, message.runId ?? "", message.text);
   const asBubble = !taskCard && agentMessages === "bubbles" && !!message.text.trim();
   const bubble = asBubble ? resolveAgentBubble(bot?.bubbleColor, agentBubbleColor, colors.surface, colors.ink) : null;
   const textColor = bubble?.isCustom ? bubble.textColor : undefined;
@@ -702,7 +705,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
                   {taskCard}
                   {display.map((part, at) =>
                     part.kind === "text" ? (
-                      !taskCard && <AnswerText key={at} text={part.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
+                      !taskCard && <AnswerText key={at} text={part.text} ink={ink} release={partRelease(release, message.text, part.text)} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id + ":" + at} width={tableWidth} />
                     ) : part.kind === "gallery" ? (
                       <MediaCarousel key={`g:${at}:${part.items[0]?.id ?? at}`} items={part.items} allItems={allVisual} />
                     ) : (
@@ -713,7 +716,7 @@ function Reply({ message, index, id, botId, bot, title, markdown, actions, activ
               );
             })()
           ) : (
-            taskCard ?? <AnswerText text={message.text} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
+            taskCard ?? <AnswerText text={message.text} ink={ink} release={release} plain={!markdown} color={textColor} paths={paths} highlight={highlight} wrapCode={wrapCode} cacheKey={id} width={tableWidth} />
           ),
         )}
       </DoubleTap>
@@ -848,10 +851,10 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
           <WorkflowActionCard chatId={chatId} card={message.actionCard} rich={rich} onOpenChat={onOpenChat} />
         </CardHold>
       ) : message.voiceCaption ? (
-        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
+        <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} chatId={chatId} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
         <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard} turn={!taskCard && !!message.text.trim()}>
-          <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
+          <Reply message={message} index={item.index} id={chatId + ":" + item.key} chatId={chatId} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}
       {!!message.a2uiSurfaces?.length &&

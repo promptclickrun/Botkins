@@ -937,6 +937,12 @@ export function ChatDisplaySettings({
         onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
       />
       <SwitchRow
+        label="Animate replies"
+        help="Words fade in as a reply is written. Off shows them as they arrive."
+        checked={settings.animateReplies !== false}
+        onChange={(animateReplies) => saveChatDisplay({ animateReplies })}
+      />
+      <SwitchRow
         label="Show routine chats"
         help="List chats that routines start."
         checked={!!settings.showRoutineChats}

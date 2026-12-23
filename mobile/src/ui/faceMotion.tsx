@@ -43,7 +43,7 @@ export function FaceCover({ on = true, children }: { on?: boolean; children: Rea
 }
 
 /** Whether a modal is open over this component. */
-function useCovered(): boolean {
+export function useCovered(): boolean {
   const own = useContext(Cover);
   const get = () => covers.length > 0 && covers.at(-1) !== own;
   return useSyncExternalStore(subscribeCovers, get, get);
