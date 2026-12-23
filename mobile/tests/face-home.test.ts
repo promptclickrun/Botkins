@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, Fragment, useEffect, useImperativeHandle, useState } from "react";
-import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { contrast, FACE_BANDS, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
 import { countAttention } from "../../desktop/src/shared/faceAttention";
 import { create } from "zustand";
 import { bottom, faceLayout } from "../src/features/face/layout/geometry";
@@ -188,7 +188,7 @@ test("larger type makes the bands taller and the roster scroll, and a long name 
   const { fitName } = load();
   const plan = (count: number, width: number, height: number, scale = 1, rtl = false) => {
     const box = windowOf(width, height);
-    return homePlan(Array.from({ length: count }, (_, i) => "b" + i), faceLayout(box, undefined, rtl), { width, height, rail: null }, scale, rtl).areas[0]!;
+    return homePlan(Array.from({ length: count }, (_, i) => "b" + i), faceLayout(box, undefined, rtl), { width, height }, scale, rtl).areas[0]!;
   };
   const large = plan(6, 390, 600, 2);
   assert.equal(Math.round(plan(6, 390, 844).height), 844);
@@ -243,7 +243,7 @@ test("folding keeps every bot, its order and the reader's place, and opens nothi
 });
 
 test("with two parts, coming back scrolls the one holding that bot, and a fold keeps the first bot on show", async (t) => {
-  const plan = (box: WindowBox) => homePlan(team.map((bot) => bot.id), faceLayout(box), { width: box.width, height: box.height, rail: box.shape.rail }).areas;
+  const plan = (box: WindowBox) => homePlan(team.map((bot) => bot.id), faceLayout(box), { width: box.width, height: box.height }).areas;
   const { FaceHome, calls, scrolled, fold } = load({ bots: team, window: book, roster: true, left: "b9" });
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
@@ -269,16 +269,51 @@ test("with two parts, coming back scrolls the one holding that bot, and a fold k
   assert.deepEqual(calls, ["reveal b9"], "folding is not navigation");
 });
 
-test("beside a rail the clock is off the bands and keeps the app's own ink, also after a fold", async (t) => {
+test("beside a rail the icons are on the bands and take dark ink, also in dark mode and after a fold", async (t) => {
   const { FaceHome, fold } = load({ bots: team, window: windowOf(669, 951), dark: true });
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const ink = () => screen.root.root.findAllByType("Stack.Screen" as never).map((node) => node.props.options.statusBarStyle);
-  assert.deepEqual(ink(), ["dark"], "over the first band");
-  await fold(openWide);
-  assert.deepEqual(ink(), ["light"]);
-  await fold(windowOf(669, 951));
-  assert.deepEqual(ink(), ["dark"]);
+  for (const posture of [openWide, cover, windowOf(466, 678, { left: 84 }), windowOf(669, 951)]) {
+    await fold(posture);
+    assert.deepEqual(ink(), ["dark"]);
+  }
+});
+
+test("dark ink reads on every color a band can have, so no scroll position needs another", () => {
+  const hex = (h: number, s: number) => {
+    const f = (n: number) => { const k = (n + h / 30) % 12; return Math.round(255 * (0.4 - s * 0.4 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
+    return "#" + f(0) + f(8) + f(4);
+  };
+  const fills = Object.keys(FACE_BANDS).map((head) => faceColors({ head, palette: "original" }, "#000000").fill);
+  for (let hue = 0; hue < 360; hue += 2) for (const s of [0, 0.2, 0.6, 1]) fills.push(faceColors({ head: "mallow", palette: "custom" }, hex(hue, s)).fill);
+  for (const fill of fills) assert.ok(contrast(fill, "#000000") >= 4.5, fill);
+});
+
+test("beside a rail only the color goes under it: faces, names and Menu stay where they were", () => {
+  const postures: [string, ReturnType<typeof windowOf>][] = [
+    ["cover right", windowOf(466, 678, { right: 84 })], ["cover left", windowOf(466, 678, { left: 84 })],
+    ["short", windowOf(678, 466, { right: 84 })], ["open right", windowOf(951, 669, { right: 84 })], ["open left", windowOf(951, 669, { left: 84 })],
+    ["book", book], ["upright", windowOf(669, 951, { right: 84 })],
+  ];
+  for (const [name, box] of postures) for (const rtl of [false, true]) for (const count of [1, 2, 4, 6, 14]) {
+    const ids = Array.from({ length: count }, (_, i) => "b" + i);
+    const plan = homePlan(ids, faceLayout(box, undefined, rtl), { width: box.width, height: box.height }, 1, rtl);
+    const usable = faceLayout(box, undefined, rtl).usable;
+    const cells = plan.areas.flatMap((part) => part.cells.map((cell) => ({ part,
+      paint: { ...cell.paint, x: cell.paint.x + part.frame.x }, safe: { ...cell.safe, x: cell.safe.x + part.frame.x } })));
+    const said = name + (rtl ? " rtl " : " ") + count;
+    // Nothing that is read or drawn over the color leaves the safe part.
+    for (const { safe } of cells) assert.ok(safe.x >= usable.x - 0.5 && safe.x + safe.width <= usable.x + usable.width + 0.5, said + " safe");
+    // Some band reaches each edge of the window, and at the top of the strip there is color.
+    assert.ok(cells.some(({ paint }) => paint.x <= 0.5), said + " left");
+    assert.ok(cells.some(({ paint }) => paint.x + paint.width >= box.width - 0.5), said + " right");
+    const stripX = box.shape.rail === "left" ? 40 : box.width - 40;
+    for (const y of [1, 120, 230]) assert.ok(cells.some(({ part, paint }) => paint.x <= stripX && paint.x + paint.width >= stripX && part.frame.y + paint.y <= y && part.frame.y + paint.y + paint.height >= y), said + " color under the icons at " + y);
+    // The bands fill to the bottom, with one bot or a few.
+    assert.ok(cells.some(({ part, paint }) => part.frame.y + paint.y + paint.height >= box.height - 0.5), said + " bottom");
+    assert.ok(plan.menu.x >= usable.x && plan.menu.x + 48 <= usable.x + usable.width, said + " menu");
+  }
 });
 
 test("in right-to-left text the same arrangement is read from the other side, mirrored once", async (t) => {
@@ -286,8 +321,8 @@ test("in right-to-left text the same arrangement is read from the other side, mi
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const parts = screen.root.root.findAllByType("Viewport" as never).map((part) => part.props.style);
-  // `left` is mirrored by the system: 84 there is the page that ends at 867, before the rail.
-  assert.deepEqual(parts.map((style) => [style.left, style.width]), [[84, 381], [486, 465]]);
+  // `left` is mirrored by the system: 0 there is the page that ends at the window's right edge, under the rail.
+  assert.deepEqual(parts.map((style) => [style.left, style.width]), [[0, 465], [486, 465]]);
 });
 
 test("the menu button opens the five places and closes again", async (t) => {

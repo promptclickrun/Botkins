@@ -70,7 +70,7 @@ export default function FaceHome() {
   const bots = useMemo(() => homeBots(all, access), [all, access]);
   const { fontScale } = useWindowDimensions();
   const box = useFaceWindow();
-  const { width, height, shape: { rail } } = box;
+  const { width, height } = box;
   const rtl = I18nManager.isRTL;
   const layout = useMemo(() => faceLayout(box, undefined, rtl), [box, rtl]);
   const { colors } = useTheme();
@@ -78,7 +78,7 @@ export default function FaceHome() {
   const more = useMoreContrast();
   const reader = useScreenReader();
   const [menu, setMenu] = useState(false);
-  const plan = useMemo(() => homePlan(bots.map((b) => b.id), layout, { width, height, rail }, fontScale, rtl), [bots, layout, width, height, rail, fontScale, rtl]);
+  const plan = useMemo(() => homePlan(bots.map((b) => b.id), layout, { width, height }, fontScale, rtl), [bots, layout, width, height, fontScale, rtl]);
   const byId = useMemo(() => new Map(bots.map((bot, index) => [bot.id, { bot, index }])), [bots]);
 
   // The bands rise in once, when Home first has bots to show. One mounted after that is simply there.
@@ -167,13 +167,15 @@ export default function FaceHome() {
 /**
  * The bands keep their colors in dark mode, so the clock and battery take the first band's ink. It is
  * the screen's own option, which wins over the app's style on both platforms and ends with the screen.
- * Beside a rail, or over the open menu, the clock is not on a band and has the app's own style.
+ * Over the open menu the clock is not on a band and has the app's own style. In a rail the icons stay on
+ * the bands, also beside the menu, and whichever band has scrolled there: every band color is light, so
+ * dark icons read on all of them.
  */
 function StatusInk({ ink, menu }: { ink: string; menu?: boolean }) {
   const { rail } = useFaceWindow().shape;
   const { dark } = useTheme();
   const plain = dark ? "light" : "dark";
-  return <Stack.Screen options={{ statusBarStyle: rail || menu ? plain : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
+  return <Stack.Screen options={{ statusBarStyle: rail ? "dark" : menu ? plain : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
 }
 
 /** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */
