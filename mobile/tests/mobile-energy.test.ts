@@ -53,6 +53,8 @@ test("a covered worker makes no reads, slow reads coalesce changes, and the fina
   const work = create(() => ({ chatId: "c", id: "w", label: "Worker", status: "running", started: 0, steps: 1 }));
   const calls: ((value: null) => void)[] = [];
   const Worker = phoneModule("../src/features/chat/WorkerThread", {
+    "@/data/botLook": { colorOf: () => "#888888", lookOf: () => ({ head: "clover", palette: "original" }) },
+    "@/features/face/tokens": { useMoreContrast: () => false },
     "@legendapp/list/react-native": { LegendList: "List" },
     "@react-native-menu/menu": { MenuView: "Menu" },
     "expo-router": { router: {}, useLocalSearchParams: () => ({ chatId: "c", id: "w" }) },
