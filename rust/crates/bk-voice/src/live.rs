@@ -152,6 +152,11 @@ impl Voice {
                 member_id: about.author.as_ref().and_then(|author| author.text("memberId")).map(str::to_owned),
             },
         );
+        // Turned off while the provider was answering: nobody gets the way in.
+        if let Err(off) = self.adapter.permit() {
+            self.end_live(session.text("id").unwrap_or(""));
+            return Err(off);
+        }
         // The provider the session is with, so a client can check its addresses belong to that provider ("live-endpoint-v1").
         let mut out = session;
         out.put("provider", choice);
@@ -195,6 +200,11 @@ impl Voice {
         {
             codex.end(id);
         }
+    }
+
+    /// The previews that this computer's own window plays.
+    pub(crate) fn own_previews(&self) -> Vec<String> {
+        self.inner.lock().sessions.iter().filter(|(_, session)| session.preview && session.device_id.is_none()).map(|(id, _)| id.clone()).collect()
     }
 
     /// Ends every session; a call ends when its app goes away.
@@ -289,6 +299,10 @@ impl Voice {
                 answer.id.clone(),
                 Session { provider: "codex".to_owned(), at: (self.now)(), preview: true, chat_id: None, device_id: None, member_id: None },
             );
+            if let Err(off) = self.adapter.permit() {
+                self.end_live(&answer.id);
+                return Err(off);
+            }
             return Ok(Preview::Webrtc { id: answer.id, sdp: answer.sdp });
         }
         let model = match choice.as_str() {

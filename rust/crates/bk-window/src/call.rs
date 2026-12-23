@@ -83,6 +83,9 @@ impl LiveBound for Nobody {
     fn live_provider(&self, _bot_id: &str) -> Option<String> {
         None
     }
+    fn ai_off(&self) -> bool {
+        false
+    }
 }
 
 /// A recording that was bound to a computer when it began.

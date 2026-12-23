@@ -43,6 +43,8 @@ pub const CODEX_HERE: &str = "ChatGPT live voice works on the computer itself. C
 pub fn needs_update(name: &str) -> String {
     format!("Update {name} to talk with its bots from here.")
 }
+/// What a call says when the other computer no longer shares with AI providers. The computer itself says the same.
+pub const AI_OFF_THERE: &str = "AI sharing is off on that computer. Turn it on there in Settings › Device access.";
 /// What a start says when the provider changed under it.
 pub const NOT_SELECTED: &str = "The live voice that started isn't the one chosen in Settings › Voice, so nothing was sent. Try again.";
 /// What a start says when its handle is gone.
@@ -68,6 +70,8 @@ pub trait LiveBound: Bound {
     fn on_change(&self, listener: Listener) -> Unsub;
     /// The live voice that computer will start for the bot.
     fn live_provider(&self, bot_id: &str) -> Option<String>;
+    /// The person said on that computer that AI providers get nothing more from it.
+    fn ai_off(&self) -> bool;
 }
 
 /// The turns of one live session (`link/voice-history.mjs` `VoiceTurns`; `bk_voice::history::VoiceTurns`
@@ -247,12 +251,15 @@ impl Inner {
         })
     }
 
-    /// A switch away from the call's computer ends the call, whatever it is doing.
+    /// A switch away from the call's computer ends the call, whatever it is doing. So does the person's "Don't allow"
+    /// there: the microphone here goes straight to the provider, and that computer can't close it.
     fn watch(self: &Arc<Self>, call: &Arc<Call>) {
         let (inner, watched) = (self.clone(), call.clone());
         let stop = call.bound.on_change(Arc::new(move || {
             if !watched.bound.still() {
                 inner.close(&watched, Some(SWITCHED));
+            } else if watched.bound.ai_off() {
+                inner.close(&watched, Some(AI_OFF_THERE));
             }
         }));
         let ticket = self.next_ticket();
@@ -388,6 +395,21 @@ impl RemoteLive {
     /// Live voice over `options`. Build it inside the tokio runtime.
     pub fn new(options: LiveOptions) -> Self {
         Self { inner: Arc::new(Inner { options, runtime: Handle::current(), book: Mutex::new(Book::default()) }) }
+    }
+
+    /// Ends every call of this window, open or about to be, and says why.
+    pub fn end_all(&self, reason: &str) {
+        let (waiting, calls): (Vec<String>, Vec<Arc<Call>>) = {
+            let book = self.inner.book.lock();
+            (book.pending.keys().cloned().collect(), book.calls.values().cloned().collect())
+        };
+        for handle in waiting {
+            self.inner.drop_pending(&handle);
+        }
+        self.inner.close_starting(Some(reason));
+        for call in calls {
+            self.inner.close(&call, Some(reason));
+        }
     }
 
     /// The written reply to the request with `voice_id`: the bot's messages of the run that request

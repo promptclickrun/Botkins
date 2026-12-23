@@ -1586,7 +1586,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   // A phone on its side has no room for a header while the keyboard is up.
   const editing = !sheet && editingOnly(posture, keyboardUp ? keyboardHeight : 0);
   const topBar = editing ? insets.top : inset + (paneBar || 50) + space.xs;
-  const headerSides = paneId || shape.duo ? corners : insets;
+  // The stack, or a pane's holder, already keeps the page off the safe sides. Only a sheet does it here.
+  const headerSides = sheet && !shape.duo ? insets : corners;
   const placeHeader = (header: ReactNode) => (
     <View pointerEvents="box-none" style={{ position: "absolute", top: inset, left: headerSides.left, right: headerSides.right, zIndex: 2 }}>{header}</View>
   );
@@ -1925,13 +1926,14 @@ type ChatScreenProps = {
 
 /** In a chat only the header face, the working capsule's face and the live voice dock move; message and reply rows hold still. */
 export default function ChatScreen(props: ChatScreenProps) {
-  const params = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id: string; sheet?: string }>();
   const shape = useShape();
   const lead = useFaceLead(props.pane ?? params.id);
+  const held = !!props.pane || params.sheet !== "1";
   return (
     <AvatarMotion on={false}>
-      {/* A pane's holder keeps the safe sides clear. The color still reaches the screen's edge there. */}
-      <FaceChatPage bot={lead} bleed={props.pane ? { left: props.beside ? 0 : shape.left, right: shape.right } : undefined}>
+      {/* The stack, or a pane's holder, keeps the safe sides clear. The color still reaches the screen's edge there. */}
+      <FaceChatPage bot={lead} bleed={held ? { left: props.beside ? 0 : shape.left, right: shape.right } : undefined}>
         <ChatScreenScreen {...props} lead={lead} />
       </FaceChatPage>
     </AvatarMotion>

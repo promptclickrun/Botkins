@@ -856,6 +856,10 @@ impl LiveBound for BoundHost {
         self.hosts.on_change(listener)
     }
 
+    fn ai_off(&self) -> bool {
+        self.parts().is_some_and(|parts| parts.get("settings").and_then(|settings| settings.get("aiSharing")).and_then(Value::as_str) == Some("deny"))
+    }
+
     fn live_provider(&self, bot_id: &str) -> Option<String> {
         let parts = self.parts()?;
         let from_bot = parts

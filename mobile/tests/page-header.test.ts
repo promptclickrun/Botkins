@@ -31,7 +31,7 @@ test("discarding a draft defers follow-up navigation and cannot pop a different 
 });
 
 function screens(backdrop: string, { KeyboardAwareScrollView = "KeyboardScroll", canGoBack = true } = {}) {
-  const shape = { useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }) };
+  const shape = { useShape: () => ({ ...edges, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }) };
   const went: string[] = [];
   const router = { canGoBack: () => canGoBack, back: () => went.push("back"), dismissTo: (path: string) => went.push(path) };
   const theme = { useTheme: () => ({ colors: {}, control: { sheetButton: 34 }, type: { headline: { fontSize: 20 } } }), slopFor: () => 5, tint: () => "", space: { xs: 4, sm: 8, md: 12, xl: 20, xxl: 24 } };
@@ -103,6 +103,26 @@ test("any other page hands its title to the stack's header, and starts under it 
     assert.deepEqual(root.findAllByType("Text").map(node => node.props.children), ["Alfie"]);
     assert.equal(root.findAllByType("View").some(node => node.props.style?.height === 103), !!room);
   }
+});
+
+// A phone on its side: the stack keeps the page off the safe sides, and the header's color goes past them.
+let edges = { left: 0, right: 0 };
+
+test("on its side, the stack's header colors the screen from edge to edge", async t => {
+  edges = { left: 62, right: 62 };
+  t.after(() => { edges = { left: 0, right: 0 }; });
+  const { FaceStackHeader } = screens("clean");
+  const wash = async (headerTransparent: boolean) => {
+    const screen = await mount(el(FaceStackHeader, { options: { title: "Tools", headerTransparent } }));
+    t.after(screen.unmount);
+    const [row, color] = [screen.root.root.findAllByType("View")[0], screen.root.root.findByType("Wash")];
+    return { room: row.props.style.paddingLeft, left: color.props.style[1].left, right: color.props.style[1].right };
+  };
+  const inLine = await wash(false), over = await wash(true);
+  assert.equal(inLine.left, -62);
+  assert.equal(inLine.right, -62);
+  assert.equal(over.room - inLine.room, 62, "over a backdrop the header fills the screen and keeps its own words clear");
+  assert.equal(Math.abs(over.left), 0);
 });
 
 test("the stack's header draws a page's own title, buttons and Cancel in place of Back", async t => {
