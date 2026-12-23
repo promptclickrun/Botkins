@@ -51,7 +51,7 @@ test("Router effort is a draft until selected, writes only the Settings computer
   await act(async () => screen.root.update(el(Router)));
   await act(async () => slider().onChange("lite"));
   assert.deepEqual(calls[1], ["second", "setModel", "global", null, { provider: "botkins-router", model: "router", reasoningEffort: "lite" }]);
-  await act(async () => useDefault());
+  await act(async () => screen.root.root.findByProps({ title: "Default model" }).props.onPress());
   assert.deepEqual(routes, [{ pathname: "/chat/model", params: { scope: "global" } }]);
   assert.equal(calls.length, 2);
 });

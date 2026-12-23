@@ -10,7 +10,7 @@ import type { HarnessStatus } from "@/link/types";
 import { useCapability, useListHostMeta, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
+import { Button, EmptyState, Group, Label, Loading, More, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
 import { destinations, directory } from "./directory";
 import { InstalledPi } from "./InstalledPi";
@@ -46,20 +46,24 @@ const TOOL_LOADING_OPTIONS = [
   { value: "always", label: "Always" },
   { value: "deferred", label: "Deferred" },
 ];
-// The model meter's choices and words, as Settings › General › Harness has them on the computer.
+const TOOL_LOADING_HELP: Record<"auto" | "always" | "deferred", string> = {
+  auto: "Loads extra tools when a bot searches for them",
+  always: "Loads every allowed tool up front",
+  deferred: "Loads extra tools when a bot searches for them",
+};
 const MODEL_METER_OPTIONS = [
   { value: "auto", label: "Auto" },
   { value: "on", label: "On" },
   { value: "off", label: "Off" },
 ];
-const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
-  auto: "With the Botkins harness, frontier models see their context, tokens and API price after each tool round. You never see it.",
-  on: "With the Botkins harness, every model sees its context, tokens and API price after each tool round. You never see it.",
-  off: "Models don't see their own usage.",
+const MODEL_METER_HELP: Record<"auto" | "on" | "off", string | undefined> = {
+  auto: "Frontier models see their own context, tokens and price",
+  on: "Every model sees its own context, tokens and price",
+  off: undefined,
 };
 
-// The Botkins harness's engines, as Settings › Harness has them on the computer (shared/harnessEngine.ts).
-// An older computer reports and accepts "next" and "standard": the screen shows the new names and answers in its own.
+// The engines are the computer's (shared/harnessEngine.ts). An older computer reports and accepts "next" and
+// "standard": the screen shows the new names and answers in its own.
 
 /** Settings › Advanced › Runtime: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
@@ -75,6 +79,13 @@ export default function HarnessSettings() {
   const [programs, setPrograms] = useState<HarnessStatus[]>([]);
   // "Other harnesses" starts open when one of them is in use, so a person never hunts for their own choice.
   const [othersOpen, setOthersOpen] = useState<boolean | null>(null);
+  // Stays in place after its install, so the result does too.
+  const [kept, setKept] = useState<string>();
+  const inUse = programs.find((program) => program.id === settings?.harness);
+  const failing = inUse && (!inUse.installed || !!inUse.message) ? inUse.id : undefined;
+  useEffect(() => {
+    if (failing) setKept(failing);
+  }, [failing]);
   // Asked again when the screen shows, after an install, and when the computer's providers change.
   useEffect(() => {
     if (!shown) return;
@@ -110,6 +121,9 @@ export default function HarnessSettings() {
   const engine = harnessEngineOf(settings.harnessEngine);
   const programOf = (id: string) => shownPrograms.find((program) => program.id === id);
   const selectedProgram = programOf(currentHarness);
+  const botkins = currentHarness === "botkins";
+  // The program behind the harness in use is dealt with here, outside More, when it is missing or failing.
+  const beside = selectedProgram && (!selectedProgram.installed || selectedProgram.message || kept === selectedProgram.id) ? selectedProgram : undefined;
   const choices = harnessChoices(currentHarness, shownPrograms);
   const featured = choices.filter((harness) => harness.value === FEATURED_HARNESS);
   const others = choices.filter((harness) => harness.value !== FEATURED_HARNESS);
@@ -169,93 +183,56 @@ export default function HarnessSettings() {
           {open && others.map(choiceRow)}
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          A chat keeps its conversation when you switch. Its next reply starts on the other harness.
+          A chat keeps its conversation when you switch.
         </T>
       </View>
-      {currentHarness === "botkins" && engine !== undefined && (
-        <View>
-          <Group>
-            <ChoiceMenu title="Harness engine" value={engine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: harnessEngineForHost(value, settings.harnessEngine) }))} />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {HARNESS_ENGINE_HELP[engine]}
-          </T>
-        </View>
-      )}
-      {currentHarness === "botkins" && engine === "botkins" && settings.codeMode !== undefined && (
-        <View>
-          <Group>
-            <Row
-              title="Code Mode"
-              toggled={code?.codeMode === true}
-              onToggle={(codeMode) => void holdCode({ codeMode }, () => api.setPreferences({ codeMode }))}
-            />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {CODE_MODE_HELP}
-          </T>
-        </View>
-      )}
-      {currentHarness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
-        <View>
-          <Group>
-            <Row
-              title="Keep chats warm"
-              toggled={warming?.cacheWarming === true}
-              onToggle={(cacheWarming) => void holdWarming({ cacheWarming }, () => api.setPreferences({ cacheWarming }))}
-            />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {CACHE_WARMING_HELP}
-          </T>
-        </View>
-      )}
-      {settings.toolLoading !== undefined && (
-        <View>
-          <Group>
+      {beside && <ProgramSetup key={beside.id} program={beside} capable={capable} reload={reload} inUse />}
+      <DirectoryRows rows={destinations(pages, "harness")} />
+      <More>
+        <Group>
+          {botkins && engine !== undefined && (
+            <ChoiceMenu title="Harness engine" subtitle={HARNESS_ENGINE_HELP[engine]} subtitleLines={0} value={engine} options={HARNESS_ENGINE_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ harnessEngine: harnessEngineForHost(value, settings.harnessEngine) }))} />
+          )}
+          {settings.toolLoading !== undefined && (
             <ChoiceMenu
               title="Tool loading"
+              subtitle={TOOL_LOADING_HELP[settings.toolLoading === "auto" && !botkins ? "always" : settings.toolLoading]}
               value={settings.toolLoading}
               options={TOOL_LOADING_OPTIONS}
               onChange={(value) => void attempt(api.setPreferences({ toolLoading: value as "auto" | "always" | "deferred" }))}
             />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {settings.toolLoading === "auto"
-              ? "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front."
-              : settings.toolLoading === "deferred"
-              ? "Loads extra tools only when a bot searches for them."
-              : "Loads every allowed tool up front. Tools you turned off stay off."}
-          </T>
-        </View>
-      )}
-      {settings.modelMeter !== undefined && (
-        <View>
-          <Group>
-            <ChoiceMenu title="Model meter" value={settings.modelMeter} options={MODEL_METER_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ modelMeter: value as "auto" | "on" | "off" }))} />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            {MODEL_METER_HELP[settings.modelMeter]}
-          </T>
-        </View>
-      )}
-      <View>
-        <Group>
+          )}
+          {botkins && engine === "botkins" && settings.codeMode !== undefined && (
+            <Row
+              title="Code Mode"
+              subtitle={CODE_MODE_HELP}
+              subtitleLines={0}
+              toggled={code?.codeMode === true}
+              onToggle={(codeMode) => void holdCode({ codeMode }, () => api.setPreferences({ codeMode }))}
+            />
+          )}
+          {botkins && engine === "botkins" && settings.cacheWarming !== undefined && (
+            <Row
+              title="Keep chats warm"
+              subtitle={CACHE_WARMING_HELP}
+              subtitleLines={0}
+              toggled={warming?.cacheWarming === true}
+              onToggle={(cacheWarming) => void holdWarming({ cacheWarming }, () => api.setPreferences({ cacheWarming }))}
+            />
+          )}
           <Row
             title="Keep prompt cache longer"
+            subtitle={botkins || currentHarness === "pi" ? "An hour, where the provider allows it. Free on a plan." : "Only with Botkins or Pi"}
             toggled={cache?.longPromptCache ?? true}
             onToggle={(longPromptCache) => void holdCache({ longPromptCache }, () => api.setPreferences({ longPromptCache }))}
           />
-        </Group>
-        <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it. Free on a plan.
-        </T>
-      </View>
-      {settings.toolCallTimeoutMinutes !== undefined && (
-        <View>
-          <Group>
+          {settings.modelMeter !== undefined && (
+            <ChoiceMenu title="Model meter" subtitle={botkins ? MODEL_METER_HELP[settings.modelMeter] : "Only with the Botkins harness"} value={settings.modelMeter} options={MODEL_METER_OPTIONS} onChange={(value) => void attempt(api.setPreferences({ modelMeter: value as "auto" | "on" | "off" }))} />
+          )}
+          {settings.toolCallTimeoutMinutes !== undefined && (
             <ChoiceMenu
               title="Stop a tool that runs longer than"
+              subtitle="Only when it makes no progress. Busy tools keep going."
               value={String(settings.toolCallTimeoutMinutes)}
               options={(TOOL_TIMEOUT_CHOICES.includes(settings.toolCallTimeoutMinutes)
                 ? TOOL_TIMEOUT_CHOICES
@@ -263,17 +240,13 @@ export default function HarnessSettings() {
               ).map(toolTimeoutOption)}
               onChange={(minutes) => void attempt(api.setPreferences({ toolCallTimeoutMinutes: Number(minutes) }))}
             />
-          </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-            Fails a single tool call that makes no progress for this long, so a stuck tool cannot hold a chat open. Tools that stream output, wait on an approval or question, or run subagents or teammates are not stopped while active.
-          </T>
-        </View>
-      )}
-      {shownPrograms.map((program) => (
-        <ProgramSetup key={program.id} program={program} capable={capable} reload={reload} />
-      ))}
-      <InstalledPi />
-      <DirectoryRows rows={destinations(pages, "harness")} />
+          )}
+        </Group>
+        {shownPrograms.filter((program) => program !== beside).map((program) => (
+          <ProgramSetup key={program.id} program={program} capable={capable} reload={reload} />
+        ))}
+        <InstalledPi />
+      </More>
     </Page>
   );
 }
@@ -282,7 +255,7 @@ export default function HarnessSettings() {
  * A harness that is a program of its own (Pi). With "provider-cli-setup-v1" the computer looks for
  * its command first: Install shows only when it is missing, and the command's copy can be chosen here.
  */
-function ProgramSetup({ program, capable, reload }: { program: HarnessStatus; capable: boolean; reload: () => Promise<unknown> }) {
+function ProgramSetup({ program, capable, reload, inUse }: { program: HarnessStatus; capable: boolean; reload: () => Promise<unknown>; inUse?: boolean }) {
   const host = useApp((s) => (s.unified ? (s.settingsHostId ?? s.pairing?.serverId) : s.pairing?.serverId));
   const computer = useListHostMeta(host).name ?? "Your computer";
   const command = useProviderCli(host, program.id);
@@ -300,6 +273,7 @@ function ProgramSetup({ program, capable, reload }: { program: HarnessStatus; ca
             <Button
               title={"Install " + program.name + " on your computer"}
               icon={Download}
+              variant={inUse ? undefined : "secondary"}
               size="lg"
               wide
               onPress={() => router.push({ pathname: "/models/signin", params: { id: program.id, mode: "install", label: program.name, hostId: host } })}

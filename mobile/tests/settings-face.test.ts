@@ -27,7 +27,20 @@ const RETIRED = {
     "Harness and tool loading": "a second link to Runtime, which is under Advanced",
     "Your spaces": "part of the computer's side menu",
     "Hide the side column": "part of the computer's side menu",
+    "Computer settings": "a second link to the computer's page, which is under Computers",
+    "Saved runs": "said under Workspace size",
+    "Saved capability menus": "a count nobody could act on; Clear cache still clears them",
+    "Owner only": "a member reads one line instead of a row",
+    "No bots yet": "an empty list shows nothing",
+    "No bot yet": "an empty list shows nothing",
   } as Record<string, string>,
+};
+/** Settings that go by another name now, with the page that has them. */
+const RENAMED_CONTROLS: Record<string, { to: string; file: string }> = {
+  "Built-in browser on this computer": { to: "Built-in browser", file: "HostRunning.tsx" },
+  "Auto-prune workspace": { to: "Clean up automatically", file: "Storage.tsx" },
+  "Preview": { to: "Clean up…", file: "Storage.tsx" },
+  "Refresh status": { to: "Check again", file: "ClaudeArtifacts.tsx" },
 };
 /** Pages that go by another name now, the same one as on the desktop. */
 const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access" };
@@ -35,8 +48,6 @@ const RENAMED: Record<string, string> = { global: "Default model", harness: "Run
 const NOT_SETTINGS: Record<string, string[]> = {
   // What a page says when there is nothing to list, or when something has to happen first.
   "About.tsx": ["No recent commands."],
-  "ClaudeArtifacts.tsx": ["No bots yet"],
-  "Experimental.tsx": ["No bot yet"],
   "General.tsx": ["Couldn't load models"],
   "Github.tsx": ["No installations bound", "No repositories yet"],
   "HostComputerUse.tsx": ["Choose a Decision model"],
@@ -45,7 +56,6 @@ const NOT_SETTINGS: Record<string, string[]> = {
   "Location.tsx": ["Home and work time zones", "Bound computer is no longer paired", "Background location is off", "Update your computer", "No places yet"],
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
-  "Storage.tsx": ["Owner only"],
   // A version, on a page that search finds.
   "Harness.tsx": ["Installed on your computer"],
   // What was sent, and a way to send more.
@@ -92,7 +102,8 @@ test("every control from before Face is still here, or retired for a reason", ()
   // A row that only led to a page is still here while Settings lists that page.
   const now = new Set([...Object.values(controlsNow()).flat(), ...rows().map((row) => row.title)]);
   const missing = [...new Set(Object.values(before.controls).flat())].filter((title) => !now.has(title));
-  assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort());
+  assert.deepEqual(missing.sort(), [...Object.keys(RETIRED.controls), ...Object.keys(RENAMED_CONTROLS)].sort());
+  for (const { to, file } of Object.values(RENAMED_CONTROLS)) assert.ok(readFileSync(here("src/features/settings/" + file), "utf8").includes('"' + to + '"'), to + " is in " + file);
   const appearance = readFileSync(here("src/features/settings/Appearance.tsx"), "utf8");
   for (const words of ["StartScreenSetting", "Name tag", "settings/tabs"]) assert.ok(!appearance.includes(words), words);
 });

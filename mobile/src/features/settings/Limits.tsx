@@ -87,13 +87,15 @@ function ProviderBlock({
   const [redeemError, setRedeemError] = useState("");
   const key = usage?.account === "api-key";
   // An API key has no plan. Otherwise the plan as the limits say it, else as the provider's own page says it.
-  const tier = key ? "API key" : (usage?.plan ?? plan);
+  const tier = key ? "API key · billed by use" : (usage?.plan ?? plan);
   // When the numbers were read, and from what: "Updated 5 min ago · from Claude Code".
   const updated = updatedWords(usage?.updatedAt, now, usage?.source);
   const resetCredits = !key ? usage?.resetCredits : undefined;
   const nextExpiry = nextResetCreditExpiry(resetCredits, now);
   const expiryText = resetCreditExpiryText(nextExpiry, { now });
-  const stale = !!usage?.error || (usage?.updatedAt !== undefined && now - usage.updatedAt > OLD_MS);
+  // A key with nothing to count is its one line: there is no number to be old.
+  const bare = key && !usage?.limits.length && !usage?.credits;
+  const stale = !!usage?.error || (!bare && usage?.updatedAt !== undefined && now - usage.updatedAt > OLD_MS);
   const showRedeem = !stale && !!canRedeem && !!onRedeem && id === "codex" && !!resetCredits && resetCredits.availableCount > 0;
 
   const runRedeem = async () => {
@@ -206,11 +208,6 @@ function ProviderBlock({
           )}
         </View>
       )}
-      {key && (
-        <T variant="subhead" color="muted">
-          Billed by use. An API key has no plan limits.
-        </T>
-      )}
       {!usage?.limits.length && !key && !usage?.error && (
         <T variant="subhead" color="muted">
           {usage?.note ?? "Limits: not available."}
@@ -221,7 +218,7 @@ function ProviderBlock({
           {updated || usage?.limits.length ? "Last known limits. Refresh for current values." : "Couldn't load limits. Try refreshing."}
         </T>
       )}
-      {!!updated && (
+      {!!updated && !bare && (
         <T variant="footnote" color="muted">
           {updated}
         </T>
@@ -349,7 +346,7 @@ export function Limits({
         </Group>
       </View>
     );
-  const list = provider ? [{ id: provider.id, name: provider.name, plan: provider.plan, usage: view.of(provider.id) }] : rows(providers, view.items);
+  const list = provider ? [{ id: provider.id, name: provider.name, plan: provider.plan, usage: view.of(provider.id) }] : rows(providers, view.items).sort((a, b) => Number(a.usage?.account === "api-key") - Number(b.usage?.account === "api-key"));
   return (
     <View>
       {head}

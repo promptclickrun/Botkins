@@ -1,11 +1,13 @@
-import { Check } from "lucide-react-native";
+import { router } from "expo-router";
 import { useEffect, useState } from "react";
+import { View } from "react-native";
 import { SENSITIVITY_OPTIONS } from "@/features/projects/coordinator";
 import type { DecisionModel, DecisionModelEntry } from "@/link/types";
 import { useCan, useHostCapability, useHostMember, useListHostMeta, useOnline, useSettings } from "@/state/hooks";
 import { api, attempt, callHost } from "@/state/link";
 import { useApp } from "@/state/store";
-import { EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, T, useTheme } from "@/ui";
+import { EmptyState, Group, Label, Loading, Page, Row, space, T } from "@/ui";
+import { ChoiceRow } from "../settings/shared";
 
 export default function DecisionModelPage() {
   const host = useApp((s) => (s.unified ? (s.settingsHostId ?? s.pairing?.serverId) : null));
@@ -35,7 +37,6 @@ function Choices({ host }: { host?: string | null }) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
-  const { colors } = useTheme();
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -58,50 +59,39 @@ function Choices({ host }: { host?: string | null }) {
     await attempt(request);
     setBusy(false);
   };
-  const pick = (choice: DecisionModel | null) => void save(host ? callHost(host, "setModel", "decision", null, choice) : api.setModel("decision", null, choice));
-  const check = <Check size={18} color={colors.accent} />;
+  const pick = (choice: DecisionModel | null) => !busy && void save(host ? callHost(host, "setModel", "decision", null, choice) : api.setModel("decision", null, choice));
   return (
     <>
-      <Group>
-        <Row title="Off" subtitle={!current ? "Selected" : undefined} trailing={!current ? check : undefined} onPress={() => pick(null)} disabled={busy} />
-        {current && !models.some(matches) && <Row title={current.model} titleLines={0} subtitle="Unavailable" />}
-        {models.map((m) => (
-          <Row
-            key={m.provider + "/" + m.model}
-            title={m.name}
-            titleLines={0}
-            subtitleLines={0}
-            leading={<ProviderIcon provider={m.provider} name={m.providerName} size={28} tile />}
-            subtitle={m.providerName + (matches(m) ? " · Selected" : "")}
-            trailing={matches(m) ? check : undefined}
-            disabled={busy}
-            onPress={() => pick({ provider: m.provider, model: m.model })}
-          />
-        ))}
-      </Group>
-      <T variant="footnote" color="muted">
-        {models.length
-          ? "Router and project coordinators use this model to judge the work. With it off, Router uses one model per turn."
-          : "Set up OpenRouter, Azure Foundry or an OpenAI endpoint in Model providers."}
-      </T>
+      <View>
+        <Group>
+          <ChoiceRow title="Off" selected={!current} onPress={() => pick(null)} />
+          {current && !models.some(matches) && <ChoiceRow title={current.model} subtitle="Unavailable" warning selected onPress={() => {}} />}
+          {models.map((m) => (
+            <ChoiceRow key={m.provider + "/" + m.model} title={m.name} subtitle={m.providerName} selected={matches(m)} onPress={() => pick({ provider: m.provider, model: m.model })} />
+          ))}
+          {!models.length && <Row title="Model providers" chevron onPress={() => router.push("/models")} />}
+        </Group>
+        <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.lg }}>
+          {models.length
+            ? "Judges the work for Router and project coordinators. Off keeps each turn on one model."
+            : "Needs OpenRouter, Azure Foundry or an OpenAI endpoint."}
+        </T>
+      </View>
       {current && (
-        <>
+        <View>
           <Label>Sensitivity</Label>
           <Group>
             {SENSITIVITY_OPTIONS.map((s) => (
-              <Row
+              <ChoiceRow
                 key={s.id}
                 title={s.label}
-                titleLines={0}
-                subtitleLines={0}
-                subtitle={(sensitivity === s.id ? "Selected · " : "") + s.detail}
-                trailing={sensitivity === s.id ? check : undefined}
-                disabled={busy}
-                onPress={() => void save(host ? callHost(host, "setPreferences", { decisionSensitivity: s.id }) : api.setPreferences({ decisionSensitivity: s.id }))}
+                subtitle={s.detail}
+                selected={sensitivity === s.id}
+                onPress={() => !busy && void save(host ? callHost(host, "setPreferences", { decisionSensitivity: s.id }) : api.setPreferences({ decisionSensitivity: s.id }))}
               />
             ))}
           </Group>
-        </>
+        </View>
       )}
     </>
   );

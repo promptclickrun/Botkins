@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Alert } from "react-native";
 import type { ModelHold } from "@/link/types";
@@ -54,7 +54,7 @@ export default function Holds() {
       {!holds ? (
         <Loading />
       ) : !holds.length ? (
-        <EmptyState title="Nothing is on hold" text="A model that reaches its usage limit, or a provider that signs out, is listed here until Botkins tries it again." />
+        <EmptyState title="Nothing is on hold" text="A model at its usage limit, or a provider that signed out, shows here until Botkins tries it again." />
       ) : (
         <Group>
           {holds.map((hold) => (
@@ -68,9 +68,31 @@ export default function Holds() {
           ))}
         </Group>
       )}
-      <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.lg }}>
-        A turn that would use one of these goes to the Backup model, when one is set and can do what the turn needs.
-      </T>
+      {!!holds?.length && (
+        <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
+          Until then, turns go to the Backup model if you set one.
+        </T>
+      )}
     </Page>
+  );
+}
+
+/** Model defaults' first row while something is held, or when the computer couldn't say. Nothing on hold shows nothing. */
+export function HeldModels() {
+  const models = useModels();
+  const [holds, setHolds] = useState<ModelHold[] | null>();
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    api.modelHolds().then((next) => live && setHolds(next), () => live && setHolds(null));
+    return () => {
+      live = false;
+    };
+  }, []));
+  if (holds === undefined || holds?.length === 0) return null;
+  const names = holds?.map((hold) => holdTitle(hold, models ?? [])).join(", ");
+  return (
+    <Group>
+      <Row title="On hold" titleLines={0} subtitle={names} subtitleLines={0} chevron onPress={() => router.push("/models/holds")} />
+    </Group>
   );
 }
