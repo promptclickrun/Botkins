@@ -85,6 +85,15 @@ test("pages are created from their section's template, titled by their heading a
   wiki.write(path, "# Acme Corporation\n\nMakes anvils. **Renewal** is in [March](https://example.com).\n\n## Goals\n");
   page = wiki.page(path);
   assert.deepEqual([page.title, page.summary], ["Acme Corporation", "Makes anvils. Renewal is in March."]);
+  // Settings at the top of a page are not its text, but may give the summary.
+  const described = (settings) => {
+    wiki.write("glossary.md", "---\ntitle: Glossary\n" + settings + "---\n\n# Glossary\n\nWords we use.\n");
+    return wiki.page("glossary.md").summary;
+  };
+  assert.equal(described(""), "Words we use.");
+  assert.equal(described('summary: "What our words mean"\n'), "What our words mean");
+  assert.equal(described("summary: >\n  Folded words\n"), "Words we use.");
+  wiki.write("glossary.md", "# Glossary\n");
   assert.match(text(INDEX), /- \[Acme Corporation\]\(goals\/acme-corp\.md\): Makes anvils\. Renewal is in March\./);
   assert.match(text(INDEX), /## General\n\n- \[Glossary\]\(glossary\.md\)/);
   wiki.write("notes/untitled-thing.md", "No heading here.\n");
