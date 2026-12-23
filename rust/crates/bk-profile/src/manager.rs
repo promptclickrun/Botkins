@@ -74,6 +74,8 @@ struct Wait {
 
 #[derive(Default)]
 struct Inner {
+    /// The file has a sign-in that this start can't open.
+    locked: bool,
     session: Option<Value>,
     pending: Option<Value>,
     /// Which sign-in attempt `pending` is: a new one is a different attempt even when it looks the same.
@@ -163,20 +165,29 @@ impl ProfileManager {
         let Some(file) = &self.file else { return Ok(()) };
         let Some(saved) = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return Ok(()) };
         let wrapped = saved.at("protected");
+        let plain = !truthy(wrapped) && truthy(saved.at("plain"));
         let value: Option<String> = match &self.protect {
+            _ if plain => saved.at("plain").as_str().map(str::to_owned),
             Some(protect) if truthy(wrapped) => wrapped.as_str().and_then(|wrapped| protect.unwrap(wrapped)).map(|secret| secret.expose().to_owned()),
-            None if truthy(saved.at("plain")) => saved.at("plain").as_str().map(str::to_owned),
             _ => None,
         };
-        let Some(value) = value else { return Ok(()) };
+        let Some(value) = value else {
+            if truthy(wrapped) {
+                // The keychain may answer at the next start: until then nothing is written over what it can open.
+                self.state.lock().locked = true;
+                tracing::warn!("The profile's sign-in can't be opened on this start. It is kept as it is.");
+            }
+            return Ok(());
+        };
         let Ok(state) = serde_json::from_str::<Value>(&value) else { return Ok(()) };
         if state.is_null() {
             return Ok(());
         }
         let mut inner = self.state.lock();
-        if self.protect.is_none() {
-            // A development or trial folder may have no keychain. It can remember the person's local-only
-            // choice, but never bring back a token, a verifier or a retry that belongs to a profile.
+        if plain || self.protect.is_none() {
+            // A development or trial folder may have no keychain, and a sign-out may have found it locked. Such a
+            // file can remember the person's local-only choice, but never bring back a token, a verifier or a retry
+            // that belongs to a profile.
             inner.opted_out = state.yes("optedOut");
             inner.migration_prompted = state.yes("migrationPrompted");
             inner.local_link_disabled = state.yes("localLinkDisabled");
@@ -200,8 +211,15 @@ impl ProfileManager {
     /// Writes the file: the whole state under one protected value, so neither secret can be read or logged from JSON.
     fn save(&self) -> Result<()> {
         let Some(file) = &self.file else { return Ok(()) };
-        let (state, plain) = {
-            let inner = self.state.lock();
+        let (state, plain, secret) = {
+            let mut inner = self.state.lock();
+            if inner.locked {
+                // Only the person's next sign-in takes the place of one that doesn't open.
+                if self.protect.is_none() || inner.session.is_none() {
+                    return Ok(());
+                }
+                inner.locked = false;
+            }
             let state = js::stringify(&json!({
                 "version": VERSION,
                 "session": inner.session.clone().unwrap_or(Value::Null),
@@ -214,14 +232,25 @@ impl ProfileManager {
                 "pendingBindings": inner.pending_bindings,
                 "boundHosts": inner.bound_hosts,
             }));
-            let plain = js::stringify(&json!({"version": VERSION, "optedOut": inner.opted_out, "migrationPrompted": inner.migration_prompted}));
-            (state, plain)
+            let plain = js::stringify(&json!({
+                "version": VERSION,
+                "optedOut": inner.opted_out,
+                "migrationPrompted": inner.migration_prompted,
+                "localLinkDisabled": inner.local_link_disabled,
+                "localDisconnected": inner.local_disconnected,
+            }));
+            (state, plain, inner.session.is_some() || inner.pending.is_some())
         };
         if let Some(parent) = file.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             private_dir(parent)?;
         }
         let kept = match &self.protect {
-            Some(protect) => json!({"protected": protect.wrap(&state)?}),
+            Some(protect) => match protect.wrap(&state) {
+                Ok(wrapped) => json!({"protected": wrapped}),
+                Err(error) if secret => return Err(error),
+                // Signed out there is nothing to protect, and the sign-out also holds with a locked keychain.
+                Err(_) => json!({"plain": plain}),
+            },
             None => json!({"plain": plain}),
         };
         write_private(file, &(js::stringify(&kept) + "\n"))
@@ -410,6 +439,8 @@ impl ProfileManager {
     fn invalidate(&self) -> Result<()> {
         let dropping = {
             let mut inner = self.state.lock();
+            // A sign-in that doesn't open on this start is kept, and so are the pairings that came with it.
+            let kept = inner.locked;
             inner.generation += 1;
             inner.connecting.clear();
             inner.session = None;
@@ -420,7 +451,7 @@ impl ProfileManager {
             inner.bound_hosts.clear();
             inner.waits.clear();
             inner.local_published = false;
-            self.remote.clone()
+            self.remote.clone().filter(|_| !kept)
         };
         if let Some(remote) = dropping {
             remote.drop_profile_bound();
@@ -525,6 +556,11 @@ impl ProfileManager {
             let device = inner.session.as_ref().map(|session| session.at("deviceId").clone());
             inner.opted_out = opted_out;
             inner.migration_prompted = true;
+            // Signing out also ends a sign-in that doesn't open on this start. Going on without a profile keeps it: the
+            // person was asked because it didn't open, not because it is gone. A trial has no say in it.
+            if !opted_out && self.protect.is_some() {
+                inner.locked = false;
+            }
             (token, device)
         };
         // The host's own binding belongs to the profile: other trusted installations still use it.

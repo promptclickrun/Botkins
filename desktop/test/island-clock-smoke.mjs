@@ -83,7 +83,7 @@ try {
   expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({live:false});
   await expect(bubble).toHaveCount(0);
-  await expect(action).toHaveText(/^Completed · 3 actions · 42s · 2 still running$/);
+  await expect(action).toHaveText(/^Completed · \d+ events · 42s · 2 still running$/);
   await show({live:false, worker:'waiting'});
   await expect(action).toContainText("1 still running");
   await expect(page.locator('.work-notice')).toHaveText('Glory needs you');

@@ -81,6 +81,8 @@ export const chats = [
   { id: "c_group", title: "Group", botId: "b_pip", botIds: ["b_pip", "b_ink"], createdBy: "m_avery", time: 600, count: 4 },
   { id: "c_proj", title: "Project chat", botId: "b_pip", createdBy: "m_casey", projectId: "p_beta", time: 700, count: 1 },
   { id: "c_routine", title: "Routine", botId: "b_pip", createdBy: "m_casey", time: 800, count: 1, schedules: [{ id: "r1", routine: true, createdBy: "m_casey", notifyChannels: [{ connectionId: "slack1", conversationId: "C1" }], scriptInput: { a: 1 } }] },
+  { id: "c_cut", title: "Cut off", botId: "b_pip", createdBy: "m_casey", time: 805, count: 1, unread: true, unreadFor: "interrupted", schedules: [{ id: "r5", routine: true, createdBy: "m_casey" }] },
+  { id: "c_stale", title: "Not cut off", botId: "b_pip", createdBy: "m_casey", time: 806, count: 1, unread: true, schedules: [{ id: "r6", routine: true, createdBy: "m_casey" }] },
   { id: "c_geo", title: "Geofence", botId: "b_pip", createdBy: "m_casey", time: 810, count: 0, schedules: [{ id: "r2", routine: true, cadence: { kind: "geofence" } }] },
   { id: "c_pro", title: "Looks out", botId: "b_pip", createdBy: "m_avery", time: 820, count: 0, schedules: [{ id: "r3", routine: true, proactive: true }], messages: [msg("user", "hi"), msg("assistant", "alert!", { alert: true }), msg("assistant", "plain")] },
   { id: "c_dispatch", title: "Dispatch", botId: "b_pip", hostDispatch: true, time: 830, count: 0 },

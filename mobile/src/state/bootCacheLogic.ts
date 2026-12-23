@@ -352,7 +352,8 @@ function filterRecentChats(
  * What goes first is what a first frame needs least. The chat pages are why a cold start opens on
  * real messages, and they are small; a list of a thousand chat rows is big, and the newest few
  * hundred fill every screen until the link brings the rest a moment later. So the lists are cut
- * first (older chats, finished tasks), then the oldest recent chats, then the Home chat's messages.
+ * first (older chats, finished tasks, then every task), then the oldest recent chats, then the Home chat's
+ * messages. Projects and spaces go last: with the bots left, Home still opens.
  *
  * Each part is made into text once, and the file's text is put together from those parts, so a
  * step that drops one part doesn't write every other part again.
@@ -367,6 +368,8 @@ export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_B
     return sizeOf(text) <= maxBytes ? text : null;
   };
   // Only the newest chats (archived ones first to go), and open tasks only.
+  // A list left out here is asked for again: a checkpoint counts only for a part that is in the file (cleanResumeCheckpoint).
+  const without = new Set<CachedKey>();
   const cutLists = (limit: number) => {
     hosts = JSON.stringify(
       cache.hosts.map((host) => {
@@ -383,7 +386,7 @@ export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_B
         return {
           ...restHost,
           ...(resume && { resume }),
-          parts: { ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) },
+          parts: Object.fromEntries(Object.entries({ ...host.parts, ...(kept && { chats: kept }), ...(tasks && { tasks }) }).filter(([key]) => !without.has(key as CachedKey))),
         };
       }),
     );
@@ -395,6 +398,10 @@ export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_B
     cutLists(limit);
     if ((text = fitted())) return text;
   }
+  // Open tasks alone can fill the file on a busy board.
+  without.add("tasks");
+  cutLists(200);
+  if ((text = fitted())) return text;
   // 2. The oldest recent non-Home chats.
   while (recents.length) {
     recents.pop();
@@ -413,6 +420,12 @@ export function serializeBootCache(cache: BootCache, maxBytes = BOOT_CACHE_MAX_B
   }
   if (active) {
     active = "";
+    if ((text = fitted())) return text;
+  }
+  // 5. The other lists.
+  for (const key of ["projects", "spaces"] as const) {
+    without.add(key);
+    cutLists(50);
     if ((text = fitted())) return text;
   }
   return null;

@@ -859,8 +859,8 @@ impl Assembly {
         }
         // A bot that was on its way to another computer has left before anybody can write to it.
         self.bundles.settle().await;
-        // What a feature's start finds waiting is told after the turns a restart cut off are taken up again.
-        self.engine.hold_drains();
+        // The chats of the turns a restart cut off are theirs before a feature starts, and what a start finds waiting comes after.
+        self.engine.take_up(&self.ws);
         for feature in &features {
             feature.start(&self.ws);
         }

@@ -191,7 +191,7 @@ mod tests {
         for (chat, expected) in [("private", false), ("shared", true)] {
             let path = files.join(format!("{chat}.txt"));
             fs::write(&path, "artifact")?;
-            let real = path.canonicalize()?;
+            let real = bk_base::os::realpath(&path)?;
             assert!(
                 cards
                     .artifacts
@@ -221,8 +221,8 @@ mod tests {
             )
             .await?;
         let path = saved.text("path").expect("attachment path");
-        let real = fs::canonicalize(path)?;
-        assert!(real.starts_with(f.uploads.folder(WINDOW_UPLOADS)?.canonicalize()?));
+        let real = bk_base::os::realpath(path)?;
+        assert!(real.starts_with(bk_base::os::realpath(f.uploads.folder(WINDOW_UPLOADS)?)?));
         assert_eq!(saved.text("name"), Some("note.html.bin"));
         assert_eq!(fs::read(path)?, vec![b'a'; 3 * 1024 * 1024]);
         assert_eq!(f.uploads.own_file(WINDOW_UPLOADS, path).as_deref(), real.to_str());

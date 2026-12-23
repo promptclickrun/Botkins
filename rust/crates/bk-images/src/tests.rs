@@ -305,7 +305,7 @@ impl Pictures for Folders {
         vec![self.0.clone()]
     }
     fn recorded_in(&self, _chat: &str, path: &std::path::Path) -> bool {
-        self.1.iter().any(|file| file.canonicalize().as_deref().ok() == Some(path))
+        self.1.iter().any(|file| bk_base::os::realpath(file).is_ok_and(|real| real == path))
     }
 }
 
@@ -334,6 +334,61 @@ fn a_bot_can_send_only_pictures_from_its_own_places() {
         let link = mine.join("link.png");
         std::os::unix::fs::symlink(elsewhere.join("a.png"), &link).unwrap();
         assert!(give(&link).is_err(), "a link out of the folder leads out of it");
+    }
+}
+
+/// Windows names one file in many ways. Every one of them is judged by where the file really is.
+#[cfg(windows)]
+#[test]
+fn a_windows_path_is_judged_by_where_it_leads() {
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mine, elsewhere) = (dir.path().join("Mine"), dir.path().join("elsewhere"));
+    for folder in [&mine, &elsewhere, &dir.path().join("Mine-not")] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("a.png"), png(4, 4)).unwrap();
+    }
+    let mut seams = Seams::new(Arc::new(Script::default()));
+    seams.pictures = Arc::new(Folders(mine.clone(), Vec::new()));
+    let maker = ImageMaker::new(seams);
+    let chat = Chat { id: "c1".into(), bot_id: "b1".into(), ..Chat::default() };
+    let give = |path: &str| maker.inputs(&[path.to_owned()], &chat, "b1");
+    let refused = |path: &str| {
+        let error = give(path).unwrap_err().message().to_owned();
+        assert!(error.starts_with("Only pictures from this chat or your own folders"), "{path}: {error}");
+    };
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+    let own = text(mine.join("a.png"));
+    let root = text(dir.path().to_path_buf());
+
+    // Its own file, however it is written.
+    let mut letters = own.chars();
+    let drive = letters.next().unwrap();
+    let other_case = format!("{}{}", if drive.is_ascii_uppercase() { drive.to_ascii_lowercase() } else { drive.to_ascii_uppercase() }, letters.as_str());
+    for path in [other_case, own.replace('\\', "/"), format!("{root}\\Mine/a.png"), format!("{root}\\MINE\\A.PNG"), format!(r"\\?\{own}")] {
+        assert!(give(&path).is_ok(), "{path}");
+    }
+
+    // A step up, and a folder whose name only begins like its own.
+    refused(&format!(r"{root}\Mine\..\elsewhere\a.png"));
+    refused(&format!("{root}/Mine/../elsewhere/a.png"));
+    refused(&text(dir.path().join("Mine-not").join("a.png")));
+
+    // A junction needs no right that a person or a bot lacks.
+    let junction = mine.join("junction");
+    let made = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&junction).arg(&elsewhere).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    refused(&text(junction.join("a.png")));
+
+    // Another computer or a device is refused before it is looked at: Windows would sign in to it to answer.
+    for path in [r"\\nowhere.invalid\share\a.png", "//nowhere.invalid/share/a.png", r"\\?\UNC\nowhere.invalid\share\a.png", r"\\.\pipe\a.png"] {
+        refused(path);
+    }
+
+    // Not a whole path: no drive, or a drive with no top.
+    for path in [r"\Mine\a.png", "C:a.png", "a.png"] {
+        assert_eq!(give(path).unwrap_err().message(), "Give each picture's absolute path.", "{path}");
     }
 }
 

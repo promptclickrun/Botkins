@@ -502,6 +502,9 @@ test("useProviderUsage isolates secondary hosts from primary meta/pairing and av
 
   let activeSettingsHost: string | null = "host-b";
   const mod = phoneModule("../src/state/providerUsage", {
+    "react-native": { AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } },
+    "@/ui/cover": { useModalCovered: () => false },
+    "@/ui/useOnShow": { useOnShow: (enabled: boolean) => enabled },
     "@/features/models/limits": await import("../src/features/models/limits"),
     "@/features/models/resetCredits": resetCredits,
     "./store": {

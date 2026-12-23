@@ -72,6 +72,24 @@ mod tests {
         assert_eq!([32, 33].map(|code| held(&Error::from_raw_os_error(code))), [cfg!(windows); 2]);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_that_stands_for_another_place_keeps_its_letter() {
+        let dir = std::env::temp_dir().join(format!("bk-drive-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in").join("a.txt"), "x").unwrap();
+        // `subst` gives a folder a drive letter, as a mapped network drive gives one to a share.
+        let letter = ('D'..='Y').rev().find(|letter| !std::path::Path::new(&format!(r"{letter}:\")).exists()).expect("a free letter");
+        let drive = format!("{letter}:");
+        let subst = |args: [&str; 2]| std::process::Command::new("subst").args(args).status().is_ok_and(|status| status.success());
+        assert!(subst([&drive, dir.to_str().unwrap()]), "subst");
+        let real = [format!(r"{drive}\in\a.txt"), format!(r"{drive}\")].map(realpath);
+        subst([&drive, "/d"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let real = real.map(|path| path.unwrap().to_string_lossy().into_owned());
+        assert_eq!(real, [format!(r"{drive}\in\a.txt"), format!(r"{drive}\")]);
+    }
+
     #[test]
     fn a_windows_failure_is_the_errno_node_says() {
         for (code, errno) in [(2, 2), (3, 2), (5, 1), (32, 16), (80, 17), (183, 17), (145, 39), (112, 28), (17, 18), (13, 0)] {

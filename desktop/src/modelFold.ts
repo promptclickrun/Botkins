@@ -42,22 +42,7 @@ export function writeFoldedProviders(providers: readonly string[], storage: Stor
   }
 }
 
-/** While searching, every matching provider unfolds temporarily without changing saved state. */
-export function isProviderFolded(folded: readonly string[], provider: string, searching: boolean): boolean {
-  return !searching && folded.includes(provider);
-}
-
 /** Toggle one provider between folded and open. */
 export function toggleProviderFold(folded: readonly string[], provider: string): string[] {
   return folded.includes(provider) ? folded.filter((p) => p !== provider) : [...folded, provider];
-}
-
-/** True when every listed provider is currently folded. */
-export function areAllProvidersFolded(folded: readonly string[], providers: readonly string[]): boolean {
-  return providers.length > 0 && providers.every((p) => folded.includes(p));
-}
-
-/** Open every provider when all are already folded; otherwise fold every listed provider. */
-export function toggleAllProvidersFold(folded: readonly string[], providers: readonly string[]): string[] {
-  return areAllProvidersFolded(folded, providers) ? [] : [...providers];
 }

@@ -1,19 +1,20 @@
 import { requireNativeView } from "expo";
 import { Activity, Ellipsis, GitPullRequest, ListChecks, ListEnd, PanelRight, Users } from "lucide-react-native";
-import { useLayoutEffect, useRef } from "react";
-import { Keyboard, type ViewProps } from "react-native";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Keyboard, View, type ViewProps } from "react-native";
+import type Svg from "react-native-svg";
 import { Fold } from "../../../modules/botkins-fold";
 import { Row, Sheet, useEdgePaneRegistration, useTheme } from "@/ui";
-import type { WorkAction, WorkKey } from "./duoActions";
+import { markColored, ProviderIcon } from "@/ui/ProviderIcon";
+import type { BarButton, ChatKey, WorkAction, WorkKey } from "./duoActions";
 import { useElapsedClock } from "./useElapsedClock";
 import { clock } from "../../../../desktop/src/shared/contextRail";
 
-type Props = { actions: WorkAction[]; selected?: WorkKey; pick: (key: WorkKey) => void };
 const icons = { todos: ListChecks, panes: PanelRight, agents: Users, activity: Activity, queue: ListEnd, pr: GitPullRequest, more: Ellipsis };
 const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
-  items: (WorkAction & { selected: string })[];
+  items: (BarButton & { selected: string })[];
   onWorkReady: (e: { nativeEvent: { ready: boolean } }) => void;
-  onWorkPress: (e: { nativeEvent: { key: WorkKey } }) => void;
+  onWorkPress: (e: { nativeEvent: { key: WorkKey | ChatKey } }) => void;
 }>("BotkinsFold") : null;
 
 /** Swipes open work; only an explicit button press toggles it closed. */
@@ -36,13 +37,27 @@ export function useWorkPicker({ focused, pane, agents, selected, close, select }
   return (key: WorkKey) => key === selected ? close() : open(key);
 }
 
-/** UIKit owns the shortcuts while ready. Otherwise the chat header fits them into the current pane. */
-export function DuoBar({ actions, selected, pick, since, onReady }: Props & {
+/** The model maker's mark as a picture for the native bar: the header's own drawing, made out of sight. */
+function MarkPicture({ family, onPicture }: { family: string; onPicture: (data?: string) => void }) {
+  const svg = useRef<Svg>(null);
+  return (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ position: "absolute", opacity: 0 }}>
+      <ProviderIcon provider={family} size={20} svgRef={svg} onLayout={() => svg.current?.toDataURL(onPicture, { width: 20, height: 20 })} />
+    </View>
+  );
+}
+
+/** UIKit owns the buttons while ready. Otherwise the chat header fits them into the current pane. */
+export function DuoBar({ actions, selected, pick, since, mark, onReady }: {
+  actions: BarButton[]; selected?: WorkKey | ChatKey; pick: (key: WorkKey | ChatKey) => void;
+  /** The model maker's mark, for the model button. */
+  mark?: string;
   since?: number; onReady: (ready: boolean) => void;
 }) {
   const active = !!Anchor && actions.length > 0;
   // Activity can move into More as the rail shrinks. Only a visible label needs the clock.
   const now = useElapsedClock(active && !!since && actions.some(item => item.key === "activity"));
+  const [picture, setPicture] = useState<{ family: string; data?: string }>();
   const attached = useRef(false);
   useLayoutEffect(() => {
     if (!active) return;
@@ -53,16 +68,21 @@ export function DuoBar({ actions, selected, pick, since, onReady }: Props & {
     };
   }, [active, onReady]);
   if (!active || !Anchor) return null;
-  return <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
-    items={actions.map(item => ({
-      ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
-      selected: item.key === selected ? "yes" : "no",
-    }))}
-    onWorkReady={e => { if (attached.current) onReady(e.nativeEvent.ready); }}
-    onWorkPress={e => { if (attached.current) pick(e.nativeEvent.key); }} />;
+  const image = picture && picture.family === mark ? picture.data : undefined;
+  return <>
+    {!!mark && actions.some(item => item.key === "model") && <MarkPicture key={mark} family={mark} onPicture={data => setPicture({ family: mark, data })} />}
+    <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
+      items={actions.map(item => ({
+        ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
+        selected: item.key === selected ? "yes" : "no",
+        ...(item.key === "model" && image && { image, ...(!markColored(mark!) && { template: "yes" as const }) }),
+      }))}
+      onWorkReady={e => { if (attached.current) onReady(e.nativeEvent.ready); }}
+      onWorkPress={e => { if (attached.current) pick(e.nativeEvent.key); }} />
+  </>;
 }
 
-export function WorkChoices({ actions, pick }: Props) {
+export function WorkChoices({ actions, pick }: { actions: WorkAction[]; pick: (key: WorkKey) => void }) {
   const { colors } = useTheme();
   const rows = actions.map(item => {
     const Icon = icons[item.key];

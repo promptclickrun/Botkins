@@ -126,6 +126,21 @@ test("showRoutineChats preference defaults to false, round-trips for owner, and 
   assert.equal(leeParts.settings.showRoutineChats, false, "Lee's preference stays off");
   // Even for a member who hasn't opened their routine chat, fresh must be false (never unread).
   assert.equal(samParts.chats.find((c) => c.id === "c_member_routine")?.unread, undefined);
+
+  // One whose run was cut off says so, to its own person too, until they have seen it. (A role that sees routines.)
+  host.store.set({ team: { ...host.store.data.team, roles: team.roles.map((role) => ({ ...role, perms: { ...role.perms, routines: ["view"], chats: ["view"] } })) } });
+  assert.deepEqual(filterParts(parts, sam, host.store.data.team).chats.find((c) => c.id === "c_member_routine")?.unread, undefined);
+  state.chats[1].unreadFor = "interrupted";
+  const shown = (principal) => {
+    const all = baseParts(state, { name: "Host", version: "1.0.0", platform: "darwin", capabilities: [] }, {});
+    const chat = (principal ? filterParts(all, principal, host.store.data.team) : all).chats.find((c) => c.id === "c_member_routine");
+    return [chat?.unread, chat?.unreadFor];
+  };
+  assert.deepEqual([shown(), shown(sam)], [[true, "interrupted"], [true, "interrupted"]]);
+  host.memberView(sam, "markChatsRead", [["c_member_routine"]], state);
+  assert.deepEqual([shown(), shown(sam)], [[true, "interrupted"], [undefined, undefined]], "what Sam has seen is Sam's alone");
+  state.chats[1].unread = false;
+  assert.deepEqual(shown(), [undefined, undefined]);
 });
 
 test("routine run leaves own chat unread false; delivering to ordinary chat marks target unread; legacy unread routine chat cleared on load", async (t) => {

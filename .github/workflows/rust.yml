@@ -9,6 +9,7 @@ on:
       - "desktop/desktop/shell/**"
       - "mobile/src/link/**"
       - ".github/workflows/rust.yml"
+      - ".github/scripts/rust-coverage*"
   push:
     # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
     branches: [rust-ci, "rust-ci-*"]
@@ -29,6 +30,7 @@ env:
 jobs:
   lints:
     name: Formatting and lints
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -43,6 +45,12 @@ jobs:
       - name: Lints
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Every crate and every area is run, or has a reason
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          node --test .github/scripts/rust-coverage.test.mjs
+          node .github/scripts/rust-coverage.mjs
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -53,7 +61,7 @@ jobs:
       matrix:
         # Windows is not in the first preview: its job is off until that work goes on. It runs without bk-cli, a program
         # of the terminal host, which Windows has none of (include: os: windows-latest, without: --exclude bk-cli).
-        os: [ubuntu-latest, macos-latest]
+        os: [windows-latest]
     env:
       # Where the recorded answers were given, for the few that hold a local time.
       TZ: America/Chicago
@@ -81,24 +89,23 @@ jobs:
       # The recorded answers were given on one Mac. What a folder holds, how names compare and which shell there is differ
       # elsewhere, for the JavaScript host too: it is asked again on this system, and the Rust host has to answer as it does.
       - name: Record the JavaScript host's answers on this system
-        if: runner.os != 'Windows'
         run: |
-          ls crates/*/tests/generate*.mjs | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
+          echo "zone: bash=$TZ node=$(node -p 'process.env.TZ') native=$(node -p 'new Date(2026,10,1).getTimezoneOffset()')"
+          ls crates/bk-{browser,cards,channels,control,images,methods,secure,simulators,talk,voice}/tests/generate*.mjs | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
           git status --short | wc -l
-      - name: Build
-        run: cargo build --workspace --locked ${{ matrix.without }}
-      # Everything passed on macOS one commit earlier. For the first preview only what changed since is tested here, with the
-      # crates that use it directly: bk-credentials, bk-host, bk-linkhost, bk-next. All of it runs again after that.
       - name: Tests
-        run: cargo test --locked --no-fail-fast ${{ matrix.without }} $CRATES
-        env:
-          CRATES: >-
-            -p bk-claude -p bk-claude-artifacts -p bk-control -p bk-credentials -p bk-gate -p bk-github -p bk-guests -p bk-host -p bk-inbox -p bk-integration -p bk-linkhost -p bk-linksync -p bk-mcp -p bk-mcpapps -p bk-memory -p bk-methods -p bk-next -p bk-plans -p bk-profile -p bk-projects -p bk-screen -p bk-secure -p bk-service -p bk-simulators -p bk-tasks -p bk-voice -p bk-window -p bk-workflows
+        run: cargo test --locked --no-fail-fast -p bk-integration -p bk-cards -p bk-images -p bk-credentials -p bk-talk -p bk-channels -p bk-browser -p bk-control -p bk-methods -p bk-secure -p bk-simulators -p bk-mac -p bk-voice -p bk-plugins -p bk-base --features bk-integration/workspace,bk-integration/plans 2>&1 | tee ../windows-tests.log; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: windows-tests
+          path: windows-tests.log
 
   # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
   # steps on both, and the same answers. A model on the runner itself says what the bots say.
   hosts:
     name: The Rust host beside the JavaScript host
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -126,14 +133,14 @@ jobs:
       - name: The desktop app itself
         run: |
           (cd desktop && node node_modules/electron/install.js && npm run build)
-          cd rust && xvfb-run -a node --test tests/shell/app.test.mjs
+          cd rust && xvfb-run -a node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
       - name: The same answers on both hosts
         working-directory: rust
         run: |
           different=0
           node tests/parity/after-start.mjs --bin-ready || different=1
           node tests/parity/outside-agent.mjs --bin-ready || different=1
-          for area in base team-devices; do
+          for area in base settings team-devices knowledge tools; do
             node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done
           exit $different

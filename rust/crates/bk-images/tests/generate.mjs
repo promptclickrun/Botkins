@@ -5,11 +5,11 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "../../../../desktop");
-const mod = (path) => import(join(desktop, "desktop", path));
+const mod = (path) => import(pathToFileURL(join(desktop, "desktop", path)).href);
 const out = (name, value) => {
   mkdirSync(join(here, "golden"), { recursive: true });
   writeFileSync(join(here, "golden", name + ".json"), JSON.stringify(value));
@@ -259,7 +259,7 @@ const compileCases = [
   [edit((v) => { v.parts = v.parts.map((p) => (p.role === "shell" ? { ...p, fill: "#75879e" } : p)); }), true],
 ];
 await drawing.rasterReady?.();
-const raster = await import(join(desktop, "desktop/avatar-raster.mjs"));
+const raster = await import(pathToFileURL(join(desktop, "desktop/avatar-raster.mjs")).href);
 await raster.rasterReady();
 for (const [d, quality] of compileCases) {
   try {
@@ -326,7 +326,7 @@ out("heads", {
 });
 
 const library = await mod("avatar-studio.mjs");
-const methods = await import(join(desktop, "desktop/link/methods.mjs"));
+const methods = await import(pathToFileURL(join(desktop, "desktop/link/methods.mjs")).href);
 const argCases = [
   ["avatars.list", [{}]], ["avatars.list", []], ["avatars.list", [1]], ["avatars.generate", [{ description: " a cat " }]], ["avatars.generate", [{ description: "" }]], ["avatars.generate", [{ description: "x".repeat(201) }]], ["avatars.generate", [{ description: "a\0b" }]],
   ["avatars.generate", [{ refine: "a".repeat(48) }]], ["avatars.generate", [{ refine: "A".repeat(48) }]], ["avatars.generate", [{ refine: "a".repeat(48), description: "x" }]],

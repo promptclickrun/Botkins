@@ -36,7 +36,8 @@ function tree(root, at = root, out = []) {
     const path = join(at, name);
     if (statSync(path).isDirectory()) tree(root, path, out);
     else {
-      const rel = norm(relative(root, path));
+      // Named with `/` on every system.
+      const rel = norm(relative(root, path).replaceAll("\\", "/"));
       if (!/\/v\d+\//.test(rel) || /\/v(6|55)\//.test(rel)) out.push(rel);
     }
   }

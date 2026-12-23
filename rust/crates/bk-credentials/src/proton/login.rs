@@ -65,7 +65,10 @@ pub fn proton_page(output: &str) -> Option<String> {
 }
 
 /// Windows' default named-pipe ACL is not private. Create a write-only pipe with an ACL for this
-/// user's SID; stdin carries the password, not a file or a command-line argument.
+/// user's SID; stdin carries the password, not a file or a command-line argument. Each answer ends
+/// with its pipe closed, so the reader meets the end of its file: `Disconnect` fails the reader's
+/// next read instead ("no process is on the other end of the pipe"). The next pipe is opened first,
+/// so the name is there for the next attempt, which is why there may be two.
 const WINDOWS_PIPE: &str = r"
 $ErrorActionPreference = 'Stop'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -73,7 +76,8 @@ $acl = [IO.Pipes.PipeSecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
 $rule = [IO.Pipes.PipeAccessRule]::new($sid, [IO.Pipes.PipeAccessRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)
 $acl.AddAccessRule($rule)
-$pipe = [IO.Pipes.NamedPipeServerStream]::new($env:BOTKINS_PASS_PIPE, 'Out', 1, 'Byte', 'None', 0, 0, $acl)
+$open = { [IO.Pipes.NamedPipeServerStream]::new($env:BOTKINS_PASS_PIPE, 'Out', 2, 'Byte', 'None', 0, 0, $acl) }
+$pipe = & $open
 try {
   [Console]::WriteLine('ready')
   while ($true) {
@@ -88,7 +92,7 @@ try {
         $pipe.Flush()
         $pipe.WaitForPipeDrain()
       } finally { [Array]::Clear($bytes, 0, $bytes.Length) }
-    } finally { $pipe.Disconnect() }
+    } finally { $next = & $open; $pipe.Dispose(); $pipe = $next }
   }
 } finally { $pipe.Dispose() }
 ";

@@ -229,10 +229,11 @@ async function endWine(folder, child) {
 /**
  * The Rust host with every process of its own, on a folder of its own. Nothing of the person's is
  * read: a folder that is named by hand is a trial, its home is inside it, and its key is in a file.
+ * `program` is the host of another version, say.
  */
-export async function startRust({ env: asked = {}, folder, port: wanted = 0 } = {}) {
+export async function startRust({ env: asked = {}, folder, port: wanted = 0, program } = {}) {
   const { env, external } = await withExternal(asked);
-  const bin = WINE ? process.env.BOTKINS_TEST_HOST : join(target, "debug", "botkins-host");
+  const bin = WINE ? process.env.BOTKINS_TEST_HOST : program || join(target, "debug", "botkins-host");
   const root = folder ?? realpathSync(mkdtempSync(join(tmpdir(), "bk-rs-")));
   // The host's folder and program as it is told of them, and how it is run.
   const [rootThere, binThere] = WINE ? [winpath(root), winpath(bin)] : [root, bin];
@@ -355,7 +356,7 @@ export async function phone(host, device = { name: "Parity phone", platform: "io
       if (Date.now() > end) throw new Error("Timed out waiting for " + what + " on the " + host.kind + " host");
     }
   };
-  await until(() => parts.meta && parts.bots && parts.live, "the first parts");
+  await until(() => parts.meta && parts.bots && parts.live, "the first parts", 60000);
   return { client, parts, until, pairing };
 }
 

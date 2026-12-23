@@ -42,10 +42,11 @@ await build({
       name: "test-stubs",
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
-        b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "Avatar", namespace: "test-avatar" }));
+        b.onResolve({ filter: /^\.\.?\/Avatar$/ }, () => ({ path: "Avatar", namespace: "test-avatar" }));
         b.onLoad({ filter: /.*/, namespace: "test-avatar" }, () => ({
           contents: `import React from "react";
 export function BotAvatar(props) { return React.createElement("span", { className: "avatar-stub", "data-bot": props.bot?.id ?? "" }); }
+export const useAvatarAnimations = () => false;
 export const activityLabel = () => "";
 export const botActivity = () => "idle";
 export const chatActivity = () => "idle";`,
@@ -84,7 +85,6 @@ const {
   isAnswerReceipt,
   readableAgentBody,
   isStepCoveredByRail,
-  finishedCrewLine,
   crewOf,
   storySteps,
   AgentMessageRail,
@@ -343,7 +343,7 @@ test("groupAsks and buildTurnDispatches consolidate alternating asks and node ca
   );
 });
 
-test("groupAsks, isAnswerReceipt, answerReceiptLabel and finishedCrewLine match across desktop and mobile", () => {
+test("groupAsks, isAnswerReceipt, answerReceiptLabel match across desktop and mobile", () => {
   const grouped = groupAsks(
     [
       { id: "a1", botId: "alfie", message: "First", status: "answered", reply: "Reply one", started: 1000, finished: 2000 },
@@ -376,13 +376,6 @@ test("groupAsks, isAnswerReceipt, answerReceiptLabel and finishedCrewLine match 
     false,
     "a typed steer after an interim update is not a receipt",
   );
-
-  const crew = crewOf({
-    status: "Completed",
-    agents: [{ id: "h1", label: "Search", status: "Done", started: 1000, finished: 2000 }],
-    steps: [{ id: "b1", name: "bash", label: "Build", background: true, status: "Done", started: 1000, finished: 2000 }],
-  });
-  assert.equal(finishedCrewLine(crew), "1 helper finished · 1 command");
 });
 
 test("no double rendering: mixed run hides only correlated rail steps and keeps uncovered task_create and failed rows visible", () => {

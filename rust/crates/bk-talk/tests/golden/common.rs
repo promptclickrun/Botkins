@@ -87,20 +87,31 @@ pub fn replay(name: &str, call: impl Fn(&str, &[Value]) -> Out) {
 /// The same, where the functions named in `loose` give documents whose fields may come in another order
 /// (a typed document writes its own fields first).
 pub fn replay_with(name: &str, loose: &[&str], call: impl Fn(&str, &[Value]) -> Out) {
+    replay_seen(name, loose, |_| {}, call);
+}
+
+/// The same, comparing what `seen` leaves of each answer, recorded and given.
+pub fn replay_seen(name: &str, loose: &[&str], seen: impl Fn(&mut Value), call: impl Fn(&str, &[Value]) -> Out) {
     let cases = load(name);
     assert!(!cases.is_empty(), "{name}: no cases");
     let mut failures = Vec::new();
     let mut by_function: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for case in &cases {
-        let got = call(&case.f, &case.a);
-        let fine = match (&got, &case.o) {
+        let mut got = call(&case.f, &case.a);
+        let mut want = case.o.clone();
+        for out in [&mut got, &mut want] {
+            if let Out::Ok(value) = out {
+                seen(value);
+            }
+        }
+        let fine = match (&got, &want) {
             (Out::Ok(got), Out::Ok(want)) if loose.contains(&case.f.as_str()) => same_fields(got, want),
             (Out::Ok(got), Out::Ok(want)) => same(got, want),
             (a, b) => a == b,
         };
         if !fine {
             *by_function.entry(case.f.as_str()).or_default() += 1;
-            failures.push(format!("{}({})\n  want {}\n  got  {}", case.f, show(&Out::Ok(Value::Array(case.a.clone()))), show(&case.o), show(&got)));
+            failures.push(format!("{}({})\n  want {}\n  got  {}", case.f, show(&Out::Ok(Value::Array(case.a.clone()))), show(&want), show(&got)));
         }
     }
     if !failures.is_empty() {

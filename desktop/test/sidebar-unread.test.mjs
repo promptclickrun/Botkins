@@ -56,6 +56,15 @@ test("archived, panel, and routine chats never count as unread in the side menu"
   );
 });
 
+test("a routine's own chat is unread only while a run of it was cut off", () => {
+  const cut = { id: "c_cut", botId: "pip", unread: true, unreadFor: "interrupted", schedules: [{ id: 1, routine: true, notify: false }] };
+  assert.equal(isUnreadChat(cut), true);
+  assert.equal(isUnreadChat({ ...cut, unread: false }), false);
+  assert.equal(isUnreadChat({ ...cut, archived: true }), false);
+  assert.deepEqual([...unreadBotIds([cut])], ["pip"]);
+  assert.deepEqual(botUnreadChats([cut], "pip").map((chat) => chat.id), ["c_cut"]);
+});
+
 test("Workspace.agents.markChatsRead clears many chats in one save/notify, ignores unknown ids, and validates input", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-unread-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

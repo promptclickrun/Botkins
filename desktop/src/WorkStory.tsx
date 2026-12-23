@@ -2,10 +2,10 @@
 // only the person's choice for that disclosure survives the turn.
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ChevronRight, CircleX, CornerDownRight, Lightbulb, MessageSquareText, TriangleAlert } from "lucide-react";
-import { classifyStep, parseStepInput, stepHeadline, summarizeSteps } from "./activityModel";
+import { classifyStep, isLookupStep, parseStepInput, stepHeadline, summarizeSteps, toolKind } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { KindIcon, StepDetailBody } from "./ChatActivity";
-import { updateWords, errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, stuckSteps, type WorkEnding, workDuration, workLine } from "./shared/workStory";
+import { updateWords, errorExcerpt, type StoryEntry, type StoryLine, storyLines, type StoryWorkStep, stuckSteps, type WorkEnding, workDuration, workEvents, workLine } from "./shared/workStory";
 import type { Run, Step } from "./types";
 import { runningJobs, WorkJobs, type WorkJob } from "./WorkJobs";
 
@@ -53,6 +53,9 @@ export function storyStep(step: Step): StoryWorkStep {
   };
 }
 
+/** The calls a turn's folder lists: the bot's own, without quiet tool lookups, as on the phone. */
+export const lineSteps = (run: Run) => storySteps(run.steps, run).filter((step) => !isLookupStep(step) || step.status === "Failed");
+
 /**
  * A finished turn's story lines: its thoughts, its updates, where the person steered or answered,
  * and its own steps by time. `exclude` leaves out the calls under way.
@@ -67,7 +70,7 @@ export function turnStory(
 ): { lines: StoryLine[]; steps: Step[] } {
   const showThinking = visibility.thinking !== false;
   const showTools = visibility.tools !== false;
-  const steps = showTools ? storySteps(run.steps ?? [], run).filter((step) => !exclude?.(step)) : [];
+  const steps = showTools ? lineSteps(run).filter((step) => !exclude?.(step)) : [];
   const timed: { at: number; order: number; entry: StoryEntry }[] = [];
   if (showThinking) {
     for (const thought of run.reasoning ?? []) if (/\S/.test(thought.text)) timed.push({ at: thought.started, order: 0, entry: { kind: "thought", key: "r:" + thought.id, text: thought.text.trim() } });
@@ -193,18 +196,20 @@ export function WorkStory({
   more?: React.ReactNode;
 }) {
   const [shown, flip] = useLineOpen(chatId + ":" + run.id, false);
-  const own = useMemo(() => showTools ? storySteps(run.steps, run) : [], [run, showTools]);
+  const own = useMemo(() => showTools ? lineSteps(run) : [], [run, showTools]);
   const running = showTools ? runningJobs(jobs) : 0;
   const extra = running ? `${running} still running` : undefined;
   const ending = runEnding(run);
   const took = workDuration(run, own);
+  const held = {
+    calls: own.map((step) => step.id),
+    updates: updates.map((update) => update.text),
+    older: showTools && !run.steps?.length ? run.stepCount ?? run.usedTools?.filter((name) => toolKind(name) !== null).length ?? 0 : 0,
+  };
   const said = workLine({
     took, ending, extra,
-    // An ask to another bot is an action too, though its divider draws it.
-    actions: showTools ? storySteps(run.steps).length : 0,
-    updates: updates.length,
-    failed: own.filter((step) => step.status === "Failed").length,
-    attention: jobs.some(job => job.status === "waiting" || job.status === "failed"),
+    events: workEvents(held, showTools ? jobs.map((job) => job.id) : []),
+    attention: jobs.some(job => job.status === "waiting"),
   });
   const stuck = useMemo(() => shown ? [] : stuckSteps(storySteps(run.steps, run), ending), [shown, run, ending]);
   const story = useMemo(() => shown ? turnStory(run, updates, persons, undefined, { thinking: showThinking, tools: showTools }) : null, [shown, run, updates, persons, showThinking, showTools]);
@@ -219,7 +224,6 @@ export function WorkStory({
             {ending && <TriangleAlert size={13} className="work-story-ended" aria-hidden="true" />}
             <span className="work-story-words">
               {said.lead}
-              {said.failed && <span className="work-story-failed"> · {said.failed}</span>}
               {extra && " · " + extra}
             </span>
             {shown ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}

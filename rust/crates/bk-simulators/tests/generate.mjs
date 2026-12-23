@@ -7,7 +7,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "../../../../desktop/desktop");
@@ -27,9 +27,9 @@ console.warn = () => {};
 process.env.ANDROID_HOME = "/bk-no-sdk";
 delete process.env.ANDROID_SDK_ROOT;
 
-const { DeviceSimulators, validateSimulatorInput, parseSimctlDevices, parseAdbDevices, parseEmulatorAvds, imageDimensions } = await import(join(desktop, "simulators.mjs"));
-const { SidePane } = await import(join(desktop, "sidepane.mjs"));
-const { defaultSettings } = await import(join(desktop, "preferences.mjs"));
+const { DeviceSimulators, validateSimulatorInput, parseSimctlDevices, parseAdbDevices, parseEmulatorAvds, imageDimensions } = await import(pathToFileURL(join(desktop, "simulators.mjs")).href);
+const { SidePane } = await import(pathToFileURL(join(desktop, "sidepane.mjs")).href);
+const { defaultSettings } = await import(pathToFileURL(join(desktop, "preferences.mjs")).href);
 
 const record = (fn) => {
   try {

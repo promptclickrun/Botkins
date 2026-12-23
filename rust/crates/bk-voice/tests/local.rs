@@ -401,7 +401,9 @@ async fn parakeet_writes_speech_through_sherpa_with_the_installed_files_and_read
         let (binary, args, env) = &runs[0];
         assert_eq!(binary, &PathBuf::from("/bin/sherpa"));
         assert!(env.is_empty());
-        assert!(args.iter().any(|arg| arg.starts_with("--encoder=") && arg.contains("speech-models/parakeet-tdt-0.6b-v3/encoder.")));
+        // The model's files are joined with this system's separator, which the program reads as it is.
+        let inside = std::path::Path::new("speech-models").join("parakeet-tdt-0.6b-v3").join("encoder.").to_string_lossy().into_owned();
+        assert!(args.iter().any(|arg| arg.starts_with("--encoder=") && arg.contains(&inside)));
         assert!(args.iter().any(|arg| arg.starts_with("--tokens=") && arg.ends_with("tokens.txt")));
         assert!(args.contains(&"--model-type=nemo_transducer".to_owned()));
     }

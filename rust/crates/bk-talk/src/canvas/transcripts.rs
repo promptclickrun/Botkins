@@ -75,9 +75,9 @@ pub fn map_todos(result: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// `path.basename(path)`.
+/// `path.basename(path)`, with the separators of this system: Windows takes both.
 fn basename(path: &str) -> &str {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+    path.trim_end_matches(std::path::is_separator).rsplit(std::path::is_separator).next().unwrap_or("")
 }
 
 /// Checks attachments in the main process: absolute paths to files or folders that exist.
@@ -93,7 +93,7 @@ pub fn validate_attachments(list: &Value) -> Result<Vec<Value>> {
     let mut out = Vec::new();
     for item in items {
         let path = if item.is_string() { item.as_str() } else { item.at("path").as_str() };
-        let Some(path) = path.filter(|path| !path.is_empty() && js::len(path) <= 4096 && std::path::Path::new(path).is_absolute()) else {
+        let Some(path) = path.filter(|path| !path.is_empty() && js::len(path) <= 4096 && std::path::Path::new(path).has_root()) else {
             refuse!("Attachments need a full file path.")
         };
         let Ok(info) = std::fs::metadata(path) else { refuse!("Attachment not found: {}", basename(path)) };
@@ -378,4 +378,26 @@ pub fn work_summary(steps: &[&Step]) -> String {
         return String::new();
     }
     capitalize(&parts.iter().take(4).cloned().collect::<Vec<_>>().join(", ").to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attachment_is_named_by_its_file_however_the_path_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "x").unwrap();
+        let written = file.to_str().unwrap();
+        // Windows takes either separator.
+        let mut ways = vec![written.to_owned()];
+        if cfg!(windows) {
+            ways.push(written.replace('\\', "/"));
+        }
+        for way in ways {
+            let attached = validate_attachments(&Value::Array(vec![Value::from(way.as_str())])).unwrap_or_else(|error| panic!("{way}: {error}"));
+            assert_eq!(attached[0].text("name"), Some("a.png"), "{way}");
+        }
+    }
 }

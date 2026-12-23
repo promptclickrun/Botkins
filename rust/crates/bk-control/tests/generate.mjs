@@ -6,11 +6,11 @@
 // difference can be seen. Nothing here touches the network, the person's Botkins folder or a credential.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const terminal = join(here, "../../../../desktop/desktop/terminal");
-const load = (file) => import(join(terminal, file));
+const load = (file) => import(pathToFileURL(join(terminal, file)).href);
 const out = (name, data) => {
   mkdirSync(join(here, "golden"), { recursive: true });
   writeFileSync(join(here, "golden", name + ".json"), JSON.stringify(data));
@@ -172,7 +172,7 @@ async function logs() {
 // ── identity.mjs and link/methods.mjs ──────────────────────────────────────────────────────────
 async function identity() {
   const i = await load("identity.mjs");
-  const { agentFrom } = await import(join(terminal, "../link/methods.mjs"));
+  const { agentFrom } = await import(pathToFileURL(join(terminal, "../link/methods.mjs")).href);
   const tryIt = (work) => {
     try {
       return { ok: work() ?? null };
@@ -216,7 +216,7 @@ async function paths() {
 }
 
 async function qr() {
-  const { qrText } = await import(join(terminal, "../link/qr.mjs"));
+  const { qrText } = await import(pathToFileURL(join(terminal, "../link/qr.mjs")).href);
   const urls = ["botkins://pair?v=1&s=test&k=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ&c=23456789ABCD&h=127.0.0.1%3A1&n=Test", "https://relay.example.com/p/ABCD", "a"];
   out("qr", urls.map((url) => ({ url, text: qrText(url) })));
 }
@@ -233,7 +233,7 @@ async function jsonErrors() {
 async function views() {
   const host = join(terminal, "..");
   const [{ spacesApi }, { projectsApi }, { Spaces }, { Tasks }, { Pipelines }] = await Promise.all(
-    ["terminal/control-spaces.mjs", "terminal/control-projects.mjs", "spaces.mjs", "tasks.mjs", "pipelines.mjs"].map((file) => import(join(host, file))),
+    ["terminal/control-spaces.mjs", "terminal/control-projects.mjs", "spaces.mjs", "tasks.mjs", "pipelines.mjs"].map((file) => import(pathToFileURL(join(host, file)).href)),
   );
   const actor = (kind, id) => ({ kind, id });
   const state = {

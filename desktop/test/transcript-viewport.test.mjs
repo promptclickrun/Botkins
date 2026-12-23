@@ -1,7 +1,7 @@
 // Focused unit tests for the desktop transcript viewport engine (src/transcriptViewport.ts):
 // 1. Two-state Follow FSM transitions & streaming content-growth immunity
 // 2. Interruptible rAF exponential chase (decay, dt clamp, 75% snap, reduced motion, 120-frame cap, frame-1 cancel)
-// 3. Word-boundary secret hold & grapheme/ZWJ/surrogate-safe burst pacer
+// 3. Word-boundary secret hold (reply-pace.test.mjs has the pacing)
 // 4. Staged first-frame paint (20 rows), 150 ms thread-switch hold, and selection-safe windowing (120..240 -> 480)
 // 5. Press-down menu pointer classification & timing constants
 import assert from "node:assert/strict";
@@ -14,10 +14,6 @@ import {
   CHASE_RATE,
   CHASE_SNAP_SHARE,
   FIRST_FRAME_ROWS,
-  PACE_BURST_CHARS,
-  PACE_CATCHUP_MS,
-  PACE_MIN_CHARS_PER_SEC,
-  PACE_STALE_FRAME_MS,
   PRESS_DOWN_MENU_ENTER_MS,
   PRESS_DOWN_MENU_EXIT_MS,
   SWITCH_HOLD_MS,
@@ -30,7 +26,6 @@ import {
   createScrollChaser,
   isAtScrollEnd,
   isPrimaryPointerPress,
-  nextPacedLength,
   opensDisclosure,
   redactStreamingSecrets,
   resolveSwitchHold,
@@ -285,56 +280,6 @@ test("secret redaction leaves ordinary prose unchanged while streaming and when 
     // Streaming with a trailing space must match the final text prefix identically (no flash on commit).
     assert.equal(safeStreamingText(sentence + " ", false), sentence + " ", `safeStreamingText(streaming) mangled: ${sentence}`);
   }
-});
-
-test("grapheme-safe burst pacer paces > 96 chars at >= 140 ch/s, never splits combining marks, ZWJ, or surrogates, and flushes on stale/hidden/reduced", () => {
-  assert.equal(PACE_BURST_CHARS, 96);
-  assert.equal(PACE_CATCHUP_MS, 90);
-  assert.equal(PACE_MIN_CHARS_PER_SEC, 140);
-  assert.equal(PACE_STALE_FRAME_MS, 250);
-
-  // Small bursts (<= 96 chars) flush immediately.
-  assert.equal(nextPacedLength(0, "a".repeat(96), 16), 96);
-
-  // Reduced motion, hidden tab, or dt > 250 ms flush immediately.
-  const longProse = "word ".repeat(60);
-  assert.equal(nextPacedLength(0, longProse, 16, { reduced: true }), longProse.length);
-  assert.equal(nextPacedLength(0, longProse, 16, { hidden: true }), longProse.length);
-  assert.equal(nextPacedLength(0, longProse, 251), longProse.length);
-
-  // Normal frame paces forward at whitespace boundaries and finishes smoothly.
-  let shown = 0;
-  let steps = 0;
-  while (shown < longProse.length && steps++ < 100) {
-    const next = nextPacedLength(shown, longProse, 16);
-    assert.ok(next > shown, "pacer must make forward progress");
-    if (next < longProse.length) {
-      assert.ok(longProse[next - 1] === " " || longProse[next - 1] === "\n", "must cut after whitespace");
-    }
-    shown = next;
-  }
-  assert.equal(shown, longProse.length);
-  assert.ok(steps >= 2 && steps < 40);
-
-  // Grapheme / combining mark / ZWJ / surrogate-pair stress test across every possible starting offset.
-  const combining = "cafe\u0301"; // e + combining acute accent
-  const family = "👨\u200d👩\u200d👧\u200d👦"; // surrogate pairs joined by ZWJ
-  const tricky = `${"prefix ".repeat(18)}${combining} ${family} ${combining.repeat(35)} ${family.repeat(20)} end`;
-
-  let cursor = 0;
-  let guard = 0;
-  while (cursor < tricky.length && guard++ < 500) {
-    const next = nextPacedLength(cursor, tricky, 16);
-    assert.ok(next > cursor, "must advance even on long spaceless grapheme runs");
-    if (next < tricky.length) {
-      const code = tricky.charCodeAt(next);
-      assert.equal(code >= 0xdc00 && code <= 0xdfff, false, "must never split a UTF-16 surrogate pair");
-      assert.equal(code === 0x200d || tricky.charCodeAt(next - 1) === 0x200d, false, "must never split adjacent to ZWJ");
-      assert.equal(/\p{M}/u.test(tricky[next]), false, "must never split before a combining mark");
-    }
-    cursor = next;
-  }
-  assert.equal(cursor, tricky.length);
 });
 
 /* ------- 4. Staged First-Frame Paint, Switch Hold & Selection-Safe Window */

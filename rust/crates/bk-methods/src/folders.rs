@@ -58,9 +58,10 @@ pub fn repository_name(input: A) -> Result<String> {
     Ok(format!("{owner}/{repo}"))
 }
 
-/// A path as `path.isAbsolute` sees it.
+/// A path as `path.isAbsolute` sees it: one that starts at a root. Windows reads `\dir` from the current
+/// drive, so `Path::is_absolute`, which wants the drive, would let such a folder pass unchecked.
 fn is_absolute(path: &str) -> bool {
-    std::path::Path::new(path).is_absolute()
+    std::path::Path::new(path).has_root()
 }
 
 /// The arguments of an app call that came from a paired device, with any folder in them checked. Other calls pass as they are.
@@ -109,4 +110,18 @@ pub async fn device_args<F: FolderGate>(folders: &F, name: &str, args: &[Value])
         return Ok(out);
     }
     Ok(args.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_absolute;
+
+    #[test]
+    fn a_folder_named_from_a_root_is_checked_as_the_javascript_checks_it() {
+        assert!(is_absolute("/etc/m"));
+        assert!(!is_absolute("etc/m") && !is_absolute("C:etc"));
+        // Windows reads each of these from a root too, so a device's folder is checked there as well.
+        #[cfg(windows)]
+        assert!([r"\etc\m", r"C:\etc", "C:/etc", r"\\server\share\m"].into_iter().all(is_absolute));
+    }
 }

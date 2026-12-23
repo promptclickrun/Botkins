@@ -8,19 +8,19 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "../../../../desktop/desktop");
 const golden = join(here, "golden");
 mkdirSync(golden, { recursive: true });
 
-const wav = await import(join(js, "link/wav.mjs"));
-const voiceMod = await import(join(js, "link/voice.mjs"));
-const citations = await import(join(js, "link/voice-citations.mjs"));
-const desk = await import(join(js, "voicedesk.mjs"));
-const context = await import(join(js, "voice-context.mjs"));
-const hold = await import(join(js, "hold-dictate.mjs"));
+const wav = await import(pathToFileURL(join(js, "link/wav.mjs")).href);
+const voiceMod = await import(pathToFileURL(join(js, "link/voice.mjs")).href);
+const citations = await import(pathToFileURL(join(js, "link/voice-citations.mjs")).href);
+const desk = await import(pathToFileURL(join(js, "voicedesk.mjs")).href);
+const context = await import(pathToFileURL(join(js, "voice-context.mjs")).href);
+const hold = await import(pathToFileURL(join(js, "hold-dictate.mjs")).href);
 
 export const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 const run = (fn) => {
@@ -397,7 +397,7 @@ const expandDeep = (value) => {
 
 // ── Which turn an event belongs to ──
 {
-  const history = await import(join(js, "link/voice-history.mjs"));
+  const history = await import(pathToFileURL(join(js, "link/voice-history.mjs")).href);
   let seed = 7;
   const random = (n) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;

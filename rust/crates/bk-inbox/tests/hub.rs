@@ -603,6 +603,23 @@ async fn a_bot_asks_an_agent_and_checks_on_it_through_its_tools() {
     assert_ne!(status.text("state"), Some("completed"));
     scene.use_tool(&tools, &turn, "inbox_cancel", json!({"agent": "@Gus", "requestId": request, "idempotencyKey": "k2"})).await.expect("a cancellation");
     assert_eq!(scene.state_of(&principal, &request), "cancelled");
+    // In a group the turn has the chat as the bot that speaks has it: one that is not the group's first bot is offered them too.
+    let alone = scene.ws.read().chat(&turn.chat_id).cloned().expect("the chat");
+    {
+        let mut state = scene.ws.write();
+        let mut other = state.bot("pip").cloned().expect("the bot");
+        other.id = "first".into();
+        state.bots_mut().push(other);
+        let chat = state.chat_mut(&turn.chat_id).expect("the chat");
+        chat.bot_id = "first".into();
+        chat.bot_ids = Some(vec!["first".into(), "pip".into()]);
+    }
+    turn.set_view(Some(alone.clone()));
+    let names = source.tools(&scene.ws, &turn).iter().map(|tool| tool.name.clone()).collect::<Vec<_>>();
+    assert!(["inbox_status", "inbox_cancel"].iter().all(|name| names.iter().any(|offered| offered == name)), "{names:?}");
+    turn.set_view(None);
+    assert!(source.tools(&scene.ws, &turn).is_empty(), "the group's chat isn't this bot's own");
+    *scene.ws.write().chat_mut(&turn.chat_id).expect("the chat") = alone;
     // A turn that is over answers nothing, and an agent that was revoked is not offered.
     scene.ws.active.end(&mut scene.ws.write(), &turn);
     turn.state().ended = true;

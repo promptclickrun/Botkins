@@ -148,7 +148,7 @@ for (const input of saveInputs) {
   const answer = await recordAsync(() => security.saveChannelAttachment(root, input.conn ?? "ch_1", attachment, input.limits));
   if (answer.ok) {
     const rel = answer.ok.path.slice(root.length + 1);
-    const [folder, file] = rel.split("/");
+    const [folder, file] = rel.split(/[\\/]/);
     const full = join(root, folder, file);
     answer.ok = { kind: answer.ok.kind, name: answer.ok.name, mime: answer.ok.mime, size: answer.ok.size, folder, file: file.slice(9), prefixed: /^[0-9a-f]{8}-/.test(file), mode: statSync(full).mode & 0o777, folderMode: statSync(join(root, folder)).mode & 0o777, bytes: [...readFileSync(full)], siblings: readdirSync(root).length };
   }

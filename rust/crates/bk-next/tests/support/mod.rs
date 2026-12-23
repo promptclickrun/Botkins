@@ -90,6 +90,12 @@ struct Inner {
     gates: HashMap<&'static str, Arc<Notify>>,
     /// Paths answered with a fixed JSON body.
     fixed: HashMap<String, Value>,
+    /// Requests that fail, by the end of their path.
+    refused: Vec<&'static str>,
+    /// Requests answered with "not found", by the end of their path.
+    missing: Vec<&'static str>,
+    /// What a steer waits for before the engine has it.
+    steer_gate: Option<&'static str>,
 }
 
 /// The engine.
@@ -139,12 +145,27 @@ impl Fake {
         self.inner().steers.push_back(steps);
     }
 
+    /// Steers reach the engine only once this gate opens.
+    pub fn hold_steers(&self, gate: &'static str) {
+        self.inner().steer_gate = Some(gate);
+    }
+
     pub fn on_interrupt(&self, steps: Vec<Step>) {
         self.inner().interrupts.push_back(steps);
     }
 
     pub fn answer(&self, path: &str, body: Value) {
         self.inner().fixed.insert(path.to_owned(), body);
+    }
+
+    /// Requests whose path ends this way fail from now on.
+    pub fn refuse(&self, ends: &'static str) {
+        self.inner().refused.push(ends);
+    }
+
+    /// The engine doesn't know this path any more.
+    pub fn refuse_missing(&self, ends: &'static str) {
+        self.inner().missing.push(ends);
     }
 
     pub fn open_gate(&self, name: &'static str) {
@@ -214,6 +235,12 @@ impl Fake {
         }
         let request = Request { method: method.to_string(), path: path.clone(), body: json_body.clone() };
         self.inner().log.push(request);
+        if self.inner().refused.iter().any(|ends| path.ends_with(ends)) {
+            return reply_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"name": "UnknownError", "message": "busy"}));
+        }
+        if self.inner().missing.iter().any(|ends| path.ends_with(ends)) {
+            return reply_json(StatusCode::NOT_FOUND, json!({"name": "NotFound", "message": "not found"}));
+        }
         if let Some(fixed) = self.inner().fixed.get(&path).cloned() {
             return reply_json(StatusCode::OK, fixed);
         }
@@ -236,10 +263,14 @@ impl Fake {
                 reply_json(StatusCode::OK, json!({"data": true}))
             }
             ("POST", ["api", "session", id, "prompt"]) => {
+                let steer = json_body.get("delivery").and_then(Value::as_str) == Some("steer");
+                let gate = self.inner().steer_gate.filter(|_| steer);
+                if let Some(gate) = gate {
+                    self.gate(gate).notified().await;
+                }
                 let (inbox, steps) = {
                     let mut inner = self.inner();
                     inner.counter += 1;
-                    let steer = json_body.get("delivery").and_then(Value::as_str) == Some("steer");
                     let steps = if steer { inner.steers.pop_front() } else { inner.scripts.pop_front() };
                     (format!("ibx_{}", inner.counter), steps)
                 };
@@ -263,6 +294,7 @@ impl Fake {
             ("PUT", ["api", "experimental", "mcp", ..]) | ("POST", ["api", "experimental", "mcp", ..]) | ("DELETE", ["api", "experimental", "mcp", ..]) => {
                 reply_json(StatusCode::OK, json!({"data": {}}))
             }
+            ("DELETE", ["api", "shell", _]) => reply_json(StatusCode::OK, json!({"data": true})),
             _ => reply_json(StatusCode::NOT_FOUND, json!({"name": "NotFound", "message": "not found"})),
         }
     }

@@ -233,7 +233,31 @@ pub fn fstat(file: &File) -> io::Result<Meta> {
 
 /// Node's `realpath`.
 pub fn realpath(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    fs::canonicalize(path).map(super::without_verbatim)
+    let path = path.as_ref();
+    fs::canonicalize(path).map(|real| on_its_drive(path, super::without_verbatim(real)))
+}
+
+/// Windows answers with what a mapped or `subst` drive stands for: a share, or another folder. Node follows links only
+/// and keeps the drive, so it is put back. A share is refused where a path a bot names is checked, and its files were lost.
+fn on_its_drive(given: &Path, real: PathBuf) -> PathBuf {
+    let letter = |path: &Path| match path.components().next() {
+        Some(std::path::Component::Prefix(prefix)) => match prefix.kind() {
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => Some(letter.to_ascii_uppercase()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(drive) = std::path::absolute(given).ok().and_then(|whole| letter(&whole)) else { return real };
+    if letter(&real) == Some(drive) {
+        return real;
+    }
+    let top = PathBuf::from(format!(r"{}:\", drive as char));
+    let Ok(stands_for) = fs::canonicalize(&top).map(super::without_verbatim) else { return real };
+    // A link that leads off the drive leads off it for Node too.
+    match real.strip_prefix(&stands_for) {
+        Ok(rest) => top.join(rest),
+        Err(_) => real,
+    }
 }
 
 /// A new file's mode is nothing here: who may read it comes from the folder it is in.
@@ -261,6 +285,11 @@ impl DirBuilderExt for fs::DirBuilder {
 /// Files have no owner a program compares with: Node has no `getuid` here.
 pub fn uid() -> Option<u32> {
     None
+}
+
+/// The account's own home folder.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).filter(|home| home.is_absolute())
 }
 
 /// The heap gives large pieces back by itself here.

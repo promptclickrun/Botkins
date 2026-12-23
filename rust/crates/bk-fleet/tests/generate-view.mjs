@@ -46,6 +46,9 @@ const snaps = {
   },
   member: { meta: { you: { kind: "member", admin: true }, capabilities: ["continuous-improvement-v1"] }, improvement: { hostId: "h" }, revs: { hooks: "6", feedBrief: null, providers: 0 }, phones: [{ name: "a" }, { kind: "gadget" }], chats: [], runs: [{ id: "x" }], live: null },
   odd: { chats: [{ id: 1 }, {}, { id: "c" }], "chat:1": { messages: [1], runs: [{ id: "a" }] }, "chat:undefined": { messages: [2] }, runs: [{}, { id: "a" }, { id: 1 }], "run:c": { id: 3 }, phones: "x", chatSections: "x", childWork: {}, spaces: null, revs: { hooks: Infinity, feedBrief: 0 }, meta: { you: { kind: "owner", admin: "yes" } }, improvement: 0 },
+  // What a host sends that says only whether there is text (quietLive), and values that are no text at all.
+  quiet: { live: { streams: { a: true, b: false, c: "words", d: 1, e: null, f: { x: 1 } }, thinking: { a: true, b: false, c: "hm", d: 1, e: null, f: { x: 1 } } } },
+  strange: { live: { streams: ["x", true], thinking: 5 } },
   detail: { chats: [chat("a")], "chat:a": { messages: [{ id: 1 }], runs: [{ id: "r1", v: 1 }] }, "run:a": { id: "r1", v: 2 }, runs: [{ id: "r1", v: 0 }, { id: "r2" }] },
 };
 const ownSets = [undefined, {}, { background: "x", appearance: { q: 1 } }];

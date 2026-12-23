@@ -113,6 +113,14 @@ export function chatDisplayEntries(
   return entries;
 }
 
+/**
+ * Where a turn's MCP App card goes among its events: just above the first thing the person said
+ * after it was shown, or -1 to stay at the turn's end with the other cards.
+ */
+export function appCardSlot(events: readonly { kind: string; at: number }[], shownAt: number): number {
+  return events.findIndex((event) => event.kind === "person" && event.at > shownAt);
+}
+
 export type RunTimelineVisibility = {
   /** Show interim assistant messages (default true). */
   updates?: boolean;

@@ -31,6 +31,7 @@ export function settingsState(state: State): State | undefined {
       ...settings, appearance: state.settings.appearance, sidebar: state.settings.sidebar, chatDisplay: state.settings.chatDisplay,
       work: state.settings.work, tools: state.settings.tools, showThinking: state.settings.showThinking, botTap: state.settings.botTap,
       completionPosition: state.settings.completionPosition, busyDelivery: state.settings.busyDelivery, inboxPinView: state.settings.inboxPinView,
+      animateReplies: state.settings.animateReplies,
     },
     nodeHost: undefined, taskLimits: undefined, replyLimits: undefined, modelHolds: undefined,
     proactive: proactive && { ...proactive, bots: Object.fromEntries(scoped.bots.flatMap(({ id }) => {

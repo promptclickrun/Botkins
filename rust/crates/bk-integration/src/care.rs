@@ -196,7 +196,8 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
             automation,
             trial,
             schedule: schedule.unwrap_or_default(),
-            log: log.unwrap_or_else(|| Arc::new(|line: &str| tracing::info!("{line}"))),
+            // "[stall]" and "[slow]" say what held the host up. A service keeps warnings only, and there it is wanted most.
+            log: log.unwrap_or_else(|| Arc::new(|line: &str| if line.starts_with('[') { tracing::warn!("{line}") } else { tracing::info!("{line}") })),
         },
     );
     ws.around_calls(Arc::new(Observe(Arc::downgrade(&care))));
@@ -429,6 +430,12 @@ mod tests {
         fn restart(&self, _restart: Restart) -> BoxFuture<std::result::Result<(), InstallError>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
+        }
+
+        // A Windows copy never installs by itself (as `updates.mjs` has it), so it says here that it is a copy that can:
+        // the waiting is the same on every system.
+        fn configure(&self, options: &mut UpdateOptions) {
+            (options.mac, options.linux) = (true, false);
         }
     }
 

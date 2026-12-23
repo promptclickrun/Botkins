@@ -4,7 +4,7 @@
 // it runs. src/features/firstRun/logic.ts keeps the stage and the first bot's transitions;
 // desktop/src/shared/guidedSetup.ts the readiness and routing decisions.
 import { type Href, router } from "expo-router";
-import { CircleAlert, RefreshCw } from "lucide-react-native";
+import { CircleAlert, QrCode, RefreshCw } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -108,6 +108,8 @@ export function Next({ hostName }: { hostName: string }) {
   const models = useModelsFor(target?.id);
   const ready = owner ? chatReadiness(providers.value, models.value) : memberReadiness(models.value, isChatModel);
   const visible = bots.filter((b) => !b.hidden).length;
+  // Setup has no menu and no way back, so a phone that was removed meanwhile is told, and can pair again.
+  const removed = link === "revoked";
   const decision = afterAccess({ status: synced ? status : link === "offline" ? "offline" : "unknown", bots: visible, canCreate: botHosts.length > 0, owner, ready: owner ? chatReadiness(providers.value, models.value) : { state: "loading" } });
   const [phase, setPhase] = useState<FirstBotPhase>({ at: "starters" });
   const view = firstBotView(phase, ready, owner, !!(models.error || providers.error));
@@ -143,7 +145,13 @@ export function Next({ hostName }: { hostName: string }) {
   if (decision.to === "wait")
     return (
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: space.xl, paddingTop: insets.top + space.huge, gap: space.lg }}>
-        {decision.offline ? (
+        {removed ? (
+          <>
+            <T variant="title1" accessibilityRole="header">Pair with {hostName} again</T>
+            <T color="muted">This phone was removed from it. Your choices are saved.</T>
+            <Button title="Pair again" icon={QrCode} size="lg" onPress={() => router.push("/pair/scan")} />
+          </>
+        ) : decision.offline ? (
           <>
             <T variant="title1" accessibilityRole="header">Reconnect to {hostName}</T>
             <T color="muted">Your choices are saved. Botkins checks for bots when the computer reconnects.</T>

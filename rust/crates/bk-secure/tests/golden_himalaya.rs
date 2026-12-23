@@ -84,14 +84,16 @@ fn arguments_paths_and_platforms_are_the_javascripts() {
         assert_eq!(json!({"read": back.read, "organize": back.organize, "send": back.send}), *case.at("back"), "case {case}");
     }
     let data = Path::new("/data");
+    // `join` uses the separators of the system it runs on, which may not be the one the answers were recorded on.
+    let flat = |text: &str| if cfg!(windows) { text.replace('\\', "/") } else { text.to_owned() };
     for case in cases(&file, "paths") {
         let path = config_path(Path::new("/@data"), case.at("person").as_str().unwrap_or(""), case.at("id").as_str().unwrap_or(""));
-        assert_eq!(json!(path.to_string_lossy().replacen("/@data", "@data", 1)), *case.at("path"), "case {case}");
+        assert_eq!(flat(&path.to_string_lossy().replacen("/@data", "@data", 1)), flat(case.at("path").as_str().unwrap_or("")), "case {case}");
     }
     for case in cases(&file, "keys") {
         let (platform, arch) = (case.at("platform").as_str().unwrap_or(""), case.at("arch").as_str().unwrap_or(""));
         assert_eq!(json!(platform_key(platform, arch)), *case.at("key"), "case {case}");
-        assert_eq!(json!(himalaya_path(data, platform).to_string_lossy()), *case.at("path"), "case {case}");
+        assert_eq!(flat(&himalaya_path(data, platform).to_string_lossy()), flat(case.at("path").as_str().unwrap_or("")), "case {case}");
     }
     let constants = &cases(&file, "builds")[0];
     assert_eq!(json!(HIMALAYA_VERSION), *constants.at("version"));
@@ -177,7 +179,9 @@ fn a_send_is_reviewed_in_full_or_refused() {
 }
 
 fn data_dir_of(case: &Value, data: &Path) -> Value {
-    let text = serde_json::to_string(case.at("server")).unwrap_or_default().replace("@data", &data.to_string_lossy());
+    // The folder goes into JSON text, where a Windows path's backslashes are written doubled.
+    let written = serde_json::to_string(&data.to_string_lossy()).unwrap_or_default();
+    let text = serde_json::to_string(case.at("server")).unwrap_or_default().replace("@data", written.trim_matches('"'));
     serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
@@ -187,7 +191,7 @@ fn the_account_a_send_goes_out_through_is_the_one_botkins_wrote() {
     let list = cases(&file, "accounts");
     assert!(list.len() >= 17);
     let held = tempfile::tempdir().expect("a folder");
-    let data: PathBuf = std::fs::canonicalize(held.path()).expect("a path");
+    let data: PathBuf = bk_base::os::realpath(held.path()).expect("a path");
     let mut found = 0;
     for case in list {
         let _ = std::fs::remove_dir_all(data.join("people"));

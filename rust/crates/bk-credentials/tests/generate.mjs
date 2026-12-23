@@ -7,12 +7,12 @@
 // { error } (the words of a refusal). Random ids and time are normalized by the scenario runners.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../../../..");
-const link = (name) => import(join(root, "mobile/link-host", name));
-const desk = (name) => import(join(root, "desktop/desktop", name));
+const link = (name) => import(pathToFileURL(join(root, "mobile/link-host", name)).href);
+const desk = (name) => import(pathToFileURL(join(root, "desktop/desktop", name)).href);
 export const out = join(here, "golden");
 mkdirSync(out, { recursive: true });
 

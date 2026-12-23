@@ -61,8 +61,11 @@ test("a phone that is away pairs, follows, calls and streams through the relay",
   const host = await startRust({ env: { BOTKINS_RELAY_URL: "http://127.0.0.1:" + port } });
   t.after(() => host.stop());
   await connected(host);
-  const { client, parts } = await away(host, until);
+  // As the phone's app asks: a reply in pieces. An older client asks for none.
+  const { client, parts } = await away(host, until, { streamAppends: true });
   t.after(() => client.stop());
+  const older = await away(host, until);
+  t.after(() => older.client.stop());
   assert.equal(client.route, "relay");
   await client.call("addBot", { name: "Ada", role: "Answers", instructions: "Answer.", color: "blue" });
   const bot = await until(() => parts.bots.find((one) => one.name === "Ada"), "the new bot through the waiting sync");
@@ -78,13 +81,18 @@ test("a phone that is away pairs, follows, calls and streams through the relay",
   await client.call("setModel", "global", null, { provider: "openai-api", model: MODEL });
   const id = await client.call("createChat", bot.id);
   client.watch([id?.id ?? id]);
+  older.client.watch([id?.id ?? id]);
   await client.call("send", id?.id ?? id, "Say many words.");
-  const seen = new Set();
+  const seen = new Set(), whole = new Set();
   await until(() => {
     // On a slow way the words come as a part of their own, in pieces.
     const text = parts["text:" + (id?.id ?? id)];
     if (text) seen.add(JSON.stringify(text).length);
-    return seen.size > 5;
+    // Without pieces they come whole, as text each time.
+    const live = older.parts.live?.streams?.[id?.id ?? id];
+    if (live !== undefined) assert.ok(words.startsWith(live), "it is the reply so far: " + JSON.stringify(live).slice(0, 80));
+    if (live) whole.add(live.length);
+    return seen.size > 5 && whole.size > 5;
   }, "words that stream", 60000);
   const last = await until(async () => (await client.call("link.messages", id?.id ?? id, 1e6, 10)).messages.at(-1)?.text === words, "the whole reply");
   assert.ok(last);

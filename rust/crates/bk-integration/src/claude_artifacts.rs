@@ -102,7 +102,7 @@ mod tests {
 
     fn world() -> World {
         let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = bk_base::os::realpath(dir.path()).unwrap();
         let ws = Workspace::open(Opening {
             dir: root.join("data"),
             version: "test".into(),
@@ -136,7 +136,7 @@ mod tests {
             std::fs::create_dir_all(&folder).unwrap();
             let path = folder.join(name);
             std::fs::write(&path, "<html></html>").unwrap();
-            path.canonicalize().unwrap()
+            bk_base::os::realpath(path).unwrap()
         }
 
         fn published(&self, title: &str, message: usize) -> Recorded {
