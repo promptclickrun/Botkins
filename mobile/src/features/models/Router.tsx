@@ -213,15 +213,16 @@ export default function Router() {
           onToggle={(v) => void save({ preferPlan: v })}
         />
       </Group>
-      {!!note && (
-        <T variant="footnote" color="warning" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
-          {note}
-        </T>
-      )}
       <Group>
         <Row title="Model pool" value={modelCountLabel(status.pool.length)} titleLines={0} chevron onPress={() => router.push("/models/router-pool")} />
         <DecisionEntryRow />
       </Group>
+      {/* An empty pool is already said beside the switch. */}
+      {!!note && status.pool.length > 0 && (
+        <T variant="footnote" color="warning" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
+          {note}
+        </T>
+      )}
       {(status.enabled || selected) && (
         <View>
           <Label>New chats</Label>

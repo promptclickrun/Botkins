@@ -43,7 +43,8 @@ export function OrchestrationRules({ rules, models, bots, supported, hostName, h
   if (!supported) return <Group title="Orchestration rules">
     <UpdateHost name={hostName ?? "this computer"} what="set orchestration rules" hostId={hostId} />
   </Group>;
-  return <>
+  // The name stays with an empty list too, so Settings' search can open More and find it.
+  return <div role="group" aria-label="Orchestration rules">
     <Group title={rules.length ? "Orchestration rules" : undefined} footer={footer} aside={add}>
       {!rules.length && <EmptyRow action={add}>No orchestration rules</EmptyRow>}
       {rules.map((rule) => {
@@ -59,7 +60,7 @@ export function OrchestrationRules({ rules, models, bots, supported, hostName, h
       })}
     </Group>
     {editing && <RuleSheet key={editing.id} draft={editing} rules={rules} models={models} bots={bots} save={save} close={() => setEditing(undefined)} />}
-  </>;
+  </div>;
 }
 
 function RuleSheet({ draft: initial, rules, models, bots, save, close }: {

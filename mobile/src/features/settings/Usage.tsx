@@ -939,7 +939,8 @@ function UsageSummary({ host }: { host?: string | null }) {
         </>
       )}
       <Group>
-        {summary?.context && <Row title="Context window" titleLines={0} subtitle={summary.context.value + " per turn · " + summary.context.note} subtitleLines={0} chevron onPress={() => openReport("context")} />}
+        {/* Nothing measured yet has no row; its place is the full report. */}
+        {summary?.context && report && contextDataStatus(asReport(report)).hasContext && <Row title="Context window" titleLines={0} subtitle={summary.context.value + " per turn · " + summary.context.note} subtitleLines={0} chevron onPress={() => openReport("context")} />}
         {summary?.cache && <Row title="Cache" titleLines={0} subtitle={summary.cache.value + " · " + summary.cache.note} subtitleLines={0} chevron onPress={() => openReport("context")} />}
         <Row title="Plans & limits" titleLines={0} subtitle={plansLine} subtitleLines={0} chevron onPress={() => router.push("/settings/limits")} />
         <Row title="Full report" titleLines={0} subtitle="Cost, models, bots and export" subtitleLines={0} chevron onPress={() => openReport()} />

@@ -18,6 +18,8 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   about: ["Your computer", "Electron", "Chromium", "Platform", "Share usage and diagnostics", "Object ID", "Device ID", "Computer's Device ID", "Energy readout", "Diagnostics"],
   global: ["Default model", "Thinking level"],
   defaults: ["Auto-compact at", "Keep newest", "Compact on resume"],
+  router: ["Use Botkins Router", "Prefer plan models", "Router effort"],
+  decision: ["Sensitivity"],
   window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color"],
   computers: [
     "Switch computer", "Computer in use", "Operate all bots in one view", "Pair a new device", "Connect a computer", "Join a team", "Set up a new Botkins",
@@ -31,7 +33,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   harness: ["Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than", "Other harnesses"],
   storage: ["Workspace size", "Clean up automatically", "Browser cache", "Clear cache"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Remove key"],
-  artifacts: ["Availability", "Artifact model"],
+  artifacts: ["Availability", "Artifact model", "Publish without asking"],
   usage: ["Context window", "Cache", "Full report"],
   teamwork: ["Bots ask each other for help"],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Send your gh token to the relay"],

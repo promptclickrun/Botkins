@@ -62,7 +62,7 @@ export function ImageGenSettings({ providerRevision, fail }: { providerRevision?
           </Button>
         }
       >
-        <Row label="Makes pictures" help={chosen ? imageProviderLine(chosen) : "Bots can't make pictures until you choose one."}>
+        <Row label="Makes pictures" help={!chosen ? "Bots can't make pictures until you choose one." : chosen.ready ? imageProviderLine(chosen) : <span className="image-gen-needs">{imageProviderLine(chosen)}</span>}>
           {(id, describedBy) => (
             <select id={id} aria-describedby={describedBy} value={status.provider ?? ""} disabled={busy} onChange={(e) => change({ provider: (e.target.value || null) as ImageProviderId | null })}>
               <option value="">None</option>

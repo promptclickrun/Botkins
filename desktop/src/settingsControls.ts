@@ -3,10 +3,10 @@
 import type { SectionId } from "./settingsLayout";
 
 export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
-  general: ["Default model", "Thinking level", "Fast mode"],
+  general: ["Default model", "Reasoning", "Thinking level", "Fast mode"],
   defaults: [
     "Backup model", "Routines model", "Subagents model", "Computer use model", "Avatar generation", "Upkeep model",
-    "Compaction model", "Auto-compact at", "Keep newest", "Compact on resume",
+    "Compaction model", "Auto-compact at", "Keep newest", "Compact on resume", "Orchestration rules",
   ],
   decision: ["Sensitivity"],
   account: ["Account", "Prerelease runtimes"],
