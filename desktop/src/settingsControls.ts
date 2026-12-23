@@ -21,7 +21,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   notifications: ["Replies", "Questions and approvals", "Routines", "Reminders", "Goal Briefing Letters", "Muted bots", "Test notification"],
   quiet: ["Silence notifications"],
   voice: ["Working sound", "Voice", "Read replies aloud", "Hold key to dictate anywhere", "Hold key", "Speed", "Find a voice by vibe", "Bot voices", "How you talk", "Azure service"],
-  people: ["Share across your bots", "Erase permanently"],
+  people: ["Share across your bots", "Delete", "Erase permanently"],
   team: ["Admin mode", "Members may share by link", "Group", "Expires", "Uses", "Name", "Isolated chats", "Find activity", "Check cadence", "Base template", "Expected check interval", "Include future bots"],
   teamwork: ["Bots ask each other for help"],
   zones: ["Home time zone", "Work time zone"],

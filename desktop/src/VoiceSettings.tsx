@@ -741,7 +741,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
                       type="button"
                       className="set-button"
                       disabled={busy || disabledLocal}
-                      aria-label={(readiness.ready ? "Use " : "Set up ") + engine.name}
+                      aria-label={readiness.ready ? "Use " + engine.name : "Set up " + engine.name + " engine"}
                       onClick={() => void selectEngine(engine.id)}
                     >
                       {readiness.ready ? "Use" : "Set up"}

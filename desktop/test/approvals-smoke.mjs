@@ -22,6 +22,10 @@ let chatId;
 try {
   const page = await home(app);
   const button = (n) => page.getByRole("button", { name: n, exact: true });
+  const openApprovals = async () => {
+    await page.getByRole("tab", { name: "Permissions", exact: true }).click();
+    await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: /^Approvals\b/ }).click();
+  };
   await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
   const imported = await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"));

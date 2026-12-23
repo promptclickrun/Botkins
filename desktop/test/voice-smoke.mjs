@@ -133,6 +133,9 @@ try {
   await expect(settings.getByRole("status", { name: "OpenAI key is saved" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Replace OpenAI key", exact: true })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Remove OpenAI key", exact: true })).toBeVisible();
+  // Removing a key asks first, and Cancel keeps it.
+  await settings.getByRole("button", { name: "Remove OpenAI key", exact: true }).click();
+  await page.getByRole("dialog", { name: "Remove the OpenAI key?" }).getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal((await voice()).providers.openai.hasKey, true);
   const pageText = await page.content();
   const inputs = await page.evaluate(() => [...document.querySelectorAll("input, textarea")].map((el) => el.value).join("\n"));

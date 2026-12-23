@@ -975,28 +975,24 @@ const REPLY_CAPS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
  */
 export function LimitSettings({ settings, replies, tasks, change, fail }: Props & { replies?: ReplyLimits; tasks?: TaskLimits }) {
   if (!replies && !tasks) return null;
-  const pick = (key: "repliesMax" | "tasksMax" | "tasksPerBot", label: string, fallback: number, choices: number[], help?: string) => {
+  const pick = (key: "repliesMax" | "tasksMax" | "tasksPerBot", fallback: number, choices: number[]) => (id: string, d?: string) => {
     const saved = settings[key];
     const caps = typeof saved === "number" && saved > 0 && !choices.includes(saved) ? [...choices, saved].sort((a, b) => a - b) : choices;
     return (
-      <Row label={label} help={help}>
-        {(id, d) => (
-          <select id={id} aria-describedby={d} value={saved ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
-            {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}
-            {fallback !== 0 && <option value={0}>Unlimited</option>}
-            {caps.map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-        )}
-      </Row>
+      <select id={id} aria-describedby={d} value={saved ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
+        {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}
+        {fallback !== 0 && <option value={0}>Unlimited</option>}
+        {caps.map((n) => (
+          <option key={n} value={n}>{n}</option>
+        ))}
+      </select>
     );
   };
   return (
     <Group title="Limits">
-      {replies && pick("repliesMax", "Replies at once", replies.defaults.repliesMax, REPLY_CAPS, "Across all chats.")}
-      {tasks && pick("tasksMax", "Tasks at once", tasks.defaults.tasksMax, TASK_CAPS)}
-      {tasks && pick("tasksPerBot", "Tasks at once per bot", tasks.defaults.tasksPerBot, TASK_CAPS)}
+      {replies && <Row label="Replies at once" help="Across all chats.">{pick("repliesMax", replies.defaults.repliesMax, REPLY_CAPS)}</Row>}
+      {tasks && <Row label="Tasks at once">{pick("tasksMax", tasks.defaults.tasksMax, TASK_CAPS)}</Row>}
+      {tasks && <Row label="Tasks at once per bot">{pick("tasksPerBot", tasks.defaults.tasksPerBot, TASK_CAPS)}</Row>}
     </Group>
   );
 }
