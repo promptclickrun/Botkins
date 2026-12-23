@@ -136,6 +136,13 @@
   outline-offset: -3px;
   border-radius: 16px;
 }
+/* A locked computer has no page to open: its arrow only keeps the buttons in line. What is wrong is said in full. */
+.host-row.locked > .set-chevron {
+  visibility: hidden;
+}
+.host-row.locked .int-line {
+  white-space: normal;
+}
 .host-row .set-control {
   position: relative;
 }

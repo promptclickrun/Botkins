@@ -98,6 +98,7 @@ import {
   InterimUpdate,
   MessageFooter,
   ReasoningUpdate,
+  RunApp,
   RunCards,
 } from "./ChatActivity";
 import { stuckSteps, updateWords } from "./shared/workStory";
@@ -166,7 +167,7 @@ import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } 
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { TodoControl, TodoPanel } from "./ChatTodos";
 import { keptLine } from "./keep";
-import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
+import { appCardSlot, chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
 import { canvasPage, clearedLabel } from "./shared/chatCanvas";
@@ -1983,7 +1984,7 @@ function ChatViewBody({
     const related = oldTaskCards.size || tucked.size ? owned.filter(({ index }) => !oldTaskCards.has(index) && !tucked.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
-    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "app" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
@@ -2092,6 +2093,15 @@ function ChatViewBody({
     }
     // Image generation mount: each picture the bot made sits where it was made, live and after, in one box keyed by its id (src/ImageGenItem.tsx).
     for (const job of run.images ?? []) events.splice(dividerSlot(events, job.at), 0, { kind: "image", at: job.at, order: 0, key: "image-" + job.id, body: <ImageGenItem key={"image-" + job.id} job={job} run={run} files={files} />, fold: null, details: null });
+    // An app shown before the person steered or answered stays above what they said. The rest go with the turn's cards.
+    const placedApps = new Set<string>();
+    for (const card of run.mcpApps ?? []) {
+      const slot = appCardSlot(events, card.at);
+      if (slot < 0) continue;
+      placedApps.add(card.id);
+      events.splice(slot, 0, { kind: "app", at: card.at, order: 0, key: "app-" + card.id, fold: null, details: null,
+        body: <RunApp run={run} card={card} openMcpApp={canShowApp ? openMcpApp : undefined} inlineAppId={inlineAppId} showTools={showTools} /> });
+    }
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -2099,7 +2109,7 @@ function ChatViewBody({
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */)
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "app" || event.kind === "image" /* Image generation mount */)
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
@@ -2142,7 +2152,7 @@ function ChatViewBody({
     ) : null;
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
+          const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "app" || event.kind === "image" /* Image generation mount */;
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{event.reply.index === lastReplyIndex && fold}{event.body}</Fragment>;
@@ -2172,6 +2182,7 @@ function ChatViewBody({
         {jobs.length > 0 && <WorkNotices jobs={jobs} open={jobOpenerFor(run.id)} requests={canSend ? requests : []} />}
         <RunCards
           run={run}
+          placedApps={placedApps}
           openMcpApp={canShowApp ? openMcpApp : undefined}
           inlineAppId={inlineAppId}
           showTools={showTools}

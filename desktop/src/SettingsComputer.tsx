@@ -4,8 +4,8 @@ import { errorText, Group } from "./SettingsRows";
 import type { State } from "./types";
 
 const api = window.botkins;
-type Link = "online" | "connecting" | "offline" | "revoked" | "idle";
-const WORDS: Record<Link, string> = { online: "Connected", connecting: "Connecting…", offline: "Can't be reached", revoked: "No longer paired", idle: "Not connected" };
+type Link = "online" | "connecting" | "offline" | "revoked" | "idle" | "locked";
+const WORDS: Record<Link, string> = { online: "Connected", connecting: "Connecting…", offline: "Can't be reached", revoked: "No longer paired", idle: "Not connected", locked: "Locked" };
 
 /** The computer Settings applies to, and whether it can be reached now. */
 export function settingsComputer({ remote }: State): { id: string; name: string; state: Link; words: string } {
@@ -27,8 +27,8 @@ export default function ComputerSwitch({ state: { remote } }: { state: State }) 
   const hosts = remote?.hosts ?? [];
   if (!hosts.length || remote?.unified) return null;
   const using = remote?.using;
-  const row = (id: string, name: string, words: string, tone: Link, Icon: typeof Monitor, on: boolean, pick: () => Promise<unknown>) => (
-    <button key={id} type="button" role="radio" aria-checked={on} className="set-row set-row-link computer-row" disabled={!!busy} onClick={() => {
+  const row = (id: string, name: string, words: string, tone: Link, Icon: typeof Monitor, on: boolean, pick: () => Promise<unknown>, disabled = false) => (
+    <button key={id} type="button" role="radio" aria-checked={on} className="set-row set-row-link computer-row" disabled={!!busy || disabled} onClick={() => {
       if (on) return;
       setBusy(id); setError("");
       void pick().catch((e) => setError(errorText(e))).finally(() => setBusy(""));
@@ -43,7 +43,7 @@ export default function ComputerSwitch({ state: { remote } }: { state: State }) 
       {row("local", remote?.localName || "This computer", "This computer", "online", Monitor, !using, () => api.useRemoteHost(null))}
       {hosts.map((host) => {
         const link = ((using?.id === host.id ? using.state : host.state) ?? "idle") as Link;
-        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, using?.id === host.id, () => api.useRemoteHost(host.id));
+        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, using?.id === host.id, () => api.useRemoteHost(host.id), link === "locked");
       })}
       {row("all", "All computers", "Every bot in one view", "online", Layers, false, () => api.setUnifiedHosts(true))}
     </div>

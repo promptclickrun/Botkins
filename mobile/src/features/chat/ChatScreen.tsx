@@ -1674,6 +1674,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     },
   }, [turnFrom, roster, turnX, home]);
 
+  const appStage = "mcp-app" + useId();
+  // A new thread opens before its chat arrives, so every hook stays above this return.
   if (!chat)
     return (
       <View style={{ flex: 1, justifyContent: "center" }}>
@@ -1751,7 +1753,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const canvasHeight = typing ? typing.transcript : null;
   const room = { top: topBar + banners, dock: canvasHeight === null ? listDock + pillRoom : 0, bottom: canvasHeight === null ? dock + pillRoom : 0 };
   const appRoom = Math.min(visibleChatHeight, Math.max(160, (canvasHeight ?? screenHeight) - room.top - room.bottom));
-  const appStage = "mcp-app" + useId();
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host

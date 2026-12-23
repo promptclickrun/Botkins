@@ -542,18 +542,22 @@ export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot,
     save: (name: string) => Promise<string>;
   }) => {
     const known = fleet(id);
+    // Its pairing can't be opened now, so there is nothing to use, rename or open until it is.
+    const locked = host?.state === "locked";
     const Icon = host?.member ? Users : host ? MonitorSmartphone : Monitor;
-    const trouble = host?.state && host.state !== "online" && host.state !== "idle" ? host.state : undefined;
+    const trouble = !locked && host?.state && host.state !== "online" && host.state !== "idle" ? host.state : undefined;
     const rename: MenuItem = { label: "Rename", icon: Pencil, run: () => setRenaming({ id, name: host?.name ?? state.remote?.localName ?? "" }) };
-    const choices = [...(unified ? [{ label: "Show only this", icon: Eye, run: () => void run(use) }] : []), rename, ...items];
+    const choices = locked ? items.filter((item) => item !== "separator") : [...(unified ? [{ label: "Show only this", icon: Eye, run: () => void run(use) }] : []), rename, ...items];
     return (
-      <div className="set-row host-row" key={id}>
+      <div className={"set-row host-row" + (locked ? " locked" : "")} key={id}>
         <span className={"host-row-glyph " + (host?.member ? "team" : "computer")} aria-hidden="true">
           <Icon size={17} />
         </span>
         <div className="set-label">
           {renaming?.id === id ? (
             renameForm(id, host?.name ?? "this computer", save)
+          ) : locked ? (
+            <span className="set-name">{name}</span>
           ) : (
             <button type="button" className="host-open" aria-label={"Open " + name} onClick={() => open(id)}>
               {name}
@@ -567,7 +571,11 @@ export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot,
         </div>
         <div className="set-control">
           {known?.badge}
-          {unified ? (
+          {locked ? (
+            <button type="button" className="set-button" disabled={busy} aria-label={"Try " + name + " again"} onClick={() => void run(() => api.setUnifiedHostIncluded(id, true))}>
+              Try again
+            </button>
+          ) : unified ? (
             included === undefined ? (
               <span className="host-in-use">
                 <Check size={15} aria-hidden="true" />
@@ -591,7 +599,7 @@ export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot,
               Use
             </button>
           )}
-          {choices.length === 1 ? (
+          {choices.length === 1 && !locked ? (
             <button type="button" className="set-button host-more-button" disabled={busy} aria-label={"Rename " + name} onClick={rename.run}>
               <Pencil size={15} aria-hidden="true" />
             </button>
@@ -614,7 +622,7 @@ export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot,
       host,
       line: [
         host.member ? "Member" + (host.team && host.team !== host.name ? " · on " + host.name : "") : "",
-        unified && !included ? "Not in the one view" : "",
+        host.state === "locked" ? "Locked. Your keychain can't open this pairing right now." : unified && !included ? "Not in the one view" : "",
         !host.member && (!host.state || host.state === "idle") ? pairedLabel(host.addedAt) : "",
       ],
       inUse: host.current,

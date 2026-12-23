@@ -16,7 +16,9 @@ export default function ProjectJobsPage() {
 function ProjectJobsContent({ project }: { project: Project }) {
   const jobsOn = useCapability("project-jobs-v1");
   // With the coordinator, work starts from the project chat: no composer here ("project-coordinator-v1").
-  const coordinated = useCapability("project-coordinator-v1") && useCapability("project-chat-v1");
+  const coordinator = useCapability("project-coordinator-v1");
+  const projectChat = useCapability("project-chat-v1");
+  const coordinated = coordinator && projectChat;
   const member = useMember();
   const chats = useChats();
   const live = useProjectLive(usePart("live"));
