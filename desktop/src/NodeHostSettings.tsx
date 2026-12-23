@@ -171,9 +171,9 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
           }
           help={node.paused ? "Requests are refused and running jobs stopped." : "Pause stops new requests and running jobs at once."}
         />
-        <Row label="Node name" help="Shown on your other computers and when they ask to do something here.">
+        <Row label="Node name" help="Shown on your other computers.">
           {(id, describedBy) => (
-            <span className="node-line">
+            <span className="set-buttons">
               <input
                 id={id}
                 aria-describedby={describedBy}
@@ -232,9 +232,9 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
           </div>
         ))}
         {usesRules && (
-          <Row label="Add allowlist rule" help="A command or path, such as git or /usr/bin/git, for one bot ID or * for any.">
+          <Row label="Add allowlist rule" help="A command or path, such as git or /usr/bin/git, for one bot ID or * for any." stacked>
             {(id, describedBy) => (
-              <span className="node-line">
+              <span className="set-buttons" style={{ justifyContent: "flex-start" }}>
                 <input
                   id={id}
                   aria-describedby={describedBy}
@@ -367,7 +367,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
                 type="button"
                 className="set-button danger"
                 disabled={busy}
-                onClick={() => void confirmed({ title: "Undo the conversion?", body: "Bots, chats, routines, memory and panels return to this computer from the backup.", confirm: "Undo" }, () => api.nodeConvertUndo({ snapshotId: activeSnapshot.id }))}
+                onClick={() => void confirmed({ title: "Undo the conversion?", body: "Bots, chats, flows, memory and panels return to this computer from the backup.", confirm: "Undo" }, () => api.nodeConvertUndo({ snapshotId: activeSnapshot.id }))}
               >
                 Undo conversion
               </button>

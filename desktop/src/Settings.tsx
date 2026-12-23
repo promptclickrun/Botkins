@@ -505,7 +505,7 @@ function Feedback() {
   );
   return (
     <Group
-      footer="Opens a public GitHub issue. Leave out anything private."
+      footer={diagnostics ? "Opens a public GitHub issue with your app version, system, Object ID and Device ID. Leave out anything private." : "Opens a public GitHub issue. Leave out anything private."}
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">

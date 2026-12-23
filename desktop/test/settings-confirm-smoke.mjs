@@ -61,7 +61,7 @@ await page.addInitScript(({ state, node, team }) => {
   state: {
     settings: { ...defaultSettings, onboarded: true, aiSharing: "allow", appearance: { ...defaultSettings.appearance, theme: "light" } },
     bots: starterBots, chats: [], requests: [], sections: [], runs: [], streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [],
-    workflows: [], workflowRuns: [], mcpServers: [], plugins: [], phones: { revision: 1 }, remote: { using: null, hosts: [], selection: 1, localName: "Sample computer" },
+    workflows: [], workflowRuns: [], mcpServers: [], plugins: [], phones: { revision: 1 }, remote: { using: null, hosts: [], selection: 1, localName: "Sample computer" }, nodeHost: node,
   },
 });
 

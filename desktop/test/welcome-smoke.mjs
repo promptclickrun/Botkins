@@ -387,7 +387,7 @@ try {
   });
   await dialog.locator("button", { hasText: "Check for updates" }).click();
   const refused = dialog.locator(".set-row", { hasText: "Updates" }).locator("small");
-  // The row says "Botkins checks GitHub Releases automatically." until the check has an answer.
+  // The row says "Checked automatically." until the check has an answer.
   await expect(refused).not.toHaveText(/automatically|Checking/, { timeout: 30000 });
   await expect(refused).toContainText("GitHub");
   assert.ok(!/Error invoking|^Error:/.test(await refused.textContent()), "the reason is said plainly: " + (await refused.textContent()));

@@ -118,7 +118,7 @@ function OwnerSettings({ state, initialView }: { state: State; initialView?: Tea
     }
   }, [state.team]);
   useEffect(() => {
-    if (!team) void api.team().then(setTeam).catch((e) => setError(errorText(e)));
+    if (!team) void api.team().then((next) => (setTeam(next), setName(next.name))).catch((e) => setError(errorText(e)));
   }, []);
   // Opens on people waiting to join, else on the people here, and then stays where it is.
   useEffect(() => {
@@ -484,7 +484,7 @@ function Invites({ team, update, run, busy }: Actions) {
           {inviteRow(shown)}
           {shown.published === false && (
             <p className="team-invite-note">
-              The code works once Use away from home is on, in Settings › Phone. The link already works on your network.
+              The code needs Use away from home, in Settings › Phone. The link already works on your network.
             </p>
           )}
         </Group>

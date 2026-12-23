@@ -402,11 +402,6 @@ p.set-status.error-text {
   font-size: calc(13px * var(--text-scale));
   font-variant-numeric: tabular-nums;
 }
-.set-about p {
-  margin: 8px 0 0 !important;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-}
 
 /* ------------------------------------------------------------ segmented control */
 /* The base .segmented rule lives in routines.css. Inside Settings, the model picker and the
