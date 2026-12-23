@@ -7,7 +7,9 @@
 //
 // A command in the background has a receipt, which is no result. That is so for one the bot put there itself, and for one
 // that a steer moved there (in a chat: a routine takes no messages while it works). Killed while it runs, the run ends as
-// interrupted and names it. Killed after its end, the run goes on and the command isn't done again.
+// interrupted and names it. Killed after its end, the run goes on and the command isn't done again. The message that steered
+// is never lost: it is in the run that read it, or it has one run of its own after the restart, for which the bot is asked
+// exactly once.
 //
 //   node once-killed.mjs [--bin-ready]        AT=<hosts at a time>  ONLY=<words of the moments to run>  TIMES=<each>
 import assert from "node:assert/strict";
@@ -35,13 +37,14 @@ const moments = [undisturbed, due(-50), due(0), due(10), due(25), due(50), due(1
 async function trial(moment, at) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-once-")));
   const file = join(root, "effects");
-  let replying = 0, beside = 0, asked = 0;
+  let replying = 0, beside = 0, asked = 0, read = 0;
   const words = (body) => JSON.stringify(body.messages.map((message) => message.content));
   const model = await startModel((text, body) => {
     // The host asks for more than the routine: a title, and a minute after a start a review that quotes the routine's words.
     if (/Reply with the title/.test(text)) return "Once";
     if (moment.job && /Send the parcel\./.test(words(body)) && !/^Date: /.test(text)) {
       asked += 1;
+      if (words(body).includes(STEER)) read += 1;
       if (words(body).includes("result=8123")) return (replying ||= Date.now()), { text: "The parcel is on its way to the person who asked for it, and nothing else is left to do today.", pace: 60 };
       if (body.messages.some((message) => message.role === "tool")) return (beside ||= Date.now()), "Noted. I am waiting for the command to finish.";
       const shell = body.tools?.map((tool) => tool.function.name).find((name) => /shell$/.test(name));
@@ -82,20 +85,27 @@ async function trial(moment, at) {
     if (moment.effect || moment.reply || moment.beside) await sleep(moment.ms);
     await host.kill();
     const before = effects(), heard = asked;
-    const saved = () => {
+    const rows = (table) => {
       const db = new DatabaseSync(join(root, "data/workspace.db"), { readOnly: true });
-      const runs = db.prepare("SELECT data FROM runs WHERE chat_id = ?").all(chat).map((row) => JSON.parse(row.data));
+      const found = db.prepare(`SELECT data FROM ${table} WHERE chat_id = ?`).all(chat).map((row) => JSON.parse(row.data));
       db.close();
-      return runs;
+      return found;
     };
+    const saved = () => rows("runs");
     // Two later looks at the schedule: it is looked at when the clock's next minute has something due, and at every start.
     host = await startRust({ folder: root });
     await sleep(moment.job === "moved" ? 8000 : 65000);
-    // A computer that is busy with ten hosts takes its time.
-    const quiet = async () => { for (const end = Date.now() + 40000; saved().some((run) => run.status === "Working") && Date.now() < end; await sleep(500)); };
-    await quiet();
     // A steer that wasn't noted as read yet is answered after the restart, in a run of its own.
     const isAdded = (run) => moment.job === "moved" && run.title === STEER;
+    const steers = () => rows("messages").filter((message) => message.role === "user" && message.text === STEER);
+    /** Whether the message is in the chat, and with the run it was meant for or in one that is over. */
+    const placed = () => moment.job !== "moved" || steers().some((message) => message.steeredRunId || saved().some((run) => isAdded(run) && run.status !== "Working"));
+    // A computer that is busy with ten hosts takes its time.
+    const quiet = async () => {
+      for (const end = Date.now() + 60000; !placed() || saved().some((run) => run.status === "Working"); await sleep(500))
+        assert.ok(Date.now() < end, moment.name + ": it doesn't come to rest: " + JSON.stringify([steers(), saved().map((run) => [run.title, run.status])]));
+    };
+    await quiet();
     const after = saved().filter((run) => !isAdded(run));
     await host.kill();
     host = await startRust({ folder: root });
@@ -103,11 +113,16 @@ async function trial(moment, at) {
     await quiet();
     const [last, added] = [saved().filter((run) => !isAdded(run)), saved().filter(isAdded)];
     const told = { moment: moment.name, effects: [before, effects()], runs: last.map((run) => run.status), detail: last.map((run) => run.detail || undefined).filter(Boolean) };
-    if (moment.job) Object.assign(told, { "asked again": asked - heard, "answered after it": added.length });
+    const messages = steers();
+    if (moment.job) Object.assign(told, { "asked again": asked - heard, "answered after it": added.map((run) => run.status) });
+    if (moment.job === "moved") Object.assign(told, { message: messages.map((message) => (message.steeredRunId ? "in the run" : "in one of its own")), read });
     console.log(JSON.stringify(told));
     // While the command runs nothing goes on by itself, and the run names the command.
-    const stays = !moment.beside && !moment.effect || (told.detail[0]?.includes("echo sent") && (moment.effect || asked - heard <= added.length));
-    const asExpected = !moment.status || (moment.status.includes(told.runs[0]) && stays);
+    const stays = !moment.beside && !moment.effect || (told.detail[0]?.includes("echo sent") && (moment.effect || told.runs[0] === "Interrupted"));
+    // The bot is asked once for a run that goes on, and once for a message that has its own.
+    const askedOnce = !moment.job || asked - heard === (told.runs[0] === "Completed" ? 1 : 0) + added.length;
+    const kept = moment.job !== "moved" || (messages.length === 1 && read > 0 && added.length === (messages[0].steeredRunId ? 0 : 1) && added.every((run) => run.status === "Completed"));
+    const asExpected = !moment.status || (moment.status.includes(told.runs[0]) && stays && askedOnce && kept);
     return { ...told, ok: effects() <= 1 && last.length === 1 && after.length === 1 && asExpected };
   } finally {
     await model.close();
