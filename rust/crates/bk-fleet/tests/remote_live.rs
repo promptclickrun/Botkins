@@ -44,6 +44,7 @@ struct Side {
     sent: Vec<(String, Vec<Value>)>,
     ended: Vec<String>,
     provider: Option<String>,
+    ai_off: bool,
 }
 
 struct Inner {
@@ -204,6 +205,9 @@ impl LiveBound for Fake {
     }
     fn live_provider(&self, _bot_id: &str) -> Option<String> {
         Some(self.world.side(self.host, |side| side.provider.clone()).unwrap_or_else(|| "gemini".to_owned()))
+    }
+    fn ai_off(&self) -> bool {
+        self.world.side(self.host, |side| side.ai_off)
     }
 }
 
@@ -704,4 +708,44 @@ async fn a_start_that_is_dropped_while_it_waits_leaves_nothing_behind() {
     assert_eq!(setup.live.waiting(), 0);
     // Its handle is spent: a start of it is refused.
     assert_eq!(refused(start_of(&setup.live, &handle)).await, PENDING_GONE);
+}
+
+#[tokio::test]
+async fn a_call_ends_when_ai_sharing_is_turned_off_on_the_other_computer_or_here() {
+    // There: the microphone is here, so this window has to close it.
+    let world = World::new();
+    let setup = live_for(&world, 5, 0);
+    let session = id_of(&call(&setup.live, "gemini", None, None).await.expect("a call"));
+    world.changed();
+    assert!(setup.ended.lock().is_empty(), "any other change leaves the call alone");
+    world.side("A", |side| side.ai_off = true);
+    world.changed();
+    assert_eq!(*setup.ended.lock(), [(session.clone(), AI_OFF_THERE.to_owned())]);
+    tick().await;
+    assert_eq!(world.ended_on("A"), std::slice::from_ref(&session), "that computer is told too");
+    assert!(setup.live.tool(&session, ASK_BOT, &json!({"request": "again"})).await.expect_err("it ended").message().contains("ended"));
+    assert_eq!(world.listeners(), 0);
+
+    // Here: the open call, one that waits for its session, and one that has only its handle.
+    let world = World::new();
+    let setup = live_for(&world, 5, 0);
+    let session = id_of(&call(&setup.live, "gemini", None, None).await.expect("a call"));
+    setup.live.end_all("off here");
+    assert_eq!(*setup.ended.lock(), [(session.clone(), "off here".to_owned())]);
+    tick().await;
+    assert_eq!(world.ended_on("A"), [session]);
+
+    let gate = world.hold_start();
+    let handle = setup.live.begin(CHAT, &BeginOptions { provider: Some("gemini".into()), azure_origin: None }).expect("bound");
+    let live = setup.live.clone();
+    let starting = tokio::spawn(async move { live.start(CHAT, &StartOptions { handle: Some(handle), ..StartOptions::default() }).await });
+    tick().await;
+    setup.live.end_all("off here");
+    gate.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), starting).await.expect("in time").expect("the task ends").expect_err("it never becomes a call");
+    let handle = setup.live.begin(CHAT, &BeginOptions { provider: Some("gemini".into()), azure_origin: None }).expect("bound");
+    setup.live.end_all("off here");
+    let late = setup.live.start(CHAT, &StartOptions { handle: Some(handle), ..StartOptions::default() }).await.expect_err("its handle is gone");
+    assert_eq!(late.message(), PENDING_GONE);
+    assert_eq!(world.listeners(), 0, "no listener is left");
 }

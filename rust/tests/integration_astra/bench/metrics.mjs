@@ -45,7 +45,7 @@ export function sampler(program, pid, engine, since = performance.now()) {
 const key = process => `${process.pid}:${process.birth}`;
 const total = (rows, field) => rows.reduce((sum, row) => sum + row[field], 0);
 
-function counterDeltas(points) {
+export function counterDeltas(points) {
   if (points.length < 2) return unavailable;
   const deltas = Object.fromEntries(counters.map(name => [name, 0]));
   for (let i = 1; i < points.length; i++) {
@@ -55,7 +55,12 @@ function counterDeltas(points) {
     if ([...previous.keys()].some(id => !next.has(id))) return unavailable;
     for (const [id, process] of next) {
       for (const name of counters) {
-        const increment = process[name] - (previous.get(id)?.[name] ?? 0);
+        const start = previous.has(id) ? previous.get(id)[name] : 0;
+        if (!numeric(start) || !numeric(process[name])) {
+          deltas[name] = unavailable;
+          continue;
+        }
+        const increment = process[name] - start;
         const delta = deltas[name] + increment;
         deltas[name] = increment >= 0 && Number.isSafeInteger(delta) ? delta : unavailable;
       }

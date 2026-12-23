@@ -65,6 +65,7 @@ struct Around {
     teamwork: Weak<bk_teamwork::Hub>,
     inbox: Weak<bk_inbox::delivery::Delivery>,
     mcp: Weak<bk_mcp::feature::McpFeature>,
+    voice: Weak<bk_voice::desk::Desk>,
 }
 
 impl PrefsNeighbours {
@@ -154,6 +155,11 @@ impl PrefsNeighbours {
 
     pub fn with_inbox(mut self, delivery: &Arc<bk_inbox::delivery::Delivery>) -> Self {
         self.around.inbox = Arc::downgrade(delivery);
+        self
+    }
+
+    pub fn with_voice(mut self, desk: &Arc<bk_voice::desk::Desk>) -> Self {
+        self.around.voice = Arc::downgrade(desk);
         self
     }
 
@@ -370,6 +376,13 @@ impl Neighbours for PrefsNeighbours {
     }
 
     fn ai_sharing_denied(&self, ws: &Arc<Workspace>) {
+        // What a person says goes on by itself in a call that is open, and a live task keeps sending the screen.
+        if let Some(desk) = self.around.voice.upgrade() {
+            tokio::spawn(async move { desk.turn_off().await });
+        }
+        if let Some(computer) = self.around.computer.upgrade() {
+            computer.settings_changed();
+        }
         let Some(engine) = self.engine.upgrade() else { return };
         for turn in ws.active.all() {
             tokio::spawn(Engine::stop(&*engine, ws, &turn.chat_id, bk_base::Map::new()));

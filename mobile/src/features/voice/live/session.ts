@@ -3,7 +3,7 @@
 import type { Calls, LiveProvider } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
 import { authorizeAI, onWithdrawal } from '@/state/aiChoice';
-import { AI_OFF_ERROR } from '../../../../link-host/ai-sharing.mjs';
+import { AI_OFF_ERROR, AI_OFF_HERE } from '../../../../link-host/ai-sharing.mjs';
 import { activeFor, visualTurn, cancelQuestion } from '@/state/assist';
 import { grantFor } from '@/device/policy';
 import { callHost, holdBackgroundLink } from "@/state/link";
@@ -21,7 +21,7 @@ import { phoneCallProblem, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
-import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, voiceSettings } from "../state";
+import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, sharingOff, voiceSettings } from "../state";
 import { stopSpeech } from "../tts";
 
 const UPDATE_APP = "Update the app to use this live voice.";
@@ -217,7 +217,10 @@ export class LiveSessionController {
     this.releaseBackgroundHold ??= holdBackgroundLink(this.options.kit.watchRtc ? "watch" : "voice");
     this.offs.push(
       useApp.subscribe(() => {
-        if (!this.ended && !this.sameComputer()) this.end("The computer is no longer connected.");
+        if (this.ended) return;
+        if (!this.sameComputer()) this.end("The computer is no longer connected.");
+        // The sound goes from this phone straight to the provider, so the computer can't stop it.
+        else if (sharingOff({ hostId })) this.end(AI_OFF_HERE);
       }),
     );
     this.update({ started: true });

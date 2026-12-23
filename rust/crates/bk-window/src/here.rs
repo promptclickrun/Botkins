@@ -589,6 +589,9 @@ mod tests {
         fn live_provider(&self, _bot_id: &str) -> Option<String> {
             None
         }
+        fn ai_off(&self) -> bool {
+            false
+        }
     }
 
     struct Fake(Arc<Setup>);

@@ -53,28 +53,69 @@ export function plan(count = 3) {
     .map(host => ({ pair: i + 1, host }))).flat();
 }
 
-const metrics = {
-  firstScreenMs: "First screen (ms)", firstTextMs: "First text (ms)",
-  screenMB: "First screen, tree (MB)", pageMB: "First screen, renderer (MB)",
-  turnCpuMs: "Turn, tree (CPU ms)", idleCpuMs: "Idle, tree (CPU ms)",
-  pageTurnCpuMs: "Turn, renderer (CPU ms)", pageIdleCpuMs: "Idle, renderer (CPU ms)",
-  nextTurnCpuMs: "Turn, Next and children (CPU ms)", nextIdleCpuMs: "Idle, Next and children (CPU ms)",
-};
+function sum(rows, field, divisor = 1) {
+  if (!rows.length) return null;
+  let total = 0;
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row[field]) || row[field] < 0) return null;
+    total += row[field];
+  }
+  return Number.isSafeInteger(total) ? total / divisor : null;
+}
 
-function totals(s) {
-  const sum = (rows, field, keep = () => true) => {
-    const values = rows.filter(keep).map(row => row[field]);
-    return values.length && values.every(Number.isFinite) ? values.reduce((a, b) => a + b, 0) / 1e6 : null;
-  };
-  const page = row => row.role === "page";
-  const engine = row => row.role === "Next" || row.role === "Next child";
-  return {
-    firstScreenMs: s.firstScreenMs, firstTextMs: s.firstTextMs,
-    screenMB: sum(s.footprint, "footprintBytes"), pageMB: sum(s.footprint, "footprintBytes", page),
-    turnCpuMs: sum(s.turn, "cpuNs"), idleCpuMs: sum(s.idle, "cpuNs"),
-    pageTurnCpuMs: sum(s.turn, "cpuNs", page), pageIdleCpuMs: sum(s.idle, "cpuNs", page),
-    nextTurnCpuMs: sum(s.turn, "cpuNs", engine), nextIdleCpuMs: sum(s.idle, "cpuNs", engine),
-  };
+// Add simultaneous charges, then find the largest sample. Next may only start
+// during the turn. Once seen, a missing process makes that sample incomplete.
+function footprints(desktop, keep) {
+  const seen = new Set();
+  const totals = {};
+  for (const phase of ["screen", "before", "stream", "after", "idle", "end"]) {
+    const rows = desktop[phase].processes.filter(keep);
+    if (!seen.size && !rows.length) continue;
+    for (const row of rows) seen.add(row.pid);
+    totals[phase] = seen.size === rows.length ? sum(rows, "footprintBytes", 1e6) : null;
+  }
+  const values = Object.values(totals);
+  totals.highest = values.length && values.every(Number.isFinite) ? Math.max(...values) : null;
+  return totals;
+}
+
+const page = p => p.role === "page";
+const groups = [
+  { id: "tree", label: "tree", keep: () => true },
+  { id: "next", label: "Next and children", keep: p => p.role === "Next" || p.role === "Next child" },
+];
+const metrics = {
+  firstScreenMs: ["First screen (ms)", s => s.firstScreenMs],
+  firstTextMs: ["First text (ms)", s => s.firstTextMs],
+  screenMB: ["First screen, tree (MB)", (_, memory) => memory.tree.screen],
+  pageMB: ["First screen, renderer (MB)", s => sum(s.footprint.filter(page), "footprintBytes", 1e6)],
+};
+for (const { id, label, keep } of groups) {
+  const name = key => id === "tree" ? key : "next" + key[0].toUpperCase() + key.slice(1);
+  for (const [key, phase, when] of [
+    ["streamMB", "stream", "During stream"], ["afterMB", "after", "After turn"],
+    ["idleEndMB", "end", "Idle end"], ["highestSampledMB", "highest", "Highest sampled footprint"],
+  ]) {
+    metrics[name(key)] = [when + ", " + label + " (MB)", (_, memory) => memory[id][phase] ?? null];
+  }
+  for (const [phase, when] of [["turn", "Turn"], ["idle", "Ten idle minutes"]]) {
+    for (const [suffix, field, unit, divisor] of [
+      ["CpuMs", "cpuNs", "CPU ms", 1e6],
+      ["ReadBytes", "readBytes", "disk read (bytes)"],
+      ["WrittenBytes", "writtenBytes", "disk written (bytes)"],
+      ["PackageIdleWakeups", "idleWakeups", "package-idle wakeups"],
+      ["InterruptWakeups", "interruptWakeups", "interrupt wakeups"],
+    ]) {
+      metrics[name(phase + suffix)] = [when + ", " + label + ", " + unit, s => sum(s[phase].filter(keep), field, divisor)];
+    }
+  }
+}
+metrics.pageTurnCpuMs = ["Turn, renderer (CPU ms)", s => sum(s.turn.filter(page), "cpuNs", 1e6)];
+metrics.pageIdleCpuMs = ["Idle, renderer (CPU ms)", s => sum(s.idle.filter(page), "cpuNs", 1e6)];
+
+function totals({ summary, desktop }) {
+  const memory = Object.fromEntries(groups.map(({ id, keep }) => [id, footprints(desktop, keep)]));
+  return byMetric(key => metrics[key][1](summary, memory));
 }
 
 function spread(values) {
@@ -117,8 +158,8 @@ export function checkTrials(trials, count, builds, check) {
   const pairs = [];
   for (let i = 0; i < trials.length; i += 2) {
     const [a, b] = trials.slice(i, i + 2);
-    const js = totals((a.host === "js" ? a : b).summary);
-    const rust = totals((a.host === "rust" ? a : b).summary);
+    const js = totals(a.host === "js" ? a : b);
+    const rust = totals(a.host === "rust" ? a : b);
     const difference = byMetric(key => js[key] === null || rust[key] === null ? null : rust[key] - js[key]);
     pairs.push({ pair: a.pair, order: [a.host, b.host], js, rust, difference });
   }
@@ -136,7 +177,7 @@ export function report(trials, result) {
     "",
     "Each trial starts a fresh Electron app with the same seeded history. First screen includes sign-in simulation, welcome bypass and reload through the first chat header. First text ends when the renderer receives the first nonempty reply fragment. It includes any history summary and excludes the final paint.",
     "",
-    "Memory is macOS physical footprint in decimal MB. CPU includes user and system time through the saved reply, then separately over ten idle minutes after ten seconds to settle. The JS main process includes its workspace. Processes that start and exit between samples can be missed. A dash means absent. Missing final counters make the affected total and spread unknown.",
+    "Memory is macOS physical footprint in decimal MB. The highest sampled footprint is the largest simultaneous total at six points from first screen to idle end. CPU, disk I/O and wakeups cover the turn through the saved reply, then ten idle minutes after ten seconds to settle. The JS main process includes its workspace. Processes that start and exit between samples can be missed. A dash means absent. Missing counters or a vanished process make the affected total and spread unknown.",
     "",
     "## Paired differences",
     "",
@@ -146,7 +187,7 @@ export function report(trials, result) {
     "| Metric | " + pairs.map(p => "Pair " + p.pair).join(" | ") + (spread ? " | Median | Range" : "") + " |",
     "|---|" + "---:|".repeat(pairs.length + (spread ? 2 : 0)),
   ];
-  for (const [key, label] of Object.entries(metrics)) {
+  for (const [key, [label]] of Object.entries(metrics)) {
     const cells = [label, ...pairs.map(p => number(p.difference[key]))];
     if (spread) {
       const s = spread[key];
@@ -163,8 +204,8 @@ export function report(trials, result) {
       number(s.maxLoad), "[" + raw + "](" + raw + ")"].join(" | ") + " |");
   }
   lines.push("", "## Processes", "",
-    "| Pair | Host | Process | PID | First screen (MB) | One turn (CPU ms) | Idle (CPU ms) |",
-    "|---:|---|---|---:|---:|---:|---:|");
+    "| Pair | Host | Process | PID | First screen (MB) | Stream (MB) | After turn (MB) | Idle end (MB) | One turn (CPU ms) | Idle (CPU ms) |",
+    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|");
   for (const { pair, host, summary: s, desktop } of trials) {
     const procs = new Map();
     for (const sample of Object.values(desktop)) for (const p of sample.processes) procs.set(p.pid, p.role);
@@ -173,7 +214,8 @@ export function report(trials, result) {
         const row = rows.find(r => r.pid === pid);
         return !row ? "—" : row[key] === null ? "unknown" : number(row[key] / 1e6);
       };
-      lines.push("| " + [pair, host, role, pid, metric(s.footprint, "footprintBytes"),
+      lines.push("| " + [pair, host, role, pid,
+        ...["screen", "stream", "after", "end"].map(phase => metric(desktop[phase].processes, "footprintBytes")),
         metric(s.turn, "cpuNs"), metric(s.idle, "cpuNs")].join(" | ") + " |");
     }
   }

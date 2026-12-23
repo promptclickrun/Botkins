@@ -644,7 +644,8 @@ pub fn assemble(dir: &Path, setting: Setting) -> Result<Assembly> {
         .with_tasks(&board.tasks)
         .with_teamwork(&board.teamwork)
         .with_inbox(&inbox.delivery)
-        .with_mcp(&mcp);
+        .with_mcp(&mcp)
+        .with_voice(&voices.desk);
     // A host with no window and an X screen (Linux, with its private desktop or a given one) has the
     // built-in browser on, unless the person turned it off (desktop/runtime.mjs `hasLinuxX11Screen`).
     let screen = ws.host.display();

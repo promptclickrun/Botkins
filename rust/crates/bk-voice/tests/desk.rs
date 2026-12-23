@@ -11,13 +11,14 @@ use std::{
     time::Duration,
 };
 
-use bk_base::{Json, Map, Result, Value, json::json};
-use bk_core::{BoxFuture, Engine, Headless, Opening, Sent, Workspace};
+use bk_base::{Json, JsonMut, Map, Result, Value, json::json};
+use bk_core::{BoxFuture, Engine, Headless, Host, Opening, Sent, Workspace, ai_sharing::AI_OFF_HERE};
 use bk_state::{Bot, Chat, Message, Run};
 use bk_voice::{
     desk::{Desk, DeskOptions, Shell, Speech, ask_bot, last_reply},
+    live::{About, LiveRequest, Preview, PreviewRequest},
     net::{Http, Request, Response, Unreachable},
-    voice::{Options, Voice},
+    voice::{Adapter, CodexAnswer, CodexHelper, CodexLive, Options, Voice},
 };
 use parking_lot::Mutex;
 use tokio::sync::watch;
@@ -398,5 +399,161 @@ async fn a_chat_that_is_gone_or_has_no_bot_cannot_start_a_call() {
     assert!(desk.start_live("nope", None).await.is_err());
     rig.ws.write().add_chat(Chat { id: "c2".into(), bot_id: "gone".into(), ..Chat::default() });
     assert_eq!(desk.start_live("c2", None).await.unwrap_err().message(), "That chat's bot is gone.");
+    desk.close().await;
+}
+
+/// The window: it keeps what it was told, and its microphone is open until it hears that its call ended.
+#[derive(Default)]
+struct Page {
+    told: Mutex<Vec<Value>>,
+}
+
+struct Shown(Arc<Page>);
+
+impl Host for Shown {
+    fn window_send(&self, channel: &str, value: Value) -> bool {
+        assert_eq!(channel, "live-voice");
+        self.0.told.lock().push(value);
+        true
+    }
+}
+
+/// A stand-in for ChatGPT's live voice, which runs in this process and hears until it is ended.
+#[derive(Default)]
+struct Codex {
+    count: AtomicUsize,
+    open: Mutex<Vec<String>>,
+    /// While set, an answer waits for it: the call is still being made.
+    hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
+}
+
+impl Codex {
+    fn answer(self: Arc<Self>, name: &'static str) -> BoxFuture<Result<CodexAnswer>> {
+        let hold = self.hold.lock().clone();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.notified().await;
+            }
+            let id = format!("{name}-{}", self.count.fetch_add(1, Ordering::SeqCst) + 1);
+            self.open.lock().push(id.clone());
+            Ok(CodexAnswer { id, sdp: "v=0\r\nanswer".to_owned() })
+        })
+    }
+}
+
+struct Helped(Arc<Codex>);
+
+impl CodexHelper for Helped {
+    fn signed_in(&self) -> bool {
+        true
+    }
+    fn refresh(&self) -> BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn voices(&self) -> BoxFuture<Result<Vec<Value>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn live(&self, _request: CodexLive) -> BoxFuture<Result<CodexAnswer>> {
+        self.0.clone().answer("codex")
+    }
+    fn preview(&self, _sdp: String, _voice: Option<String>) -> BoxFuture<Result<CodexAnswer>> {
+        self.0.clone().answer("preview")
+    }
+    fn say(&self, _id: &str, _text: &str) -> BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn end(&self, id: &str) {
+        self.0.open.lock().retain(|open| open != id);
+    }
+}
+
+/// The app's adapter: what the person chose is asked of the workspace each time.
+struct Asking(std::sync::Weak<Workspace>, Arc<dyn CodexHelper>);
+
+impl Adapter for Asking {
+    fn codex(&self) -> Option<Arc<dyn CodexHelper>> {
+        Some(self.1.clone())
+    }
+    fn permit(&self) -> Result<()> {
+        self.0.upgrade().map_or(Ok(()), |ws| ws.require_ai_sharing())
+    }
+}
+
+fn sharing(ws: &Arc<Workspace>, choice: &str) {
+    ws.write().settings_mut().put("aiSharing", json!(choice));
+}
+
+#[tokio::test]
+async fn every_open_call_and_preview_ends_when_ai_sharing_is_turned_off_and_none_starts_until_it_is_allowed() {
+    let mut rig = rig();
+    let page = Arc::new(Page::default());
+    rig.ws = Workspace::open(Opening {
+        dir: rig._tmp.path().join("shown"),
+        version: "1.2.3".into(),
+        host: Arc::new(Shown(page.clone())),
+        scrub: None,
+        closing: CancellationToken::new(),
+    })
+    .unwrap();
+    {
+        let mut state = rig.ws.write();
+        state.bots_mut().push(Bot { id: "b1".into(), name: "Pip".into(), ..Bot::default() });
+        for id in ["c1", "c2", "c3"] {
+            state.add_chat(Chat { id: id.into(), bot_id: "b1".into(), ..Chat::default() });
+        }
+    }
+    let codex = Arc::new(Codex::default());
+    let mut options = Options::new(rig._tmp.path().join("voice"), rig.http.clone());
+    options.adapter = Arc::new(Asking(Arc::downgrade(&rig.ws), Arc::new(Helped(codex.clone()))));
+    rig.voice = Voice::new(options);
+    let desk = desk(&rig, Duration::from_secs(5));
+    let through = |provider: &str, chat: &str| LiveRequest {
+        provider: Some(json!(provider)),
+        sdp: (provider == "codex").then(|| json!("v=0 offer")),
+        about: Some(About { chat_id: Some(chat.to_owned()), bot_id: Some("b1".into()), device_id: Some("phone".into()), ..About::default() }),
+        ..LiveRequest::default()
+    };
+
+    // The window's call goes straight to OpenAI, a phone's goes through ChatGPT here, and a voice is being tried out.
+    let own = desk.start_live("c1", None).await.unwrap().text("id").unwrap().to_owned();
+    let phone = rig.voice.live(through("codex", "c2")).await.unwrap().text("id").unwrap().to_owned();
+    let Preview::Webrtc { id: tried, .. } =
+        rig.voice.preview_live(PreviewRequest { provider: Some(json!("codex")), sdp: Some(json!("v=0 offer")), ..Default::default() }).await.unwrap()
+    else {
+        panic!("a preview")
+    };
+    assert_eq!(*codex.open.lock(), [phone.clone(), tried.clone()]);
+
+    let began = std::time::Instant::now();
+    sharing(&rig.ws, "deny");
+    desk.turn_off().await;
+    assert!(began.elapsed() < Duration::from_secs(2));
+    let ended = |id: &str| json!({"sessionId": id, "type": "ended", "reason": AI_OFF_HERE});
+    assert_eq!(*page.told.lock(), [ended(&own), ended(&tried)], "the window closes its own microphone; a phone's call is not the window's");
+    assert!(codex.open.lock().is_empty(), "nobody listens any more");
+    for id in [&own, &phone, &tried] {
+        assert!(rig.voice.session(id).is_none());
+    }
+    assert!(!desk.has_own_live());
+
+    // Nothing starts, and a call that was being made when the person said no is ended before anybody has it.
+    assert_eq!(desk.start_live("c1", None).await.unwrap_err().message(), AI_OFF_HERE);
+    sharing(&rig.ws, "allow");
+    let hold = Arc::new(tokio::sync::Notify::new());
+    *codex.hold.lock() = Some(hold.clone());
+    let making = tokio::spawn({
+        let (voice, request) = (rig.voice.clone(), through("codex", "c3"));
+        async move { voice.live(request).await }
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    sharing(&rig.ws, "deny");
+    desk.turn_off().await;
+    hold.notify_one();
+    assert_eq!(making.await.unwrap().unwrap_err().message(), AI_OFF_HERE);
+    assert!(codex.open.lock().is_empty());
+
+    sharing(&rig.ws, "allow");
+    let again = desk.start_live("c1", None).await.unwrap().text("id").unwrap().to_owned();
+    assert!(desk.is_own(&again));
     desk.close().await;
 }

@@ -13,6 +13,7 @@ function fake({ pair, host }) {
     const row = (role, pid, engineExecutable = false) => ({
       pid, birth: "123", role, engineExecutable, footprintBytes: 1e6,
       cpuUserNs: atMs * 1000, cpuSystemNs: pid,
+      readBytes: atMs, writtenBytes: atMs * 2, idleWakeups: atMs * 3, interruptWakeups: atMs * 4,
     });
     const processes = [row("page", 1), row("workspace", 2)];
     if (host === "rust") processes.push(row("link", 3), row("supervisor", 4), row("harness", 5), row("shell", 6));
@@ -69,13 +70,78 @@ test("missing, duplicated, reordered, mixed or inconsistent repeats cannot publi
   }
 });
 
-test("an exited engine leaves idle CPU unknown, including the aggregate", () => {
+test("paired totals include disk activity, both wakeup counters and simultaneous footprint samples", () => {
+  const trials = plan(2).map(fake);
+  for (const trial of trials.filter(t => t.host === "rust")) {
+    const { stream, after, idle, end } = trial.desktop;
+    // The child starts after send. Its counters start at zero for this turn only.
+    for (const sample of [stream, after, idle, end]) {
+      sample.processes.push({ ...sample.processes[0], pid: 8, role: "Next child" });
+    }
+    // The workspace and the engine grow at different times. Their maxima must never be added.
+    stream.processes[1].footprintBytes = 11e6;
+    after.processes.at(-1).footprintBytes = 6e6;
+    end.processes.at(-1).footprintBytes = 3e6;
+    trial.summary = summarizeDesktop(trial);
+  }
+  const result = checkTrials(trials, 2, builds, false);
+  for (const pair of result.pairs) {
+    const d = pair.difference;
+    assert.equal(pair.rust.nextTurnReadBytes, 160);
+    assert.equal(d.turnReadBytes, 4 * 30 + 80);
+    assert.equal(d.nextTurnReadBytes, 80);
+    assert.equal(d.turnWrittenBytes, 400);
+    assert.equal(d.nextTurnWrittenBytes, 160);
+    assert.equal(d.turnPackageIdleWakeups, 600);
+    assert.equal(d.nextTurnPackageIdleWakeups, 240);
+    assert.equal(d.turnInterruptWakeups, 800);
+    assert.equal(d.nextTurnInterruptWakeups, 320);
+    assert.equal(d.idleReadBytes, 5 * idleMs);
+    assert.equal(d.nextIdleReadBytes, idleMs);
+    assert.equal(d.idleWrittenBytes, 10 * idleMs);
+    assert.equal(d.nextIdleWrittenBytes, 2 * idleMs);
+    assert.equal(d.idlePackageIdleWakeups, 15 * idleMs);
+    assert.equal(d.nextIdlePackageIdleWakeups, 3 * idleMs);
+    assert.equal(d.idleInterruptWakeups, 20 * idleMs);
+    assert.equal(d.nextIdleInterruptWakeups, 4 * idleMs);
+    assert.deepEqual([d.streamMB, d.afterMB, d.idleEndMB, d.highestSampledMB], [15, 10, 7, 15]);
+    assert.deepEqual([d.nextStreamMB, d.nextAfterMB, d.nextIdleEndMB, d.nextHighestSampledMB], [1, 6, 3, 6]);
+  }
+  assert.equal(result.spread.nextIdleWrittenBytes.median, 2 * idleMs);
+  const markdown = report(trials, result);
+  assert.match(markdown, /highest sampled footprint/i);
+  assert.doesNotMatch(markdown, /\bpeak\b/i);
+  assert.match(markdown, /Next and children.*disk read/i);
+  assert.match(markdown, /tree.*interrupt wakeups/i);
+});
+
+test("the highest sampled footprint also considers pre-send and idle-start readings", () => {
+  const trials = plan(1).map(fake);
+  const rust = trials[1];
+  rust.desktop.before.processes[0].footprintBytes = 15e6;
+  rust.desktop.idle.processes.at(-1).footprintBytes = 8e6;
+  rust.summary = summarizeDesktop(rust);
+  const { pairs } = checkTrials(trials, 1, builds, false);
+  assert.equal(pairs[0].rust.highestSampledMB, 20);
+  assert.equal(pairs[0].rust.nextHighestSampledMB, 8);
+  assert.equal(pairs[0].difference.highestSampledMB, 17);
+});
+
+test("an exited engine leaves idle totals and their spreads unknown for both groups", () => {
   const rows = plan().map(fake);
   rows[3].desktop.end.processes.pop();
   rows[3].summary = summarizeDesktop(rows[3]);
   const result = checkTrials(rows, 3, builds, false);
-  assert.equal(result.pairs[1].difference.idleCpuMs, null);
-  assert.equal(result.spread.idleCpuMs, null);
+  for (const metric of ["idleCpuMs", "idleReadBytes", "idleWrittenBytes", "idlePackageIdleWakeups",
+    "idleInterruptWakeups", "idleEndMB", "highestSampledMB"]) {
+    for (const name of [metric, "next" + metric[0].toUpperCase() + metric.slice(1)]) {
+      assert.equal(result.pairs[1].js[name], null, name);
+      assert.equal(result.pairs[1].difference[name], null, name);
+      assert.equal(result.spread[name], null, name);
+    }
+  }
+  assert.equal(result.spread.nextTurnReadBytes.median, 0);
+  assert.match(report(rows, result), /unknown/);
 });
 
 test("a helper seen only while streaming has no final CPU counter", () => {
@@ -86,7 +152,24 @@ test("a helper seen only while streaming has no final CPU counter", () => {
   const result = checkTrials(rows, 2, builds, false);
   assert.equal(result.pairs[0].difference.turnCpuMs, null);
   assert.equal(result.spread.turnCpuMs, null);
+  assert.equal(result.spread.turnReadBytes, null);
+  assert.equal(result.spread.turnInterruptWakeups, null);
+  assert.equal(result.spread.nextTurnReadBytes.median, 0);
   assert.equal(result.spread.pageTurnCpuMs.median, 0);
+});
+
+test("a missing or reversed counter affects only that metric and its group", () => {
+  const rows = plan(2).map(fake);
+  rows[0].desktop.before.processes[0].readBytes = null;
+  rows[0].desktop.stream.processes[0].writtenBytes = 500;
+  rows[0].desktop.end.processes[0].idleWakeups = 0;
+  rows[0].summary = summarizeDesktop(rows[0]);
+  const { spread } = checkTrials(rows, 2, builds, false);
+  assert.equal(spread.turnReadBytes, null);
+  assert.equal(spread.turnWrittenBytes, null);
+  assert.equal(spread.idlePackageIdleWakeups, null);
+  assert.equal(spread.nextTurnReadBytes.median, 0);
+  assert.equal(spread.turnInterruptWakeups.median, 480);
 });
 
 test("the raw trials must still be present and byte identical at publication", t => {

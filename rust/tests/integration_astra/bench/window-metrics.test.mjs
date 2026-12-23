@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkSwitches, cpuBetween, desktopSampler, idleMs, processRole, quiet, summarizeDesktop } from "./window-metrics.mjs";
+import { checkSwitches, desktopSampler, idleMs, processRole, quiet, resourcesBetween, summarizeDesktop } from "./window-metrics.mjs";
 
 const row = (pid, cpuUserNs = 0, birth = "42") => ({
   pid, cpuUserNs, cpuSystemNs: 1, birth, footprintBytes: 100,
@@ -44,7 +44,7 @@ test("chat switching checks intermediate process identities even if the last sam
 test("reused PIDs do not reuse counters, and missing final counters remain unknown", () => {
   const { before, after } = result().desktop;
   after.processes = [row(11, 2, "99")];
-  assert.deepEqual(cpuBetween(before, after).map(p => p.cpuNs), [3, null]);
+  assert.deepEqual(resourcesBetween(before, after).map(p => p.cpuNs), [3, null]);
 });
 
 test("a comparison requires the full idle interval, low load, pinned engine, one reply and its history", () => {

@@ -447,13 +447,20 @@ impl Desk {
             };
             let session = self.voice.live(request).await?;
             let id = session.text("id").unwrap_or("").to_owned();
-            let mut inner = self.inner.lock();
-            match inner.entry(&id) {
-                Some(entry) => {
-                    entry.chat_id = chat.clone();
-                    entry.own = true;
+            {
+                let mut inner = self.inner.lock();
+                match inner.entry(&id) {
+                    Some(entry) => {
+                        entry.chat_id = chat.clone();
+                        entry.own = true;
+                    }
+                    None => inner.sessions.push((id.clone(), Entry::new(chat.clone(), true, None))),
                 }
-                None => inner.sessions.push((id, Entry::new(chat.clone(), true, None))),
+            }
+            // Turned off before the call was in the list: `turn_off` could not tell the window about it.
+            if let Err(off) = ws.require_ai_sharing() {
+                self.end_live(&id).await;
+                return Err(off);
             }
             Ok::<Value, Error>(session)
         }
@@ -991,6 +998,26 @@ impl Desk {
     pub async fn end_live(&self, session_id: &str) {
         self.forget(session_id).await;
         self.voice.end_live(session_id);
+    }
+
+    /// The person said that no provider gets anything more: every call and preview ends now, whoever holds it. The window
+    /// has the connection of its own calls, so it is told, and lets go of the microphone.
+    pub async fn turn_off(&self) {
+        let own: Vec<String> = {
+            let noted = self.inner.lock().sessions.iter().filter(|(_, entry)| entry.own).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+            let previews = self.voice.own_previews().into_iter().filter(|id| !noted.contains(id));
+            noted.iter().cloned().chain(previews).collect()
+        };
+        let all: Vec<String> = self.inner.lock().sessions.iter().map(|(id, _)| id.clone()).collect();
+        if let Some(ws) = self.ws.upgrade() {
+            for id in &own {
+                ws.host.window_send("live-voice", json!({"sessionId": id, "type": "ended", "reason": bk_core::ai_sharing::AI_OFF_HERE}));
+            }
+        }
+        for id in all {
+            self.end_live(&id).await;
+        }
+        self.voice.end_all_live();
     }
 
     /// Ends every live session (when the app quits).

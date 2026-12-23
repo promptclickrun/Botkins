@@ -234,6 +234,16 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Re
         spaces: Mutex::new(Value::Null),
     });
     let _ = this.windows.set(Arc::downgrade(&windows));
+    // A call in another computer's chat has its microphone here, so the person's "Don't allow" here ends it too.
+    let calls = Arc::downgrade(&windows);
+    ws.events.on(move |ws, event| {
+        if let bk_core::Event::Told { name: "settings", .. } = event
+            && ws.require_ai_sharing().is_err()
+            && let Some(windows) = calls.upgrade()
+        {
+            windows.router.live.end_all(bk_core::ai_sharing::AI_OFF_HERE);
+        }
+    });
     handlers::register(registry, Arc::downgrade(&windows));
     Ok(windows)
 }

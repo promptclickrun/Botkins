@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { loadavg } from "node:os";
-import { readSample } from "./metrics.mjs";
+import { counterDeltas, readSample, unavailable } from "./metrics.mjs";
 
 export const quiet = load => Number.isFinite(load) && load >= 0 && load < 10;
 export const idleMs = 600_000;
@@ -63,27 +63,28 @@ export function desktopSampler(sample, pinned, ids, started) {
   };
 }
 
-export function cpuBetween(before, after, during) {
+export function resourcesBetween(before, after, during) {
   assert.ok(after.atMs > before.atMs);
-  const start = new Map(before.processes.map(p => [key(p), p]));
-  const rows = after.processes.map(p => {
-    const prev = start.get(key(p));
-    if (prev) {
-      assert.equal(prev.role, p.role);
-      start.delete(key(p));
-    }
-    // The complete start sample establishes that any new child started during this interval.
-    const cpuNs = p.cpuUserNs + p.cpuSystemNs - (prev ? prev.cpuUserNs + prev.cpuSystemNs : 0);
-    assert.ok(cpuNs >= 0);
-    return { role: p.role, pid: p.pid, cpuNs };
+  const points = [before, during, after].filter(Boolean).map(({ processes }) => {
+    const rows = new Map(processes.map(p => [key(p), p]));
+    assert.equal(rows.size, processes.length, "Duplicate process in desktop sample");
+    return rows;
   });
-  // A vanished child's last counters are unknown. Do not publish a tree total in this case.
-  if (during) {
-    const seen = new Set([...before.processes, ...after.processes].map(key));
-    for (const p of during.processes) if (!seen.has(key(p))) start.set(key(p), p);
-  }
-  for (const p of start.values()) rows.push({ role: p.role, pid: p.pid, cpuNs: null });
-  return rows;
+  // Include even a child seen only mid-stream. Only a new process may start at zero.
+  const ids = new Set(points.toReversed().flatMap(point => [...point.keys()]));
+  return [...ids].map(id => {
+    const history = points.map(point => point.get(id));
+    const { role, pid } = history.find(Boolean);
+    for (const p of history) if (p) assert.equal(p.role, role);
+    const counters = counterDeltas(history.map(p => p ? [p] : []));
+    const delta = counters === unavailable ? {} : counters;
+    const known = value => Number.isSafeInteger(value) ? value : null;
+    return {
+      role, pid, cpuNs: known(delta.cpuUserNs + delta.cpuSystemNs),
+      readBytes: known(delta.readBytes), writtenBytes: known(delta.writtenBytes),
+      idleWakeups: known(delta.idleWakeups), interruptWakeups: known(delta.interruptWakeups),
+    };
+  });
 }
 
 export function summarizeDesktop(run) {
@@ -115,6 +116,6 @@ export function summarizeDesktop(run) {
     firstScreenMs: run.firstScreenMs,
     firstTextMs: run.firstTextMs,
     footprint: screen.processes.map(({ role, pid, footprintBytes }) => ({ role, pid, footprintBytes })),
-    turn: cpuBetween(before, after, stream), idle: cpuBetween(idle, end), idleMs: end.atMs - idle.atMs,
+    turn: resourcesBetween(before, after, stream), idle: resourcesBetween(idle, end), idleMs: end.atMs - idle.atMs,
   };
 }

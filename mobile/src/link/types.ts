@@ -2359,6 +2359,8 @@ export type Preferences = {
   showUpdates?: boolean;
   linkPreviews?: boolean;
   readAloud?: boolean;
+  /** Whether AI providers may receive anything from that computer. Its own window decides; missing means nobody was asked. */
+  aiSharing?: "allow" | "deny";
   /** Show routine-owned chats in the chat list (off by default; per person). */
   showRoutineChats?: boolean;
   onboarded?: boolean;
