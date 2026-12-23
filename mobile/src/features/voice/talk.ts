@@ -3,15 +3,18 @@
 // the dictation and the reading aloud chosen in Settings › Voice. Live voice, when it is on, takes
 // the button instead (full duplex; see VoiceDock.tsx).
 //
+// The bot may be working when the talk starts, and may go on for longer than one turn of it. A reply
+// that takes long is told of and said when it comes, between the person's turns, never over them; so
+// is what the bot needs on the screen (link-host/voice-call.mjs). Ending the talk never stops the bot.
+//
 // One talk at a time, app-wide. It ends when the person ends it, when nothing is said twice in a
-// row, when the bot needs an answer on the screen, or when the chat's screen closes.
+// row while the bot has nothing under way, or when the chat's screen closes.
 import { create } from "zustand";
 import { holdBackgroundLink } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { chatAccess } from "./chatAccess";
 import { canListen, type Handlers, listen, type Session } from "./dictation";
-import { askBot } from "./live/askBot";
-import { LOOK_AT_PHONE, NO_REPLY, STILL_WORKING } from "./live/askBot";
+import { type ChatCall, followChat } from "./live/askBot";
 import { isVoiceHostActive, resolveVoiceHost, sttProviderFor } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { phoneWorkingLevel, talkWorkingSound } from "./workingSound";
@@ -29,9 +32,18 @@ const NOTHING_MS = 12_000;
 const LONGEST_MS = 90_000;
 /** A recording's level (0 to 1) that counts as speech; a quiet room sits well under it. */
 const LOUD = 0.5;
+/** How long a reply is waited for before the person may speak again. It is said when it comes. */
+const REPLY_MS = 30_000;
+/** How long the talk goes on listening to nothing while the bot works. */
+const QUIET_WORK_MS = 10 * 60_000;
 
 let generation = 0;
 let session: Session | null = null;
+let work: ChatCall | null = null;
+/** What the bot has to say between the person's turns, and how listening is told of it. */
+type Update = { text: string; wanted(): boolean; said(done: boolean): void };
+let updates: Update[] = [];
+let updateCame: (() => void) | null = null;
 let releaseBackgroundHold: (() => void) | null = null;
 let releaseHostWatch: (() => void) | null = null;
 
@@ -85,6 +97,9 @@ function stopTalk() {
   releaseBackgroundHold = null;
   session?.cancel();
   session = null;
+  work?.end();
+  work = null;
+  for (const update of updates.splice(0)) update.said(false);
   void talkWorkingSound.stop();
   if (useTalk.getState().phase !== "off") stopSpeech();
 }
@@ -98,24 +113,49 @@ async function loop(chatId: string, hostId: string, initialBotId: string | undef
   // The bot reads in its own voice when it has one.
   const botId = initialBotId ?? useApp.getState().parts.chats?.find((chat) => chat.id === chatId)?.botId;
   let silent = 0;
+  let quietSince = Date.now();
+  const chat = chatAccess(chatId, hostId);
+  const { work: call } = (work = followChat(chat, {
+    aloud: true,
+    waitMs: REPLY_MS,
+    tell: (text, { wanted }) =>
+      new Promise((said) => {
+        updates.push({ text, wanted, said });
+        updateCame?.();
+      }),
+  }));
   while (alive()) {
+    const update = updates.shift();
+    if (update) {
+      const wanted = update.wanted();
+      update.said(wanted);
+      if (!wanted) continue;
+      useTalk.setState({ phase: "speaking", problem: "" });
+      await say(update.text, alive, hostId, botId);
+      silent = 0;
+      quietSince = Date.now();
+      continue;
+    }
     useTalk.setState({ phase: "listening", heard: "", level: 0, problem: "" });
     const said = await hearOnce(alive, hostId, botId);
     if (!alive()) return;
     const failed = useTalk.getState().problem;
     if (failed) return failTalk(failed);
     if (!said) {
-      // Nothing was said: once more, then the talk ends by itself.
-      if (++silent >= 2) break;
+      if (updates.length) continue;
+      // Nothing was said: once more, then the talk ends by itself. While the bot works, its answer is still to come.
+      if (chat.read()?.busy && Date.now() - quietSince < QUIET_WORK_MS) silent = 0;
+      else if (++silent >= 2) break;
       continue;
     }
     silent = 0;
+    quietSince = Date.now();
     useTalk.setState({ phase: "thinking", heard: said, level: 0 });
     // The bot works: a chime, then a quiet tick, unless the reply comes within the grace window.
     talkWorkingSound.start(phoneWorkingLevel(botId, undefined, undefined, hostId));
     let reply: string;
     try {
-      reply = await askBot(said, chatAccess(chatId, hostId));
+      reply = await call.ask(said, chat.tag);
     } finally {
       // The reply waits for the fade, so the two never overlap.
       await talkWorkingSound.stop();
@@ -123,12 +163,8 @@ async function loop(chatId: string, hostId: string, initialBotId: string | undef
     if (!alive()) return;
     if (reply.startsWith("The message didn't reach the bot")) return failTalk("That didn't reach your computer.");
     useTalk.setState({ phase: "speaking" });
-    if (reply === LOOK_AT_PHONE) {
-      // The bot asked for an approval or an answer: it is on the screen, and the talk stops for it.
-      await say("I need your answer on the screen.", alive, hostId, botId);
-      break;
-    }
-    await say(reply === NO_REPLY ? "Done." : reply === STILL_WORKING ? "I'm still working on it. The answer will be in the chat." : reply, alive, hostId, botId);
+    await say(reply, alive, hostId, botId);
+    quietSince = Date.now();
   }
   if (alive()) endTalk();
 }
@@ -148,6 +184,7 @@ function hearOnce(alive: () => boolean, hostId: string, botId?: string): Promise
       if (done) return;
       done = true;
       if (pause) clearTimeout(pause);
+      updateCame = null;
       clearTimeout(nothing);
       clearTimeout(longest);
       session = null;
@@ -192,11 +229,16 @@ function hearOnce(alive: () => boolean, hostId: string, botId?: string): Promise
       if (!spoke) session?.cancel();
     }, NOTHING_MS);
     const longest = setTimeout(() => session?.stop(), LONGEST_MS);
+    // The bot has something to say, and the person isn't speaking: it goes first, then the phone listens again.
+    updateCame = () => {
+      if (!spoke) session?.cancel();
+    };
     void listen(handlers, botId, hostId).then(
       (started) => {
         if (!started) return finish();
         if (done || !alive()) return started.cancel();
         session = started;
+        if (updates.length) updateCame?.();
       },
       () => finish(),
     );

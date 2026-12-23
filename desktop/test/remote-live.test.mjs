@@ -56,7 +56,7 @@ function world({ session = (host) => gemini("voice-" + host) } = {}) {
         if (method === "send") h.messages.push({ role: "user", text: args[1], voiceId: args[2].voiceId });
         return null;
       },
-      chat: (chatId) => (still() && chatId === CHAT ? { botId: "pip", asking: h.asking, running: [...h.running], messages: [...h.messages] } : null),
+      chat: (chatId) => (still() && chatId === CHAT ? { botId: "pip", asking: h.asking, running: [...h.running], messages: [...h.messages], delivery: h.delivery, work: workOf(h) } : null),
       follow() {},
       onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
       liveProvider: () => h.provider ?? "gemini",
@@ -68,6 +68,13 @@ function world({ session = (host) => gemini("voice-" + host) } = {}) {
     changed();
   };
   return { hosts, bind, switchTo, changed, gates, listeners };
+}
+/** The chat as remotehosts.mjs hands it over: a run that was seen and doesn't run any more is over. */
+function workOf(h) {
+  const ids = (h.seen ??= new Set());
+  for (const id of [...h.running, ...h.messages.map((m) => m.runId).filter(Boolean)]) ids.add(id);
+  const runs = [...ids].map((id) => ({ id, status: h.running.includes(id) ? "Working" : (h.ended_as ?? "Completed") }));
+  return { busy: h.running.length > 0, run: runs.find((run) => run.status === "Working"), runs, messages: [...h.messages], from: 0, asks: h.asking ? [{ id: "ask-1", kind: "permission", title: "Send it" }] : [], queued: h.queued ?? [] };
 }
 /** The provider: everything the voice is told comes through here. */
 function provider() {
@@ -111,6 +118,31 @@ test("ask_bot answers with the reply to that request only: by its voice id and r
   assert.equal(w.listeners.size, 0, "no listener is left");
 });
 
+test("a message goes by the busy setting shown in the window, and a result from before the call is told once", { timeout: 15_000 }, async () => {
+  for (const delivery of ["steer", "queue", "interrupt"]) {
+    const w = world();
+    const said = [];
+    w.hosts.A.delivery = delivery;
+    w.hosts.A.running = ["run-0"];
+    const live = remoteLive({ bind: w.bind, settleMs: 5, timeoutMs: 40, say: (id, text, about) => (said.push([id, text, about.runId]), true) });
+    const session = await call(live);
+    assert.match(await live.tool(session.id, "bot_status", {}), /is working/);
+    assert.equal(w.hosts.A.sent.filter(([method]) => method === "send").length, 0);
+    await live.tool(session.id, "ask_bot", { request: "Use green" });
+    assert.equal(w.hosts.A.sent.find(([method]) => method === "send")[1][2].delivery, delivery);
+    w.hosts.A.running = [];
+    w.hosts.A.messages.push({ role: "assistant", text: "Planned.", runId: "run-0" });
+    w.changed();
+    w.changed();
+    assert.equal(said.length, 1);
+    assert.match(said[0][1], /finished the work that was under way.*Planned\.$/);
+    assert.equal(said[0][2], "run-0");
+    await live.end(session.id);
+    assert.equal(w.hosts.A.sent.some(([method]) => method === "stop"), false, "hanging up stops nothing");
+    assert.equal(w.listeners.size, 0);
+  }
+});
+
 test("a reply never comes from position: a page that rolled past the request leaves ask_bot waiting, then 'still working'", { timeout: 15_000 }, async () => {
   const w = world();
   const live = remoteLive({ bind: w.bind, settleMs: 5, timeoutMs: 80 });
@@ -138,12 +170,12 @@ test("a switch while ask_bot waits or while the reply settles ends the call: B's
     await tick();
     const [, [, , { voiceId }]] = w.hosts.A.sent.find(([m]) => m === "send");
     if (when === "settling") {
-      // The run is over and its reply is in: the answer waits out its settle time, and the switch comes in it.
+      // The run is over and its reply isn't in yet: the answer waits for it a moment, and the switch comes in it.
       const heard = w.hosts.A.messages.find((m) => m.voiceId === voiceId);
       heard.runId = "run-1";
-      w.hosts.A.messages.push({ role: "assistant", text: SECRET_A + " settling reply", runId: "run-1" });
       w.changed();
       await new Promise((r) => setTimeout(r, 10));
+      w.hosts.A.messages.push({ role: "assistant", text: SECRET_A + " settling reply", runId: "run-1" });
     }
     // B's chat has the same id, and its own request with the same voice id and a reply.
     w.hosts.B.messages.push({ role: "user", text: "x", voiceId, runId: "run-1" }, { role: "assistant", text: SECRET_B + " reply", runId: "run-1" });

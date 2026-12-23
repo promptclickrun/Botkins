@@ -155,6 +155,10 @@ function createVoiceEnv(options: {
         return Promise.reject(new Error(`Unexpected unscoped api.${method} call`));
       },
     }),
+    watchChat: (id: string) => {
+      holds.push(`watch:${id}`);
+      return () => holds.push(`unwatch:${id}`);
+    },
     holdBackgroundLink: (reason: string) => {
       holds.push(`hold:${reason}`);
       return () => holds.push(`release:${reason}`);
@@ -209,6 +213,9 @@ function createVoiceEnv(options: {
     },
   };
 }
+
+/** This phone's own busy setting. */
+const CHAT_PREFS = { useChatPrefs: create(() => ({ busyDelivery: "steer" as "steer" | "queue" | "interrupt" })) };
 
 // ---- 1. Pure host resolution & cross-host isolation
 
@@ -521,6 +528,8 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
     "@/state/store": env.storeStub,
   });
   const chatAccessMod = phoneModule("../src/features/voice/chatAccess", {
+    "expo-crypto": { randomUUID: () => "message-1" },
+    "@/state/chatPrefs": CHAT_PREFS,
     "@/state/link": env.linkStub,
     "@/state/store": env.storeStub,
     "./state": stateMod,
@@ -529,6 +538,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const phoneVoiceStore = create(() => ({ speed: 1, liveInput: "conversation" as const }));
 
   const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+    "@/state/chatPrefs": CHAT_PREFS,
     "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
     "@/state/assist": {activeFor:()=>undefined},
     "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
@@ -620,8 +630,8 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
                 total: 2,
                 from: 0,
                 messages: [
-                  { role: "user", text: String(args[1]) },
-                  { role: "assistant", text: "All green." },
+                  { role: "user", text: String(args[1]), voiceId: (args[2] as { voiceId?: string }).voiceId, runId: "r1" },
+                  { role: "assistant", text: "All green.", runId: "r1" },
                 ],
               },
             },
@@ -641,7 +651,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   // ask_bot tool call -> sends to host B with raw chatId and finishes cleanly.
   channels[0]!.receive({
     type: "response.done",
-    response: { status: "completed", output: [{ type: "function_call", call_id: "c1", name: "ask_bot", arguments: JSON.stringify({ message: "check status" }) }] },
+    response: { status: "completed", output: [{ type: "function_call", call_id: "c1", name: "ask_bot", arguments: JSON.stringify({ message: "check the build" }) }] },
   });
   await tick(900);
   // End session -> flushes history then sends link.voice.endLive to host B (NOT primary host A!).
@@ -656,7 +666,8 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.equal(historyCall?.args[0], "chat-b");
   const sendCall = env.rpcCalls.find((c) => c.method === "send");
   assert.equal(sendCall?.args[0], "chat-b");
-  assert.equal(sendCall?.args[1], "check status");
+  assert.equal(sendCall?.args[1], "check the build");
+  assert.equal((sendCall?.args[2] as { delivery?: string }).delivery, "steer", "by this phone's own busy setting");
   const endCall = env.rpcCalls.find((c) => c.method === "link.voice.endLive");
   assert.deepEqual(endCall, { hostId: HOST_B, method: "link.voice.endLive", args: [`sess-${HOST_B}`] });
 
@@ -753,6 +764,8 @@ test("linked Talk mode on a secondary host routes STT, chat send, and TTS strict
     "@/state/store": env.storeStub,
   });
   const chatAccessMod = phoneModule("../src/features/voice/chatAccess", {
+    "expo-crypto": { randomUUID: () => "message-1" },
+    "@/state/chatPrefs": CHAT_PREFS,
     "@/state/link": env.linkStub,
     "@/state/store": env.storeStub,
     "./state": stateMod,
@@ -856,8 +869,8 @@ test("linked Talk mode on a secondary host routes STT, chat send, and TTS strict
               total: 2,
               from: 0,
               messages: [
-                { role: "user", text: "run tests" },
-                { role: "assistant", text: "All tests passed." },
+                { role: "user", text: "run tests", runId: "r1" },
+                { role: "assistant", text: "All tests passed.", runId: "r1" },
               ],
             },
           },
@@ -1011,6 +1024,8 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
     "@/state/store": env.storeStub,
   });
   const chatAccessMod = phoneModule("../src/features/voice/chatAccess", {
+    "expo-crypto": { randomUUID: () => "message-1" },
+    "@/state/chatPrefs": CHAT_PREFS,
     "@/state/link": env.linkStub,
     "@/state/store": env.storeStub,
     "./state": stateMod,
@@ -1035,6 +1050,7 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
     });
 
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+    "@/state/chatPrefs": CHAT_PREFS,
       "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
       "@/state/assist": {activeFor:()=>undefined},
       "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},
@@ -1154,6 +1170,7 @@ test("LiveSessionController startup parallelizes prefs, transport, and bounded l
       return undefined;
     });
     const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+    "@/state/chatPrefs": CHAT_PREFS,
       "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
       "@/state/assist": {activeFor:()=>undefined},
       "@/device/policy": {grantFor:()=>({allowed:true,ask:false})},

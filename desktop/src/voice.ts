@@ -2,6 +2,7 @@
 // Every provider call goes through the main process (desktop/voicedesk.mjs); keys never reach here.
 // A live session's audio goes straight between this page and the provider, as desktop/link/VOICE.md says.
 import { useEffect, useSyncExternalStore } from "react";
+import { Floor, isUpdate } from "../desktop/link/voice-call.mjs";
 import type { DeskLiveSession, DeskVoiceSettings, LiveProvider, LiveVoiceEvent } from "./types";
 import { liveInputMode, MicGate, RELEASE_TAIL_MS, type InputMode } from "./liveInput";
 import { formatGeminiCloseError, GeminiLiveSession, openAiManualTurn, usesOpenAiRealtimeClientEvents } from "./liveProtocol";
@@ -802,6 +803,11 @@ class LiveCall {
   private lastElevenReply?: string;
   /** OpenAI: the voice is asked to answer a tool's output or a later message only once it is quiet. */
   private responses: ResponseQueue | null = null;
+  /** Gemini and ElevenLabs would say it at once: their updates wait here until nobody speaks. */
+  private floor = new Floor();
+  /** The turn whose written reply the voice was just given to say, then the same once it is about to say it. */
+  private telling?: string;
+  private reading?: string;
   private offWorking: (() => void) | null = null;
 
   /** The bot's own working sound level; the shared one is read when it has none. */
@@ -839,9 +845,19 @@ class LiveCall {
   }
   /** Codex records both speakers in the host. Other providers report their words from here. */
   heard(role: "user" | "assistant", text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean }) {
+    // The app's own words to the voice, written down by a provider as the person's.
+    if (role === "user" && isUpdate(text)) return;
+    let runId: string | undefined;
+    if (role === "user") {
+      this.floor.person(!final);
+      this.telling = this.reading = undefined;
+    } else if (text && this.reading) {
+      runId = this.reading;
+      this.reading = undefined;
+    }
     this.caption(role, text, final, !!options?.replace || !!options?.started);
     if (this.state.provider !== "codex" && this.session && !this.ended) {
-      void api.liveVoiceTranscript(this.session.id, text, final, { role, ...options }).catch(e => this.update({ error: voiceError(e) }));
+      void api.liveVoiceTranscript(this.session.id, text, final, { role, ...options, ...(runId && { runId }) }).catch(e => this.update({ error: voiceError(e) }));
     }
   }
   /** Each side's words so far in its current turn; a new turn starts a new line. */
@@ -897,6 +913,8 @@ class LiveCall {
     const out = levelOf(this.outAnalyser);
     const bot = out > 0.02 || !!this.player?.playing;
     this.gate.level(out);
+    this.floor.voice(bot || this.tools > 0);
+    if (mic > 0.06 && !bot) this.floor.noise();
     if (!this.pc) this.gate.playing(bot);
     const speaking = bot ? "bot" : mic > 0.06 ? "you" : null;
     const level = Math.round((bot ? Math.max(out, 0.15) : mic) * 20) / 20;
@@ -965,7 +983,7 @@ class LiveCall {
     this.off = api.onLiveVoice((event: LiveVoiceEvent) => {
       if (event.sessionId !== this.session?.id) return;
       if (event.type === "say") {
-        if (!codex) this.later(event.text, (message) => channel.readyState === "open" && channel.send(JSON.stringify(message)));
+        if (!codex) this.later(event.text, event.runId, (message) => channel.readyState === "open" && channel.send(JSON.stringify(message)));
       } else if (event.type === "transcript") {
         // Codex's words are written in the main process; the page shows them as the live caption.
         if (codex) this.caption(event.role, event.text, event.final, "started" in event && event.started === true);
@@ -989,6 +1007,10 @@ class LiveCall {
     const codex = this.state.provider === "codex";
     // Codex runs its own tool calls and later messages: only the page's OpenAI sessions queue here.
     const responses = codex ? null : this.responsesFor(send);
+    if (event.type === "response.created" && this.telling) {
+      this.reading = this.telling;
+      this.telling = undefined;
+    }
     responses?.event(event);
     switch (event.type) {
       case "session.created":
@@ -1065,18 +1087,24 @@ class LiveCall {
   }
 
   /**
-   * Words for the voice to say outside a tool call: the bot's answer to a request that outlasted
-   * its call (the bot stopped for an approval, or worked for a long time). They go into the
-   * conversation in the provider's own way. `send` is how this session sends JSON to its provider.
+   * Words for the voice to say outside a tool call: a result, or what the bot needs from the person.
+   * They go into the conversation in the provider's own way, and are said when nobody is speaking.
+   * `send` is how this session sends JSON to its provider.
    */
-  later(text: string, send: (message: Record<string, unknown>) => void) {
+  later(text: string, runId: string | undefined, send: (message: Record<string, unknown>) => void) {
     if (this.ended || !this.session) return;
     const kind = this.session.kind;
     if (kind === "webrtc" || kind === "openai-ws") {
       // Never over the voice: it says this once it has finished what it is saying.
+      this.telling = runId;
       this.responsesFor(send).respond([{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } }]);
-    } else if (kind === "gemini-ws") send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } });
-    else if (kind === "elevenlabs-ws") send({ type: "user_message", text });
+    } else if (kind === "gemini-ws" || kind === "elevenlabs-ws")
+      void this.floor.say(() => {
+        if (this.ended) return false;
+        this.reading = runId;
+        send(kind === "gemini-ws" ? { clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } } : { type: "user_message", text });
+        return true;
+      });
   }
 
   // ── The socket kinds: "openai-ws", "gemini-ws", "elevenlabs-ws" ──
@@ -1122,7 +1150,7 @@ class LiveCall {
     this.ws = ws;
     this.off = api.onLiveVoice((event: LiveVoiceEvent) => {
       if (event.sessionId !== session.id) return;
-      if (event.type === "say") this.later(event.text, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
+      if (event.type === "say") this.later(event.text, event.runId, (message) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)));
       // The call ended here (another computer's call, after a switch): close the microphone and the socket now.
       else if (event.type === "ended") event.reason ? this.fail(new Error(event.reason)) : this.end();
     });
@@ -1390,6 +1418,7 @@ class LiveCall {
     this.geminiSession?.reset();
     this.geminiSession = null;
     window.clearInterval(this.timer);
+    this.floor.end();
     if (this.quietTimer !== null) window.clearTimeout(this.quietTimer);
     this.offWorking?.();
     this.offWorking = null;

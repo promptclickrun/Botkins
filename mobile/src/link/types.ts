@@ -4091,7 +4091,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   removeJobWorktree(chatId: string): void;
   startJobTurn(chatId: string): void;
   /** While the chat works, `delivery` picks "steer" (default), "queue", or "interrupt" (stops the active reply and sends right away). */
-  recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string }): void;
+  recordVoiceLine(chatId: string, id: string, text: string, final: boolean, options?: { role: "assistant"; sessionId: string; afterVoiceId?: string; runId?: string }): void;
   send(chatId: string, text: string, options?: { clientMessageId?: string; promptTags?: string[]; voiceId?: string; notify?: false; quote?: string; mentions?: MentionInput[]; attachments?: { name: string; path: string }[]; delivery?: "steer" | "queue" | "interrupt"; agent?: { botId: string; model?: ModelChoice }; tz?: string; location?: MessageLocation }): void;
   mentionables(chatId: string | undefined, botId?: string): Mentionables;
   /** Sets or clears ("people-avatars-v1") the caller's own picture: a 256 × 256 JPEG data URL, or null. Answers what is kept. */
@@ -4850,7 +4850,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
    * when Location is on in Device access. The computer adds the chat so far and what its app knows
    * (`backend.liveContext({ chatId, botId })` → `{ userName?, identity?, user? }`, each a string).
    */
-  "link.voice.live"(input: { chatId: string; botId: string; provider?: LiveProvider; sdp?: string; context?: LiveContext }): LiveSession & { tools: LiveTool[] };
+  "link.voice.live"(input: { chatId: string; botId: string; provider?: LiveProvider; sdp?: string; context?: LiveContext; call?: true; delivery?: "steer" | "queue" | "interrupt" }): LiveSession & { tools: LiveTool[] };
   "link.voice.endLive"(id: string): void;
   /** Previews a live voice ("live-voice-preview-v1"): base64 audio for Gemini/OpenAI/ElevenLabs, or a short recv-only WebRTC session for Codex (`{ id, say }` to speak, `{ id, stop: true }` to close). */
   "link.voice.previewLive"(input: {

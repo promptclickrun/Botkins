@@ -1238,6 +1238,10 @@ export class Voice {
    * `about` ({ chatId?, botId?, botName? }) says whom the voice speaks for. It is handed to the Codex
    * helper, which answers the voice's tool call itself (the call arrives at the app, not at the caller).
    */
+  /** The provider a session asked for this way would be with, or null when none is chosen. */
+  liveProvider({ provider, override } = {}) {
+    return effectiveLive(this.data.live, override, provider).provider ?? null;
+  }
   async live({ provider, sdp, instructions, voice, tools, firstMessage, about, override } = {}) {
     this.permit();
     // `override` is a bot's own live voice (cleanBotVoice(bot.voice)?.live); a provider named by the caller comes first.
@@ -1383,7 +1387,7 @@ export class Voice {
     let answer;
     try {
       const short = (value) => (typeof value === "string" && value.length <= 200 ? value : undefined);
-      answer = await codex.live({ sdp, voice, instructions, tools, chatId: short(about?.chatId), botId: short(about?.botId), botName: short(about?.botName), ...(about?.author && { author: about.author }) });
+      answer = await codex.live({ sdp, voice, instructions, tools, chatId: short(about?.chatId), botId: short(about?.botId), botName: short(about?.botName), ...(about?.author && { author: about.author }), ...(about?.delivery && { delivery: about.delivery }) });
     } catch (error) {
       if (error instanceof Failure) throw error;
       this.log("voice: Codex live failed");

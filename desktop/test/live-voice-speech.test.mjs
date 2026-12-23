@@ -1,11 +1,11 @@
 // Live voice must say every reply, and never be cut off by the bot's own work: a tool's answer that
 // comes while the voice talks waits for it (src/shared/realtimeResponses.ts), the working sound is
 // never taken for the person talking over the voice (MicGate.hold), and the reply the bot wrote is
-// found on every harness's transcript shape (desktop/voicedesk.mjs lastReply, followChildren).
+// found on every harness's transcript shape (link/voice-call.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { lastReply, VoiceDesk } from "../desktop/voicedesk.mjs";
+import { VoiceDesk } from "../desktop/voicedesk.mjs";
 
 const { ResponseQueue } = await import("../src/shared/realtimeResponses.ts");
 const { MicGate, BARGE_IN } = await import("../src/liveInput.ts");
@@ -26,21 +26,6 @@ const SHAPES = {
   "the answer left as an update": [user("r1"), said("Let me check.", "r1", { interim: true }), said("Tuesday.", "r1", { interim: true })],
 };
 
-for (const [name, messages] of Object.entries(SHAPES)) {
-  test("lastReply finds the bot's reply: " + name, () => {
-    const found = lastReply(messages, "r1");
-    assert.ok(found, "a reply is found");
-    assert.equal(found.text, messages.findLast((m) => m.role === "assistant" && !m.interim)?.text ?? "Tuesday.");
-  });
-}
-
-test("lastReply keeps to the request's run, and never takes the voice's own transcript line", () => {
-  const messages = [user("r1"), said("Tuesday.", "r1"), { role: "assistant", text: "It was Tuesday.", voiceId: "s:assistant-1" }, said("Other chat turn.", "r2")];
-  assert.equal(lastReply(messages, "r1").text, "Tuesday.");
-  assert.equal(lastReply(messages, "r3"), null);
-  assert.equal(lastReply([user("r1"), said("Draft.", "r1", { interim: true })], "r1", { updates: false }), null);
-});
-
 /** A workspace whose turns end by hand: the bot replies in the shape a test gives. */
 function workspace() {
   const chat = { id: "chat-1", botId: "bot-1", messages: [] };
@@ -51,7 +36,7 @@ function workspace() {
     interactions: { snapshot: () => [] },
     state: { bots: [{ id: "bot-1", name: "Pip" }], chats: [chat], runs: [] },
     chat: () => chat,
-    send(chatId, text, { voiceId } = {}) {
+    submit(chatId, text, { voiceId } = {}) {
       const run = { id: "run-" + (ws.state.runs.length + 1), chatId, status: "Working", detail: "" };
       ws.state.runs.unshift(run);
       chat.messages.push({ role: "user", text, runId: run.id, voiceId });
@@ -81,6 +66,20 @@ function workspace() {
   return { ws, chat, turns };
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+for (const [name, messages] of Object.entries(SHAPES)) {
+  test("the voice gets the bot's reply: " + name, async () => {
+    const { ws, chat, turns } = workspace();
+    const desk = new VoiceDesk({ voice: () => null, workspace: () => ws });
+    desk.noteSession("s1", { chatId: "chat-1" });
+    const answer = desk.liveTool("s1", "ask_bot", { request: "When were the roses watered?" });
+    await tick();
+    // The voice's own line, and another turn's reply, are never taken for it.
+    chat.messages.push({ role: "assistant", text: "It was Friday.", voiceId: "s:assistant-1" }, { role: "assistant", text: "Other chat turn.", runId: "r2" });
+    turns[0].end(messages.slice(1).map(({ text, interim }) => ({ text, ...(interim && { interim }) })));
+    assert.equal(await answer, messages.findLast((m) => m.role === "assistant" && !m.interim)?.text ?? "Tuesday.");
+  });
+}
 
 test("a reply the harness left as an update is still said, not 'the bot didn't answer'", async () => {
   const { ws, turns } = workspace();
