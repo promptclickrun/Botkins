@@ -17,6 +17,7 @@ import {
   draftFromHook,
   draftProblem,
   type Hook,
+  HOOK_EVENT_INFO,
   HOOK_STARTERS,
   hookInput,
   hookListingBadge,
@@ -301,7 +302,8 @@ test("the editor hides conditions for other events, tests the saved hook and con
   // The event in use says what it is. Opening it lists the others, each with its about text.
   const when = () => find("Row").find((row) => row.props.title === "When it runs");
   assert.equal(when()?.props.value, "After a tool runs");
-  assert.match(when()?.props.subtitle ?? "", /\w/);
+  const about = HOOK_EVENT_INFO.find((info) => info.id === "postToolUse")!.about;
+  assert.ok(textOf(page.root.root as never).includes(about));
   assert.equal(find("Row").some((row) => row.props.title === "Bot finishes"), false);
   await act(async () => when()!.props.onPress());
   const finishes = find("Row").find((row) => row.props.title === "Bot finishes");

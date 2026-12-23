@@ -1,4 +1,4 @@
-// Settings › Permissions › Bot access: what bots may reach, one row a subject (Bots, Routines, Spaces,
+// Settings › Permissions › Bot access: what bots may reach, one row a subject (Bots, Flows, Spaces,
 // Recipients, Verification codes), then Device simulators.
 import { router } from "expo-router";
 import { Bot, CalendarClock, KeyRound, Layers, MailCheck, Smartphone } from "lucide-react-native";
@@ -65,7 +65,7 @@ export default function Access() {
         <Group>
           <View style={{ padding: 14 }}>
             <T variant="subhead" color="muted">
-              Update the app on your computer to manage routines, Spaces, recipients and verification codes here.
+              Update the app on your computer to manage flows, Spaces, recipients and verification codes here.
             </T>
           </View>
         </Group>
@@ -80,7 +80,7 @@ export default function Access() {
               leading={<IconTile icon={ICONS[row.id]} color={brand.honey} />}
               title={TITLES[row.id]}
               subtitle={row.subtitle}
-              value={String(row.count)}
+              value={/^No /.test(row.subtitle ?? "") || row.subtitle?.startsWith(row.count + " ") ? undefined : String(row.count)}
               chevron
               onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: row.id } })}
             />

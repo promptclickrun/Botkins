@@ -57,7 +57,7 @@ export default function PermissionsScope() {
     setBusyId("");
   };
 
-  const title = detail?.name ?? (kind === "routine" ? "Routine" : "Space");
+  const title = detail?.name ?? (kind === "routine" ? "Flow" : "Space");
   const subtitle =
     kind === "routine"
       ? `It can do less than ${detail && "botName" in detail ? detail.botName : "its bot"}, never more.`

@@ -1,5 +1,5 @@
 // The pages under Settings › Permissions › Bot access:
-// Bots (project access + tools), Routines, Spaces, Recipients (owner-gated), Verification codes (owner-gated,
+// Bots (project access + tools), Flows, Spaces, Recipients (owner-gated), Verification codes (owner-gated,
 // zero digits) and Device simulators.
 import { router, useLocalSearchParams } from "expo-router";
 import { CalendarClock, KeyRound, Layers, ShieldCheck, ShieldOff } from "lucide-react-native";
@@ -30,7 +30,7 @@ type SectionKey = PermissionsSectionId | "computer";
 
 export const TITLES: Record<SectionKey, string> = {
   bots: "Bots",
-  routines: "Routines",
+  routines: "Flows",
   spaces: "Spaces",
   recipients: "Recipients",
   codes: "Verification codes",
@@ -267,7 +267,7 @@ function SectionBody({ section }: { section: SectionKey }) {
 
   if (section === "routines") {
     return (
-      <Page title="Routines" refreshing={refreshing} onRefresh={reload}>
+      <Page title={TITLES.routines} refreshing={refreshing} onRefresh={reload}>
         {routines === null ? (
           <Skeleton rows={4} />
         ) : !routines.length ? (
