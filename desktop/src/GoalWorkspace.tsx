@@ -273,8 +273,8 @@ export default function GoalWorkspace({
 
   // Not said again when the letter above it says the same.
   const studyStep = study?.nextStep && study.nextStep !== activeBrief?.nextStep ? study.nextStep : undefined;
-  // Where a first entry can be added, the field says so by itself.
   const progressTotal = detail?.progress?.total ?? goal.progressCount ?? 0;
+  // Where a first entry can be added, the field says so by itself.
   const canAddHere = canEdit && supportsWorkspaces;
 
   return (
