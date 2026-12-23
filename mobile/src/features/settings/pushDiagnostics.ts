@@ -4,6 +4,7 @@ import type { LinkState, Pairing } from "@/link/client";
 import { activeSettingsHostId } from "@/state/unified";
 import type { PushKeyDiagnostics, PushKeyDiagnosticAccount, WidgetSealedOutcome } from "../../../modules/botkins-activity";
 import type { PushKeyDiagnosticExpected } from "@/state/pushKeys";
+import type { VoiceTraceEntry } from "@/features/voice/live/trace";
 
 export type DiagnosticsPoolEntry = {
   pairing: Pairing;
@@ -221,6 +222,14 @@ export function diagnosticVerdict(report: PushDiagnosticReport): { value: string
 }
 
 /** Redacted JSON export of a diagnostic run (never includes raw keys or sealed blobs). */
-export function serializePushDiagnosticReport(report: PushDiagnosticReport): string {
-  return JSON.stringify(report, null, 2);
+/** `voice`: the steps of the last live voice calls (names, times and numbers, never what was said). */
+export function serializePushDiagnosticReport(report: PushDiagnosticReport, voice?: readonly VoiceTraceEntry[]): string {
+  return JSON.stringify(voice?.length ? { ...report, voice } : report, null, 2);
+}
+
+/** One line about the recorded steps, for the page. */
+export function voiceTraceSummary(voice: readonly VoiceTraceEntry[]): string {
+  const last = voice.at(-1);
+  if (!last) return "Nothing recorded since the app started. Make a call, then share this page.";
+  return `${voice.length} steps recorded, the last at ${new Date(last.at).toLocaleTimeString()} (${last.event}). Share includes them, never what was said.`;
 }

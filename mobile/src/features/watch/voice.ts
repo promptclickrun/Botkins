@@ -110,8 +110,10 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
   });
   controller = next;
   let started = false;
+  let working = false;
   function publish(state: LiveSessionState) {
     if (attempt !== generation) return;
+    if (!!state.working !== working) watchEndpoint.setWorking?.((working = !!state.working));
     if (state.status === "ended") controller = null;
     update({
       status: started || state.status === "ended" ? liveWireStatus(state.status) : STARTING,
@@ -120,6 +122,7 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
       muted: state.muted,
       push: state.input === "push",
       level: state.level,
+      working: state.status !== "ended" && !!state.working,
       ...(state.problem ? { problem: state.problem } : { problem: undefined }),
     });
   }
@@ -151,5 +154,5 @@ export function endWatchVoice(reason?: string) {
   generation += 1;
   controller?.end(reason);
   controller = null;
-  update({ status: wireStatus("offline"), muted: false, push: false, level: 0, sessionId: undefined, chatId: undefined, ...(reason ? { problem: reason } : { problem: undefined }) });
+  update({ status: wireStatus("offline"), muted: false, push: false, working: false, level: 0, sessionId: undefined, chatId: undefined, ...(reason ? { problem: reason } : { problem: undefined }) });
 }

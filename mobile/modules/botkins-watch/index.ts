@@ -16,6 +16,7 @@ type Native = {
   voiceEnded(sessionId: string, reason: string | null): Promise<void>;
   play(sessionId: string, pcm16: string): void;
   flush(sessionId: string): void;
+  voiceWorking?(sessionId: string, working: boolean): void;
   rtcStart(sessionId: string): Promise<string>;
   rtcAnswer(sessionId: string, sdp: string): Promise<void>;
   rtcSend(sessionId: string, message: string): void;
@@ -27,6 +28,8 @@ type Native = {
   addListener(name: "reachability", listener: (event: WatchReachability) => void): EventSubscription;
   addListener(name: "output", listener: (event: { sessionId: string; level: number }) => void): EventSubscription;
   addListener(name: "interrupted", listener: (event: { sessionId: string; began: boolean; failed?: boolean; problem?: string }) => void): EventSubscription;
+  /** A step of the call on the iPhone or the Watch: a fixed name and a number, never content. */
+  addListener(name: "trace", listener: (event: { sessionId: string; event: string; value?: number; age?: number }) => void): EventSubscription;
   addListener(name: "rtcMessage", listener: (event: { sessionId: string; message: string }) => void): EventSubscription;
   addListener(name: "rtcState", listener: (event: { sessionId: string; state: "open" | "connected" | "failed" | "closed" }) => void): EventSubscription;
   addListener(name: "rtcLevel", listener: (event: { sessionId: string; mic: number; output: number }) => void): EventSubscription;

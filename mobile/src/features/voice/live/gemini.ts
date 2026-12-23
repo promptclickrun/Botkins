@@ -31,6 +31,9 @@ export class GeminiTransport extends LiveBase {
   private socket: SocketLike | null = null;
   private subscriptions: { remove(): void }[] = [];
   private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
+  protected override soundLost() {
+    this.talking.level(0);
+  }
   private turn = 0;
   private youOpen = false;
   private confirmedInput = "";
@@ -186,6 +189,7 @@ export class GeminiTransport extends LiveBase {
         if (!sound) continue;
         this.generating = true;
         if (this.cutting) continue;
+        this.voiceBegan();
         this.gate.queued(pcmMs(sound, this.session.output.sampleRate));
         this.audio.play(sound);
       }
@@ -248,6 +252,7 @@ export class GeminiTransport extends LiveBase {
 
   interrupt() {
     if (this.ended) return;
+    this.dropUnspoken();
     // Gemini has no call to stop a turn; what is left of it is dropped here until it says it stopped.
     this.cutting = this.generating;
     this.audio.flush();
@@ -269,6 +274,7 @@ export class GeminiTransport extends LiveBase {
       if (!this.send({ realtimeInput: { activityStart: {} } })) return;
       this.activityOpen = true;
     }
+    this.dropUnspoken();
     this.gate.press();
     this.setStatus("listening");
   }
