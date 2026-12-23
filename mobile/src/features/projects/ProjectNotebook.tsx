@@ -3,7 +3,7 @@
 // pages beside the notes suggested for them. It reads when shown and after each write; it never polls.
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { BookOpen, Ellipsis, NotebookPen, Plus, RotateCw, Search, X } from "lucide-react-native";
+import { BookOpen, Ellipsis, Plus, RotateCw, Search, X } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Linking, TextInput, View } from "react-native";
 import { editPage, openPage } from "@/features/wiki/nav";
@@ -12,7 +12,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { clockTime } from "@/state/time";
 import { parseScopedId, scopeId } from "@/state/unified";
-import { Badge, BotAvatar, Button, EmptyState, Field, Group, HoldMenu, IconButton, Label, radius, Row, Segmented, Skeleton, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { Badge, BotAvatar, Button, EmptyState, Field, Group, HoldMenu, IconButton, Label, More, radius, Row, Segmented, Skeleton, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import {
   appendNotes,
   authorsIn,
@@ -200,14 +200,14 @@ export function ProjectNotebook({ project, bots, active }: { project: Project; b
 
       {!showing ? (
         failed ? (
-          <EmptyState title="Couldn't read the notebook" action="Try again" onAction={reload} />
+          <EmptyState title="Couldn't read the notes" action="Try again" onAction={reload} />
         ) : (
           <Skeleton rows={4} avatar={28} lines={2} />
         )
       ) : view === "overview" ? (
-        <Overview page={showing} filtered={filtering(filters)} handlers={handlers} add={startNote} journal={() => setView("journal")} />
+        <Overview page={showing} filtered={filtering(filters)} handlers={handlers} journal={() => setView("journal")} />
       ) : view === "journal" ? (
-        <Journal page={showing} filtered={filtering(filters)} handlers={handlers} add={startNote} />
+        <Journal page={showing} filtered={filtering(filters)} handlers={handlers} />
       ) : (
         <WikiView page={showing} wikiHere={wikiHere} creating={creating} writable={active} create={() => void createWiki()} handlers={handlers} add={startNote} />
       )}
@@ -238,14 +238,14 @@ function SearchField({ value, onChange, onSubmit }: { value: string; onChange: (
         value={value}
         onChangeText={onChange}
         onSubmitEditing={onSubmit}
-        placeholder="Search notebook"
+        placeholder="Search"
         placeholderTextColor={colors.faint}
         keyboardAppearance={dark ? "dark" : "light"}
         selectionColor={colors.accent}
         autoCorrect={false}
         returnKeyType="search"
         maxFontSizeMultiplier={1.3}
-        accessibilityLabel="Search notebook"
+        accessibilityLabel="Search notes"
         accessibilityHint="Finds notes by text, author, task, branch, pull request or topic"
         style={[type.callout, { flex: 1, minWidth: 0, color: colors.ink, paddingVertical: 0, height: control.field }]}
       />
@@ -318,7 +318,8 @@ function NoteComposer({ composer, saving, writable, change, save, cancel }: { co
       <T variant="headline" accessibilityRole="header">{editing ? "Edit note" : "Add note"}</T>
       {!!editing && <T variant="footnote" color="muted">The edit replaces the note. The earlier version stays in its history.</T>}
       <Segmented options={KIND_CHOICES} value={draft.kind} onChange={(kind) => set({ kind })} />
-      <Field label="Note" area autoFocus value={draft.text} onChangeText={(text) => set({ text })} maxLength={NOTE_MAX} hint={draft.text.length + " of " + NOTE_MAX} error={error} />
+      <Field label="Note" area autoFocus value={draft.text} onChangeText={(text) => set({ text })} maxLength={NOTE_MAX} hint={NOTE_MAX - draft.text.length < 100 ? NOTE_MAX - draft.text.length + " left" : undefined} error={error} />
+      <More open={!!(draft.topic || draft.branch || draft.pr || draft.commit || draft.artifact || draft.suggestWiki)}>
       <Field label="Topic" placeholder="Route map" value={draft.topic} onChangeText={(topic) => set({ topic })} maxLength={TOPIC_MAX} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
         <Field label="Branch" mono autoCapitalize="none" autoCorrect={false} value={draft.branch} onChangeText={(branch) => set({ branch })} containerStyle={{ flexGrow: 1, flexBasis: 140 }} />
@@ -327,8 +328,9 @@ function NoteComposer({ composer, saving, writable, change, save, cancel }: { co
         <Field label="Artifact" autoCapitalize="none" autoCorrect={false} value={draft.artifact} onChangeText={(artifact) => set({ artifact })} containerStyle={{ flexGrow: 1, flexBasis: 140 }} />
       </View>
       <Group>
-        <Row title="Suggest for the wiki" subtitle="It shows beside the channel’s wiki. Nothing is published until you edit the page." subtitleLines={3} toggled={draft.suggestWiki} onToggle={(suggestWiki) => set({ suggestWiki })} />
+        <Row title="Suggest for the wiki" subtitle="Nothing is published until you edit the page." subtitleLines={2} toggled={draft.suggestWiki} onToggle={(suggestWiki) => set({ suggestWiki })} />
       </Group>
+      </More>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space.sm }}>
         <Button title="Cancel" variant="ghost" onPress={cancel} />
         <Button title={editing ? "Save edit" : "Add note"} onPress={save} loading={saving} disabled={!writable || !draft.text.trim()} />
@@ -466,17 +468,17 @@ function Notes({ notes, handlers, full, withTopic, hide, suggested }: { notes: N
   );
 }
 
-function Nothing({ filtered, add }: { filtered: boolean; add: () => void }) {
+function Nothing({ filtered }: { filtered: boolean }) {
   return filtered ? (
     <T variant="subhead" color="muted" center style={{ paddingVertical: space.xl }}>No notes match these filters.</T>
   ) : (
-    <EmptyState icon={NotebookPen} title="Nothing noted yet" text="Bots note blockers, decisions, handoffs and findings as they work. You can add your own." action="Add note" onAction={add} />
+    <T variant="subhead" color="muted" center style={{ paddingVertical: space.xl }}>No notes yet. Bots add blockers, decisions and findings as they work.</T>
   );
 }
 
-function Overview({ page, filtered, handlers, add, journal }: { page: Loaded; filtered: boolean; handlers: NoteHandlers; add: (kind?: NotebookNote["kind"]) => void; journal: () => void }) {
+function Overview({ page, filtered, handlers, journal }: { page: Loaded; filtered: boolean; handlers: NoteHandlers; journal: () => void }) {
   const groups = overviewGroups(page.notes).filter(group => group.notes.length);
-  if (!groups.length) return <Nothing filtered={filtered} add={() => add()} />;
+  if (!groups.length) return <Nothing filtered={filtered} />;
   return (
     <>
       {groups.map((group) => (
@@ -490,10 +492,10 @@ function Overview({ page, filtered, handlers, add, journal }: { page: Loaded; fi
   );
 }
 
-function Journal({ page, filtered, handlers, add }: { page: Loaded; filtered: boolean; handlers: NoteHandlers; add: () => void }) {
+function Journal({ page, filtered, handlers }: { page: Loaded; filtered: boolean; handlers: NoteHandlers }) {
   const { colors } = useTheme();
   const days = journalDays(page.notes);
-  if (!days.length) return <Nothing filtered={filtered} add={add} />;
+  if (!days.length) return <Nothing filtered={filtered} />;
   return (
     <>
       {days.map((day) => (

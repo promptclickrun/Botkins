@@ -75,9 +75,20 @@ export function RoutineRuns({
   const selected = shown.find((r) => r.id === chosen) ?? shown[0];
   const now = useNow(runs.some((r) => r.outcome === "running"));
 
-  if (failed) return <p className="routine-runs-empty">The runs couldn't be read: {failed}</p>;
-  if (!list) return <p className="routine-runs-empty">Loading runs…</p>;
-  if (!runs.length) return <p className="routine-runs-empty">No runs yet.</p>;
+  if (!list && !failed) return <p className="routine-runs-empty">Loading runs…</p>;
+  if (failed || !runs.length)
+    return (
+      <>
+        <p className="routine-runs-empty" role={failed ? "alert" : undefined}>{failed ? "The runs couldn't be read: " + failed : "No runs yet."}</p>
+        {/* The flow's page leaves its own "Open chat" out once there is a run to open it from. */}
+        {state.runs.some((r) => r.chatId === chatId && r.scheduleId === scheduleId) && (
+          <button type="button" className="btn small" onClick={openChat}>
+            <MessageCircle size={14} aria-hidden="true" />
+            Open chat
+          </button>
+        )}
+      </>
+    );
   return (
     <div className="routine-runs">
       <div className="chip-row routine-runs-filters" role="toolbar" aria-label="Show runs">
@@ -87,7 +98,7 @@ export function RoutineRuns({
             {id !== "all" && counts[id] ? " · " + counts[id] : ""}
           </button>
         ))}
-        {list.total > runs.length && <span className="routine-runs-note">Latest {runs.length} of {list.total}</span>}
+        {list && list.total > runs.length && <span className="routine-runs-note">Latest {runs.length} of {list.total}</span>}
       </div>
       <div className="routine-runs-split">
         <div className="group routine-runs-list" role="listbox" aria-label="Runs">

@@ -158,22 +158,22 @@ function ReviewDialog({ state, compose, read, close }: Props & Request & { close
             <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />All permitted bots</label>
             {!all && available.map(b => <label key={b.id}><input type="checkbox" checked={bots.includes(b.id)} onChange={e => setBots(e.target.checked ? [...bots, b.id] : bots.filter(id => id !== b.id))} />{b.name}</label>)}
           </fieldset>
-          {remote && !supported ? <UpdateHost name={host} hostId={remote.id} what="link a workflow" /> : choices && (
-            <fieldset disabled={busy}><legend>Link a workflow (optional)</legend>
+          {remote && !supported ? <UpdateHost name={host} hostId={remote.id} what="link a flow" /> : choices && (
+            <fieldset disabled={busy}><legend>Link a flow (optional)</legend>
               {choices.workflows.length ? <>
                 <label>Button event<select value={source} onChange={e => { setSource(e.target.value); setWorkflowId(""); }}>
-                  <option value="">No workflow</option>
+                  <option value="">No flow</option>
                   {choices.events.map(b => <option key={b.source} value={b.source}>{b.event} · {b.source}</option>)}
                 </select></label>
-                {button && <label>Manual workflow<select value={workflowId} onChange={e => setWorkflowId(e.target.value)}>
-                  <option value="">Choose a workflow</option>
+                {button && <label>Flow<select value={workflowId} onChange={e => setWorkflowId(e.target.value)}>
+                  <option value="">Choose a flow</option>
                   {choices.workflows.map(w => <option key={w.id} value={w.id}>{w.name} · {w.id}</option>)}
                 </select></label>}
-                <div className="muted">Only this version can ask. You confirm each run. No card data is sent to the workflow.</div>
-              </> : <div className="muted">Enable a manual workflow with no required inputs on {host} to link a button.</div>}
+                <div className="muted">Only this version can ask. You confirm each run. No card data is sent to the flow.</div>
+              </> : <div className="muted">Turn on a flow you run by hand, with no required inputs, on {host} to link a button.</div>}
             </fieldset>
           )}
-          {conflict && <label><input type="checkbox" checked={replace} disabled={busy} onChange={e => setReplace(e.target.checked)} />Replace {input.id}, its bot settings and any previous workflow link</label>}
+          {conflict && <label><input type="checkbox" checked={replace} disabled={busy} onChange={e => setReplace(e.target.checked)} />Replace {input.id}, its bot settings and any previous flow link</label>}
         </>}
       </>}
     </> : !error && <p role="status">Checking recipe…</p>}

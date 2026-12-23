@@ -181,19 +181,19 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
             ))}
           </Group>
           {invalidScope && <T variant="footnote">Select a bot on {computer} or turn off the limit.</T>}
-          {!supported ? <T variant="footnote" color="ink2">Update Botkins on {computer} to link a workflow.</T> : choices && <>
-            <T variant="headline" accessibilityRole="header">Link a workflow (optional)</T>
+          {!supported ? <T variant="footnote" color="ink2">Update Botkins on {computer} to link a flow.</T> : choices && <>
+            <T variant="headline" accessibilityRole="header">Link a flow (optional)</T>
             {choices.workflows.length ? <>
-              <T variant="footnote" color="ink2">Only this version can ask. You confirm each run. No card data is sent to the workflow.</T>
+              <T variant="footnote" color="ink2">Only this version can ask. You confirm each run. No card data is sent to the flow.</T>
               <Group>
-                <Row title="No workflow" disabled={busy} value={!source ? "Selected" : undefined} chevron={false}
+                <Row title="No flow" disabled={busy} value={!source ? "Selected" : undefined} chevron={false}
                   onPress={() => { setSource(""); setWorkflowId(""); }} />
                 {choices.events.map(b => <Row key={b.source} title={b.event} subtitle={b.source} titleLines={0} subtitleLines={0}
                   disabled={busy} value={source === b.source ? "Selected" : undefined} chevron={false}
                   onPress={() => { setSource(b.source); setWorkflowId(""); }} />)}
               </Group>
               {button && <>
-                <T variant="headline" accessibilityRole="header">Manual workflow</T>
+                <T variant="headline" accessibilityRole="header">Flow</T>
                 <Group>{choices.workflows.map(w => <Row key={w.id} title={w.name} subtitle={w.id} titleLines={0} subtitleLines={0}
                   disabled={busy} value={workflowId === w.id ? "Selected" : undefined} chevron={false} onPress={() => setWorkflowId(w.id)} />)}</Group>
               </>}

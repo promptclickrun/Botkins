@@ -46,7 +46,7 @@ export function TeamWork({ state, work, tab, openChat, projectId, bot }: Props) 
           </Group>}
           <SharedProject key={project.id} state={state} project={project} tab={tab} openChat={openChat} bot={bot} />
         </>
-      ) : <p className="muted">No {tab.toLowerCase()} shared with your role.</p>}
+      ) : <p className="muted">No {tab === "Tasks" ? "tasks" : "channels"} shared with your role.</p>}
     </div>
   );
 }

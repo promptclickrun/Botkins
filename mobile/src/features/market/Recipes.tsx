@@ -415,7 +415,7 @@ function RecipeDetail() {
           {isOwner && !preview.updateRequired && <StudioActions preview={preview} />}
           <Group>
             <Row title="Recipe ID" value={preview.id} />
-            <Row title="Verified digest" value={preview.sha256 ? `${preview.sha256.slice(0, 12)}...` : "Local"} />
+            <Row title="Checksum" value={preview.sha256 ? `${preview.sha256.slice(0, 12)}…` : "Local"} />
             <Row title="Size" value={`${preview.bytes} B`} />
           </Group>
         </>

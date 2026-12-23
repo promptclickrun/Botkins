@@ -424,6 +424,8 @@ function Editor({
   const [moreOptions, setMoreOptions] = useState(() => task
     // An existing task keeps them folded until one is set, so opening it shows the work first.
     ? task.kind === "epic" || !!(task.parentId || task.orchestrator || task.reviewers?.length || task.pipelineId) || typeof task.shipBypassRules === "boolean"
+      // Ship may merge past branch rules here, so that shows at once.
+      || !!allProjects.find((p) => p.id === task.projectId)?.shipBypassRules
     : initialKind === "epic" || !!initialParentId || !!initialProjectId);
   const [assignee, setAssignee] = useState<TaskActor | null>(task ? effectiveAssignee(task) : initialBotId ? { kind: "bot", id: initialBotId } : null);
   const [orchestrator, setOrchestrator] = useState<TaskActor | null>(
@@ -1070,7 +1072,7 @@ function Editor({
       {task?.kind === "epic" && (
         <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Label style={{ marginBottom: 0 }}>{"Child tasks · " + children.length}</Label>
+            <Label style={{ marginBottom: 0 }}>{"Tasks · " + children.length}</Label>
             {!readOnly && (
               <Button
                 title="Add task"
@@ -1101,7 +1103,7 @@ function Editor({
             </Group>
           ) : (
             <T variant="footnote" color="muted">
-              No child tasks yet.
+              No tasks in this epic yet.
             </T>
           )}
         </View>

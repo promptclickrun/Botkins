@@ -604,7 +604,7 @@ export default function GoalWorkspaceScreen() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               <Mail size={18} color={activeBrief.read ? colors.muted : colors.accentText} strokeWidth={2.2} />
               <T variant="headline" style={{ flex: 1 }} numberOfLines={1}>
-                Goal Briefing Letter
+                Briefing
               </T>
               <T variant="footnote" color="muted">
                 {activeBrief.date}
@@ -729,7 +729,7 @@ export default function GoalWorkspaceScreen() {
             {canCreate && !finished && (
               <SurfaceCard>
                 <Field
-                  placeholder="Add a subgoal..."
+                  placeholder="Add a subgoal…"
                   value={subgoalTitle}
                   onChangeText={setSubgoalTitle}
                   onSubmitEditing={() => void createSubgoal()}
@@ -756,7 +756,7 @@ export default function GoalWorkspaceScreen() {
           {canUse && !finished && (
             <SurfaceCard>
               <Field
-                placeholder="Log a concrete update..."
+                placeholder="Log a concrete update…"
                 value={progressText}
                 onChangeText={setProgressText}
                 onSubmitEditing={() => void addProgress()}
@@ -821,7 +821,7 @@ export default function GoalWorkspaceScreen() {
             <SurfaceCard>
               {editingDoc ? (
                 <>
-                  <Field area value={docDraft} onChangeText={setDocDraft} placeholder="Write the goal overview in Markdown..." />
+                  <Field area value={docDraft} onChangeText={setDocDraft} placeholder="Write the goal overview in Markdown…" />
                   <View style={{ flexDirection: "row", gap: space.sm }}>
                     <Button title="Save" size="sm" loading={savingDoc} onPress={() => void saveGoalDoc()} />
                     <Button
@@ -877,7 +877,7 @@ export default function GoalWorkspaceScreen() {
                 (addingNote ? (
                   <View style={{ gap: space.sm }}>
                     <Field placeholder="note-name.md" value={noteFilename} onChangeText={setNoteFilename} autoCapitalize="none" />
-                    <Field area placeholder="Write note..." value={noteDraft} onChangeText={setNoteDraft} />
+                    <Field area placeholder="Write note…" value={noteDraft} onChangeText={setNoteDraft} />
                     <View style={{ flexDirection: "row", gap: space.sm }}>
                       <Button
                         title="Save note"

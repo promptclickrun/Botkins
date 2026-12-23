@@ -19,6 +19,7 @@ import {
   KeyRound,
   Link2,
   LoaderCircle,
+  MapPin,
   MessageSquare,
   PauseCircle,
   Play,
@@ -103,6 +104,8 @@ const TRIGGER_CHOICES: Array<{ kind: WorkflowTriggerKind; label: string; icon: t
 ];
 
 export function triggerMeta(kind?: WorkflowTriggerKind) {
+  // Picked in the step's own settings, by the owner of a computer whose phone reports places.
+  if (kind === "geofence") return { kind, label: "Place arrival or exit", icon: MapPin };
   return TRIGGER_CHOICES.find((t) => t.kind === kind) ?? { kind: "task" as const, label: "Trigger", icon: Zap };
 }
 

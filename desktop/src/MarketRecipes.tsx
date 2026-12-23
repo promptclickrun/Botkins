@@ -409,7 +409,8 @@ export function RecipeDetailView({
           <More label="Details">
             <Group>
               <ValueRow label="License" value={preview.license} />
-              <ValueRow label="Signature" value={<span className="market-recipe-digest">sha256:{preview.sha256.slice(0, 12)}</span>} />
+              {preview.tags.length > 0 && <ValueRow label="Tags" value={preview.tags.join(", ")} />}
+              <ValueRow label="Checksum" value={<span className="market-recipe-digest">sha256:{preview.sha256.slice(0, 12)}</span>} />
             </Group>
           </More>
           {dialogs.node}

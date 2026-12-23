@@ -8,18 +8,12 @@ import {
   Bell,
   BellOff,
   Bot as BotIcon,
-  CalendarClock,
   CheckCircle2,
-  Clock,
   GitBranch,
-  GitPullRequest,
-  Globe,
-  Hand,
   KeyRound,
   LayoutGrid,
   LoaderCircle,
   Maximize2,
-  MessageSquare,
   Minus,
   PauseCircle,
   Play,
@@ -30,7 +24,6 @@ import {
   Trash2,
   XCircle,
   Zap,
-  ClipboardCheck,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import type {
@@ -732,7 +725,7 @@ export function WorkflowCanvas({
           <button type="button" onClick={() => { userAdjustedRef.current = true; setZoom((z) => Number(Math.min(MAX_ZOOM, z + 0.1).toFixed(2))); }} title="Zoom in" aria-label="Zoom in">
             <Plus size={13} />
           </button>
-          <button type="button" onClick={() => { userAdjustedRef.current = false; fitView(); }} title="Fit workflow to view" aria-label="Fit to view">
+          <button type="button" onClick={() => { userAdjustedRef.current = false; fitView(); }} title="Fit to view" aria-label="Fit to view">
             <Maximize2 size={13} />
           </button>
           <button type="button" onClick={() => onAutoLayout(measureNodeHeights())} title="Auto-arrange steps" aria-label="Tidy layout">

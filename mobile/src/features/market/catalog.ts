@@ -243,11 +243,8 @@ export const botSections = (agents: MarketAgent[], options: { query?: string; ch
 /** A template's one-line job: its role, unless that only repeats the name; then its summary. */
 export const jobLine = (agent: MarketAgent) => (agent.role && agent.role.trim().toLowerCase() !== agent.name.trim().toLowerCase() ? agent.role : agent.summary);
 
-/** Under a starter's job: what it hands back, else its category. */
 /** A line that may start lowercase in the data ("a short plan…"), shown as a sentence. */
 export const sentence = (text: string | undefined) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : "");
-
-export const deliverableLine = (agent: MarketAgent) => sentence(agent.deliverable) || agent.categoryName || "";
 
 /** A bot that stops to ask before it acts has an approval step. */
 export const asksFirst = (agent: MarketAgent) => !!agent.approval?.trim();
