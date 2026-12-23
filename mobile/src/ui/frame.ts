@@ -575,8 +575,8 @@ export function frameScript(message: { type: "shown"; shown: boolean } | { type:
   return "try{window.__botkinsIn(" + inlineJson(message) + ")}catch(e){};true;";
 }
 
-/** The only place a view's web view may go: the blank page its own document is loaded on. */
-export const allowsLoad = (url: string, topFrame: boolean) => topFrame && url === "about:blank";
+/** The only place a view's web view may go: the address its own document is loaded on. */
+export const allowsLoad = (url: string, topFrame: boolean, home = "about:blank") => topFrame && url === home;
 
 /** One answer every five seconds from a view, and six a minute from all of them, as on the computer. */
 export class AnswerPace {

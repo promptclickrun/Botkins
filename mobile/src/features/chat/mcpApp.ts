@@ -177,6 +177,13 @@ export function mcpAppCsp(csp: McpAppView["csp"]): string {
 }
 
 /**
+ * Where the web view says the page is, as the computer gives each one its own address. Libraries compare it with where
+ * their files come from: on "about:blank" CesiumJS can't find its workers and never draws the ground. Nothing is loaded
+ * from it: ".invalid" never resolves, and each card's page has storage of its own.
+ */
+export const mcpAppUrl = (cardId: string) => "http://mcpview-" + cardId.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 48) + ".invalid/";
+
+/**
  * The page the web view loads: the app's head first, so the policy holds before anything of the view's,
  * then the view's markup in the body (its own head and body tags are read there as their contents).
  */

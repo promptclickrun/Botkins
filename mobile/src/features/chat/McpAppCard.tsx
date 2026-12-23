@@ -28,7 +28,7 @@ import { allowsLoad, NESTED_FRAME_GUARD } from "@/ui/frame";
 import { openLink as openWebLink } from "@/ui/LinkHold";
 import { LoadingGrid, radius, space, T, Tap, useTheme } from "@/ui";
 import { MediaInView } from "./GifMedia";
-import { createMcpHost, deliver, inlineFit, MCP_APP_BRIDGE, MCP_APP_MEASURE, MCP_APP_REST, mcpAppPage, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
+import { createMcpHost, deliver, inlineFit, MCP_APP_BRIDGE, MCP_APP_MEASURE, MCP_APP_REST, mcpAppPage, mcpAppUrl, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
 import { leaveFull, showFull, useMcpStage } from "./mcpStage";
 
 /** How long a view may take to say it is ready. */
@@ -315,7 +315,8 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
   }, [tooMuch, listed, card.id]);
 
   // The page is built once for a view: a change of theme is told to it, and it stays as it is.
-  const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD), baseUrl: "about:blank" } : null, [view]);
+  const home = mcpAppUrl(card.id);
+  const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD), baseUrl: home } : null, [view, home]);
   useEffect(() => { touched.current = false; }, [source]);
 
   const name = card.title || card.tool;
@@ -379,7 +380,7 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
                     accessibilityLabel={name + " from " + card.server}
                     source={source}
                     originWhitelist={["*"]}
-                    onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false)}
+                    onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false, home)}
                     injectedJavaScriptBeforeContentLoaded={MCP_APP_BRIDGE + MCP_APP_REST + MCP_APP_MEASURE}
                     onMessage={(event: WebViewMessageEvent) => { if (active.current) void host?.receive(event.nativeEvent.data); }}
                     onError={() => setPhase("failed")}
