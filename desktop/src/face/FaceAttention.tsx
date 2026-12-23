@@ -129,8 +129,9 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
   const where = [attentionName(item), item.workflow?.workflowName ?? (chat && chat.title !== title ? chat.title : undefined), item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ");
   // A card is answered in the message that holds it, so its row goes straight there.
   const direct = !answersHere(item) && !task && (item.kind === "card" || !!item.chat?.inboxActions?.some((action) => action.key === item.itemId));
-  // A row that is reviewed in place has no other way to where it came from. The rest say "Open chat" or "Open task" inside.
-  const inPlace = !!item.request || !!item.workflow || !!item.entry || !!task && canReview(state, task);
+  // A row that is reviewed in place has no other way to where it came from. The rest say "Open chat" or "Open task" inside,
+  // which nobody can press while its computer is offline.
+  const inPlace = item.offline || !!item.request || !!item.workflow || !!item.entry || !!task && canReview(state, task);
   const go = chatId && chat ? () => openThread(chatId, item.at, item.requestId) : task ? () => openTask(task.id) : item.workflow ? openFlow : undefined;
   // A question's draft outlives closing its row. A secret's doesn't.
   const [seen, setSeen] = useState(false);

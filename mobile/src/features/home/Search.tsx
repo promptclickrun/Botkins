@@ -1,5 +1,5 @@
 // Search on the phone (route /search, a sheet): one field over bots, threads, messages, projects,
-// routines and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
+// flows and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
 // desktop app's command palette (shared/commandPalette.ts, re-exported as ./searchModel.ts).
 import { type Href, router } from "expo-router";
 import { CircleX, Bot as BotIcon, CornerDownLeft, Hash, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon, Workflow } from "lucide-react-native";
@@ -24,7 +24,7 @@ import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, pa
 const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: Hash, routine: Workflow, place: Hash, setting: Settings2 };
 
 /** Its own heading where a result has one ("Start", "Ask a bot"), else its kind's. */
-const headOf = (item: PaletteItem & { group?: string }) => item.group ?? KIND_TITLES[item.kind];
+const headOf = (item: PaletteItem) => item.group ?? KIND_TITLES[item.kind];
 
 /** Settings' pages a search can find on the phone (the same words as the desktop app's sections). */
 const SETTINGS: PaletteSource["settings"] = [
@@ -55,11 +55,7 @@ export default function Search() {
   const [query, setQuery] = useState("");
   const source = useMemo<PaletteSource>(() => ({
     bots: bots.filter(bot => access(bot.id)?.view),
-    chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => {
-      // `main` lets a palette that knows it show a bot’s main thread by the bot’s name.
-      const found = { id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat), main: chat.main };
-      return found;
-    }),
+    chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat), main: chat.main })),
     projects: projects?.filter(project => access(project.id)?.projects).map((project) => ({ id: project.id, name: project.name })),
     places: PLACES.filter((place) => places.includes(place.id)).map((place) => ({ id: place.id, title: place.title })),
     settings: SETTINGS.filter(({ tab }) => (!demo || (tab !== "/settings/notifications" && tab !== "/settings/computers")) &&

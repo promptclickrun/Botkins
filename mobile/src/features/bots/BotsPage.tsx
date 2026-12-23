@@ -110,7 +110,7 @@ export default function BotsPage() {
           <View style={{ gap: space.lg, paddingBottom: space.md }}>
             <LinkBanner />
             <PrimaryNotice />
-            {!editing && all.length >= SEARCH_FROM && <Field value={query} onChangeText={setQuery} placeholder="Search bots" accessibilityLabel="Search bots" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
+            {!editing && (all.length >= SEARCH_FROM || !!query) && <Field value={query} onChangeText={setQuery} placeholder="Search bots" accessibilityLabel="Search bots" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
           </View>
         }
         ListEmptyComponent={<Nobody canCreate={canCreate} searching={searching} clear={() => setQuery("")} />} />
