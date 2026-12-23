@@ -54,8 +54,8 @@ try {
   await expect(column).toContainText("Approve the deploy");
   for (const tucked of ["Tests passed on the branch", "Merged the fix", "Three meetings today"]) await expect(column).not.toContainText(tucked);
   const pill = page.locator(".face-updates");
-  await expect(pill).toHaveText("3 updates · needs you");
-  await expect(pill).toHaveAccessibleName("3 updates from Morning brief, Proof and Alfie, needs you");
+  await expect(pill).toHaveText("1 needs you · 3 updates");
+  await expect(pill).toHaveAccessibleName("1 needs you, 3 updates from Morning brief, Proof and Alfie");
   if (shots) await page.screenshot({ path: shots + "/pill.png" });
   await pill.click();
   const panel = page.getByRole("dialog", { name: "Updates" });

@@ -4,9 +4,11 @@
 // every one.
 import { ArrowDownRight, Bell, ChevronDown, ChevronUp, ListChecks, type LucideIcon, MessageSquare, Repeat, Workflow, X } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { create } from "zustand";
+import { useMainWaiting } from "@/features/face/useFaceAttention";
 import type { Bot, Message } from "@/link/types";
 import { useBots, useCapability, useChat } from "@/state/hooks";
 import { api } from "@/state/link";
@@ -14,7 +16,7 @@ import { type ChatView, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { BotAvatar, Glass, IconButton, IconTile, space, T, Tap, tint, useTheme } from "@/ui";
 import type { PullPanel } from "@/ui/PullPanel";
-import { CHAT_UPDATES_CAP, type ChatUpdates, chatUpdates, type Listed, tucksUpdates, type UpdateKind } from "../../../../desktop/src/shared/chatUpdates";
+import { CHAT_UPDATES_CAP, type ChatUpdates, chatUpdates, type Listed, tucksUpdates, type UpdateKind, waitingHere } from "../../../../desktop/src/shared/chatUpdates";
 
 /** What this phone has shown, before the computer says so, by chat. */
 const useSeenHere = create<Record<string, number>>(() => ({}));
@@ -91,6 +93,10 @@ export function UpdateList({ items, card }: { items: readonly Listed<Message>[];
 
 export type UpdatesPanelProps = {
   chatId: string;
+  /** The bot whose Main this is. */
+  mainOf?: string;
+  /** What waits outside this Main, in at most `room`. */
+  outside?: (room: number, close: Close) => ReactNode;
   /** Updates after this were unseen when the panel was asked for. */
   since: number;
   /** A card as the chat draws it, and what it needs around it. `close` runs what it opens once the panel is gone. */
@@ -113,13 +119,17 @@ export function updatesPanel(at: UpdatesAnchor, props: UpdatesPanelProps): PullP
   };
 }
 
-function Panel({ chatId, since, card, wrap, jump, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
+function Panel({ chatId, mainOf, outside, since, card, wrap, jump, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
   const { colors } = useTheme();
   const bots = useBots();
   const box = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const view = useApp((state) => state.chats[chatId]);
   const updates = useChatUpdates(chatId, view);
+  const { needs, news, tasks } = useMainWaiting(mainOf, mainOf && chatId);
+  const waiting = waitingHere(updates.waiting, tasks);
+  // A question can be answered here, so the panel ends above the keyboard.
+  const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
   const open = useOpenPanel((state) => state.chatId === chatId);
   // Also one that arrives while the panel is open.
   useEffect(() => {
@@ -128,19 +138,21 @@ function Panel({ chatId, since, card, wrap, jump, at, close }: UpdatesPanelProps
   const fresh = updates.all.filter((one) => (one.message.time ?? 0) > since);
   // Centered under the pill, which is in the middle of the chat (one page of an open Duo), inside the screen.
   const width = Math.min(440, box.width - insets.left - insets.right - 24);
+  const maxHeight = Math.max(160, box.height - at.top - Math.max(insets.bottom, keyboard) - 24);
   const left = Math.max(insets.left + 12, Math.min(box.width - insets.right - 12 - width, at.x - width / 2));
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      <Glass style={{ position: "absolute", top: at.top, start: I18nManager.isRTL ? box.width - left - width : left, width, maxHeight: Math.max(160, box.height - at.top - insets.bottom - 24), borderRadius: 28, overflow: "hidden", backgroundColor: tint(colors.surface, 0.96) }}>
+      <Glass style={{ position: "absolute", top: at.top, start: I18nManager.isRTL ? box.width - left - width : left, width, maxHeight, borderRadius: 28, overflow: "hidden", backgroundColor: tint(colors.surface, 0.96) }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingStart: space.lg, paddingEnd: space.sm, paddingTop: space.xs }}>
           <T variant="headline" accessibilityRole="header" style={{ flex: 1 }}>Updates</T>
           <IconButton icon={X} size={44} label="Close updates" onPress={() => close()} />
         </View>
         {wrap(
-          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>
-            {updates.waiting.map((one) => <UpdateRow key={one.index} one={one} bot={bots.find((bot) => bot.id === one.update.botId)} waiting onPress={() => close(() => jump(one.index))} />)}
+          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.md }} keyboardShouldPersistTaps="handled">
+            {outside?.(Math.max(160, maxHeight - 72), close)}
+            {waiting.map((one) => <UpdateRow key={one.index} one={one} bot={bots.find((bot) => bot.id === one.update.botId)} waiting onPress={() => close(() => jump(one.index))} />)}
             <UpdateList items={fresh} card={(one) => card(one, close)} />
-            {!fresh.length && !updates.waiting.length && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
+            {!fresh.length && !waiting.length && !needs && !news && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
           </ScrollView>,
           close,
         )}

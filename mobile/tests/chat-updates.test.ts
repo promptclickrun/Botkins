@@ -27,12 +27,15 @@ test("the chat leaves out updates, never the one a link goes to, one that needs 
   assert.equal(withoutUpdates(none, undefined), none, "the same list when nothing is left out");
 });
 
+const keyboard = { up: false };
 function load() {
   const useApp = create(() => ({ chats: { c: { messages: [own, reply, fromBot, routine, offer], from: 0 } }, chat: { id: "c", botId: "glory", main: true } as { updatesSeenAt?: number; id: string; botId: string; main: boolean } }));
   const saved: unknown[] = [];
   const BOTS = [{ id: "glory", name: "Glory" }, { id: "alfie", name: "Alfie" }];
   const module = phoneModule("../src/features/chat/Updates", {
     "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { absoluteFill: {} }, I18nManager: { isRTL: false }, useWindowDimensions: () => ({ width: 390, height: 844 }) },
+    "react-native-keyboard-controller": { useKeyboardState: (pick: (state: object) => unknown) => pick({ isVisible: keyboard.up, height: 300 }) },
+    "@/features/face/useFaceAttention": { useMainWaiting: () => ({ needs: 0, news: 0, tasks: [] }) },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 40, bottom: 20, left: 0, right: 0 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
     "@/state/store": { useApp },
@@ -86,4 +89,21 @@ test("the panel lists unseen updates newest first, marks them seen once shown, a
   assert.equal(unseen, 1);
   await act(async () => fresh.useApp.setState((state) => ({ chat: { ...state.chat, updatesSeenAt: 40 } })));
   assert.equal(unseen, 0);
+});
+
+test("the panel of a Main has what waits outside it first, above the keyboard", async t => {
+  const { updatesPanel } = load();
+  const rooms: number[] = [];
+  const show = () => updatesPanel({ x: 195, top: 100 }, {
+    chatId: "c", mainOf: "glory", since: 100, jump: () => {}, card: () => null, wrap: (children: ReactNode) => children,
+    outside: (room: number) => { rooms.push(room); return el("Outside"); },
+  }).render(() => {});
+  const screen = await mount(show());
+  t.after(screen.unmount);
+  assert.equal(screen.root.root.findByType("ScrollView").findAllByType("Outside").length, 1);
+  assert.equal(screen.root.root.findByType("ScrollView").props.keyboardShouldPersistTaps, "handled");
+  keyboard.up = true;
+  t.after(() => { keyboard.up = false; });
+  await act(async () => screen.root.update(show()));
+  assert.equal(rooms[0]! - rooms.at(-1)!, 280, "shorter by the keyboard, less the safe area it covers");
 });
