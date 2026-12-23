@@ -1,7 +1,7 @@
 // Settings › Team › External agents (Design A · 02 Directory, Templates, Revoked agents).
 // Owner-device-only; gated on "external-agents-v1" for older hosts.
 import { router } from "expo-router";
-import { Bot, Check, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react-native";
+import { Bot, Check, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
@@ -17,7 +17,7 @@ import {
   setExternalAgentsOverview,
   useExternalAgentsStore,
 } from "@/state/externalAgents";
-import { Badge, Button, EmptyState, Group, IconButton, IconTile, Label, Page, Row, Skeleton, space, T, useOnShow, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Group, IconButton, IconTile, Label, More, Page, Row, Skeleton, space, T, useOnShow, useTheme } from "@/ui";
 
 function markOf(profile: { name?: string; emoji?: string }): string {
   if (profile.emoji) return profile.emoji;
@@ -126,19 +126,8 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
   return (
     <Page
       title="External agents"
-      actions={
-        <IconButton
-          icon={RefreshCw}
-          label="Refresh external agents"
-          disabled={!online || loading}
-          onPress={load}
-        />
-      }
+      onRefresh={load}
     >
-      <T variant="subhead" color="muted" style={{ paddingHorizontal: space.xs }}>
-        Each agent has a separate Inbox on this computer.
-      </T>
-
       {!!error && (
         <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>
           {error}
@@ -149,8 +138,8 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
         <Group>
           {active.length === 0 ? (
             <Row
-              title="No external agents connected"
-              subtitle="Connect a CLI, MCP, SDK or A2A agent with a single-use invitation."
+              title="No external agents"
+              subtitle="They start with no bot access until you pick bots."
               subtitleLines={3}
             />
           ) : (
@@ -191,27 +180,6 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
               );
             })
           )}
-          <Row
-            title="Revoked agents"
-            value={String(revoked.length)}
-            chevron
-            onPress={() => setShowRevoked((v) => !v)}
-          />
-          {showRevoked &&
-            (revoked.length === 0 ? (
-              <Row title="No revoked agents" subtitle="Past messages and access history stay on this computer." />
-            ) : (
-              revoked.map((agent) => (
-                <Row
-                  key={agent.id}
-                  title={agent.profile.name}
-                  subtitle={`Revoked ${ago(agent.revokedAt ?? agent.updatedAt)}`}
-                  trailing={<Badge label="Revoked" tone="danger" />}
-                  chevron
-                  onPress={() => router.push({ pathname: "/settings/team/external-agent", params: { id: agent.id, tab: "history" } })}
-                />
-              ))
-            ))}
         </Group>
 
         <Button
@@ -225,7 +193,7 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
       </View>
 
       {openInvites.length > 0 && (
-        <View style={{ gap: space.xs }}>
+        <View>
           <Label>Pending invitations</Label>
           <Group>
             {openInvites.map((inv) => (
@@ -246,56 +214,83 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
               />
             ))}
           </Group>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
+            Each works once and expires.
+          </T>
         </View>
       )}
 
-      <View style={{ gap: space.xs }}>
-        <Label>Templates</Label>
+      {revoked.length > 0 && (
         <Group>
-          {roles.map((role) => {
-            const usedBy = (overview?.principals ?? []).filter((p) => p.roleId === role.id).length;
-            return (
-              <Row
-                key={role.id}
-                title={role.name}
-                subtitle={
-                  EXTERNAL_TEMPLATE_NOTES[role.id] ??
-                  `${countAccessibleBots(role.policy, botIds)} bot(s) · ${usedBy} agent(s)`
-                }
-                subtitleLines={3}
-                trailing={
-                  role.template ? (
-                    <Badge label="Built-in" icon={Check} tone="neutral" />
-                  ) : (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <IconButton
-                        icon={Pencil}
-                        label={`Edit template ${role.name}`}
-                        disabled={!online}
-                        onPress={() => router.push({ pathname: "/settings/team/external-role", params: { id: role.id } })}
-                      />
-                      <IconButton
-                        icon={Trash2}
-                        label={`Delete template ${role.name}`}
-                        color={colors.danger}
-                        disabled={!online || usedBy > 0}
-                        onPress={() => deleteRole(role.id, role.name)}
-                      />
-                    </View>
-                  )
-                }
-              />
-            );
-          })}
           <Row
-            leading={<IconTile icon={Plus} />}
-            title="New template"
-            tone="accent"
-            disabled={!online}
-            onPress={() => router.push({ pathname: "/settings/team/external-role", params: { id: "new" } })}
+            title="Revoked agents"
+            value={String(revoked.length)}
+            expanded={showRevoked}
+            trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={showRevoked ? { transform: [{ rotate: "180deg" }] } : undefined} />}
+            onPress={() => setShowRevoked((v) => !v)}
           />
+          {showRevoked &&
+            revoked.map((agent) => (
+              <Row
+                key={agent.id}
+                title={agent.profile.name}
+                subtitle={`Revoked ${ago(agent.revokedAt ?? agent.updatedAt)}`}
+                chevron
+                onPress={() => router.push({ pathname: "/settings/team/external-agent", params: { id: agent.id, tab: "history" } })}
+              />
+            ))}
         </Group>
-      </View>
+      )}
+
+      <More>
+        <View>
+          <Label>Templates</Label>
+          <Group>
+            {roles.map((role) => {
+              const usedBy = (overview?.principals ?? []).filter((p) => p.roleId === role.id).length;
+              return (
+                <Row
+                  key={role.id}
+                  title={role.name}
+                  subtitle={
+                    EXTERNAL_TEMPLATE_NOTES[role.id] ??
+                    `${countAccessibleBots(role.policy, botIds)} bot(s) · ${usedBy} agent(s)`
+                  }
+                  subtitleLines={3}
+                  trailing={
+                    role.template ? (
+                      <Badge label="Built-in" icon={Check} tone="neutral" />
+                    ) : (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                        <IconButton
+                          icon={Pencil}
+                          label={`Edit template ${role.name}`}
+                          disabled={!online}
+                          onPress={() => router.push({ pathname: "/settings/team/external-role", params: { id: role.id } })}
+                        />
+                        <IconButton
+                          icon={Trash2}
+                          label={`Delete template ${role.name}`}
+                          color={colors.danger}
+                          disabled={!online || usedBy > 0}
+                          onPress={() => deleteRole(role.id, role.name)}
+                        />
+                      </View>
+                    )
+                  }
+                />
+              );
+            })}
+            <Row
+              leading={<IconTile icon={Plus} />}
+              title="New template"
+              tone="accent"
+              disabled={!online}
+              onPress={() => router.push({ pathname: "/settings/team/external-role", params: { id: "new" } })}
+            />
+          </Group>
+        </View>
+      </More>
     </Page>
   );
 }

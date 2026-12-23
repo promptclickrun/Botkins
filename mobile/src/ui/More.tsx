@@ -7,9 +7,9 @@ import { Group, Row } from "./List";
 import { space, useTheme } from "./theme";
 
 /** `more=1` on the page's link opens it: Settings' search adds that when it found a setting on the page. */
-export function More({ title = "More", children }: { title?: string; children: ReactNode }) {
+export function More({ title = "More", open: first = false, children }: { title?: string; /** Starts open: something in it is already set. */ open?: boolean; children: ReactNode }) {
   const { more } = useLocalSearchParams<{ more?: string }>();
-  const [open, setOpen] = useState(more === "1");
+  const [open, setOpen] = useState(first || more === "1");
   const { colors } = useTheme();
   return (
     <View style={{ gap: space.xl }}>

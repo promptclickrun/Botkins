@@ -33,7 +33,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   usage: ["Context window", "Cache", "Full report"],
   teamwork: ["Teamwork"],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Send your gh token to the relay"],
-  access: ["This computer", "Device simulators", "Allow bots to control simulators", "All bots can use every project"],
+  access: ["Device simulators", "Allow bots to control simulators", "All bots can use every project"],
   location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Places", "Monitor places on this phone", "Add place", "Delete place", "When arriving (enter)", "When leaving (exit)", "Active"],
   experimental: ["Proactive agent"],
 };

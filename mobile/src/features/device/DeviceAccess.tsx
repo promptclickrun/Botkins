@@ -153,7 +153,7 @@ function MacTools() {
   const trust = settings?.sourceRecordTypes?.mac;
   const trustControl = (source: "imessage" | "mail", label: string) => canBgSync && trust && (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
-      <Label>{label + " proactive source guidance"}</Label>
+      <T variant="callout" weight="500">{"How bots treat " + label}</T>
       <Segmented wrapLabels options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
         onChange={(mode) => void attempt(api.setSourceRecordTypes("mac", source, connectionTrust(mode)))} />
       <T variant="footnote" color="muted">{trustSummary(trust[source])}</T>
@@ -167,8 +167,8 @@ function MacTools() {
         {canBgSync && imsgEnabled && (
           <Row
             title="iMessage background sync"
-            subtitle="Off keeps iMessage working in interactive chats only"
-            subtitleLines={2}
+            subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
+            subtitleLines={3}
             toggled={pendingBg.imessage ?? (settings?.backgroundSync?.mac?.imessage !== "deny")}
             onToggle={(on) => void toggleBg("imessage", on)}
           />
@@ -178,8 +178,8 @@ function MacTools() {
         {canBgSync && mailEnabled && (
           <Row
             title="Mail background sync"
-            subtitle="Off keeps Mail working in interactive chats only"
-            subtitleLines={2}
+            subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
+            subtitleLines={3}
             toggled={pendingBg.mail ?? (settings?.backgroundSync?.mac?.mail !== "deny")}
             onToggle={(on) => void toggleBg("mail", on)}
           />

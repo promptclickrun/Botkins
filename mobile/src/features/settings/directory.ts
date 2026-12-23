@@ -102,7 +102,7 @@ export function directory(a: Access): Section[] {
   team("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
   const connections = group("Apps & skills");
   connections("added", "Added from the Marketplace", "/market/added", "marketplace plugins installed remove uninstall sign in resume", a.agents);
-  connections("tools", "Apps", "/tools", "tools mcp servers", a.tools);
+  connections("tools", "MCP servers", "/tools", "apps tools", a.tools);
   connections("skills", "Skills", "/skills", "skill scripts commands plugins", a.skills);
   // A hook runs a command on the computer: the owner's, on a computer that keeps them ("hooks-v1").
   connections("hooks", "Hooks", "/hooks", "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation", owner && has("hooks-v1"));

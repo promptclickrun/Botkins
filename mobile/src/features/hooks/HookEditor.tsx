@@ -4,13 +4,13 @@
 // runs the saved version on the computer and shows its result here. Save and Test float on glass
 // over the page. Delete asks first. Leaving with changes asks too.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, FlaskConical, ShieldAlert, Trash2, Webhook } from "lucide-react-native";
+import { Check, ChevronDown, FlaskConical, ShieldAlert, Trash2, Webhook } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { InstallBotsPicker } from "@/features/settings/InstallBotsPicker";
 import { api } from "@/state/link";
-import { Button, EmptyState, Field, Glass, Group, IconTile, Label, Page, radius, Row, Skeleton, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Field, Glass, Group, IconTile, Label, More, Page, radius, Row, Skeleton, space, T, useTheme } from "@/ui";
 import { useDraftExit } from "@/ui/useDraftExit";
 import { dropHook, keepHook, useHookBots, useHooks, useHostName } from "./data";
 import { HooksUnavailable } from "./Hooks";
@@ -66,6 +66,9 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
   const [runs, setRuns] = useState<HookRun[]>();
   const [runsError, setRunsError] = useState("");
   const [tested, setTested] = useState(0);
+  const [eventsOpen, setEventsOpen] = useState(false);
+  // What few hooks need waits under More, unless this one already uses some of it.
+  const [folded] = useState(() => !(start.tools || start.files || start.description || start.timeout !== newDraft().timeout));
   const set = <K extends keyof HookDraft>(key: K, value: HookDraft[K]) => setDraft((was) => ({ ...was, [key]: value }));
   const bots = useHookBots(draft.bots, (next) => set("bots", next));
   const tool = isToolEvent(draft.event);
@@ -181,43 +184,21 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
     >
       <View style={{ gap: space.md }}>
         <Field label="Name" placeholder="Format TypeScript after edits" value={draft.name} onChangeText={(name) => set("name", name)} maxLength={80} returnKeyType="next" />
-        <Field label="Description" hint="Optional. For you; bots don't see it." value={draft.description} onChangeText={(text) => set("description", text)} maxLength={300} />
         <Group>
-          <Row title="On" subtitle={draft.enabled ? "Runs at each matching event." : "Saved, but doesn't run."} toggled={draft.enabled} onToggle={(on) => set("enabled", on)} />
-        </Group>
-      </View>
-
-      <View>
-        <Label>When it runs</Label>
-        <Group>
-          {shown.map((info) => (
+          <Row title="When it runs" subtitle={eventsOpen ? undefined : HOOK_EVENT_INFO.find((info) => info.id === draft.event)?.about} subtitleLines={4} value={hookEventLabel(draft.event)}
+            expanded={eventsOpen} onPress={() => setEventsOpen(!eventsOpen)}
+            trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={eventsOpen ? { transform: [{ rotate: "180deg" }] } : undefined} />} />
+          {eventsOpen && shown.map((info) => (
             <Row
               key={info.id}
               title={info.label}
               subtitle={info.about}
               subtitleLines={3}
               trailing={draft.event === info.id ? <Check size={20} color={colors.accentText} strokeWidth={2.6} accessibilityLabel="Chosen" /> : <View style={{ width: 20 }} />}
-              onPress={() => set("event", info.id)}
+              onPress={() => { set("event", info.id); setEventsOpen(false); }}
             />
           ))}
         </Group>
-      </View>
-
-      <View style={{ gap: space.md }}>
-        <Label style={{ marginBottom: 0 }}>Only when</Label>
-        {tool ? (
-          <>
-            <Field label="Tools" mono hint="Tool names, such as edit, write or bash." placeholder="edit, write" value={draft.tools} onChangeText={(text) => set("tools", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
-            <Field label="Files" mono hint="Paths the tool call names, such as *.ts or src/**." placeholder="*.ts, *.tsx" value={draft.files} onChangeText={(text) => set("files", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders.
-            </T>
-          </>
-        ) : (
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            Tool and file conditions only apply to tool events.
-          </T>
-        )}
       </View>
 
       <View style={{ gap: space.md }}>
@@ -226,7 +207,7 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
           mono
           area
           scrollEnabled={false}
-          hint="Runs in the chat's folder with your PATH and home folder, never Botkins' own keys. Botkins sends the event as JSON on standard input; the last line it prints, if it is JSON, is read as its answer."
+          hint="Runs in the chat's folder with your PATH and home folder, never Botkins' own keys."
           placeholder={'npx prettier --write "$FILE"'}
           value={draft.command}
           onChangeText={(text) => set("command", text)}
@@ -236,7 +217,9 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
           spellCheck={false}
           autoComplete="off"
         />
-        <Field label="Time limit" hint="Stopped after this many seconds, from 0.25 to 30." value={draft.timeout} onChangeText={(text) => set("timeout", text)} keyboardType="decimal-pad" maxLength={5} />
+        <Group>
+          <Row title="On" subtitle={draft.enabled ? undefined : "Saved, but doesn't run."} toggled={draft.enabled} onToggle={(on) => set("enabled", on)} />
+        </Group>
       </View>
 
       {changedCommand && (
@@ -275,6 +258,32 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
           </T>
         </View>
       )}
+
+      <More open={!folded}>
+        <View style={{ gap: space.md }}>
+          <Label style={{ marginBottom: 0 }}>Only when</Label>
+          {tool ? (
+            <>
+              <Field label="Tools" mono hint="Tool names, such as edit, write or bash." placeholder="edit, write" value={draft.tools} onChangeText={(text) => set("tools", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
+              <Field label="Files" mono hint="Paths the tool call names, such as *.ts or src/**." placeholder="*.ts, *.tsx" value={draft.files} onChangeText={(text) => set("files", text)} autoCapitalize="none" autoCorrect={false} spellCheck={false} />
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders.
+              </T>
+            </>
+          ) : (
+            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+              Tool and file conditions only apply to tool events.
+            </T>
+          )}
+        </View>
+        <View style={{ gap: space.md }}>
+          <Field label="Description" hint="For you. Bots don't see it." value={draft.description} onChangeText={(text) => set("description", text)} maxLength={300} />
+          <Field label="Time limit" hint="Stopped after this many seconds, from 0.25 to 30." value={draft.timeout} onChangeText={(text) => set("timeout", text)} keyboardType="decimal-pad" maxLength={5} />
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            Botkins sends the event as JSON on standard input. The last line the command prints, if it is JSON, is read as its answer.
+          </T>
+        </View>
+      </More>
 
       {hook && (
         <Group>

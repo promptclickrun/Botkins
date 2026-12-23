@@ -11,7 +11,7 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { AppUpdates } from "./AppUpdates";
 import { computerLacksGithub, githubNotice } from "./githubNotice";
-import { Button, EmptyState, Field, Group, Label, Page, Row, space, T } from "@/ui";
+import { Button, EmptyState, Field, Group, Label, More, Page, Row, space, T } from "@/ui";
 
 function formatShortTime(iso?: string | null): string {
   if (!iso) return "None yet";
@@ -21,6 +21,9 @@ function formatShortTime(iso?: string | null): string {
     return iso;
   }
 }
+
+/** A list as the computer keeps it, so spacing alone is not a change to save. */
+const logins = (text: string) => text.split(",").map((login) => login.trim()).filter(Boolean).join(",");
 
 export default function GithubSettings() {
   const meta = usePart("meta");
@@ -110,19 +113,10 @@ export default function GithubSettings() {
     }
   };
 
-  const handleRefresh = async () => {
-    setBusy(true);
-    try {
-      await load(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleUnbind = (installationId: number, label: string) => {
     Alert.alert(
-      "Disconnect installation",
-      `Stop routing GitHub events for ${label} to this computer?`,
+      `Disconnect ${label}?`,
+      `GitHub events for ${label} stop reaching this computer. The app stays installed on GitHub.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -188,108 +182,59 @@ export default function GithubSettings() {
     return bots.find((b) => b.id === botId)?.name ?? "Primary bot";
   };
 
+  const connection = loading && !status ? "Checking…" : !status?.relayConnected ? "Offline" : hasInstallations ? "Connected" : "Not installed";
+  const repos = status?.repos ?? [];
+  const fallbackOn = Boolean(status?.relayUserTokenFallback);
+  // On, it sends a token off the computer: it stays in sight. Off, it waits under More.
+  const fallback = (
+    <Row
+      title="Send your gh token to the relay"
+      subtitle="Only for a self-hosted relay without the app. Your GitHub token goes to the relay."
+      subtitleLines={3}
+      toggled={fallbackOn}
+      onToggle={(checked) => void toggleRelayTokenFallback(checked)}
+    />
+  );
+
   return (
-    <Page>
+    <Page onRefresh={() => load(true)}>
       <Stack.Screen options={{ title: "GitHub" }} />
-      <View style={{ gap: space.lg }}>
-        <View>
-          <Label>Botkins Agent</Label>
-          <Group>
-            <Row
-              title="Connection"
-              value={
-                loading && !status
-                  ? "Checking…"
-                  : status?.relayConnected
-                    ? hasInstallations
-                      ? "Connected"
-                      : "Not installed"
-                    : "Relay offline"
-              }
-            />
-            <Row title="Events" value={status?.eventsOn ? "On" : "Off"} />
-            <Row
-              title="Last delivery"
-              subtitle={status?.lastDelivery ? `${status.lastDelivery.event} · ${status.lastDelivery.repository}` : undefined}
-              value={formatShortTime(status?.lastDelivery?.receivedAt)}
-            />
-          </Group>
-          <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap", marginTop: space.sm }}>
+      <View style={{ gap: space.md }}>
+        <Group>
+          <Row title="Connection" subtitle={`Mention @${appSlug} on an issue or pull request to call a bot.`} subtitleLines={3} value={connection} />
+          {fallbackOn && fallback}
+        </Group>
+        {hasInstallations ? (
+          <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
+            <Button title="Add installation" variant="secondary" size="sm" disabled={busy || !online} onPress={() => void handleInstall()} />
             <Button
-              title={hasInstallations ? "Add installation" : "Install Botkins Agent"}
-              onPress={() => void handleInstall()}
-              disabled={busy || !online}
-              size="sm"
-            />
-            {hasInstallations && (
-              <Button
-                title="Manage on GitHub"
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                onPress={() => {
-                  const url = status?.installations?.[0]?.manageUrl || status?.manageAppUrl || `https://github.com/apps/${appSlug}`;
-                  void WebBrowser.openBrowserAsync(url);
-                }}
-              />
-            )}
-            <Button
-              title="Refresh"
+              title="Manage on GitHub"
               variant="secondary"
               size="sm"
-              disabled={busy || !online}
-              onPress={() => void handleRefresh()}
+              disabled={busy}
+              onPress={() => {
+                const url = status?.installations?.[0]?.manageUrl || status?.manageAppUrl || `https://github.com/apps/${appSlug}`;
+                void WebBrowser.openBrowserAsync(url);
+              }}
             />
           </View>
-          <T variant="caption" color="muted" style={{ marginTop: space.xs }}>
-            Mention @{appSlug} (or @{appSlug} &lt;bot name&gt;) on an issue or PR. Replies post as Botkins Agent with the answering bot&apos;s name.
-          </T>
-        </View>
+        ) : (
+          !!status && <Button title="Install Botkins Agent" wide disabled={busy || !online} onPress={() => void handleInstall()} />
+        )}
+      </View>
 
-        <View>
-          <Label>Installations</Label>
-          <Group>
-            {!hasInstallations ? (
-              <Row
-                title="No installations bound"
-                subtitle="Tap Install Botkins Agent above to connect an account or organization."
-              />
-            ) : (
-              status!.installations.map((inst) => (
-                <Row
-                  key={inst.installationId}
-                  title={`${inst.accountLogin || `Installation #${inst.installationId}`} (${inst.accountType})`}
-                  subtitle={`${inst.suspended ? "Suspended · " : ""}${inst.repos.length} verified ${inst.repos.length === 1 ? "repo" : "repos"}${inst.installerLogin ? ` · @${inst.installerLogin}` : ""}`}
-                  trailing={
-                    <View style={{ flexDirection: "row", gap: space.xs }}>
-                      <Button
-                        title="Disconnect"
-                        variant="secondary"
-                        size="sm"
-                        disabled={busy}
-                        onPress={() => handleUnbind(inst.installationId, inst.accountLogin || `#${inst.installationId}`)}
-                      />
-                    </View>
-                  }
-                />
-              ))
-            )}
-          </Group>
-        </View>
-
+      {(hasInstallations || repos.length > 0) && (
         <View>
           <Label>Repositories</Label>
-          {!(status?.repos?.length) ? (
+          {!repos.length ? (
             <Group>
-              <Row
-                title="No repositories yet"
-                subtitle="Install Botkins Agent on GitHub, then tap Refresh."
-              />
+              <Row title="No repositories yet" />
             </Group>
           ) : (
             <View style={{ gap: space.md }}>
-              {status!.repos.map((repo) => {
-                const draft = allowDrafts[repo.fullName] ?? (repo.allowlist ?? []).join(", ");
+              {repos.map((repo) => {
+                const saved = (repo.allowlist ?? []).join(", ");
+                const draft = allowDrafts[repo.fullName] ?? saved;
                 return (
                   <Group key={repo.fullName}>
                     <Row
@@ -298,54 +243,74 @@ export default function GithubSettings() {
                       toggled={repo.answerMentions}
                       onToggle={(answerMentions) => void patchRepo(repo.fullName, { answerMentions })}
                     />
-                    <Row
-                      title="Default bot"
-                      value={botNameFor(repo.defaultBotId)}
-                      chevron
-                      onPress={() => pickDefaultBot(repo)}
-                    />
-                    <View style={{ padding: space.md, gap: space.xs }}>
+                    <Row title="Default bot" value={botNameFor(repo.defaultBotId)} chevron onPress={() => pickDefaultBot(repo)} />
+                    <View style={{ padding: space.lg, gap: space.sm }}>
                       <Field
                         label="Extra allowlist (optional)"
-                        hint="GitHub logins, comma-separated. The installer and write collaborators are always allowed."
                         placeholder="alice, bob"
                         value={draft}
                         onChangeText={(text) => setAllowDrafts((prev) => ({ ...prev, [repo.fullName]: text }))}
                         autoCapitalize="none"
                         autoCorrect={false}
                       />
-                      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+                      {logins(draft) !== logins(saved) && (
                         <Button
-                          title="Save allowlist"
+                          title="Save"
+                          accessibilityLabel={"Save the allowlist for " + repo.fullName}
                           variant="secondary"
                           size="sm"
                           disabled={busy || !online}
                           onPress={() => void patchRepo(repo.fullName, { allowlist: draft }, "Allowlist saved")}
                         />
-                      </View>
+                      )}
                     </View>
                   </Group>
                 );
               })}
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                {`The installer and anyone with write access can call @${appSlug}. Add more GitHub logins per repository, separated by commas.`}
+              </T>
             </View>
           )}
         </View>
+      )}
 
+      {hasInstallations && (
         <View>
-          <Label>Fallback without App binding</Label>
+          <Label>Installations</Label>
           <Group>
-            <Row
-              title="Send your gh token to the relay"
-              subtitle="Without Botkins Agent, your gh token goes to the relay to check private repo access."
-              toggled={Boolean(status?.relayUserTokenFallback)}
-              onToggle={(checked) => void toggleRelayTokenFallback(checked)}
-            />
+            {status!.installations.map((inst) => (
+              <Row
+                key={inst.installationId}
+                title={inst.accountLogin || `Installation #${inst.installationId}`}
+                subtitle={`${inst.suspended ? "Suspended · " : ""}${inst.accountType} · ${inst.repos.length} verified ${inst.repos.length === 1 ? "repository" : "repositories"}${inst.installerLogin ? ` · @${inst.installerLogin}` : ""}`}
+                action={
+                  <Button
+                    title="Disconnect"
+                    accessibilityLabel={"Disconnect " + (inst.accountLogin || `installation #${inst.installationId}`)}
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onPress={() => handleUnbind(inst.installationId, inst.accountLogin || `installation #${inst.installationId}`)}
+                  />
+                }
+              />
+            ))}
           </Group>
-          <T variant="caption" color="muted" style={{ marginTop: space.xs }}>
-            Off by default. Only for a self-hosted relay reaching private repos without the app.
-          </T>
         </View>
-      </View>
+      )}
+
+      <More>
+        <Group>
+          <Row title="Events" value={status?.eventsOn ? "On" : "Off"} />
+          <Row
+            title="Last delivery"
+            subtitle={status?.lastDelivery ? `${status.lastDelivery.event} · ${status.lastDelivery.repository}` : undefined}
+            value={formatShortTime(status?.lastDelivery?.receivedAt)}
+          />
+          {!fallbackOn && fallback}
+        </Group>
+      </More>
     </Page>
   );
 }

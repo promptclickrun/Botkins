@@ -95,7 +95,7 @@ export default function Skills() {
   // Stops using a linked folder or plugin; the folder itself stays where it is.
   const unlink = (item: { id: string; path: string }, plugin: boolean) => {
     const name = folderName(item.path);
-    Alert.alert((plugin ? "Remove the plugin " : "Remove the folder ") + name + "?", "The folder itself stays on your computer.", [
+    Alert.alert((plugin ? "Remove the plugin " : "Remove the folder ") + name + "?", "Its skills stop working for every bot. The folder itself stays on your computer.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -113,7 +113,7 @@ export default function Skills() {
       key={skill.name}
       leading={<IconTile icon={isBuiltIn(skill) ? Sparkles : isScript(skill) ? Terminal : skill.origin === "folder" ? Folder : BookOpen} color={isBuiltIn(skill) ? brand.tide : brand.clay} size={36} />}
       title={readableName(skill.name)}
-      subtitle={[skillOrigin(skill, folders), skill.description].filter(Boolean).join(" · ")}
+      subtitle={[!isBuiltIn(skill) && skillOrigin(skill, folders), skill.description].filter(Boolean).join(" · ")}
       toggled={canManage ? (pending[skill.name] ?? (skill.enabled && !off?.includes(skill.name))) : undefined}
       onToggle={canManage ? (on) => void toggle(skill.name, on) : undefined}
       onPress={() => open(skill.name)}
@@ -139,9 +139,9 @@ export default function Skills() {
   };
 
   return (
-    <Page title="Skills" caption="What your bots know how to do" keyboard>
+    <Page title="Skills" keyboard>
       {pendingFile && pendingFile.host === selection.host && <Upload file={pendingFile.file} close={() => setPendingFile(undefined)} />}
-      <Stack.Screen options={{ headerRight: canCreate ? () => <MenuView title="Add skill" actions={[{id:"create", title:"Create skill"}, ...(supportsScripts ? [{id:"script", title:"Create script command"}] : []), ...(supportsUpload && online ? [{id:"upload", title:"Upload skill"}] : [])]} onPressAction={({nativeEvent}) => nativeEvent.event === "upload" ? void upload() : nativeEvent.event === "script" ? open("new", "script") : open("new")}>
+      <Stack.Screen options={{ headerRight: canCreate ? () => <MenuView title="Add skill" actions={[{id:"create", title:"Create skill"}, ...(supportsUpload && online ? [{id:"upload", title:"Upload skill"}] : []), ...(supportsScripts ? [{id:"script", title:"Create script command"}] : [])]} onPressAction={({nativeEvent}) => nativeEvent.event === "upload" ? void upload() : nativeEvent.event === "script" ? open("new", "script") : open("new")}>
         <View accessible accessibilityRole="button" accessibilityLabel="Add skill" style={{width:44, height:44, alignItems:"center", justifyContent:"center"}}><Plus color={colors.ink} size={22} /></View>
       </MenuView> : undefined }} />
       {!canRead ? (
@@ -167,7 +167,7 @@ export default function Skills() {
           {(!filtering || yours.length > 0) && (
             <View>
               <Label>Yours</Label>
-              <Group>{yours.length ? yours.map(row) : canCreate ? <Row leading={<IconTile icon={Plus} />} title="Write your first skill" tone="accent" onPress={() => open("new")} /> : <Row title="No personal skills yet" />}</Group>
+              <Group>{yours.length ? yours.map(row) : canCreate ? <Row leading={<IconTile icon={Plus} />} title="Write your first skill" tone="accent" onPress={() => open("new")} /> : <Row title="No skills of your own yet" />}</Group>
             </View>
           )}
           {builtIn.length > 0 && (

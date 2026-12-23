@@ -32,7 +32,7 @@ const SETTINGS: PaletteSource["settings"] = [
   { tab: "/settings/voice", title: "Voice", words: "dictation reading aloud live voice speech" },
   { tab: "/settings/computers", title: "Computers", words: "pair switch computer desktop host" },
   { tab: "/models", title: "Model providers", words: "models sign in api key limits" },
-  { tab: "/tools", title: "Tools", words: "mcp servers apps" },
+  { tab: "/tools", title: "MCP servers", words: "tools apps" },
   { tab: "/skills", title: "Skills", words: "skill scripts commands" },
 ];
 

@@ -13,8 +13,8 @@ export default function AISharing() {
     <Sheet title="AI sharing" onClose={close}>
       <View style={{ gap: space.lg }}>
         <T variant="headline">{on ? "Allowed on this phone" : "Off on this phone"}</T>
-        <ConsentText roles={roles} />
-        <ConsentButtons roles={roles} onDone={close} />
+        <ConsentText roles={roles} chosen />
+        <ConsentButtons roles={roles} current={on ? "allow" : "deny"} onDone={close} />
       </View>
     </Sheet>
   );
