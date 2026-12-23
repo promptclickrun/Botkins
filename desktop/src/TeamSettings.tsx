@@ -3,9 +3,11 @@ import { Switch } from "glisse";
 import {
   Check,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Laptop,
   Link,
+  MoreHorizontal,
   Pencil,
   Plus,
   Smartphone,
@@ -14,10 +16,10 @@ import {
 } from "lucide-react";
 import { qrPath } from "../desktop/qr.mjs";
 import { BotAvatar } from "./Avatar";
-import { Group, Row, Sheet, SwitchRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, Row, Sheet, SwitchRow, errorText } from "./SettingsRows";
 import { hasSpaces } from "./spaces";
-import { useAsk } from "./Pages";
-import { when } from "./wikiModel";
+import { useAsk, useMenu, type MenuItem } from "./Pages";
+import { plural, when } from "./wikiModel";
 import type {
   Bot,
   OwnerTeam,
@@ -38,9 +40,9 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const roleForGroup = (team: OwnerTeam, id: string) => team.roles.find((role) => role.id === team.groups.find((group) => group.id === id)?.roleId);
 export type TeamView = "audit" | "requests" | "invite" | "members" | "groups" | "roles" | "external";
 const VIEWS: { id: TeamView; label: string }[] = [
-  { id: "requests", label: "Requests" },
-  { id: "invite", label: "Invite" },
   { id: "members", label: "Members" },
+  { id: "invite", label: "Invite" },
+  { id: "requests", label: "Requests" },
   { id: "groups", label: "Groups" },
   { id: "roles", label: "Roles" },
   { id: "external", label: "External agents" },
@@ -92,9 +94,9 @@ export default function TeamSettings({ state, initialView }: { state: State; ini
   return state.remote?.using?.member ? null : <OwnerSettings state={state} initialView={initialView} />;
 }
 
-function OwnerSettings({ state, initialView = "requests" }: { state: State; initialView?: TeamView }) {
+function OwnerSettings({ state, initialView }: { state: State; initialView?: TeamView }) {
   const [team, setTeam] = useState<OwnerTeam | undefined>(() => ownerTeam(state));
-  const [view, setView] = useState<TeamView>(initialView);
+  const [picked, setView] = useState(initialView);
   const [name, setName] = useState(team?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -118,12 +120,17 @@ function OwnerSettings({ state, initialView = "requests" }: { state: State; init
   useEffect(() => {
     if (!team) void api.team().then(setTeam).catch((e) => setError(errorText(e)));
   }, []);
+  // Opens on people waiting to join, else on the people here, and then stays where it is.
+  useEffect(() => {
+    if (team && !picked) setView(team.requests.length ? "requests" : "members");
+  }, [team, picked]);
   if (!team)
     return (
       <p className="set-status" role="status">
         Checking team…
       </p>
     );
+  const view = picked ?? (team.requests.length ? "requests" : "members");
   const update = (next: OwnerTeam) => {
     setTeam(next);
     setName(next.name);
@@ -145,71 +152,6 @@ function OwnerSettings({ state, initialView = "requests" }: { state: State; init
   const extended = !state.remote?.using || state.remote.using.capabilities.includes("team-permissions-v2");
   return (
     <div className="int-section team-settings">
-      <Group title="Team">
-        <form
-          className="set-row team-name-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim() && name.trim() !== team.name)
-              void run(async () => update(await api.renameTeam(name)));
-          }}
-        >
-          <div className="set-label">
-            <label htmlFor="team-name">Name</label>
-          </div>
-          <div className="set-control">
-            <input
-              id="team-name"
-              value={name}
-              maxLength={60}
-              onChange={(event) => setName(event.target.value)}
-            />
-            <button type="submit" className="set-button" disabled={busy || !name.trim() || name.trim() === team.name}>
-              Save
-            </button>
-          </div>
-        </form>
-        {/* Admin mode is a row of the same card: one card for the team itself. */}
-        {state.adminMode !== undefined && (
-          <SwitchRow
-            label="Admin mode"
-            help="See every member's spaces, bots and chats."
-            checked={admin ?? state.adminMode}
-            disabled={busy}
-            onChange={(on) => {
-              setAdmin(on);
-              void run(async () => {
-                try {
-                  await api["link.team.setAdminMode"](on);
-                } catch (e) {
-                  setAdmin(undefined);
-                  throw e;
-                }
-              });
-            }}
-          />
-        )}
-      </Group>
-      {team.linkSharing !== undefined && (
-        <Group title="Spaces">
-          <SwitchRow
-            label="Members may share by link"
-            checked={sharing ?? team.linkSharing}
-            disabled={busy}
-            onChange={(on) => {
-              setSharing(on);
-              void run(async () => {
-                try {
-                  await api["link.team.setLinkSharing"](on);
-                } catch (e) {
-                  setSharing(undefined);
-                  throw e;
-                }
-              });
-            }}
-          />
-        </Group>
-      )}
       <div className="team-views" role="tablist" aria-label="Team">
         {VIEWS.filter(item => item.id !== "audit" || fine).map((item) => (
           <button
@@ -243,13 +185,80 @@ function OwnerSettings({ state, initialView = "requests" }: { state: State; init
         />
       ) : (
         <>
+          <div className="team-panel" role="tabpanel" aria-label={VIEWS.find((item) => item.id === view)?.label}>
           {view === "audit" && <TeamActivity team={team} />}
           {view === "requests" && <Requests {...actions} />}
           {view === "invite" && <Invites {...actions} />}
-          {view === "members" && <Members {...actions} />}
+          {view === "members" && <Members {...actions} invite={() => setView("invite")} />}
           {view === "groups" && <Groups {...actions} />}
           {view === "roles" && <Roles {...actions} extended={extended} fine={fine} edit={setEditingRole} />}
           {view === "external" && <ExternalAgentsSettings key={state.remote?.using?.id ?? "local"} state={state} />}
+          </div>
+        <Group title="Team settings">
+          <form
+            className="set-row team-name-row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (name.trim() && name.trim() !== team.name)
+                void run(async () => update(await api.renameTeam(name)));
+            }}
+          >
+            <div className="set-label">
+              <label htmlFor="team-name">Name</label>
+            </div>
+            <div className="set-control">
+              <input
+                id="team-name"
+                value={name}
+                maxLength={60}
+                onChange={(event) => setName(event.target.value)}
+              />
+              {name.trim() !== team.name && (
+                <button type="submit" className="set-button" disabled={busy || !name.trim()}>
+                  Save
+                </button>
+              )}
+            </div>
+          </form>
+          {state.adminMode !== undefined && (
+            <SwitchRow
+              label="Admin mode"
+              help="See every member's spaces, bots and chats."
+              checked={admin ?? state.adminMode}
+              disabled={busy}
+              onChange={(on) => {
+                setAdmin(on);
+                void run(async () => {
+                  try {
+                    await api["link.team.setAdminMode"](on);
+                  } catch (e) {
+                    setAdmin(undefined);
+                    throw e;
+                  }
+                });
+              }}
+            />
+          )}
+          {team.linkSharing !== undefined && (
+            <SwitchRow
+              label="Members may share by link"
+              help="Anyone with a link can look at that space."
+              checked={sharing ?? team.linkSharing}
+              disabled={busy}
+              onChange={(on) => {
+                setSharing(on);
+                void run(async () => {
+                  try {
+                    await api["link.team.setLinkSharing"](on);
+                  } catch (e) {
+                    setSharing(undefined);
+                    throw e;
+                  }
+                });
+              }}
+            />
+          )}
+        </Group>
         </>
       )}
       {error && (
@@ -266,13 +275,9 @@ function Requests({ team, update, run, busy }: Actions) {
   const invite = (request: TeamRequest) => team.invites.find((item) => item.id === request.inviteId);
   const picked = (request: TeamRequest) => groups[request.id] || invite(request)?.groupId || team.groups[0]?.id;
   return (
-    <Group title="Pending requests">
+    <Group>
       {!team.requests.length ? (
-        <div className="set-row">
-          <div className="set-label">
-            <small>No join requests yet.</small>
-          </div>
-        </div>
+        <EmptyRow>No one is waiting to join.</EmptyRow>
       ) : (
         team.requests.map((request) => {
           const source = invite(request);
@@ -371,9 +376,44 @@ function Invites({ team, update, run, busy }: Actions) {
     setTimeout(() => setCopied(""), 1600);
   };
   const shown = created ?? live[0];
+  const others = live.filter((invite) => invite.id !== shown?.id);
+  /** Who it lets in, how much of it is left, and taking it back. */
+  const inviteRow = (invite: TeamInvite, show?: () => void) => (
+    <div className="set-row int-item compact team-live-invite" key={invite.id}>
+      <div className="set-label">
+        {show && <span className="set-name int-mono">{formatCode(invite.code)}</span>}
+        <small>
+          {team.groups.find((group) => group.id === invite.groupId)?.name ?? "Group"} ·{" "}
+          {invite.uses} of {plural(invite.maxUses, "use")} · Expires {new Date(invite.expiresAt).toLocaleDateString()}
+        </small>
+      </div>
+      <div className="set-control">
+        {show && (
+          <button type="button" className="set-button" aria-label={"Show " + formatCode(invite.code)} onClick={show}>
+            Show
+          </button>
+        )}
+        <button
+          type="button"
+          className="set-button danger"
+          aria-label={"Revoke " + formatCode(invite.code)}
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              if (!await dialogs.ask({ title: "Revoke invite?", body: "This code will stop working.", confirm: "Revoke", danger: true })) return;
+              update(await api.revokeTeamInvite(invite.id));
+              if (created?.id === invite.id) setCreated(undefined);
+            })
+          }
+        >
+          Revoke
+        </button>
+      </div>
+    </div>
+  );
   return (
     <>
-      <Group title="Create an invite">
+      <Group>
         <Row label="Group">
           {(id) => (
             <select id={id} value={groupId} onChange={(event) => setGroup(event.target.value)}>
@@ -422,7 +462,7 @@ function Invites({ team, update, run, busy }: Actions) {
         </div>
       </Group>
       {shown && (
-        <Group title="Invite">
+        <Group title="Live invite">
           <div className="set-row stacked team-invite-card">
             <div className="team-invite-main">
               <div className="team-invite-words">
@@ -441,68 +481,39 @@ function Invites({ team, update, run, busy }: Actions) {
               </button>
             </div>
           </div>
+          {inviteRow(shown)}
           {shown.published === false && (
             <p className="team-invite-note">
-              Codes work when Relay is on in Settings › Phone. This link still works on your network.
+              The code works once Use away from home is on, in Settings › Phone. The link already works on your network.
             </p>
           )}
         </Group>
       )}
-      <Group title="Live invites">
-        {!live.length ? (
-          <div className="set-row">
-            <div className="set-label">
-              <small>No live invites.</small>
-            </div>
-          </div>
-        ) : (
-          live.map((invite) => (
-            <div className="set-row int-item compact team-live-invite" key={invite.id}>
-              <div className="set-label">
-                <span className="set-name int-mono">{formatCode(invite.code)}</span>
-                <small>
-                  {team.groups.find((group) => group.id === invite.groupId)?.name ?? "Group"} ·{" "}
-                  {invite.uses} of {invite.maxUses} uses · Expires {new Date(invite.expiresAt).toLocaleDateString()}
-                </small>
-              </div>
-              <div className="set-control">
-                <button type="button" className="set-button" onClick={() => setCreated(invite)}>
-                  Show
-                </button>
-                <button
-                  type="button"
-                  className="set-button danger"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      if (!await dialogs.ask({ title: "Revoke invite?", body: "This code will stop working.", confirm: "Revoke", danger: true })) return;
-                      update(await api.revokeTeamInvite(invite.id));
-                      if (created?.id === invite.id) setCreated(undefined);
-                    })
-                  }
-                >
-                  Revoke
-                </button>
-              </div>
-            </div>
-          ))
-        )}
-      </Group>
+      {others.length > 0 && <Group title="Other live invites">{others.map((invite) => inviteRow(invite, () => setCreated(invite)))}</Group>}
       {dialogs.node}
     </>
   );
 }
 
-function Members({ team, update, run, busy }: Actions) {
+/** A row's More button and its menu. */
+function RowMore({ name, busy, items }: { name: string; busy: boolean; items: MenuItem[] }) {
+  const menu = useMenu();
+  return (
+    <>
+      <button type="button" className="set-button host-more-button menu-button" aria-label={"More for " + name} aria-haspopup="menu" disabled={busy} onClick={(e) => menu.show(e, "More for " + name, items)}>
+        <MoreHorizontal size={16} aria-hidden="true" />
+      </button>
+      {menu.node}
+    </>
+  );
+}
+
+function Members({ team, update, run, busy, invite }: Actions & { invite: () => void }) {
   const dialogs = useAsk();
   return (
-    <Group title="Members">
+    <Group>
       {!team.members.length ? (
-        <div className="set-row">
-          <div className="set-label">
-            <small>No one has joined yet.</small>
-          </div>
-        </div>
+        <EmptyRow action={<button type="button" className="set-button" onClick={invite}>Invite someone</button>}>No one has joined yet.</EmptyRow>
       ) : (
         team.members.map((member) => (
           <div className="set-row team-member" key={member.id}>
@@ -540,45 +551,43 @@ function Members({ team, update, run, busy }: Actions) {
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="set-button"
-                aria-label={"Rename " + member.name}
-                disabled={busy}
-                onClick={() =>
-                  void dialogs
-                    .ask({
-                      title: "Rename " + member.name,
-                      confirm: "Rename",
-                      field: { label: "Name", value: member.name, max: 60 },
-                    })
-                    .then((name) => {
-                      if (name && name !== member.name) void run(async () => update(await api.renameTeamMember(member.id, name)));
-                    })
-                }
-              >
-                <Pencil size={13} /> Rename
-              </button>
-              <button
-                type="button"
-                className="set-button danger"
-                aria-label={"Remove " + member.name}
-                disabled={busy}
-                onClick={() =>
-                  void dialogs
-                    .ask({
-                      title: "Remove " + member.name + "?",
-                      body: "Their devices lose access to this team at once.",
-                      confirm: "Remove",
-                      danger: true,
-                    })
-                    .then((ok) => {
-                      if (ok) void run(async () => update(await api.removeTeamMember(member.id)));
-                    })
-                }
-              >
-                <Trash2 size={13} /> Remove
-              </button>
+              <RowMore
+                name={member.name}
+                busy={busy}
+                items={[
+                  {
+                    label: "Rename",
+                    icon: Pencil,
+                    run: () =>
+                      void dialogs
+                        .ask({
+                          title: "Rename " + member.name,
+                          confirm: "Rename",
+                          field: { label: "Name", value: member.name, max: 60 },
+                        })
+                        .then((name) => {
+                          if (name && name !== member.name) void run(async () => update(await api.renameTeamMember(member.id, name)));
+                        }),
+                  },
+                  "separator",
+                  {
+                    label: "Remove",
+                    icon: Trash2,
+                    danger: true,
+                    run: () =>
+                      void dialogs
+                        .ask({
+                          title: "Remove " + member.name + "?",
+                          body: "Their devices lose access to this team at once.",
+                          confirm: "Remove",
+                          danger: true,
+                        })
+                        .then((ok) => {
+                          if (ok) void run(async () => update(await api.removeTeamMember(member.id)));
+                        }),
+                  },
+                ]}
+              />
             </div>
           </div>
         ))
@@ -599,7 +608,6 @@ function Groups({ team, update, run, busy }: Actions) {
   return (
     <>
       <Group
-        title="Groups"
         actions={
           <button
             type="button"
@@ -614,7 +622,7 @@ function Groups({ team, update, run, busy }: Actions) {
           <div className="set-row int-item compact team-group" key={group.id}>
             <div className="set-label">
               <span className="set-name">{group.name}</span>
-              <small>{team.members.filter((member) => member.groupId === group.id).length} members</small>
+              <small>{plural(team.members.filter((member) => member.groupId === group.id).length, "member")}</small>
             </div>
             <div className="set-control">
               <select
@@ -631,22 +639,15 @@ function Groups({ team, update, run, busy }: Actions) {
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="set-button"
-                onClick={() => setEditor({ group, name: group.name, roleId: group.roleId })}
-              >
-                Rename
-              </button>
-              <button
-                type="button"
-                className="set-button danger"
-                disabled={group.id === "g_everyone" || busy}
-                aria-label={"Delete " + group.name}
-                onClick={() => openDelete(group)}
-              >
-                Delete
-              </button>
+              <RowMore
+                name={group.name}
+                busy={busy}
+                items={[
+                  { label: "Rename", icon: Pencil, run: () => setEditor({ group, name: group.name, roleId: group.roleId }) },
+                  // Everyone is always there: new people have to land somewhere.
+                  ...(group.id === "g_everyone" ? [] : ["separator" as const, { label: "Delete", icon: Trash2, danger: true, run: () => openDelete(group) }]),
+                ]}
+              />
             </div>
           </div>
         ))}
@@ -745,7 +746,6 @@ function Roles({ team, update, run, busy, edit, extended, fine }: Actions & { ex
     });
   return (
     <Group
-      title="Roles"
       actions={
         <button type="button" className="set-button primary" onClick={makeRole}>
           <Plus size={14} /> New role
@@ -759,8 +759,7 @@ function Roles({ team, update, run, busy, edit, extended, fine }: Actions & { ex
             <div className="set-label">
               <span className="set-name">{role.name}</span>
               <small>
-                {used} {used === 1 ? "group" : "groups"} ·{" "}
-                {role.bots === "all" ? "All agents" : role.bots.length + " visible agents"}
+                {plural(used, "group")} · {role.bots === "all" ? "All bots" : plural(role.bots.length, "visible bot")}
               </small>
             </div>
             <div className="set-control">
@@ -811,7 +810,10 @@ function RoleEditor({
     api.wikiTree().then(t => { if (live) setPages(t.pages); }, e => { if (live) setLoadError(e.message); });
     return () => { live = false; };
   }, [limited]);
-  const allAgents = draft.bots === "all";
+  const allBots = draft.bots === "all";
+  const edited = JSON.stringify(draft) !== JSON.stringify(role);
+  // A role that isn't saved yet can be, as it stands.
+  const fresh = !team.roles.some((item) => item.id === role.id);
   const selected = Array.isArray(draft.bots) ? draft.bots : [];
   const groups = team.groups.filter((g) => g.roleId === role.id);
   const affected = team.members.filter((m) => groups.some((g) => g.id === m.groupId)).length;
@@ -830,9 +832,9 @@ function RoleEditor({
   return (
     <div className="team-role-editor">
       <button type="button" className="set-link team-role-back" onClick={back}>
-        <ChevronLeft size={14} /> All roles
+        <ChevronLeft size={14} /> Roles
       </button>
-      <Group title="Role">
+      <Group>
         <Row label="Name">
           {(id) => (
             <input
@@ -844,91 +846,35 @@ function RoleEditor({
           )}
         </Row>
       </Group>
-      {fine && <Group title="Agent runtime">
-        <SwitchRow label="Isolated chats" checked={!!draft.isolated} onChange={on => setDraft(d => ({ ...d, isolated: on, perms: on ? isolate(d.perms) : d.perms }))} />
-        <div className="set-row"><small>{isolationHelp}</small></div>
-      </Group>}
       <Group title="Access preview">
         <div className="set-row"><div className="set-label" aria-live="polite">
           <strong>{roleSummary(draft)}</strong>
-          <small>{affected} {affected === 1 ? "member" : "members"} · {groups.map((g) => g.name).join(", ") || "No groups"}</small>
-          <small>{ownerOnly}</small>
-          {!!affected && <small>{reductionHelp}</small>}
+          <small>{plural(affected, "member")} · {groups.map((g) => g.name).join(", ") || "No groups"}</small>
           {extended ? roleGuidance(draft).map((note) => <small key={note}>{note}</small>) : <small>Update the app on your computer for more permissions.</small>}
         </div></div>
       </Group>
-      <Group title="Permissions">
-        {roleScopes(extended, spaces).map((scope) => (
-          <div className="team-scope" key={scope.id}>
-            <strong>{scope.id === "today" && !spaces ? "Today" : scope.label}</strong>
-            <small className="muted">{scopeHelp[scope.id]}</small>
-            <div>
-              {scope.actions.map((action) => {
-                const permId = `team-perm-${draft.id}-${scope.id}-${action}`;
-                return (
-                  <div className="team-perm" key={action}>
-                    <Switch
-                      id={permId}
-                      aria-label={scope.label + " · " + actionLabel(scope.id, action)}
-                      disabled={!!draft.isolated && !isolatedActions[scope.id]?.includes(action)}
-                      checked={!!draft.perms[scope.id]?.includes(action)}
-                      onCheckedChange={(on) => setAction(scope.id, action, on)}
-                    />
-                    <label htmlFor={permId}>{actionLabel(scope.id, action)}</label>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </Group>
-      {fine && (["pages", "workflows"] as const).map(key => {
-        const wiki = key === "pages";
-        if (!draft.perms[wiki ? "wiki" : "workflows"]?.includes("view")) return null;
-        const selected = draft[key];
-        const list = wiki ? pages?.map(p => ({ id: p.path, name: p.title + " · " + p.path })) : workflows;
-        return <Group key={key} title={wiki ? "Shared wiki pages" : "Shared workflows"}>
-          <SwitchRow label={wiki ? "All pages" : "All eligible workflows"} checked={!Array.isArray(selected)}
-            onChange={on => setDraft(d => ({ ...d, [key]: on ? "all" : [] }))} />
-          {Array.isArray(selected) && <>
-            {!list?.length && <div className="set-row">{list ? "Nothing available to share." : loadError || "Loading pages…"}</div>}
-            {list?.map(item => <SwitchRow key={item.id} label={item.name} checked={selected.includes(item.id)}
-              onChange={on => setDraft(d => ({ ...d, [key]: changeSelection(d[key], item.id, on) }))} />)}
-          </>}
-        </Group>;
-      })}
-      {!!draft.perms.projects?.includes("view") && (
-        <Group title="Shared projects">
-          {!projects.length && <div className="set-row">No projects yet.</div>}
-          {projects.map((project) => (
-            <SwitchRow key={project.id} label={project.name} checked={!!draft.projects?.includes(project.id)}
-              onChange={(on) => setDraft((current) => ({ ...current, projects: on
-                ? [...(current.projects ?? []), project.id] : current.projects?.filter((id) => id !== project.id) }))} />
-          ))}
-        </Group>
-      )}
-      <Group title="Visible agents">
+      <Group title="Visible bots">
         <div className="set-row team-agent-mode">
           <label>
             <input
               type="radio"
               name={"team-role-bots-" + draft.id}
-              checked={allAgents}
+              checked={allBots}
               onChange={() => setDraft({ ...draft, bots: "all" })}
             />
-            All agents
+            All bots
           </label>
           <label>
             <input
               type="radio"
               name={"team-role-bots-" + draft.id}
-              checked={!allAgents}
+              checked={!allBots}
               onChange={() => setDraft({ ...draft, bots: [] })}
             />
-            Pick specific agents
+            Choose bots
           </label>
         </div>
-        {!allAgents && (
+        {!allBots && (
           <div className="team-agent-list">
             {bots.map((bot) => (
               <label key={bot.id}>
@@ -939,25 +885,87 @@ function RoleEditor({
             ))}
           </div>
         )}
-        <div className="set-actions">
-          <button type="button" className="set-button" onClick={back}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="set-button primary"
-            disabled={busy || !draft.name.trim()}
-            onClick={() =>
-              void run(async () => {
-                update(await api.saveTeamRole(draft));
-                back();
-              })
-            }
-          >
-            Save role
-          </button>
-        </div>
       </Group>
+      <Group title="Permissions" footer={ownerOnly}>
+        {roleScopes(extended, spaces).map((scope) => {
+          const granted = scope.actions.filter((action) => draft.perms[scope.id]?.includes(action));
+          return (
+            <details className="team-scope" key={scope.id}>
+              <summary>
+                <span>{scope.label}</span>
+                <small>{granted.map((action) => actionLabel(scope.id, action)).join(", ") || "None"}</small>
+                <ChevronRight className="set-chevron" size={16} aria-hidden="true" />
+              </summary>
+              <small className="muted">{scopeHelp[scope.id]}</small>
+              <div>
+                {scope.actions.map((action) => {
+                  const permId = `team-perm-${draft.id}-${scope.id}-${action}`;
+                  return (
+                    <div className="team-perm" key={action}>
+                      <Switch
+                        id={permId}
+                        aria-label={scope.label + " · " + actionLabel(scope.id, action)}
+                        disabled={!!draft.isolated && !isolatedActions[scope.id]?.includes(action)}
+                        checked={!!draft.perms[scope.id]?.includes(action)}
+                        onCheckedChange={(on) => setAction(scope.id, action, on)}
+                      />
+                      <label htmlFor={permId}>{actionLabel(scope.id, action)}</label>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          );
+        })}
+      </Group>
+      {!!draft.perms.projects?.includes("view") && (
+        <Group title="Shared projects">
+          {!projects.length && <EmptyRow>No projects yet.</EmptyRow>}
+          {projects.map((project) => (
+            <SwitchRow key={project.id} label={project.name} checked={!!draft.projects?.includes(project.id)}
+              onChange={(on) => setDraft((current) => ({ ...current, projects: on
+                ? [...(current.projects ?? []), project.id] : current.projects?.filter((id) => id !== project.id) }))} />
+          ))}
+        </Group>
+      )}
+      {fine && (["pages", "workflows"] as const).map(key => {
+        const wiki = key === "pages";
+        if (!draft.perms[wiki ? "wiki" : "workflows"]?.includes("view")) return null;
+        const selected = draft[key];
+        const list = wiki ? pages?.map(p => ({ id: p.path, name: p.title + " · " + p.path })) : workflows;
+        return <Group key={key} title={wiki ? "Shared wiki pages" : "Shared flows"}>
+          <SwitchRow label={wiki ? "All pages" : "All flows that can be shared"} checked={!Array.isArray(selected)}
+            onChange={on => setDraft(d => ({ ...d, [key]: on ? "all" : [] }))} />
+          {Array.isArray(selected) && <>
+            {!list?.length && <EmptyRow>{list ? "Nothing available to share." : loadError || "Loading pages…"}</EmptyRow>}
+            {list?.map(item => <SwitchRow key={item.id} label={item.name} checked={selected.includes(item.id)}
+              onChange={on => setDraft(d => ({ ...d, [key]: changeSelection(d[key], item.id, on) }))} />)}
+          </>}
+        </Group>;
+      })}
+      {fine && <Group title="Isolation">
+        <SwitchRow label="Isolated chats" help={isolationHelp} checked={!!draft.isolated} onChange={on => setDraft(d => ({ ...d, isolated: on, perms: on ? isolate(d.perms) : d.perms }))} />
+      </Group>}
+      {/* Always in reach, however far down the permissions go. */}
+      <div className="team-role-foot">
+        {edited && !!affected && <small role="status">{reductionHelp}</small>}
+        <button type="button" className="set-button" onClick={back}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="set-button primary"
+          disabled={busy || !draft.name.trim() || (!edited && !fresh)}
+          onClick={() =>
+            void run(async () => {
+              update(await api.saveTeamRole(draft));
+              back();
+            })
+          }
+        >
+          Save role
+        </button>
+      </div>
     </div>
   );
 }
@@ -966,7 +974,7 @@ function TeamActivity({ team }: { team: OwnerTeam }) {
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(30);
   const events = (team.audit ?? []).filter(e => [e.name, e.actor, e.target, e.action].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
-  return <Group title="Team activity">
+  return <Group>
     <Row label="Find activity">{id => <input id={id} type="search" placeholder="Person, action or item" value={filter} onChange={e => { setFilter(e.target.value); setLimit(30); }} />}</Row>
     {!events.length && <div className="set-row">No matching activity.</div>}
     {events.slice(0, limit).map(e => <div className="set-row" key={e.id}><div className="set-label">

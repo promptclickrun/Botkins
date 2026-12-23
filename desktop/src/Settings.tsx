@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
@@ -21,7 +21,7 @@ import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import DeviceAccessSettings from "./DeviceAccess";
 import AccessSettings from "./AccessSettings";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
 import { PROVIDER_CLI_CAPABILITY } from "./shared/providerCli";
 import SkillsSettings from "./SkillsSettings";
@@ -223,10 +223,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
             <h2>{SECTION_TEXT[section].label}</h2>
-            {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
-              {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
-              {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
-            </button>}
           </header>
           {page !== section && <p role="status" className="set-foot">This page isn't available for your role or computer.</p>}
           {notice && <div className="set-notice" role="status">
@@ -239,29 +235,28 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
             <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
-          {memberHost && section === "overview" && links("Quick settings", ["appearance", "chats", "roster", "this"])}
+          {memberHost && section === "overview" && links(undefined, ["appearance", "chats", "roster", "this"])}
           {(section === "history" || section === "overview") && (shownHistory.length ? (
-            <Group title={section === "overview" ? "Last change" : "This window"}>
+            <Group title={section === "overview" ? "Last change" : undefined}>
               {shownHistory.map((item, index) => <div className="set-row" key={index}>
                 <Clock3 size={17} aria-hidden="true" />
                 <span className="set-label"><span>{item.label}</span><small>{[item.before, item.after].map(preferenceLabel).join(" → ")}</small></span>
                 {undoPatch(item, host, settings) ? <button type="button" className="set-link" disabled={busy} onClick={() => void undo(item)}>Undo</button> : <small>Changed since</small>}
               </div>)}
             </Group>
-          ) : section === "history" && <p className="set-foot">No changes yet. Reversible owner preferences appear here until you reload this window.</p>)}
+          ) : section === "history" && <p className="set-foot">No changes yet. What you change in Settings can be undone here until this window reloads.</p>)}
           {section === "roster" && <>
-            {links("People", ["profile", "team", "people", "zones"])}
+            {links(undefined, ["profile", "team", "people", "teamwork", "personalities", "zones"])}
             <Group title="Bots">
               {roster.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
-                <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight size={16} />
+                <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
               </button>)}
               {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
             </Group>
-            {links("How they work", ["personalities", "teamwork"])}
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links(undefined, CHILDREN.permissions!)}
-          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links(undefined, CHILDREN.this!)}</>}
+          {section === "this" && <><ComputerSwitch state={windowState} />{links(undefined, CHILDREN.this!)}</>}
           {section === "advanced" && <>
             {links(undefined, ["harness", "running", "images", "node", "experimental"])}
             {links("Botkins", ["about", "feedback"])}
@@ -393,7 +388,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             ) : (
               <PhoneSettings state={state} pairNow={/^phone:pair$/i.test(initialTab.trim())} />
             ))}
-          {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} />}
+          {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} openPage={setSection} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
@@ -451,12 +446,11 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
           {section === "feedback" && <Feedback />}
-          {section === "about" && <>
-            <About />
+          {section === "about" && <About>
             {!memberHost && (settingsRemote && !supports("host-resources-v1")
               ? <UpdateHost name={settingsRemote.name} hostId={settingsRemote.id} what="see computer resources" />
               : <ComputerResources key={settingsRemote?.id ?? "local"} />)}
-          </>}
+          </About>}
           {error && (
             <p className="set-status error-text" role="alert">
               {error}
@@ -511,14 +505,11 @@ function Feedback() {
   );
   return (
     <Group
-      footer={diagnostics ? "Opens a public GitHub issue with your text, app version, OS, Object ID and Device ID. Leave out anything private." : "Opens a public GitHub issue with your text only. Leave out anything private."}
+      footer="Opens a public GitHub issue. Leave out anything private."
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">
-        {(id) => <select id={id} value={kind} onChange={(e) => setKind(e.target.value === "feature" ? "feature" : "bug")}>
-          <option value="bug">Bug report</option>
-          <option value="feature">Feature request</option>
-        </select>}
+        {(id) => <GlassTabBar id={id} aria-label="Kind" value={kind} items={[{ value: "bug", label: "Bug report" }, { value: "feature", label: "Feature request" }]} onValueChange={(next) => setKind(next === "feature" ? "feature" : "bug")} />}
       </Row>
       <Row label="Title" stacked>
         {(id) => <input id={id} value={title} maxLength={120} placeholder={kind === "bug" ? "What went wrong, in a few words" : "What you\u2019d like, in a few words"} onChange={(e) => setTitle(e.target.value)} />}
@@ -568,8 +559,8 @@ function ComputerResources() {
   </Group>;
 }
 
-/** Settings › About: the app mark and version. */
-function About() {
+/** Settings › About: the app mark and version, updates and privacy. `children` sit under Details. */
+function About({ children }: { children?: ReactNode }) {
   const [info, setInfo] = useState<AppInfo>();
   const [update, setUpdate] = useState<AppUpdate>();
   const [working, setWorking] = useState(false);
@@ -628,18 +619,16 @@ function About() {
         <img src="./icon.png" alt="" />
         <strong>Botkins</strong>
         <small>{info ? "Version " + info.version : "Version …"}</small>
-        <p>A workspace for your AI bots, on your computer.</p>
       </div>
       <Group>
-        <ValueRow label="Version" value={info?.version ?? "…"} />
-        <Row label="Updates" help={problem || update?.message || label || "Botkins checks GitHub Releases automatically."}>
+        <Row label="Updates" help={problem || update?.message || label || "Checked automatically."}>
           {(id) => <div className="set-buttons">
             <button id={id} type="button" className="set-button" disabled={working || status === "downloading" || status === "restarting"} onClick={() => void updateAction(!!update?.canInstall)}>{update?.canInstall ? "Update and restart" : "Check for updates"}</button>
             {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={openRelease}>Open release</button>}
           </div>}
         </Row>
         {typeof update?.auto === "boolean" && <SwitchRow label="Install updates automatically"
-          help="Restart to install a signed update when your bots are idle." checked={update.auto} disabled={working}
+          help="Restarts to install when your bots are idle." checked={update.auto} disabled={working}
           onChange={async (on) => {
             setWorking(true);
             setProblem("");
@@ -654,18 +643,15 @@ function About() {
           {(id) => <button id={id} type="button" className="set-button" disabled={busy} onClick={() => goBack(update.back!)}>{update.back!.canInstall ? "Go back to " + update.back!.version : "Open release"}</button>}
         </Row>}
         {update?.backup && <ValueRow label="Data copy" value="Saved" help={"Your data from before the preview is in " + update.backup} />}
-        <ValueRow label="Electron" value={info?.electron ?? "…"} />
-        <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
-        <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />
       </Group>
       {telemetry && (
         <Group
           title="Privacy"
-          footer="Botkins sends no personal data: never what you or your bots write, file names, names, emails or addresses. The IDs are random and not made from your account or this computer."
+          footer="Never what you or your bots write, or names, file names, emails or addresses."
         >
           <SwitchRow
             label="Share usage and diagnostics"
-            help={lockedWhy || "Which features are used, how long the app is open, timings, errors, crashes and hangs. Turning it off stops sending at once."}
+            help={lockedWhy || "Features used, time open, timings, errors, crashes and hangs. Off stops sending at once."}
             checked={telemetry.enabled}
             disabled={!!telemetry.locked}
             onChange={async (on) => {
@@ -673,10 +659,20 @@ function About() {
               catch (error) { setProblem(errorText(error)); }
             }}
           />
-          <IdRow label="Object ID" help="You, across your computers and phones." value={telemetry.objectId} copied={copied === "object"} onCopy={() => copy("object", telemetry.objectId)} />
-          <IdRow label="Device ID" help="This computer." value={telemetry.deviceId} copied={copied === "device"} onCopy={() => copy("device", telemetry.deviceId)} />
         </Group>
       )}
+      <More label="Details">
+        <Group footer={telemetry && "The IDs are random, not made from your account or this computer. They go with usage and diagnostics."}>
+          <ValueRow label="Electron" value={info?.electron ?? "…"} />
+          <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
+          <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />
+          {telemetry && <>
+            <IdRow label="Object ID" help="You, across your computers and phones." value={telemetry.objectId} copied={copied === "object"} onCopy={() => copy("object", telemetry.objectId)} />
+            <IdRow label="Device ID" help="This computer." value={telemetry.deviceId} copied={copied === "device"} onCopy={() => copy("device", telemetry.deviceId)} />
+          </>}
+        </Group>
+        {children}
+      </More>
     </>
   );
 }

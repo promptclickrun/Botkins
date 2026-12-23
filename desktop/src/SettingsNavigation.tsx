@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronsUpDown, CircleCheck,
+  AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, CircleCheck,
   Clock3, Cpu, FlaskConical, GitBranch, Globe, HardDrive, ImagePlus, Info, LayoutGrid, LockKeyhole, MessageCircle,
   Monitor, MonitorSmartphone, MoonStar, Palette, PanelLeft, Puzzle, Radio, Route, Search, Server, Settings2,
   ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, Webhook, X, type LucideIcon,
@@ -175,7 +175,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
       </div>
       <button type="button" className="set-person" aria-label="Profile" onClick={() => go("profile")}>
         <span className="set-initials" aria-hidden="true">{person.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
-        <span>{person}<small>{role}</small></span><ChevronsUpDown size={16} aria-hidden="true" />
+        <span>{person}<small>{role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
       </button>
     </nav>
     <div ref={pane} className="set-pane" id="set-pane" tabIndex={-1} role="tabpanel" aria-label={SECTION_TEXT[section].label}>

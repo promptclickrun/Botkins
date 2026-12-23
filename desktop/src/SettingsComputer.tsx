@@ -18,37 +18,35 @@ export function settingsComputer({ remote }: State): { id: string; name: string;
 
 /**
  * Settings › Devices › Computer in use: every connected computer with its state, and a way to switch.
- * With all computers in one view, a row picks the computer Settings changes instead.
+ * Only while there is a choice: with one computer there is none, and with all of them in one view the
+ * select at the top of each page picks whose settings change.
  */
-export default function ComputerSwitch({ state, connect }: { state: State; connect?: () => void }) {
+export default function ComputerSwitch({ state: { remote } }: { state: State }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const { remote } = state;
   const hosts = remote?.hosts ?? [];
-  const unified = remote?.unified === true;
-  const current = settingsComputer(state);
-  const run = (id: string, work: () => Promise<unknown>) => {
-    setBusy(id); setError("");
-    void work().catch((e) => setError(errorText(e))).finally(() => setBusy(""));
-  };
-  const stateOf = (id: string): Link => (remote?.unifiedHosts?.find((host) => host.id === id)?.state ?? (remote?.using?.id === id ? remote.using.state : hosts.find((host) => host.id === id)?.state) ?? "idle") as Link;
-  const row = (id: string, name: string, words: string, tone: Link, Icon: typeof Monitor, on: boolean, pick: () => Promise<unknown>, blocked = false) => (
-    <button key={id} type="button" role="radio" aria-checked={on} className="set-row set-row-link computer-row" disabled={!!busy || blocked} onClick={() => { if (!on) run(id, pick); }}>
+  if (!hosts.length || remote?.unified) return null;
+  const using = remote?.using;
+  const row = (id: string, name: string, words: string, tone: Link, Icon: typeof Monitor, on: boolean, pick: () => Promise<unknown>) => (
+    <button key={id} type="button" role="radio" aria-checked={on} className="set-row set-row-link computer-row" disabled={!!busy} onClick={() => {
+      if (on) return;
+      setBusy(id); setError("");
+      void pick().catch((e) => setError(errorText(e))).finally(() => setBusy(""));
+    }}>
       <span className="set-line-icon"><Icon size={18} aria-hidden="true" /></span>
       <span className="set-label"><span>{name}</span><small data-link={tone}><i aria-hidden="true" />{busy === id ? "Switching…" : words}</small></span>
       {on && <Check size={18} aria-hidden="true" className="computer-check" />}
     </button>
   );
-  return <Group title={unified ? "Settings change" : "Computer in use"} footer={unified ? "All computers are in one view. This only picks whose settings you change." : undefined}>
-    <div role="radiogroup" aria-label={unified ? "Settings change" : "Computer in use"}>
-      {row("local", remote?.localName || "This computer", "This computer", "online", Monitor, current.id === "local", () => unified ? api.setSettingsHost("local") : api.useRemoteHost(null))}
-      {hosts.filter((host) => !unified || host.included !== false).map((host) => {
-        const link = stateOf(host.id);
-        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, current.id === host.id, () => unified ? api.setSettingsHost(host.id) : api.useRemoteHost(host.id), unified && link !== "online" && current.id !== host.id);
+  return <Group title="Computer in use">
+    <div role="radiogroup" aria-label="Computer in use">
+      {row("local", remote?.localName || "This computer", "This computer", "online", Monitor, !using, () => api.useRemoteHost(null))}
+      {hosts.map((host) => {
+        const link = ((using?.id === host.id ? using.state : host.state) ?? "idle") as Link;
+        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, using?.id === host.id, () => api.useRemoteHost(host.id));
       })}
-      {!unified && hosts.length > 0 && row("all", "All computers", "Every bot in one view", "online", Layers, false, () => api.setUnifiedHosts(true))}
+      {row("all", "All computers", "Every bot in one view", "online", Layers, false, () => api.setUnifiedHosts(true))}
     </div>
     {error && <p className="set-row error-text" role="alert">{error}</p>}
-    {connect && <button type="button" className="set-row set-row-link" onClick={connect}><span className="set-label"><span>{hosts.length ? "Manage computers" : "Connect another computer"}</span></span></button>}
   </Group>;
 }

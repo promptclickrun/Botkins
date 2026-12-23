@@ -59,7 +59,7 @@ test("Settings pane reserves clearance for floating close button and wraps narro
   assert.match(settingsCss, /\.set-pane\s*\{[\s\S]*?container-type:\s*inline-size/);
   assert.match(settingsCss, /@container\s*\(max-width:\s*840px\)\s*\{[\s\S]*?\.set-page\s*\{[\s\S]*?padding-right:\s*max\(var\(--page-pad-x\),\s*54px\)/);
   assert.match(settingsCss, /@container\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.set-row:has\(\.lg-segmented\)/);
-  assert.match(fleetCss, /\.fleet-summary\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+  assert.match(fleetCss, /\.fleet-foot\s*\{[\s\S]*?flex-wrap:\s*wrap/);
   assert.match(teamCss, /\.team-name-row\s*\{[\s\S]*?flex-wrap:\s*wrap/);
 });
 

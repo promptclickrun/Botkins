@@ -127,7 +127,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       )}
     </Group> : <Group>{row(global)}{backup && row(backup)}</Group>}
     {(catalog.error || error) && <p role="alert" className="set-foot error-text">{catalog.error || error}</p>}
-    {page === "overview" ? <Group title="Quick settings">
+    {page === "overview" ? <Group>
       <SettingsLink page="account" tile="violet" value={connected} open={open} />
       <SettingsLink page="appearance" tile="rose" value={backdrop?.name + " · " + effortLabel(appearance.theme)} open={open} />
       {notifications && <SettingsLink page="quiet" tile="blue" value={quietLabel(notifications.quietHours)} open={open} />}

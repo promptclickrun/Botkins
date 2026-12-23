@@ -1,5 +1,5 @@
 // One-step wizard to convert an existing full Botkins host into a Node host.
-// Steps: 1) Overview  2) Local inventory  3) Per-bot choices  4) Review & confirm  5) Progress  6) Finish
+// Steps: 1) Choose what happens to each bot  2) Review and confirm  3) Progress  4) Done
 import { useEffect, useMemo, useState } from "react";
 import { Switch } from "glisse";
 import type {
@@ -10,16 +10,15 @@ import type {
   NodeConversionUndoResult,
   NodeHostState,
 } from "./types";
-import { errorText } from "./SettingsRows";
+import { More, errorText } from "./SettingsRows";
+import { useAsk } from "./Pages";
 import "./node-convert.css";
 
 const STEPS = [
-  { id: 1, label: "Overview" },
-  { id: 2, label: "Inventory" },
-  { id: 3, label: "Choose bots" },
-  { id: 4, label: "Review" },
-  { id: 5, label: "Convert" },
-  { id: 6, label: "Done" },
+  { id: 1, label: "Choose" },
+  { id: 2, label: "Review" },
+  { id: 3, label: "Convert" },
+  { id: 4, label: "Done" },
 ] as const;
 
 type BotChoice = { action: NodeConversionAction; targetHostId?: string };
@@ -39,7 +38,7 @@ function stageLabel(stage: string) {
     case "done":
       return "Moved & verified";
     case "kept":
-      return "Kept locally (shared)";
+      return "Kept here (shared)";
     case "deleted":
       return "Deleted after snapshot";
     case "failed":
@@ -66,7 +65,7 @@ export type ConvertToNodeWizardProps = {
   onClose: () => void;
   fail: (error: unknown) => void;
   /** Optional initial step & preloaded data (useful for resuming or visual previews). */
-  initialStep?: 1 | 2 | 3 | 4 | 5 | 6;
+  initialStep?: 1 | 2 | 3 | 4;
   initialInspect?: NodeConversionInspect | null;
   initialPlan?: NodeConversionPlan | null;
   initialJob?: NodeConversionJob | null;
@@ -83,7 +82,8 @@ export default function ConvertToNodeWizard({
   initialNodeHost,
 }: ConvertToNodeWizardProps) {
   const api = window.botkins;
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(initialStep ?? 1);
+  const dialogs = useAsk();
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(initialStep ?? 1);
   const [loading, setLoading] = useState(!initialInspect);
   const [busy, setBusy] = useState(false);
   const [inspect, setInspect] = useState<NodeConversionInspect | null>(initialInspect ?? null);
@@ -199,7 +199,7 @@ export default function ConvertToNodeWizard({
         setLocalError(built.errors[0]);
         return;
       }
-      setStep(4);
+      setStep(2);
     } catch (e) {
       setLocalError(errorText(e));
     } finally {
@@ -209,7 +209,7 @@ export default function ConvertToNodeWizard({
 
   async function startConversion(resume = false) {
     setLocalError(null);
-    setStep(5);
+    setStep(3);
     setBusy(true);
     try {
       const payload = resume
@@ -219,7 +219,7 @@ export default function ConvertToNodeWizard({
       setJob(result.job);
       setResultNodeHost(result.nodeHost);
       if (result.job.status === "completed") {
-        setStep(6);
+        setStep(4);
       } else if (result.job.error) {
         setLocalError(result.job.error);
       }
@@ -231,6 +231,7 @@ export default function ConvertToNodeWizard({
   }
 
   async function handleUndo() {
+    if (!await dialogs.ask({ title: "Undo the conversion?", body: "Bots, chats, routines, memory and panels return to this computer from the backup.", confirm: "Undo", danger: true })) return;
     setLocalError(null);
     setBusy(true);
     try {
@@ -274,12 +275,9 @@ export default function ConvertToNodeWizard({
     <div className="ncw-root" data-wizard-step={step}>
       <div className="ncw-header">
         <div>
-          <h3 className="ncw-title">Convert this computer to a Node host</h3>
-          <p className="ncw-sub">
-            Safely move, keep, or delete local bots and switch this computer to Node host mode.
-          </p>
+          <h3 className="ncw-title">Convert this computer to a node host</h3>
         </div>
-        <button type="button" className="set-button" disabled={busy && step === 5} onClick={onClose}>
+        <button type="button" className="set-button" disabled={busy && step === 3} onClick={onClose}>
           Close
         </button>
       </div>
@@ -298,77 +296,162 @@ export default function ConvertToNodeWizard({
 
       {localError && <div className="ncw-banner danger">{localError}</div>}
 
-      {/* STEP 1: OVERVIEW */}
+      {/* STEP 1: CHOOSE */}
       {step === 1 && (
         <>
-          <div className="ncw-card">
-            <h4 className="ncw-card-title">What changes when you convert</h4>
-            <ul className="ncw-list">
-              <li>
-                <strong>Node host role turns on:</strong> this computer stays linked to your profile, shares any project folders you allow, and never re-opens first-run setup.
-              </li>
-              <li>
-                <strong>You decide per bot:</strong> move a bot to another online host you own, keep it locally as a shared bot through cross-host Teamwork, or delete it.
-              </li>
-              <li>
-                <strong>Routines never run twice:</strong> moved routines are disabled here first, verified on the destination host, and only enabled there once this host cleans up.
-              </li>
-              <li>
-                <strong>Local backup first + one-click Undo:</strong> Botkins takes a full local snapshot before moving or deleting anything. Your phone pairing stays intact.
-              </li>
-              <li>
-                <strong>Vault secrets stay local:</strong> encrypted credentials in your vault are never sent in plaintext over the network and remain safely on this computer.
-              </li>
-            </ul>
-          </div>
+          {job && (job.status === "paused" || job.status === "failed") && (
+            <div className="ncw-banner warn">
+              <strong>An earlier conversion stopped before it finished.</strong> Resume it without copying the bots that already moved.
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="set-button primary" onClick={() => void startConversion(true)}>
+                  Resume conversion
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="ncw-sub">
+            Move, keep or delete each bot. A backup is saved first, so you can undo this. Moved routines never run in two places. Vault secrets and your phone pairing stay on this computer.
+          </p>
 
           <div className="ncw-card">
             <div className="ncw-field">
-              <label htmlFor="ncw-node-name">Node host name</label>
+              <label htmlFor="ncw-node-name">Node name</label>
               <input
                 id="ncw-node-name"
                 className="ncw-input"
                 type="text"
                 value={nodeName}
                 onChange={(e) => setNodeName(e.target.value)}
-                placeholder="e.g. Studio Mac or Home Server"
+                placeholder="Studio Mac or Home Server"
               />
-              <span className="ncw-stat-note">Shown on your other Botkins computers and in approval prompts.</span>
+              <span className="ncw-stat-note">Shown on your other computers and when they ask to do something here.</span>
             </div>
           </div>
 
-          {job && (job.status === "paused" || job.status === "failed") && (
-            <div className="ncw-banner warn">
-              <strong>Interrupted conversion found:</strong> a previous conversion stopped cleanly before finishing. You can resume without duplicating already-moved bots.
-              <div style={{ marginTop: 8 }}>
-                <button type="button" className="set-button primary" onClick={() => void startConversion(true)}>
-                  Resume previous conversion
-                </button>
+          <div className="ncw-card">
+            <h4 className="ncw-card-title">Bots</h4>
+
+            {inspect.bots.length > 1 && (
+              <div className="ncw-shortcut">
+                <span style={{ fontSize: "calc(12.5px * var(--text-scale))", fontWeight: 600 }}>
+                  Same for all
+                </span>
+                <div className="ncw-choices">
+                  <button
+                    type="button"
+                    className="set-button"
+                    disabled={onlineTargets.length === 0}
+                    onClick={() => applySameForAll("move", onlineTargets[0]?.serverId)}
+                  >
+                    Move all{onlineTargets[0] ? ` to ${onlineTargets[0].name}` : ""}
+                  </button>
+                  <button type="button" className="set-button" onClick={() => applySameForAll("keep")}>
+                    Keep all here
+                  </button>
+                  <button type="button" className="set-button danger" onClick={() => applySameForAll("delete")}>
+                    Delete all
+                  </button>
+                </div>
               </div>
+            )}
+
+            {onlineTargets.length === 0 && (
+              <div className="ncw-banner warn">
+                None of your other computers is online. Bring one online to move bots, or keep or delete them here.
+              </div>
+            )}
+
+            {inspect.bots.map((bot) => {
+              const choice = choices[bot.id] ?? { action: "keep" as NodeConversionAction };
+              return (
+                <div className="ncw-bot-card" key={bot.id}>
+                  <div className="ncw-bot-head">
+                    <div>
+                      <span className="ncw-bot-name">{bot.name}</span>
+                      {bot.role && <span className="ncw-bot-role">{bot.role}</span>}
+                    </div>
+                    <span className="ncw-stat-note">
+                      {bot.chatCount} chats · {bot.routineCount} routines · {bot.panelCount} panels
+                    </span>
+                  </div>
+
+                  <div className="ncw-choices">
+                    <button
+                      type="button"
+                      className={`ncw-choice ${choice.action === "move" ? "selected" : ""}`}
+                      disabled={onlineTargets.length === 0}
+                      onClick={() => setBotChoice(bot.id, { action: "move" })}
+                    >
+                      Move
+                    </button>
+                    <button
+                      type="button"
+                      className={`ncw-choice ${choice.action === "keep" ? "selected" : ""}`}
+                      onClick={() => setBotChoice(bot.id, { action: "keep" })}
+                    >
+                      Keep here
+                    </button>
+                    <button
+                      type="button"
+                      className={`ncw-choice danger ${choice.action === "delete" ? "selected" : ""}`}
+                      onClick={() => setBotChoice(bot.id, { action: "delete" })}
+                    >
+                      Delete
+                    </button>
+
+                    {choice.action === "move" && (
+                      <select
+                        className="ncw-select"
+                        aria-label={`Move ${bot.name} to`}
+                        value={choice.targetHostId ?? ""}
+                        onChange={(e) => setBotChoice(bot.id, { action: "move", targetHostId: e.target.value })}
+                      >
+                        {allTargets.map((host) => (
+                          <option key={host.serverId} value={host.serverId} disabled={!host.online || host.unavailable}>
+                            {host.name}
+                            {!host.online || host.unavailable ? " (Offline)" : ` (Online · ${host.botCount} bots)`}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {inspect.shared.projects.items.some((p) => p.hasFolder) && (
+            <div className="ncw-card">
+              <h4 className="ncw-card-title">Project folders to share</h4>
+              {inspect.shared.projects.items
+                .filter((p) => p.hasFolder)
+                .map((project) => (
+                  <div
+                    key={project.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                    }}
+                  >
+                    <label htmlFor={"ncw-proj-" + project.id} style={{ cursor: "pointer", flex: 1, minWidth: 0 }}>
+                      <strong>{project.name}</strong>
+                      <span className="ncw-bot-role ncw-mono">{project.folder}</span>
+                    </label>
+                    <Switch
+                      id={"ncw-proj-" + project.id}
+                      aria-label={"Share " + project.name}
+                      checked={sharedProjects.includes(project.id)}
+                      onCheckedChange={() => toggleShareProject(project.id)}
+                    />
+                  </div>
+                ))}
             </div>
           )}
 
-          <div className="ncw-actions">
-            <button type="button" className="set-button" onClick={onClose}>
-              Cancel
-            </button>
-            <div className="ncw-actions-right">
-              <button
-                type="button"
-                className="set-button primary"
-                disabled={!nodeName.trim()}
-                onClick={() => setStep(2)}
-              >
-                Inspect local data
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* STEP 2: INVENTORY */}
-      {step === 2 && (
-        <>
+          <More label="What's on this computer">
           <div className="ncw-card">
             <h4 className="ncw-card-title">Local bots ({inspect.bots.length})</h4>
             {inspect.bots.length === 0 ? (
@@ -405,7 +488,7 @@ export default function ConvertToNodeWizard({
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Wiki pages</span>
                 <span className="ncw-stat-value">{inspect.shared.wiki.pageCount}</span>
-                <span className="ncw-stat-note">Kept locally on node</span>
+                <span className="ncw-stat-note">Kept here on node</span>
               </div>
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Skills &amp; plugins</span>
@@ -444,162 +527,30 @@ export default function ConvertToNodeWizard({
             )}
           </div>
 
+          </More>
+
           <div className="ncw-actions">
-            <button type="button" className="set-button" onClick={() => setStep(1)}>
-              Back
+            <button type="button" className="set-button" onClick={onClose}>
+              Cancel
             </button>
             <div className="ncw-actions-right">
-              <button type="button" className="set-button primary" onClick={() => setStep(3)}>
-                Choose what happens to each bot
+              <button
+                type="button"
+                className={"set-button" + (job && (job.status === "paused" || job.status === "failed") ? "" : " primary")}
+                disabled={busy || !nodeName.trim()}
+                onClick={() => void goToReview()}
+              >
+                {busy ? "Building plan…" : "Review"}
               </button>
             </div>
           </div>
         </>
       )}
 
-      {/* STEP 3: PER-BOT CHOICES */}
-      {step === 3 && (
+      {/* STEP 2: REVIEW & CONFIRM */}
+      {step === 2 && plan && (
         <>
           <div className="ncw-card">
-            <h4 className="ncw-card-title">Choose what happens to each bot</h4>
-
-            {inspect.bots.length > 1 && (
-              <div className="ncw-shortcut">
-                <span style={{ fontSize: "calc(12.5px * var(--text-scale))", fontWeight: 600 }}>
-                  Same for all ({inspect.bots.length} bots):
-                </span>
-                <div className="ncw-choices">
-                  <button
-                    type="button"
-                    className="set-button"
-                    disabled={onlineTargets.length === 0}
-                    onClick={() => applySameForAll("move", onlineTargets[0]?.serverId)}
-                  >
-                    Move all{onlineTargets[0] ? ` to ${onlineTargets[0].name}` : ""}
-                  </button>
-                  <button type="button" className="set-button" onClick={() => applySameForAll("keep")}>
-                    Keep all locally
-                  </button>
-                  <button type="button" className="set-button danger" onClick={() => applySameForAll("delete")}>
-                    Delete all
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {onlineTargets.length === 0 && (
-              <div className="ncw-banner warn">
-                No other same-owner hosts are currently online. Bring another computer online to move bots, or choose <strong>Keep locally</strong> (shared via cross-host Teamwork) or <strong>Delete</strong>.
-              </div>
-            )}
-
-            {inspect.bots.map((bot) => {
-              const choice = choices[bot.id] ?? { action: "keep" as NodeConversionAction };
-              return (
-                <div className="ncw-bot-card" key={bot.id}>
-                  <div className="ncw-bot-head">
-                    <div>
-                      <span className="ncw-bot-name">{bot.name}</span>
-                      {bot.role && <span className="ncw-bot-role">{bot.role}</span>}
-                    </div>
-                    <span className="ncw-stat-note">
-                      {bot.chatCount} chats · {bot.routineCount} routines · {bot.panelCount} panels
-                    </span>
-                  </div>
-
-                  <div className="ncw-choices">
-                    <button
-                      type="button"
-                      className={`ncw-choice ${choice.action === "move" ? "selected" : ""}`}
-                      disabled={onlineTargets.length === 0}
-                      onClick={() => setBotChoice(bot.id, { action: "move" })}
-                    >
-                      Move to another host
-                    </button>
-                    <button
-                      type="button"
-                      className={`ncw-choice ${choice.action === "keep" ? "selected" : ""}`}
-                      onClick={() => setBotChoice(bot.id, { action: "keep" })}
-                    >
-                      Keep locally (shared bot)
-                    </button>
-                    <button
-                      type="button"
-                      className={`ncw-choice danger ${choice.action === "delete" ? "selected" : ""}`}
-                      onClick={() => setBotChoice(bot.id, { action: "delete" })}
-                    >
-                      Delete
-                    </button>
-
-                    {choice.action === "move" && (
-                      <select
-                        className="ncw-select"
-                        aria-label={`Destination host for ${bot.name}`}
-                        value={choice.targetHostId ?? ""}
-                        onChange={(e) => setBotChoice(bot.id, { action: "move", targetHostId: e.target.value })}
-                      >
-                        {allTargets.map((host) => (
-                          <option key={host.serverId} value={host.serverId} disabled={!host.online || host.unavailable}>
-                            {host.name}
-                            {!host.online || host.unavailable ? " (Offline)" : ` (Online · ${host.botCount} bots)`}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {inspect.shared.projects.items.some((p) => p.hasFolder) && (
-            <div className="ncw-card">
-              <h4 className="ncw-card-title">Project folders to share from this node</h4>
-              {inspect.shared.projects.items
-                .filter((p) => p.hasFolder)
-                .map((project) => (
-                  <div
-                    key={project.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
-                    }}
-                  >
-                    <label htmlFor={"ncw-proj-" + project.id} style={{ cursor: "pointer", flex: 1, minWidth: 0 }}>
-                      <strong>{project.name}</strong>
-                      <span className="ncw-bot-role ncw-mono">{project.folder}</span>
-                    </label>
-                    <Switch
-                      id={"ncw-proj-" + project.id}
-                      aria-label={"Share " + project.name}
-                      checked={sharedProjects.includes(project.id)}
-                      onCheckedChange={() => toggleShareProject(project.id)}
-                    />
-                  </div>
-                ))}
-            </div>
-          )}
-
-          <div className="ncw-actions">
-            <button type="button" className="set-button" onClick={() => setStep(2)}>
-              Back
-            </button>
-            <div className="ncw-actions-right">
-              <button type="button" className="set-button primary" disabled={busy} onClick={() => void goToReview()}>
-                {busy ? "Building plan…" : "Review conversion plan"}
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* STEP 4: REVIEW & CONFIRM */}
-      {step === 4 && plan && (
-        <>
-          <div className="ncw-card">
-            <h4 className="ncw-card-title">Review conversion summary</h4>
             <div className="ncw-grid">
               <div className="ncw-stat">
                 <span className="ncw-stat-label">Moving</span>
@@ -647,7 +598,7 @@ export default function ConvertToNodeWizard({
                             bp.action === "delete" ? "danger" : bp.action === "move" ? "online" : ""
                           }`}
                         >
-                          {bp.action === "move" ? "Move" : bp.action === "keep" ? "Keep locally" : "Delete"}
+                          {bp.action === "move" ? "Move" : bp.action === "keep" ? "Keep here" : "Delete"}
                         </span>
                       </td>
                       <td>
@@ -667,7 +618,7 @@ export default function ConvertToNodeWizard({
             )}
 
             <div className="ncw-banner info">
-              <strong>Local backup snapshot folder:</strong>{" "}
+              <strong>Backup:</strong>{" "}
               <span className="ncw-mono">{plan.snapshotDir}</span>
               <br />
               A complete backup is saved here before anything moves or is deleted. Phone pairing is preserved.
@@ -698,7 +649,7 @@ export default function ConvertToNodeWizard({
           </div>
 
           <div className="ncw-actions">
-            <button type="button" className="set-button" onClick={() => setStep(3)}>
+            <button type="button" className="set-button" onClick={() => setStep(1)}>
               Back
             </button>
             <div className="ncw-actions-right">
@@ -708,15 +659,15 @@ export default function ConvertToNodeWizard({
                 disabled={busy || !deleteReady}
                 onClick={() => void startConversion(false)}
               >
-                Convert to Node host
+                Convert
               </button>
             </div>
           </div>
         </>
       )}
 
-      {/* STEP 5: PROGRESS */}
-      {step === 5 && (
+      {/* STEP 3: PROGRESS */}
+      {step === 3 && (
         <>
           <div className="ncw-card">
             <h4 className="ncw-card-title">
@@ -750,7 +701,7 @@ export default function ConvertToNodeWizard({
                       {item.action === "move"
                         ? `Move → ${item.targetHostName || item.targetHostId}`
                         : item.action === "keep"
-                          ? "Keep locally (shared)"
+                          ? "Keep here (shared)"
                           : "Delete"}
                     </span>
                     {error && <div className="ncw-stat-note" style={{ color: "var(--danger)" }}>{error}</div>}
@@ -763,7 +714,7 @@ export default function ConvertToNodeWizard({
 
           {!busy && job && (job.status === "paused" || job.status === "failed") && (
             <div className="ncw-banner warn">
-              Unmoved bots and data remain untouched on this computer. Once the destination host is online, click <strong>Resume conversion</strong> to continue cleanly without duplicates.
+              Bots that have not moved are untouched on this computer. Resume once the other computer is online.
             </div>
           )}
 
@@ -784,8 +735,8 @@ export default function ConvertToNodeWizard({
         </>
       )}
 
-      {/* STEP 6: FINISH */}
-      {step === 6 && (
+      {/* STEP 4: DONE */}
+      {step === 4 && (
         <>
           {undoResult ? (
             <div className="ncw-banner success">
@@ -804,7 +755,7 @@ export default function ConvertToNodeWizard({
                 <span className="ncw-chip online">Node host · Online</span>
               </div>
               <p className="ncw-sub">
-                This computer is now running in Node host mode. Your phone link and pairings were preserved, and first-run setup will not reappear.
+                This computer now works for your other computers. Your phone pairing is still here.
               </p>
 
               {job && job.items.length > 0 && (
@@ -840,10 +791,10 @@ export default function ConvertToNodeWizard({
 
               {job?.snapshotPath && (
                 <div className="ncw-banner info">
-                  <strong>Backup snapshot kept at:</strong>{" "}
+                  <strong>Backup:</strong>{" "}
                   <span className="ncw-mono">{job.snapshotPath}</span>
                   <br />
-                  You can undo this conversion in one click while this snapshot exists.
+                  You can undo this conversion while this backup exists.
                 </div>
               )}
             </div>
@@ -865,6 +816,7 @@ export default function ConvertToNodeWizard({
           </div>
         </>
       )}
+      {dialogs.node}
     </div>
   );
 }
