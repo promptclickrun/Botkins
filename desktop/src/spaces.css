@@ -770,8 +770,8 @@ button.space-tag:hover {
 }
 .app-gallery article { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--glass-fill-card); }
 .app-gallery article:is(:hover, :focus-within) { border-color: var(--line-strong); }
-.app-card { width: 100%; display: block; color: var(--ink); text-align: left; padding: 0; }
-.app-card:focus-visible { outline-offset: -4px; border-radius: 20px; }
+.app-gallery .app-card { width: 100%; display: block; color: var(--ink); text-align: left; padding: 0; }
+.app-gallery .app-card:focus-visible { outline-offset: -4px; border-radius: 20px; }
 .app-cover { position: relative; display: grid; place-items: center; aspect-ratio: 1.72; max-height: 218px; }
 .app-cover svg + svg { position: absolute; top: 14px; left: 14px; }
 .app-name { display: flex; align-items: center; gap: 8px; min-height: 54px; font-size: calc(16px * var(--text-scale)); padding: 8px 50px 8px 15px; font-weight: 600; overflow-wrap: anywhere; }
