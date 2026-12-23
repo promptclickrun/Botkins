@@ -146,7 +146,7 @@ const VIEWS: Record<WorkItem | WorkDetailId, { title: string; icon: LucideIcon }
   chat: { title: "Chat details", icon: Info },
   plan: { title: "Plan", icon: ListChecks },
   activity: { title: "Activity", icon: Activity },
-  crew: { title: "Crew", icon: Users },
+  crew: { title: "Agents in this turn", icon: Users },
   route: { title: "Route", icon: GitFork },
   agents: { title: "Agents", icon: Users },
   hosted: { title: "Details", icon: Info },
@@ -994,6 +994,8 @@ function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, o
 
 function ArtifactMenu({ menu, onClose, onOpen, onPreview, onChat, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onPreview?: () => void; onChat?: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  // What had the focus gets it back: the button at the row's end, for someone on the keyboard.
+  const from = useRef(document.activeElement as HTMLElement | null).current;
   const [pos, setPos] = useState<{ left: number; top: number }>();
   // On the body, so the side pane's own scroll and glass can't clip it; flipped to stay in the window.
   useLayoutEffect(() => {
@@ -1014,14 +1016,24 @@ function ArtifactMenu({ menu, onClose, onOpen, onPreview, onChat, onReveal, onSa
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
-  return createPortal(<div ref={box} className="artifact-menu" role="menu" aria-label={menu.item.name} style={pos ?? { left: menu.x, top: menu.y }} onContextMenu={(event) => event.preventDefault()}>
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const list = [...box.current!.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = { ArrowDown: (at + 1) % list.length, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+    if (next !== undefined) list.at(next)?.focus();
+    else if (event.key === "Escape" || event.key === "Tab") { onClose(); from?.focus(); }
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return createPortal(<div ref={box} className="artifact-menu" role="menu" aria-label={menu.item.name} style={pos ?? { left: menu.x, top: menu.y }} onKeyDown={keys} onContextMenu={(event) => event.preventDefault()}>
     <button type="button" role="menuitem" onClick={onOpen}>{menu.item.url ? "Open on claude.ai" : "Open"}</button>
     {onPreview && <button type="button" role="menuitem" onClick={onPreview}>Preview here</button>}
     {onChat && <button type="button" role="menuitem" onClick={onChat}>Go to message</button>}
     <hr role="separator" />
     {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
     {onReveal && <button type="button" role="menuitem" onClick={onReveal}>{revealWord()}</button>}
-    <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
+    <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); from?.focus(); }}>Copy path</button>
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
   </div>, document.body);
 }

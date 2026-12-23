@@ -209,7 +209,7 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
           >
             <div className="md-custom-head">
               <CalendarClock size={16} aria-hidden="true" />
-              <span>Pick date &amp; time</span>
+              <span>Pick a time</span>
             </div>
             <div className="md-custom-fields">
               <label className="md-custom-field">
@@ -243,11 +243,7 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
               {savingRemind ? "Setting reminder…" : "Set reminder"}
             </button>
           </form>
-          <p className="md-time">
-            {remind.autoDelete === false
-              ? "Creates a one-time routine to remind you about this message."
-              : "Creates a one-time routine that deletes itself after reminding you."}
-          </p>
+          {remind.autoDelete === false && <p className="md-time">It stays in your flows.</p>}
         </div>
       </div>
     );

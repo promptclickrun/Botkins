@@ -382,7 +382,7 @@ test("groupAsks, isAnswerReceipt, answerReceiptLabel and finishedCrewLine match 
     agents: [{ id: "h1", label: "Search", status: "Done", started: 1000, finished: 2000 }],
     steps: [{ id: "b1", name: "bash", label: "Build", background: true, status: "Done", started: 1000, finished: 2000 }],
   });
-  assert.equal(finishedCrewLine(crew), "1 helper finished · 1 command");
+  assert.equal(finishedCrewLine(crew), "1 agent finished · 1 command");
 });
 
 test("no double rendering: mixed run hides only correlated rail steps and keeps uncovered task_create and failed rows visible", () => {

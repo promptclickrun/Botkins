@@ -247,7 +247,7 @@ function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
     detailParts.push("Not reported by this provider");
   }
   if (resolved.coldMisses > 0) {
-    detailParts.push(resolved.coldMisses + (resolved.coldMisses === 1 ? " cold miss" : " cold misses"));
+    detailParts.push(resolved.coldMisses + (resolved.coldMisses === 1 ? " full-price read" : " full-price reads"));
   }
   return (
     <section className="cd-cache" aria-label="Prompt cache window">

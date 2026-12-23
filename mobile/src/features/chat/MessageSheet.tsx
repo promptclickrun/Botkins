@@ -302,7 +302,7 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
                 }
                 action={isCopy && !item.disabled && (
                   <IconButton icon={showFormats ? ChevronDown : ChevronRight} size={44} color={colors.muted} label={showFormats ? "Hide copy formats" : "Copy formats"}
-                    accessibilityState={{ expanded: showFormats }} onPress={() => setShowFormats((open) => !open)} />
+                    accessibilityState={{ expanded: showFormats }} onPress={() => setShowFormats((open) => !open)} style={{ marginRight: -14 /* in line with the other rows' chevrons */ }} />
                 )}
                 onPress={item.disabled ? undefined : () => (isRemind ? openRemind() : run(item.run))}
                 onLongPress={

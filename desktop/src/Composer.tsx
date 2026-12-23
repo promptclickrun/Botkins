@@ -469,9 +469,9 @@ export default function Composer({
   };
   const otherSends = busy && !side && ready
     ? [
-        ...(busyDelivery !== "steer" ? [{ label: "Steer", icon: CornerUpRight, run: sendAs("steer") }] : []),
-        ...(busyDelivery !== "queue" && !steerOnly ? [{ label: "Queue", icon: ListPlus, run: sendAs("queue") }] : []),
-        ...(busyDelivery !== "interrupt" && stop ? [{ label: "Interrupt & send", icon: Square, run: sendAs("interrupt") }] : []),
+        ...(busyDelivery !== "steer" ? [{ label: "Steer", about: "Guides the active reply when supported; queues otherwise", icon: CornerUpRight, run: sendAs("steer") }] : []),
+        ...(busyDelivery !== "queue" && !steerOnly ? [{ label: "Queue", about: "Waits and sends after the current reply finishes", icon: ListPlus, run: sendAs("queue") }] : []),
+        ...(busyDelivery !== "interrupt" && stop ? [{ label: "Interrupt & send", about: "Stops the current reply and sends right away", icon: Square, run: sendAs("interrupt") }] : []),
       ]
     : [];
   const needCatalog = showCatalog || hasSlashText;

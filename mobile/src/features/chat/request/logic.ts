@@ -130,7 +130,7 @@ export const rememberNote = (remember: string, artifactGrant = false, botName?: 
   recipientGrant
     ? `Always allow lets ${botName || "this bot"} send to ${remember} without asking again. Manage it in Settings › Permissions.`
     : artifactGrant
-      ? `Always allow lets ${botName || "this bot"} do this again, flows included. Manage it in Settings › Advanced › Runtime › Claude artifacts.`
+      ? `Always allow lets ${botName || "this bot"} do this again, flows included. Manage it in Settings › Runtime › Claude artifacts.`
       : "Remembering this approval allows " + remember + " for this conversation.";
 // --- What is shown ---------------------------------------------------------------------------
 

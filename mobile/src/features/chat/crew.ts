@@ -30,7 +30,7 @@ const NOUNS: Record<StepKind, [string, string]> = {
   web: ["web", "web"],
   "web-page": ["page", "pages"],
   ask: ["question", "questions"],
-  helper: ["helper", "helpers"],
+  helper: ["agent", "agents"],
   plan: ["plan", "plans"],
   skill: ["skill", "skills"],
   card: ["card", "cards"],
