@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { withRuntime } from "./fixtures/parity-runtime.mjs";
 import { BotkinsEngine, BotkinsSession } from "../desktop/providers/botkins/default/index.mjs";
 import { OpenCodeSession } from "../desktop/providers/opencode/index.mjs";
-import { until } from "./quiet-turns.mjs";
+import { settle, until } from "./quiet-turns.mjs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Tasks } from "../desktop/tasks.mjs";
+import { Workspace } from "./starter.mjs";
 
 const file = process.env.BOTKINS_ENGINE_BINARY;
 function native(name, body, options) {
@@ -92,6 +97,31 @@ native("a command that times out into the background wakes a silent chat, includ
   assert.equal(calls, 3);
   assert.equal(chat.messages.at(-1).text, "The check failed with exit 7.");
   assert.equal(chat.messages.some(m => m.text.includes("[SILENT]")), false);
+});
+
+// #1418.
+const WAITING = "Waiting on the full suite; it will wake me when it finishes. Nothing is pushed yet.";
+native("a task that says it is waiting reaches Review only with the command's answer", async ctx => {
+  const { ws, bot } = ctx;
+  let calls = 0, early;
+  const tasks = new Tasks(ws);
+  ctx.background = req => {
+    if (++calls === 1) return { name: "shell", arguments: { command: "sleep 3 && printf 'passed=%s' 5150", background: true } };
+    if (!JSON.stringify(req.messages.at(-1)).includes("passed=5150")) return { text: WAITING };
+    early = tasks.get(id).status;
+    return { text: "All 5150 tests passed." };
+  };
+  const id = tasks.save({ title: "Run the suite", botId: bot.id, status: "ready" });
+  ws.events.on("request", view => {
+    if (view.chatId === tasks.get(id).chatId && view.kind === "permission")
+      queueMicrotask(() => ws.interactions.respond(view.id, { action: "approve", reviewed: true }));
+  });
+  tasks.tick();
+  await until(() => tasks.get(id).status !== "working", "the task to end", 25000);
+  assert.equal(early, "working");
+  assert.equal(tasks.get(id).status, "review");
+  assert.equal(tasks.get(id).result, "All 5150 tests passed.");
+  assert.equal(calls, 3);
 });
 
 /**
@@ -184,8 +214,8 @@ function fixture() {
   });
   session.on(event => events.push(event));
   const emit = (type, data = {}) => session.received({ type: "session." + type, data: { sessionID: "s", ...data } });
-  const launch = (id, background = true) => {
-    session.calls.set(id, { name: "shell", input: { background } });
+  const launch = (id, background = true, command = "npm test") => {
+    session.calls.set(id, { name: "shell", input: { command, background } });
     session.tools.set(id, { name: "shell", started: true });
     emit("tool.success", { id, content: [], metadata: { status: "running", shellID: id } });
   };
@@ -330,6 +360,123 @@ test("a question or a finished server launch does not leave a waiting turn", asy
     session.turn.text = [text]; launch("service"); await finish();
     assert.equal(finishes(), 1);
   }
+});
+
+// #1418. No plan: only the reply says whether the turn waits.
+function unplanned(text, command) {
+  const made = fixture();
+  made.session.plan.rows = [];
+  made.session.turn.text = [text];
+  made.launch("one", true, command);
+  return made;
+}
+
+test("a reply that waits for its own command keeps the turn open until the result is answered", async () => {
+  for (const text of [WAITING, "Waiting on the full suite.", "The tests are still running."]) {
+    const { session, events, enqueue, deliver, finish, finishes } = unplanned(text);
+    await finish();
+    assert.equal(finishes(), 0, text);
+    assert.equal(events.filter(event => event.type === "session.background_wait").length, 1);
+    enqueue("one"); deliver("one");
+    assert.equal(finishes(), 0, "delivered, not answered");
+    session.turn.text = ["All passed."];
+    await finish();
+    assert.equal(finishes(), 1);
+    assert.deepEqual(session.turn.text, ["All passed."]);
+  }
+});
+
+test("a wait beside a server ends with the command, not with the server", async () => {
+  const { session, launch, enqueue, deliver, finish, finishes } = unplanned("The dev server is up. Waiting on the full suite.");
+  launch("server", true, "npm run dev");
+  await finish();
+  assert.equal(finishes(), 0);
+  enqueue("one"); deliver("one");
+  session.turn.text = ["All tests passed. The dev server is still running at localhost:3000."];
+  await finish();
+  assert.equal(finishes(), 1);
+});
+
+test("a server left running, or a question while a command runs, ends the turn", async () => {
+  for (const [text, command] of [
+    ["The dev server is running at localhost:3000.", "npm run dev"],
+    ["The dev server is still running at localhost:3000.", "npm run dev"],
+    ["The PR is open and CI is still running.", "npm run dev"],
+    ["The tests are still running. Should I push when they pass, or wait for you?", "npm test"],
+  ]) {
+    const { finish, finishes } = unplanned(text, command);
+    await finish();
+    assert.equal(finishes(), 1, text);
+  }
+});
+
+test("Stop ends a turn that waits for its own command", async () => {
+  const { session, finish, finishes } = unplanned(WAITING);
+  session.provider.serverIfRunning = async () => ({ post: async () => {} });
+  await finish();
+  assert.equal(finishes(), 0);
+  await session.abort();
+  assert.equal(finishes(), 1);
+});
+
+test("a quiet check keeps a waiting turn open when its end was never heard", async () => {
+  const { session, finishes } = unplanned("");
+  const messages = [{ type: "assistant", time: { created: 120 }, content: [{ type: "text", text: WAITING }] }];
+  session.provider.serverIfRunning = async () => ({ get: async path => ({ data: path.includes("/message?") ? messages : { id: "s", time: { idle: 180 } } }) });
+  await session.resync({ strict: true });
+  assert.equal(finishes(), 0);
+  messages.unshift({ type: "assistant", time: { created: 160 }, content: [{ type: "text", text: "All passed." }] },
+    { type: "synthetic", time: { created: 150 }, metadata: { source: "shell", shellID: "one" } });
+  await session.resync({ strict: true });
+  assert.equal(finishes(), 1);
+  assert.deepEqual(session.turn.text, ["All passed."]);
+});
+
+/** A board whose bot runs `command` in the background and says `text`. The harness decides when its turn ends. */
+function board(t, text, command) {
+  const dir = mkdtempSync(join(tmpdir(), "botkins-wait-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const handlers = new Set();
+  const emit = event => handlers.forEach(handler => handler(event));
+  let made;
+  const session = {
+    on: handler => (handlers.add(handler), () => handlers.delete(handler)),
+    disconnect: async () => {}, abort: async () => {},
+    async send() {
+      made = unplanned(text, command);
+      const ended = new Promise(resolve => (made.session.turn.resolve = resolve));
+      await made.finish();
+      await ended;
+      emit({ type: "user.message", id: "m", data: { messageId: "m" } });
+      emit({ type: "assistant.message", data: { originatingMessageId: "m", content: made.session.turn.text.join("") } });
+      emit({ type: "session.idle", data: { mode: "interactive" } });
+      return "m";
+    },
+  };
+  const ws = new Workspace(dir, async () => ({ createSession: async () => session, resumeSession: async () => session }), () => {});
+  const tasks = new Tasks(ws);
+  const id = tasks.save({ title: "Run the suite", botId: ws.state.bots[0].id, status: "ready" });
+  tasks.tick();
+  return { task: () => tasks.get(id), turn: async () => (await until(() => made, "the task's turn"), made) };
+}
+
+test("a task reaches Review only after its command's result is answered", async t => {
+  const { task, turn } = board(t, WAITING);
+  const { session, enqueue, deliver, finish } = await turn();
+  await settle();
+  assert.equal(task().status, "working");
+  enqueue("one"); deliver("one");
+  await settle();
+  assert.equal(task().status, "working", "delivered, not answered");
+  session.turn.text = ["All passed."];
+  await finish();
+  await until(() => task().status === "review", "Review");
+  assert.equal(task().result, "All passed.");
+});
+
+test("a task that leaves a server running reaches Review", async t => {
+  const { task } = board(t, "The dev server is still running at localhost:3000.", "npm run dev");
+  await until(() => task().status === "review", "Review");
 });
 
 test("a stopped idle wait settles immediately without another execution event", async () => {
