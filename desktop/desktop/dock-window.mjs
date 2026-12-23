@@ -322,9 +322,13 @@ export function createDock({ electron, name, html, preload, platform = process.p
     state,
     sync,
     calls,
-    /** Something changed in the workspace. A dock at rest hears of it soon, once; an open one hears it as it happens. */
-    changed() {
+    /**
+     * Something changed in the workspace. A dock at rest hears of it soon, once; an open one hears it as it happens.
+     * `paced`: the host sends a resting dock no more than this by itself, so it goes on at once.
+     */
+    changed(paced = false) {
       if (!shown() || open || resting !== null) return;
+      if (paced) return void win.webContents.send("changed", snapshot());
       resting = later(() => {
         resting = null;
         if (shown() && !open) win.webContents.send("changed", snapshot());

@@ -218,6 +218,9 @@ test("at rest it hears of a change once every two seconds at most, and open it l
   }
   t.pass(RESTING_MS);
   assert.equal(t.sent.filter(([channel]) => channel === "changed").length, 3);
+  t.sent.length = 0;
+  t.dock.changed(true);
+  assert.equal(t.sent.length, 1, "a host that paces itself is passed on");
   // What happened in the last two seconds is there when it opens.
   t.dock.changed();
   t.sent.length = 0;

@@ -231,9 +231,9 @@ export function Field({ dock, on, width, switcher, height }: { dock: Dock; on: b
           <ChevronsUpDown size={18} aria-hidden="true" />
         </button>
       )}
-      {/* At rest it can be clicked but takes no words: Chromium types into the last box it knew, also one that lost the focus. */}
-      <textarea ref={input} rows={1} value={draft} readOnly={!chatting} placeholder={"Message " + entry.bot.name} aria-label={"Message " + entry.bot.name}
-        onFocus={() => dock.mode === "rest" && dock.openChat(entry.bot)} onChange={(event) => dock.setDraft(event.target.value)} onKeyDown={key} />
+      {/* At rest only a click opens it, and it takes no words: Chromium gives the focus, and what is typed, back to the last box it knew. */}
+      <textarea ref={input} rows={1} value={draft} readOnly={!chatting} tabIndex={chatting ? 0 : -1} placeholder={"Message " + entry.bot.name} aria-label={"Message " + entry.bot.name}
+        onClick={() => dock.mode === "rest" && dock.openChat(entry.bot)} onChange={(event) => dock.setDraft(event.target.value)} onKeyDown={key} />
       {streaming && !ready ? (
         <button type="button" className="dock-round solid" aria-label="Stop reply" title="Stop" onClick={dock.stop}>
           <Square size={14} fill="currentColor" strokeWidth={0} aria-hidden="true" />

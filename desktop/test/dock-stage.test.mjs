@@ -52,6 +52,28 @@ test("everything comes to rest, says so once, and then no frame is asked for", (
   assert.deepEqual([drop.p.x.v, drop.p.w.v, face.p.y.v, still, view.waiting()], [200, 120, 0, 1, 0]);
 });
 
+test("a window that is hidden draws no frame, and what waits for the last one still happens", () => {
+  const view = page();
+  const stage = new Stage(view.root, view.canvas);
+  const drop = stage.piece("drop", { x: 0, y: 0, w: 80, h: 80 });
+  let closed = 0;
+  drop.to({ x: 200 });
+  stage.whenStill(() => closed++);
+  view.frame();
+  document.hidden = true;
+  view.listeners.get("visibilitychange")();
+  assert.deepEqual([drop.p.x.v, closed, view.waiting()], [200, 1, 0]);
+  drop.to({ x: 0 });
+  stage.whenStill(() => closed++);
+  assert.deepEqual([drop.p.x.v, closed], [0, 2]);
+  // A style that goes away on the way to rest doesn't keep the dock open either.
+  document.hidden = false;
+  drop.to({ x: 90 });
+  stage.whenStill(() => closed++);
+  stage.end();
+  assert.equal(closed, 3);
+});
+
 test("a frame that moves things asks for one more frame, not two", () => {
   const view = page();
   const stage = new Stage(view.root, view.canvas);

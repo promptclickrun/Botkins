@@ -30,6 +30,8 @@ chats.push({ id: "thread-glory", botId: "glory", title: "Cover proofs", time: no
 mkdirSync(join(dir, "data"), { recursive: true });
 writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], settings: { onboarded: true, aiSharing: "allow", dock: { enabled: true } } }));
 
+/** Said when something doesn't happen: how the dock stood then. */
+let stands = async () => "";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(what, test, ms = 15_000) {
   const start = Date.now();
@@ -39,7 +41,7 @@ async function until(what, test, ms = 15_000) {
     if (last) return last;
     await wait(60);
   }
-  assert.fail(what + " (last: " + JSON.stringify(last) + ")");
+  assert.fail(what + " (last: " + JSON.stringify(last) + ") " + (await stands().catch(String)));
 }
 
 let app, desk;
@@ -64,6 +66,7 @@ try {
     const { bar, width, height } = said.open ? said.room : said.rest;
     return { x: bounds.x + bar.x, y: bounds.y + bar.y, right: Math.abs(bounds.width - width) + Math.abs(bounds.height - height) <= 2 };
   };
+  stands = async () => JSON.stringify({ window: await seen(), page: await dock.evaluate(() => ({ mode: document.querySelector(".dock-stage")?.dataset.mode, hidden: document.hidden, focus: document.hasFocus(), on: document.activeElement?.outerHTML.slice(0, 120) })) });
   const near = (a, b, by = 2) => Math.abs(a.x - b.x) <= by && Math.abs(a.y - b.y) <= by;
   let step = 0;
   async function shot(name) {
@@ -152,12 +155,17 @@ try {
   await field.click();
   await until("it is open", async () => (await state()).open);
   await dock.keyboard.insertText("Half a thought");
+  await dock.evaluate(() => {
+    window.__hid = 0;
+    document.addEventListener("visibilitychange", () => window.__hid++);
+  });
   await dock.keyboard.press("Escape");
   await dock.keyboard.insertText(" and a password");
   await dock.keyboard.press("Enter");
   await until("it is closed", async () => !(await state()).open);
   await dock.keyboard.press("Enter");
   await wait(400);
+  console.log("hidden and shown while it gave the keyboard back:", await dock.evaluate(() => window.__hid));
   assert.deepEqual([await field.inputValue(), await written(), (await seen()).focused], ["Half a thought", before, false]);
 
   // ---- Another style keeps the chat and the draft.

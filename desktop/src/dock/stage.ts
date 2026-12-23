@@ -202,8 +202,22 @@ export class Stage {
     if (document.hidden) {
       cancelAnimationFrame(this.frame);
       this.frame = 0;
+      this.finish();
     } else this.wake(true);
   };
+  /** A hidden window draws no frames, so nobody waits there for the last one: everything is where it belongs, now. */
+  private finish() {
+    const then = this.resting;
+    if (!then) return;
+    this.glowAmount.step(1 / 60, true);
+    for (const one of [...this.pieces.values(), ...this.faces.values()]) {
+      one.step(1 / 60, true);
+      one.draw();
+    }
+    this.dirty = true;
+    this.resting = null;
+    then();
+  }
   /** The person asked for less motion: everything is where it belongs at once. */
   get still() {
     return this.reduce.matches;
@@ -234,7 +248,8 @@ export class Stage {
   /** Calls once, when everything has come to rest (or now, if it has). */
   whenStill(then: (() => void) | null) {
     this.resting = then;
-    if (then) this.wake(true);
+    if (then && document.hidden) this.finish();
+    else if (then) this.wake(true);
   }
   wake(dirty = false) {
     if (dirty) this.dirty = true;
