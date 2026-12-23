@@ -34,7 +34,7 @@ function AgentPicker({ bots, selected, onChange }: { bots: Bot[]; selected: stri
   const { height: windowHeight } = useWindowDimensions();
   const { colors, control } = useTheme();
   const names = new Map(bots.map(bot => [bot.id, bot.name]));
-  for (const id of selected) if (!names.has(id)) names.set(id, "Unavailable agent");
+  for (const id of selected) if (!names.has(id)) names.set(id, "Unavailable bot");
   const summary = selected.length === 0 ? "Any bot" : selected.length <= 2 ? selected.map(id => names.get(id)).join(", ") : selected.length + " selected";
   const Arrow = expanded ? ChevronUp : ChevronDown;
   const rowHeight = Math.max(44, control.field);

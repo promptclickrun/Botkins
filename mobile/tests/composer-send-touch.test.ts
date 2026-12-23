@@ -1425,7 +1425,7 @@ test("a channel's @ button opens the mention picker without replacing the draft"
   const screen = await mount(el(ComposerMod.Composer, { chatId: "helpers", botId: "pip", topicChannel: true, bots: new Map(), model: { name: "Model" },
     value: "Please review", onChange, inputRef: createRef(), onSend, keyboardProgress: { value: 0 } }));
   t.after(screen.unmount);
-  await act(async () => screen.root.root.find(n => n.props.accessibilityLabel === "Mention an agent" && !!n.props.onPress).props.onPress());
+  await act(async () => screen.root.root.find(n => n.props.accessibilityLabel === "Mention a bot" && !!n.props.onPress).props.onPress());
   assert.deepEqual(onChange.mock.calls.map(call => call.arguments[0]), ["Please review @"]);
   assert.equal(onSend.mock.callCount(), 0);
 });
