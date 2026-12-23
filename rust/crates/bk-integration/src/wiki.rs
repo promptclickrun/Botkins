@@ -159,7 +159,7 @@ mod tests {
             [("allowed", "Writer"), ("denied", "Reader")].into_iter().map(|(id, name)| Principal { id: id.into(), name: name.into() }).collect()
         }
 
-        fn can_request(&self, principal: &str, bot: &str, chat: &str) -> bool {
+        fn can_request(&self, _state: &State, principal: &str, bot: &str, chat: &str) -> bool {
             (principal, bot, chat) == ("allowed", "pip", "private")
         }
     }

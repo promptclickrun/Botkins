@@ -237,7 +237,7 @@ async fn the_board_asks_an_agent_and_collects_the_answer() {
         let mut state = scene.ws.write();
         work.ensure_chat(&mut state, None, "pip", "Task · Totals", None)
     };
-    let sent = work.send(&principal, "pip", &chat, "ext-task:t1:abc", "@Agent D Please total this", "task:t1:abc", &[]).expect("a request");
+    let sent = work.send(&scene.ws.read(), &principal, "pip", &chat, "ext-task:t1:abc", "@Agent D Please total this", "task:t1:abc", &[]).expect("a request");
     let request = sent.text("requestId").expect("a request id").to_owned();
     let dispatch = json!({"principalId": principal, "botId": "pip", "requestId": request, "conversationId": sent.at("conversationId"), "threadId": sent.at("threadId"), "chatId": chat, "turnId": "ext-task:t1:abc"});
     // The agent finds the request, takes it and completes it.
@@ -261,13 +261,13 @@ async fn the_board_asks_an_agent_and_collects_the_answer() {
         )
         .await;
     assert!(done.get("error").is_none() && done.text("code").is_none(), "{done}");
-    let collected = work.collect(&dispatch);
+    let collected = work.collect(&scene.ws.read(), &dispatch);
     assert!(collected.at("revoked").is_null(), "{collected}");
     assert_eq!(collected.list("pending").len(), 1, "{collected}");
     assert!(collected.to_string().contains("Total: 42"));
     assert!(scene.script.sent.lock().is_empty(), "board work never becomes a chat turn");
-    work.ack_pending(collected.list("pending"));
-    assert!(work.collect(&dispatch).list("pending").is_empty());
+    work.ack_pending(&scene.ws.read(), collected.list("pending"));
+    assert!(work.collect(&scene.ws.read(), &dispatch).list("pending").is_empty());
     // The board stops asking: cancelling a settled request is refused quietly.
     assert!(!work.cancel(&dispatch));
 }

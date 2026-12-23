@@ -205,7 +205,7 @@ impl Cx<'_> {
         let unseen = self.unseen_updates(task);
         let (prev_id, prev_seq) = (task.at("seenUpdateId").clone(), task.at("seenUpdateSeq").clone());
         let resuming = task.truthy("pendingNote") || truthy(task.at("externalDispatch"));
-        let uploaded = if resuming { Vec::new() } else { external.upload_attachments(&principal, &bot_id, &self.effective_attachments(task)) };
+        let uploaded = if resuming { Vec::new() } else { external.upload_attachments(self.st, &principal, &bot_id, &self.effective_attachments(task)) };
         let body = match prompt_override {
             Some(prompt) => prompt,
             None => self.external_prompt(task, resuming, &unseen, &uploaded),
@@ -220,7 +220,7 @@ impl Cx<'_> {
             let last = last.to_owned();
             self.mark_updates_seen(task, &last);
         }
-        let receipt = match external.send(&principal, &bot_id, &chat, &turn_id, &prompt, &key, &uploaded) {
+        let receipt = match external.send(self.st, &principal, &bot_id, &chat, &turn_id, &prompt, &key, &uploaded) {
             Ok(receipt) => receipt,
             Err(error) => {
                 if !unseen.is_empty() {
@@ -331,7 +331,7 @@ impl Cx<'_> {
             let turn_id = format!("ext-review:{task_id}:{}:{attempt}", js::head(&principal, 14));
             let key = format!("review:{task_id}:{principal}:{attempt}");
             let prompt = external.format_prompt(&principal_name, &self.external_review_prompt(task, &bot_name));
-            let receipt = match external.send(&principal, &bot_id, &chat, &turn_id, &prompt, &key, &[]) {
+            let receipt = match external.send(self.st, &principal, &bot_id, &chat, &turn_id, &prompt, &key, &[]) {
                 Ok(receipt) => receipt,
                 Err(error) => {
                     self.record_history(task, "review", "review", &system(), &format!("Could not dispatch external review: {error}"), Some(now));
@@ -460,7 +460,7 @@ impl Cx<'_> {
             }
         }
         if !settled.is_empty() {
-            external.ack_settled(&settled);
+            external.ack_settled(self.st, &settled);
         }
         let ids: Vec<String> = self.all().iter().map(|t| id_of(t).to_owned()).collect();
         for id in ids {
@@ -490,7 +490,7 @@ impl Cx<'_> {
             return;
         }
         let external = self.me.links.external.clone();
-        let collected = external.collect(&dispatch);
+        let collected = external.collect(self.st, &dispatch);
         let pending: Vec<Value> = collected.list("pending").to_vec();
         let events: Vec<Value> = collected.list("events").to_vec();
         let revoked = collected.filled("revoked").map(str::to_owned);
@@ -520,7 +520,7 @@ impl Cx<'_> {
                 self.record_history(task, &from, "blocked", &system(), &reason, None);
                 self.tell("task.status", json!({"task": task.clone(), "from": from, "to": "blocked", "note": reason}));
             }
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         };
         if events.is_empty() {
@@ -563,7 +563,7 @@ impl Cx<'_> {
             }
         }
         let Some((event, text)) = terminal else {
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         };
         let now = now_ms();
@@ -589,7 +589,7 @@ impl Cx<'_> {
             let ok = state == "completed";
             let error = if ok { None } else { Some(if final_reply.is_empty() { format!("External agent {state} this task.") } else { final_reply.clone() }) };
             self.external_stage_finished(task, ok, &final_reply, error.as_deref(), Some(&attribution));
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         }
         let from = task.text("status").unwrap_or_default().to_owned();
@@ -642,7 +642,7 @@ impl Cx<'_> {
             }
         }
         task.put("updatedAt", now);
-        external.ack_pending(&pending);
+        external.ack_pending(self.st, &pending);
         if from != next_status {
             self.tell("task.status", json!({"task": task.clone(), "from": from, "to": next_status, "by": by_ext}));
         }
@@ -672,7 +672,7 @@ impl Cx<'_> {
             settle(self, task, &entry);
             return;
         }
-        let collected = external.collect(&entry);
+        let collected = external.collect(self.st, &entry);
         let pending: Vec<Value> = collected.list("pending").to_vec();
         let events: Vec<Value> = collected.list("events").to_vec();
         let revoked = collected.filled("revoked").map(str::to_owned);
@@ -694,7 +694,7 @@ impl Cx<'_> {
             };
             self.record_history(task, "review", "review", &system(), &format!("Discarded review from {who}: {reason}"), None);
             task.put("updatedAt", now_ms());
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         }
         let Ok(access) = access else { return };
@@ -737,7 +737,7 @@ impl Cx<'_> {
             }
         }
         let Some((event, text)) = terminal else {
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         };
         let last = task.at("externalReviews").at(principal).text("lastReplyText").unwrap_or_default().to_owned();
@@ -763,7 +763,7 @@ impl Cx<'_> {
             let note = if raw_reply.is_empty() { format!("External reviewer {principal_name} {state} the review. Task remains in Review.") } else { raw_reply };
             self.record_history(task, "review", "review", &by, &note, None);
             task.put("updatedAt", now_ms());
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         }
         let parsed = external.parse_verdict(&raw_reply, &bot_name);
@@ -778,7 +778,7 @@ impl Cx<'_> {
                 None,
             );
             task.put("updatedAt", now_ms());
-            external.ack_pending(&pending);
+            external.ack_pending(self.st, &pending);
             return;
         };
         let actor = json!({"kind": "external", "id": principal});
@@ -798,7 +798,7 @@ impl Cx<'_> {
                                 cx.record_history(task, &status, &status, &system(), &format!("Could not apply external review: {error}"), None);
                             });
                         }
-                        tasks.links.external.ack_pending(&pending);
+                        tasks.links.external.ack_pending(&ws.read(), &pending);
                         let _ = (&principal, &task_for_fail);
                     });
                 });
@@ -810,7 +810,7 @@ impl Cx<'_> {
                 self.record_history(task, &status, &status, &system(), &format!("Could not apply external review: {error}"), None);
             }
         }
-        external.ack_pending(&pending);
+        external.ack_pending(self.st, &pending);
     }
 }
 

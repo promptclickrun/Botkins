@@ -205,6 +205,7 @@ async fn the_listener_answers_as_the_javascript_server_does() {
         principals: principals.clone(),
         bot_name: Arc::new(|id| (id == "pip").then(|| "Pip".to_owned())),
         chat_access: None,
+        around: None,
         now,
     })
     .expect("the service");

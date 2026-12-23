@@ -356,6 +356,8 @@ impl Hub {
     /// A guard for work that begins now. `ordered` lists also keep their start order.
     pub fn commit_guard(&self, server: &Server, ordered: bool) -> Commit {
         let token = server.token.clone().unwrap_or_else(|| self.token(server));
+        // Asked of the state, so before the lock.
+        let id = self.identity(server).id;
         let mut core = self.core.lock();
         let seq = if ordered {
             core.list_seq += 1;
@@ -363,7 +365,7 @@ impl Hub {
         } else {
             0
         };
-        Commit { hub: self.me.clone(), server: server.clone(), id: self.identity(server).id, token, seq, ordered }
+        Commit { hub: self.me.clone(), server: server.clone(), id, token, seq, ordered }
     }
 
     fn stale_config(&self, server: &Server) -> bool {

@@ -138,9 +138,9 @@ impl ExternalWork for WorkflowAgents {
         Inbox::watch(self.inbox()?.as_ref(), changed)
     }
 
-    fn collect_updates(&self, _ws: &Arc<Workspace>, dispatch: &Value) -> Updates {
+    fn collect_updates(&self, ws: &Arc<Workspace>, dispatch: &Value) -> Updates {
         let Some(inbox) = self.inbox() else { return Updates::default() };
-        let found = Inbox::collect(inbox.as_ref(), dispatch);
+        let found = Inbox::collect(inbox.as_ref(), &ws.read(), dispatch);
         Updates {
             pending_items: found.list("pending").to_vec(),
             events: found.list("events").to_vec(),
@@ -148,15 +148,15 @@ impl ExternalWork for WorkflowAgents {
         }
     }
 
-    fn ack_pending(&self, _ws: &Arc<Workspace>, items: &[Value]) {
+    fn ack_pending(&self, ws: &Arc<Workspace>, items: &[Value]) {
         if let Some(inbox) = self.inbox() {
-            Inbox::ack_pending(inbox.as_ref(), items);
+            Inbox::ack_pending(inbox.as_ref(), &ws.read(), items);
         }
     }
 
-    fn ack_settled(&self, _ws: &Arc<Workspace>, request_ids: &[String]) {
+    fn ack_settled(&self, ws: &Arc<Workspace>, request_ids: &[String]) {
         if let Some(inbox) = self.inbox() {
-            Inbox::ack_settled(inbox.as_ref(), request_ids);
+            Inbox::ack_settled(inbox.as_ref(), &ws.read(), request_ids);
         }
     }
 

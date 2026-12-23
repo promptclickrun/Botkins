@@ -3,11 +3,17 @@
 //! stops a turn whose request was revoked. Follows `external-inbox/delivery.mjs`.
 //!
 //! The JavaScript runs on one thread, so a pump of the Inbox is never cut in two by another. Here a
-//! pump runs on a thread of its own; only one runs at a time, and the state is never held while
-//! the Inbox is asked (the Inbox asks the state back to know what a chat allows).
+//! pump runs on a thread of its own, and only one runs at a time.
+//!
+//! The Inbox asks the state back, to know which bots there are and what a chat allows. Many of its
+//! callers have the state already: a chat that shows its teammates, a board that hands a task over.
+//! They lend it ([`Delivery::lend`]), and who comes without it has it taken here ([`Delivery::see`]).
+//! The order is always the state first and then a lock of the Inbox. The other way round, a pump and a
+//! turn would wait for each other forever.
 
 use std::{
-    cell::RefCell,
+    cell::Cell,
+    ptr::NonNull,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -25,7 +31,7 @@ use crate::{
     fault::{Done, Fault},
     policy::Decision,
     principals::{self, Principals, system_clock},
-    service::{ChatAccess, Grant, INBOX_DB, InboxRef, InboxService, Listening, ServiceOptions, Validated, Work, check, mentioned},
+    service::{Around, ChatAccess, Grant, INBOX_DB, InboxRef, InboxService, Listening, ServiceOptions, Validated, Work, check, mentioned},
     work::is_refusal,
 };
 
@@ -54,30 +60,29 @@ struct Facts {
     group: bool,
 }
 
-/// What a thread that holds the state tells the Inbox instead of letting it ask the state again.
-struct Held {
-    chat: String,
-    bot: String,
-    facts: Facts,
-    bots: Vec<(String, String)>,
-}
-
 thread_local! {
-    static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
+    /// The state this thread has, for as long as it is lent to the Inbox.
+    static LENT: Cell<Option<NonNull<State>>> = const { Cell::new(None) };
 }
 
-struct Holding;
-
-impl Holding {
-    fn of(held: Held) -> Self {
-        HELD.with(|slot| *slot.borrow_mut() = Some(held));
-        Self
+/// Runs `body` with `state` at hand for everything the Inbox asks of it on this thread.
+fn lend<T>(state: &State, body: impl FnOnce() -> T) -> T {
+    struct Back(Option<NonNull<State>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            LENT.set(self.0);
+        }
     }
+    let _back = Back(LENT.replace(Some(NonNull::from(state))));
+    body()
 }
 
-impl Drop for Holding {
-    fn drop(&mut self) {
-        HELD.with(|held| *held.borrow_mut() = None);
+/// Looks at the state that was lent. Gives `look` back when none was.
+fn lent<T, F: FnOnce(&State) -> T>(look: F) -> std::result::Result<T, F> {
+    match LENT.get() {
+        // SAFETY: only `lend` sets it, for its own thread, and takes it back before its borrow of the state ends.
+        Some(state) => Ok(look(unsafe { state.as_ref() })),
+        None => Err(look),
     }
 }
 
@@ -99,6 +104,7 @@ pub struct Delivery {
     pub(crate) ws: Weak<Workspace>,
     handle: Handle,
     admission: Arc<dyn Admission>,
+    identity: Mutex<Option<Arc<Principals>>>,
     open: Mutex<Option<Arc<Open>>>,
     timers: Mutex<Timers>,
     closed: AtomicBool,
@@ -128,6 +134,7 @@ impl Delivery {
             ws: Arc::downgrade(ws),
             handle,
             admission,
+            identity: Mutex::new(None),
             open: Mutex::new(None),
             timers: Mutex::new(Timers::default()),
             closed: AtomicBool::new(false),
@@ -159,30 +166,81 @@ impl Delivery {
         self.open.lock().is_some() || self.ws.upgrade().is_some_and(|ws| ws.dir().join(INBOX_DB).exists())
     }
 
+    // ── the state ───────────────────────────────────────────────────────────────────────────────
+
+    /// Runs `body` with the state of the caller, who has it, for everything the Inbox asks on the way.
+    pub(crate) fn lend<T>(&self, state: &State, body: impl FnOnce() -> T) -> T {
+        lend(state, body)
+    }
+
+    /// Looks at the state: the one the caller lent, or else asks for it. Nothing once the workspace is gone.
+    fn see<T>(ws: &Weak<Workspace>, look: impl FnOnce(&State) -> T) -> Option<T> {
+        match lent(look) {
+            Ok(seen) => Some(seen),
+            Err(look) => ws.upgrade().map(|ws| look(&ws.read())),
+        }
+    }
+
+    /// Runs `work` with the state at hand: the one the caller lent, or else it is taken for that long.
+    fn around(ws: &Weak<Workspace>, work: &mut dyn FnMut()) {
+        if LENT.get().is_some() {
+            return work();
+        }
+        match ws.upgrade() {
+            Some(ws) => lend(&ws.read(), work),
+            None => work(),
+        }
+    }
+
+    /// The bots, as `(id, name)`, for who may ask in the middle of a call of the Inbox.
+    pub(crate) fn bots(&self) -> Vec<(String, String)> {
+        Self::see(&self.ws, |state| state.bots().iter().map(|bot| (bot.id.clone(), bot.name.clone())).collect()).unwrap_or_default()
+    }
+
+    // ── opening ─────────────────────────────────────────────────────────────────────────────────
+
+    /// The agents that were let in, without the Inbox. It asks nothing of the state, so who has the state may ask it.
+    pub(crate) fn agents(&self) -> Done<Arc<Principals>> {
+        let mut held = self.identity.lock();
+        if let Some(identity) = held.as_ref() {
+            return Ok(identity.clone());
+        }
+        let ws = self.ws.upgrade().ok_or_else(|| Fault::Internal("the workspace is gone".into()))?;
+        let identity = Principals::open(ws.dir(), system_clock())?;
+        *held = Some(identity.clone());
+        Ok(identity)
+    }
+
     /// Opens the principals and the Inbox, once. Persisted waits are rechecked at the opening, before
     /// the first policy edit after a restart.
     fn connect(&self) -> Done<Arc<Open>> {
+        if let Some(open) = self.open.lock().as_ref() {
+            return Ok(open.clone());
+        }
+        // The recheck asks the state, so it is taken before the lock of the opening.
+        let mut opened = None;
+        Self::around(&self.ws, &mut || opened = Some(self.connect_first()));
+        opened.expect("the opening was run")
+    }
+
+    fn connect_first(&self) -> Done<Arc<Open>> {
         let mut held = self.open.lock();
         if let Some(open) = held.as_ref() {
             return Ok(open.clone());
         }
         let ws = self.ws.upgrade().ok_or_else(|| Fault::Internal("the workspace is gone".into()))?;
-        let identity = Principals::open(ws.dir(), system_clock())?;
-        let (names, access) = (self.ws.clone(), self.ws.clone());
+        let identity = self.agents()?;
+        let (names, state) = (self.ws.clone(), self.ws.clone());
         let me = self.me.clone();
         let chat_access: ChatAccess =
-            Arc::new(move |chat, bot, grant| me.upgrade().map_or_else(|| Ok(Decision::allowed()), |me| me.chat_access(&access, chat, bot, grant)));
+            Arc::new(move |chat, bot, grant| me.upgrade().map_or_else(|| Ok(Decision::allowed()), |me| me.chat_access(chat, bot, grant)));
+        let around: Around = Arc::new(move |work| Self::around(&state, work));
         let service = Arc::new(InboxService::open(ServiceOptions {
             data_dir: ws.dir().to_owned(),
             principals: identity.clone(),
-            bot_name: Arc::new(move |id| {
-                let held = HELD.with(|slot| slot.borrow().as_ref().map(|held| held.bots.iter().find(|(bot, _)| bot == id).map(|(_, name)| name.clone())));
-                match held {
-                    Some(name) => name,
-                    None => names.upgrade().and_then(|ws| ws.read().bot(id).map(|bot| bot.name.clone())),
-                }
-            }),
+            bot_name: Arc::new(move |id| Self::see(&names, |state| state.bot(id).map(|bot| bot.name.clone())).flatten()),
             chat_access: Some(chat_access),
+            around: Some(around),
             now: system_clock(),
         })?);
         let changed = self.me.clone();
@@ -230,7 +288,9 @@ impl Delivery {
         }
         if let Some(open) = self.open.lock().take() {
             open.service.close();
-            open.principals.close();
+        }
+        if let Some(identity) = self.identity.lock().take() {
+            identity.close();
         }
     }
 
@@ -249,16 +309,9 @@ impl Delivery {
         Facts { exists: true, allowed, project: found.project_id.clone(), group: found.bot_ids.is_some() }
     }
 
-    fn chat_access(&self, ws: &Weak<Workspace>, chat: &str, bot: &str, grant: Grant<'_>) -> Done<Decision> {
-        let held = HELD.with(|slot| slot.borrow().as_ref().filter(|held| held.chat == chat && held.bot == bot).map(|held| held.facts.clone()));
-        let facts = match held {
-            Some(facts) => facts,
-            None => {
-                let Some(ws) = ws.upgrade() else { return Ok(Decision::allowed()) };
-                let state = ws.read();
-                self.facts(&ws, &state, chat, bot)
-            }
-        };
+    fn chat_access(&self, chat: &str, bot: &str, grant: Grant<'_>) -> Done<Decision> {
+        let Some(ws) = self.ws.upgrade() else { return Ok(Decision::allowed()) };
+        let Some(facts) = Self::see(&self.ws, |state| self.facts(&ws, state, chat, bot)) else { return Ok(Decision::allowed()) };
         if !facts.exists {
             // Other host adapters can own their own destinations.
             return Ok(Decision::allowed());
@@ -279,22 +332,17 @@ impl Delivery {
         if read.ok { grant("chat.write", chat) } else { Ok(read) }
     }
 
-    /// Runs `body` with the facts of this chat at hand, for a caller that holds the state.
-    pub(crate) fn holding<T>(&self, state: &State, chat: &str, bot: &str, body: impl FnOnce() -> T) -> T {
-        let held = self.ws.upgrade().map(|ws| Held {
-            chat: chat.to_owned(),
-            bot: bot.to_owned(),
-            facts: self.facts(&ws, state, chat, bot),
-            bots: state.bots().iter().map(|bot| (bot.id.clone(), bot.name.clone())).collect(),
-        });
-        let _held = held.map(Holding::of);
-        body()
-    }
-
     // ── following changes ───────────────────────────────────────────────────────────────────────
 
     fn principals_changed(&self) {
         if self.workspace().is_none() {
+            return;
+        }
+        if LENT.get().is_some() {
+            // What follows changes the state, which is the caller's now.
+            if let Some(me) = self.me() {
+                self.run_later(move || me.principals_changed());
+            }
             return;
         }
         self.after_change();
@@ -326,12 +374,12 @@ impl Delivery {
         self.schedule();
     }
 
-    /// The turns that wait for an answer of an outside agent.
-    pub fn waiting_turns(&self) -> Vec<String> {
+    /// The turns that wait for an answer of an outside agent. The caller has the state.
+    pub fn waiting_turns(&self, state: &State) -> Vec<String> {
         if !self.has_inbox() {
             return Vec::new();
         }
-        self.service().and_then(|service| service.host.waiting_turns()).unwrap_or_default()
+        self.lend(state, || self.service().and_then(|service| service.host.waiting_turns())).unwrap_or_default()
     }
 
     /// Forgets what the Inbox kept for chats that were deleted.
@@ -807,7 +855,7 @@ impl Delivery {
     /// The message of a turn a restart cut off, when its request is still there.
     pub fn resume_message(&self, state: &State, run: &bk_state::Run, chat: &Chat) -> Option<bk_state::Message> {
         let reference = InboxRef::from_value(run.extra.at("inbox"))?;
-        let outcome = self.holding(state, &chat.id, &reference.bot_id, || -> Done<Option<bk_state::Message>> {
+        let outcome = self.lend(state, || -> Done<Option<bk_state::Message>> {
             let Validated { event, status, lease_id, .. } = self.validate(&reference, None)?;
             if !members(chat).iter().any(|id| *id == reference.bot_id) || (chat.main == Some(true) && run.extra.at("forkId") != chat.extra.at("activeFork")) {
                 return Ok(None);
@@ -844,7 +892,7 @@ impl Delivery {
         let reference =
             run.and_then(|run| InboxRef::from_value(run.extra.at("inbox"))).ok_or_else(|| bk_base::Error::new("This request has already closed."))?;
         let provenance = turn.state().more.get("inboxProvenance").and_then(Value::as_str).map(str::to_owned);
-        let validated = self.holding(state, &turn.chat_id, &reference.bot_id, || self.validate(&reference, provenance.as_deref()))?;
+        let validated = self.lend(state, || self.validate(&reference, provenance.as_deref()))?;
         if wakes {
             return Ok(Self::prompt(&validated.event));
         }

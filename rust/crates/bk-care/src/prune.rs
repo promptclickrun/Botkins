@@ -308,8 +308,8 @@ fn run_timestamp(run: &Run) -> f64 {
 
 /// What else keeps a run: the Inbox's requests that wait for a turn.
 pub trait Keeps: Send + Sync {
-    /// The runs of turns the Inbox keeps waiting.
-    fn waiting_turns(&self) -> Vec<String> {
+    /// The runs of turns the Inbox keeps waiting. Asked with the state held.
+    fn waiting_turns(&self, _state: &State) -> Vec<String> {
         Vec::new()
     }
 }
@@ -340,7 +340,7 @@ fn queued_chats(state: &State) -> impl Iterator<Item = &String> {
 /// - the newest run of every chat
 /// - the runs that tasks, workflows, panels, helper work, the Inbox and widgets refer to
 pub fn protected_run_ids(ws: &Workspace, state: &State, keeps: &dyn Keeps) -> Protection {
-    let mut ids: HashSet<String> = keeps.waiting_turns().into_iter().collect();
+    let mut ids: HashSet<String> = keeps.waiting_turns(state).into_iter().collect();
     let mut chats: HashSet<String> = HashSet::new();
     for chat in state.chats() {
         for child in chat.field("childWork").as_array().into_iter().flatten() {

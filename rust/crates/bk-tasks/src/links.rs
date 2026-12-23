@@ -189,6 +189,9 @@ pub trait Jobs: Send + Sync {
 
 /// What an outside agent (desktop/external-work.mjs, the Inbox) does for tasks. Every method answers
 /// as a host with no Inbox: nobody is there.
+///
+/// The board has the state while it works. A method that needs it to answer is given it, and never asks for it
+/// a second time: that ends the work it was asked in. Only `cancel` and `watch` are asked with the state let go.
 pub trait ExternalWork: Send + Sync {
     /// Whether outside agents are set up on this computer.
     fn enabled(&self) -> bool {
@@ -240,21 +243,21 @@ pub trait ExternalWork: Send + Sync {
     }
     /// Sends the request: `{ requestId, conversationId, threadId }`.
     #[allow(clippy::too_many_arguments)]
-    fn send(&self, _principal: &str, _bot: &str, _chat: &str, _turn: &str, _text: &str, _key: &str, _attachments: &[Value]) -> Result<Value> {
+    fn send(&self, _state: &State, _principal: &str, _bot: &str, _chat: &str, _turn: &str, _text: &str, _key: &str, _attachments: &[Value]) -> Result<Value> {
         Err(Error::new("External agents are not configured on this computer."))
     }
-    /// Cancels an open request. False when it could not be.
+    /// Cancels an open request. False when it could not be. Asked while the state is free.
     fn cancel(&self, _dispatch: &Value) -> bool {
         true
     }
     /// What came back for a request: `{ pending, events, revoked }` (`revoked` is a sentence).
-    fn collect(&self, _dispatch: &Value) -> Value {
+    fn collect(&self, _state: &State, _dispatch: &Value) -> Value {
         json!({"pending": [], "events": [], "revoked": null})
     }
-    fn ack_pending(&self, _pending: &[Value]) {}
-    fn ack_settled(&self, _request_ids: &[String]) {}
+    fn ack_pending(&self, _state: &State, _pending: &[Value]) {}
+    fn ack_settled(&self, _state: &State, _request_ids: &[String]) {}
     /// Files the agent may read, uploaded for it: `[{ name, … }]`.
-    fn upload_attachments(&self, _principal: &str, _bot: &str, _files: &[Value]) -> Vec<Value> {
+    fn upload_attachments(&self, _state: &State, _principal: &str, _bot: &str, _files: &[Value]) -> Vec<Value> {
         Vec::new()
     }
     /// A reviewer's reply as a verdict: `{ decision: "approved" | "changes_requested" | null, note }`.

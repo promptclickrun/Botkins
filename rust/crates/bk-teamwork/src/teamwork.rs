@@ -209,7 +209,7 @@ impl Hub {
         if blocked {
             return Vec::new();
         }
-        self.ports.outside.principals().into_iter().filter(|principal| self.ports.outside.can_request(&principal.id, &bot.id, &chat.id)).collect()
+        self.ports.outside.principals().into_iter().filter(|principal| self.ports.outside.can_request(state, &principal.id, &bot.id, &chat.id)).collect()
     }
 
     fn local_address(&self, state: &State, text: &str) -> bool {
@@ -257,7 +257,7 @@ impl Hub {
             .into_iter()
             .filter(|principal| !self.local_address(state, &format!("@{}", principal.name)))
             .filter(|principal| {
-                bots.iter().any(|bot| bot.extra.flag("teamwork") != Some(false) && self.ports.outside.can_request(&principal.id, &bot.id, &chat.id))
+                bots.iter().any(|bot| bot.extra.flag("teamwork") != Some(false) && self.ports.outside.can_request(state, &principal.id, &bot.id, &chat.id))
             })
             .map(|principal| principal.name)
             .collect();
@@ -277,7 +277,7 @@ impl Hub {
         let mut pairs: Vec<(&Bot, &Principal)> = Vec::new();
         for bot in &candidates {
             for target in &principals {
-                if self.ports.outside.can_request(&target.id, &bot.id, &chat.id) {
+                if self.ports.outside.can_request(state, &target.id, &bot.id, &chat.id) {
                     pairs.push((bot, target));
                 }
             }
@@ -307,19 +307,19 @@ impl Hub {
             run.extra.put("forkId", fork.clone());
         }
         let mut entry = json!({"botId": target.id, "fromBotId": bot.id, "message": text, "status": "waiting", "started": time});
-        self.send_external(chat, &mut run, target, &mut entry, &text)?;
+        self.send_external(state, chat, &run, target, &mut entry, &text)?;
+        run.extra.list_mut("teamwork").push(entry);
         Ok(run)
     }
 
-    /// Sends the request and records it as an ask of the run.
-    fn send_external(&self, chat: &Chat, run: &mut Run, target: &Principal, entry: &mut Value, text: &str) -> Result<Value> {
+    /// Sends the request, and completes `entry`, which the caller records as an ask of the run.
+    fn send_external(&self, state: &State, chat: &Chat, run: &Run, target: &Principal, entry: &mut Value, text: &str) -> Result<Value> {
         let key = sha256_hex(&js::stringify(&json!([run.id, target.id, text])));
         let origin = json!({"chatId": chat.id, "turnId": run.id, "unattended": run.task_id.is_some() || run.workflow_run_id.is_some()});
-        let receipt = self.ports.outside.send(&target.id, entry.text("fromBotId").unwrap_or_default(), origin, text, &key)?;
+        let receipt = self.ports.outside.send(state, &target.id, entry.text("fromBotId").unwrap_or_default(), origin, text, &key)?;
         entry.put("id", receipt.at("requestId").clone());
         entry.put("inboxRequest", true);
         entry.put("remote", json!({"hostId": format!("inbox:{}", target.id), "hostName": "External Inbox", "botName": target.name}));
-        run.extra.list_mut("teamwork").push(entry.clone());
         Ok(receipt)
     }
 
@@ -592,11 +592,10 @@ impl Hub {
             let text = format!("@{} {}", helper.name, (self.ports.scrub)(&content));
             let receipt = {
                 let mut state = ws.write();
-                let mut sent: Result<Value> = Err(Error::new(NOT_ACTIVE));
-                turn.change_run(&mut state, |held| {
-                    sent = self.send_external(&chat, held, target, &mut entry, &text);
-                });
-                let sent = sent?;
+                let sent = turn
+                    .run(&state, |held| self.send_external(&state, &chat, held, target, &mut entry, &text))
+                    .unwrap_or_else(|| Err(Error::new(NOT_ACTIVE)))?;
+                turn.change_run(&mut state, |held| held.extra.list_mut("teamwork").push(entry.clone()));
                 self.bind_ask(&mut state, turn, &entry_id, call, &args);
                 sent
             };

@@ -276,9 +276,11 @@ fn answer(registry: &mut Registry, engine: &Arc<TurnEngine>) {
             asked.set(key, Some(given.at(key).clone()).filter(|value| !value.is_null() && fits(value)));
         }
         let asked = Value::Object(asked);
+        // The state first: a turn's start and end have it and then look at the caches.
+        let state = call.ws.read();
         let caches = engine.caches.lock();
         let options = ReportOptions { cache: Some(&*caches), ..ReportOptions::from_json(&asked, now_ms()) };
-        usage_report(&call.ws.read(), &options)
+        usage_report(&state, &options)
     });
     quick!("usageTurns", |_engine, call| {
         let given = call.args.options(0);

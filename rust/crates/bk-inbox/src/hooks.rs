@@ -16,7 +16,7 @@ use crate::{
     contract::Origin,
     delivery::{Delivery, new_chat},
     fault::Fault,
-    service::InboxRef,
+    service::{InboxRef, InboxService},
     work::{
         self, Agents, MAX_EXTERNAL_ATTACHMENT_BYTES, MAX_EXTERNAL_ATTACHMENTS, Resource, cancelled_event, check_access, check_task_cycle, clean_file_name,
         is_refusal, media_type, resolve_relay,
@@ -35,8 +35,7 @@ impl Delivery {
 impl Inbox for Delivery {
     fn validate(&self, state: &State, turn: &Turn) -> Result<()> {
         let Some((reference, provenance)) = Self::reference_of(state, turn) else { return Ok(()) };
-        // The caller has the state: what the Inbox asks about the chat and its bots is put at hand.
-        self.holding(state, &turn.chat_id, &reference.bot_id, || Delivery::validate(self, &reference, provenance.as_deref()))?;
+        self.lend(state, || Delivery::validate(self, &reference, provenance.as_deref()))?;
         Ok(())
     }
 
@@ -75,7 +74,7 @@ impl Outside for Delivery {
         if !self.enabled() {
             return Vec::new();
         }
-        let Ok(principals) = Delivery::principals(self) else { return Vec::new() };
+        let Ok(principals) = self.agents() else { return Vec::new() };
         principals
             .list_principals()
             .unwrap_or_default()
@@ -84,23 +83,23 @@ impl Outside for Delivery {
             .collect()
     }
 
-    fn can_request(&self, principal: &str, bot: &str, chat: &str) -> bool {
-        self.service().and_then(|service| service.host.can_request(principal, bot, Some(chat))).unwrap_or(false)
+    fn can_request(&self, state: &State, principal: &str, bot: &str, chat: &str) -> bool {
+        self.lend(state, || self.service().and_then(|service| service.host.can_request(principal, bot, Some(chat)))).unwrap_or(false)
     }
 
-    fn send(&self, principal: &str, bot: &str, origin: Value, text: &str, idempotency_key: &str) -> Result<Value> {
+    fn send(&self, state: &State, principal: &str, bot: &str, origin: Value, text: &str, idempotency_key: &str) -> Result<Value> {
         let origin = Origin {
             chat_id: origin.text("chatId").unwrap_or_default().to_owned(),
             turn_id: origin.text("turnId").unwrap_or_default().to_owned(),
             unattended: origin.truthy("unattended"),
         };
         let input = json!({"version": 1, "type": "request", "text": text, "idempotencyKey": idempotency_key});
-        Ok(self.service()?.host.send(principal, bot, Some(&origin), &input)?)
+        Ok(self.lend(state, || self.service()?.host.send(principal, bot, Some(&origin), &input))?)
     }
 
     fn delegate(&self, state: &State, turn: &Arc<Turn>, bot: &str) -> Result<Value> {
         let (reference, provenance) = Self::reference_of(state, turn).ok_or_else(|| Error::new("This request can't delegate."))?;
-        let next = self.holding(state, &turn.chat_id, &reference.bot_id, || Delivery::delegate(self, &reference, provenance.as_deref(), bot))?;
+        let next = self.lend(state, || Delivery::delegate(self, &reference, provenance.as_deref(), bot))?;
         Ok(Value::String(next))
     }
 }
@@ -109,6 +108,93 @@ impl Outside for Delivery {
 struct Watching {
     _principals: crate::principals::Subscription,
     _inbox: crate::service::Listening,
+}
+
+impl Delivery {
+    fn acknowledge(&self, service: &InboxService, reference: &InboxRef) {
+        if let Err(error) = service.host.mark_resumed(reference)
+            && !is_refusal(&error)
+        {
+            tracing::error!("Inbox acknowledge failed: {error}");
+        }
+    }
+
+    /// What came back for a request: `{ pending, events, revoked }`.
+    fn collected(&self, dispatch: &Value) -> Value {
+        let nothing = json!({"pending": [], "events": [], "revoked": null});
+        let (Some(request), true) = (dispatch.filled("requestId"), Delivery::enabled(self)) else { return nothing };
+        let (principal, bot) = (dispatch.text("principalId").unwrap_or_default(), dispatch.text("botId").unwrap_or_default());
+        let Ok(service) = self.service() else { return nothing };
+        let revoked = |error: &Fault| json!({"pending": [], "events": [], "revoked": error.message()});
+        let mut pending = Vec::new();
+        for item in service.host.pending().unwrap_or_default() {
+            if item.reference.request_id != request || item.reference.principal_id != principal || item.reference.bot_id != bot {
+                continue;
+            }
+            match service.host.validate(&item.reference) {
+                Ok(_) => pending.push(item),
+                Err(error) if is_refusal(&error) => return revoked(&error),
+                Err(error) => {
+                    tracing::error!("Inbox collect failed: {error}");
+                    return nothing;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let events: Vec<Value> = pending.iter().map(|item| item.event.clone()).collect();
+            return json!({"pending": pending.iter().map(|item| item.to_value()).collect::<Vec<_>>(), "events": events, "revoked": null});
+        }
+        // Events that were marked resumed already, or progress that is no wake.
+        let (chat, turn) = (dispatch.text("chatId").unwrap_or_default(), dispatch.text("turnId").unwrap_or_default());
+        match service.host.update(principal, bot, request, chat, turn) {
+            Ok(latest) => json!({"pending": [], "events": latest.into_iter().collect::<Vec<_>>(), "revoked": null}),
+            Err(error) if error.inbox_code() == Some("FORBIDDEN") => revoked(&error),
+            Err(error) if error.inbox_code() == Some("NOT_FOUND") => {
+                // A cancelled request has no origin any more: wait() says whether it was cancelled.
+                match service.host.wait(principal, bot, request) {
+                    Ok(wait) if wait.text("state") == Some("cancelled") => {
+                        json!({"pending": [], "events": [cancelled_event("cancel", request, bot, now_ms())], "revoked": null})
+                    }
+                    Err(wait) if wait.inbox_code() == Some("FORBIDDEN") => revoked(&wait),
+                    _ => json!({"pending": [], "events": [cancelled_event("gone", request, bot, now_ms())], "revoked": null}),
+                }
+            }
+            Err(error) => {
+                tracing::error!("Inbox collect failed: {error}");
+                nothing
+            }
+        }
+    }
+
+    /// The files the agent may read, as it is given them.
+    fn uploaded(&self, principal: &str, bot: &str, files: &[Value]) -> Vec<Value> {
+        let (Ok(principals), Ok(service)) = (self.agents(), self.service()) else { return Vec::new() };
+        let Ok(policy) = principals.effective_policy(principal) else { return Vec::new() };
+        let mut uploaded = Vec::new();
+        for file in files {
+            if uploaded.len() >= MAX_EXTERNAL_ATTACHMENTS {
+                break;
+            }
+            let Some(path) = file.filled("path") else { continue };
+            // A missing or denied file is left out, and no local path is ever shown.
+            let Ok(meta) = std::fs::metadata(path) else { continue };
+            if !meta.is_file() || meta.len() > MAX_EXTERNAL_ATTACHMENT_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(path) else { continue };
+            let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            if !crate::policy::decide(&policy, principal, "attachment.read", &json!({"id": digest})).ok {
+                continue;
+            }
+            let given = file.text("name").map(js::trim).filter(|name| !name.is_empty());
+            let base =
+                given.map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();
+            let Some(name) = clean_file_name(&base) else { continue };
+            let Ok((id, size)) = service.host.upload(principal, bot, &bytes) else { continue };
+            uploaded.push(json!({"name": name, "mediaType": media_type(&name), "sha256": id, "sizeBytes": size}));
+        }
+        uploaded
+    }
 }
 
 impl ExternalWork for Delivery {
@@ -129,7 +215,7 @@ impl ExternalWork for Delivery {
         if !Delivery::enabled(self) {
             return None;
         }
-        let principals = Delivery::principals(self).ok()?;
+        let principals = self.agents().ok()?;
         Agents { principals: &principals }.name(principal).ok().flatten()
     }
 
@@ -137,7 +223,7 @@ impl ExternalWork for Delivery {
         if !Delivery::enabled(self) {
             return None;
         }
-        let principals = Delivery::principals(self).ok()?;
+        let principals = self.agents().ok()?;
         Agents { principals: &principals }.attribution(principal).ok().flatten()
     }
 
@@ -145,19 +231,19 @@ impl ExternalWork for Delivery {
         if !Delivery::enabled(self) {
             return Ok(Value::Null);
         }
-        let principals = Delivery::principals(self)?;
+        let principals = self.agents()?;
         let found = Agents { principals: &principals }.find(reference, allow_name).map_err(Error::new)?;
         Ok(found.unwrap_or(Value::Null))
     }
 
     fn check_access(&self, state: &State, principal: &str, bot: &str, project: Option<&str>, task: &str) -> Result<Value> {
-        let principals = self.principals().map_err(|_| Error::new("External agents are not configured on this computer."))?;
+        let principals = self.agents().map_err(|_| Error::new("External agents are not configured on this computer."))?;
         let resource = Resource { kind: "task", id: task, actions: &["read", "write"] };
         check_access(&principals, state, principal, bot, project, Some(&resource)).into_value().map_err(Error::new)
     }
 
     fn resolve_relay(&self, state: &State, principal: &str, preferred: &[String], project: Option<&str>, task: &str) -> Result<Value> {
-        let principals = self.principals().map_err(|_| Error::new("External agents are not configured on this computer."))?;
+        let principals = self.agents().map_err(|_| Error::new("External agents are not configured on this computer."))?;
         let resource = Resource { kind: "task", id: task, actions: &["read", "write"] };
         resolve_relay(&principals, state, principal, preferred, project, Some(&resource)).into_value().map_err(Error::new)
     }
@@ -213,7 +299,7 @@ impl ExternalWork for Delivery {
         check_task_cycle(task, principal, role).map_err(Error::new)
     }
 
-    fn check_read_tool(&self, state: &State, chat: &str, run: &Value, action: &str, resource: &str, project: Option<&str>) -> bool {
+    fn check_read_tool(&self, state: &State, _chat: &str, run: &Value, action: &str, resource: &str, project: Option<&str>) -> bool {
         if !run.truthy("inbox") {
             return true;
         }
@@ -230,16 +316,16 @@ impl ExternalWork for Delivery {
                 false
             }
         };
-        self.holding(state, chat, &reference.bot_id, || asked(action, resource) && project.is_none_or(|project| asked("project.read", project)))
+        self.lend(state, || asked(action, resource) && project.is_none_or(|project| asked("project.read", project)))
     }
 
-    fn send(&self, principal: &str, bot: &str, chat: &str, turn: &str, text: &str, key: &str, attachments: &[Value]) -> Result<Value> {
+    fn send(&self, state: &State, principal: &str, bot: &str, chat: &str, turn: &str, text: &str, key: &str, attachments: &[Value]) -> Result<Value> {
         let origin = Origin { chat_id: chat.to_owned(), turn_id: turn.to_owned(), unattended: true };
         let mut input = json!({"version": 1, "type": "request", "text": text, "idempotencyKey": key});
         if !attachments.is_empty() {
             input.put("attachments", Value::Array(attachments.to_vec()));
         }
-        Ok(self.service()?.host.send(principal, bot, Some(&origin), &input)?)
+        Ok(self.lend(state, || self.service()?.host.send(principal, bot, Some(&origin), &input))?)
     }
 
     fn cancel(&self, dispatch: &Value) -> bool {
@@ -263,114 +349,42 @@ impl ExternalWork for Delivery {
         }
     }
 
-    fn collect(&self, dispatch: &Value) -> Value {
-        let nothing = json!({"pending": [], "events": [], "revoked": null});
-        let (Some(request), true) = (dispatch.filled("requestId"), Delivery::enabled(self)) else { return nothing };
-        let (principal, bot) = (dispatch.text("principalId").unwrap_or_default(), dispatch.text("botId").unwrap_or_default());
-        let Ok(service) = self.service() else { return nothing };
-        let revoked = |error: &Fault| json!({"pending": [], "events": [], "revoked": error.message()});
-        let mut pending = Vec::new();
-        for item in service.host.pending().unwrap_or_default() {
-            if item.reference.request_id != request || item.reference.principal_id != principal || item.reference.bot_id != bot {
-                continue;
-            }
-            match service.host.validate(&item.reference) {
-                Ok(_) => pending.push(item),
-                Err(error) if is_refusal(&error) => return revoked(&error),
-                Err(error) => {
-                    tracing::error!("Inbox collect failed: {error}");
-                    return nothing;
-                }
-            }
-        }
-        if !pending.is_empty() {
-            let events: Vec<Value> = pending.iter().map(|item| item.event.clone()).collect();
-            return json!({"pending": pending.iter().map(|item| item.to_value()).collect::<Vec<_>>(), "events": events, "revoked": null});
-        }
-        // Events that were marked resumed already, or progress that is no wake.
-        let (chat, turn) = (dispatch.text("chatId").unwrap_or_default(), dispatch.text("turnId").unwrap_or_default());
-        match service.host.update(principal, bot, request, chat, turn) {
-            Ok(latest) => json!({"pending": [], "events": latest.into_iter().collect::<Vec<_>>(), "revoked": null}),
-            Err(error) if error.inbox_code() == Some("FORBIDDEN") => revoked(&error),
-            Err(error) if error.inbox_code() == Some("NOT_FOUND") => {
-                // A cancelled request has no origin any more: wait() says whether it was cancelled.
-                match service.host.wait(principal, bot, request) {
-                    Ok(wait) if wait.text("state") == Some("cancelled") => {
-                        json!({"pending": [], "events": [cancelled_event("cancel", request, bot, now_ms())], "revoked": null})
-                    }
-                    Err(wait) if wait.inbox_code() == Some("FORBIDDEN") => revoked(&wait),
-                    _ => json!({"pending": [], "events": [cancelled_event("gone", request, bot, now_ms())], "revoked": null}),
-                }
-            }
-            Err(error) => {
-                tracing::error!("Inbox collect failed: {error}");
-                nothing
-            }
-        }
+    fn collect(&self, state: &State, dispatch: &Value) -> Value {
+        self.lend(state, || self.collected(dispatch))
     }
 
-    fn ack_pending(&self, pending: &[Value]) {
+    fn ack_pending(&self, state: &State, pending: &[Value]) {
         if pending.is_empty() || !Delivery::enabled(self) {
             return;
         }
-        let Ok(service) = self.service() else { return };
-        for item in pending {
-            let Some(reference) = InboxRef::from_value(item.at("ref")) else { continue };
-            if let Err(error) = service.host.mark_resumed(&reference)
-                && !is_refusal(&error)
-            {
-                tracing::error!("Inbox acknowledge failed: {error}");
+        self.lend(state, || {
+            let Ok(service) = self.service() else { return };
+            for item in pending {
+                let Some(reference) = InboxRef::from_value(item.at("ref")) else { continue };
+                self.acknowledge(&service, &reference);
             }
-        }
+        });
     }
 
-    fn ack_settled(&self, request_ids: &[String]) {
+    fn ack_settled(&self, state: &State, request_ids: &[String]) {
         if request_ids.is_empty() || !Delivery::enabled(self) {
             return;
         }
-        let Ok(service) = self.service() else { return };
-        for item in service.host.pending().unwrap_or_default() {
-            if !request_ids.contains(&item.reference.request_id) {
-                continue;
+        self.lend(state, || {
+            let Ok(service) = self.service() else { return };
+            for item in service.host.pending().unwrap_or_default() {
+                if request_ids.contains(&item.reference.request_id) {
+                    self.acknowledge(&service, &item.reference);
+                }
             }
-            if let Err(error) = service.host.mark_resumed(&item.reference)
-                && !is_refusal(&error)
-            {
-                tracing::error!("Inbox acknowledge failed: {error}");
-            }
-        }
+        });
     }
 
-    fn upload_attachments(&self, principal: &str, bot: &str, files: &[Value]) -> Vec<Value> {
+    fn upload_attachments(&self, state: &State, principal: &str, bot: &str, files: &[Value]) -> Vec<Value> {
         if files.is_empty() || !Delivery::enabled(self) {
             return Vec::new();
         }
-        let (Ok(principals), Ok(service)) = (Delivery::principals(self), self.service()) else { return Vec::new() };
-        let Ok(policy) = principals.effective_policy(principal) else { return Vec::new() };
-        let mut uploaded = Vec::new();
-        for file in files {
-            if uploaded.len() >= MAX_EXTERNAL_ATTACHMENTS {
-                break;
-            }
-            let Some(path) = file.filled("path") else { continue };
-            // A missing or denied file is left out, and no local path is ever shown.
-            let Ok(meta) = std::fs::metadata(path) else { continue };
-            if !meta.is_file() || meta.len() > MAX_EXTERNAL_ATTACHMENT_BYTES {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(path) else { continue };
-            let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-            if !crate::policy::decide(&policy, principal, "attachment.read", &json!({"id": digest})).ok {
-                continue;
-            }
-            let given = file.text("name").map(js::trim).filter(|name| !name.is_empty());
-            let base =
-                given.map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();
-            let Some(name) = clean_file_name(&base) else { continue };
-            let Ok((id, size)) = service.host.upload(principal, bot, &bytes) else { continue };
-            uploaded.push(json!({"name": name, "mediaType": media_type(&name), "sha256": id, "sizeBytes": size}));
-        }
-        uploaded
+        self.lend(state, || self.uploaded(principal, bot, files))
     }
 
     fn parse_verdict(&self, reply: &str, bot_name: &str) -> Value {

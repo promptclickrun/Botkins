@@ -75,8 +75,8 @@ pub fn reminder_notice(reminders: Arc<Reminders>) -> Notice {
 struct InboxKeeps(Arc<Delivery>);
 
 impl Keeps for InboxKeeps {
-    fn waiting_turns(&self) -> Vec<String> {
-        self.0.waiting_turns()
+    fn waiting_turns(&self, state: &bk_state::State) -> Vec<String> {
+        self.0.waiting_turns(state)
     }
 }
 

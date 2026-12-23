@@ -3,7 +3,7 @@
 //! against the principal's current policy, so a change or revocation applies to the very next call.
 //!
 //! The JavaScript runs on one thread, so a call there is never cut in two by another. A gate that the
-//! same thread can enter again gives the calls here the same property.
+//! same thread can enter again gives the calls here the same property ([`Inner::alone`]).
 
 use std::{
     path::PathBuf,
@@ -53,6 +53,8 @@ pub type BotName = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub type Grant<'a> = &'a dyn Fn(&str, &str) -> Done<Decision>;
 /// Whether a chat is still open to a principal's work: `(chatId, botId, grant)`.
 pub type ChatAccess = Arc<dyn Fn(&str, &str, Grant<'_>) -> Done<Decision> + Send + Sync>;
+/// Runs one call of the service with everything in hand that `bot_name` and `chat_access` ask for.
+pub type Around = Arc<dyn Fn(&mut dyn FnMut()) + Send + Sync>;
 
 /// Everything the service needs from its host.
 pub struct ServiceOptions {
@@ -60,6 +62,10 @@ pub struct ServiceOptions {
     pub principals: Arc<Principals>,
     pub bot_name: BotName,
     pub chat_access: Option<ChatAccess>,
+    /// Some callers have the host's state and then come here. A call that came here first and then
+    /// asked for the state would wait for them while they wait for it, so what the host asks of its
+    /// state is taken before the gate. Nothing for a host without such a lock.
+    pub around: Option<Around>,
     pub now: Clock,
 }
 
@@ -157,6 +163,7 @@ struct Inner {
     principals: Arc<Principals>,
     bot_name: BotName,
     chat_access: Option<ChatAccess>,
+    around: Option<Around>,
     store: Arc<InboxStore>,
     webhooks: Webhooks,
     gate: ReentrantMutex<()>,
@@ -209,6 +216,20 @@ fn thread_context(ctx: &Context) -> Value {
 }
 
 impl Inner {
+    /// Runs `work` with no other call in between: the host's state first, then the gate, in this order everywhere.
+    fn alone<T>(&self, work: impl FnOnce() -> T) -> T {
+        let (mut work, mut done) = (Some(work), None);
+        let mut run = || {
+            let _gate = self.gate.lock();
+            done = work.take().map(|work| work());
+        };
+        match &self.around {
+            Some(around) => around(&mut run),
+            None => run(),
+        }
+        done.expect("the work was run")
+    }
+
     fn context(principal_id: &str, bot_id: &str) -> Done<Context> {
         Context::new(principal_id, bot_id, Side::Bot, None)
     }
@@ -306,67 +327,68 @@ impl Inner {
     }
 
     fn mutate(&self, ctx: &Context, cmd: &Command, provenance: Option<&str>, binding: Option<&Binding>, outcome: Option<&str>) -> Done<Value> {
-        let _gate = self.gate.lock();
-        let text = cmd.text().unwrap_or_default();
-        if cmd.choices().is_some() {
-            if ctx.actor != Side::External || binding.is_some() || js::len(text) > 500 || !cmd.attachments().is_empty() {
-                return Err(Fault::inbox("INVALID_INPUT", "Send a short decision with no attachments."));
-            }
-            check(self.outbound_access(&ctx.principal_id, &ctx.bot_id, true, None)?)?;
-        }
-        if !text.is_empty() {
-            let name = if ctx.actor == Side::External {
-                (self.bot_name)(&ctx.bot_id)
-            } else {
-                self.principals.message_from(&ctx.principal_id, None)?.and_then(|from| from.text("name").map(str::to_owned))
-            };
-            let name = name.filter(|name| !name.is_empty()).ok_or_else(missing)?;
-            if !mentioned(text, &name) {
-                return Err(Fault::inbox("INVALID_INPUT", format!("Start the message with @{name}.")));
-            }
-        }
-        for file in cmd.attachments() {
-            let sha = file.text("sha256").unwrap_or_default();
-            self.resource(ctx, if ctx.actor == Side::External { "attachment.write" } else { "attachment.read" }, sha)?;
-            let blobs = self.blobs(ctx, ctx.actor.as_str());
-            if !blobs.has(sha, file.whole("sizeBytes").unwrap_or(-1))? {
-                return Err(Fault::inbox("INVALID_INPUT", "Upload each attachment before sending it."));
-            }
-            blobs.read(sha)?;
-        }
-        let mut appended = false;
-        let result = self.store.mutate(
-            ctx,
-            &cmd.value,
-            Some(&mut |receipt| {
-                if let Some(binding) = binding {
-                    self.store.with_db(|db| bindings::bind(db, &ctx.scope, receipt, binding))?;
+        self.alone(|| {
+            let text = cmd.text().unwrap_or_default();
+            if cmd.choices().is_some() {
+                if ctx.actor != Side::External || binding.is_some() || js::len(text) > 500 || !cmd.attachments().is_empty() {
+                    return Err(Fault::inbox("INVALID_INPUT", "Send a short decision with no attachments."));
                 }
-                if let Some(outcome) = outcome {
-                    self.store.with_db(|db| {
-                        bindings::answer(db, receipt.text("requestId").unwrap_or_default(), outcome, receipt.text("eventId").unwrap_or_default())
-                    })?;
+                check(self.outbound_access(&ctx.principal_id, &ctx.bot_id, true, None)?)?;
+            }
+            if !text.is_empty() {
+                let name = if ctx.actor == Side::External {
+                    (self.bot_name)(&ctx.bot_id)
+                } else {
+                    self.principals.message_from(&ctx.principal_id, None)?.and_then(|from| from.text("name").map(str::to_owned))
+                };
+                let name = name.filter(|name| !name.is_empty()).ok_or_else(missing)?;
+                if !mentioned(text, &name) {
+                    return Err(Fault::inbox("INVALID_INPUT", format!("Start the message with @{name}.")));
                 }
-                if let Some(provenance) = provenance {
-                    let conversation = receipt.text("conversationId").unwrap_or_default();
-                    check(self.can_deliver(provenance, cmd.kind(), conversation, &ctx.bot_id)?)?;
-                    self.store.with_db(|db| routes::record(db, receipt.text("eventId").unwrap_or_default(), provenance))?;
-                    // Later grants must not turn a one-way submission into a request for a reply.
-                    if cmd.kind() == "request" && !self.outbound_access(&ctx.principal_id, &ctx.bot_id, false, None)?.ok {
-                        self.store.with_db(|db| routes::keep_local(db, receipt.text("requestId").unwrap_or_default()))?;
+            }
+            for file in cmd.attachments() {
+                let sha = file.text("sha256").unwrap_or_default();
+                self.resource(ctx, if ctx.actor == Side::External { "attachment.write" } else { "attachment.read" }, sha)?;
+                let blobs = self.blobs(ctx, ctx.actor.as_str());
+                if !blobs.has(sha, file.whole("sizeBytes").unwrap_or(-1))? {
+                    return Err(Fault::inbox("INVALID_INPUT", "Upload each attachment before sending it."));
+                }
+                blobs.read(sha)?;
+            }
+            let mut appended = false;
+            let result = self.store.mutate(
+                ctx,
+                &cmd.value,
+                Some(&mut |receipt| {
+                    if let Some(binding) = binding {
+                        self.store.with_db(|db| bindings::bind(db, &ctx.scope, receipt, binding))?;
                     }
-                }
-                if let Some(origin) = &ctx.origin {
-                    self.store.with_db(|db| routes::bind(db, receipt.text("conversationId").unwrap_or_default(), &origin.chat_id))?;
-                }
-                appended = true;
-                Ok(())
-            }),
-        )?;
-        if appended {
-            self.notify(ctx, result.text("eventId"), (cmd.kind() == "cancel").then(|| cmd.request_id()));
-        }
-        Ok(result)
+                    if let Some(outcome) = outcome {
+                        self.store.with_db(|db| {
+                            bindings::answer(db, receipt.text("requestId").unwrap_or_default(), outcome, receipt.text("eventId").unwrap_or_default())
+                        })?;
+                    }
+                    if let Some(provenance) = provenance {
+                        let conversation = receipt.text("conversationId").unwrap_or_default();
+                        check(self.can_deliver(provenance, cmd.kind(), conversation, &ctx.bot_id)?)?;
+                        self.store.with_db(|db| routes::record(db, receipt.text("eventId").unwrap_or_default(), provenance))?;
+                        // Later grants must not turn a one-way submission into a request for a reply.
+                        if cmd.kind() == "request" && !self.outbound_access(&ctx.principal_id, &ctx.bot_id, false, None)?.ok {
+                            self.store.with_db(|db| routes::keep_local(db, receipt.text("requestId").unwrap_or_default()))?;
+                        }
+                    }
+                    if let Some(origin) = &ctx.origin {
+                        self.store.with_db(|db| routes::bind(db, receipt.text("conversationId").unwrap_or_default(), &origin.chat_id))?;
+                    }
+                    appended = true;
+                    Ok(())
+                }),
+            )?;
+            if appended {
+                self.notify(ctx, result.text("eventId"), (cmd.kind() == "cancel").then(|| cmd.request_id()));
+            }
+            Ok(result)
+        })
     }
 
     fn notify(&self, ctx: &Context, event_id: Option<&str>, cancelled_request_id: Option<&str>) {
@@ -385,16 +407,17 @@ impl Inner {
     }
 
     fn access_changed(&self, removed_conversation_id: Option<&str>) {
-        let _gate = self.gate.lock();
-        if let Err(error) = self.webhooks.recheck() {
-            tracing::error!(code = error.inbox_code().unwrap_or("INTERNAL"), "Inbox webhook recheck failed");
-        }
-        let listeners: Vec<AccessListener> = self.access_listeners.lock().iter().map(|(_, listener)| listener.clone()).collect();
-        for listener in listeners {
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(removed_conversation_id))).is_err() {
-                tracing::error!("Inbox access change failed");
+        self.alone(|| {
+            if let Err(error) = self.webhooks.recheck() {
+                tracing::error!(code = error.inbox_code().unwrap_or("INTERNAL"), "Inbox webhook recheck failed");
             }
-        }
+            let listeners: Vec<AccessListener> = self.access_listeners.lock().iter().map(|(_, listener)| listener.clone()).collect();
+            for listener in listeners {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(removed_conversation_id))).is_err() {
+                    tracing::error!("Inbox access change failed");
+                }
+            }
+        })
     }
 
     fn validate(&self, reference: &InboxRef) -> Done<Validated> {
@@ -468,14 +491,15 @@ impl Inner {
     }
 
     fn recheck_pending(&self) -> Done<bool> {
-        let _gate = self.gate.lock();
-        let mut changed = self.recheck_waits(None)?;
-        for item in self.store.with_db(routes::pending)? {
-            if !self.eligible(&item)? {
-                changed = true;
+        self.alone(|| {
+            let mut changed = self.recheck_waits(None)?;
+            for item in self.store.with_db(routes::pending)? {
+                if !self.eligible(&item)? {
+                    changed = true;
+                }
             }
-        }
-        Ok(changed)
+            Ok(changed)
+        })
     }
 }
 
@@ -487,129 +511,141 @@ impl External {
     /// Subscribes a webhook target to a thread or to the whole Inbox.
     pub fn subscribe_webhook(&self, user: &Caller, bot_id: &str, options: &Value, target: &str) -> Done<String> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        let provenance = inner.principals.provenance_for(user, None)?;
-        inner.webhooks.add(&ctx, options, &provenance, target)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            let provenance = inner.principals.provenance_for(user, None)?;
+            inner.webhooks.add(&ctx, options, &provenance, target)
+        })
     }
 
     /// Removes a subscription of this principal.
     pub fn unsubscribe_webhook(&self, user: &Caller, subscription_id: &str) -> Done<()> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let row = inner.webhooks.get(subscription_id)?.filter(|row| row.principal_id == user.principal_id()).ok_or_else(missing)?;
-        inner.external_context(user, &row.bot_id, false)?;
-        inner.webhooks.remove(subscription_id)
+        inner.alone(|| {
+            let row = inner.webhooks.get(subscription_id)?.filter(|row| row.principal_id == user.principal_id()).ok_or_else(missing)?;
+            inner.external_context(user, &row.bot_id, false)?;
+            inner.webhooks.remove(subscription_id)
+        })
     }
 
     /// A remote task the bot asked of this agent was rejected or canceled by the agent.
     pub fn end_remote(&self, user: &Caller, bot_id: &str, request_id: &str, lease_id: &str, outcome: &str) -> Done<()> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, true)?;
-        inner.external_context(user, bot_id, false)?;
-        inner.recheck_waits(Some(&ctx.scope))?;
-        let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
-        let event_id = inner.store.end_remote(&ctx, request_id, lease_id, outcome, |id| inner.store.with_db(|db| routes::record(db, id, &provenance)))?;
-        inner.notify(&ctx, Some(&event_id), (outcome == "canceled").then_some(request_id));
-        Ok(())
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, true)?;
+            inner.external_context(user, bot_id, false)?;
+            inner.recheck_waits(Some(&ctx.scope))?;
+            let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
+            let event_id = inner.store.end_remote(&ctx, request_id, lease_id, outcome, |id| inner.store.with_db(|db| routes::record(db, id, &provenance)))?;
+            inner.notify(&ctx, Some(&event_id), (outcome == "canceled").then_some(request_id));
+            Ok(())
+        })
     }
 
     /// The rounds of an A2A task.
     pub fn rounds(&self, user: &Caller, bot_id: &str, task_id: &str) -> Done<Vec<Round>> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        inner.store.with_db(|db| bindings::rounds(db, &ctx.scope, task_id))
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            inner.store.with_db(|db| bindings::rounds(db, &ctx.scope, task_id))
+        })
     }
 
     /// Makes a request from an A2A message, and tells the task it belongs to.
     pub fn a2a_request(&self, user: &Caller, bot_id: &str, input: &Value, binding: &Binding) -> Done<String> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, true)?;
-        let reading = inner.external_context(user, bot_id, false)?;
-        let cmd = contract::command(input)?;
-        if cmd.kind() != "request" {
-            return Err(Fault::inbox("INVALID_INPUT", "Expected a request."));
-        }
-        let prior = inner.store.with_db(|db| bindings::message(db, &reading.scope, &binding.message_id))?;
-        if let Some((task_id, request_id)) = prior {
-            let prior_task = (request_id != task_id).then_some(task_id);
-            if prior_task != binding.task_id {
-                return Err(Fault::inbox("IDEMPOTENCY_CONFLICT", "Message belongs to another task."));
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, true)?;
+            let reading = inner.external_context(user, bot_id, false)?;
+            let cmd = contract::command(input)?;
+            if cmd.kind() != "request" {
+                return Err(Fault::inbox("INVALID_INPUT", "Expected a request."));
             }
-        }
-        let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
-        let receipt = inner.mutate(&ctx, &cmd, Some(&provenance), Some(binding), None)?;
-        inner.store.with_db(|db| bindings::lookup(db, receipt.text("requestId").unwrap_or_default()))?.ok_or_else(missing)
+            let prior = inner.store.with_db(|db| bindings::message(db, &reading.scope, &binding.message_id))?;
+            if let Some((task_id, request_id)) = prior {
+                let prior_task = (request_id != task_id).then_some(task_id);
+                if prior_task != binding.task_id {
+                    return Err(Fault::inbox("IDEMPOTENCY_CONFLICT", "Message belongs to another task."));
+                }
+            }
+            let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
+            let receipt = inner.mutate(&ctx, &cmd, Some(&provenance), Some(binding), None)?;
+            inner.store.with_db(|db| bindings::lookup(db, receipt.text("requestId").unwrap_or_default()))?.ok_or_else(missing)
+        })
     }
 
     /// Cancels a task that waits for input.
     pub fn cancel_input(&self, user: &Caller, bot_id: &str, request_id: &str) -> Done<()> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, true)?;
-        inner.external_context(user, bot_id, false)?;
-        inner.store.with_db(|db| bindings::cancel(db, &ctx.scope, request_id))
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, true)?;
+            inner.external_context(user, bot_id, false)?;
+            inner.store.with_db(|db| bindings::cancel(db, &ctx.scope, request_id))
+        })
     }
 
     /// Takes one command from an agent.
     pub fn mutate(&self, user: &Caller, bot_id: &str, input: &Value) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, true)?;
-        let cmd = contract::command(input)?;
-        if cmd.kind() != "request" && cmd.kind() != "cancel" {
-            check(inner.principals.may_receive(&ctx.principal_id, bot_id)?)?;
-        }
-        let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
-        match inner.mutate(&ctx, &cmd, Some(&provenance), None, None) {
-            Err(error) if cmd.kind() != "request" && error.is_inbox(&["FORBIDDEN"]) => {
-                inner.recheck_waits(Some(&ctx.scope))?;
-                Err(error)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, true)?;
+            let cmd = contract::command(input)?;
+            if cmd.kind() != "request" && cmd.kind() != "cancel" {
+                check(inner.principals.may_receive(&ctx.principal_id, bot_id)?)?;
             }
-            other => other,
-        }
+            let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
+            match inner.mutate(&ctx, &cmd, Some(&provenance), None, None) {
+                Err(error) if cmd.kind() != "request" && error.is_inbox(&["FORBIDDEN"]) => {
+                    inner.recheck_waits(Some(&ctx.scope))?;
+                    Err(error)
+                }
+                other => other,
+            }
+        })
     }
 
     pub fn get(&self, user: &Caller, bot_id: &str, request_id: &str) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        inner.store.get(&ctx, request_id)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            inner.store.get(&ctx, request_id)
+        })
     }
 
     pub fn read(&self, user: &Caller, bot_id: &str, options: &Value) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        inner.store.read(&ctx, options)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            inner.store.read(&ctx, options)
+        })
     }
 
     /// The requests the bot made of this agent that wait for it.
     pub fn available(&self, user: &Caller, bot_id: &str, options: &Value) -> Done<Vec<Value>> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        inner.recheck_waits(Some(&ctx.scope))?;
-        inner.store.available(&ctx, options)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            inner.recheck_waits(Some(&ctx.scope))?;
+            inner.store.available(&ctx, options)
+        })
     }
 
     /// Keeps attachment bytes until a message names them.
     pub fn upload(&self, user: &Caller, bot_id: &str, bytes: &[u8]) -> Done<(String, i64)> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, true)?;
-        inner.upload(&ctx, bytes)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, true)?;
+            inner.upload(&ctx, bytes)
+        })
     }
 
     /// An attachment of an event the agent may read.
     pub fn attachment(&self, user: &Caller, bot_id: &str, event_id: &str, attachment_id: &str) -> Done<Attachment> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.external_context(user, bot_id, false)?;
-        inner.attachment(&ctx, event_id, attachment_id, None)
+        inner.alone(|| {
+            let ctx = inner.external_context(user, bot_id, false)?;
+            inner.attachment(&ctx, event_id, attachment_id, None)
+        })
     }
 }
 
@@ -647,32 +683,34 @@ impl Host {
     /// A bot asks an outside agent something, from a chat turn.
     pub fn send(&self, principal_id: &str, bot_id: &str, origin: Option<&Origin>, input: &Value) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        check(inner.outbound_access(principal_id, bot_id, true, origin.map(|origin| origin.chat_id.as_str()))?)?;
-        if (inner.bot_name)(bot_id).is_none() {
-            return Err(missing());
-        }
-        let cmd = contract::command(input)?;
-        let (true, Some(origin)) = (cmd.kind() == "request", origin) else { return Err(Fault::inbox("INVALID_INPUT", "Send a request from a chat turn.")) };
-        let ctx = Context::new(principal_id, bot_id, Side::Bot, Some(origin.clone()))?;
-        inner.mutate(&ctx, &cmd, None, None, None)
+        inner.alone(|| {
+            check(inner.outbound_access(principal_id, bot_id, true, origin.map(|origin| origin.chat_id.as_str()))?)?;
+            if (inner.bot_name)(bot_id).is_none() {
+                return Err(missing());
+            }
+            let cmd = contract::command(input)?;
+            let (true, Some(origin)) = (cmd.kind() == "request", origin) else { return Err(Fault::inbox("INVALID_INPUT", "Send a request from a chat turn.")) };
+            let ctx = Context::new(principal_id, bot_id, Side::Bot, Some(origin.clone()))?;
+            inner.mutate(&ctx, &cmd, None, None, None)
+        })
     }
 
     /// A bot cancels a request it made from a chat.
     pub fn cancel(&self, principal_id: &str, bot_id: &str, chat_id: &str, input: &Value) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.host_context(principal_id, bot_id)?;
-        let cmd = contract::command(input)?;
-        if cmd.kind() != "cancel" {
-            return Err(missing());
-        }
-        let status = inner.store.get(&ctx, cmd.request_id())?;
-        let chat = inner.store.with_db(|db| routes::chat_of(db, status.text("conversationId").unwrap_or_default()))?;
-        if chat.as_deref() != Some(chat_id) {
-            return Err(missing());
-        }
-        inner.mutate(&ctx, &cmd, None, None, None)
+        inner.alone(|| {
+            let ctx = inner.host_context(principal_id, bot_id)?;
+            let cmd = contract::command(input)?;
+            if cmd.kind() != "cancel" {
+                return Err(missing());
+            }
+            let status = inner.store.get(&ctx, cmd.request_id())?;
+            let chat = inner.store.with_db(|db| routes::chat_of(db, status.text("conversationId").unwrap_or_default()))?;
+            if chat.as_deref() != Some(chat_id) {
+                return Err(missing());
+            }
+            inner.mutate(&ctx, &cmd, None, None, None)
+        })
     }
 
     /// Whether a request is part of an A2A task.
@@ -683,39 +721,42 @@ impl Host {
     /// The host answers a request an outside agent made (claim, renew, acknowledge, reply, complete, fail).
     pub fn respond(&self, reference: &InboxRef, input: &Value, outcome: Option<&str>) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let validated = inner.validate(reference)?;
-        let cmd = contract::command(input)?;
-        if validated.status.text("requestedBy") != Some("external") || cmd.request_id() != reference.request_id {
-            return Err(missing());
-        }
-        if (cmd.text().is_some_and(|text| !text.is_empty()) || !cmd.attachments().is_empty()) && !validated.can_reply {
-            return Err(Fault::inbox("FORBIDDEN", "This request cannot receive a reply."));
-        }
-        let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
-        inner.mutate(&ctx, &cmd, None, None, outcome)
+        inner.alone(|| {
+            let validated = inner.validate(reference)?;
+            let cmd = contract::command(input)?;
+            if validated.status.text("requestedBy") != Some("external") || cmd.request_id() != reference.request_id {
+                return Err(missing());
+            }
+            if (cmd.text().is_some_and(|text| !text.is_empty()) || !cmd.attachments().is_empty()) && !validated.can_reply {
+                return Err(Fault::inbox("FORBIDDEN", "This request cannot receive a reply."));
+            }
+            let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
+            inner.mutate(&ctx, &cmd, None, None, outcome)
+        })
     }
 
     /// Where a request the bot made stands, with the turn that asked.
     pub fn wait(&self, principal_id: &str, bot_id: &str, request_id: &str) -> Done<Value> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.host_context(principal_id, bot_id)?;
-        inner.store.wait(&ctx, request_id)
+        inner.alone(|| {
+            let ctx = inner.host_context(principal_id, bot_id)?;
+            inner.store.wait(&ctx, request_id)
+        })
     }
 
     /// The newest word on a request a bot made, for the turn that asked.
     pub fn update(&self, principal_id: &str, bot_id: &str, request_id: &str, chat_id: &str, turn_id: &str) -> Done<Option<Value>> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        check(inner.outbound_access(principal_id, bot_id, true, Some(chat_id))?)?;
-        let ctx = Inner::context(principal_id, bot_id)?;
-        let status = inner.store.wait(&ctx, request_id)?;
-        let stored = status.at("origin");
-        if stored.text("chatId") != Some(chat_id) || stored.text("turnId") != Some(turn_id) {
-            return Err(missing());
-        }
-        inner.store.with_db(|db| routes::latest_update(db, &ctx.scope, request_id))
+        inner.alone(|| {
+            check(inner.outbound_access(principal_id, bot_id, true, Some(chat_id))?)?;
+            let ctx = Inner::context(principal_id, bot_id)?;
+            let status = inner.store.wait(&ctx, request_id)?;
+            let stored = status.at("origin");
+            if stored.text("chatId") != Some(chat_id) || stored.text("turnId") != Some(turn_id) {
+                return Err(missing());
+            }
+            inner.store.with_db(|db| routes::latest_update(db, &ctx.scope, request_id))
+        })
     }
 
     pub fn waiting_turns(&self) -> Done<Vec<String>> {
@@ -743,65 +784,68 @@ impl Host {
 
     pub fn upload(&self, principal_id: &str, bot_id: &str, bytes: &[u8]) -> Done<(String, i64)> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let ctx = inner.host_context(principal_id, bot_id)?;
-        inner.upload(&ctx, bytes)
+        inner.alone(|| {
+            let ctx = inner.host_context(principal_id, bot_id)?;
+            inner.upload(&ctx, bytes)
+        })
     }
 
     pub fn attachment(&self, reference: &InboxRef, attachment_id: &str) -> Done<Attachment> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        inner.validate(reference)?;
-        let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
-        inner.attachment(&ctx, &reference.event_id, attachment_id, Some(&reference.request_id))
+        inner.alone(|| {
+            inner.validate(reference)?;
+            let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
+            inner.attachment(&ctx, &reference.event_id, attachment_id, Some(&reference.request_id))
+        })
     }
 
     pub fn validate(&self, reference: &InboxRef) -> Done<Validated> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        inner.validate(reference)
+        inner.alone(|| inner.validate(reference))
     }
 
     /// The work that waits for the host, with what can no longer be delivered retired.
     pub fn pending(&self) -> Done<Vec<Work>> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        let mut work = Vec::new();
-        for item in inner.store.with_db(routes::pending)? {
-            if !inner.eligible(&item)? {
-                continue;
+        inner.alone(|| {
+            let mut work = Vec::new();
+            for item in inner.store.with_db(routes::pending)? {
+                if !inner.eligible(&item)? {
+                    continue;
+                }
+                let event = &item.event;
+                let reference = InboxRef {
+                    principal_id: event.at("sender").text("id").unwrap_or_default().to_owned(),
+                    bot_id: item.bot_id.clone(),
+                    event_id: event.text("eventId").unwrap_or_default().to_owned(),
+                    request_id: event.text("requestId").unwrap_or_default().to_owned(),
+                    conversation_id: event.text("conversationId").unwrap_or_default().to_owned(),
+                    thread_id: event.text("threadId").unwrap_or_default().to_owned(),
+                    request_message_id: event.text("requestMessageId").unwrap_or_default().to_owned(),
+                };
+                let chat_id = inner.store.with_db(|db| routes::chat_of(db, &reference.conversation_id))?;
+                work.push(Work {
+                    origin: item.origin,
+                    lease_id: item.lease_id,
+                    lease_expires_at: item.lease_expires_at,
+                    state: item.state,
+                    event: item.event,
+                    reference,
+                    chat_id,
+                });
             }
-            let event = &item.event;
-            let reference = InboxRef {
-                principal_id: event.at("sender").text("id").unwrap_or_default().to_owned(),
-                bot_id: item.bot_id.clone(),
-                event_id: event.text("eventId").unwrap_or_default().to_owned(),
-                request_id: event.text("requestId").unwrap_or_default().to_owned(),
-                conversation_id: event.text("conversationId").unwrap_or_default().to_owned(),
-                thread_id: event.text("threadId").unwrap_or_default().to_owned(),
-                request_message_id: event.text("requestMessageId").unwrap_or_default().to_owned(),
-            };
-            let chat_id = inner.store.with_db(|db| routes::chat_of(db, &reference.conversation_id))?;
-            work.push(Work {
-                origin: item.origin,
-                lease_id: item.lease_id,
-                lease_expires_at: item.lease_expires_at,
-                state: item.state,
-                event: item.event,
-                reference,
-                chat_id,
-            });
-        }
-        Ok(work)
+            Ok(work)
+        })
     }
 
     /// Notes that a turn was woken for this event.
     pub fn mark_resumed(&self, reference: &InboxRef) -> Done<()> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        inner.validate(reference)?;
-        let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
-        inner.store.mark_resumed(&ctx, &reference.event_id)
+        inner.alone(|| {
+            inner.validate(reference)?;
+            let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
+            inner.store.mark_resumed(&ctx, &reference.event_id)
+        })
     }
 
     /// Sends the conversation to a chat.
@@ -812,17 +856,18 @@ impl Host {
     /// Forgets the conversations of chats that were deleted.
     pub fn remove_chats(&self, chat_ids: &[String]) -> Done<()> {
         let inner = self.inner();
-        let _gate = inner.gate.lock();
-        for id in chat_ids {
-            for (conversation_id, scope) in inner.store.with_db(|db| routes::conversations(db, id))? {
-                let (principal_id, bot_id) = contract::parse_scope(&scope);
-                let ctx = Inner::context(&principal_id, &bot_id)?;
-                inner.store.remove_conversation(&ctx, &conversation_id)?;
-                inner.access_changed(Some(&conversation_id));
-                inner.notify(&ctx, None, None);
+        inner.alone(|| {
+            for id in chat_ids {
+                for (conversation_id, scope) in inner.store.with_db(|db| routes::conversations(db, id))? {
+                    let (principal_id, bot_id) = contract::parse_scope(&scope);
+                    let ctx = Inner::context(&principal_id, &bot_id)?;
+                    inner.store.remove_conversation(&ctx, &conversation_id)?;
+                    inner.access_changed(Some(&conversation_id));
+                    inner.notify(&ctx, None, None);
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Calls `listener` for what happens in an Inbox, until the result is dropped.
@@ -845,7 +890,7 @@ impl Host {
 impl InboxService {
     /// Opens the Inbox database in the data folder and starts following changes of access.
     pub fn open(options: ServiceOptions) -> Done<Self> {
-        let ServiceOptions { data_dir, principals, bot_name, chat_access, now } = options;
+        let ServiceOptions { data_dir, principals, bot_name, chat_access, around, now } = options;
         let store = Arc::new(InboxStore::open(&data_dir.join(INBOX_DB), now)?);
         store.with_db(|db| {
             routes::init(db)?;
@@ -870,6 +915,7 @@ impl InboxService {
             principals,
             bot_name,
             chat_access,
+            around,
             store,
             webhooks,
             gate: ReentrantMutex::new(()),
@@ -878,11 +924,11 @@ impl InboxService {
             next_listener: std::sync::atomic::AtomicU64::new(1),
             subscriptions: Mutex::new(Vec::new()),
         });
-        let started = (|| -> Done<()> {
+        let started = inner.alone(|| -> Done<()> {
             inner.webhooks.recheck()?;
             inner.recheck_pending()?;
             Ok(())
-        })();
+        });
         if let Err(error) = started {
             inner.store.close();
             return Err(error);

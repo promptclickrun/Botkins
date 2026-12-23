@@ -560,3 +560,221 @@ fn no_part_of_the_host_takes_over_a_call_unnoticed() {
         });
     });
 }
+
+/// A host with a bot, its chat with the owner, an outside agent that was let in, and a harness that answers.
+struct WithScout {
+    host: Assembly,
+    chat: String,
+    scout: String,
+    caller: bk_inbox::principals::Caller,
+    /// What the tools a turn used answered.
+    answers: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+async fn with_scout(dir: &Path, tools: Vec<(&'static str, Value)>) -> WithScout {
+    let host = host(dir);
+    add_bot(&host.ws, "pip");
+    let chat = {
+        let mut state = host.ws.write();
+        state.settings_mut()["providers"] = json!({"openrouter": {"enabled": true}});
+        state.settings_mut()["model"] = scripted();
+        state.settings_mut()["aiSharing"] = json!("allow");
+        let made = bk_core::rules::new_main_chat("pip", "owner");
+        let id = made.id.clone();
+        state.add_chat(made);
+        id
+    };
+    let principals = host.inbox.delivery.principals().unwrap();
+    let owner = bk_inbox::principals::Actor::owner();
+    let pip = json!({"mode": "selected", "ids": ["pip"]});
+    let grants = json!({"bots": {"view": pip, "send": pip, "receive": pip}, "resources": {"tasks": {"mode": "all", "actions": ["read", "write"]}}});
+    let (_, code) = principals.create_invitation(&json!({"overrides": grants}), &owner).unwrap();
+    let issued = principals.enroll(&json!(code), &json!({"name": "Scout"})).unwrap().expect("enrolled");
+    let caller = principals.authenticate(Some(&issued.token)).unwrap().expect("a caller");
+    let harness = UsesTools { tools: Arc::new(tools), ..UsesTools::default() };
+    let answers = harness.answers.clone();
+    with_harness(&host, harness);
+    WithScout { host, chat, scout: issued.principal_id, caller, answers }
+}
+
+impl WithScout {
+    /// The run with this title, once it is over.
+    async fn over(&self, title: &str) -> bk_state::Run {
+        let found = || self.host.ws.read().runs().iter().find(|run| run.title.as_deref().is_some_and(|held| held.contains(title))).cloned();
+        let over = soon(|| found().is_some_and(|run| run.status != "Working")).await;
+        assert!(over, "“{title}” goes on: {:?}", self.host.ws.read().runs().iter().map(|run| (run.title.clone(), run.status.clone())).collect::<Vec<_>>());
+        found().unwrap()
+    }
+
+    /// Sends a message as the person at the window does, and gives the run it started once that is over.
+    async fn says(&self, text: &str) -> bk_state::Run {
+        call(&self.host.ws, "send", vec![json!(self.chat), json!(text)]).await;
+        self.over(text).await
+    }
+
+    fn inbox(&self) -> Arc<bk_inbox::service::InboxService> {
+        self.host.inbox.delivery.service().unwrap()
+    }
+
+    /// The requests bots made that wait for the agent.
+    fn open(&self) -> Vec<Value> {
+        self.inbox().host.open_requests().unwrap()
+    }
+
+    fn act(&self, input: Value) -> Value {
+        self.inbox().external.mutate(&self.caller, "pip", &input).unwrap()
+    }
+
+    /// The agent takes a request and completes it.
+    fn answers(&self, request: &Value, text: &str) {
+        let key = |step: &str| json!(format!("{step}:{request}"));
+        let claimed = self.act(json!({"version": 1, "type": "claim", "requestId": request, "idempotencyKey": key("claim")}));
+        let lease = claimed["leaseId"].clone();
+        self.act(json!({"version": 1, "type": "acknowledge", "requestId": request, "leaseId": lease, "idempotencyKey": key("take")}));
+        self.act(json!({"version": 1, "type": "complete", "requestId": request, "leaseId": lease, "text": text, "idempotencyKey": key("done")}));
+    }
+
+    fn task(&self, id: &Value) -> Value {
+        self.host.ws.read().docs(bk_state::Docs::Tasks).iter().find(|task| task["id"] == *id).cloned().unwrap_or_default()
+    }
+}
+
+// Preview 0.18.1-preview.1 ended every turn of a workspace that had let an outside agent in.
+#[test]
+fn an_ordinary_turn_goes_on_beside_an_outside_agent() {
+    alone("an_ordinary_turn_goes_on_beside_an_outside_agent", |dir| {
+        runtime().block_on(async {
+            let at = with_scout(dir, Vec::new()).await;
+            for text in ["Good morning.", "And how are you?"] {
+                let run = at.says(text).await;
+                assert_eq!((run.status.as_str(), run.detail.as_deref()), ("Completed", Some("")), "{run:?}");
+            }
+            assert!(at.open().is_empty());
+        });
+    });
+}
+
+#[test]
+fn an_outside_agent_is_offered_and_written_to_from_a_chat() {
+    alone("an_outside_agent_is_offered_and_written_to_from_a_chat", |dir| {
+        runtime().block_on(async {
+            let at = with_scout(dir, Vec::new()).await;
+            // What the message box offers after an "@".
+            let offered = call(&at.host.ws, "mentionables", vec![json!(at.chat), json!("pip")]).await;
+            assert_eq!(offered["externalNames"], json!(["Scout"]), "{offered}");
+            // A message to it is a request in its Inbox, and a run of its own.
+            let run = at.says("@Scout please look into it").await;
+            assert_eq!(run.status, "Completed", "{run:?}");
+            assert_eq!(run.extra["teamwork"][0]["botId"], json!(at.scout), "{run:?}");
+            let open = at.open();
+            assert_eq!((open.len(), &open[0]["principalId"], &open[0]["chatId"]), (1, &json!(at.scout), &json!(at.chat)), "{open:?}");
+            // Its answer comes back to the chat: the ask is answered and the bot hears of it.
+            at.answers(&open[0]["requestId"], "@Pip It is done.");
+            let answered = || at.host.ws.read().run(&run.id).map(|run| run.extra["teamwork"][0].clone()).filter(|ask| ask["status"] == "answered");
+            assert!(soon(|| answered().is_some()).await, "{:?}", at.host.ws.read().run(&run.id));
+            assert_eq!(answered().unwrap()["reply"], json!("@Pip It is done."));
+            let heard = || at.host.ws.read().runs().iter().find(|held| held.extra.get("childOf") == Some(&json!(run.id))).cloned();
+            assert!(soon(|| heard().is_some_and(|run| run.status != "Working")).await, "the bot did not hear of it");
+            assert_eq!(heard().unwrap().status, "Completed");
+            assert!(at.open().is_empty());
+        });
+    });
+}
+
+#[test]
+fn a_bot_asks_an_outside_agent_with_its_tools() {
+    alone("a_bot_asks_an_outside_agent_with_its_tools", |dir| {
+        runtime().block_on(async {
+            let tools = vec![
+                ("ask_teammate", json!({"teammate": "@Scout", "message": "What did you find?"})),
+                ("tool_call", json!({"name": "inbox_send", "args": {"text": "@Scout And what else?", "idempotencyKey": "one"}})),
+            ];
+            let at = with_scout(dir, tools).await;
+            let run = at.says("Ask around, please.").await;
+            assert_eq!((run.status.as_str(), run.detail.as_deref()), ("Completed", Some("")), "{run:?}");
+            assert_eq!(run.extra["teamwork"][0]["botId"], json!(at.scout), "{run:?}");
+            let open = at.open();
+            assert_eq!(open.len(), 2, "{:?}", at.answers.lock().unwrap()[1]);
+            assert!(open.iter().all(|request| request["principalId"] == json!(at.scout) && request["chatId"] == json!(at.chat)), "{open:?}");
+        });
+    });
+}
+
+#[test]
+fn a_task_goes_to_an_outside_agent_and_its_answer_comes_back() {
+    alone("a_task_goes_to_an_outside_agent_and_its_answer_comes_back", |dir| {
+        runtime().block_on(async {
+            let at = with_scout(dir, Vec::new()).await;
+            at.host.start().await;
+            let who = json!({"kind": "external", "id": at.scout});
+            let made = json!({"title": "Total it up", "status": "ready", "assignee": who});
+            let id = call(&at.host.ws, "saveTask", vec![made.clone()]).await;
+            assert!(soon(|| at.task(&id)["externalDispatch"]["requestId"].is_string()).await, "{}", at.task(&id));
+            at.answers(&at.task(&id)["externalDispatch"]["requestId"], "@Pip It is 42.");
+            assert!(soon(|| at.task(&id)["status"] == "review").await, "{}", at.task(&id));
+            assert_eq!(at.task(&id)["result"], json!("It is 42."), "{}", at.task(&id));
+
+            // One that is stopped takes its request back.
+            let id = call(&at.host.ws, "saveTask", vec![made]).await;
+            assert!(soon(|| at.task(&id)["externalDispatch"]["requestId"].is_string()).await, "{}", at.task(&id));
+            assert_eq!(at.open().len(), 1);
+            call(&at.host.ws, "stop", vec![at.task(&id)["chatId"].clone()]).await;
+            assert_eq!(at.task(&id)["problem"], json!("Stopped"), "{}", at.task(&id));
+            assert!(soon(|| at.open().is_empty()).await, "{:?}", at.open());
+        });
+    });
+}
+
+// The state and the Inbox each have a lock. Taken in both orders, two threads wait for each other forever.
+#[test]
+fn turns_and_an_outside_agent_do_not_wait_for_each_other() {
+    alone("turns_and_an_outside_agent_do_not_wait_for_each_other", |dir| {
+        let runtime = runtime();
+        let at = Arc::new(runtime.block_on(with_scout(dir, Vec::new())));
+        let done = Arc::new(AtomicUsize::new(0));
+        let works: [fn(&WithScout, usize); 5] = [
+            // The agent looks into its Inbox and writes to the bot.
+            |at, round| {
+                at.inbox().external.available(&at.caller, "pip", &json!({})).unwrap();
+                at.act(json!({"version": 1, "type": "request", "text": format!("@Pip Number {round}"), "idempotencyKey": format!("n{round}")}));
+            },
+            // The host takes what waits, and looks at access again.
+            |at, _| at.host.inbox.delivery.pump(),
+            |at, _| at.host.inbox.delivery.recheck_access(None),
+            // A chat shows whom it may write to, and a board hands work over, with the state in hand.
+            |at, _| {
+                let state = at.host.ws.read();
+                assert!(at.host.inbox.outside().can_request(&state, &at.scout, "pip", &at.chat));
+            },
+            |at, round| {
+                let (work, state) = (at.host.inbox.external_work(), at.host.ws.write());
+                let turn = format!("ext-task:t{round}:a");
+                let sent = work.send(&state, &at.scout, "pip", &at.chat, &turn, "@Scout Please", &turn, &[]).unwrap();
+                let dispatch = json!({"requestId": sent["requestId"], "principalId": at.scout, "botId": "pip", "chatId": at.chat, "turnId": turn});
+                assert!(work.collect(&state, &dispatch)["revoked"].is_null());
+            },
+        ];
+        for work in works {
+            let (at, done, handle) = (at.clone(), done.clone(), runtime.handle().clone());
+            std::thread::spawn(move || {
+                let _entered = handle.enter();
+                (0..40).for_each(|round| work(&at, round));
+                done.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+        let ended = runtime.block_on(async {
+            for _ in 0..600 {
+                if done.load(Ordering::SeqCst) == works.len() {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            false
+        });
+        if !ended {
+            // Threads that wait for each other would keep the runtime from ending too.
+            eprintln!("only {} of {} came to their end", done.load(Ordering::SeqCst), works.len());
+            std::process::exit(1);
+        }
+    });
+}

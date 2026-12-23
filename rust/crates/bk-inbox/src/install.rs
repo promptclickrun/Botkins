@@ -110,14 +110,12 @@ impl Hub {
             return Err(Error::new("The external listener is already running."));
         }
         let (principals, service) = (self.delivery.principals()?, self.delivery.service()?);
-        let names = Arc::downgrade(ws);
+        let names = Arc::downgrade(&self.delivery);
         let listener = listen(ListenOptions {
             address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
             principals,
             service,
-            bots: Arc::new(move || {
-                names.upgrade().map(|ws| ws.read().bots().iter().map(|bot| (bot.id.clone(), bot.name.clone())).collect()).unwrap_or_default()
-            }),
+            bots: Arc::new(move || names.upgrade().map(|delivery| delivery.bots()).unwrap_or_default()),
             purchases: self.purchases.clone(),
             extensions: Map::new(),
             webhooks: None,

@@ -289,6 +289,8 @@ pub struct Principal {
 }
 
 /// The Inbox of outside agents, as teamwork uses it.
+///
+/// Who asks has the state. What needs it to answer is given it: asking for it a second time ends the turn.
 pub trait Outside: Send + Sync {
     fn enabled(&self) -> bool {
         false
@@ -297,11 +299,11 @@ pub trait Outside: Send + Sync {
         Vec::new()
     }
     /// Whether a bot may send this agent a request from this chat.
-    fn can_request(&self, _principal: &str, _bot: &str, _chat: &str) -> bool {
+    fn can_request(&self, _state: &State, _principal: &str, _bot: &str, _chat: &str) -> bool {
         false
     }
     /// Sends the request and gives its receipt (`{ requestId, ... }`).
-    fn send(&self, _principal: &str, _bot: &str, _origin: Value, _text: &str, _idempotency_key: &str) -> Result<Value> {
+    fn send(&self, _state: &State, _principal: &str, _bot: &str, _origin: Value, _text: &str, _idempotency_key: &str) -> Result<Value> {
         Err(Error::new("Choose one external teammate who can answer in this chat."))
     }
     /// Whether the bot may be delegated to in a turn that runs for an outside agent, and the
