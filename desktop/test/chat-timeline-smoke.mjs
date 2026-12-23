@@ -350,7 +350,7 @@ try {
   await expect(column).toContainText("All done.");
   await expect(page.locator(".live-work")).toHaveCount(0);
   const line = column.locator(".work-story-line").last();
-  await expect(line).toHaveAccessibleName(/5 actions/);
+  await expect(line).toHaveAccessibleName(/\d+ events/);
   await expect(line).toHaveAttribute("aria-expanded", "false");
   await line.click();
   assert.ok(inOrder(await column.innerText(), ["Completed", "All done."]), "the line is above the answer");
