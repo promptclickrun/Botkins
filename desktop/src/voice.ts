@@ -655,8 +655,18 @@ export function liveOn() {
 export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
+// One call at a time in the whole app: a call begun in another of its windows ends the one here (desktop/main.mjs).
+let watched = false;
+function watchOthers() {
+  if (watched) return;
+  watched = true;
+  api.onLiveVoice?.((event: LiveVoiceEvent) => {
+    if (event.type === "taken") closeLive();
+  });
+}
 /** Starts a live voice for a chat, ending one that was already on. `working` is the bot's own working sound level, if it set one. */
 export function startLive(chatId: string, provider: string, working?: WorkingLevel, azureOrigin?: string, selection?: number, botName?: string) {
+  watchOthers();
   call?.end();
   // The voice does the talking now: nothing else is read aloud over it.
   stopReading();

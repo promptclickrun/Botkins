@@ -214,6 +214,7 @@ import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
+import { savedDock } from "./dock.mjs";
 import { BOTKINS, DEFAULT_HARNESS, Harness } from "./harness/index.mjs";
 import { migrateHarnessRow, normalizeHarnessEngine } from "./harness/engines.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -870,6 +871,7 @@ export class Workspace {
     } catch {
       this.state.settings.holdDictate = defaultHoldDictate();
     }
+    this.state.settings.dock = savedDock(this.state.settings.dock);
     // The iMessage and Mail choice made whole: both tools, Off unless saved as a known level.
     this.state.settings.macTools = macToolsField(this.state.settings.macTools);
     try {

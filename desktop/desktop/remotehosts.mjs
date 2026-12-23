@@ -88,6 +88,13 @@ export const HERE = new Set([
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  // The dock over this computer's other apps.
+  "dockState",
+  "dockFit",
+  "dockOpen",
+  "dockDrag",
+  "dockHit",
+  "dockOpenInBotkins",
   // This computer's own system permissions (desktop/computer-access.mjs).
   "computerAccess",
   "requestComputerAccess",
@@ -195,7 +202,7 @@ const LINK_NAMES = {
 /** The desktop calls above, for a test that checks each maps to a call the host's link answers. */
 export const REMOTE_LINK_NAMES = LINK_NAMES;
 /** Settings that belong only to this local computer, never synced to or from another host. */
-const OWN_SETTINGS = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate"];
+const OWN_SETTINGS = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate", "dock"];
 /** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
 export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 

@@ -185,6 +185,7 @@ export const LOCAL_ONLY = {
   onLiveVoice: "this window's live voice session events",
   onQuickChatFocus: "focuses the Quick Chat window when triggered by this computer's global shortcut",
   onQuickChatStatus: "updates Quick Chat global shortcut status on this computer",
+  onDockState: "where the dock stands over this computer's other apps",
   onHoldDictateEvent: "delivers global hold-to-dictate key down and up events on this computer",
   onHoldDictateStatus: "updates global hold-to-dictate status and permissions on this computer",
   onFrameGesture: "a touch inside a view in this window",

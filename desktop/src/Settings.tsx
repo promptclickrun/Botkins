@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
+import { DOCK_HERE, DockSettings } from "./DockSettings";
+import { dockWhere } from "./shared/dock";
 import { SettingsModels } from "./SettingsModels";
 import { preferenceChange, undoPatch, type PreferenceChange } from "./settingsHistory";
 import { settingsHostId, settingsState } from "./settingsHost";
@@ -117,6 +119,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     // A hook runs a command on the computer: its owner's alone (desktop/link/team.mjs).
     if (id === "hooks") return !memberHost;
     if (id === "node" && !supports("node-remote-v1")) return false;
+    // This computer's own, whichever computer Settings shows.
+    if (id === "dock") return DOCK_HERE || !!settings.dock?.enabled;
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
     if (id === "decision" && !hasDecisionRouting(state)) return false;
@@ -147,6 +151,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
         quietHours: { ...p.notifications.quietHours, ...patch.notifications.quietHours } } }),
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
+      ...(p.dock && patch.dock && { dock: { ...p.dock, ...patch.dock } }),
       ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
@@ -211,6 +216,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
     channels: state.channels?.length, mcp: state.mcpServers?.length, hooks: state.hooks?.count, computers: state.remote && state.remote.hosts.length + 1,
     phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
+    dock: preferences.dock && dockWhere(preferences.dock),
     access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
   };
   return (
@@ -325,6 +331,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               )}
             </>
           )}
+          {section === "dock" && <DockSettings settings={preferences} bots={roster} change={changePreferences} fail={fail} />}
           {section === "running" && (
             <>
               <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />

@@ -22,6 +22,7 @@ export type SectionId =
   | "profile"
   | "people"
   | "appearance"
+  | "dock"
   | "chats"
   | "notifications"
   | "channels"
@@ -62,7 +63,7 @@ export type SectionGroup = { title?: string; ids: SectionId[] };
 export const GROUPS: SectionGroup[] = [
   { ids: ["overview"] },
   { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
-  { title: "You", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
+  { title: "You", ids: ["appearance", "dock", "chats", "personalities", "voice", "notifications"] },
   { title: "Bots and people", ids: ["roster", "tools", "permissions"] },
   { title: "This setup", ids: ["this", "advanced"] },
 ];
@@ -102,6 +103,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about: string; wor
   profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
   people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
   appearance: { label: "Appearance", about: "Light and dark, color, text size and motion.", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
+  dock: { label: "Dock", about: "Your bots over other apps: style and place.", words: "dock floating bar droplet composer roster widget desktop overlay always on top message talk anywhere" },
   chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project" },
   notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },

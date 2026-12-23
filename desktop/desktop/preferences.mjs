@@ -3,6 +3,7 @@ import { orchestrationRules } from './orchestration.mjs';
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
+import { defaultDock, dockField, savedDock } from "./dock.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, harnessField } from "./harness/index.mjs";
 import { DEFAULT_HARNESS_ENGINE, LEGACY_HARNESS_ENGINE, normalizeHarnessEngine } from "./harness/engines.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
@@ -524,6 +525,8 @@ export const defaultSettings = {
   quickChat: defaultQuickChat(),
   // Global hold-to-dictate into any focused app (macOS first, off by default, computer-local).
   holdDictate: defaultHoldDictate(),
+  // The dock over other apps, computer-local (desktop/dock.mjs). Off until the person turns it on.
+  dock: defaultDock(),
   // Model providers the person switched on or off: { [id]: { enabled } }. A provider that isn't
   // named here is on or off as it comes (desktop/providers). Changed with Workspace.setProviderEnabled.
   providers: {},
@@ -873,6 +876,9 @@ export function changeSettings(settings, patch, { ruleAuthor } = {}) {
         break;
       case "holdDictate":
         next.holdDictate = holdDictateField(value, holdDictateField(settings.holdDictate));
+        break;
+      case "dock":
+        next.dock = dockField(value, savedDock(settings.dock));
         break;
       case "proactive":
         next.proactive = proactiveField(value, settings.proactive);

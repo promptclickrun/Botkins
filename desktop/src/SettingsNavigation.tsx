@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNo
 import {
   AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronsUpDown,
   Clock3, Cpu, FlaskConical, GitBranch, Globe, HardDrive, ImagePlus, Info, LayoutGrid, LockKeyhole, MessageCircle,
-  Monitor, MonitorSmartphone, MoonStar, Palette, PanelLeft, Puzzle, Radio, Route, Search, Server, Settings2,
+  Monitor, MonitorSmartphone, Droplet, MoonStar, Palette, PanelLeft, Puzzle, Radio, Route, Search, Server, Settings2,
   ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, Webhook, X, type LucideIcon,
 } from "lucide-react";
 import { GROUPS, parentOf, searchPages, SECTION_TEXT, type SectionId } from "./settingsLayout";
@@ -14,7 +14,7 @@ import type { State } from "./types";
 const icons: Record<SectionId, LucideIcon> = {
   overview: LayoutGrid, history: Clock3, general: BrainCircuit, defaults: Settings2, account: Blocks, router: Route, usage: ChartNoAxesColumn,
   limits: ChartNoAxesColumn, decision: Route, pool: Blocks,
-  appearance: Palette, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
+  appearance: Palette, dock: Droplet, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
   permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,

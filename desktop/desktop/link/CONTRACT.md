@@ -30,6 +30,10 @@ Only the owner's phone or computer receives this capability and settings. Ask `m
 
 `setPreferences({ realtimeComputerUse: boolean })` defaults to off. Turning it on requires Computer use and a Decision model from a provider that is enabled and set up, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the computer-use model. Read and write these settings on the selected computer; do not fall back to another computer or fan out the write. The existing Computer use switch does not need the new capability.
 
+## The dock (`dock-v1`)
+
+`settings.dock` is the small bar the desktop app shows over other apps on a Mac or Windows PC: `{ enabled, style, place, along, spot, display }`, owner only and never synced between computers. A paired owner changes it with `setPreferences({ dock })`, sending only what changed. Choosing a `place` starts it in the middle of that edge. [The client contract](../../../mobile/docs/link-contract.md#the-dock-dock-v1) lists the values, `desktop/dock.mjs` checks them, and `contracts/dock-v1.json` holds the cases every host answers alike.
+
 ## Goals > Following up (`continuous-improvement-v1`)
 
 The owner's private follow-ups. Told to devices only while the computer has Following up on and carries both calls. A member, a gadget and a browser get neither the calls nor the part.

@@ -109,12 +109,13 @@ const own = {
 /**
  * @param options.window          () → the app's window, or nothing when there is none.
  * @param options.showWindow      Opens the window, or brings it to the front.
+ * @param options.callPage        () → the page a live call is on (the window's, or the dock's), or null.
  * @param options.viewing         () → the chat open in the window, or null.
  * @param options.fillSecurePage  (plan, values, signal) → fills the page a chat's viewer shows.
  * @param options.startup         "Run at startup" on this system (desktop/startup.mjs).
  * @param options.syncTray        Makes the tray icon agree with the settings.
  */
-export function electronHost({ window, showWindow, viewing, fillSecurePage, startup, syncTray }) {
+export function electronHost({ window, showWindow, callPage = () => null, viewing, fillSecurePage, startup, syncTray }) {
   const live = () => {
     const win = window();
     return win && !win.isDestroyed() ? win : null;
@@ -252,9 +253,9 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       },
       viewing: () => viewing(),
       send(channel, value) {
-        const win = live();
-        if (!win) return false;
-        win.webContents.send(channel, value);
+        const page = (channel === "live-voice" && callPage()) || live()?.webContents;
+        if (!page) return false;
+        page.send(channel, value);
         return true;
       },
       openChat: (chatId, requestId) => tell("open-chat", chatId, requestId),
@@ -270,7 +271,7 @@ export function electronHost({ window, showWindow, viewing, fillSecurePage, star
       },
       // Nothing in the window talks peer to peer, except a live voice over WebRTC while it is open.
       peerToPeer(on) {
-        live()?.webContents.setWebRTCIPHandlingPolicy(on ? "default_public_interface_only" : "disable_non_proxied_udp");
+        (callPage() ?? live()?.webContents)?.setWebRTCIPHandlingPolicy(on ? "default_public_interface_only" : "disable_non_proxied_udp");
       },
       fillSecurePage: (plan, values, signal) => fillSecurePage(plan, values, signal),
     },

@@ -41,6 +41,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
     "Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than",
     "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model",
   ],
+  dock: ["Show the dock"],
   running: ["Keep running when the window is closed", "Run at startup", "Global Quick Chat shortcut", "Shortcut", "Route existing bot-created Review tasks to creator", "Replies at once"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Kind of deployment", "Server address"],
   node: ["Local workspace", "Interrupted conversion", "Status", "Node name", "Last completed request", "Backup location", "Policy mode", "Add allowlist rule", "Allowlist rules", "Whole computer file access"],

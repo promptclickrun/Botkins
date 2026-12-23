@@ -97,6 +97,7 @@ import { teammatesForBot } from "./composerAutocomplete";
 import { applyAppearance, startAppearance } from "./appearance";
 import { BackdropLayer } from "./Backdrop";
 import { backdropOf } from "./themes";
+import Dock from "./dock/Dock";
 import QuickChat from "./QuickChat";
 import DictationCapture from "./DictationCapture";
 import { memberTeam, teamCan } from "./teamAccess";
@@ -1966,6 +1967,10 @@ function App() {
 const windowMode = new URLSearchParams(window.location.search).get("mode");
 if (windowMode === "dictation-capture") {
   createRoot(document.getElementById("root")!).render(<DictationCapture />);
+} else if (windowMode === "dock") {
+  document.documentElement.dataset.window = "dock";
+  void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
+  createRoot(document.getElementById("root")!).render(<ScreenGuard><Dock /></ScreenGuard>);
 } else if (windowMode === "quick-chat") {
   void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
   createRoot(document.getElementById("root")!).render(<ScreenGuard><QuickChat /></ScreenGuard>);

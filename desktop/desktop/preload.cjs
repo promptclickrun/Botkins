@@ -749,6 +749,12 @@ for (const name of [
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  "dockState",
+  "dockFit",
+  "dockOpen",
+  "dockDrag",
+  "dockHit",
+  "dockOpenInBotkins",
   "computerAccess",
   "requestComputerAccess",
   "holdDictateStatus",
@@ -850,6 +856,12 @@ api.onQuickChatStatus = (fn) => {
   const listener = (_, status) => fn(status);
   ipcRenderer.on("quick-chat-status", listener);
   return () => ipcRenderer.removeListener("quick-chat-status", listener);
+};
+// Where the dock stands and which way it opens, for its own page (desktop/dock-window.mjs).
+api.onDockState = (fn) => {
+  const listener = (_, state) => fn(state);
+  ipcRenderer.on("dock-state", listener);
+  return () => ipcRenderer.removeListener("dock-state", listener);
 };
 api.onHoldDictateEvent = (fn) => {
   const listener = (_, event) => fn(event);

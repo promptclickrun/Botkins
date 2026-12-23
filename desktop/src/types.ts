@@ -1,3 +1,4 @@
+import type { DockSetting } from "./shared/dock";
 import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "./shared/learningConsent";
 import type { AppAccount, MailProvider, MailSettings } from "./shared/appAccounts";
 import type { WalletProfile } from "./shared/walletProfile";
@@ -2299,7 +2300,7 @@ declare global {
       /** What delegated work would run on under the saved rules, or under `rules` when given ("orchestration-rules-v1", the owner's). */
       previewOrchestration(input: OrchestrationPreviewInput): Promise<OrchestrationPreview>;
       setPreferences(
-        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
+        patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate" | "dock">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
           chatDisplay?: Partial<SyncedChatDisplay>;
@@ -2312,6 +2313,7 @@ declare global {
           proactive?: Partial<ProactiveSettings>;
           workspacePrune?: Partial<WorkspacePruneSettings>;
           quickChat?: Partial<{ enabled: boolean; shortcut: string }>;
+          dock?: Partial<DockSetting>;
           holdDictate?: Partial<{ enabled: boolean; key: string }>;
         },
         guard?: { host: string } | Pick<import("./settingsHistory").PreferenceChange, "host" | "area" | "key" | "after">,
@@ -3275,6 +3277,16 @@ declare global {
       quickChatStatus(): Promise<QuickChatStatus>;
       quickChatHide(): Promise<void>;
       quickChatOpenInBotkins(chatId?: string): Promise<void>;
+      dockState(): Promise<DockState>;
+      /** The dock's page has drawn this many bots and can be shown. */
+      dockFit(bots: number): Promise<void>;
+      dockOpen(open: boolean, options?: { focus?: boolean }): Promise<void>;
+      /** `grip`: where on the resting glass it was taken hold of. */
+      dockDrag(phase: "start" | "end" | "cancel", grip?: { x: number; y: number }): Promise<void>;
+      /** Whether the pointer is over the glass: elsewhere in the dock's window, clicks go to what is behind it. */
+      dockHit(over: boolean): Promise<void>;
+      /** Shows the main window, on a chat or on a page of Settings. */
+      dockOpenInBotkins(chatId?: string, settings?: string): Promise<void>;
       computerAccess(): Promise<ComputerAccess[]>;
       requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
       holdDictateStatus(): Promise<HoldDictateStatus>;
@@ -3444,6 +3456,7 @@ declare global {
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
       onQuickChatFocus(fn: () => void): () => void;
       onQuickChatStatus(fn: (status: QuickChatStatus) => void): () => void;
+      onDockState(fn: (state: DockState) => void): () => void;
       onHoldDictateEvent(fn: (event: HoldDictateEvent) => void): () => void;
       onHoldDictateStatus(fn: (status: HoldDictateStatus) => void): () => void;
     };
@@ -3456,6 +3469,21 @@ export type BackgroundSyncSettings = {
   mac?: Partial<Record<MacTool, BackgroundSyncSetting>>;
   composio?: Record<string, BackgroundSyncSetting>;
 };
+
+/** Where the dock stands (desktop/dock-window.mjs). `rest` and `room` are its window at rest and open, and where the glass is in each. */
+export type DockState = { supported: false } | {
+  supported: true;
+  style: DockSetting["style"];
+  open: boolean;
+  dir: "down" | "up";
+  align: "center" | "start" | "end";
+  /** A roster at the left or right of the screen stands on end. */
+  vertical: boolean;
+  pad: number;
+  rest: DockWindow;
+  room: DockWindow;
+};
+export type DockWindow = { width: number; height: number; bar: { x: number; y: number; width: number; height: number } };
 
 export type QuickChatStatus = {
   supported: boolean;
@@ -4637,6 +4665,8 @@ export type Preferences = {
   background?: { keepRunning: boolean; runAtStartup: boolean };
   /** Desktop Quick Chat global launcher shortcut (computer-local, desktop/quick-chat.mjs). */
   quickChat?: { enabled: boolean; shortcut: string };
+  /** The dock over other apps on this computer (desktop/dock.mjs). */
+  dock?: DockSetting;
   /** Global hold-to-dictate into any focused app (macOS first, off by default, computer-local). */
   holdDictate?: { enabled: boolean; key: string };
   /** On (the default): a bot in a one-bot chat may ask other bots for help (desktop/teamwork.mjs). */
@@ -5583,6 +5613,8 @@ export type DeskLiveSession = LiveSession & { tools: LiveTool[] };
 export type LiveVoiceEvent = { sessionId: string } & (
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { type: "ended"; reason?: string }
+  /** Another of the app's windows began a call: the one here ends. */
+  | { type: "taken" }
   /** Words to put into the session for the voice to say: a result, or what the bot needs. `runId`: the turn whose written reply they are. */
   | { type: "say"; text: string; runId?: string }
 );

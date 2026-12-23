@@ -169,6 +169,7 @@ import { LocalSpeech } from "./speech/local-speech.mjs";
 import { perfHealth, startPerfMonitor } from "./perf-monitor.mjs";
 import { describeWorkspace, startStallWatch, tracked } from "./stall-watch.mjs";
 import { AUTO_PRUNE_DELAY_MS, whenIdle } from "./workspace-prune.mjs";
+import { DOCK_CAPABILITY, DOCK_PLATFORMS } from "./dock.mjs";
 import { createSentinel } from "./sentinel.mjs";
 import { MODEL_ROUTER, ROUTER_CALLS } from "./router.mjs";
 
@@ -2289,7 +2290,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // told whether there is a display to show at all (desktop/link/server.mjs, headless()).
     ...(host.headless && { headless: true, displayStatus: () => host.displayStatus() }),
     // What this app supports beyond the link's own calls, by the names the phone looks for.
-    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "host-resources-v1", "screen-tab-v1", "screen-tab-recovery-v1"],
+    capabilities: [...linkCapabilities(), ...(updates ? [APP_UPDATE] : []), TELEMETRY_CAPABILITY, "host-resources-v1", "screen-tab-v1", "screen-tab-recovery-v1", ...(host.kind === "desktop" && DOCK_PLATFORMS.includes(process.platform) ? [DOCK_CAPABILITY] : [])],
     workingTab,
     // The person is looking at this window, and at that chat: a reply there needs no ping on a phone.
     attention: () => {
