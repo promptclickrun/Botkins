@@ -1121,7 +1121,7 @@ export function SelfImprovementSettings({ settings, change, fail, learning }: Pr
       {settings.upkeep !== undefined && (
         <SwitchRow
           label="Background upkeep"
-          help="Quiet-moment and scheduled upkeep passes for bots on this computer."
+          help="Tidies memory and checks changes when the computer is quiet."
           checked={settings.upkeep !== false}
           disabled={off}
           onChange={(upkeep) => void change({ upkeep }).catch(fail)}

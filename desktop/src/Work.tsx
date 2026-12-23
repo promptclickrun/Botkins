@@ -173,6 +173,7 @@ export function ActivityPage({
                 // The status shows as a small dot and word in its status color.
                 const tone = kind === "Working" ? "working" : kind === "Completed" ? "done" : kind === "Needs you" ? "needs" : "";
                 const work = formatFeedWork(r);
+                const about = [nameOf(chatBot(r.chatId)), r.trigger === "scheduled" ? "Scheduled" : r.scheduleId != null ? "Flow" : "", r.skill && "/" + r.skill].filter((part): part is string => !!part);
                 return (
                   <button
                     type="button"
@@ -187,12 +188,15 @@ export function ActivityPage({
                     <i className={"work-dot " + tone} aria-hidden="true" />
                     <span className="row-main">
                       <span className="row-title">{r.title}</span>
-                      <span className="row-sub">
-                        {nameOf(chatBot(r.chatId)) && nameOf(chatBot(r.chatId)) + " · "}
-                        <span className={"status-word " + tone}>{kind === "Needs you" && r.status === "Working" ? "Waiting for you" : r.status}</span>
-                        {r.trigger === "scheduled" ? " · Scheduled" : r.scheduleId != null ? " · Flow" : ""}
-                        {r.skill ? " · /" + r.skill : ""}
-                      </span>
+                      {/* The dot says Completed, so only a screen reader hears the word. */}
+                      {kind === "Completed" && <span className="visually-hidden">Completed</span>}
+                      {(kind !== "Completed" || about.length > 0) && (
+                        <span className="row-sub">
+                          {kind !== "Completed" && <span className={"status-word " + tone}>{kind === "Needs you" && r.status === "Working" ? "Waiting for you" : r.status}</span>}
+                          {kind !== "Completed" && about.length > 0 && " · "}
+                          {about.join(" · ")}
+                        </span>
+                      )}
                       {(work.kinds.length > 0 || work.summary) && (
                         <span className={"work-activity" + (tone === "working" ? " live" : "")}>
                           {work.kinds.length > 0 && <IconStack kinds={work.kinds} size={11} />}

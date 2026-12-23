@@ -609,7 +609,3 @@
 .bot-row-switch {
   cursor: default;
 }
-/* The topic of a row as a soft squircle on its right, as in the phone's Activity. */
-.bot-apps-tools {
-  margin-top: 16px;
-}

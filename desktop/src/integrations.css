@@ -272,34 +272,6 @@
 .int-grouphead .set-link {
   font-size: calc(12px * var(--text-scale));
 }
-.int-refresh {
-  display: inline-flex !important;
-  align-items: center;
-  gap: 4px;
-  text-decoration: none !important;
-}
-.int-refresh:disabled {
-  opacity: 0.5;
-}
-.int-intro {
-  min-height: 0;
-  padding-top: 10px;
-  padding-bottom: 10px;
-}
-.int-intro small {
-  flex: 1;
-  min-width: 0;
-}
-.int-subhead {
-  padding: 12px 16px 4px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-  border-top: 1px solid var(--line);
-}
-.set-card > .int-subhead + .set-row {
-  border-top: 0;
-}
 
 /* ------------------------------------------------------------ memory */
 .int-memory textarea {
@@ -311,10 +283,6 @@
 }
 .int-count-note.over {
   color: var(--danger);
-}
-.int-mem-tabs {
-  display: inline-flex;
-  gap: 6px;
 }
 .int-mem-toolbar {
   display: flex;

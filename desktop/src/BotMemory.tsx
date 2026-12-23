@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { RotateCw } from "lucide-react";
 import type { Bot, MemoryExplainEntry, MemoryHistoryEntry, State } from "./types";
 import { useAsk } from "./Pages";
-import { errorText } from "./SettingsRows";
+import { Row, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import BotMemoryImport from "./BotMemoryImport";
 import { MEMORY_IMPORT_CAPABILITY } from "./shared/memoryImport";
@@ -23,6 +22,8 @@ const KIND_LABELS: Record<string, string> = {
   person: "People",
 };
 
+const STATUS_LABELS: Record<string, string> = { superseded: "Replaced", forgotten: "Forgotten", erased: "Erased" };
+
 function formatSource(source: MemoryHistoryEntry["source"] | undefined): string {
   if (!source) return "Unknown source";
   if (source.type === "chat") {
@@ -41,7 +42,7 @@ function formatWhen(ms: number | undefined): string {
   }
 }
 
-/** Bots & capabilities › Memory: the bot's hot MEMORY.md plus tiered History (search, explain, forget, undo, erase). */
+/** Edit bot › Memory: what the bot reads in each chat (MEMORY.md), everything it remembered (search, details, forget, undo, erase), and Import. */
 export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   const targetRemote = state?.remote?.using ?? (state?.remote?.unified && bot.hostId && bot.hostId !== "local" ? state.remote.hosts?.find((h) => h.id === bot.hostId) : undefined);
   const hasContinuity = !targetRemote || !!targetRemote.capabilities?.includes("continuity-v1");
@@ -189,7 +190,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   async function undoForget(entry: MemoryHistoryEntry) {
     const ok = await dialogs.ask({
       title: "Restore this memory?",
-      body: `Put "${entry.text.slice(0, 140)}" back into ${bot.name}'s bank.`,
+      body: `Put "${entry.text.slice(0, 140)}" back into ${bot.name}'s memory.`,
       confirm: "Restore",
     });
     if (!ok) return;
@@ -210,7 +211,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   async function eraseEntry(entry: MemoryHistoryEntry) {
     const ok = await dialogs.ask({
       title: "Erase permanently?",
-      body: `Permanently scrub "${entry.text.slice(0, 140)}" from bank, daily logs, MEMORY.md, and undo copies. Open sessions for bots that could see it will restart, and background upkeep will not re-learn it.`,
+      body: `Removes "${entry.text.slice(0, 140)}" from memory, daily logs, MEMORY.md and undo copies for good. Chats with bots that could see it restart, and it isn't learned again.`,
       confirm: "Erase permanently",
       danger: true,
     });
@@ -253,58 +254,25 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   const dirty = saved !== undefined && text !== saved;
   const over = text.length > MEMORY_LIMIT;
 
+  // Each view reads again as it opens, so what the bot just remembered is there. Unsaved words stay.
+  const show = (next: typeof tab) => {
+    setNote("");
+    setTab(next);
+    if (next === "current" && !dirty) void loadCurrent();
+  };
+  const views = [["current", "Current"], ...(hasContinuity ? [["history", "History"]] : []), ["import", "Import"]] as [typeof tab, string][];
+
   return (
     <section className="set-group int-memory" {...stopCancel}>
-      <div className="int-grouphead">
-        <h3>Memory</h3>
-        <span>
-          {(hasContinuity || hasMemoryImport) && (
-            <span className="int-mem-tabs" role="tablist" aria-label="Memory views">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "current"}
-                className={"set-button" + (tab === "current" ? " primary" : "")}
-                onClick={() => setTab("current")}
-              >
-                Current
-              </button>
-              {hasContinuity && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === "history"}
-                  className={"set-button" + (tab === "history" ? " primary" : "")}
-                  onClick={() => setTab("history")}
-                >
-                  History
-                </button>
-              )}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "import"}
-                className={"set-button" + (tab === "import" ? " primary" : "")}
-                onClick={() => setTab("import")}
-              >
-                Import
-              </button>
-            </span>
-          )}
-          {tab === "current" && !dirty && (
-            <button type="button" className="set-link int-refresh" disabled={busy || saved === undefined} onClick={() => void loadCurrent().then(() => setNote(""))}>
-              <RotateCw size={12} aria-hidden="true" />
-              Refresh
+      {(hasContinuity || hasMemoryImport) && (
+        <div className="segmented" role="tablist" aria-label="Memory views">
+          {views.map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => tab !== id && show(id)}>
+              {label}
             </button>
-          )}
-          {tab === "history" && (
-            <button type="button" className="set-link int-refresh" disabled={busy || historyLoading} onClick={() => void loadHistory().then(() => setNote(""))}>
-              <RotateCw size={12} aria-hidden="true" />
-              Refresh
-            </button>
-          )}
-        </span>
-      </div>
+          ))}
+        </div>
+      )}
 
       {tab === "current" ? (
         <>
@@ -319,7 +287,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                 rows={13}
                 spellCheck={false}
                 disabled={saved === undefined}
-                aria-describedby="bot-memory-help bot-memory-count"
+                aria-describedby="bot-memory-count"
                 placeholder={saved === undefined ? "Loading…" : "Nothing saved yet. Add facts " + bot.name + " should always know, one per line."}
                 value={text}
                 onChange={(e) => {
@@ -330,24 +298,25 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
             </div>
             <div className="set-actions">
               <span className={"set-wait int-count-note" + (over ? " over" : "")} id="bot-memory-count" role={note ? "status" : undefined}>
-                {note || text.length.toLocaleString() + " of " + MEMORY_LIMIT.toLocaleString() + " characters" + (dirty ? " · Not saved" : "")}
+                {note || [text.length >= MEMORY_LIMIT * 0.8 && text.length.toLocaleString() + " of " + MEMORY_LIMIT.toLocaleString() + " characters", dirty && "Not saved"].filter(Boolean).join(" · ") || bot.name + " reads this in every chat that only you are in."}
               </span>
-              <button type="button" className="set-button danger" disabled={busy || !saved} onClick={() => void clear()}>
-                Clear memory…
-              </button>
-              {dirty && (
-                <button type="button" className="set-button" disabled={busy} onClick={() => setText(saved ?? "")}>
-                  Revert
+              {saved && (
+                <button type="button" className="set-button danger" disabled={busy} onClick={() => void clear()}>
+                  Clear memory…
                 </button>
               )}
-              <button type="button" className="set-button primary" disabled={busy || !dirty || over} onClick={() => void write(text, "Memory saved.")}>
-                {busy ? "Saving…" : "Save"}
-              </button>
+              {dirty && !busy && (
+                <button type="button" className="set-button" onClick={() => setText(saved ?? "")}>
+                  Discard
+                </button>
+              )}
+              {dirty && (
+                <button type="button" className="set-button primary" disabled={busy || over} onClick={() => void write(text, "Memory saved.")}>
+                  {busy ? "Saving…" : "Save"}
+                </button>
+              )}
             </div>
           </div>
-          <p className="set-foot" id="bot-memory-help">
-            {bot.name} loads these hot lines in every owner-only chat. {hasContinuity ? "Open History to search bank entries, daily logs, sources, and undo forgotten items." : "You can edit or remove them."}
-          </p>
         </>
       ) : tab === "import" ? (
         <BotMemoryImport
@@ -366,8 +335,8 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
               <input
                 type="search"
                 className="int-mem-search"
-                aria-label="Search memory history"
-                placeholder="Search bank and daily logs…"
+                aria-label="Search memory"
+                placeholder="Search memory"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -380,29 +349,16 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
               </select>
               <label className="int-mem-check">
                 <input type="checkbox" checked={includeSuperseded} onChange={(e) => setIncludeSuperseded(e.target.checked)} />
-                Replaced
+                Show replaced
               </label>
-            </div>
-            <div className="set-row">
-              <label htmlFor="bot-memory-share">Share bank memories</label>
-              <select
-                id="bot-memory-share"
-                disabled={busy}
-                value={shareOverride}
-                onChange={(e) => void changeShare(e.target.value as "default" | "on" | "off")}
-              >
-                <option value="default">Computer default</option>
-                <option value="on">Share non-sensitive</option>
-                <option value="off">This bot only</option>
-              </select>
             </div>
             {historyLoading && history === undefined ? (
               <div className="set-row">
-                <span className="set-wait">Loading history…</span>
+                <span className="set-wait">Loading…</span>
               </div>
             ) : !history?.length ? (
               <div className="set-row">
-                <span className="set-wait">No memory entries match right now.</span>
+                <span className="set-wait">{query.trim() || kind !== "all" ? "Nothing matches." : "Nothing remembered yet."}</span>
               </div>
             ) : (
               <ul className="int-mem-list">
@@ -413,17 +369,13 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                     <li key={entry.id} className={"int-mem-item" + (entry.status !== "live" ? " muted" : "")}>
                       <div className="int-mem-text">{entry.text}</div>
                       <div className="int-mem-meta">
-                        <span className="int-mem-tag">{KIND_LABELS[entry.kind] ?? entry.kind}</span>
-                        <span className="int-mem-tag">{entry.store === "daily" ? (entry.day || "daily") : entry.store === "people" ? "people" : "bank"}</span>
-                        <span className="int-mem-tag">{Math.round((entry.confidence ?? 0) * 100)}%</span>
-                        {entry.sensitivity === "sensitive" && <span className="int-mem-tag">sensitive</span>}
-                        {entry.status !== "live" && <span className="int-mem-tag">{entry.status}</span>}
-                        <span>{formatSource(entry.source)}</span>
-                        {formatWhen(entry.updatedAt || entry.createdAt) && <span>{formatWhen(entry.updatedAt || entry.createdAt)}</span>}
+                        {entry.sensitivity === "sensitive" && <span className="int-mem-tag">Sensitive</span>}
+                        {entry.status !== "live" && <span className="int-mem-tag">{STATUS_LABELS[entry.status] ?? entry.status}</span>}
+                        <span>{[KIND_LABELS[entry.kind] ?? entry.kind, formatSource(entry.source), formatWhen(entry.updatedAt || entry.createdAt)].filter(Boolean).join(" · ")}</span>
                       </div>
                       <div className="int-mem-actions">
                         <button type="button" className="set-link" disabled={explainingId === entry.id} onClick={() => void toggleExplain(entry.id)}>
-                          {explainingId === entry.id ? "Loading…" : expanded ? "Hide details" : "Explain"}
+                          {explainingId === entry.id ? "Loading…" : expanded ? "Hide details" : "Details"}
                         </button>
                         {entry.store === "bank" && entry.status === "live" && (
                           <button type="button" className="set-link" disabled={busy} onClick={() => void forgetEntry(entry)}>
@@ -435,7 +387,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                             Undo…
                           </button>
                         )}
-                        {entry.status !== "erased" && (
+                        {expanded && entry.status !== "erased" && (
                           <button type="button" className="set-link danger-link" disabled={busy} onClick={() => void eraseEntry(entry)}>
                             Erase…
                           </button>
@@ -452,11 +404,11 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                                 {detail.source.excerpt ? `: "${detail.source.excerpt}"` : ""}
                               </p>
                               <p>
-                                <strong>Entry ID:</strong> <code>{detail.id}</code> · Confidence {Math.round((detail.confidence ?? 0) * 100)}% · Status {detail.status}
+                                <strong>Entry ID:</strong> <code>{detail.id}</code> · Confidence {Math.round((detail.confidence ?? 0) * 100)}%{entry.day ? " · " + entry.day : ""}
                               </p>
                               {detail.chain.length > 1 && (
                                 <div className="int-mem-chain">
-                                  <strong>History chain ({detail.chain.length}):</strong>
+                                  <strong>Earlier versions ({detail.chain.length}):</strong>
                                   <ol>
                                     {detail.chain.map((step) => (
                                       <li key={step.id}>
@@ -487,9 +439,18 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
               </div>
             )}
           </div>
-          <p className="set-foot">
-            Forget hides a bank entry right away and keeps an Undo copy for 30 days. Erase permanently scrubs bank entries, daily logs, and MEMORY.md and restarts affected sessions.
-          </p>
+          {!!history?.length && <p className="set-foot">Forget can be undone for 30 days. Erase, under Details, can’t be undone.</p>}
+          <div className="set-card">
+            <Row label="Share with other bots">
+              {(id) => (
+                <select id={id} disabled={busy} value={shareOverride} onChange={(e) => void changeShare(e.target.value as "default" | "on" | "off")}>
+                  <option value="default">Same as Settings</option>
+                  <option value="on">Share, except sensitive</option>
+                  <option value="off">This bot only</option>
+                </select>
+              )}
+            </Row>
+          </div>
         </>
       )}
 

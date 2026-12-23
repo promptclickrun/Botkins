@@ -67,10 +67,8 @@
   outline-offset: 2px;
 }
 
-.bot-tools-header-count {
-  font-size: 12.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+.bot-tools-filter {
+  margin: 12px 0;
 }
 
 .bot-tools-name {

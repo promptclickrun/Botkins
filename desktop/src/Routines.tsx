@@ -813,12 +813,6 @@ export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   return (
     <section className="profile-card bot-routines" aria-label="Flows">
-      <div className="sectionhead">
-        <button className="textbutton" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
-          <Plus size={14} />
-          New flow
-        </button>
-      </div>
       {items.length ? (
         <>
           {items.slice(0, 4).map((i) => (
@@ -840,8 +834,12 @@ export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open
           )}
         </>
       ) : (
-        <p className="muted">No flows yet. Ask {bot.name} to do something on a schedule, or create one.</p>
+        <p className="muted">No flows yet.</p>
       )}
+      <button type="button" className="secondary" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
+        <Plus size={14} />
+        New flow
+      </button>
     </section>
   );
 }

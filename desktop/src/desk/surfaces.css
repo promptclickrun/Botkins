@@ -89,12 +89,12 @@
 :root :is(.group, .set-card) :is(.group-row, .set-row) + :is(.group-row, .set-row) { border-top-color: var(--desk-line); }
 :root :is(.page,.chat-main,.wiki-page,.studio-stage,.set-page) :is(.chip, .set-pill, .run-badge, .task-status, .task-priority, .row-tag) { font-weight: 540; letter-spacing: -.01em; border-radius: 99px; }
 :root :is(.chip.on,.chip[aria-pressed=true],.chat-chip[aria-current=true]) { box-shadow: 0 1px 4px #10142010; }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs, .mp-controls) {
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs, .mp-controls) {
   border-radius: 16px;
   border-color: var(--desk-line);
 }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs) > button { border-radius: 12px; font-weight: 540; letter-spacing: -.014em; }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs) > button:is(.active,.selected,[aria-selected=true]) { font-weight: 635; }
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs) > button { border-radius: 12px; font-weight: 540; letter-spacing: -.014em; }
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs) > button:is(.active,.selected,[aria-selected=true]) { font-weight: 635; }
 :root .settings-page.settings-study { background: var(--desk-ground); --set-edge: var(--desk-line); }
 :root .settings-page.settings-study .set-pane { background: var(--canvas); border-left: 1px solid var(--desk-line); margin: 0; border-radius: 0; box-shadow: none; }
 :root .settings-page.settings-study .set-title { font-size: 1.56rem; font-weight: 690; }
