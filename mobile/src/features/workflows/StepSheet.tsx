@@ -245,7 +245,7 @@ function TriggerEditor({
       )}
       {kind === "routine" && (
         <>
-          <Choice label="Routine" options={[{ value: "", label: "Any routine" }, ...routines.map((r) => ({ value: r.chat.id, label: r.entry.name || r.chat.title || "Routine" }))]} value={cfg.routineChatId ?? ""} onChange={(routineChatId: string) => setConfig({ routineChatId: routineChatId || undefined, routineName: routines.find((r) => r.chat.id === routineChatId)?.entry.name || undefined })} />
+          <Choice label="Flow" options={[{ value: "", label: "Any flow" }, ...routines.map((r) => ({ value: r.chat.id, label: r.entry.name || r.chat.title || "Flow" }))]} value={cfg.routineChatId ?? ""} onChange={(routineChatId: string) => setConfig({ routineChatId: routineChatId || undefined, routineName: routines.find((r) => r.chat.id === routineChatId)?.entry.name || undefined })} />
           <Choice label="When it" options={[{ value: "any", label: "Finishes" }, { value: "done", label: "Succeeds" }, { value: "failed", label: "Fails" }]} value={cfg.onlyOnStatus ?? "any"} onChange={(onlyOnStatus: string) => setConfig({ onlyOnStatus })} />
         </>
       )}
@@ -1580,17 +1580,17 @@ function OutputEditor({
       {dest === "chat" && a2ui && (
         <View style={{ gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.sunken, borderWidth: 1, borderColor: colors.line }}>
           <Choice
-            label="Surface action routing"
+            label="When someone presses a button on it"
             options={[
-              { value: "bot", label: "Send to owning bot" },
-              { value: "resume", label: "Resume workflow approval" },
-              { value: "trigger", label: "Trigger workflow" },
+              { value: "bot", label: "Tell the bot in its chat" },
+              { value: "resume", label: "Answer a waiting approval, or start the flow" },
+              { value: "trigger", label: "Start this flow with the answer" },
             ]}
             value={a2uiOnAction}
             onChange={(nextAction: string) => updateA2ui(a2uiText, nextAction)}
           />
           <TemplateField
-            label="A2UI v1.0 messages JSON"
+            label="A2UI messages (JSON)"
             value={a2uiText}
             onChange={(val) => updateA2ui(val, a2uiOnAction)}
             fields={fields}

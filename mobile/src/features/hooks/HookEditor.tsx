@@ -177,7 +177,7 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
   return (
     <Page
       title={hook ? hook.name : "New hook"}
-      caption={hook ? hookEventLabel(hook.event) + (hook.source ? " · from Market, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}
+      caption={hook ? hookEventLabel(hook.event) + (hook.source ? " · from the Marketplace, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}
       keyboard
       footer={bar}
       contentStyle={{ paddingBottom: insets.bottom + 96 }}

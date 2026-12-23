@@ -685,7 +685,7 @@ export function SpacePage({
     return [
       { label: space.pinned ? "Unpin" : "Pin", icon: space.pinned ? PinOff : Pin, run: () => void setPinned(state.spaces ?? [], space.id, !space.pinned).catch(fail) },
       { label: (full.on ? "Exit full screen" : "Full screen") + " (" + FULLSCREEN_HINT + ")", icon: full.on ? Minimize2 : Maximize2, run: full.toggle },
-      ...(hiddenCount > 0 ? [{ label: hidden ? "Hide hidden panels" : "Show hidden panels (" + hiddenCount + ")", icon: hidden ? EyeOff : Eye, run: () => showHidden(!hidden) }] : []),
+      ...(hiddenCount > 0 ? [{ label: hidden ? "Done with hidden panels" : "Show hidden panels (" + hiddenCount + ")", icon: hidden ? EyeOff : Eye, run: () => showHidden(!hidden) }] : []),
       ...(own ? ["separator" as const, ...ownMenu()] : []),
     ];
   }

@@ -580,7 +580,7 @@ export function RoutineEditor({
                 {effectiveNotifyMode === "everyone"
                   ? "Alerts everyone who can see this flow."
                   : effectiveNotifyMode === "quiet"
-                    ? "No alerts. The result still goes where you chose."
+                    ? "No alerts, unless the bot decides a run needs one." + (channels.length ? " Nothing goes to its channels." : "")
                     : "Choose who gets an alert when a run finishes."}
               </small>
               {effectiveNotifyMode === "specific" && (

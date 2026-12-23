@@ -71,10 +71,10 @@ export default function MarketHooks({ state, refreshed, openHooks }: { state: St
   if (!supported) {
     return target.remoteHost ? (
       <Group>
-        <UpdateHost name={target.remoteHost.name} hostId={target.remoteHost.id} what="install hooks from Market here" />
+        <UpdateHost name={target.remoteHost.name} hostId={target.remoteHost.id} what="install hooks from the Marketplace here" />
       </Group>
     ) : (
-      <p className="set-status">Update Botkins to install hooks from Market.</p>
+      <p className="set-status">Update Botkins to install hooks from the Marketplace.</p>
     );
   }
 

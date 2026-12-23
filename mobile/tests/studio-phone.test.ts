@@ -115,7 +115,7 @@ test("a phone owner chooses a button and workflow only after review and stale ch
   const s = await screen();
   assert.equal(s.root.findAllByProps({ title: "request_flow" }).length, 0);
   await s.press("Check recipe");
-  assert.equal(s.root.findByProps({ title: "No workflow" }).props.value, "Selected");
+  assert.equal(s.root.findByProps({ title: "No flow" }).props.value, "Selected");
   await s.press("request_flow");
   assert.equal(s.root.findByProps({ title: "Replace recipe" }).props.disabled, true);
   await s.press("Check flights");
@@ -126,7 +126,7 @@ test("a phone owner chooses a button and workflow only after review and stale ch
     ifMatch: "old1", workflow: { source: "check", event: "request_flow", workflowId: "wf" },
   }]);
   await s.press("Review again");
-  assert.equal(s.root.findByProps({ title: "No workflow" }).props.value, "Selected");
+  assert.equal(s.root.findByProps({ title: "No flow" }).props.value, "Selected");
   assert.equal(s.root.findAllByProps({ title: "Check flights" }).length, 0);
   await s.unmount();
 });

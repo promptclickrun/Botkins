@@ -1821,9 +1821,9 @@ export function WorkflowInspector({
                   {node.triggerKind === "routine" && (
                     <>
                       <div className="wf-field-group">
-                        <label className="wf-label">Routine (optional)</label>
+                        <label className="wf-label">Flow</label>
                         <select value={node.config.routineChatId || ""} onChange={(e) => setConfig({ routineChatId: e.target.value || undefined })}>
-                          <option value="">Any routine</option>
+                          <option value="">Any flow</option>
                           {routineChats.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.title}
@@ -1832,11 +1832,11 @@ export function WorkflowInspector({
                         </select>
                       </div>
                       <div className="wf-field-group">
-                        <label className="wf-label">Only on status</label>
+                        <label className="wf-label">When it</label>
                         <select value={node.config.onlyOnStatus || "any"} onChange={(e) => setConfig({ onlyOnStatus: e.target.value })}>
-                          <option value="any">Any</option>
-                          <option value="done">Completed</option>
-                          <option value="failed">Failed</option>
+                          <option value="any">Finishes</option>
+                          <option value="done">Succeeds</option>
+                          <option value="failed">Fails</option>
                         </select>
                       </div>
                     </>

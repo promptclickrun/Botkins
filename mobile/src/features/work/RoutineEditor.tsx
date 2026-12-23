@@ -462,7 +462,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               <Group flat>
                 <Row
                   leading={<ProviderIcon provider={shownModel.provider} name={shownModel.providerLabel} size={32} tile />}
-                  title={draft.model ? shownModel.label : "Use the routines default"}
+                  title={draft.model ? shownModel.label : "Routines default"}
                   subtitle={draft.model ? shownModel.providerLabel : models ? shownModel.label : undefined}
                   chevron
                   onPress={pickModel}

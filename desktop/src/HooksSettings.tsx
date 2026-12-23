@@ -350,7 +350,7 @@ function HookEditor({
       <div className="plugin-detail-head">
         <div>
           <h3>{hook ? hook.name : "New hook"}</h3>
-          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from Market, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
+          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from the Marketplace, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
         </div>
       </div>
       <form
