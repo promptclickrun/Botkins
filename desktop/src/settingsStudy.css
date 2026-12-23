@@ -182,6 +182,7 @@
   & .studio-chat .agent-msg-preview { display: flex; align-items: center; gap: 10px; width: fit-content; overflow-wrap: anywhere; }
   & .studio-chat .agent-msg-preview:not(.is-bubble) { text-shadow: 0 0 6px var(--canvas); }
   & .studio-chat .agent-msg-preview small { display: block; font-size: var(--set-size); }
+  & .studio-chat .agent-msg-preview.is-custom small { color: inherit; }
   & .set-mode { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; background: var(--sunken); border-radius: 11px; }
   & .set-mode button { min-height: 37px; flex-wrap: wrap; padding: 4px; color: var(--muted); font-size: inherit; border-radius: 9px; }
   & .set-mode [aria-checked=true] { background: var(--raised); color: var(--ink); box-shadow: var(--shadow); }
