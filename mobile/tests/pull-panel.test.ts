@@ -20,7 +20,7 @@ async function show(t: { after: (run: () => unknown) => void }, { reduced = fals
   const felt: string[] = [], did: string[] = [], settled: ((done: boolean) => void)[] = [];
   let back: (() => boolean) | undefined;
   let gesture: Any | undefined;
-  const { PullHost, Pull } = phoneModule("../src/ui/PullPanel", {
+  const { PullHost, Pull, usePullOpen } = phoneModule("../src/ui/PullPanel", {
     "react-native": {
       AccessibilityInfo: { sendAccessibilityEvent: () => did.push("focus") },
       BackHandler: { addEventListener: (_: string, run: () => boolean) => { back = run; return { remove: () => { back = undefined; } }; } },
@@ -39,7 +39,12 @@ async function show(t: { after: (run: () => unknown) => void }, { reduced = fals
     "./pull": { PULL, pullOpens, pullProgress },
   }, OS as "ios");
   const panel = () => ({ dismiss: "Close menu", onShow: (shown: boolean) => did.push(shown ? "shown" : "gone"), render: (close: (then?: () => void) => void) => el("Panel", { close }) });
-  const screen = await mount(el(PullHost, null, el(Pull, { panel: allowed ? panel : undefined, onPress: () => did.push("pressed"), children: (press: () => void) => el("Button", { press }) })),
+  // The Touch Bar: its buttons stay over an open panel, and it hands over a new panel at each press.
+  const Bar = () => {
+    const press = usePullOpen();
+    return el("Bar", { press: (dismiss: string) => press({ ...panel(), dismiss }, { x: 0, y: 0 }) });
+  };
+  const screen = await mount(el(PullHost, null, el(Bar), el(Pull, { panel: allowed ? panel : undefined, onPress: () => did.push("pressed"), children: (press: () => void) => el("Button", { press }) })),
     { createNodeMock: () => ({ measureInWindow: (done: (...frame: number[]) => void) => done(10, 50, 44, 44) }) });
   t.after(screen.unmount);
   const tree = screen.root.root;
@@ -127,4 +132,21 @@ test("without permission there is no panel and no pull: the button only presses"
   assert.equal(view.gesture()!.enabled, false);
   await view.tap();
   assert.deepEqual([view.panels().length, view.did], [0, ["pressed"]]);
+});
+
+test("a Touch Bar button closes its own open panel, opens it again, and replaces another one", async (t) => {
+  const view = await show(t);
+  const press = (dismiss: string) => view.run(() => view.tree.findByType("Bar" as never).props.press(dismiss));
+  await press("Close model picker");
+  assert.equal(view.cover(), true);
+  await press("Close model picker");
+  assert.equal(view.cover(), false, "the second press closes it");
+  // A press while it is still on its way back opens it.
+  await press("Close model picker");
+  assert.equal(view.cover(), true);
+  await press("Close menu");
+  assert.deepEqual([view.panels().length, view.cover()], [1, true], "another button's panel takes its place");
+  await press("Close menu");
+  await view.finish();
+  assert.equal(view.panels().length, 0);
 });

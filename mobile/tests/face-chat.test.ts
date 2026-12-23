@@ -280,7 +280,8 @@ test("no chat has another header: not a page, a pane, a sheet or one that is sti
   const screen = source("features/chat/ChatScreen.tsx");
   assert.equal(screen.match(/<FaceChatHeader\b/g)?.length, 3, "the loading page, the loading sheet and the chat");
   assert.doesNotMatch(screen, /headerShown: true|headerTitle|headerRight|<PhoneMenu|<Ellipsis/);
-  assert.match(screen, /onModel=\{pickModel\}[\s\S]*onModel=\{pickModel\}/, "the mark and /model open the same sheet");
+  // Beside the chat the mark also closes the model. "/model" only opens it.
+  assert.match(screen, /toggleModel = modelBeside \? \(\) => setPage\(undefined\) : pickModel;[\s\S]*onModel=\{toggleModel\}[\s\S]*onModel=\{pickModel\}/, "the mark and /model open the same sheet");
   for (const gone of ["features/chat/BotChatHeader.tsx", "features/home/BotRail.tsx"]) assert.equal(existsSync(resolve(__dirname, "../src", gone)), false);
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]);
   for (const file of files(resolve(__dirname, "../src"))) if (/\.tsx?$/.test(file)) assert.doesNotMatch(readFileSync(file, "utf8"), /BotChatHeader|BotRail|composer-model/, file);

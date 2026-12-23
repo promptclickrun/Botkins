@@ -134,6 +134,8 @@ export type FaceChatHeaderProps = {
   model?: { family?: string; name: string; effort?: string };
   /** Opens the chat's model and thinking. Left out for someone who may not change them. */
   onModel?: () => void;
+  /** The model is open beside the chat: `onModel` closes it. */
+  modelOpen?: boolean;
   /** The voice call, left of the model. Left out where nobody can be called. */
   call?: { active: boolean; onPress: () => void };
   /** The Touch Bar has the menu, the call and the model picker: the header doesn't repeat them. */
@@ -150,7 +152,7 @@ export type FaceChatHeaderProps = {
   onHeight?: (height: number) => void;
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, updates, state, active = true, docked, model, onModel, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, updates, state, active = true, docked, model, onModel, modelOpen, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
@@ -269,7 +271,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, updates, state, act
         )}
         {mark && (onModel ? (
           <Pull panel={modelPanel} onPress={onModel}>
-            {(press) => <Tap onPress={press} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityHint="Changes the model and thinking">{mark}</Tap>}
+            {(press) => <Tap onPress={press} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityState={{ expanded: !!modelOpen }} accessibilityHint={modelOpen ? "Closes the model and thinking" : "Changes the model and thinking"}>{mark}</Tap>}
           </Pull>
         ) : <View accessible accessibilityRole="image" accessibilityLabel={label} testID="face-model">{mark}</View>)}
       </View>
