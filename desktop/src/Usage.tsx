@@ -1300,6 +1300,8 @@ function Summary({ days, pickDays, costReports, runCount, openReport, openLimits
   const kept = answer?.days === period ? answer : undefined;
   const report = kept?.report;
   const summary = report ? usageSummary(asReport(report), now) : undefined;
+  // Nothing measured yet has no row; its place is the full report.
+  const measured = !!report && contextDataStatus(asReport(report)).hasContext;
   const ticking = !!summary?.cache?.live;
   useEffect(() => {
     if (!ticking) return;
@@ -1329,7 +1331,6 @@ function Summary({ days, pickDays, costReports, runCount, openReport, openLimits
         )
       ) : (
         <>
-          <h3 className="usage-label">Tokens</h3>
           {stale && (
             <small className="usage-stale" role="status">
               {failed ? "Couldn't update · last read " : "Updating · last read "}
@@ -1359,39 +1360,31 @@ function Summary({ days, pickDays, costReports, runCount, openReport, openLimits
               <small className="usage-empty">{summary.message}</small>
             )}
           </section>
-          {(summary.context || summary.cache) && (
-            <>
-              <h3 className="usage-label">Context and cache</h3>
-              <div className="usage-rows">
-                {summary.context && (
-                  <button type="button" data-detail="context" className="usage-row-link" onClick={() => openReport("context")}>
-                    <Gauge size={15} aria-hidden="true" />
-                    <span>
-                      <strong>Context window</strong>
-                      <small>Average a turn · {summary.context.note}</small>
-                    </span>
-                    <b className="usage-row-value">{summary.context.value}</b>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                )}
-                {summary.cache && (
-                  <button type="button" data-detail="cache" className="usage-row-link" onClick={() => openReport("cache")}>
-                    <Clock3 size={15} aria-hidden="true" />
-                    <span>
-                      <strong>Cache</strong>
-                      <small>{summary.cache.note}</small>
-                    </span>
-                    <b className={"usage-row-value tone-" + (summary.cache.tone ?? "muted")}>{summary.cache.value}</b>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </>
-          )}
         </>
       )}
-      <h3 className="usage-label">Plans</h3>
       <div className="usage-rows">
+        {measured && summary?.context && (
+          <button type="button" data-detail="context" className="usage-row-link" onClick={() => openReport("context")}>
+            <Gauge size={15} aria-hidden="true" />
+            <span>
+              <strong>Context window</strong>
+              <small>Average a turn · {summary.context.note}</small>
+            </span>
+            <b className="usage-row-value">{summary.context.value}</b>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
+        {summary?.cache && (
+          <button type="button" data-detail="cache" className="usage-row-link" onClick={() => openReport("cache")}>
+            <Clock3 size={15} aria-hidden="true" />
+            <span>
+              <strong>Cache</strong>
+              <small>{summary.cache.note}</small>
+            </span>
+            <b className={"usage-row-value tone-" + (summary.cache.tone ?? "muted")}>{summary.cache.value}</b>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
         <button type="button" data-detail="limits" className="usage-row-link" onClick={openLimits}>
           <CreditCard size={15} aria-hidden="true" />
           <span>
@@ -1406,7 +1399,7 @@ function Summary({ days, pickDays, costReports, runCount, openReport, openLimits
           <FileChartColumn size={15} aria-hidden="true" />
           <span>
             <strong>Full report</strong>
-            <small>Cost, context, harnesses, models, bots, activity and export</small>
+            <small>Cost, models, bots and export</small>
           </span>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
@@ -1428,6 +1421,7 @@ export default function Usage({
   views = [],
   saveViews,
   openChat,
+  openPlans,
 }: {
   runCount: number;
   costReports?: boolean;
@@ -1436,6 +1430,8 @@ export default function Usage({
   views?: UsageView[];
   saveViews?: (views: UsageView[]) => Promise<void> | void;
   openChat?: (chatId: string) => void;
+  /** Goes to the Plans & limits page. Without it, they open here. */
+  openPlans?: () => void;
 }) {
   const [days, setDaysState] = useState(7);
   const detail = useDetail();
@@ -1541,7 +1537,7 @@ export default function Usage({
             else if (tab === "limits") setTab("overview");
             detail.open(next ?? "report");
           }}
-          openLimits={() => detail.open("limits")}
+          openLimits={() => (openPlans && limits.kind === "ready" ? openPlans() : detail.open("limits"))}
         />
       </div>
     );

@@ -1,4 +1,4 @@
-// Settings › All defaults › Orchestration rules ("orchestration-rules-v1") on the computer: the list with who
+// Settings › Model defaults › Orchestration rules ("orchestration-rules-v1") on the computer: the list with who
 // saved each rule, the editor's catalog choices, the computer's preview of a draft, saving the whole list,
 // removing with a confirmation, and the Update line on an older computer.
 import assert from "node:assert/strict";
@@ -129,6 +129,11 @@ test("Settings: orchestration rules list, edit with catalog choices, preview, sa
   await removing.getByRole("button", { name: "Remove rule" }).click();
   await removing.waitFor({ state: "detached" });
   assert.deepEqual(calls.findLast(([name]) => name === "save")[1].map((r) => r.id).includes("r2"), false);
+
+  // No rules: one quiet line that says so, with the way to add one.
+  await page.evaluate(() => window.show([], true));
+  await page.getByText("No orchestration rules", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add rule" }).count(), 1);
 
   // An older computer: no editor, the Update line.
   await page.evaluate(() => window.show([], false));

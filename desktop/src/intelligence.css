@@ -20,16 +20,7 @@
 .intelligence .provider-head .set-label {
   min-width: min(8em, 65%);
 }
-.intelligence .provider-toolbar {
-  justify-content: flex-start;
-}
-.intelligence .provider-toolbar-status:empty {
-  display: none;
-}
-.intelligence .provider-toolbar-status:not(:empty) {
-  flex: 1 0 100%;
-}
-.intelligence .provider-toolbar .set-button, .intelligence .provider-card .set-actions .set-button {
+.intelligence .provider-card .set-actions .set-button, .intelligence .set-more .set-actions .set-button {
   min-height: 36px;
 }
 .intelligence .provider-card .set-value {

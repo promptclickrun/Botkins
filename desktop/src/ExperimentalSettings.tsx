@@ -1,11 +1,13 @@
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { BotAvatar } from "./Avatar";
 import type { Bot, Preferences, ProactiveSettings, State } from "./types";
 import { openBotPage } from "./access";
 import { proactiveOf } from "./BotProactive";
 import { alertsTodayWords } from "./shared/proactiveHours";
 import { verificationWarning } from "./shared/proactiveLog";
 import { useAsk } from "./Pages";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { Group, SwitchRow, errorText } from "./SettingsRows";
 
 const minutes = (m: number) => (m < 60 ? m + " minutes" : m / 60 + (m === 60 ? " hour" : " hours"));
 
@@ -39,27 +41,26 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
   });
   return (
     <>
-      <Group
-        title="Proactive agent"
-        footer="Bots wake on a schedule and draft offers. They never send or delete without asking you."
-      >
-        <SwitchRow label="Proactive agent" help="Applies to this computer. Team members can't change it." checked={on} onChange={(next) => (next ? void turnOn() : set(false))} />
+      <Group footer={"For this computer. Only its owner can change it." + (on && !proactive.length ? " Set it up on a bot's page." : "")}>
+        <SwitchRow
+          label="Proactive agent"
+          help="Bots you set up wake on their own and draft offers. They never send or delete without asking you."
+          checked={on}
+          onChange={(next) => (next ? void turnOn() : set(false))}
+        />
       </Group>
-      <Group title="Bots with a Proactive agent" footer={on ? undefined : "Paused while turned off above."}>
-        {proactive.length ? (
-          proactive.map(({ bot, help }) => (
-            <Row key={bot.id} label={bot.name} help={help}>
-              {() => (
-                <button type="button" onClick={() => openBotPage(bot.id)}>
-                  Open {bot.name}
-                </button>
-              )}
-            </Row>
-          ))
-        ) : (
-          <ValueRow label="No bot yet" value="—" help="Set up Proactive on a bot's page." />
-        )}
-      </Group>
+      {proactive.length > 0 && (
+        <Group title="Bots">
+          {proactive.map(({ bot, help }) => (
+            <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
+              <BotAvatar bot={bot} size={32} />
+              <span className="set-label"><span>{bot.name}</span><small>{help}</small></span>
+              {!on && <span className="set-value">Paused</span>}
+              <ChevronRight size={16} className="set-chevron" aria-hidden="true" />
+            </button>
+          ))}
+        </Group>
+      )}
       {error && (
         <p className="set-status error-text" role="alert">
           {error}

@@ -56,15 +56,13 @@ export function ImageGenSettings({ providerRevision, fail }: { providerRevision?
   return (
     <>
       <Group
-        title="Image generation"
-        footer="Bots make pictures with this when you ask for one. Each picture shows in the chat where it was made."
-        actions={
+        actions={chosen &&
           <Button variant="glass" className="lg-compact" disabled={busy || test.running || !status.ready} onClick={runTest}>
             {test.running ? "Making…" : "Make a test image"}
           </Button>
         }
       >
-        <Row label="Makes pictures" help={chosen ? imageProviderLine(chosen) : "Choose a provider to let bots make pictures."}>
+        <Row label="Makes pictures" help={chosen ? imageProviderLine(chosen) : "Bots can't make pictures until you choose one."}>
           {(id, describedBy) => (
             <select id={id} aria-describedby={describedBy} value={status.provider ?? ""} disabled={busy} onChange={(e) => change({ provider: (e.target.value || null) as ImageProviderId | null })}>
               <option value="">None</option>
@@ -76,7 +74,8 @@ export function ImageGenSettings({ providerRevision, fail }: { providerRevision?
             </select>
           )}
         </Row>
-        <Row label="Default shape" help="A bot can ask for another.">
+        {chosen && <ProviderRows key={chosen.id} p={chosen} status={status} busy={busy} change={change} saveKey={saveKey} />}
+        {chosen && <Row label="Default shape" help="A bot can ask for another.">
           {(id, describedBy) => (
             <select id={id} aria-describedby={describedBy} value={status.aspect} disabled={busy} onChange={(e) => change({ aspect: e.target.value as ImageAspect })}>
               {status.aspects.map((aspect) => (
@@ -86,11 +85,9 @@ export function ImageGenSettings({ providerRevision, fail }: { providerRevision?
               ))}
             </select>
           )}
-        </Row>
-        {chosen && <ProviderRows key={chosen.id} p={chosen} status={status} busy={busy} change={change} saveKey={saveKey} />}
+        </Row>}
         {(test.running || test.result) && <TestResult running={test.running} result={test.result} />}
       </Group>
-      {!status.ready && status.needs && <p className="set-foot image-gen-needs">{status.needs}</p>}
     </>
   );
 }

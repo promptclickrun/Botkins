@@ -350,11 +350,12 @@ try {
   await wait(async () => (await snap()).runs.find((x) => x.chatId === scripted.chatId).status, 60000).not.toBe("Working");
   await shot("routine-script-detail");
 
-  // Notifications settings persist and validate. Models & thinking includes the routines default.
+  // Notifications settings persist and validate. Model defaults, under Models & thinking, holds the routines model.
   await openPlace(page, "Settings");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "Models & thinking" }).click();
-  await expect(dialog.getByText("Default routines model", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: /^Model defaults/ }).click();
+  await expect(dialog.getByText("Routines model", { exact: true })).toBeVisible();
   await shot("settings-general");
   await dialog.getByRole("tab", { name: "Notifications", exact: true }).click();
   await dialog.getByLabel(/^Replies/).uncheck();

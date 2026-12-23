@@ -4,7 +4,10 @@ import type { SectionId } from "./settingsLayout";
 
 export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   general: ["Default model", "Thinking level", "Fast mode"],
-  defaults: ["Compact on resume", "Auto-compact at", "Compaction retention floor"],
+  defaults: [
+    "Backup model", "Routines model", "Subagents model", "Computer use model", "Avatar generation", "Upkeep model",
+    "Compaction model", "Auto-compact at", "Keep newest", "Compact on resume",
+  ],
   decision: ["Sensitivity"],
   account: ["Account", "Prerelease runtimes"],
   router: ["Use Botkins Router", "Prefer plan models", "Router effort"],
@@ -41,7 +44,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   storage: ["Workspace size", "Saved runs", "Keep the last", "Prune mode", "Preview", "Auto-prune workspace", "Browser cache", "Saved capability menus", "Estimated space saved"],
   harness: [
     "Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than",
-    "Built-in browser", "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model",
+    "What runs your bots", "Built-in browser", "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model", "Publish without asking",
   ],
   running: ["Keep running when the window is closed", "Run at startup", "Global Quick Chat shortcut", "Shortcut", "Route existing bot-created Review tasks to creator", "Replies at once"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Kind of deployment", "Server address"],

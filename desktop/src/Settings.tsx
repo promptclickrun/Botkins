@@ -264,9 +264,9 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             {links("Botkins", ["about", "feedback"])}
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
-          {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
-          {section === "pool" && <RouterSettings key={host} state={state} fail={fail} poolOnly />}
-          {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
+          {section === "router" && <RouterSettings key={host} state={state} open={setSection} fail={fail} />}
+          {section === "pool" && <RouterSettings key={host} state={state} open={setSection} fail={fail} poolOnly />}
+          {section === "decision" && <DecisionModelPage key={host} state={state} open={setSection} fail={fail} />}
           {section === "limits" && <ProviderLimits key={host} hostId={settingsTarget} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
             <>
@@ -280,19 +280,20 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
                 computer={settingsRemote?.name ?? "This computer"}
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
-              />
-              <div className="access-settings set-advanced-browser">
-                <NativeBrowserSection
-                  remote={!!settingsRemote}
-                  enabled={state.settings.nativeBrowser === true}
-                  displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
-                  persist={state.settings.nativeBrowserPersist !== false}
-                />
-              </div>
-              {teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
-              {supports("claude-artifacts-v1") && (
-                <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
-              )}
+                more={teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
+              >
+                <div className="access-settings set-advanced-browser">
+                  <NativeBrowserSection
+                    remote={!!settingsRemote}
+                    enabled={state.settings.nativeBrowser === true}
+                    displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
+                    persist={state.settings.nativeBrowserPersist !== false}
+                  />
+                </div>
+                {supports("claude-artifacts-v1") && (
+                  <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
+                )}
+              </HarnessSettings>
             </>
           )}
           {section === "running" && (
@@ -413,6 +414,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               views={preferences.usageViews ?? []}
               saveViews={(usageViews) => changePreferences({ usageViews })}
               openChat={openChat}
+              openPlans={allowed.includes("limits") ? () => setSection("limits") : undefined}
             />
           )}
           {section === "storage" && (
@@ -449,7 +451,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
               olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
               computer={settingsRemote?.name ?? "This computer"}
-              general={() => setSection("general")}
             />
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
