@@ -18,6 +18,12 @@ test("the sidebar groups permissions and keeps runtime under Advanced", () => {
   assert.ok(!Object.values(SECTION_TEXT).some((s) => /\bRules\b/.test(s.label)), "Safety, never Rules");
 });
 
+test("Computers is still found, and opened, by its old name", () => {
+  assert.equal(SECTION_TEXT.computers.label, "Computers");
+  assert.equal(sectionFor("All computers"), "computers");
+  assert.ok(searchPages("all computers", Object.keys(SECTION_TEXT)).includes("computers"));
+});
+
 test("every page is reachable from one side-list entry", () => {
   for (const id of Object.keys(SECTION_TEXT)) {
     const entry = parentOf(id);

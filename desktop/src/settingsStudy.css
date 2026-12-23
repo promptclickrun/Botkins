@@ -133,9 +133,6 @@
   & .set-scroll .set-page.wide { width: min(100%, 1060px); }
   & .set-study-head { min-height: 42px; gap: 12px; flex-wrap: wrap; padding: 0; margin: 0; border: none; background: none; }
   & .set-study-head h2 { font: 710 calc(30px * var(--text-scale))/1.16 var(--font-body); letter-spacing: -.045em; margin: 0; }
-  & .set-roster { gap: 0; padding: 2px; color: var(--muted); }
-  & .set-roster > * + * { margin-left: -2px; }
-  & .set-roster > :is(small, svg) { margin-left: 9px; }
   & .set-group { gap: 9px; }
   & .set-group > h3, & .set-group-heading h3 {
     margin: 0 2px;

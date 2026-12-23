@@ -163,14 +163,6 @@
 .int-bot.off .set-label {
   opacity: 0.6;
 }
-.int-switch-label {
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-  white-space: nowrap;
-}
-.int-bot.off .int-switch-label {
-  opacity: 0.6;
-}
 
 /* A connection test's result under a server. */
 .set-row small.int-note {
@@ -580,12 +572,6 @@ p.int-secret-note {
 }
 .int-foot-left + .int-sheet-error {
   flex-basis: 140px;
-}
-
-@media (max-width: 820px) {
-  .int-switch-label {
-    display: none;
-  }
 }
 
 /* ------------------------------------------------------------ MCP sign-in in the server sheet */

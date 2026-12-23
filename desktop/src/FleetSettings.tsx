@@ -1,18 +1,19 @@
-// Settings › Computers: every computer this window reaches on one page, with their versions and
-// Update all (desktop/fleet.mjs), and one page per computer laid out the same for each. Pairing,
-// joining a team and the unified view switch stay in ComputersAndTeams, shown under the list.
+// Settings › Computers: one list of every computer this window reaches (ComputersAndTeams draws it),
+// with what each one's Botkins says about its version (desktop/fleet.mjs) and Update all when there is
+// something to install, and one page per computer laid out the same for each.
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, CheckCircle2, ChevronRight, Copy, Link2, Monitor, MonitorSmartphone, QrCode, RefreshCw, Server, Users } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, Copy, Link2, Monitor, MonitorSmartphone, Server, Users } from "lucide-react";
 import type { AppUpdate, FleetDevice, FleetHost, FleetPairing, FleetView, State } from "./types";
-import { Group, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { SettingsLink } from "./SettingsNavigation";
+import type { SectionId } from "./settingsLayout";
 import { ComputersAndTeams } from "./RemoteHosts";
-import LoadingGrid from "./LoadingGrid";
 import { plural } from "./wikiModel";
 import "./fleet.css";
 
 const api = window.botkins;
 
-const STATE_WORDS: Record<FleetHost["state"], string> = { online: "Online", connecting: "Connecting", offline: "Offline", revoked: "No longer paired", idle: "Not connected" };
+const STATE_WORDS: Record<FleetHost["state"], string> = { online: "Connected", connecting: "Connecting…", offline: "Can't be reached", revoked: "No longer paired", idle: "Not connected" };
 
 /** "ABCD1234EFGH" as "ABCD-1234-EFGH". */
 const grouped = (code: string) => (code.replace(/[^0-9A-Za-z]/g, "").match(/.{1,4}/g) ?? []).join("-").toUpperCase();
@@ -45,7 +46,7 @@ export function installable(view: FleetView | null): FleetHost[] {
 
 function roleOf(host: FleetHost) {
   if (host.member) return host.team ? "Member of " + host.team : "Team member";
-  return host.local ? "This computer" : "Host";
+  return host.local ? "This computer" : "";
 }
 
 function Badge({ label, tone }: { label: string; tone: string }) {
@@ -61,10 +62,9 @@ function Glyph({ host }: { host: FleetHost }) {
   );
 }
 
-export default function FleetSettings({ state, initialJoin }: { state: State; initialJoin?: string }) {
+export default function FleetSettings({ state, initialJoin, openPage }: { state: State; initialJoin?: string; openPage: (page: SectionId) => void }) {
   const [view, setView] = useState<FleetView | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [pairingHostId, setPairingHostId] = useState<string | null>(null);
   const [working, setWorking] = useState<"" | "check" | "install">("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -103,122 +103,92 @@ export default function FleetSettings({ state, initialJoin }: { state: State; in
   }
 
   const host = open ? view?.hosts.find((h) => h.id === open) : undefined;
-  if (host && view) return <HostPage host={host} view={view} back={() => setOpen(null)} changed={setView} refresh={refresh} />;
+  if (host && view) return <HostPage host={host} view={view} back={() => setOpen(null)} changed={setView} refresh={refresh} openPage={openPage} />;
 
   const hosts = view?.hosts ?? [];
   const pairable = hosts.filter((h) => h.canPair);
-  const defaultPairHost = (state.remote?.using ? pairable.find((h) => h.id === state.remote?.using?.id) : null) ?? pairable[0] ?? null;
-  const activePairHost = pairingHostId ? pairable.find((h) => h.id === pairingHostId) ?? null : null;
   const ready = installable(view);
-  const online = hosts.filter((h) => h.state === "online").length;
-  const waiting = hosts.filter((h) => !h.member && view?.updates[h.id]?.status === "available").length;
   return (
     <>
-      <div className="fleet-summary" aria-live="polite">
-        <div className="fleet-metric">
-          <b>{view ? online + " of " + hosts.length : "…"}</b>
-          <span>online</span>
-        </div>
-        <div className="fleet-metric">
-          <b>{view ? waiting : "…"}</b>
-          <span>{waiting === 1 ? "update ready" : "updates ready"}</span>
-        </div>
-        <div className="fleet-actions">
-          {defaultPairHost && (
-            <button
-              type="button"
-              className="set-button"
-              onClick={() => setPairingHostId((current) => (current ? null : defaultPairHost.id))}
-            >
-              <QrCode size={14} aria-hidden="true" />
-              Pair a new device
-            </button>
-          )}
-          <button type="button" className="set-button" disabled={!!working || !view} onClick={() => void run("check", () => api.fleetCheck(), (v) => (installable(v).length ? "" : "Every reachable computer is up to date."))}>
-            <RefreshCw size={14} aria-hidden="true" className={working === "check" ? "spin" : undefined} />
-            {working === "check" ? "Checking…" : "Check all"}
-          </button>
-          <button
-            type="button"
-            className="set-button primary"
-            disabled={!!working || ready.length === 0}
-            onClick={() => {
-              const names = ready.map((h) => h.name).join(", ");
-              const self = ready.some((h) => h.local);
-              if (!window.confirm("Update " + names + "?" + (self ? "\n\nThis computer updates last and restarts this window." : ""))) return;
-              void run("install", () => api.fleetInstall(ready.map((h) => h.id)), (v) => (Object.keys(v.errors).length ? "" : ready.length === 1 ? "Updating " + names + "." : "Updating " + ready.length + " computers."));
-            }}
-          >
-            {working === "install" ? "Updating…" : ready.length > 1 ? "Update all (" + ready.length + ")" : ready.length === 1 ? "Update " + ready[0].name : "Update all"}
-          </button>
-        </div>
-      </div>
-      <Group title="Computers">
-        {!view && !error && <div className="set-row fleet-loading"><LoadingGrid compact label="Loading computers" /></div>}
-        {hosts.map((h) => {
-          const badge = updateBadge(h, view?.updates[h.id], view?.errors[h.id]);
-          return (
-            <button key={h.id} type="button" className="set-row host-row fleet-row" aria-label={"Open " + h.name} onClick={() => setOpen(h.id)}>
-              <Glyph host={h} />
-              <span className="set-label">
-                <span className="set-name">{h.name}</span>
-                <small className="int-line">
-                  {[roleOf(h), h.bots !== undefined ? (h.bots === 1 ? "1 bot" : h.bots + " bots") : ""].filter(Boolean).join(" · ")}
-                </small>
-              </span>
-              <span className="fleet-version">{h.version ?? view?.updates[h.id]?.current ?? "—"}</span>
-              <span className="fleet-badge">{badge && <Badge {...badge} />}</span>
-              <span className="fleet-state">
-                <span className="fleet-dot" data-state={h.state} aria-hidden="true" />
-                {STATE_WORDS[h.state]}
-              </span>
-              <ChevronRight size={16} className="fleet-chevron" aria-hidden="true" />
-            </button>
-          );
-        })}
-      </Group>
-      {activePairHost && (
-        <Group title="Pair a new device">
-          {pairable.length > 1 && (
-            <div className="set-row fleet-pair-picker">
-              <label className="set-label" htmlFor="fleet-pair-host">
-                <span className="set-name">Computer</span>
-                <small>Choose which computer the new device will pair with.</small>
-              </label>
-              <select
-                id="fleet-pair-host"
-                className="set-select"
-                value={activePairHost.id}
-                onChange={(e) => setPairingHostId(e.target.value)}
-              >
-                {pairable.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name + (h.local ? " (This computer)" : "")}
-                  </option>
-                ))}
-              </select>
+      <div className="fleet-ready" aria-live="polite">
+        {ready.length > 0 && (
+          <Group>
+            <div className="set-row">
+              <div className="set-label">
+                <span className="set-name">{plural(ready.length, "update")} ready</span>
+                <small>{ready.map((h) => h.name).join(", ")}</small>
+              </div>
+              <div className="set-control">
+                <button
+                  type="button"
+                  className="set-button primary"
+                  disabled={!!working}
+                  onClick={() => {
+                    const names = ready.map((h) => h.name).join(", ");
+                    const self = ready.some((h) => h.local);
+                    if (!window.confirm("Update " + names + "?" + (self ? "\n\nThis computer updates last and restarts this window." : ""))) return;
+                    void run("install", () => api.fleetInstall(ready.map((h) => h.id)), (v) => (Object.keys(v.errors).length ? "" : ready.length === 1 ? "Updating " + names + "." : "Updating " + ready.length + " computers."));
+                  }}
+                >
+                  {working === "install" ? "Updating…" : ready.length > 1 ? "Update all (" + ready.length + ")" : "Update"}
+                </button>
+              </div>
             </div>
-          )}
-          <PairDevicePanel host={activePairHost} autoStart onClose={() => setPairingHostId(null)} />
-        </Group>
-      )}
-      {Object.entries(view?.errors ?? {}).map(([id, message]) => (
-        <small key={id} className="host-error host-note" role="alert">
-          {(hosts.find((h) => h.id === id)?.name ?? id) + ": " + message}
-        </small>
-      ))}
-      {error && <small className="host-error host-note" role="alert">{error}</small>}
-      {note && <small className="host-note" role="status">{note}</small>}
-      {hosts.some((h) => !h.local && h.state !== "online" && !h.member) && (
-        <p className="set-foot">Offline computers update when they reconnect. Turn on the unified view to keep them all connected.</p>
-      )}
-      <ComputersAndTeams state={state} initialJoin={initialJoin} />
+          </Group>
+        )}
+      </div>
+      <ComputersAndTeams
+        state={state}
+        initialJoin={initialJoin}
+        open={setOpen}
+        fleet={(id) => {
+          const h = hosts.find((item) => item.id === id);
+          if (!h) return undefined;
+          const badge = updateBadge(h, view?.updates[id], view?.errors[id]);
+          return { bots: h.bots, version: h.version ?? view?.updates[id]?.current, badge: badge && badge.label !== "Current" && <Badge {...badge} />, error: view?.errors[id] };
+        }}
+        foot={
+          <div className="fleet-foot">
+            <button type="button" className="set-link" disabled={!!working || !view} onClick={() => void run("check", () => api.fleetCheck(), (v) => (installable(v).length ? "" : "Every reachable computer is up to date."))}>
+              {working === "check" ? "Checking…" : "Check for updates"}
+            </button>
+            {hosts.some((h) => !h.local && h.state !== "online" && !h.member) && <small>Offline computers update when they reconnect.</small>}
+            {error && <small className="host-error" role="alert">{error}</small>}
+            {note && <small role="status">{note}</small>}
+          </div>
+        }
+        pair={pairable.length ? (close) => <PairPanel hosts={pairable} first={state.remote?.using?.id} close={close} /> : undefined}
+      />
     </>
   );
 }
 
+/** Pair a new device from the list: which computer it is for when there are several, then its code. */
+function PairPanel({ hosts, first, close }: { hosts: FleetHost[]; first?: string; close: () => void }) {
+  const [id, setId] = useState(() => (hosts.find((h) => h.id === first) ?? hosts[0]!).id);
+  const host = hosts.find((h) => h.id === id) ?? hosts[0]!;
+  return (
+    <Group>
+      {hosts.length > 1 && (
+        <Row label="Computer" help="The new device pairs with this one.">
+          {(select, describedBy) => (
+            <select id={select} aria-describedby={describedBy} value={host.id} onChange={(e) => setId(e.target.value)}>
+              {hosts.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name + (h.local ? " (This computer)" : "")}
+                </option>
+              ))}
+            </select>
+          )}
+        </Row>
+      )}
+      <PairDevicePanel host={host} autoStart onClose={close} />
+    </Group>
+  );
+}
+
 /** One computer: the same page for this one, a paired one and a team's. */
-function HostPage({ host, view, back, changed, refresh }: { host: FleetHost; view: FleetView; back: () => void; changed: (v: FleetView) => void; refresh: () => Promise<unknown> }) {
+function HostPage({ host, view, back, changed, refresh, openPage }: { host: FleetHost; view: FleetView; back: () => void; changed: (v: FleetView) => void; refresh: () => Promise<unknown>; openPage: (page: SectionId) => void }) {
   const update = view.updates[host.id];
   const failed = view.errors[host.id];
   const [working, setWorking] = useState(false);
@@ -242,7 +212,7 @@ function HostPage({ host, view, back, changed, refresh }: { host: FleetHost; vie
     <>
       <button type="button" className="set-button fleet-back" onClick={back}>
         <ArrowLeft size={15} aria-hidden="true" />
-        All computers
+        Computers
       </button>
       <div className="fleet-host-head">
         <Glyph host={host} />
@@ -251,72 +221,69 @@ function HostPage({ host, view, back, changed, refresh }: { host: FleetHost; vie
           <small>
             <span className="fleet-dot" data-state={host.state} aria-hidden="true" /> {STATE_WORDS[host.state]}
             {host.route === "relay" ? " through the relay" : host.route === "direct" ? " directly" : ""}
-            {" · " + roleOf(host)}
-            {host.bots !== undefined ? " · " + (host.bots === 1 ? "1 bot" : host.bots + " bots") : ""}
+            {roleOf(host) && " · " + roleOf(host)}
+            {host.bots !== undefined ? " · " + plural(host.bots, "bot") : ""}
           </small>
         </div>
-        {update?.status === "available" && update.canInstall && reachable && (
-          <button
-            type="button"
-            className="set-button primary"
-            disabled={working}
-            onClick={() => {
-              if (host.local && !window.confirm("Update this computer? Botkins restarts after the current request.")) return;
-              void act(async () => changed(await api.fleetInstall([host.id])));
-            }}
-          >
-            {working ? "Updating…" : "Update to " + update.latest}
-          </button>
-        )}
       </div>
-      <Group title="Botkins">
-        <ValueRow label="Version" value={<>{update?.current ?? host.version ?? "Unknown"} {badge && <Badge {...badge} />}</>} help={failed || update?.message || (update?.status === "available" ? "Version " + update.latest + " is ready." : undefined)} />
+      <Group>
+        <ValueRow label="Version" value={<>{update?.current ?? host.version ?? "Unknown"} {badge && badge.label !== "Current" && <Badge {...badge} />}</>} help={failed || update?.message} />
+        {!reachable ? (
+          <ValueRow label="Updates" value={host.member ? "Updated by the team's owner" : "When it reconnects"} />
+        ) : (
+          <ValueRow label="Updates" help={badge?.label === "Current" ? "Up to date." : update?.status === "available" && !update.canInstall ? "Version " + update.latest + " is available." : undefined}
+            value={
+              update?.status === "available" && update.canInstall ? (
+                <button
+                  type="button"
+                  className="set-button primary"
+                  disabled={working}
+                  onClick={() => {
+                    if (host.local && !window.confirm("Update this computer? Botkins restarts after the current request.")) return;
+                    void act(async () => changed(await api.fleetInstall([host.id])));
+                  }}
+                >
+                  {working ? "Updating…" : "Update to " + update.latest}
+                </button>
+              ) : (
+                <button type="button" className="set-button" disabled={working} onClick={() => void act(async () => changed(await api.fleetCheck()))}>
+                  Check for updates
+                </button>
+              )
+            }
+          />
+        )}
         {last && (
           <ValueRow label="Last update" value={new Date(last.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} help={last.from + " to " + last.to + (last.ok ? "" : ", failed" + (last.message ? ": " + last.message : ""))} />
         )}
-        {typeof update?.auto === "boolean" && (
+        {/* This computer's own choice has one home, on About. */}
+        {!host.local && typeof update?.auto === "boolean" && (
           <SwitchRow
             label="Install updates automatically"
-            help="Restart to install a signed update when the bots are idle."
+            help="Restarts to install when the bots are idle."
             checked={update.auto}
             disabled={working || !reachable}
             onChange={(on) => void act(() => api.fleetSetAuto(host.id, on))}
           />
         )}
-        {!reachable && <ValueRow label="Updates" value="—" help={host.member ? "A team's owner updates its computer." : "Connect to this computer to see and install its updates."} />}
-        {reachable && (
-          <div className="set-actions">
-            <button type="button" className="set-button" disabled={working} onClick={() => void act(async () => changed(await api.fleetCheck()))}>
-              Check for updates
-            </button>
-          </div>
-        )}
+        {host.local && <SettingsLink page="about" open={openPage} detail="Automatic updates and preview builds." />}
       </Group>
-      <Group title="Pair a new device">
+      <Group>
         {host.canPair ? (
           <PairDevicePanel host={host} />
         ) : (
-          <ValueRow
-            label="Pair a new device"
-            value="—"
-            help={
-              host.member
-                ? "Only this computer's owner can pair new devices."
-                : host.local
-                  ? "Phone access is managed by the installed Botkins app on this computer."
-                  : host.state === "online"
-                    ? "Update Botkins on " + host.name + " to pair new devices from here."
-                    : "Connect to " + host.name + " to pair a new device with it."
-            }
-          />
+          <EmptyRow>
+            {host.member
+              ? "Only this computer's owner can pair new devices."
+              : host.local
+                ? "Phone access is managed by the installed Botkins app on this computer."
+                : host.state === "online"
+                  ? "Update Botkins on " + host.name + " to pair new devices from here."
+                  : "Connect to " + host.name + " to pair a new device with it."}
+          </EmptyRow>
         )}
       </Group>
       {error && <small className="host-error host-note" role="alert">{error}</small>}
-      <p className="set-foot">
-        {host.local
-          ? "This computer's running, storage, phones and node host settings are under Settings › This computer."
-          : "To change this computer's running, storage and phones, choose it in “Applying to computer” at the top of those pages."}
-      </p>
     </>
   );
 }
@@ -457,7 +424,7 @@ function PairDevicePanel({ host, autoStart = false, onClose }: { host: FleetHost
             </div>
             <code className="phone-code int-mono">{grouped(pairing.code)}</code>
             <div className="fleet-pair-buttons">
-              <button type="button" className="set-button primary" onClick={() => void copy("link", pairing.url)}>
+              <button type="button" className="set-button" onClick={() => void copy("link", pairing.url)}>
                 {copied === "link" ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
                 {copied === "link" ? "Copied link" : "Copy link"}
               </button>
@@ -470,8 +437,8 @@ function PairDevicePanel({ host, autoStart = false, onClose }: { host: FleetHost
               </button>
             </div>
             <ol className="phone-ways" aria-label="Ways to pair">
-              <li>Scan the QR code with Botkins on your phone (or your phone's camera).</li>
-              <li>Or copy the pairing link and paste it into Botkins on another computer (Settings › Computers › Connect another computer).</li>
+              <li>Scan the code with your phone's camera.</li>
+              <li>Or paste the link in Botkins on another computer.</li>
               {first && (
                 <li>
                   Or type the code with this address:{" "}
@@ -490,8 +457,8 @@ function PairDevicePanel({ host, autoStart = false, onClose }: { host: FleetHost
               )}
             </ol>
             <p className="phone-note" role="status">
-              Works once for <strong>{pairing.name}</strong> and expires in {remaining(pairing.expiresAt - now)}.
-              {pairing.relay ? " Works on this network or away from home." : " Away from home is off on " + pairing.name + ", so the new device needs to be on the same network."}
+              The code works once and expires in {remaining(pairing.expiresAt - now)}.
+              {!pairing.relay && " The new device has to be on the same network as " + pairing.name + "."}
             </p>
           </>
         ) : (
@@ -517,17 +484,15 @@ function PairDevicePanel({ host, autoStart = false, onClose }: { host: FleetHost
   }
 
   return (
-    <div className="set-row">
-      <div className="set-label">
-        <span className="set-name">New phone or computer</span>
-        <small>Show a QR code and pairing link to add another device to {host.name}.</small>
-        {error && <small className="host-error" role="alert">{error}</small>}
-      </div>
-      <div className="set-control">
-        <button type="button" className="set-button primary" disabled={busy} onClick={() => void start()}>
-          {busy ? "Opening…" : "Pair a new device"}
-        </button>
-      </div>
-    </div>
+    <>
+      <Row label="Pair a new device" help={"Shows a code for " + host.name + "."}>
+        {(id, describedBy) => (
+          <button id={id} type="button" className="set-button" aria-label="Pair a new device" aria-describedby={describedBy} disabled={busy} onClick={() => void start()}>
+            {busy ? "Opening…" : "Pair"}
+          </button>
+        )}
+      </Row>
+      {error && <small className="set-row host-error" role="alert">{error}</small>}
+    </>
   );
 }

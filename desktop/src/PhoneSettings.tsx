@@ -24,19 +24,19 @@ function remaining(ms: number) {
 /** Settings › Phone: turn phone access on, pair a phone with a QR code, let phones reach this computer from away, choose what a phone may do with this screen, and see or remove paired phones. */
 const SOURCE_NAMES: Record<string, string> = { alarms: "Botkins alarms", calendar: "Calendar", reminders: "Reminders", homekit: "Apple Home", contacts: "Contacts", health: "Health", location: "Location", photos: "Photos", music: "Apple Music", mail: "Mail", messages: "Messages" };
 const list = (items: string[]) => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1));
-/** What a phone is notified about, as it chose on the phone. */
+/** What a phone is notified about, as it chose on the phone. Nothing when it gets no notifications. */
 export function notified(status: Pick<PhoneLink, "push">, deviceId: string) {
   const prefs = status.push?.find((p) => p.deviceId === deviceId)?.prefs;
-  if (!prefs) return "No notifications are sent to this phone.";
+  if (!prefs) return "";
   const kinds = [prefs.replies !== false && "replies", prefs.requests !== false && "questions and approvals", prefs.routines !== false && "routines"].filter(Boolean) as string[];
   return kinds.length ? "Notified about " + list(kinds) + (prefs.previews === false ? ", without the text" : "") + "." : "Notifications are switched off on this phone.";
 }
-/** What a phone lets bots use on it, as it chose on the phone. */
+/** What a phone lets bots use on it, as it chose on the phone. Nothing when that is nothing. */
 export function shared(status: Pick<PhoneLink, "sources">, deviceId: string) {
   const policy = status.sources?.[deviceId]?._policy;
   const homeV2 = typeof policy === "object" && policy?.homekitV2 === true;
   const sources = Object.entries(status.sources?.[deviceId] ?? {}).filter(([name, level]) => (level === "read" || level === "interact") && (name !== "homekit" || homeV2 || level === "interact"));
-  if (!sources.length) return "Bots may use nothing on this phone.";
+  if (!sources.length) return "";
   return "Bots may " + list(sources.map(([source, level]) => {
     if (source === "homekit" && !homeV2) return "control Apple Home accessories by name";
     return (level === "interact" ? "read and change " : "read ") + (SOURCE_NAMES[source] ?? source);
@@ -183,63 +183,60 @@ export default function PhoneSettings({ state, pairNow }: {
   if (gadget) return <GadgetSettingsPage device={gadget} state={state} back={() => setGadgetId(null)} onStatus={setStatus} />;
   const open = pairing && !expired ? pairing : null;
   const [first, ...others] = status.addresses;
+  // Off, pairing is still one step: Pair a phone turns access on and shows the code.
+  const newPhone = (
+    <div className="set-row">
+      <div className="set-label">
+        <span className="set-name">New phone</span>
+        <small>{status.enabled ? "Shows a code to scan with Botkins on your phone." : "Turns on phone access and shows a code."}</small>
+      </div>
+      <div className="set-control">
+        <button type="button" className={"set-button" + (status.devices.length ? "" : " primary")} disabled={busy} onClick={() => void pair()}>
+          Pair a phone
+        </button>
+      </div>
+    </div>
+  );
+  // macOS lets an app use the local network only once the person allows it. Without that a phone can't find this computer by its name.
+  const localNetwork = !remoteName && (status.nearby === "blocked" || (status.nearby === "on" && status.screen.permissions.system)) && (
+    <Permission
+      name="Local Network"
+      help={status.nearby === "on" ? "Your phone can find this computer by its name." : "Lets your phone find this computer by its name. Switch Botkins on in System Settings. The QR code works without it."}
+      granted={status.nearby === "on"}
+      busy={busy}
+      grant={() => void run(() => api.allowLocalNetwork())}
+    />
+  );
+  const taken = status.enabled && status.relay.enabled && status.relay.problem === "taken";
   return (
     <div className="int-section" {...stopCancel}>
-      {remoteName ? (
+      {remoteName && (
         <p className="set-status" role="status">
           The phones and computers paired to {remoteName}.
         </p>
-      ) : (
-        <Group>
-          <SwitchRow
-            label="Let a phone connect"
-            help="A paired phone can do what you can do here."
-            checked={status.enabled}
-            disabled={busy}
-            onChange={(on) => void run(() => api.setPhoneLink(on))}
-          />
-        </Group>
       )}
       {error && (
         <p className="set-status error-text" role="alert">
           {error}
         </p>
       )}
-      {/* Off, pairing is still one step: Pair a phone turns access on and shows the code. */}
-      {!status.enabled && !remoteName && (
-        <Group>
-          <div className="set-row">
-            <div className="set-label">
-              <span className="set-name">New phone</span>
-              <small>Turns on phone access and shows a code to scan with Botkins on your phone.</small>
-            </div>
-            <div className="set-control">
-              <button type="button" className="set-button primary" disabled={busy} onClick={() => void pair()}>
-                Pair a phone
-              </button>
-            </div>
-          </div>
-        </Group>
-      )}
       {status.enabled && !status.listening && (
         <p className="set-status error-text" role="alert">
           Phone access is on, but this computer couldn't open its port. Turn it off and on to try again.
         </p>
       )}
-      {status.enabled && status.listening && (
-        <>
+      {status.enabled && (taken || (status.listening && (status.nearby === "blocked" || open))) && (
           <Group>
-            {/* macOS lets an app use the local network only once the person allows it. Without that a phone can't find this computer by its name. */}
-            {!remoteName && (status.nearby === "blocked" || (status.nearby === "on" && status.screen.permissions.system)) && (
-              <Permission
-                name="Local Network"
-                help={status.nearby === "on" ? "Your phone can find this computer by its name." : "Lets your phone find this computer by its name. Switch Botkins on in System Settings. The QR code works without it."}
-                granted={status.nearby === "on"}
-                busy={busy}
-                grant={() => void run(() => api.allowLocalNetwork())}
-              />
+            {status.listening && status.nearby === "blocked" && localNetwork}
+            {taken && (
+              <p className="set-status error-text phone-screen-note phone-away-taken" role="alert">
+                <span>Another computer is using this computer's place. Botkins keeps trying; Reset takes it back now.</span>
+                <button type="button" className="set-button" disabled={busy} onClick={() => void resetAway()}>
+                  Reset
+                </button>
+              </p>
             )}
-            {open ? (
+            {status.listening && open && (
               <div className="set-row stacked phone-pair">
                 <div className="phone-qr" role="img" aria-label="Pairing QR code">
                   <svg viewBox={`0 0 ${open.qr.size} ${open.qr.size}`} shapeRendering="crispEdges" aria-hidden="true">
@@ -251,7 +248,7 @@ export default function PhoneSettings({ state, pairNow }: {
                 <div className="fleet-pair-buttons">
                   <button
                     type="button"
-                    className="set-button primary"
+                    className="set-button"
                     onClick={() => {
                       void api.copyText(open.url).then(() => {
                         setCopied("link");
@@ -319,65 +316,12 @@ export default function PhoneSettings({ state, pairNow }: {
                   Cancel
                 </button>
               </div>
-            ) : (
-              <div className="set-row">
-                <div className="set-label">
-                  <span className="set-name">New phone</span>
-                  <small>Shows a code to scan with Botkins on your phone.</small>
-                </div>
-                <div className="set-control">
-                  <button type="button" className="set-button primary" disabled={busy} onClick={() => void pair()}>
-                    Pair a phone
-                  </button>
-                </div>
-              </div>
             )}
           </Group>
-        </>
       )}
-      <Group>
-        <SwitchRow
-          label="Use away from home"
-          help="End-to-end encrypted relay when your phone is off your local network."
-          checked={status.relay.enabled}
-          disabled={busy || !status.enabled}
-          onChange={(on) => void run(() => api.setPhoneRelay(on))}
-        />
-        {/* How it is going, while it is on. A new place on the relay is one quiet step away, and the way out when another computer has this one's place. */}
-        {status.enabled &&
-          status.relay.enabled &&
-          (status.relay.problem === "taken" ? (
-            <p className="set-status error-text phone-screen-note phone-away-taken" role="alert">
-              <span>Another computer is using this computer's place. Botkins keeps trying; Reset takes it back now.</span>
-              <button type="button" className="set-button" disabled={busy} onClick={() => void resetAway()}>
-                Reset
-              </button>
-            </p>
-          ) : (
-            <div className="set-row int-item compact phone-away-state">
-              <div className="set-label">
-                <small role="status">{status.relay.connected ? "On" : "Connecting…"}</small>
-              </div>
-              <div className="set-control">
-                <button type="button" className="set-link" disabled={busy} onClick={() => void resetAway()}>
-                  Reset…
-                </button>
-              </div>
-            </div>
-          ))}
-        {status.enabled && <ScreenRows status={status} busy={busy} run={(fn) => void run(fn)} remoteName={remoteName} />}
-      </Group>
-      {status.enabled && status.listening && (
-        <>
-          <Group title="Devices">
-            {status.devices.length === 0 ? (
-              <div className="set-row">
-                <div className="set-label">
-                  <small>Nothing is paired yet.</small>
-                </div>
-              </div>
-            ) : (
-              status.devices.map((d) => (
+      {status.enabled && status.listening && (!open || status.devices.length > 0) && (
+          <Group title={status.devices.length ? "Devices" : undefined}>
+            {status.devices.map((d) => (
                 <div className="set-row int-item compact" key={d.id}>
                   <span className="int-glyph" aria-hidden="true">
                     {d.kind === "desktop" ? <Monitor size={14} /> : d.kind === "gadget" ? <Speaker size={14} /> : d.kind === "browser" ? <Globe size={14} /> : <Smartphone size={14} />}
@@ -406,8 +350,7 @@ export default function PhoneSettings({ state, pairNow }: {
                       {d.person ? d.name : d.kind === "desktop" ? "Computer" : d.kind === "gadget" ? "Gadget" : d.kind === "browser" ? "Browser extension" : "Phone"} · {d.connected ? "Connected" : "Last seen " + when(d.lastSeenAt)}
                     </small>
                     {/* What the person chose on that phone, shown here so it can be seen from the computer. */}
-                    {d.kind !== "desktop" && d.kind !== "gadget" && d.kind !== "browser" && <small className="int-line">{notified(status, d.id)}</small>}
-                    {d.kind !== "desktop" && d.kind !== "gadget" && d.kind !== "browser" && <small className="int-line">{shared(status, d.id)}</small>}
+                    {d.kind !== "desktop" && d.kind !== "gadget" && d.kind !== "browser" && [notified(status, d.id), shared(status, d.id)].filter(Boolean).map((line) => <small className="int-line" key={line}>{line}</small>)}
                   </div>
                   <div className="set-control">
                     {d.kind === "gadget" && status.gadgetSettings && (
@@ -429,10 +372,47 @@ export default function PhoneSettings({ state, pairNow }: {
                     )}
                   </div>
                 </div>
-              ))
-            )}
+            ))}
+            {!open && newPhone}
           </Group>
-        </>
+      )}
+      <Group>
+        {!status.enabled && !remoteName && newPhone}
+        {!remoteName && (
+          <SwitchRow
+            label="Let a phone connect"
+            help="A paired phone can do what you can do here."
+            checked={status.enabled}
+            disabled={busy}
+            onChange={(on) => void run(() => api.setPhoneLink(on))}
+          />
+        )}
+        {status.enabled && status.nearby === "on" && localNetwork}
+        <SwitchRow
+          label="Use away from home"
+          help="End-to-end encrypted relay when your phone is off your local network."
+          checked={status.relay.enabled}
+          disabled={busy || !status.enabled}
+          onChange={(on) => void run(() => api.setPhoneRelay(on))}
+        />
+        {/* How it is going, while it is on. A new place on the relay is one quiet step away. When another computer has this one's place, that is said at the top. */}
+        {status.enabled && status.relay.enabled && !taken && (
+          <div className="set-row int-item compact phone-away-state">
+            <div className="set-label">
+              <small role="status">{status.relay.connected ? "On" : "Connecting…"}</small>
+            </div>
+            <div className="set-control">
+              <button type="button" className="set-link" disabled={busy} onClick={() => void resetAway()}>
+                Reset…
+              </button>
+            </div>
+          </div>
+        )}
+      </Group>
+      {status.enabled && (
+        <Group>
+          <ScreenRows status={status} busy={busy} run={(fn) => void run(fn)} remoteName={remoteName} />
+        </Group>
       )}
       {dialogs.node}
     </div>

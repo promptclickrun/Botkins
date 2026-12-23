@@ -71,9 +71,9 @@ try {
   const listsHostChats = async () => { const [here, there] = [await chatIds(b), await chatIds(a)]; return there.includes(chatId) && here.join() === there.join(); };
   await a.page.evaluate(() => window.botkins.saveSavedCredential({ name: "Fixture login", kind: "login", value: "fixture-vault-secret" }));
   const url = (await a.page.evaluate(() => window.botkins.startPhonePairing())).pairing.url;
-  // B: Settings › All computers, Connect another computer, paste the link, Connect.
+  // B: Settings › Computers, Connect another computer, paste the link, Connect.
   await openDevices(b);
-  await b.page.getByRole("button", { name: /^All computers/ }).click();
+  await b.page.getByRole("button", { name: /^Computers/ }).click();
   const block = b.page.getByRole("dialog").locator("#set-pane");
   // This computer is listed under its own name, with what it is below.
   await block.getByText(/^This computer · \d+ bots?$/).first().waitFor({ timeout: 30000 });

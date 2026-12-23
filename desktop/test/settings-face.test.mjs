@@ -20,7 +20,23 @@ const RETIRED = {
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Show your spaces": "part of the sidebar",
     "Hide the side column": "part of the sidebar",
+    "Saved capability menus": "a count with nothing to do about it",
   },
+};
+// Rows whose facts are still on the page, in a row beside them.
+const FOLDED = {
+  "Saved runs": "said under Workspace size",
+  "Preview": "the last row of the card says what cleaning up frees",
+  "Allowlist rules": "the rules themselves are listed under Commands",
+  "No project folders yet": "an empty list, in new words",
+  "No saved grants": "no list while there is nothing in it",
+  "No operations recorded": "no list while there is nothing in it",
+};
+// The same setting under a plainer name. Its page is still found by the old one.
+const RENAMED = {
+  "Prune mode": "Older runs",
+  "Auto-prune workspace": "Clean up automatically",
+  "Policy mode": "Commands",
 };
 // An empty list says so in a row; that is not a setting.
 const isSetting = (label) => !/^No /.test(label);
@@ -50,8 +66,14 @@ test("every page from before Face is still here, or retired for a reason", () =>
 test("every control from before Face is still here, or retired for a reason", () => {
   const now = controlsNow();
   const was = [...new Set(Object.values(before.controls).flat())];
-  const missing = was.filter((label) => !now.has(label));
-  assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort(), "each removal has its reason in RETIRED, and nothing else went");
+  for (const [old, name] of Object.entries(RENAMED)) {
+    assert.ok(was.includes(old) && !now.has(old), old + " was renamed");
+    assert.ok(now.has(name), name + " is on its page");
+    const page = Object.entries(CONTROLS).find(([, names]) => names.includes(name))[0];
+    assert.ok(searchPages(old, all).includes(page), old + " still finds " + page);
+  }
+  const missing = was.filter((label) => !now.has(label) && !(label in RENAMED) && !(label in FOLDED));
+  assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort(), "each removal has its reason in RETIRED, RENAMED or FOLDED, and nothing else went");
 });
 
 test("search finds every control that is left, and names it", () => {
