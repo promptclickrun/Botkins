@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "../../../../desktop");
@@ -23,8 +23,8 @@ globalThis.Date = class extends RealDate {
 };
 console.warn = () => {};
 console.error = () => {};
-const { Workspace } = await import(join(desktop, "test/starter.mjs"));
-const { fakeClient } = await import(join(desktop, "test/fake-copilot.mjs"));
+const { Workspace } = await import(pathToFileURL(join(desktop, "test/starter.mjs")).href);
+const { fakeClient } = await import(pathToFileURL(join(desktop, "test/fake-copilot.mjs")).href);
 
 const dir = mkdtempSync(join(tmpdir(), "bk-bundles-js-target-"));
 const ws = new Workspace(dir, fakeClient().client, () => {});

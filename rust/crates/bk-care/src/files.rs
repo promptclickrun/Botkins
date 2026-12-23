@@ -36,7 +36,7 @@ pub fn write_atomic(file: &Path, data: &[u8]) -> Result<()> {
         handle.write_all(data)?;
         handle.sync_all()?;
         drop(handle);
-        fs::rename(&temp, file)
+        bk_base::os::rename(&temp, file)
     })();
     if let Err(error) = written {
         let _ = fs::remove_file(&temp);

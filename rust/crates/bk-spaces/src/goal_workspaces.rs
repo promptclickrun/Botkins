@@ -14,7 +14,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use bk_base::{Error, Json, JsonMut, Result, Value, js, json, refuse};
+use bk_base::{Error, Json, JsonMut, Result, Value, js, json, os::resolve, refuse};
 use bk_memory::{
     ground::Ground,
     guard::{self, ENTRY_MAX, GuardOptions, Guarded},
@@ -311,28 +311,6 @@ fn normalize(path: &str) -> String {
     if absolute { format!("/{out}") } else { out }
 }
 
-/// `path.resolve(base, target)`: the lexical absolute path, links not followed.
-fn resolve(base: &Path, target: &Path) -> PathBuf {
-    let joined = if target.is_absolute() {
-        target.to_path_buf()
-    } else if base.is_absolute() {
-        base.join(target)
-    } else {
-        std::env::current_dir().unwrap_or_default().join(base).join(target)
-    };
-    let mut out = PathBuf::from("/");
-    for component in joined.components() {
-        match component {
-            Component::Normal(name) => out.push(name),
-            Component::ParentDir => {
-                out.pop();
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 /// `path.relative(from, to)` of two absolute paths, with `/`.
 fn relative(from: &Path, to: &Path) -> String {
     let from: Vec<_> = from.components().collect();
@@ -348,8 +326,7 @@ fn relative(from: &Path, to: &Path) -> String {
 
 /// Verifies the target stays inside the data folder and crosses no symbolic link on any part that exists.
 pub fn assert_no_symlinks_in_data(data_dir: &Path, target: &Path) -> Result<PathBuf> {
-    let abs_root = resolve(Path::new("/"), data_dir);
-    let abs_root = if data_dir.is_absolute() { abs_root } else { resolve(&std::env::current_dir().map_err(system)?, data_dir) };
+    let abs_root = if data_dir.is_absolute() { resolve(Path::new("/"), data_dir) } else { resolve(&std::env::current_dir().map_err(system)?, data_dir) };
     if abs_root.exists() {
         let stat = fs::symlink_metadata(&abs_root).map_err(system)?;
         if stat.file_type().is_symlink() || !stat.is_dir() {

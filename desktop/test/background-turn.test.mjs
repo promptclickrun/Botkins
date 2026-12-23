@@ -3,26 +3,28 @@ import assert from "node:assert/strict";
 import { withRuntime } from "./fixtures/parity-runtime.mjs";
 import { BotkinsEngine, BotkinsSession } from "../desktop/providers/botkins/default/index.mjs";
 import { OpenCodeSession } from "../desktop/providers/opencode/index.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { settle, until } from "./quiet-turns.mjs";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Compute } from "../desktop/compute/host.mjs";
 import { Tasks } from "../desktop/tasks.mjs";
 import { Workspace } from "./starter.mjs";
 
 const file = process.env.BOTKINS_ENGINE_BINARY;
-function native(name, body, options) {
+function native(name, body, { approve = true, supervised = false, ...options } = {}) {
   let engine;
   test(name, { skip: !file && "Set BOTKINS_ENGINE_BINARY to the pinned engine", timeout: 30000 }, () =>
     withRuntime("botkins", async ctx => {
       ctx.engine = engine;
       const { ws, chat } = ctx;
-      ws.events.on("request", view => {
+      if (approve) ws.events.on("request", view => {
         if (view.chatId === chat.id && view.kind === "permission")
           queueMicrotask(() => ws.interactions.respond(view.id, { action: "approve", reviewed: true }));
       });
       await body(ctx);
-    }, { mainEngine: ({ dataDir, env, bridge }) => (engine = new BotkinsEngine({ dataDir, baseEnv: env, bridge, install: { locate: async () => ({ ok: true, file }) }, ...options })) }));
+    }, { mainEngine: ({ dataDir, env, bridge }) => (engine = new BotkinsEngine({ dataDir, ...(supervised && { compute: new Compute(dataDir) }), baseEnv: env, bridge, install: { locate: async () => ({ ok: true, file }) }, ...options })) }));
 }
 
 function plan(req, status) {
@@ -203,6 +205,179 @@ native("Stop ends a steered turn while its tool is quiet, even when the ending i
   } finally { release(); }
 }, { quietCheckMs: 100 });
 
+// #1433: a steer is read while the command it arrived behind keeps running.
+/** The model runs one foreground command that notes its process id, then answers each request with `answer`. */
+function longCommand(ctx, { seconds = 6, answer, calls = [] }) {
+  const mark = join(ctx.root, "pids");
+  const command = `echo $$ >> '${mark}'; sleep ${seconds}; echo result=$((8000+123))`;
+  const reads = [];
+  ctx.background = req => {
+    if (ctx.requests.length === 1) return { calls: [{ name: "shell", arguments: { command } }, ...calls] };
+    const text = JSON.stringify(req.messages);
+    reads.push({ at: Date.now(), text, last: JSON.stringify(req.messages.at(-1)) });
+    return answer(text);
+  };
+  const pids = () => existsSync(mark) ? readFileSync(mark, "utf8").trim().split("\n").map(Number) : [];
+  const alive = () => { try { process.kill(pids()[0], 0); return true; } catch { return false; } };
+  const steer = text => ctx.ws.submit(ctx.chat.id, text, { delivery: "steer" });
+  return { reads, pids, alive, steer, started: () => until(() => pids().length, "the command to start", 20000) };
+}
+const byResult = text => ({ text: text.includes("result=8123") ? "The result is 8123." : "Noted, the tests are still running." });
+
+native("a steer behind a long command is read at once, and the command's result ends the same turn", async ctx => {
+  const { ws, chat } = ctx;
+  const { reads, pids, alive, steer, started } = longCommand(ctx, { answer: byResult });
+  const sent = ws.send(chat.id, "Run the tests.");
+  await started();
+  const at = Date.now();
+  steer("Use the short report");
+  await until(() => reads.length, "the model to read the steer", 4000);
+  assert.ok(reads[0].at - at < 3000, "read after " + (reads[0].at - at) + " ms");
+  assert.match(reads[0].text, /Use the short report/);
+  assert.equal(reads[0].text.includes("result=8123"), false);
+  assert.equal(alive(), true, "the command keeps running");
+  // Many quiet checks go by with the reply written and the command still running.
+  await sleep(1500);
+  assert.equal(ws.active.has(chat.id), true, "the turn waits for the result");
+  await sent;
+  assert.equal(pids().length, 1, "the command ran once");
+  assert.equal(ws.state.runs.length, 1);
+  assert.equal(ws.state.runs[0].status, "Completed");
+  assert.equal(chat.messages.at(-1).text, "The result is 8123.");
+  assert.equal(reads.length, 2);
+  assert.equal(ws.state.runs[0].steps.find(step => step.name === "shell").background, true);
+}, { quietCheckMs: 100 });
+
+native("two steers during one command are read in order", async ctx => {
+  const { ws, chat } = ctx;
+  for (const together of [true, false]) {
+    ctx.requests.length = 0;
+    const { reads, steer, pids } = longCommand(ctx, { seconds: 4, answer: byResult });
+    const before = pids().length;
+    const sent = ws.send(chat.id, "Run the tests.");
+    await until(() => pids().length > before, "the command to start", 20000);
+    steer("First correction " + together);
+    if (!together) await until(() => reads.length, "the first steer to be read", 3000);
+    steer("Second correction " + together);
+    await until(() => reads.some(r => r.text.includes("Second correction " + together)), "both steers to be read", 3000);
+    const { text } = reads.find(r => r.text.includes("Second correction " + together));
+    assert.ok(text.indexOf("First correction " + together) > 0 && text.indexOf("First correction " + together) < text.indexOf("Second correction " + together));
+    assert.equal(text.split("First correction " + together).length, 2, "delivered once");
+    await sent;
+    assert.equal(ws.state.runs[0].status, "Completed");
+    assert.equal(chat.messages.at(-1).text, "The result is 8123.");
+    assert.equal(pids().length, before + 1);
+  }
+});
+
+// The app supervises each command (compute/shell.mjs), and Stop reaches it there too.
+for (const supervised of [false, true]) native(`Stop ends a ${supervised ? "supervised " : ""}command that a steer moved, and the model isn't called again`, async ctx => {
+  const { ws, chat, requests } = ctx;
+  const { reads, alive, steer, started } = longCommand(ctx, { seconds: 25, answer: byResult });
+  const sent = ws.send(chat.id, "Run the tests.");
+  await started();
+  steer("Use the short report");
+  await until(() => reads.length, "the model to read the steer", 4000);
+  await sleep(300);
+  assert.equal(alive(), true);
+  const at = Date.now();
+  await ws.stop(chat.id);
+  await sent;
+  assert.ok(Date.now() - at < 1500, "stopped after " + (Date.now() - at) + " ms");
+  await until(() => !alive(), "the command to end", 2000);
+  assert.equal(ws.state.runs[0].status, "Stopped");
+  const calls = requests.length;
+  await sleep(1000);
+  assert.equal(requests.length, calls);
+  // The chat goes on normally.
+  ctx.background = () => ({ text: "Ready." });
+  await ws.send(chat.id, "Are you there?");
+  assert.equal(chat.messages.at(-1).text, "Ready.");
+}, { supervised });
+
+native("a steer behind a goal's command is read at once, and the goal ends with the result", async ctx => {
+  const { ws, chat } = ctx;
+  const { reads, pids, steer, started } = longCommand(ctx, { answer: text => {
+    const done = text.includes("result=8123");
+    if (text.includes("reviewer for the session")) return { text: JSON.stringify(done ? { verdict: "done", reason: "Tests passed." } : { verdict: "wait", reason: "The tests are running." }) };
+    return byResult(text);
+  } });
+  await ws.submit(chat.id, "/goal Run the tests.", { allowScript: true });
+  const { done } = ws.active.get(chat.id);
+  await started();
+  const at = Date.now();
+  steer("Use the short report");
+  await until(() => reads.length, "the model to read the steer", 4000);
+  assert.ok(reads[0].at - at < 3000);
+  assert.match(reads[0].text, /Use the short report/);
+  await done;
+  assert.equal(chat.chatGoal.status, "complete");
+  assert.equal(chat.messages.at(-1).text.endsWith("The result is 8123."), true, chat.messages.at(-1).text);
+  assert.equal(pids().length, 1);
+});
+
+native("a turn that fails after a steer leaves no command running and no reply behind it", async ctx => {
+  const { ws, chat, requests, engine } = ctx;
+  const { reads, alive, steer, started } = longCommand(ctx, { seconds: 25, answer: byResult });
+  const dispatch = engine.dispatch.bind(engine);
+  engine.dispatch = event => dispatch(reads.length === 1 && event?.type === "session.execution.succeeded" ?
+    { ...event, type: "session.execution.failed", data: { ...event.data, error: { message: "The model is unavailable." } } } : event);
+  const sent = ws.send(chat.id, "Run the tests.").catch(() => {});
+  await started();
+  steer("Use the short report");
+  await sent;
+  assert.equal(ws.state.runs[0].status, "Needs you");
+  await until(() => !alive(), "the command to end", 2000);
+  const calls = requests.length;
+  await sleep(1000);
+  assert.equal(requests.length, calls);
+});
+
+native("Stop right after a steer ends the command, moved or not", async ctx => {
+  const { ws, chat } = ctx;
+  for (const wait of [0, 5, 20, 60]) {
+    ctx.requests.length = 0;
+    rmSync(join(ctx.root, "pids"), { force: true });
+    const { alive, steer, started } = longCommand(ctx, { seconds: 25, answer: byResult });
+    const sent = ws.send(chat.id, "Run the tests.");
+    await started();
+    steer("Use the short report");
+    await sleep(wait);
+    await ws.stop(chat.id);
+    await sent;
+    await until(() => !alive(), "the command to end after " + wait + " ms", 2000);
+    assert.equal(ws.state.runs[0].status, "Stopped");
+  }
+});
+
+native("an approval beside a moved command stays open, and its command doesn't hold the steer either", async ctx => {
+  const { ws, chat } = ctx;
+  const mark = join(ctx.root, "second");
+  const asks = [];
+  ws.events.on("request", view => { if (view.chatId === chat.id && view.kind === "permission") asks.push(view); });
+  const { reads, alive, steer, started } = longCommand(ctx, { seconds: 5,
+    answer: text => ({ text: text.includes("result=8123") && text.includes("second=9001") ? "Both passed." : "Noted, the tests are still running." }),
+    calls: [{ name: "shell", arguments: { command: `echo $$ >> '${mark}'; sleep 5; echo second=$((9000+1))` } }] });
+  const approve = which => ws.interactions.respond(asks.find(view => JSON.stringify(view).includes(which)).id, { action: "approve", reviewed: true });
+  const sent = ws.send(chat.id, "Run both.");
+  await until(() => asks.length === 2, "both approvals", 20000);
+  approve("/pids");
+  await started();
+  steer("Use the short report");
+  await sleep(1000);
+  assert.equal(existsSync(mark), false);
+  assert.equal(alive(), true);
+  assert.equal(reads.length, 0, "the engine waits for the approval");
+  const at = Date.now();
+  approve("/second");
+  await until(() => reads.length, "the model to read the steer", 4000);
+  assert.ok(Date.now() - at < 3000);
+  assert.match(reads[0].text, /Use the short report/);
+  await sent;
+  assert.equal(ws.state.runs[0].status, "Completed");
+  assert.match(chat.messages.at(-1).text, /Both passed\.$/);
+}, { approve: false });
+
 // Event-level tests run without an engine binary in ordinary PR CI.
 function fixture() {
   const events = [];
@@ -272,6 +447,107 @@ test("steering never interrupts a replacement generation or turns a later Stop i
   emit("execution.interrupted", { reason: "user" });
   assert.equal(session.turn.stopReason, "interrupted");
   assert.equal(finishes(), 1);
+});
+
+/** A fixture whose engine takes steers and records what else it is asked. */
+function steering() {
+  const f = fixture();
+  const calls = [];
+  let steers = 0;
+  const api = {
+    async post(path) {
+      if (path.endsWith("/prompt")) return { data: { id: "steer-" + ++steers } };
+      calls.push(path.split("/").at(-1));
+      return null;
+    },
+    async delete(path) { calls.push("delete " + path.split("/").at(-1)); },
+  };
+  f.session.promptPayload = () => ({});
+  f.session.provider.serverIfRunning = async () => api;
+  f.session.startShellPoller = () => {};
+  const run = (id, name = "shell") => {
+    f.emit("tool.input.started", { id, name });
+    f.emit("tool.called", { id, name, input: { command: "npm test" } });
+    if (name === "shell") f.emit("tool.progress", { id, metadata: { shellID: "sh-" + id } });
+  };
+  const moved = id => f.emit("tool.success", { id, content: [], metadata: { status: "running", shellID: "sh-" + id } });
+  const receipt = id => { f.enqueue("sh-" + id); f.deliver("sh-" + id); };
+  const steer = () => f.session.postSteer(api, "s", f.session.turn, {});
+  const read = n => f.emit("inbox.delivered", { inboxID: "steer-" + n });
+  return { ...f, calls, run, moved, receipt, steer, read };
+}
+
+test("a steer moves a running command to the background, and asks again until it has moved", async () => {
+  const { session, calls, run, moved, steer, read, receipt, finish, finishes } = steering();
+  session.plan.rows = [];
+  run("a");
+  await sleep(20);
+  assert.deepEqual(calls, [], "nothing moves without a steer");
+  await steer();
+  await until(() => calls.length === 2, "a second request, as the first came too early");
+  moved("a"); read(1);
+  await sleep(350);
+  assert.deepEqual(calls, ["background", "background"]);
+  session.turn.text = ["Noted."];
+  await finish();
+  assert.equal(finishes(), 0, "the result is still owed");
+  receipt("a");
+  session.turn.text = ["All passed."];
+  await finish();
+  assert.equal(finishes(), 1);
+});
+
+test("a steer leaves tools that can't move alone, and moves a command that starts behind it", async () => {
+  const { session, calls, run, moved, steer, read } = steering();
+  run("edit", "edit"); run("ask", session.bridgeName + "_ask_user");
+  await steer();
+  await sleep(150);
+  assert.deepEqual(calls, []);
+  // Approved only now.
+  run("b");
+  await until(() => calls.length, "the request");
+  assert.equal(calls[0], "background");
+  moved("b"); read(1);
+  run("c");
+  await sleep(250);
+  assert.equal(calls.length, 1, "a command the model starts after reading the steer runs in the foreground");
+});
+
+test("a failed move keeps the steer and leaves the command alone", async t => {
+  t.mock.method(console, "warn", () => {});
+  const { session, run, steer, emit } = steering();
+  const api = await session.provider.serverIfRunning();
+  const post = api.post;
+  api.post = async (path, ...rest) => { if (path.endsWith("/background")) throw new Error("busy"); return post(path, ...rest); };
+  run("a");
+  assert.equal(await steer(), true);
+  await sleep(350);
+  assert.equal(console.warn.mock.callCount(), 1);
+  assert.equal(session.turn.steerIds.size, 1);
+  emit("tool.success", { id: "a", content: [], metadata: { status: "completed" } });
+  assert.equal(session.movedShells.size, 0);
+});
+
+test("Stop ends a moved command and interrupts only after its receipt", async () => {
+  for (const idle of [true, false]) {
+    const { session, calls, run, moved, steer, read, finish, finishes, enqueue, deliver } = steering();
+    run("a"); await steer();
+    await until(() => calls.length, "the move");
+    moved("a"); read(1);
+    if (idle) await finish();
+    calls.length = 0;
+    const stopped = session.abort();
+    await until(() => calls.length, "the command to be ended");
+    enqueue("sh-a");
+    await sleep(20);
+    // An idle session starts again on the receipt. A busy one can be interrupted at once.
+    assert.deepEqual(calls, idle ? ["delete sh-a"] : ["delete sh-a", "interrupt"]);
+    deliver("sh-a");
+    await stopped;
+    assert.deepEqual(calls, ["delete sh-a", "interrupt"]);
+    if (!idle) session.received({ type: "session.execution.interrupted", data: { sessionID: "s", reason: "user" } });
+    assert.equal(finishes(), 1);
+  }
 });
 
 test("a lost enqueue cannot consume an in-flight steer, including delivery before the POST returns", async () => {

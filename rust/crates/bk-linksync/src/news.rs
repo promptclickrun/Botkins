@@ -413,11 +413,13 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
 
     if asked.follows {
         asked.known = versions;
-        let cursors = asked.cursors.get_or_insert_default();
-        for (chat, at) in kept.text {
-            match at {
-                Some(at) => drop(cursors.insert(chat, at)),
-                None => drop(cursors.remove(&chat)),
+        // Never made here: a client that didn't say where it is reads whole texts, for as long as it follows.
+        if let Some(cursors) = &mut asked.cursors {
+            for (chat, at) in kept.text {
+                match at {
+                    Some(at) => drop(cursors.insert(chat, at)),
+                    None => drop(cursors.remove(&chat)),
+                }
             }
         }
     }

@@ -10,6 +10,7 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useChat, useChatActivity, useModels, useWatchedChat } from "@/state/hooks";
 import { api } from "@/state/link";
 import { activityLabel } from "@/state/sessionActivity";
+import { ActivityUpdates } from "./ActivityUpdates";
 import { useElapsedClock } from "./useElapsedClock";
 import { useWatchedReasoning } from "./useWatchedReasoning";
 import { modelName } from "@/state/models";
@@ -400,6 +401,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
     return (
       <Sheet title="Activity">
         {awaiting && !runId ? <ActivityIndicator accessibilityLabel="Loading activity" /> : <EmptyState icon={CircleDashed} title="Nothing to show" />}
+        <ActivityUpdates chatId={chatId} />
       </Sheet>
     );
 
@@ -484,6 +486,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
         scrollIndicatorInsets={{ bottom: insets.bottom }}
       >
         {!live && summary}
+        <ActivityUpdates chatId={chatId} />
         {recent.length > 0 && (
           <View>
             <Label>Recent activity</Label>

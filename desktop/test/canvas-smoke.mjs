@@ -135,7 +135,7 @@ try {
     // Finished turn UI: one quiet line above the reply.
     const trail = page.getByRole("region", { name: "Turn activity" }).first();
     const summary = trail.locator(".work-story-line");
-    await expect(summary).toHaveAccessibleName(/\d+ actions?/);
+    await expect(summary).toHaveAccessibleName(/\d+ events?/);
     await summary.click();
     // The line opens to its story lines; Log opens the whole story in the side pane.
     await expect(trail.locator(".work-story-list li").first()).toBeVisible();

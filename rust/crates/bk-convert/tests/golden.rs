@@ -168,14 +168,22 @@ fn zip_matches_javascript() {
 #[test]
 fn plans_match_javascript() {
     let g = golden();
-    let dir = std::path::PathBuf::from(g.text("planDir").unwrap_or(""));
+    // Spelled as the system spells a path: the folder in the answers was recorded on a Mac.
+    let dir: std::path::PathBuf = std::path::Path::new(g.text("planDir").unwrap_or("")).components().collect();
     let cases = g.list("plans");
     assert!(cases.len() >= 19);
     for (index, case) in cases.iter().enumerate() {
         let hosts: Vec<Value> = if case.has("hosts") { case.list("hosts").to_vec() } else { g.list("planHosts").to_vec() };
         let got = build_conversion_plan(g.at("planInventory"), g.text("planHostName").unwrap_or(""), &dir, case.at("i"), &hosts);
         match (got, case.text("e")) {
-            (Ok(plan), None) => same(&plan, case.at("o"), &format!("plan {index}: {}", js::stringify(case.at("i")))),
+            (Ok(plan), None) => {
+                let mut want = case.at("o").clone();
+                // What Node's `path.join` gives for it on Windows.
+                if let Some(folder) = want.text("snapshotDir").filter(|_| cfg!(windows)).map(|folder| folder.replace('/', "\\")) {
+                    want.put("snapshotDir", folder);
+                }
+                same(&plan, &want, &format!("plan {index}: {}", js::stringify(case.at("i"))));
+            }
             (Err(error), Some(message)) => assert_eq!(error.message(), message, "plan {index}"),
             (got, want) => panic!("plan {index}: got {:?}, the JavaScript said {want:?}", got.map(|plan| js::stringify(&plan))),
         }

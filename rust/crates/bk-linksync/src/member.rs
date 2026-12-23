@@ -50,8 +50,8 @@ pub(crate) fn view_after(state: &State, team: &Value, member: &str, method: &str
         "setChatFlags" => {
             let chat = state.chat(&id);
             let mut flags = args.get(1).cloned().unwrap_or_default();
-            // A routine's chat is never unread.
-            if flags.yes("unread") && chat.is_some_and(rules::is_routine_chat) {
+            // A person can't mark a routine's chat unread.
+            if flags.yes("unread") && chat.is_some_and(|chat| rules::is_routine_chat(chat) && !rules::is_unread(chat)) {
                 flags.put("unread", false);
             }
             view = with_chat_flags(&view, &id, Some(&flags), chat.map(|chat| chat.time as f64));
@@ -60,7 +60,7 @@ pub(crate) fn view_after(state: &State, team: &Value, member: &str, method: &str
             let checked = bk_methods::remote::remote_args("markChatsRead", args, &bk_methods::context::Context::default())?;
             let mut changed = false;
             for id in checked.first().into_iter().flat_map(|ids| ids.as_array().into_iter().flatten()).filter_map(Value::as_str) {
-                let Some(chat) = state.chat(id).filter(|chat| !rules::is_routine_chat(chat)) else { continue };
+                let Some(chat) = state.chat(id).filter(|chat| !rules::is_routine_chat(chat) || rules::is_unread(chat)) else { continue };
                 if !in_chat(team, &Value::Object(chat.to_map()), member) {
                     continue;
                 }

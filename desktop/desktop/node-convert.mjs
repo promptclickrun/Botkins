@@ -27,7 +27,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { detectSensitiveKind, isChildRelation } from "./continuity-guard.mjs";
 import { profileFiles, readProfile } from "./bot-profile-files.mjs";
@@ -1163,7 +1163,7 @@ function writeContinuityFilesDirect(ws, botId, files, idMaps = null) {
     const top = relPath.split("/")[0];
     if (CONTINUITY_EXCLUDED_TOP.has(top)) continue;
     const dest = resolve(rootReal, relPath);
-    if (!dest.startsWith(rootReal + "/") || !isSafeWithinRoot(ws.dir, dest, { allowMissing: true })) {
+    if (!dest.startsWith(rootReal + sep) || !isSafeWithinRoot(ws.dir, dest, { allowMissing: true })) {
       throw new Error(`Refusing out-of-scope continuity file path: ${relPath}`);
     }
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
@@ -2290,7 +2290,7 @@ function writeImportedSkill(ws, skill, bot, skillPaths, trackCreated) {
       continue;
     }
     const dest = resolve(rootReal, file.relPath);
-    if (!dest.startsWith(rootReal + "/") && dest !== rootReal) continue;
+    if (!dest.startsWith(rootReal + sep) && dest !== rootReal) continue;
     mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
     writeFileSync(dest, Buffer.from(file.contentBase64, "base64"), { mode: 0o600 });
   }
@@ -2743,7 +2743,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
         for (const [relPath, text] of Object.entries(textFiles)) {
           if (!isSafeGoalTextRelPath(relPath) || typeof text !== "string") continue;
           const dest = resolve(folderRoot, relPath);
-          if (!dest.startsWith(folderRoot + "/")) continue;
+          if (!dest.startsWith(folderRoot + sep)) continue;
           assertNoSymlinksInData(ws.dir, dest);
           mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
           const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
@@ -2759,7 +2759,7 @@ function importBotBundleOnTarget(ws, peer, transferId, jobId, bundle, manifest, 
             throw new Error(`Missing staged attachment ${att.relPath} for goal ${oldGoalId}.`);
           }
           const dest = resolve(folderRoot, att.relPath);
-          if (!dest.startsWith(folderRoot + "/")) continue;
+          if (!dest.startsWith(folderRoot + sep)) continue;
           assertNoSymlinksInData(ws.dir, dest);
           mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
           const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
@@ -3710,7 +3710,7 @@ async function streamGoalAttachmentsToTarget(ws, peers, item, pin, payload, comm
       const key = blobKeyOf(goalId, att.relPath);
       if (committedBlobs.has(key)) continue;
       const srcPath = resolve(folderRoot, att.relPath);
-      if (!srcPath.startsWith(folderRoot + "/")) {
+      if (!srcPath.startsWith(folderRoot + sep)) {
         throw new Error(`Unsafe goal attachment path: ${att.relPath}`);
       }
       assertNoSymlinksInData(ws.dir, srcPath);

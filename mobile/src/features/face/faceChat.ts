@@ -30,3 +30,10 @@ export function neighbor(ids: readonly string[], now: string, step: 1 | -1): str
   const at = ids.indexOf(now);
   return at < 0 ? undefined : ids[at + step];
 }
+
+/**
+ * The title a chat with one bot shows under its face: any but the bot's main chat, however it was opened.
+ * Empty until the chat has one. Channels, groups and project chats name themselves beside the face.
+ */
+export const threadTitle = (chat: { main?: boolean; title?: string }, oneBot: boolean): string | undefined =>
+  oneBot && !chat.main ? chat.title?.trim() ?? "" : undefined;

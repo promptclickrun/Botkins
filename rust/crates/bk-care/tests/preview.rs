@@ -423,6 +423,8 @@ fn the_copy_holds_the_database_as_it_stands_the_settings_and_the_config_and_fail
     let copy = rusqlite::Connection::open(path.join("workspace.db")).unwrap();
     let count: i64 = copy.query_row("SELECT count(*) FROM t", [], |row| row.get(0)).unwrap();
     assert_eq!(count, 2, "what was still in the write-ahead log too");
+    // Windows removes no file that is open, and the copy is removed further down.
+    drop(copy);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

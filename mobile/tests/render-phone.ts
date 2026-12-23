@@ -40,6 +40,16 @@ const modal = (imports: Record<string, unknown>) => phoneModule("../src/ui/Modal
 const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
     : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
+  // The main screens' Menu button has its own test (tests/main-screen-menu.test.ts).
+  "@/features/face/FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }), "./FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }),
+  // So does pulling a panel open (tests/pull-panel.test.ts).
+  "@/ui/PullPanel": () => ({ Pull: ({ panel, onPress, children }: { panel?: () => unknown; onPress?: () => void; children: (press: () => void) => unknown }) => children(() => (panel ? panel() : onPress?.())), usePullOpen: () => undefined, railButton: () => ({ x: 0, y: 0 }) }),
+  // The native fade shows its text as it is.
+  "./Reveal": () => ({ Reveal: ({ children }: { children?: unknown }) => children }),
+  // A chat's updates in its Activity have their own test (tests/chat-updates.test.ts).
+  "./ActivityUpdates": () => ({ ActivityUpdates: () => null }),
+  // Text as it comes. tests/reply-reveal.test.ts has the pace.
+  "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}), partRelease() {} }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
   "./faceMotion": faceMotion, "../faceMotion": faceMotion,
   "./reducedMotion": (imports) => phoneModule("../src/ui/reducedMotion", { "react-native": imports["react-native"] }),

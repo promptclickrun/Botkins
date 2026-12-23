@@ -331,6 +331,17 @@ fn entries(value: &Value) -> Vec<(String, Value)> {
     spread(value).into_iter().collect()
 }
 
+/// Live text by chat. A computer can say only whether there is some (`quietLive`), and the window reads text: a
+/// running reply is there without its words, and no thinking is left out.
+fn live_text(by_chat: Option<&Value>, keep_empty: bool) -> Value {
+    let texts = entries(by_chat.unwrap_or(&Value::Null)).into_iter().filter_map(|(id, held)| match held {
+        Value::String(_) => Some((id, held)),
+        _ if keep_empty || held == Value::Bool(true) => Some((id, Value::String(String::new()))),
+        _ => None,
+    });
+    Value::Object(texts.collect())
+}
+
 /// `{ ...(condition && { key: value }) }`.
 fn put(map: &mut Map, key: &str, value: Option<Value>) {
     if let Some(value) = value {
@@ -416,16 +427,11 @@ pub fn snapshot_of(parts: &Value, own: &Value) -> Value {
     put(&mut out, "chatSections", parts.get("chatSections").filter(|held| held.is_array()).cloned());
     out.insert("chats".into(), Value::Array(chats));
     out.insert("runs".into(), Value::Array(runs));
-    for (key, from) in [
-        ("streams", "streams"),
-        ("intents", "intents"),
-        ("thinking", "thinking"),
-        ("speakers", "speakers"),
-        ("typing", "typing"),
-        ("compactions", "compactions"),
-        ("queued", "queued"),
-    ] {
-        out.insert(key.into(), or(live.get(from), &empty).clone());
+    out.insert("streams".into(), live_text(live.get("streams"), true));
+    out.insert("intents".into(), or(live.get("intents"), &empty).clone());
+    out.insert("thinking".into(), live_text(live.get("thinking"), false));
+    for key in ["speakers", "typing", "compactions", "queued"] {
+        out.insert(key.into(), or(live.get(key), &empty).clone());
     }
     out.insert("requests".into(), or(live.get("requests"), &json!([])).clone());
     put(&mut out, "childWork", parts.get("childWork").filter(|held| held.is_array()).cloned());

@@ -79,7 +79,7 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
             if path.is_dir() {
                 walk(base, &path, out);
             } else if let Ok(bytes) = fs::read(&path) {
-                out.insert(path.strip_prefix(base).unwrap_or(&path).to_string_lossy().into_owned(), bytes);
+                out.insert(path.strip_prefix(base).unwrap_or(&path).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"), bytes);
             }
         }
     }
@@ -647,6 +647,7 @@ fn undo_puts_back_exactly_what_the_backup_held_and_leaves_the_link_and_vault_alo
     let world = world();
     lay_out_data(&world.source_dir);
     let before = tree(&world.source_dir);
+    assert!(restored_part(&before).len() > 5, "the folders that are compared below hold something");
     let job = start(&world, &everything());
     assert_eq!(job.text("status"), Some("completed"));
     assert!(!world.live.has("bot-one"));

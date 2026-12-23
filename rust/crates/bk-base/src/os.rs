@@ -4,7 +4,7 @@
 //! look. Node's `fs` says what stands in for them, and the JavaScript host was written against that. Code that reads these
 //! facts reads them here, under the names they have on Unix.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
 mod unix;
@@ -14,6 +14,22 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// `path.resolve(base, target)` for a whole `base`, as text: `.` and `..` folded away, links not followed. A drive or a
+/// share stays in front, which a fold that starts again from `/` would lose on Windows.
+pub fn resolve(base: &Path, target: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in base.join(target).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
 
 /// A resolved path without the `\\?\` that Windows puts before it: Node's `realpath` gives none, and `cmd.exe` and a
 /// comparison with a path that was typed don't take it.
@@ -70,6 +86,38 @@ mod tests {
         assert!(held(&ErrorKind::PermissionDenied.into()) && !held(&ErrorKind::NotFound.into()));
         // A sharing and a lock violation on Windows. Elsewhere the same numbers are other failures.
         assert_eq!([32, 33].map(|code| held(&Error::from_raw_os_error(code))), [cfg!(windows); 2]);
+    }
+
+    #[test]
+    fn a_folded_path_keeps_what_it_starts_with() {
+        let folded = |base: &str, target: &str| resolve(Path::new(base), Path::new(target));
+        assert_eq!(folded("/a/b", "c/./d/../e/"), PathBuf::from("/a/b/c/e"));
+        assert_eq!(folded("/a", "/x/y"), PathBuf::from("/x/y"));
+        assert_eq!(folded("/a", "../../.."), PathBuf::from("/"));
+        #[cfg(windows)]
+        {
+            assert_eq!(folded(r"C:\a\b", r"..\c"), PathBuf::from(r"C:\a\c"));
+            assert_eq!(folded("/", r"D:\a\.\b"), PathBuf::from(r"D:\a\b"));
+            assert_eq!(folded(r"C:\a", r"\b"), PathBuf::from(r"C:\b"));
+            assert_eq!(folded(r"\\server\share\a", r"..\..\b"), PathBuf::from(r"\\server\share\b"));
+        }
+    }
+
+    #[test]
+    fn what_was_written_can_be_put_on_the_disk() {
+        let folder = std::env::temp_dir().join(format!("bk-base-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("kept");
+        std::fs::write(&file, "kept").unwrap();
+        sync_file(&file).unwrap();
+        sync_folder(&folder).unwrap();
+        // A read-only file too, as the objects of a repository are, and it stays read-only.
+        chmod(&file, 0o400).unwrap();
+        sync_file(&file).unwrap();
+        assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+        assert!(sync_file(folder.join("gone")).is_err() && sync_folder(folder.join("gone")).is_err());
+        chmod(&file, 0o600).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

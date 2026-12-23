@@ -43,7 +43,8 @@ async fn the_keys_of_a_paired_computer_are_kept_wrapped_in_the_same_file_and_sha
     let again = hosts_in(folder.path(), Probe::new(), true);
     assert_eq!(again.list().len(), 1);
     assert_eq!(again.list()[0]["id"], json!(id));
-    assert_eq!(hosts_in(folder.path(), Probe::new(), false).list().len(), 0, "a wrapped credential is not read without its protection");
+    let unread = hosts_in(folder.path(), Probe::new(), false).list();
+    assert_eq!((unread.len(), &unread[0]["state"]), (1, &json!("locked")), "a wrapped credential is not read without its protection");
     // Kept as it is in a trial run's own folder, and then not read by a program that wraps.
     let trial = tempfile::tempdir().expect("a folder");
     let plain = hosts_in(trial.path(), Probe::new(), false);
@@ -176,6 +177,217 @@ async fn an_answer_of_one_computer_never_lands_under_another_computers_ids() {
     hosts.stop_all();
     first.finish().await;
     second.finish().await;
+}
+
+/// A keychain that answers or doesn't.
+#[derive(Default)]
+struct Keychain(std::sync::atomic::AtomicBool);
+
+impl Keychain {
+    fn answers(&self, yes: bool) {
+        self.0.store(yes, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl bk_fleet::Protect for Keychain {
+    fn wrap(&self, text: &str) -> String {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) { Reverse.wrap(text) } else { String::new() }
+    }
+    fn unwrap(&self, wrapped: &str) -> Option<String> {
+        self.0.load(std::sync::atomic::Ordering::SeqCst).then(|| Reverse.unwrap(wrapped)).flatten()
+    }
+}
+
+fn hosts_with(folder: &std::path::Path, keychain: Option<&Arc<Keychain>>) -> bk_fleet::RemoteHosts {
+    hosts_over(folder, keychain, Probe::new())
+}
+
+fn hosts_over(folder: &std::path::Path, keychain: Option<&Arc<Keychain>>, transport: Arc<Probe>) -> bk_fleet::RemoteHosts {
+    let mut options = options(transport);
+    options.file = Some(folder.join("remote-hosts.json"));
+    options.protect = keychain.map(|keychain| keychain.clone() as Arc<dyn bk_fleet::Protect>);
+    options.persist_profile_keys = keychain.is_some();
+    bk_fleet::RemoteHosts::new(options)
+}
+
+/// A file with two paired computers and a join that waits, in use as one view. Nothing listens at their addresses.
+fn two_computers(folder: &std::path::Path) -> Value {
+    let sealed = |id: &str| {
+        let pairing = json!({
+            "serverId": id, "serverKey": bk_linkclient::keys::b64u(&[1; 32]), "secretKey": bk_linkclient::keys::b64u(&[2; 32]),
+            "publicKey": bk_linkclient::keys::b64u(&[3; 32]), "deviceId": "device", "hosts": ["127.0.0.1:9"], "name": id,
+        });
+        json!({"wrapped": bk_fleet::Protect::wrap(&Reverse, &pairing.to_string())})
+    };
+    let saved = json!({
+        "current": null, "unified": true, "excludedHosts": ["studio"],
+        "hosts": [
+            {"name": "Studio", "addedAt": 5, "pairing": sealed("studio")},
+            {"name": "Cloud", "addedAt": 6, "team": "Us", "profileBound": true, "pairing": sealed("cloud")},
+        ],
+        "joins": [{"id": "join", "team": "Them", "createdAt": 7, "attempt": sealed("join")}],
+    });
+    std::fs::write(folder.join("remote-hosts.json"), saved.to_string()).expect("the file");
+    saved
+}
+
+fn saved_in(folder: &std::path::Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(folder.join("remote-hosts.json")).expect("the file")).expect("JSON")
+}
+
+fn rows(hosts: &bk_fleet::RemoteHosts) -> Vec<(String, String)> {
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_owned();
+    hosts.list().iter().map(|row| (text(row, "name"), text(row, "state"))).collect()
+}
+
+/// What a start without the keychain wrote over the pairings: every paired computer was gone, and still gone at the next start.
+#[tokio::test(start_paused = true)]
+async fn a_pairing_that_does_not_open_stays_in_the_file_is_shown_as_locked_and_comes_back() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let before = two_computers(folder.path());
+    let keychain = Arc::new(Keychain::default());
+    // The keychain first, then a trial run, which has none. Both go back to the one view, which saves.
+    for keychain in [Some(&keychain), None] {
+        let hosts = hosts_with(folder.path(), keychain);
+        assert_eq!(rows(&hosts), [("Studio".into(), "locked".into()), ("Cloud".into(), "locked".into())]);
+        assert!(hosts.included_hosts().is_empty(), "nobody is asked for a computer that can't be used");
+        hosts.resume().expect("goes on");
+        hosts.set_unified(false);
+        hosts.set_unified(true);
+        let id = hosts.list()[0]["id"].as_str().expect("an id").to_owned();
+        let refused = hosts.use_host(Some(&id)).expect_err("it can't be used").to_string();
+        assert_eq!(refused, "The keychain can't open the pairing with Studio right now. Botkins keeps the pairing and tries again.");
+        assert!(hosts.unified_enabled(), "and nothing else changed");
+        let after = saved_in(folder.path());
+        for key in ["hosts", "joins", "excludedHosts", "unified"] {
+            assert_eq!(after[key], before[key], "{key}");
+        }
+        hosts.stop_all();
+    }
+    // The keychain answers a while after the start: the computers are there, in their places.
+    let hosts = hosts_with(folder.path(), Some(&keychain));
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tells = told.clone();
+    let _listening = hosts.on_change(Arc::new(move || {
+        tells.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(rows(&hosts)[0].1, "locked");
+    keychain.answers(true);
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    let ids: Vec<Value> = hosts.list().iter().map(|row| row["id"].clone()).collect();
+    assert_eq!(ids, [json!("studio"), json!("cloud")]);
+    assert!(told.load(std::sync::atomic::Ordering::SeqCst) > 0, "the window hears of it");
+    hosts.stop_all();
+    // A later start of the app has them as before, without the keychain having been asked to wrap anything again.
+    let again = hosts_with(folder.path(), Some(&keychain));
+    assert_eq!(again.list().len(), 2);
+    again.set_unified(true);
+    assert_eq!(saved_in(folder.path())["hosts"], before["hosts"]);
+    again.stop_all();
+}
+
+/// Someone who sees a computer as locked may pair it again. The earlier pairing came back beside the new one at the next
+/// start, and its credential was the one that was used.
+#[tokio::test(start_paused = true)]
+async fn a_locked_computer_that_is_paired_again_is_there_once_with_its_new_credential() {
+    let secret = |entry: &Value| {
+        let kept = bk_fleet::Protect::unwrap(&Reverse, entry["pairing"]["wrapped"].as_str().expect("wrapped")).expect("opens");
+        serde_json::from_str::<Value>(&kept).expect("JSON")["secretKey"].clone()
+    };
+    let (earlier, new) = (json!(bk_linkclient::keys::b64u(&[2; 32])), json!(bk_linkclient::keys::b64u(&[8; 32])));
+    // When the keychain answers again: before the computer is paired, or after it.
+    for (when, before_pairing, while_it_runs, locked_at_the_next_start) in [
+        ("at the next start", true, false, false),
+        ("a while after the next start", true, false, true),
+        ("while the app runs", true, true, false),
+        ("while the app runs, and not before", false, true, false),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        two_computers(folder.path());
+        let keychain = Arc::new(Keychain::default());
+        let hosts = hosts_with(folder.path(), Some(&keychain));
+        keychain.answers(before_pairing);
+        let again = json!({
+            "serverId": "cloud", "serverKey": bk_linkclient::keys::b64u(&[1; 32]), "secretKey": new,
+            "publicKey": bk_linkclient::keys::b64u(&[3; 32]), "deviceId": "another", "hosts": ["127.0.0.1:10"], "name": "Cloud",
+        });
+        hosts.adopt_pairing(serde_json::from_value(again).expect("a pairing"), &bk_fleet::Adopt::default()).expect("adopted");
+        assert_eq!(rows(&hosts).iter().filter(|(_, state)| state == "locked").count(), 2, "{when}: nothing was opened yet");
+        keychain.answers(true);
+        if while_it_runs {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            assert_eq!(hosts.list().len(), 2, "{when}");
+        }
+        assert_eq!(saved_in(folder.path())["hosts"].as_array().map(Vec::len), Some(if while_it_runs { 2 } else { 3 }), "{when}");
+        hosts.stop_all();
+
+        keychain.answers(!locked_at_the_next_start);
+        let probe = Probe::new();
+        let hosts = hosts_over(folder.path(), Some(&keychain), probe.clone());
+        if locked_at_the_next_start {
+            keychain.answers(true);
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+        let mut ids: Vec<String> = hosts.list().iter().map(|row| row["id"].as_str().unwrap_or_default().to_owned()).collect();
+        ids.sort();
+        assert_eq!(ids, ["cloud", "studio"], "{when}");
+        hosts.use_host(Some("cloud")).expect("it is used");
+        until("the computer is asked", || probe.seen("127.0.0.1:10") > 0).await;
+        assert_eq!(probe.seen("127.0.0.1:9"), 0, "{when}: with the new pairing");
+        hosts.set_host_included("studio", true).expect("saved");
+        let saved = saved_in(folder.path())["hosts"].as_array().cloned().expect("the computers");
+        let of = |name: &str| saved.iter().filter(|entry| entry["name"] == name).map(secret).collect::<Vec<_>>();
+        assert_eq!((of("Studio"), of("Cloud"), saved.len()), (vec![earlier.clone()], vec![new.clone()], 2), "{when}");
+        hosts.stop_all();
+    }
+}
+
+#[tokio::test]
+async fn a_keychain_that_does_not_answer_while_something_is_saved_costs_no_pairing() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let before = two_computers(folder.path());
+    let keychain = Arc::new(Keychain::default());
+    keychain.answers(true);
+    let hosts = hosts_with(folder.path(), Some(&keychain));
+    keychain.answers(false);
+    // A computer that is paired now can't be kept without the keychain, and the others stay.
+    let new = json!({
+        "serverId": "new", "serverKey": bk_linkclient::keys::b64u(&[1; 32]), "secretKey": bk_linkclient::keys::b64u(&[2; 32]),
+        "publicKey": bk_linkclient::keys::b64u(&[3; 32]), "deviceId": "device", "hosts": ["127.0.0.1:9"], "name": "New",
+    });
+    hosts.adopt_pairing(serde_json::from_value(new).expect("a pairing"), &bk_fleet::Adopt::default()).expect("adopted");
+    assert_eq!(saved_in(folder.path())["hosts"], before["hosts"]);
+    assert!(!std::fs::read_to_string(folder.path().join("remote-hosts.json")).unwrap().contains("secretKey"), "nor is it written as it is");
+    // It is kept with the next save that the keychain answers.
+    keychain.answers(true);
+    hosts.set_host_included("cloud", false).expect("saved");
+    assert_eq!(saved_in(folder.path())["hosts"].as_array().map(Vec::len), Some(3));
+    hosts.stop_all();
+}
+
+#[tokio::test]
+async fn a_locked_computer_can_be_unpaired_and_a_damaged_file_is_set_aside() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let before = two_computers(folder.path());
+    let hosts = hosts_with(folder.path(), Some(&Arc::new(Keychain::default())));
+    let id = hosts.list()[0]["id"].as_str().expect("an id").to_owned();
+    hosts.forget(&id).await.expect("unpaired");
+    assert_eq!(saved_in(folder.path())["hosts"], json!([before["hosts"][1]]));
+    // Signing out of the profile lets go of what came through it, though none of it is open.
+    assert_eq!(hosts.drop_profile_bound(), 1);
+    assert_eq!(rows(&hosts), []);
+    assert_eq!(saved_in(folder.path())["hosts"], json!([]));
+    hosts.stop_all();
+    // Half a file: what is in it is kept beside the new one.
+    let half = before.to_string()[..200].to_owned();
+    std::fs::write(folder.path().join("remote-hosts.json"), &half).expect("written");
+    let hosts = hosts_with(folder.path(), None);
+    hosts.set_unified(true);
+    let kept = std::fs::read_dir(folder.path()).unwrap().flatten().find(|entry| entry.file_name().to_string_lossy().contains("unreadable")).expect("kept");
+    assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), half);
+    assert_eq!(saved_in(folder.path())["hosts"], json!([]));
+    hosts.stop_all();
 }
 
 #[allow(dead_code)]

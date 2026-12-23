@@ -311,7 +311,7 @@ pub fn tree(root: &Path) -> Map {
             if path.is_dir() {
                 walk(&path, root, out);
             } else if let Ok(bytes) = fs::read(&path) {
-                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
                 out.insert(rel, json!(bk_convert::text::sha256_hex(&bytes)));
             }
         }

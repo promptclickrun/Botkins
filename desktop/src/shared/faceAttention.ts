@@ -142,9 +142,9 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
     if (!chat.unread || chat.archived || chat.panelId || told.has(chat.id)) continue;
     const run = latest.get(chat.id);
     if (aside.has(chat.id) && !(run && run.time > aside.get(chat.id)!)) continue;
-    const kind = failed(run) ? "failure" : "answer";
-    // A flow's results live with the flow. Only one that went wrong comes to its bot, unless it was made quiet.
     const flow = chat.schedules?.find((entry) => entry.routine);
+    const kind = failed(run) || (flow && run?.status === "Interrupted") ? "failure" : "answer";
+    // A flow's results live with the flow. Only one that went wrong comes to its bot, unless it was made quiet.
     if (flow && (kind === "answer" || flow.notify === false)) continue;
     const who = access(chat.id, chat);
     if (!who?.live || who.viewChats === false) continue;

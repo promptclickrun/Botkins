@@ -592,7 +592,7 @@ fn write(file: &Path, body: &str, steps: &dyn Steps) -> std::io::Result<()> {
         open.sync_all()?;
         drop(open);
         steps.before("rename")?;
-        std::fs::rename(&half, file)
+        bk_base::os::rename(&half, file)
     })();
     if made.is_err() {
         let _ = std::fs::remove_file(&half);

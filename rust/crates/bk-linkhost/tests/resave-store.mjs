@@ -7,10 +7,10 @@
 // same text, and the text it saved.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { LinkStore } = await import(join(here, "../../../../mobile/link-host/store.mjs"));
+const { LinkStore } = await import(pathToFileURL(join(here, "../../../../mobile/link-host/store.mjs")).href);
 const protect = (text) => "fake-keychain:" + Buffer.from(String(text)).toString("base64");
 const reveal = (wrapped) => Buffer.from(String(wrapped).slice("fake-keychain:".length), "base64").toString();
 

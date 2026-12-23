@@ -53,8 +53,8 @@ pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = fs::File::create(&temporary).map_err(io)?;
     file.write_all(bytes).and_then(|()| file.sync_all()).map_err(io)?;
-    fs::rename(&temporary, path).map_err(io)?;
-    fs::File::open(folder).and_then(|folder| folder.sync_all()).map_err(io)
+    bk_base::os::rename(&temporary, path).map_err(io)?;
+    bk_base::os::sync_folder(folder).map_err(io)
 }
 
 /// Puts a file, or a folder with all that is in it, on the disk. Links are left as they are.
@@ -69,8 +69,10 @@ fn sync_tree(path: &Path) -> Result<()> {
             sync_tree(&entry.map_err(io)?.path())?;
         }
     }
-    if meta.is_dir() || meta.is_file() {
-        fs::File::open(path).and_then(|file| file.sync_all()).map_err(io)?;
+    if meta.is_dir() {
+        bk_base::os::sync_folder(path).map_err(io)?;
+    } else if meta.is_file() {
+        bk_base::os::sync_file(path).map_err(io)?;
     }
     Ok(())
 }

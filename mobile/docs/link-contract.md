@@ -21,6 +21,8 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+`settings.chatDisplay.completionPosition` is `"beginning"` (the default) or `"latest"`. A host that records `completionPosition` from a patch also sets `completionPicked: true`, from older clients too. Records are saved whole, so a `"latest"` without `completionPicked` was the old default: a host drops it when it next reads or merges the record, and a client ignores it. Additive; no capability.
+
 `settings.chatDisplay.realtimeReactions` defaults to true. When false, the host holds reactions for the next regular turn. In `reactToMessage`, an empty emoji clears the caller's reaction. Repeating a set or clear leaves the message unchanged. Older hosts reject the clear operation.
 
 Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
@@ -1058,6 +1060,10 @@ The owner's draft preview can also return `workflowChoices: { events: [{ source,
 
 For a linked button, `chat.a2uiAction` returns `route: "recipeWorkflow"` and `request: { token, name, id }` to the owner. It never starts a run. Show the actual workflow name and ID in a native confirmation. Call `chat.confirmRecipeWorkflow(chatId, token, approved)` on the same host with the owner's decision. The token expires after two minutes and works once. The host rechecks the card, bot access and workflow revision before a manual run. It passes no event data. Older clients cannot start a run.
 
+## Quiet MCP App cards (`mcp-apps-v1`)
+
+`run.mcpApps[]` may carry `quiet: true`: a lookup the bot made for itself. A client draws it as one line with "Open app"; opening reads the saved view and never runs the tool again. The field is additive, left out for a normal card, and a client that predates it draws every card. The host adds the optional `botkins_show_view` argument to view tools in turns that can show a card and takes it out before anything reads the arguments. The rules and cases every host must pass are in [mcp-app-view-v1.json](../../contracts/mcp-app-view-v1.json).
+
 ## Dismissing a Connect card (`connect-dismiss-v1`)
 
 A bot's request to connect a Composio app is a card on its run (`run.connects`). Before it is connected, the owner can dismiss it and the bot that made it can take it back.
@@ -1171,7 +1177,7 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 
 ## Thinking style
 
-`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `bands`, `peek`, `crew`, `juggle` or `melt`. Missing, invalid and earlier saved values (`coast`, `current`, `orbit`) use `bands`. An earlier style sent by an older app is accepted and leaves the computer's style as it was. An app that reads an earlier style from the computer keeps its own and doesn't send `thinkingStyle` to it. `avatarAnimations` remains local to each device.
 
 ## Orchestration rules (`orchestration-rules-v1`)
 

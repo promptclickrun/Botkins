@@ -9,7 +9,6 @@
 // its face goes to the header (FaceFlight.tsx), unless Animations is off or Reduce Motion is on.
 import { useFonts } from "expo-font";
 import { type Href, router, Stack, useFocusEffect } from "expo-router";
-import { Menu } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, I18nManager, View, type ViewInstance, useWindowDimensions } from "react-native";
 import Animated, { Easing, FadeInDown, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -18,14 +17,15 @@ import { useWorkAccess } from "@/features/home/useWorkAccess";
 import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
 import { setPrefs } from "@/state/prefs";
-import { haptic, IconButton, T, Tap, useMotion, useTheme } from "@/ui";
+import { haptic, T, Tap, useMotion, useTheme } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, FACE_MOTION, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
-import { bandInk } from "../../../../desktop/src/shared/faceTokens";
+import { bandInk, FACE_TYPE, faceTracking } from "../../../../desktop/src/shared/faceTokens";
 import { BandFace } from "./BandFace";
 import { flyToChat, openingChat, revealBand, takeLeft, useFlightBand } from "./FaceFlight";
-import { FACE_FONT, FaceMenu } from "./FaceMenu";
+import { FACE_FONT } from "./FaceMenu";
+import { FaceMenuButton } from "./FaceMenuButton";
 import { carry, faceLayout, place } from "./layout/geometry";
 import { cellArt, firstShown, type HomeArea, type HomeCell, homePlan, MENU, offsetOf, TYPE_MOST } from "./layout/homePlan";
 import { useFaceWindow } from "./layout/useFaceWindow";
@@ -70,7 +70,7 @@ export default function FaceHome() {
   const bots = useMemo(() => homeBots(all, access), [all, access]);
   const { fontScale } = useWindowDimensions();
   const box = useFaceWindow();
-  const { width, height, shape: { rail } } = box;
+  const { width, height } = box;
   const rtl = I18nManager.isRTL;
   const layout = useMemo(() => faceLayout(box, undefined, rtl), [box, rtl]);
   const { colors } = useTheme();
@@ -78,7 +78,7 @@ export default function FaceHome() {
   const more = useMoreContrast();
   const reader = useScreenReader();
   const [menu, setMenu] = useState(false);
-  const plan = useMemo(() => homePlan(bots.map((b) => b.id), layout, { width, height, rail }, fontScale, rtl), [bots, layout, width, height, rail, fontScale, rtl]);
+  const plan = useMemo(() => homePlan(bots.map((b) => b.id), layout, { width, height }, fontScale, rtl), [bots, layout, width, height, fontScale, rtl]);
   const byId = useMemo(() => new Map(bots.map((bot, index) => [bot.id, { bot, index }])), [bots]);
 
   // The bands rise in once, when Home first has bots to show. One mounted after that is simply there.
@@ -156,9 +156,8 @@ export default function FaceHome() {
         ))}
       </View>
       <View style={place({ ...plan.menu, width: MENU, height: MENU }, width, rtl)}>
-        <IconButton icon={Menu} size={MENU} label="Menu" color={bandInk(hero, more)} onPress={() => setMenu(true)} />
+        <FaceMenuButton size={MENU} color={bandInk(hero, more)} onMenu={setMenu} />
       </View>
-      <FaceMenu visible={menu} close={() => setMenu(false)} />
     </View>
     </>
   );
@@ -167,13 +166,15 @@ export default function FaceHome() {
 /**
  * The bands keep their colors in dark mode, so the clock and battery take the first band's ink. It is
  * the screen's own option, which wins over the app's style on both platforms and ends with the screen.
- * Beside a rail, or over the open menu, the clock is not on a band and has the app's own style.
+ * Over the open menu the clock is not on a band and has the app's own style. In a rail the icons stay on
+ * the bands, also beside the menu, and whichever band has scrolled there: every band color is light, so
+ * dark icons read on all of them.
  */
 function StatusInk({ ink, menu }: { ink: string; menu?: boolean }) {
   const { rail } = useFaceWindow().shape;
   const { dark } = useTheme();
   const plain = dark ? "light" : "dark";
-  return <Stack.Screen options={{ statusBarStyle: rail || menu ? plain : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
+  return <Stack.Screen options={{ statusBarStyle: rail ? "dark" : menu ? plain : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
 }
 
 /** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */
@@ -183,6 +184,9 @@ export function HomeInk() {
 }
 
 const scrolls = (part: HomeArea) => part.height > part.frame.height + 1;
+
+/** A space, or a character a line may break after, such as Chinese. */
+const WRAPS = /[\s\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/;
 
 /** The size a name is drawn at: the band's own, larger with the person's type, and never too wide for its longest word. */
 export const fitName = (name: string, size: number, room: number, fontScale: number) =>
@@ -246,7 +250,11 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
   // The first bot's words stay below the Menu button.
   const under = hero && !art.tile ? nameUnder(safe.height - pad, scale) : Infinity;
   const size = Math.min(under, fitName(bot.name, art.name, room, scale));
-  const lines = size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
+  // Two lines only for a name that can wrap between words, each of which fits: the phone would break a word to fill them.
+  const wraps = WRAPS.test(bot.name.trim()) && wordEms(bot.name) * 18 <= room;
+  // Tight only where the type is large. A name its size can't hold is spaced for the smallest it shrinks to.
+  const tracking = faceTracking(wordEms(bot.name) * (size - 0.5) <= room ? size : size * 0.6, FACE_TYPE.display.tracking);
+  const lines = wraps && size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
   const moving = useAnimatedStyle(() => move ? {
     transform: [{ translateX: move.x * fold.value }, { translateY: move.y * fold.value }],
     opacity: move.fade ? 1 - fold.value : 1,
@@ -267,7 +275,7 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
           </View>
           <View pointerEvents="none" style={{ position: "absolute", left: safe.x - paint.x + inset, width: room, bottom: foot + pad }}>
             <T numberOfLines={lines} allowFontScaling={false} adjustsFontSizeToFit minimumFontScale={0.6}
-              style={{ color: ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: size, lineHeight: size * 1.08, letterSpacing: -size * 0.045 }}>{bot.name}</T>
+              style={{ color: ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: size, lineHeight: size * 1.08, letterSpacing: tracking }}>{bot.name}</T>
             {/* Full strength: a custom color's ink only just reaches 4.5:1. */}
             <T variant="footnote" weight="600" numberOfLines={1} maxFontSizeMultiplier={2} style={{ color: ink, marginTop: 2 }}>
               {status.tone === "needs" ? "● " : ""}{status.label}

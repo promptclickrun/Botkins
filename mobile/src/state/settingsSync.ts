@@ -30,6 +30,7 @@ import {
   hostAppearanceToMobilePrefs,
   missingDownloadedFaceIds,
   mobilePrefsToHostAppearance,
+  OLD_THINKING_STYLES,
   mobileTextSizeToDesktop,
   SYNC_SETTINGS_CAP,
   WORK_IN_CHAT_CAP,
@@ -83,7 +84,9 @@ export function pushMobilePrefsPatch(patch: Partial<Prefs>, before: Prefs) {
   if (applyingRemote || !canSyncToHost()) return;
   const out: Parameters<typeof api.setPreferences>[0] = {};
   const appearance = mobilePrefsToHostAppearance(patch as Record<string, unknown>, before) as Partial<Appearance> | null;
-  if (appearance && canWriteOwnerSettings()) {
+  // A computer that still holds an old thinking style is from before these, and would refuse them.
+  if (appearance?.thinkingStyle && (OLD_THINKING_STYLES as readonly string[]).includes(useApp.getState().parts.settings?.appearance?.thinkingStyle ?? "")) delete appearance.thinkingStyle;
+  if (appearance && Object.keys(appearance).length && canWriteOwnerSettings()) {
     out.appearance = appearance;
   }
   if (Object.keys(out).length > 0) {
@@ -329,7 +332,8 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (switches.updates !== undefined) diff.updates = switches.updates;
       if (switches.showThinking !== undefined) diff.showThinking = switches.showThinking;
       if (switches.tools !== undefined) diff.tools = switches.tools;
-      if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
+      // A computer from before the default changed may hold "latest" that nobody chose: it doesn't count.
+      if ((clean.completionPosition === "beginning" || clean.completionPicked) && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
       if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;
       if (typeof clean.markdown === "boolean" && cur.markdown !== clean.markdown) diff.markdown = clean.markdown;

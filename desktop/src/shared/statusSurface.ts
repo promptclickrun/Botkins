@@ -53,10 +53,17 @@ export function projectSurface(card: ProjectCard, name: (id: string) => string |
     ...(card.botId && bot && { bot: { id: card.botId, name: bot } }), ...(history && { history: `History: ${history}` }) });
 }
 
+/** A server's name that says nothing its tool's title doesn't ("BraveSearch" under "Brave Web Search"). */
+export function repeatsName(server: string, title: string) {
+  const words = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[\s\-_.:/()]+/).filter(Boolean);
+  const said = words(title);
+  const named = words(server).filter((word) => word !== "mcp" && word !== "server");
+  return named.every((word) => said.includes(word)) || named.join("") === said.join("");
+}
 export function appSurface(card: { id: string; server: string; tool: string; title?: string; summary?: string }, failed = false) {
   // Saved summaries are clipped model output, not display copy. This also covers cards from older hosts.
   const title = card.title || card.tool;
-  const caption = card.server.trim().toLowerCase() === title.trim().toLowerCase() ? undefined : card.server;
+  const caption = repeatsName(card.server, title) ? undefined : card.server;
   return statusSurface({ id: `app-${card.id}`, title, caption,
     ...(failed && { badge: { label: "View unavailable", tone: "warning" } }) });
 }
