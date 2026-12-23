@@ -66,7 +66,7 @@ test("a background command is crew, and the rail shows it while it runs", () => 
   const crew = crewOf(r);
   assert.ok(crew);
   assert.deepEqual(crewFace(crew), { line: crewLine(crew), marks: ["Running", "Done"] });
-  assert.equal(crewFace(crew).line, "1 agent · 1 command · 1 working");
+  assert.equal(crewFace(crew).line, "1 helper · 1 command · 1 working");
   assert.deepEqual(runningCommands(r.steps).map((s) => s.id), ["dev"]);
   assert.equal(railLabel(r.agents ?? [], 1), "In the background · 1 running");
   assert.equal(railLabel(r.agents ?? []), "In the background · 1 finished");
@@ -135,7 +135,7 @@ test("the demo computer's crew turn, and stopping a helper and a command there",
   const demo = () => backend.state.runs.find((one: Run) => one.id === "run-crew") as Run;
   const crew = crewOf(demo());
   assert.ok(crew);
-  assert.equal(crewLine(crew), "3 agents · 1 command · 3 working");
+  assert.equal(crewLine(crew), "3 helpers · 1 command · 3 working");
   assert.deepEqual(crew.members.map((member) => [member.kind, member.name, member.stoppable]), [
     ["helper", "Code searcher", true],
     ["helper", "Docs reader", false],

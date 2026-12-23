@@ -110,13 +110,12 @@ export function HomeAttention() {
   );
 }
 
-/** The items as rows, each to its original, then `children`. `first` counts both. */
+/** The items as rows, each to its original, then `children`. Those are never folded: each is a bot that waits for the person. */
 function AttentionRows({ items, first, leave = (open) => open(), children = [] }: { items: PhoneAttention[]; first: number; leave?: (open: () => void) => void; children?: ReactNode[] }) {
   const [all, setAll] = useState(false);
   const canUse = useCan("today", "use");
   const shown = all ? items : items.slice(0, first);
-  const others = all ? children : children.slice(0, first - shown.length);
-  const more = items.length + children.length - shown.length - others.length;
+  const more = items.length - shown.length;
   if (!shown.length && !children.length) return null;
   return (
     <>
@@ -133,7 +132,7 @@ function AttentionRows({ items, first, leave = (open) => open(), children = [] }
               action={seen && <IconButton icon={X} size={44} label={"Mark " + title + " as read"} onPress={() => void attempt<unknown>(seen())} /> || item.ref && <DismissButton item={item} title={title} />}
               onPress={() => leave(() => openAttention(item))} />;
           }),
-          ...others,
+          ...children,
         ]}
       </Group>
       {(more > 0 || all) && <Button title={all ? "Show fewer" : `Show ${more} more`} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setAll(!all)} />}

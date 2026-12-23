@@ -71,7 +71,7 @@ export function directory(a: Access): Section[] {
   system("advanced", "Advanced", "/settings/advanced", "");
 
   const models = group("Models & thinking");
-  models("global", "Default model", modelPicker("global"), "team default model reasoning effort", a.agents && a.manage);
+  models("global", "Default model", modelPicker("global"), "global team default model reasoning effort", a.agents && a.manage);
   models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance compaction retention floor", a.agents);
   for (const entry of modelScopes) {
     const { scope, title } = entry;

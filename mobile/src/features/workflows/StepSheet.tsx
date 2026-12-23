@@ -1281,7 +1281,7 @@ function AskEditor({
         const shown = availableModels.slice(0, 24);
         if (matched && !shown.includes(matched)) shown.unshift(matched);
         const options = [
-          { value: "", label: "Default" },
+          { value: "", label: "Routines model from Settings" },
           ...(selectedValue && !matched ? [{ value: selectedValue, label: selectedValue }] : []),
           ...shown.map((m) => {
             const value = optionValue(m);

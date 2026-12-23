@@ -18,7 +18,7 @@ export function confirmStop(chatId: string, id: string, name: string, kind: "hel
   Alert.alert("Stop " + name + "?", message, [
     { text: "Cancel", style: "cancel" },
     {
-      text: kind === "mcp" ? "Request stop" : kind === "helper" ? "Stop agent" : "Stop process",
+      text: kind === "mcp" ? "Request stop" : kind === "helper" ? "Stop helper" : "Stop process",
       style: "destructive",
       onPress: () =>
         void api.stopHelper(chatId, id).then(

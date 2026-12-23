@@ -347,12 +347,12 @@ export function crewOf<S extends StoryStep>(run: StoryRun<S>): Crew<S> | null {
   };
 }
 
-/** The crew's line when it is folded: "2 agents · 1 command · 2 working", "2 agents · 11 steps". */
+/** The crew's line when it is folded: "2 helpers · 1 command · 2 working", "2 helpers · 11 steps". */
 export function crewLine(crew: Crew): string {
   const helpers = crew.members.filter((member) => member.kind === "helper").length;
   const commands = crew.members.length - helpers;
   const parts = [
-    helpers ? helpers + (helpers === 1 ? " agent" : " agents") : "",
+    helpers ? helpers + (helpers === 1 ? " helper" : " helpers") : "",
     commands ? commands + (commands === 1 ? " command" : " commands") : "",
   ].filter(Boolean);
   if (crew.running) parts.push(crew.running + " working");

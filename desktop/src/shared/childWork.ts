@@ -109,7 +109,7 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
   row.kind === "teammate"
     ? row.host ? "Teammate on " + row.host : "Teammate"
-    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "task" ? "Task" : "Agent";
+    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another
@@ -266,13 +266,13 @@ export function workersByChat(
   return out;
 }
 
-/** The line under a chat in Threads that has workers: "2 agents running" or "3 agents finished". */
+/** The line under a chat in Threads that has workers: "2 helpers running" or "3 helpers finished". */
 export function chatWorkersLine(rows: readonly ChildWorkRow[]): string {
   const working = rows.filter(isWorking).length;
   const waiting = rows.filter((row) => row.status === "waiting").length;
-  if (waiting) return waiting === 1 ? "1 agent needs you" : waiting + " agents need you";
-  if (working) return working === 1 ? "1 agent running" : working + " agents running";
-  return rows.length === 1 ? "1 agent finished" : rows.length + " agents finished";
+  if (waiting) return waiting === 1 ? "1 helper needs you" : waiting + " helpers need you";
+  if (working) return working === 1 ? "1 helper running" : working + " helpers running";
+  return rows.length === 1 ? "1 helper finished" : rows.length + " helpers finished";
 }
 
 export type ChildWorkGroup = { botId: string; rows: ChildWorkRow[]; working: number };

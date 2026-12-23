@@ -96,7 +96,7 @@ const TRIGGER_CHOICES: Array<{ kind: WorkflowTriggerKind; label: string; icon: t
   { kind: "schedule", label: "On a schedule", icon: CalendarClock },
   { kind: "task", label: "A task changes", icon: ClipboardCheck },
   { kind: "chat", label: "A chat message", icon: MessageSquare },
-  { kind: "channel", label: "Channel message", icon: MessageSquare },
+  { kind: "channel", label: "A message in another app", icon: MessageSquare },
   { kind: "github", label: "GitHub activity", icon: GitPullRequest },
   { kind: "routine", label: "Another flow finishes", icon: Clock },
   { kind: "webhook", label: "A webhook call", icon: Globe },

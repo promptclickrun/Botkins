@@ -79,7 +79,7 @@ export function useStopWorker() {
     const yes = await ask({
       title: "Stop " + row.label + "?",
       body: row.kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." : "It stops where it is, and " + parentName + " gets what it found so far.",
-      confirm: row.kind === "mcp" ? "Request stop" : "Stop agent",
+      confirm: row.kind === "mcp" ? "Request stop" : "Stop helper",
       danger: true,
     });
     if (yes === null) return;
@@ -321,7 +321,7 @@ function AgentRow({ node, bots, parentName, open, stop, stopping }: { node: Work
           <span className="cw-agent-l1">
             <span className="cw-agent-title">{row.label}</span>
             {node.children > 0 && (
-              <span className="cw-agent-kids" title={node.children === 1 ? "Started 1 agent" : "Started " + node.children + " agents"}>
+              <span className="cw-agent-kids" title={node.children === 1 ? "Started 1 helper" : "Started " + node.children + " helpers"}>
                 <GitFork size={11} aria-hidden="true" />
                 {node.children}
               </span>
@@ -410,7 +410,7 @@ export function useWorkerDetail(row: ChildWorkRow, visible: boolean) {
     let live = true;
     const read = window.botkins.childWorkDetail;
     if (typeof read !== "function") {
-      setFailed("Update Botkins to see what this agent did.");
+      setFailed("Update Botkins to see what this helper did.");
       return;
     }
     const fetchDetail = () => {
@@ -606,7 +606,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
         <ChevronLeft size={14} aria-hidden="true" />
         All agents
       </button>
-      <div className="cw-thread-head" role="group" aria-label="Agent">
+      <div className="cw-thread-head" role="group" aria-label="Helper">
         <WorkerMark row={row} bots={state.bots} size={28} />
         <div className="cw-thread-title">
           <h2>{row.label}</h2>
@@ -619,7 +619,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
         </div>
       </div>
 
-      <div className="cw-detail-tabs" role="tablist" aria-label="Agent details">
+      <div className="cw-detail-tabs" role="tablist" aria-label="Helper details">
         <button type="button" role="tab" className="cw-detail-tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>
           History
         </button>
@@ -653,9 +653,9 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
                 <span className="cw-ev-text">{previewWords(row)}</span>
               </li>
             )}
-            {detail && !history.length && !working && <li className="cw-ev muted">Nothing was recorded for this agent.</li>}
+            {detail && !history.length && !working && <li className="cw-ev muted">Nothing was recorded for this helper.</li>}
             {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
-            {detail === null && <li className="cw-ev muted">This agent’s record is gone.</li>}
+            {detail === null && <li className="cw-ev muted">This helper’s record is gone.</li>}
           </ol>
         )}
 
@@ -668,7 +668,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
               <li className="cw-ev muted">{working ? "No tool calls yet." : "No tool calls recorded."}</li>
             )}
             {detail === undefined && !failed && <li className="cw-ev muted">Loading…</li>}
-            {detail === null && <li className="cw-ev muted">This agent’s record is gone.</li>}
+            {detail === null && <li className="cw-ev muted">This helper’s record is gone.</li>}
           </ol>
         )}
       </div>
@@ -683,7 +683,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
         {row.stoppable && working && (
           <button type="button" className="secondary danger" disabled={stopping === row.id} onClick={() => void stop(row, parentName)}>
             <Square size={13} aria-hidden="true" />
-            {stopping === row.id ? "Stopping…" : "Stop agent"}
+            {stopping === row.id ? "Stopping…" : "Stop helper"}
           </button>
         )}
       </footer>
@@ -715,7 +715,7 @@ export function WorkersTable({ state, open }: { state: State; open: (row: ChildW
   const recent = state.childWork?.length ?? 0;
   return (
     <section className="page-section cw-table-wrap" aria-label="Agents">
-      <div className="chip-row" role="group" aria-label="Which agents">
+      <div className="chip-row" role="group" aria-label="Which helpers">
         <button type="button" className="chip" aria-pressed={filter === "working"} onClick={() => setFilter("working")}>
           Running<span className="count">{workingCount(state.childWork)}</span>
         </button>
@@ -737,7 +737,7 @@ export function WorkersTable({ state, open }: { state: State; open: (row: ChildW
           </colgroup>
           <thead>
             <tr>
-              <th scope="col">Agent</th>
+              <th scope="col">Helper</th>
               <th scope="col">Model</th>
               <th scope="col">Status</th>
               <th scope="col">Latest step</th>

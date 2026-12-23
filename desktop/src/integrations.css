@@ -118,8 +118,8 @@
   margin-left: 8px;
 }
 .int-icon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   flex: none;
   border-radius: var(--radius-sm);
   color: var(--muted);
@@ -500,7 +500,7 @@ p.int-secret-note {
 }
 .int-pair {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 28px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 32px;
   gap: 6px;
   align-items: center;
   width: 100%;

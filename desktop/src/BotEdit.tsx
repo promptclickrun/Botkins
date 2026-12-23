@@ -105,7 +105,7 @@ export function BotEdit({ state, bot, actions, open, removed }: {
     identity: bot.role,
     instructions: bot.instructions.split("\n").find((line) => line.trim())?.trim() || "None yet",
     voice: botVoiceSummary(bot.voice, undefined),
-    intelligence: bot.model ? modelName(bot.model) : "Team default",
+    intelligence: bot.model ? modelName(bot.model) : "Global default",
     capabilities: off ? off + " off" : "All on",
     flows: flows ? counted(flows, "flow") : "None",
     proactive: proactiveWord(state, bot),

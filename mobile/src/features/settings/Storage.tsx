@@ -31,8 +31,8 @@ export default function Storage() {
   const canClear = useCapability("maintenance-v1");
 
   const pref = settings?.workspacePrune ?? { auto: false, keepDays: 30, mode: "trim" as WorkspacePruneMode };
-  const [stats, setStats] = useState<WorkspaceStats>();
-  const [cache, setCache] = useState<{ bytes: number; catalogs: number }>();
+  const [stats, setStats] = useState<WorkspaceStats | null>();
+  const [cache, setCache] = useState<{ bytes: number; catalogs: number } | null>();
   const [preset, setPreset] = useState<DayPreset>(() => presetForDays(pref.keepDays));
   const [customDays, setCustomDays] = useState<string>(() => String(pref.keepDays));
   const [mode, setMode] = useState<WorkspacePruneMode>(pref.mode);
@@ -53,9 +53,9 @@ export default function Storage() {
   const loadStats = useCallback(async () => {
     if (!online || !owner) return;
     if (canPruneCap) {
-      await api.workspaceStats().then(setStats, () => {});
+      await api.workspaceStats().then(setStats, () => setStats((was) => was ?? null));
     }
-    await api.cacheInfo().then(setCache, () => {});
+    await api.cacheInfo().then(setCache, () => setCache((was) => was ?? null));
   }, [online, owner, canPruneCap]);
 
   useEffect(() => {
@@ -197,7 +197,7 @@ export default function Storage() {
                   : "Update the app on your computer"
             }
             subtitleLines={2}
-            value={stats ? formatStorageBytes(stats.bytes) : canPruneCap && online ? "Measuring…" : "—"}
+            value={stats ? formatStorageBytes(stats.bytes) : canPruneCap && online && stats === undefined ? "Measuring…" : "Not available"}
           />
         </Group>
 
@@ -257,7 +257,7 @@ export default function Storage() {
         <View>
           <Label>Downloads and cache</Label>
           <Group>
-            <Row title="Browser cache" value={cache ? megabytes(cache.bytes) : online ? "Measuring…" : "—"} />
+            <Row title="Browser cache" value={cache ? megabytes(cache.bytes) : online && cache === undefined ? "Measuring…" : "Not available"} />
             <Row
               title="Clear cache"
               subtitle={canClear ? "Keeps your chats, bots, panels and flows" : "Update the app on your computer"}

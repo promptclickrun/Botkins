@@ -284,9 +284,6 @@
 .work-dot.needs {
   background: var(--danger);
 }
-.work-dot.done {
-  background: var(--success);
-}
 .status-word {
   font-weight: 600;
 }

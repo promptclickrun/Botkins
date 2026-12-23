@@ -100,7 +100,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
     {item.bot && <BotAvatar bot={item.bot} size={32} />}
     <span className="set-label"><span>{item.title}</span>{item.help && <small>{item.help}</small>}</span>
-    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.unset ?? "Team default"}</span>
+    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.unset ?? "Global default"}</span>
     <ChevronRight size={16} className="set-chevron" />
   </button>;
   const modelDetail = !choice ? "Connect a provider or choose a model" : !info && catalog.loading ? "Loading models…" : !info?.available ? "Saved model unavailable" :

@@ -219,7 +219,7 @@ function SectionBody({ section }: { section: SectionKey }) {
         <Group>
           <Row
             title="All bots can use every project"
-            subtitle={everyone ? undefined : "Off: choose projects for each bot."}
+            subtitle={everyone ? undefined : "Off: choose for each bot."}
             trailing={<Switch value={everyone} onValueChange={setEveryone} {...switchColors(colors, everyone)} />}
           />
         </Group>

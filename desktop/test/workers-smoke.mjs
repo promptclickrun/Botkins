@@ -148,10 +148,10 @@ try {
     const parent = items[at("Changelog draft")];
     const child = items[at("Changelog proofread")];
     const left = (li) => li?.querySelector(".cw-agent-open")?.getBoundingClientRect().left ?? 0;
-    return { parentAt: at("Changelog draft"), childAt: at("Changelog proofread"), childNested: !!child?.classList.contains("nested"), parentNested: !!parent?.classList.contains("nested"), parentStartedOne: !!parent?.querySelector('[title="Started 1 agent"]'), parentLeft: left(parent), childLeft: left(child) };
+    return { parentAt: at("Changelog draft"), childAt: at("Changelog proofread"), childNested: !!child?.classList.contains("nested"), parentNested: !!parent?.classList.contains("nested"), parentStartedOne: !!parent?.querySelector('[title="Started 1 helper"]'), parentLeft: left(parent), childLeft: left(child) };
   });
   assert.equal(nesting.childAt, nesting.parentAt + 1, "the nested row follows its parent: " + JSON.stringify(nesting));
-  assert.ok(nesting.childNested && !nesting.parentNested && nesting.parentStartedOne, "the child is nested under a parent that says it started 1 agent: " + JSON.stringify(nesting));
+  assert.ok(nesting.childNested && !nesting.parentNested && nesting.parentStartedOne, "the child is nested under a parent that says it started 1 helper: " + JSON.stringify(nesting));
   assert.ok(nesting.childLeft > nesting.parentLeft, "the nested row is indented: " + JSON.stringify(nesting));
   await fits("with the Agents tab open");
   await shot("1c-agents-tab");
@@ -200,13 +200,13 @@ try {
   assert.equal(await list.getByRole("alert").count(), 0, "Cancel stops nothing");
   assert.match(await agentRow("Changelog draft").getAttribute("aria-label"), /Running|Working/, "the agent still runs after Cancel");
   await stopRow();
-  await dialog.getByRole("button", { name: "Stop agent" }).click();
+  await dialog.getByRole("button", { name: "Stop helper" }).click();
   await dialog.waitFor({ state: "detached" });
   await list.getByRole("alert").filter({ hasText: "Couldn't stop it" }).waitFor();
   // The same question from inside the agent's own view.
   await agentRow("Scout").click();
   const scout = pane.getByRole("region", { name: "Scout" });
-  await scout.getByRole("button", { name: "Stop agent" }).click();
+  await scout.getByRole("button", { name: "Stop helper" }).click();
   await page.getByRole("dialog", { name: "Stop Scout?" }).getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("dialog", { name: "Stop Scout?" }).waitFor({ state: "detached" });
   await scout.getByRole("button", { name: "All agents" }).click();

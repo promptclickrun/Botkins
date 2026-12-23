@@ -1678,7 +1678,7 @@ export function WorkflowInspector({
                       <option value="schedule">On a schedule</option>
                       <option value="task">A task changes</option>
                       <option value="chat">A chat message</option>
-                      <option value="channel">Channel message</option>
+                      <option value="channel">A message in another app</option>
                       <option value="github">GitHub activity</option>
                       <option value="routine">Another flow finishes</option>
                       <option value="webhook">A webhook call</option>
@@ -2242,7 +2242,7 @@ export function WorkflowInspector({
                   <div className="wf-field-group">
                     <label className="wf-label">Model</label>
                     <select value={selectValue} onChange={(e) => setConfig({ model: e.target.value || undefined })}>
-                      <option value="">Default</option>
+                      <option value="">Routines model from Settings</option>
                       {hasCustomValue && <option value={selectValue}>{selectValue}</option>}
                       {availableModels.map((m) => {
                         const value = optionValue(m);

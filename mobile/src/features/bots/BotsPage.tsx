@@ -250,7 +250,7 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
         </BotMenu>
       </View>
       <Tap onPress={() => router.push(manageHref(bot.id, profile))} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Manage " + bot.name}
-        style={{ width: 44, height: 48, alignItems: "center", justifyContent: "center" }}>
+        style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
         <SlidersHorizontal size={20} color={colors.muted} strokeWidth={1.9} />
       </Tap>
     </View>

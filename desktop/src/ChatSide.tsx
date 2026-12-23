@@ -4,6 +4,7 @@ import { BotAvatar, type AvatarState } from "./Avatar";
 import { activityLabel } from "./botkins";
 import { cadenceSummary, routineItems, whenLabel } from "./Routines";
 import { shortTime } from "./Pages";
+import { formatContextTokens } from "./shared/contextBudget";
 import type { Artifact, Bot, State, Todo } from "./types";
 import "./chatside.css";
 
@@ -18,7 +19,7 @@ export type ChatDetails = {
   /** The model and thinking level, and the way to change them. */
   model?: { label: string; badge: ReactNode; change: () => void };
   /** How full the context window is, and the popup with what fills it. */
-  context?: { percent: number; open: () => void };
+  context?: { current: number; limit: number; percent: number; open: () => void };
   busy: boolean;
   compacting?: boolean;
   compact?: () => void;
@@ -177,9 +178,9 @@ export default function ChatSide({
               </button>
             )}
             {d?.context && (
-              <button type="button" className="group-row chat-side-context" aria-haspopup="dialog" aria-label={"Context: " + d.context.percent + "% used. Show details"} onClick={d.context.open}>
+              <button type="button" className="group-row chat-side-context" aria-haspopup="dialog" aria-label={"Context: " + formatContextTokens(d.context.current) + " of " + formatContextTokens(d.context.limit) + ", " + d.context.percent + "% used. Show details"} onClick={d.context.open}>
                 <span className="row-main"><span className="row-title">Context</span></span>
-                <span className={"row-value" + (d.context.percent >= 80 ? " high" : "")}>{d.context.percent}% used</span>
+                <span className={"row-value" + (d.context.percent >= 80 ? " high" : "")}>{formatContextTokens(d.context.current)} of {formatContextTokens(d.context.limit)} · {d.context.percent}%</span>
                 <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
               </button>
             )}

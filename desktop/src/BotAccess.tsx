@@ -8,7 +8,7 @@ import "./access.css";
 
 const openAccess = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "access" }));
 
-/** Edit bot › Project access: all projects, or chosen ones. */
+/** Edit bot › Channel access: all projects, or chosen ones. */
 export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
   const allId = useId();
   const grant = grantOf(bot);
@@ -24,7 +24,7 @@ export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
   };
   const toggle = (id: string, on: boolean) => set({ projects: on ? [...new Set([...grant.projects, id])] : grant.projects.filter((x) => x !== id) });
   return (
-    <section className="profile-card bot-access" aria-label="Project access">
+    <section className="profile-card bot-access" aria-label="Channel access">
       {everyone && (
         <p className="muted">
           Every bot can use every project now. These choices apply when you turn that off in{" "}

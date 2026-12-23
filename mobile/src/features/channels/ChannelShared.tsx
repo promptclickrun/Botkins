@@ -192,7 +192,7 @@ function Repository({ project, channelId, lead }: { project: Project; channelId:
   if (project.repo) return <ChannelRepo channelId={channelId} repo={project.repo} lead={lead} />;
   return (
     <View style={{ gap: space.md }}>
-      <Group><Row title="GitHub repository" value="None" expanded={open} trailing={<Icon size={20} color={colors.muted} />} onPress={() => setOpen(!open)} /></Group>
+      <Group><Row title="Advanced" subtitle="GitHub repository" expanded={open} trailing={<Icon size={20} color={colors.muted} />} onPress={() => setOpen(!open)} /></Group>
       {open && <ChannelRepo channelId={channelId} lead={lead} />}
     </View>
   );

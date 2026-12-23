@@ -21,6 +21,7 @@ import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { fastFlip, sliderIndex } from "./thinking";
 import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
+import { useUnfold } from "./SettingsRows";
 import "./modelSheet.css";
 
 /* What this window remembers for the picker: the starred models and the ones set lately. */
@@ -262,6 +263,8 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, hostId
   const selected = effectiveInfo ? keyFor(effectiveInfo) : draft ? SAVED : "";
   const words = pickerWords(target, bot?.name);
   const issue = levelIssue(effective, effectiveInfo, effortLabel);
+  // A bot's backup model is drawn under a More, which opens when that choice no longer works.
+  useUnfold(issue || unavailable && draft);
   const nameOfProvider = (m: ModelInfo) => m.providerName ?? PROVIDER_NAMES[m.provider ?? ""] ?? m.provider ?? "";
   const about = (m: ModelInfo) => [modelFacts(m)[0]?.text, m.description].filter(Boolean).join(" · ");
 

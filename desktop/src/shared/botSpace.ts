@@ -242,7 +242,7 @@ export const EDIT_TITLES: Record<EditRow, string> = {
   look: "Character and palette", identity: "Name and role", personality: "Personality", voice: "Voice", instructions: "Instructions",
   intelligence: "Intelligence", memory: "Memory", files: "Profile files", learning: "Self-improvement",
   capabilities: "Capabilities", flows: "Flows", proactive: "Proactive", loading: "Tool loading",
-  access: "Project access", vault: "Credential Vault", teamwork: "Teamwork", notifications: "Notifications",
+  access: "Channel access", vault: "Credential Vault", teamwork: "Teamwork", notifications: "Notifications",
 };
 
 /* ------------------------------------------------------------------ old links */

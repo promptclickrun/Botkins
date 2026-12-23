@@ -119,7 +119,7 @@ test("editor and default pickers cannot promote a selection or invent an inherit
   assert.equal(pickerTarget("message", here).inherited, bot.model);
   assert.equal(pickerTarget("subagents", here).inherited, undefined);
   assert.deepEqual(pickerScopes("message", owner, { bot }), []);
-  assert.equal(pickerTarget("chat", { chat, settings }).source, "Team default");
+  assert.equal(pickerTarget("chat", { chat, settings }).source, "Global default");
   assert.notEqual(favoriteKey("a", { id: "same", provider: "one" }), favoriteKey("b", { id: "same", provider: "one" }));
   assert.notEqual(favoriteKey("a", { id: "same", provider: "one" }), favoriteKey("a", { id: "same", provider: "two" }));
 });
@@ -147,12 +147,12 @@ test("the sheet names its target, where a value comes from and what clearing goe
   const plain = { settings, bot, chat: { id: "c1" } };
   assert.deepEqual(words("chat", plain), { title: "This chat", apply: "Apply to this chat", clear: "Use bot default", own: "Set for this chat", inherited: "Inherited from Gordie\u2019s default" });
   const bare = words("chat", { settings, bot: { id: "bot1" }, chat: { id: "c1" } });
-  assert.deepEqual([bare.clear, bare.inherited], ["Use the team default", "Team default"]);
+  assert.deepEqual([bare.clear, bare.inherited], ["Use global default", "Inherited from the global default"]);
   assert.match(words("chat", { ...plain, chat: { id: "c1", model: { model: "old" }, modelKept: true } }).own, /^Kept from before/);
   const channel = words("chat", { ...plain, chat: { id: "c1", topicChannel: {} } });
   assert.deepEqual([channel.title, channel.apply, channel.clear, channel.inherited], ["This channel", "Apply to this channel", "Use Lead\u2019s default", "Inherited from the Lead, Gordie"]);
   const forBot = words("bot", plain);
-  assert.deepEqual([forBot.title, forBot.apply, forBot.clear], ["Gordie\u2019s default", "Apply to Gordie", "Use the team default"]);
+  assert.deepEqual([forBot.title, forBot.apply, forBot.clear], ["Gordie\u2019s default", "Apply to Gordie", "Use global default"]);
   assert.equal(words("global", plain).apply, "Apply everywhere");
 });
 
@@ -232,5 +232,5 @@ test("the card says the plan, what is left and where the level comes from", () =
   assert.equal(levelFrom(chat, "Gordie", null), "Gordie\u2019s default");
   assert.equal(levelFrom(chat, "Gordie", { model: "writer", reasoningEffort: "high" }), "This chat");
   assert.equal(levelFrom(chat, "Gordie", { model: "writer" }), "Model default");
-  assert.equal(levelFrom(pickerTarget("chat", { ...here, bot: { id: "b" } }), "Gordie", null), "Team default");
+  assert.equal(levelFrom(pickerTarget("chat", { ...here, bot: { id: "b" } }), "Gordie", null), "Global default");
 });

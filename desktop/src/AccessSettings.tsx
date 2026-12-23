@@ -410,7 +410,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     setNote("");
     try {
       await window.botkins.revokeRecipientGrant(grant.id);
-      setNote(`Bots ask before writing to ${grant.recipient}.`);
+      setNote(`Revoked ${grant.botName || grant.botId}'s approval for ${grant.recipient}.`);
       await loadSectionData("recipients");
       void loadOverview();
     } catch (e) {
@@ -450,7 +450,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
           <Group>
             <SwitchRow
               label="All bots can use every project"
-              help={everyone ? undefined : "Off: choose projects on each bot's page."}
+              help={everyone ? undefined : "Off: choose on each bot's page."}
               checked={everyone}
               onChange={(on) => void window.botkins.setPreferences({ access: { allBots: on } }).catch(() => {})}
             />

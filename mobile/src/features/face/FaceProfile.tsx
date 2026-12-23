@@ -2,7 +2,7 @@
 // pages 7 and 28): holding a band on Face Home, or tapping the avatar in a chat, opens
 // /face-profile?bot=<id>&from=home|chat. What matters now comes first: a decision the bot waits on,
 // then what it is working on. Under them are its Main chat's context and todos, its helpers at work,
-// the doors to the rest, and last the plans it draws on. The pencil opens Edit bot, which has every
+// the plans it draws on, and the doors to the rest. The pencil opens Edit bot, which has every
 // setting and what can be done with the bot. It is a door to one bot's work, not a second dashboard:
 // empty groups are left out, and a reading nobody gave is unknown, never zero.
 // Beside a chat in its second pane it is the same component, told its bot, chat and way out by props.
@@ -113,6 +113,7 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
       <Assignment bot={bot} accent={accent} />
       {!!shown && <ChatGlance key={shown} chatId={shown} title={beside && !beside.main ? beside.title : "Main chat"} accent={accent} />}
       <Helpers bot={bot} />
+      <Plans bot={bot} accent={accent} />
 
       <Group>
         {!fromChat && !(chatId && chatId === main) && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" chevron onPress={() => leave(() => openFace(bot.id))} />}
@@ -121,9 +122,6 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
         {canManage && <Row leading={<IconTile icon={SlidersHorizontal} />} title="Intelligence" chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } })} />}
         {activity && <Row leading={<IconTile icon={Activity} />} title="Activity" chevron onPress={() => leave(() => router.push("/work/activity" as Href))} />}
       </Group>
-
-      <Plans bot={bot} accent={accent} />
-
     </>
   );
 }
@@ -241,7 +239,7 @@ function HelperRows({ rows }: { rows: ChildWorkRow[] }) {
   const bots = useBots();
   const now = useElapsedClock(true);
   return (
-    <Section label="Agents at work">
+    <Section label="Helpers">
       <Group>
         {rows.map((row) => {
           const { status, elapsed } = workerStatusWords(row, now);

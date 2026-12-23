@@ -13,6 +13,7 @@
 }
 /* Quiet, or it reads as a heading with nothing under it. */
 .fleet-foot .set-link {
+  min-height: 32px;
   color: inherit;
   font-weight: 500;
 }

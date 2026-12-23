@@ -195,7 +195,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
         <Row
           leading={<ProviderIcon provider={model.provider} name={model.providerLabel} size={32} tile />}
           title="Model"
-          subtitle={bot.model ? undefined : "Team default"}
+          subtitle={bot.model ? undefined : "Global default"}
           value={models ? model.label : undefined}
           chevron={canManage}
           onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined}

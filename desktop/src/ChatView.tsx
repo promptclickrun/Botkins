@@ -1743,7 +1743,7 @@ function ChatViewBody({
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
-    context: context && context.limit > 0 ? { percent, open: openContext } : undefined,
+    context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent, open: openContext } : undefined,
     busy,
     compacting,
     compact: manageChat && ((context && context.limit > 0) || ownMain) ? compactNow : undefined,

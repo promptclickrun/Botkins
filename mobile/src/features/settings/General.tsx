@@ -148,7 +148,7 @@ export function ModelDefaults() {
       {!!bots.length && <View>
         <Label>By bot</Label>
         <Group>{bots.map(bot => <Row key={bot.id} title={bot.name} titleLines={0} leading={<BotAvatar bot={bot} size={36} still badge={false} />}
-          subtitle={bot.model ? describe(bot.model).label : choice ? `Team default · ${current.name}` : "Team default"} subtitleLines={0}
+          subtitle={bot.model ? describe(bot.model).label : choice ? `Global default · ${current.name}` : "Global default"} subtitleLines={0}
           chevron={editable} onPress={editable ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined} />)}</Group>
       </View>}
       {!!byTask.length && <View>

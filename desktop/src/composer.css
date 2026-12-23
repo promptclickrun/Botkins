@@ -155,6 +155,10 @@
   opacity: 0.64;
   pointer-events: none;
 }
+.composer-send-more {
+  width: 32px;
+  height: 32px;
+}
 /* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */
 .composer-attach > svg {
   translate: 0 1px;

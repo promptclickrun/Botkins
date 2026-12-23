@@ -85,6 +85,7 @@ try {
   await block.getByRole("button", { name: "Use Studio Mac", exact: true }).waitFor();
   await b.shot("2-b-settings-paired.png");
   // A wrong code says so.
+  await block.getByRole("button", { name: "Use an address and code", exact: true }).click();
   await block.getByLabel("Address of the other computer").fill("127.0.0.1:" + PORT);
   await block.getByLabel("Pairing code").fill("WRONGCODE234");
   await block.getByRole("button", { name: "Connect", exact: true }).click();

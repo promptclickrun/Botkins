@@ -239,17 +239,18 @@ test("the primary's Main points at the bot that needs the person", async (t) => 
   assert.deepEqual(opened, ["b"]);
 });
 
-test("Main shows three things at first, its own before the other bots, and the rest one tap away", async (t) => {
-  const own = ["one", "two", "three"].map((id) => chat(id, { botId: "a", unread: true }));
+test("Main folds its own things past three, and never another bot that waits", async (t) => {
+  const own = ["one", "two", "three", "four"].map((id) => chat(id, { botId: "a", unread: true }));
   const { FaceAttention } = load({ requests: [ask("q")], chats: own });
   const { root, unmount } = await mount(el(FaceAttention, { bot: bots[0], mainId: "main-a", openBot() {} }));
   t.after(unmount);
   const more = () => find(root.root, "Button").find((node) => /^Show /.test(node.props.title))!.props;
-  assert.equal(rows(root.root).length, 3);
-  assert.ok(!rows(root.root).some((row) => row.props.title === "Alfie needs you"));
-  assert.equal(more().title, "Show 1 more", "the bot that waits is counted");
+  assert.equal(rows(root.root).length, 4);
+  assert.deepEqual([rows(root.root).at(-1)!.props.title, rows(root.root).at(-1)!.props.subtitle], ["Alfie needs you", undefined], "in sight before anything is opened");
+  assert.equal(more().title, "Show 1 more", "its own fourth");
   await act(async () => more().onPress());
-  assert.deepEqual([rows(root.root).at(-1)!.props.title, rows(root.root).at(-1)!.props.subtitle], ["Alfie needs you", undefined]);
+  assert.equal(rows(root.root).length, 5);
+  assert.equal(rows(root.root).at(-1)!.props.title, "Alfie needs you");
 });
 
 test("a computer that is away lists its request as a row, with no answer to press", async (t) => {

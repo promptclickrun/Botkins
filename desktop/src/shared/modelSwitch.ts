@@ -18,7 +18,7 @@ export const isModelSwitch = (message: Switchable | undefined): message is Switc
   !!message?.modelSwitch?.from && !!message.modelSwitch.to;
 
 const SCOPES: Record<ModelSwitchScope, string> = {
-  chat: "This chat", bot: "Bot default", lead: "Lead's default", global: "Team default", routines: "Routines default", kept: "Kept by this chat",
+  chat: "This chat", bot: "Bot default", lead: "Lead's default", global: "Global default", routines: "Routines default", kept: "Kept by this chat",
 };
 
 /** Under the line, quietly: where the new model comes from, and when it starts if a reply was under way. */

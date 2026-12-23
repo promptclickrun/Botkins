@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { CalendarClock, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
+import { CalendarClock, Check, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
 import { formatFeedWork, formatWorkingDuration } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { IconStack, WorkSteps } from "./ChatActivity";
@@ -185,10 +185,10 @@ export function ActivityPage({
                     tabIndex={r.id === tabRow ? 0 : -1}
                     onClick={() => open(r.id, false)}
                   >
-                    <i className={"work-dot " + tone} aria-hidden="true" />
+                    {kind === "Completed" ? <Check size={14} className="work-check" aria-hidden="true" /> : <i className={"work-dot " + tone} aria-hidden="true" />}
                     <span className="row-main">
                       <span className="row-title">{r.title}</span>
-                      {/* The dot says Completed, so only a screen reader hears the word. */}
+                      {/* The check says Completed, so only a screen reader hears the word. */}
                       {kind === "Completed" && <span className="visually-hidden">Completed</span>}
                       {(kind !== "Completed" || about.length > 0) && (
                         <span className="row-sub">

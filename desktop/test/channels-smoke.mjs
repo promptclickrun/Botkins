@@ -116,7 +116,7 @@ try {
   await expect(form.getByRole("status")).toContainText("Choose who leads it now");
   await shot("2-new-channel-needs-lead");
   await form.getByRole("combobox", { name: /^Lead/ }).selectOption({ label: "Chirp" });
-  await form.getByRole("button", { name: "Connect a GitHub repository" }).click();
+  await form.getByRole("button", { name: "Advanced" }).click();
   await expect(form.getByLabel("GitHub repository")).toBeVisible();
   await expect(create).toBeEnabled();
   await create.click();

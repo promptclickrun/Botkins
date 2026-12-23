@@ -113,6 +113,15 @@ export default function GithubSettings() {
     }
   };
 
+  const handleRefresh = async () => {
+    setBusy(true);
+    try {
+      await load(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleUnbind = (installationId: number, label: string) => {
     Alert.alert(
       `Disconnect ${label}?`,
@@ -183,6 +192,7 @@ export default function GithubSettings() {
   };
 
   const connection = loading && !status ? "Checking…" : !status?.relayConnected ? "Offline" : hasInstallations ? "Connected" : "Not installed";
+  const offline = !loading && !status?.relayConnected;
   const repos = status?.repos ?? [];
   const fallbackOn = Boolean(status?.relayUserTokenFallback);
   // On, it sends a token off the computer: it stays in sight. Off, it waits under More.
@@ -202,6 +212,7 @@ export default function GithubSettings() {
       <View style={{ gap: space.md }}>
         <Group>
           <Row title="Connection" subtitle={`Mention @${appSlug} on an issue or pull request to call a bot.`} subtitleLines={3} value={connection} />
+          {offline && <Row title={busy ? "Checking…" : "Check again"} disabled={busy || !online} onPress={() => void handleRefresh()} />}
           {fallbackOn && fallback}
         </Group>
         {hasInstallations ? (
@@ -311,6 +322,7 @@ export default function GithubSettings() {
             subtitle={status?.lastDelivery ? `${status.lastDelivery.event} · ${status.lastDelivery.repository}` : undefined}
             value={formatShortTime(status?.lastDelivery?.receivedAt)}
           />
+          {!offline && <Row title={busy ? "Refreshing…" : "Refresh"} disabled={busy || !online} onPress={() => void handleRefresh()} />}
           {!fallbackOn && fallback}
         </Group>
       </More>

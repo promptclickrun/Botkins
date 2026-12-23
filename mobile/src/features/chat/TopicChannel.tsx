@@ -264,7 +264,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
         {!made.branches && <Button wide wrapLabel variant="secondary" size="lg" title="Open channel" disabled={busy} onPress={() => show(made.id)} />}
       </Footer>}>
       <T variant="subhead" color="ink2" accessibilityLiveRegion="polite">{busy ? "Connecting " + repository.trim() + "…"
-        : "Its repository isn’t connected yet. You can finish that now or later, in Settings on the channel’s page."}</T>
+        : "Its repository isn’t connected yet. You can finish that now or later, under Settings and Advanced on the channel’s page."}</T>
       <RepoField channelId={made.id} value={repository} change={(value) => { setRepository(value); setMade({ id: made.id }); }} branches={made.branches} busy={busy}
         follow={(branch) => void run(({ isCurrent }) => connect(made.id, isCurrent, branch))} />
       <Wrong>{error}</Wrong>
@@ -276,7 +276,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
     unavailable ? "Channel settings are unavailable. Check your connection and access to these bots." :
     missing ? "A bot is unavailable. Open Bots to choose a replacement." :
     needsLead ? NO_LEAD :
-    multi ? LEAD_HINT : lead ? "" : "Choose one or more bots.";
+    multi ? LEAD_HINT : lead ? lead.name + " will answer in this channel." : "Choose one or more bots.";
   const Fold = advanced ? ChevronUp : ChevronDown;
   return (
     <Sheet title={channel ? "Edit channel" : "New channel"} footer={<Footer title={channel ? "Save changes" : "Create channel"} disabled={!ready} busy={busy}
@@ -300,8 +300,8 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
         {!!help && <T variant="footnote" color={needsLead && !missing ? "danger" : "muted"} style={{ paddingHorizontal: space.xs }} accessibilityLiveRegion="polite">{help}</T>}
       </View>}
       {canAttach && <View style={{ gap: space.md }}>
-        <Tap onPress={() => setAdvanced(!advanced)} feel="select" sink={1} hitSlop={0} accessibilityLabel="Connect a GitHub repository" accessibilityState={{ expanded: advanced }}>
-          <Group><Row title="Connect a GitHub repository" trailing={<Fold size={20} color={colors.muted} />} /></Group>
+        <Tap onPress={() => setAdvanced(!advanced)} feel="select" sink={1} hitSlop={0} accessibilityLabel="Advanced" accessibilityState={{ expanded: advanced }}>
+          <Group><Row title="Advanced" subtitle="GitHub repository" trailing={<Fold size={20} color={colors.muted} />} /></Group>
         </Tap>
         {advanced && <RepoField channelId={team.ids[0] ?? ""} value={repository} change={setRepository} busy={busy} />}
       </View>}

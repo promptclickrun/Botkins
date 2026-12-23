@@ -265,7 +265,7 @@ function Shared({ state, channel, project, tab, actions, back, openChat, openTas
     {/* Connected, it stands open: a paused sync is never folded away. */}
     {shared && (project.repo ? <ChannelRepo channelId={channel.id} repo={project.repo} lead={channel.leadId && nameOf(channel.leadId)} openChat={openChat} />
       : <details className="channel-advanced">
-        <summary>GitHub repository<ChevronRight size={15} aria-hidden="true" /></summary>
+        <summary>Advanced<ChevronRight size={15} aria-hidden="true" /></summary>
         <ChannelRepo channelId={channel.id} openChat={openChat} />
       </details>)}
     {shared && <ChannelHistory channelId={channel.id} nameOf={nameOf} stamp={JSON.stringify([project.name, project.description, project.brief?.updatedAt, project.goals?.map((g) => g.updatedAt), channel.botIds, channel.leadId])} />}

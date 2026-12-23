@@ -82,9 +82,9 @@ try {
   const sheet = page.getByRole("dialog", { name: "Model" }); // under the model button
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
-  await expect(sheet).toContainText("Team default");
+  await expect(sheet.locator(".mp-card")).toContainText("Global default");
   await expect(sheet.getByRole("option", { name: /Gemini 3 Pro/ })).toHaveAttribute("aria-selected", "true");
-  assert.equal(await sheet.getByRole("button", { name: /^(Bot default|Default model)$/ }).count(), 0, "one target per sheet");
+  assert.equal(await sheet.getByRole("button", { name: /^(Bot|Global) default$/ }).count(), 0, "one target per sheet");
   await expect(sheet).not.toContainText(/% of .* left/);
   // The title and the model's card sit at the top; the rest is for the list.
   assert.ok(await sheet.evaluate((el) => el.querySelector(".mp-card").getBoundingClientRect().top - el.getBoundingClientRect().top < 80));

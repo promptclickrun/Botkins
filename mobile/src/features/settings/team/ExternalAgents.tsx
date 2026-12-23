@@ -1,7 +1,7 @@
 // Settings › Team › External agents (Design A · 02 Directory, Templates, Revoked agents).
 // Owner-device-only; gated on "external-agents-v1" for older hosts.
 import { router } from "expo-router";
-import { Bot, Check, Pencil, Plus, Trash2 } from "lucide-react-native";
+import { Bot, Check, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
@@ -125,6 +125,7 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
   return (
     <Page
       title="External agents"
+      actions={<IconButton icon={RefreshCw} label="Refresh external agents" disabled={!online || loading} onPress={load} />}
       onRefresh={load}
     >
       {!!error && (

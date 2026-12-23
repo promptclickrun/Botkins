@@ -84,7 +84,7 @@ export function DeviceSimulatorsSection({
                   <Smartphone size={14} aria-hidden="true" />
                   <strong>This computer</strong>
                 </span>
-                <button type="button" className="ghost-btn" aria-label="Check again" title="Check again" onClick={() => void refresh(true)} disabled={busy || installing}>
+                <button type="button" className="int-icon" aria-label="Check again" title="Check again" onClick={() => void refresh(true)} disabled={busy || installing}>
                   <RefreshCw size={14} aria-hidden="true" />
                 </button>
               </div>

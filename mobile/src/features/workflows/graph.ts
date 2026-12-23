@@ -46,7 +46,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerKind, string> = {
   routine: "Another flow finishes",
   webhook: "A webhook call",
   github: "GitHub activity",
-  channel: "Channel message",
+  channel: "A message in another app",
   geofence: "Place arrival or exit",
 };
 

@@ -294,7 +294,7 @@ export function RecipeDetailView({
 
   const handleUninstall = async () => {
     if (!preview || typeof api["market.recipeUninstall"] !== "function") return;
-    if ((await dialogs.ask({ title: `Remove “${preview.title}”?`, body: "Cards already sent can no longer start its linked flow.", confirm: "Remove recipe", danger: true })) === null) return;
+    if ((await dialogs.ask({ title: `Remove “${preview.title}”${remote ? ` from ${hostLabel}` : ""}?`, body: "Cards already sent can no longer start its linked flow.", confirm: "Remove recipe", danger: true })) === null) return;
     setBusy(true);
     setError("");
     setStatusNote("");

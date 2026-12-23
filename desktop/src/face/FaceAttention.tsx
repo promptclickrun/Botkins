@@ -28,7 +28,7 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   approval: ShieldCheck, question: CircleHelp, form: CircleHelp, secure: KeyRound, card: CircleHelp, connection: Plug, review: SquareCheck,
   workflow: Workflow, failure: CircleAlert, answer: MessageCircle, update: Newspaper,
 };
-/** Rows shown before "Show more": this bot's own first, then the other bots. */
+/** This bot's own rows shown before "Show more". The other bots that wait are always shown. */
 const FIRST = 3;
 
 export type FaceAttentionProps = {
@@ -86,19 +86,17 @@ export function FaceAttention({ state, bot, items, dismissed = [], dismissals, c
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-wait="${CSS.escape(item.key)}"] .face-wait-head`)?.focus());
   }, [target?.n]);
   if (!items.length && !others.length && !dismissed.length) return null;
-  const total = items.length + others.length;
   const shown = all ? items : items.slice(0, FIRST);
-  const shownOthers = all ? others : others.slice(0, FIRST - shown.length);
-  const more = total - shown.length - shownOthers.length;
+  const more = items.length - shown.length;
   return (
     <section ref={list} className="face-attention face-roles" aria-label="Waiting for you" style={faceVars(colors)} onFocus={() => { held.current = true; }}
       onBlur={(event) => { if (event.relatedTarget) held.current = false; }}>
-      {total > 0 && <ul>
+      {shown.length + others.length > 0 && <ul>
         {shown.map((item) => (
           <Row key={item.key} item={item} state={state} bot={state.bots.find((b) => b.id === item.botId) ?? bot} open={open === item.key}
             toggle={() => setOpen(open === item.key ? undefined : item.key)} openThread={openThread} openTask={openTask} openFlow={openFlow} fail={fail} dismissals={dismissals} />
         ))}
-        {shownOthers.map(({ bot: other, count }) => (
+        {others.map(({ bot: other, count }) => (
           <li key={other.id} className="face-wait">
             <div className="face-wait-top">
               <button type="button" className="face-wait-head" onClick={() => openBot?.(other)}>
@@ -110,7 +108,7 @@ export function FaceAttention({ state, bot, items, dismissed = [], dismissals, c
           </li>
         ))}
       </ul>}
-      {(more > 0 || all && total > FIRST) && (
+      {(more > 0 || all && items.length > FIRST) && (
         <button type="button" className="face-wait-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${more} more`}</button>
       )}
       <Dismissed items={dismissed} by={dismissals} />

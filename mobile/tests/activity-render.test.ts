@@ -237,7 +237,7 @@ test("after the reply, the work the turn started is counted per turn and is a ro
   const rows = screen.root.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("work-row-") && node.type === ("Tap" as never));
   assert.deepEqual(rows.map((row) => row.props.testID), ["work-row-glory", "work-row-pip", "work-row-build", "work-row-lint"]);
   assert.equal(rows[1].props.style.marginLeft, 14, "a worker started by a worker sits under it");
-  assert.match(rows[0].props.accessibilityLabel, /Glory, Agent, needs you, Waiting for your approval/);
+  assert.match(rows[0].props.accessibilityLabel, /Glory, Helper, needs you, Waiting for your approval/);
   assert.match(rows[3].props.accessibilityLabel, /npm run lint, Background command, failed/);
   for (const row of [rows[0], rows[2]]) await act(async () => row.props.onPress());
   assert.deepEqual(pushed, [{ worker: "glory" }, { command: "build", chatId: "c6", runId: "r" }], "a worker opens its history; a command its output and Stop");

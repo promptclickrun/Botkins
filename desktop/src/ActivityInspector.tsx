@@ -324,7 +324,7 @@ function Detail({ row, run, files, onCrew }: { row: Row; run: Run; files?: ChatF
       {onCrew && classifyStep(step) === "helper" && run.agents?.some((agent) => agent.id === step.id) && (
         <button type="button" className="secondary insp-open-crew" onClick={() => onCrew(step.id)}>
           <Users size={13} aria-hidden="true" />
-          Open agent
+          Open helper
         </button>
       )}
       {chapter.thought && (
@@ -380,7 +380,7 @@ function useStop(chatId: string, botName: string) {
     const yes = await ask({
       title: command ? "Stop this process?" : "Stop " + member.name + "?",
       body: command ? member.name + " stops now. " + botName + " isn't told why." : "It stops where it is, and " + botName + " gets what it found so far.",
-      confirm: command ? "Stop process" : "Stop agent",
+      confirm: command ? "Stop process" : "Stop helper",
       danger: true,
     });
     if (yes === null) return;
@@ -407,7 +407,7 @@ export function CrewPanel({ run, chatId, botName, botFace, target, canStop }: { 
     if (target?.select) setPicked(target.select);
   }, [target?.seq]);
   const { stop, node, error, stopping } = useStop(chatId, botName);
-  if (!crew) return <p className="insp-empty">No agents or background commands in this turn.</p>;
+  if (!crew) return <p className="insp-empty">No helpers or background commands in this turn.</p>;
   const members = crew.members;
   const member = members.find((m) => m.id === picked) ?? members.find((m) => isLive(m.status)) ?? members[0];
   const index = members.indexOf(member);
@@ -472,7 +472,7 @@ export function CrewPanel({ run, chatId, botName, botFace, target, canStop }: { 
           {member.stoppable && canStop && (
             <button type="button" className="secondary danger" disabled={stopping === member.id} onClick={() => void stop(member)}>
               <Square size={12} aria-hidden="true" />
-              {stopping === member.id ? "Stopping…" : member.kind === "command" ? "Stop process" : "Stop agent"}
+              {stopping === member.id ? "Stopping…" : member.kind === "command" ? "Stop process" : "Stop helper"}
             </button>
           )}
         </div>
@@ -503,7 +503,7 @@ function HelperView({ run, member, index, botName, botFace, now }: { run: Run; m
   return (
     <>
       <MemberHead member={member} face={<MemberFace member={member} index={index} size={24} />} now={now} />
-      <p className="crew-sub">Agent of {botName} · started at {clock(member.started - run.time)}</p>
+      <p className="crew-sub">Helper of {botName} · started at {clock(member.started - run.time)}</p>
       {asked && (
         <div className="crew-said">
           <span className="crew-said-who">{botFace}{botName} asked</span>
@@ -644,7 +644,7 @@ type CrewCardProps = {
 };
 
 /**
- * The crew in the chat. Folded, it is one still line ("2 agents · 1 command · 2 working") with a
+ * The crew in the chat. Folded, it is one still line ("2 helpers · 1 command · 2 working") with a
  * mark per member, and it draws again only when that line or a mark changes. Open, a row per
  * member: its name, what it is doing or came back with, its steps and time. A row opens it in the Agents tab.
  */
@@ -686,7 +686,7 @@ function CrewRows({ run, openMember, botName, canStop }: { run: Run; openMember:
         const meta = member.kind === "helper" ? member.steps + (member.steps === 1 ? " step" : " steps") + " · " + elapsed : (running ? "running · " : statusWord(member.status).toLowerCase() + " · ") + elapsed;
         return (
           <div key={member.id} className={"crew-row" + (running ? " running" : "")}>
-            <button type="button" className="crew-row-main" onClick={() => openMember(run.id, member.id)} aria-label={member.name + ", " + statusWord(member.status) + (member.kind === "command" ? ". Open command" : ". Open agent")}>
+            <button type="button" className="crew-row-main" onClick={() => openMember(run.id, member.id)} aria-label={member.name + ", " + statusWord(member.status) + (member.kind === "command" ? ". Open command" : ". Open helper")}>
               <MemberFace member={member} index={i} />
               <span className="crew-row-body">
                 <span className={"crew-row-name" + (member.kind === "command" ? " mono" : "")}>

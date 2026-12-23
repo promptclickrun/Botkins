@@ -125,7 +125,7 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
       {made ? (
         <form method="dialog" onSubmit={(e) => { e.preventDefault(); void connect(made.id, repository.trim()); }}>
           <h2>{draft.title.trim()} is ready</h2>
-          <p className="channel-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, in Settings on the channel’s page."}</p>
+          <p className="channel-hint" role="status">{busy ? "Connecting " + repository.trim() + "…" : "Its repository isn’t connected yet. You can finish that now or later, under Settings and Advanced on the channel’s page."}</p>
           <AttachRepo channelId={made.id} value={repository} change={(value) => { setRepository(value); setMade({ id: made.id }); }} branches={made.branches} busy={busy}
             follow={(branch) => void connect(made.id, repository.trim(), branch)} />
           {refused && <p className="channel-hint bad" role="alert">{refused}</p>}
@@ -180,11 +180,11 @@ export function ChannelForm({ state, channel, active, close, created }: Props) {
           <p className={"channel-hint" + (picked.length && !lead ? " bad" : "")} role="status">
             {!picked.length ? "Choose one or more bots."
               : !lead ? "The Lead is no longer in this channel. Choose who leads it now."
-              : picked.length > 1 ? "The Lead answers when it’s unclear who should." : ""}
+              : picked.length > 1 ? "The Lead answers when it’s unclear who should." : nameOf(lead) + " will answer in this channel."}
           </p>
           {!channel && work && (
             <div className="channel-advanced">
-              <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><ChevronRight size={15} aria-hidden="true" />Connect a GitHub repository</button>
+              <button type="button" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><ChevronRight size={15} aria-hidden="true" />Advanced</button>
               {advanced && <AttachRepo channelId={first?.id ?? ""} value={repository} change={setRepository} busy={busy} />}
             </div>
           )}

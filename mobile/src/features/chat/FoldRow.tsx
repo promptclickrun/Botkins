@@ -181,7 +181,7 @@ export function WorkerLine({ chatId, runId, row }: { chatId: string; runId: stri
     else router.push(row.kind === "helper" ? helperSheet(chatId, runId, row.id) : commandSheet(chatId, runId, row.id));
   };
   const status = { running: "running", waiting: "needs you", done: "done", failed: "failed", stopped: "stopped" }[row.status];
-  const kind = row.kind === "command" ? "Background command" : row.depth ? "Started by another agent" : "Agent";
+  const kind = row.kind === "command" ? "Background command" : row.depth ? "Started by another helper" : "Helper";
   return (
     <Tap
       testID={"work-row-" + row.id}

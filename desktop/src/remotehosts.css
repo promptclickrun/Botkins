@@ -98,6 +98,7 @@
 }
 .host-form-more {
   justify-self: start;
+  min-height: 32px;
 }
 .host-team {
   display: grid;

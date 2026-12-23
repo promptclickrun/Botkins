@@ -476,6 +476,10 @@
 .work-page .work-row .work-dot {
   margin: 0 4px 0 2px;
 }
+.work-page .work-row .work-check {
+  flex: none;
+  color: var(--success);
+}
 .work-page .work-row time {
   flex: none;
   font-size: calc(13px * var(--text-scale));

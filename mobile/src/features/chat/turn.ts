@@ -294,7 +294,7 @@ const WORDS: Record<string, [string, string]> = {
   web: ["Searched the web", "Searched the web %d times"],
   "web-page": ["Read a web page", "Read %d web pages"],
   ask: ["Asked you a question", "Asked you %d questions"],
-  helper: ["Started an agent", "Started %d agents"],
+  helper: ["Started a helper", "Started %d helpers"],
   plan: ["Updated the plan", "Updated the plan"],
   skill: ["Used a skill", "Used %d skills"],
   card: ["Made a card", "Made %d cards"],

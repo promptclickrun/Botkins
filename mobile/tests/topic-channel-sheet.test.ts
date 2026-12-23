@@ -171,7 +171,7 @@ test("a repository that needs a branch, or can't be reached, never makes the cha
   const root = view.root.root;
   await input(root.findByProps({ label: "Topic" }), "Site");
   await input(root.findByProps({ label: "Description" }), "Build it");
-  await press(root.findAllByProps({ accessibilityLabel: "Connect a GitHub repository" })[0]);
+  await press(root.findAllByProps({ accessibilityLabel: "Advanced" })[0]);
   await act(async () => root.findByType("RepoField" as never).props.change("acme/site"));
   await press(root.findByProps({ title: "Create channel" }));
   assert.deepEqual(ctx.calls, [["create", ["Pip"], "Site", "Build it"], ["attach", "saved", "acme/site", undefined]]);

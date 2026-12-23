@@ -310,7 +310,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
                 </div>
               )}
               {detail === undefined && !failed && <LoadingGrid label="Loading" />}
-              {detail === null && <p className="worker-ended stopped" role="status">This agent’s record is gone.</p>}
+              {detail === null && <p className="worker-ended stopped" role="status">This helper’s record is gone.</p>}
               {tools ? (
                 <section aria-label="Tool calls">
                   <button type="button" className="cw-crumb cw-back" onClick={() => setTools(false)}>
@@ -327,7 +327,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
                 <>
                   {items.map(draw)}
                   {requests.map((request) => <div className="worker-request" key={request.id}><RequestPanel req={request} count={1} bot={row.label} /></div>)}
-                  {detail && !items.length && !working && <p className="worker-ended stopped" role="status">Nothing was recorded for this agent.</p>}
+                  {detail && !items.length && !working && <p className="worker-ended stopped" role="status">Nothing was recorded for this helper.</p>}
                 </>
               )}
             </div>
