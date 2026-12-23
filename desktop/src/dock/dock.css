@@ -52,6 +52,9 @@ html[data-window="dock"] #root {
   outline: 2px solid var(--face-focus);
   outline-offset: 2px;
 }
+html:not([data-keys]) .dock-stage :focus-visible {
+  outline-color: transparent;
+}
 /* No margin either: a page's rules for its sections (style.css) would push the words off their glass. */
 .dock-stage [data-piece] {
   position: absolute;

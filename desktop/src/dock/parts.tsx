@@ -357,6 +357,27 @@ export function useEscape(dock: Dock) {
   }, []);
 }
 
+/**
+ * The focus ring shows once a key was pressed here, and goes when another app comes to the front. A Mac
+ * gives a new window's first button the focus by itself, and a dock at rest would wear a ring for no one.
+ */
+export function useRing() {
+  useEffect(() => {
+    const keys = document.documentElement.dataset;
+    const show = () => void (keys.keys = "");
+    const hide = () => void delete keys.keys;
+    window.addEventListener("keydown", show, true);
+    window.addEventListener("pointerdown", hide, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("keydown", show, true);
+      window.removeEventListener("pointerdown", hide, true);
+      window.removeEventListener("blur", hide);
+      hide();
+    };
+  }, []);
+}
+
 /** Tells the shell when the pointer leaves the glass for the clear room round it, where clicks belong to the app behind. */
 export function useHits(at: Dock["at"]) {
   const last = useRef<boolean | undefined>(undefined);

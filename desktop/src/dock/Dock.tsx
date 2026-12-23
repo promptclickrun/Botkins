@@ -9,7 +9,7 @@ import type { WindowState } from "../hotState";
 import Composer from "./Composer";
 import Droplet from "./Droplet";
 import { type At, rosterOf, useDock } from "./model";
-import { useEscape, useHits } from "./parts";
+import { useEscape, useHits, useRing } from "./parts";
 import Roster from "./Roster";
 import "./dock.css";
 
@@ -19,6 +19,7 @@ export default function Dock() {
   const store = useWindowStore();
   const state = useWorkspace(store);
   const [at, setAt] = useState<DockState | null>(null);
+  useRing();
   useEffect(() => {
     void api.dockState().then(setAt).catch(() => {});
     return api.onDockState(setAt);

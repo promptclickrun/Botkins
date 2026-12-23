@@ -69,7 +69,18 @@ try {
   // ---- There, on top, and not in the way.
   const first = await until("the dock is shown", async () => ((await seen())?.visible ? seen() : null));
   assert.deepEqual([first.top, first.focused], [true, false]);
-  console.log("work area", JSON.stringify(first.area), "on", process.platform);
+  const asks = await dock.evaluate(() => ["prefers-reduced-transparency: reduce", "prefers-reduced-motion: reduce", "prefers-contrast: more"].filter((one) => matchMedia("(" + one + ")").matches));
+  console.log("work area", JSON.stringify(first.area), "on", process.platform, asks.length ? "with " + asks.join(", ") : "", await dock.evaluate(() => (document.querySelector(".dock-stage[data-plain]") ? "without WebGL" : "")));
+  // A Mac focuses a new window's first button by itself. No one is using the keyboard, so there is no ring.
+  await dock.evaluate(() => document.querySelector(".dock-drop").focus());
+  const ring = () => dock.evaluate(() => getComputedStyle(document.activeElement).outlineColor);
+  assert.equal(await ring(), "rgba(0, 0, 0, 0)", "a ring round a dock no one is using");
+  // Some machines that run this ask for less transparency. The pictures show the glass.
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const { debugger: tools } = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes("mode=dock")).webContents;
+    tools.attach();
+    await tools.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "no-preference" }] });
+  });
 
   // ---- Every style stands where each place says, wholly on the screen, and opens without moving.
   for (const style of DOCK_STYLES) for (const place of DOCK_PLACES) {
@@ -78,6 +89,7 @@ try {
     await until(style + " stands at " + place, async () => { const at = await glass(); return at.right && near(at, want); });
     assert.ok(want.x >= first.area.x + DOCK_EDGE && want.y >= first.area.y + DOCK_EDGE);
     if (place !== "top") continue;
+    await wait(400);
     await shot(style + "-rest");
     await dock.getByRole("button", { name: /^Gordie/ }).first().click();
     if (style === "droplet") await dock.getByRole("button", { name: "Message", exact: true }).click();
@@ -90,6 +102,8 @@ try {
     await shot(style + "-open");
     await dock.keyboard.press("Escape");
     await until(style + " is back at rest", async () => !(await state()).open && (await glass()).right && near(await glass(), want));
+    // The keyboard was used, so the focus that came back is seen.
+    if (style === "droplet") assert.notEqual(await ring(), "rgba(0, 0, 0, 0)");
   }
 
   // ---- A drag follows the pointer. The pointer is the test's; the window is the system's.
