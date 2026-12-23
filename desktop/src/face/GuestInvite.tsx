@@ -6,6 +6,7 @@ import {
   GUEST_ACCESS, GUEST_DAY, GUEST_DAYS, GUEST_EXPIRY, GUEST_NAME_MAX, GUEST_RENEW, guestLinkDetail, guestLinkName, guestMembers, previewCounts,
   type GuestAccess, type GuestLink, type GuestLinks, type GuestPreview, type MadeGuestLink,
 } from "../shared/guests";
+import { useAsk } from "../Pages";
 import "./guests.css";
 
 const said = (error: unknown) =>
@@ -107,6 +108,11 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
     setName("");
     return { made };
   });
+  const dialogs = useAsk();
+  const turnOff = async (link: GuestLink) => {
+    if (await dialogs.ask({ title: "Turn off this link?", body: "Everyone who uses it loses access to this channel right away.", confirm: "Turn off", danger: true }))
+      await run(link.id, async () => void (await api.turnOffGuestLink(channel.id, link.id)));
+  };
   const edit = (link: GuestLink) => {
     setName(link.name);
     setAccess(link.access);
@@ -134,7 +140,7 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
   const back = place === "preview" ? () => go(from) : (place === "new" || editing || renewing || made) && list.links.length ? () => go("list") : undefined;
 
   // Shown over everything by showModal, and still inside the page, whose type and color it wears.
-  return (
+  return (<>
     <dialog ref={dialog} className="guest-dialog" aria-labelledby="guest-title" onCancel={(e) => { e.preventDefault(); if (!busy) close(); }}>
       <div className="guest-top">
         {back && <button type="button" className="guest-back" aria-label="Back" disabled={!!busy} onClick={back}><ChevronLeft size={18} aria-hidden="true" /></button>}
@@ -156,7 +162,7 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
                 </div>
                 <button type="button" className="guest-quiet" disabled={!!busy || !list.ready} aria-label={(link.state === "on" && link.waiting ? "Get the link for " : "Make a new link for ") + guestLinkName(link)} onClick={() => fromRow(link)}>{link.state === "on" && link.waiting ? "Get link" : "New link"}</button>
                 {link.state === "on" && <button type="button" className="guest-quiet" disabled={!!busy} aria-label={"Edit " + guestLinkName(link)} onClick={() => edit(link)}>Edit</button>}
-                {link.state === "on" && <button type="button" className="guest-off" disabled={!!busy} aria-label={"Turn off " + guestLinkName(link)} onClick={() => void run(link.id, async () => void (await api.turnOffGuestLink(channel.id, link.id)))}>{busy === link.id ? "Turning off…" : "Turn off"}</button>}
+                {link.state === "on" && <button type="button" className="guest-off" disabled={!!busy} aria-label={"Turn off " + guestLinkName(link)} onClick={() => void turnOff(link)}>{busy === link.id ? "Turning off…" : "Turn off"}</button>}
               </li>
             ))}
           </ul>
@@ -193,7 +199,8 @@ export function GuestDialog({ channel, list, close }: { channel: { id: string; n
         {(place === "new" || editing) && <button type="submit" form="guest-form" className="face-pill" data-primary="" disabled={!!busy || (!editing && !list.ready)}>{busy ? "Saving…" : editing ? "Save" : "Make link"}</button>}
       </div>
     </dialog>
-  );
+    {dialogs.node}
+  </>);
 }
 
 function Made({ made, channel }: { made: MadeGuestLink; channel: string }) {

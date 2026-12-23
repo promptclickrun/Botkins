@@ -1,8 +1,8 @@
 // The command palette (⌘K / Ctrl+K, or Search on the menu): one field that finds
-// bots, threads, messages, projects, routines, places and Settings, and "@bot prompt" starts a
+// bots, threads, messages, channels, flows, places and Settings, and "@bot prompt" starts a
 // thread with that bot at once. The plain logic is shared/commandPalette.ts.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search, Settings2, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search, Settings2, SquarePen, type LucideIcon } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { KIND_TITLES, paletteResults, quickThread, type PaletteItem, type PaletteKind, type PaletteSource } from "./shared/commandPalette";
 import type { Bot } from "./types";
@@ -83,7 +83,7 @@ export default function CommandPalette({
   }
 
   const botOf = (id: string) => bots.find((b) => b.id === id);
-  let lastKind: PaletteKind | "" = quick ? "bot" : "";
+  let lastHead = quick ? KIND_TITLES.bot : "";
   return (
     <dialog
       ref={dialog}
@@ -100,7 +100,7 @@ export default function CommandPalette({
           ref={field}
           value={query}
           placeholder={canStart ? "Search, or @bot to start a thread" : "Search"}
-          aria-label="Search bots, threads, messages, projects and settings"
+          aria-label="Search bots, threads, messages, channels and settings"
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
@@ -143,9 +143,10 @@ export default function CommandPalette({
         )}
         {items.map((item, i) => {
           const index = i + (quick ? 1 : 0);
-          const head = item.kind !== lastKind ? KIND_TITLES[item.kind] : "";
-          lastKind = item.kind;
-          const Icon = ICONS[item.kind];
+          const group = item.group ?? KIND_TITLES[item.kind];
+          const head = group !== lastHead ? group : "";
+          lastHead = group;
+          const Icon = item.group === "Start" ? SquarePen : ICONS[item.kind];
           const bot = item.kind === "bot" ? botOf(item.target) : undefined;
           return (
             <li key={item.key} role="presentation" className="palette-item">

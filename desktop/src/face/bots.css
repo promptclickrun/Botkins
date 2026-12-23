@@ -29,6 +29,11 @@
 .bots-group + .bots-group {
   margin-top: 28px;
 }
+/* With no headings the primary and the rest are one list. */
+.bots-group[data-plain] + .bots-group[data-plain] {
+  margin-top: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
 .bots-group > h2 {
   display: flex;
   align-items: center;
@@ -139,6 +144,17 @@
   display: flex;
   flex: none;
   gap: 6px;
+}
+/* Flat at rest, so the eye lands on the bots. The surface comes with the pointer or the focus. */
+.bots-manage:not(:hover, :focus-visible),
+.bots-tools .face-round:not(:hover, :focus-visible) {
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.bots-manage:not(:hover, :focus-visible) {
+  color: var(--muted);
 }
 .bots-tools .face-round:disabled {
   opacity: .35;

@@ -33,10 +33,16 @@ test("a match is ranked: start of the text, start of a word, anywhere", () => {
   assert.equal(matchScore("anything", "  "), 0);
 });
 
-test("an empty query offers the latest threads, then the places", () => {
+test("an empty query offers the latest threads, what can be started, then the places", () => {
+  const starts = paletteResults("", { ...source, start: [{ id: "new-chat", title: "New chat" }] });
+  assert.deepEqual(starts.map((i) => i.key), ["thread:c2", "thread:c1", "place:new-chat", "place:Chats", "place:Work", "place:All"]);
+  assert.deepEqual(starts.map((i) => i.group).filter(Boolean), ["Start"], "what starts something has its own heading");
+  assert.deepEqual(paletteResults("new", { ...source, start: [{ id: "new-chat", title: "New chat" }] }).map((i) => i.key), ["place:new-chat"]);
   const items = paletteResults("", source);
   assert.deepEqual(items.map((i) => i.key), ["thread:c2", "thread:c1", "place:Chats", "place:Work", "place:All"]);
   assert.equal(items[0].detail, "Gordie", "a thread names its bot");
+  const [main] = paletteResults("", { ...source, chats: [{ id: "m", title: "Main", botId: "g", time: 9, main: true }] });
+  assert.deepEqual([main.title, main.detail], ["Glory", "Main chat"], "a Main chat goes by its bot's name");
 });
 
 test("a query finds bots, threads, messages, projects, routines, places and settings in that order", () => {

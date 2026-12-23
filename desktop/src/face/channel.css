@@ -260,25 +260,6 @@
 .channel-state[data-tone="warn"] {
   box-shadow: inset 0 0 0 1.5px var(--warning, #b86b00);
 }
-.channel-empty {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  padding: 56px 16px;
-  text-align: center;
-}
-.channel-empty p {
-  max-width: 44ch;
-  margin: 0;
-  color: var(--ink-2);
-}
-.channel-empty .face-pill {
-  justify-self: center;
-}
-.channel-empty strong {
-  font: 720 calc(22px * var(--text-scale)) / 1.2 var(--face-display);
-}
-
 .channel-advanced > :is(button, summary) {
   all: unset;
   display: inline-flex;
@@ -288,7 +269,8 @@
   font: 620 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
   cursor: pointer;
 }
-.channel-advanced > button[aria-expanded="true"] svg {
+.channel-advanced > button[aria-expanded="true"] svg,
+.channel-advanced[open] > summary svg {
   rotate: 90deg;
 }
 .channel-repo-field {
@@ -400,14 +382,9 @@
   margin: 0;
   accent-color: var(--accent);
 }
-.channel-pick > span:not(.avatar) {
+.channel-pick > span:not(.bot-avatar) {
+  flex: 1;
   min-width: 0;
-}
-.channel-pick > em {
-  margin-right: auto;
-}
-.channel-pick:not(:has(em)) > input {
-  margin-left: auto;
 }
 .channel-hint {
   margin: 0;
@@ -489,6 +466,7 @@
 
 /* The parts a project always had (Projects, ProjectJobs, ProjectNotebook, ProjectSpaces), drawn as the rest of the
    page is: open lists under a heading, round controls at least 44px tall, and no boxes inside boxes. */
+.channel-panel > .channel-block,
 .channel-panel .page-section {
   margin: 0;
 }
@@ -508,6 +486,9 @@
   text-transform: none;
 }
 .channel-panel .card-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-left: auto;
 }
 .channel-panel .group,
@@ -552,6 +533,40 @@
   color: var(--ink);
   font: 600 calc(14px * var(--text-scale)) / 1.2 var(--face-display);
 }
+/* What is in a section starts at its heading's edge. */
+.channel-panel .textbutton {
+  margin-left: -10px;
+}
+.channel-panel .task-pipeline-picker {
+  gap: 8px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.channel-panel .task-pipeline-picker select {
+  font-weight: 600;
+}
+.channel-panel .pipeline-settings > .actionrow > button.textbutton {
+  margin-left: 0;
+  padding-left: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.channel-panel .actionrow > button.face-pill {
+  border: 0;
+  border-radius: 999px;
+}
+.channel-panel .edit-list > li,
+.channel-panel .set-row {
+  padding-inline: 0;
+}
+.channel-panel .inline-add {
+  margin: 0 0 8px;
+}
+.channel-panel .job-counts {
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}
 .channel-panel .icon-button {
   display: grid;
   place-items: center;
@@ -559,7 +574,7 @@
   min-height: 44px;
   border-radius: 50%;
 }
-.channel-panel :is(.inline-add input, .field input, .field select, .record-select, .nb-field input, .nb-field select, .nb-field textarea) {
+.channel-panel :is(.inline-add input, .field input, .field select, .record-select, .task-pipeline-picker select, .nb-field input, .nb-field select, .nb-field textarea) {
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);

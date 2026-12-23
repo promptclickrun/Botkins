@@ -114,7 +114,7 @@ async function escapeHome(what, most = 5) {
 /** Home from the menu, in two presses, from anywhere. */
 async function menuHome(what) {
   await (await front()).getByRole("button", { name: "Menu", exact: true }).click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Home", exact: true }).click();
   await expect(roster(), what + ": the menu leads Home").toBeVisible();
 }
 

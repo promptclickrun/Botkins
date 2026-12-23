@@ -119,9 +119,13 @@ await run((ws) => {
   await expect(bots.getByRole("button", { name: "Move Glory up" })).toBeDisabled();
   await bots.getByRole("button", { name: "Move Glory down" }).click();
   await expect.poll(() => names(bots)).toEqual(["Gordie", "Alfie", "Glory", "Proof", "Chirp", "Warren"]);
-  await bots.getByRole("button", { name: "Pin Warren" }).click();
+  const more = async (name, action) => {
+    await bots.getByRole("button", { name: "More for " + name }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: action, exact: true }).click();
+  };
+  await more("Warren", "Pin");
   await expect(bots.getByRole("region", { name: "Pinned" })).toContainText("Warren");
-  await bots.getByRole("button", { name: "Hide Chirp" }).click();
+  await more("Chirp", "Hide");
   await expect(bots.getByText("Hidden · 1")).toBeVisible();
   await shot(page, "bots-order");
   await bots.getByRole("button", { name: "Done" }).click();
@@ -135,7 +139,7 @@ await run((ws) => {
   await bots.getByRole("button", { name: "Manage Glory" }).click();
   const profile = page.getByRole("dialog", { name: /Glory/ });
   await expect(profile).toBeVisible();
-  await profile.getByRole("button", { name: /Glory’s space/ }).click();
+  await profile.getByRole("button", { name: "Bot page", exact: true }).click();
   const space = page.getByRole("region", { name: "Glory", exact: true });
   await expect(space.getByRole("heading", { name: "Glory", level: 1 })).toBeVisible();
   // Only groups with something in them, and no zero anywhere.
@@ -205,7 +209,8 @@ await run((ws) => {
   await expect(page.getByRole("region", { name: "Proof", exact: true })).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 640));
   await openBots(page).then((b) => b.getByRole("button", { name: "Manage Glory" }).click());
-  await profile.getByRole("button", { name: /Glory’s space/ }).click();
+  await profile.getByRole("button", { name: "Bot page", exact: true }).click();
+  await expect(space).toBeVisible();
   await shot(page, "bot-narrow");
   const wide = await page.evaluate(() => { const el = document.querySelector(".face-page-scroll"); return el.scrollWidth - el.clientWidth; });
   assert.equal(wide, 0, "nothing runs past a narrow window");
@@ -242,7 +247,7 @@ await run((ws) => { ws.bots = [makeBot(six[0])]; }, async (page) => {
   await expect(bots.getByRole("button", { name: "Edit order" })).toHaveCount(0);
   await shot(page, "bots-one");
   await bots.getByRole("button", { name: "Manage Gordie" }).click();
-  await page.getByRole("dialog", { name: /Gordie/ }).getByRole("button", { name: /Gordie’s space/ }).click();
+  await page.getByRole("dialog", { name: /Gordie/ }).getByRole("button", { name: "Bot page", exact: true }).click();
   await expect(page.getByText("Nothing here yet.")).toBeVisible();
 });
 

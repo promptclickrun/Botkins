@@ -2,7 +2,7 @@
 // Main chat, Manage its profile. The order changes only in Edit order, by drag or by button, and is the
 // person's own: no event moves a bot. Rules: shared/botSpace.ts.
 
-import { ArrowDown, ArrowUp, Ellipsis, Eye, EyeOff, FolderPlus, GripVertical, Pin, PinOff, Search, UserPlus } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, Eye, FolderPlus, GripVertical, Pin, Search, UserPlus } from "lucide-react";
 import { useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import { rosterOrder } from "../botRowOrder";
@@ -15,6 +15,10 @@ import type { FaceEntry } from "./FaceHome";
 import FacePage, { FaceAction } from "./FacePage";
 import "./bots.css";
 
+/** With fewer bots than this they are all in view, so there is nothing to search for. */
+const SEARCH_FROM = 6;
+/** What Edit order's ⋯ holds, out of the bot's whole menu. */
+const ARRANGE = ["Pin", "Unpin", "Move to section", "Make primary", "Hide"];
 const DRAG = "application/x-botkins-roster";
 
 export default function BotsPage({ state, actions, entry, open, manage }: {
@@ -39,6 +43,8 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
   const row = rowBots(state);
   const groups = rosterGroups(primary && !primary.hidden ? [primary, ...row.filter((b) => b.id !== primary.id)] : row, state.sections);
   const ordered = groups.flatMap((g) => g.bots);
+  // Primary and the rest need no headings. With pins or sections, each group has its name.
+  const named = groups.some((g) => g.id !== "primary" && g.id !== "rest");
   const ids = ordered.map((b) => b.id);
   const latest = useRef({ state, ordered });
   latest.current = { state, ordered };
@@ -89,11 +95,15 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
     },
   };
 
+  const arrange = (bot: Bot) => botMenuItems(state, bot, actions, dialogs.ask)
+    .filter((item) => item !== "separator" && ARRANGE.includes(item.label))
+    .map((item) => (item !== "separator" && item.label.endsWith("in") ? { ...item, run: () => act(pin(bot)) } : item));
   const line = (bot: Bot) => {
     const { colors, status, pose } = entry(bot);
     const up = editing ? stepInGroup(ids, groups, bot.id, -1) : null;
     const down = editing ? stepInGroup(ids, groups, bot.id, 1) : null;
     const isPrimary = bot.id === primary?.id;
+    const more = editing ? arrange(bot) : [];
     // Free and Asleep are the usual, so they go unsaid.
     const loud = status.tone !== "free" && status.tone !== "asleep";
     const context = (e: MouseEvent<HTMLElement>) => menu.show(e, bot.name, botMenuItems(state, bot, actions, dialogs.ask));
@@ -106,7 +116,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
             <strong>{bot.name}{bot.pinned && !isPrimary && <Pin size={13} aria-label="Pinned" />}</strong>
             <small>
               {loud && <i className={"bots-dot tone-" + status.tone} aria-hidden="true" />}
-              {[loud ? status.label : "", bot.role, state.remote?.unified ? bot.hostName : ""].filter(Boolean).join(" · ")}
+              {[loud ? status.label : "", isPrimary && !named ? "Primary" : "", bot.role, state.remote?.unified ? bot.hostName : ""].filter(Boolean).join(" · ")}
             </small>
           </span>
         </button>
@@ -115,9 +125,9 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
             {!isPrimary && !bot.hidden && <>
               <button type="button" className="face-round" aria-label={`Move ${bot.name} up`} title="Move up" disabled={!up} onClick={() => reorder(up, bot.name)}><ArrowUp size={17} aria-hidden="true" /></button>
               <button type="button" className="face-round" aria-label={`Move ${bot.name} down`} title="Move down" disabled={!down} onClick={() => reorder(down, bot.name)}><ArrowDown size={17} aria-hidden="true" /></button>
-              <button type="button" className="face-round" aria-label={`${bot.pinned ? "Unpin" : "Pin"} ${bot.name}`} title={bot.pinned ? "Unpin" : "Pin"} onClick={() => act(pin(bot))}>{bot.pinned ? <PinOff size={17} aria-hidden="true" /> : <Pin size={17} aria-hidden="true" />}</button>
+              {more.length > 0 && <button type="button" className="face-round" aria-label={`More for ${bot.name}`} title="More" aria-haspopup="menu" onClick={(e) => menu.show(e, bot.name, more)}><Ellipsis size={17} aria-hidden="true" /></button>}
             </>}
-            {!isPrimary && <button type="button" className="face-round" aria-label={`${bot.hidden ? "Show" : "Hide"} ${bot.name}`} title={bot.hidden ? "Show" : "Hide"} onClick={() => act(window.botkins.setBotFlags(bot.id, { hidden: !bot.hidden }))}>{bot.hidden ? <Eye size={17} aria-hidden="true" /> : <EyeOff size={17} aria-hidden="true" />}</button>}
+            {bot.hidden && <button type="button" className="face-round" aria-label={`Show ${bot.name}`} title="Show" onClick={() => act(window.botkins.setBotFlags(bot.id, { hidden: false }))}><Eye size={17} aria-hidden="true" /></button>}
           </span>
         ) : (
           <button type="button" className="face-pill bots-manage" aria-label={"Manage " + bot.name} onClick={(e) => manage(bot, e.currentTarget)}>Manage</button>
@@ -127,7 +137,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
   };
 
   const newSection = async () => {
-    const name = await dialogs.ask({ title: "New section", body: "Group bots into a section. Move bots in from their menu.", confirm: "Create section", field: { label: "Section name", value: "", max: 40 } });
+    const name = await dialogs.ask({ title: "New section", body: "Then move bots in from their ⋯ menu.", confirm: "Create section", field: { label: "Section name", value: "", max: 40 } });
     if (name) await window.botkins.addSection(name);
   };
   const create = teamCan(state, "agents", "create");
@@ -143,7 +153,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
         </div>
       ) : (
         <>
-          {!editing && state.bots.length > 1 && (
+          {!editing && state.bots.length >= SEARCH_FROM && (
             <label className="bots-search">
               <Search size={18} aria-hidden="true" />
               <input type="search" aria-label="Search bots" placeholder="Search bots" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -156,8 +166,8 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
               {groups.map((group) => {
                 const section = state.sections?.find((s) => s.id === group.id);
                 return (
-                  <section key={group.id} className="bots-group" aria-label={group.title}>
-                    {(groups.length > 1 && (group.id !== "rest" || groups.length > 2)) && (
+                  <section key={group.id} className="bots-group" data-plain={!named || undefined} aria-label={group.title}>
+                    {named && (
                       <h2>{group.title}
                         {editing && section && canManage && <button type="button" className="face-round" aria-label={"Options for section " + section.name} aria-haspopup="menu" onClick={(e) => menu.show(e, section.name, sectionMenuItems(state.sections, section, actions, dialogs.ask))}><Ellipsis size={17} aria-hidden="true" /></button>}
                       </h2>

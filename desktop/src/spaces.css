@@ -677,7 +677,8 @@ button.space-tag:hover {
    attached spaces as rows, then the single panels. */
 .project-spaces-head {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 14px;
 }
 .project-attach-anchor {

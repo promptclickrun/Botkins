@@ -1,7 +1,7 @@
-// The Face menu: five places and a way back (spec page 6). Home is the roster; the menu is a route
+// The Face menu: Home and five places (spec page 6). Home is the roster; the menu is a route
 // to management and shared work. The primary bot is a shortcut on Home, never a sixth destination.
 
-import { ChevronRight, Hash, LayoutGrid, Search, SlidersHorizontal, Smartphone, Store, Workflow, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, Hash, House, LayoutGrid, Search, SlidersHorizontal, Smartphone, Store, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { MOD } from "../places";
 import { FACE_MOTION } from "../shared/face";
@@ -22,7 +22,7 @@ export default function FaceMenu({ places, notes, search, home, pair, close, ret
    * places). It goes once a phone is paired; Settings › Devices › Phone stays its home.
    */
   pair?: () => void;
-  /** Back to Home, when the menu was opened somewhere else. */
+  /** Home, first in the list when the menu was opened somewhere else. */
   home?: () => void;
   close: () => void;
   /** Gets focus back when the menu closes without going anywhere. */
@@ -83,10 +83,17 @@ export default function FaceMenu({ places, notes, search, home, pair, close, ret
           <button type="button" className="face-menu-close" aria-label="Close menu" onClick={dismiss}><X size={20} aria-hidden="true" /></button>
         </header>
         <nav aria-label="Places">
+          {home && (
+            <button type="button" className="face-menu-row" style={{ "--i": 0 } as CSSProperties} onClick={() => leave(home)}>
+              <House size={21} aria-hidden="true" />
+              <span>Home</span>
+              <ChevronRight size={18} aria-hidden="true" className="face-menu-chev" />
+            </button>
+          )}
           {ORDER.filter((p) => places[p]).map((place, i) => {
             const Icon = ICONS[place];
             return (
-              <button key={place} type="button" className="face-menu-row" style={{ "--i": i } as CSSProperties} onClick={() => leave(places[place]!)}>
+              <button key={place} type="button" className="face-menu-row" style={{ "--i": home ? i + 1 : i } as CSSProperties} onClick={() => leave(places[place]!)}>
                 <Icon size={21} aria-hidden="true" />
                 <span>{place}</span>
                 {!!notes?.[place] && <small className="face-num" aria-label={notes[place] + " waiting"}>{notes[place]}</small>}
@@ -96,12 +103,11 @@ export default function FaceMenu({ places, notes, search, home, pair, close, ret
           })}
         </nav>
         {pair && (
-          <button type="button" className="face-menu-home face-menu-pair" onClick={() => leave(pair)}>
+          <button type="button" className="face-menu-pair" onClick={() => leave(pair)}>
             <Smartphone size={17} aria-hidden="true" />
             Pair a phone
           </button>
         )}
-        {home && <button type="button" className="face-menu-home" onClick={() => leave(home)}>Back to Home</button>}
       </div>
     </div>
   );

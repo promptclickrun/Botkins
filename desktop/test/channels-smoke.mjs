@@ -116,7 +116,7 @@ try {
   await expect(form.getByRole("status")).toContainText("Choose who leads it now");
   await shot("2-new-channel-needs-lead");
   await form.getByRole("combobox", { name: /^Lead/ }).selectOption({ label: "Chirp" });
-  await form.getByRole("button", { name: "Advanced" }).click();
+  await form.getByRole("button", { name: "Connect a GitHub repository" }).click();
   await expect(form.getByLabel("GitHub repository")).toBeVisible();
   await expect(create).toBeEnabled();
   await create.click();
@@ -151,6 +151,19 @@ try {
   await expect(clash).toHaveCount(0);
   assert.equal((await site()).goals.find((g) => g.id === "g1").text, "Launch on Friday");
 
+  // Removing a goal asks first, and Cancel keeps it.
+  const remove = page.getByRole("button", { name: "Remove Launch on Friday" });
+  const sure = page.getByRole("dialog", { name: "Remove this goal?" });
+  await remove.click();
+  await expect(sure).toContainText("Launch on Friday");
+  await sure.getByRole("button", { name: "Cancel" }).click();
+  await expect(sure).toHaveCount(0);
+  assert.ok((await site()).goals.some((g) => g.id === "g1"));
+  await remove.click();
+  await sure.getByRole("button", { name: "Remove goal" }).click();
+  await expect(remove).toHaveCount(0);
+  assert.ok(!(await site()).goals.some((g) => g.id === "g1"));
+
   for (const [name, text, file] of [["Chats", "Rework the header", "6-chats"], ["Work", "Pick the photos", "7-work"], ["Files", "Folders", "8-files"]]) {
     await tab(name).click();
     await expect(page.locator(".channel-panel")).toContainText(text);
@@ -175,10 +188,13 @@ try {
   await channels();
   await row("Launch week").click();
   await page.getByRole("button", { name: "Launch week channel" }).click();
-  await tab("Work").click();
+  // Until then its page is About alone, with no tabs to empty places.
+  await expect(page.getByRole("button", { name: "Add shared work" })).toHaveCount(1);
+  await expect(page.locator(".channel-tabs")).toHaveCount(0);
   await shot("11-topic-empty");
   await page.getByRole("button", { name: "Add shared work" }).click();
-  await expect(page.locator(".channel-panel")).toContainText("No tasks in this channel yet");
+  await tab("Work").click();
+  await expect(page.locator(".channel-panel")).toContainText("No tasks yet");
   const after = await saved();
   const grown = after.projects.find((p) => p.channel?.chatId === "c-launch");
   assert.ok(grown);

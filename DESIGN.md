@@ -233,7 +233,7 @@ A person should see at a glance where they are, what is set and what they can do
 
 ### Desktop workspace
 
-**Home** ([FaceHome](desktop/src/face/FaceHome.tsx)) is the roster, in the person's order. Each band has one bot's face, name and state. Pressing it opens the bot's Main chat, and holding it opens its profile. The menu has Bots, Channels, Flows, Marketplace and Settings. Every page uses the same [frame](desktop/src/face/FacePage.tsx).
+**Home** ([FaceHome](desktop/src/face/FaceHome.tsx)) is the roster, in the person's order. Each band has one bot's face, name and state. Pressing it opens the bot's Main chat, and holding it opens its profile. The menu has Bots, Channels, Flows, Marketplace and Settings, with Home first on every other page. Every page uses the same [frame](desktop/src/face/FacePage.tsx).
 
 Put what waits for the person with the bot it belongs to: on its band, at the top of Main and on its profile. A channel's page lists its own. The window itself asks only what no bot on Home carries.
 

@@ -1,8 +1,9 @@
 // Everything a channel holds, in its Lead's color: who is in it, its goals and Brief, and behind the tabs its chats,
 // work, notes, wiki and files, with the settings last. A project is a channel (src/shared/channel.ts), so an old
-// project link opens here. A topic channel gets its project the first time it needs one (channelWork.grow).
-import { MessageCircle, Pencil, UserPlus } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+// project link opens here. A topic channel gets its project the first time it needs one (channelWork.grow); until then
+// its page is About alone, with no tabs over nothing.
+import { ChevronRight, MessageCircle, Pencil, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotAvatar } from "../Avatar";
 import { PeopleDialog } from "../ChatPeople";
 import { CoordinatorSettings, hasCoordinator } from "../ProjectCoordinator";
@@ -87,7 +88,7 @@ function OwnersChannel(props: ChannelPageProps & { channel: ChannelView }) {
 }
 
 function Channel({ state, channel, tab: first, actions, work, back, backLabel, openChat, openMain, openTask, openWiki, openSpace, openNew, guests, invite, fail }: ChannelPageProps & { channel: ChannelView }) {
-  const [tab, setTab] = useState<ChannelTab>(first ?? "about");
+  const [chosen, setTab] = useState<ChannelTab>(first ?? "about");
   const [editing, setEditing] = useState(false);
   const [inviting, setInviting] = useState(false);
   const project = channel.projectId ? state.projects?.find((p) => p.id === channel.projectId) : undefined;
@@ -104,9 +105,14 @@ function Channel({ state, channel, tab: first, actions, work, back, backLabel, o
     if (!member && shared && project?.repo && Date.now() - (project.repo.checkedAt ?? 0) > RECENT) void window.botkins["channelWork.syncRepo"](project.id).catch(() => {});
   }, [project?.id]);
   const people = chat && chatPeopleView(state, chat);
-  const tabs = member ? TABS.filter(([id]) => id === "about" || (id === "chats" || id === "work") && project) : TABS;
-  const grow = async (next: ChannelTab) => {
-    try { await window.botkins["channelWork.grow"](channel.id); setTab(next); } catch (e) { fail(said(e)); }
+  const tabs = !project ? [] : member ? TABS.filter(([id]) => id === "about" || id === "chats" || id === "work") : TABS;
+  const tab = tabs.some(([id]) => id === chosen) ? chosen : "about";
+  // The tabs arrive with the project, where its button was: they get the focus it had.
+  const grown = useRef(false);
+  useEffect(() => { if (project && grown.current) document.getElementById("channel-tab-about")?.focus(); grown.current = false; }, [project?.id]);
+  const grow = async () => {
+    grown.current = true;
+    try { await window.botkins["channelWork.grow"](channel.id); } catch (e) { grown.current = false; fail(said(e)); }
   };
   const move = (event: React.KeyboardEvent) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -123,15 +129,15 @@ function Channel({ state, channel, tab: first, actions, work, back, backLabel, o
         {(chat || project && !member) && <FaceAction primary onClick={() => openMain(channel)}><MessageCircle size={17} aria-hidden="true" />Open chat</FaceAction>}
       </>}>
       {channel.purpose && <p className="channel-purpose">{channel.purpose}</p>}
-      <div className="channel-tabs" role="tablist" aria-label="Channel" onKeyDown={move}>
+      {tabs.length > 0 && <div className="channel-tabs" role="tablist" aria-label="Channel" onKeyDown={move}>
         {tabs.map(([id, label]) => (
           <button key={id} id={"channel-tab-" + id} type="button" role="tab" aria-selected={tab === id} aria-controls="channel-panel" tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
             {label}{id === "settings" && (repo?.state === "paused") && <i aria-label="Sync paused" />}
           </button>
         ))}
-      </div>
-      <div id="channel-panel" className="channel-panel" role="tabpanel" aria-labelledby={"channel-tab-" + tab}>
-        {tab === "about" ? (
+      </div>}
+      <div id="channel-panel" className="channel-panel" {...(tabs.length > 0 && { role: "tabpanel", "aria-labelledby": "channel-tab-" + tab })}>
+        {tab === "about" || !project ? (
           <>
             {project && !member && <Needs state={state} project={project} openChat={openChat} openTask={openTask} />}
             <Members state={state} channel={channel} people={people} invited={chat?.invited} guests={guests} botPage={member ? undefined : actions.botPage}>
@@ -140,17 +146,17 @@ function Channel({ state, channel, tab: first, actions, work, back, backLabel, o
             </Members>
             {(shared || !!project?.goals?.length) && <ChannelGoals channelId={channel.id} goals={project?.goals ?? []} edit={canGoal} />}
             {!member && shared && project && <ChannelBrief project={project} byline={briefByline(project.brief, (id) => state.bots.find((b) => b.id === id)?.name) ?? ""} />}
+            {!project && !member && (
+              <section className="channel-block" aria-label="Shared work">
+                <p className="channel-quiet">{shared ? "Give this channel a place for chats, tasks, notes and files. The conversation stays as it is." : "Update Botkins on this channel’s computer to keep shared work here."}</p>
+                {shared && canEdit && <button type="button" className="face-pill" onClick={() => void grow()}>Add shared work</button>}
+              </section>
+            )}
           </>
-        ) : !project ? (
-          <div className="channel-empty">
-            <strong>{tab === "chats" ? "One conversation so far" : tab === "files" ? "No files yet" : tab === "work" ? "No tasks yet" : tab === "notes" ? "No notes yet" : "No settings yet"}</strong>
-            <p>{shared ? "Give this channel a place for chats, tasks, notes and files. The conversation stays as it is." : "Update Botkins on this channel’s computer to keep shared work here."}</p>
-            {shared && canEdit && <button type="button" className="face-pill" data-primary="" onClick={() => void grow(tab)}>Add shared work</button>}
-          </div>
         ) : member ? (
           <TeamWork state={state} tab={tab === "work" ? "Tasks" : "Projects"} work={work} openChat={openChat} projectId={project.id} />
         ) : (
-          <Shared {...{ state, channel, project, tab, actions, back, openChat, openTask, openWiki, openSpace, openNew, fail, nameOf, shared }} />
+          <Shared {...{ state, channel, project, tab, actions, back, openChat, openTask, openWiki, openSpace, openNew, fail, nameOf, shared, setTab }} />
         )}
       </div>
       {editing && <ChannelForm state={state} channel={channel} close={() => setEditing(false)} />}
@@ -212,8 +218,8 @@ function Needs({ state, project, openChat, openTask }: Pick<ChannelPageProps, "s
 }
 
 /** What the channel's project holds, a tab at a time. The parts are the ones projects always had. */
-function Shared({ state, channel, project, tab, actions, back, openChat, openTask, openWiki, openSpace, openNew, fail, nameOf, shared }: Pick<ChannelPageProps, "state" | "actions" | "back" | "openChat" | "openTask" | "openWiki" | "openSpace" | "openNew" | "fail"> & {
-  channel: ChannelView; project: Project; tab: ChannelTab; nameOf: (id: string) => string; shared: boolean;
+function Shared({ state, channel, project, tab, actions, back, openChat, openTask, openWiki, openSpace, openNew, fail, nameOf, shared, setTab }: Pick<ChannelPageProps, "state" | "actions" | "back" | "openChat" | "openTask" | "openWiki" | "openSpace" | "openNew" | "fail"> & {
+  channel: ChannelView; project: Project; tab: ChannelTab; nameOf: (id: string) => string; shared: boolean; setTab: (tab: ChannelTab) => void;
 }) {
   const [changes, setChanges] = useState(false);
   const notebook = notebookAccess(state, project);
@@ -226,7 +232,7 @@ function Shared({ state, channel, project, tab, actions, back, openChat, openTas
   if (tab === "chats")
     return <>
       <ProjectChats state={state} project={project} chats={chats} actions={actions} openChat={openChat} />
-      <ProjectJobs state={state} project={project} openChat={openChat} manageAccess={() => {}} fail={fail} />
+      <ProjectJobs state={state} project={project} openChat={openChat} manageAccess={() => setTab("settings")} fail={fail} />
     </>;
   if (tab === "work")
     return <>
@@ -252,13 +258,15 @@ function Shared({ state, channel, project, tab, actions, back, openChat, openTas
         : <ProjectPanels state={state} panels={panels} />}
     </>;
   return <>
-    {hasCoordinator(state) && <Card title="Lead" note="The Lead answers when nobody else is asked. It starts threads, files tasks and keeps the Brief."><CoordinatorSettings state={state} project={project} /></Card>}
-    {hasPipelines(state) && <Card title="Pipeline" note="The stages each new task here goes through."><ProjectPipelineSettings state={state} project={project} fail={fail} /></Card>}
+    {hasCoordinator(state) && <Card title="Lead"><CoordinatorSettings state={state} project={project} /></Card>}
+    {hasPipelines(state) && <Card title="Pipeline"><ProjectPipelineSettings state={state} project={project} fail={fail} /></Card>}
     <ProjectAccess state={state} project={project} botPage={actions.botPage} fail={fail} />
-    {shared && <details className="channel-advanced" open={!!project.repo}>
-      <summary>Advanced</summary>
-      <ChannelRepo channelId={channel.id} repo={project.repo} lead={channel.leadId && nameOf(channel.leadId)} openChat={openChat} />
-    </details>}
+    {/* Connected, it stands open: a paused sync is never folded away. */}
+    {shared && (project.repo ? <ChannelRepo channelId={channel.id} repo={project.repo} lead={channel.leadId && nameOf(channel.leadId)} openChat={openChat} />
+      : <details className="channel-advanced">
+        <summary>GitHub repository<ChevronRight size={15} aria-hidden="true" /></summary>
+        <ChannelRepo channelId={channel.id} openChat={openChat} />
+      </details>)}
     {shared && <ChannelHistory channelId={channel.id} nameOf={nameOf} stamp={JSON.stringify([project.name, project.description, project.brief?.updatedAt, project.goals?.map((g) => g.updatedAt), channel.botIds, channel.leadId])} />}
     <ProjectDelete state={state} project={project} keepsChat={!!state.chats.find((c) => c.id === channel.chatId)?.topicChannel} deleted={back} fail={fail} />
   </>;
