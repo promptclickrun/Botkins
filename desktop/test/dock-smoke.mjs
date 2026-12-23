@@ -76,7 +76,7 @@ try {
     };
     for (const type of ["keydown", "click", "focus", "blur", "visibilitychange"]) window.addEventListener(type, note, true);
   });
-  stands = async () => JSON.stringify({ window: await seen(), page: await dock.evaluate(() => ({ mode: document.querySelector(".dock-stage")?.dataset.mode, hidden: document.hidden, focus: document.hasFocus(), on: document.activeElement?.outerHTML.slice(0, 120), heard: window.__heard })) });
+  stands = async () => JSON.stringify({ window: await seen(), page: await dock.evaluate(() => ({ mode: document.querySelector(".dock-stage")?.dataset.mode, hidden: document.hidden, focus: document.hasFocus(), on: document.activeElement?.outerHTML.slice(0, 120), dragging: document.querySelector(".dock-stage")?.dataset.dragging, mark: document.querySelector(".dock-mark")?.title, call: document.querySelector(".dock-call")?.textContent, heard: window.__heard })) });
   const near = (a, b, by = 2) => Math.abs(a.x - b.x) <= by && Math.abs(a.y - b.y) <= by;
   /** The bot the person presses. A droplet's row of small faces has the same names while it fades. */
   const gordie = (style) => (style === "droplet" ? dock.locator(".dock-drop") : dock.getByRole("button", { name: /^Gordie/ }).first());
