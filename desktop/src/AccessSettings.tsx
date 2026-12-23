@@ -381,14 +381,14 @@ function ScopeSegmentControl({
 }
 
 /** Settings › Safety › Permissions: grouped overview (Bots, Routines, Spaces, Recipients, Codes) with one-tap drill-downs. */
-export default function AccessSettings({ state }: { state: State }) {
+export default function AccessSettings({ state, computer }: { state: State; /** Opens on This computer (the chat's Computer pane links there). */ computer?: boolean }) {
   const allId = useId();
   const dialogs = useAsk();
   const everyone = globalAccess(state);
   const projects = state.projects?.length ?? 0;
   const hostName = "this computer";
 
-  const [section, setSection] = useState<PermissionsSectionId | "computer" | null>(null);
+  const [section, setSection] = useState<PermissionsSectionId | "computer" | null>(computer ? "computer" : null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [overview, setOverview] = useState<PermissionsOverview | null>(null);
   const [routines, setRoutines] = useState<RoutineScopeSummary[] | null>(null);

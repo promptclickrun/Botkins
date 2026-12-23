@@ -1,6 +1,6 @@
 import { findModel, useModelCatalog } from "./providers";
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import type { Chat, ModelChoice, Run } from "./types";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./shared/costMeter";
 import { chatTtft, contextBudget, formatContextTokens, formatTtft, ttftPointText, type ChatTtft } from "./shared/contextBudget";
@@ -27,15 +27,16 @@ const SPLIT = [
   { key: "output", label: "Output", tone: "out" },
 ] as const;
 
+type ChatCost = ReturnType<typeof chatCost>;
+
 /**
  * The chat's cost at API prices (layout B, src/shared/costMeter.ts): the billing badge, this turn
- * against the chat's average and this chat, a sparkline of its turns, where the cost went, the
- * cache, and a footnote by billing kind. A chat with more than one billing kind has a row for each.
+ * against the chat's average and this chat, a sparkline of its turns, and a footnote by billing
+ * kind. A chat with more than one billing kind has a row for each. What it was made of is under
+ * More details (CostParts).
  */
-function CostSection({ runs }: { runs: Run[] }) {
-  const cost = chatCost(runs, { includeWorking: true });
+function CostSection({ cost }: { cost: ChatCost }) {
   const [hover, setHover] = useState<number | null>(null);
-  if (!cost.turns) return null;
   const kind = cost.billing ?? "unknown";
   const shown = hover !== null ? cost.points[hover] : null;
   const live = cost.latest?.status === "Working";
@@ -90,9 +91,19 @@ function CostSection({ runs }: { runs: Run[] }) {
           <small className="cd-legend" aria-live="polite">{shown ? pointText(shown, hover!) : "Per turn, this chat"}</small>
         </>
       )}
+      <small className="cd-foot">{billingNote(cost.billing)}</small>
+    </section>
+  );
+}
+
+/** Where the chat's cost went, its tokens and what the cache saved. */
+function CostParts({ cost }: { cost: ChatCost }) {
+  if (!cost.turns) return null;
+  return (
+    <section className="cd-cost" aria-label="Where this chat's cost went">
+      <div className="cd-sec"><span>{cost.split ? "Where this chat's cost went" : "Tokens"}</span></div>
       {cost.split && (
-        <details className="cd-breakdown">
-          <summary>Where this chat's cost went</summary>
+        <>
           <div className="cd-stack" role="img" aria-label={SPLIT.map((p) => p.label + " " + Math.round(cost.split![p.key] * 100) + "%").join(", ")}>
             {SPLIT.map((p) => (cost.split![p.key] > 0 ? <i key={p.key} className={"k-" + p.tone} style={{ width: cost.split![p.key] * 100 + "%" }} /> : null))}
           </div>
@@ -104,7 +115,7 @@ function CostSection({ runs }: { runs: Run[] }) {
               </span>
             ))}
           </div>
-        </details>
+        </>
       )}
       <dl className="cd-parts">
         <div>
@@ -124,7 +135,6 @@ function CostSection({ runs }: { runs: Run[] }) {
           </div>
         )}
       </dl>
-      <small className="cd-foot">{billingNote(cost.billing)}</small>
     </section>
   );
 }
@@ -157,7 +167,7 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
             <small>avg</small>
           </span>
           <span className="cd-ttft-meta">
-            {"p50 " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
+            {"typical " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
           </span>
         </div>
         <div className="cd-ttft-spark-wrap">
@@ -190,14 +200,24 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
         <small className="cd-legend" aria-live="polite">
           {shown
             ? ttftPointText(shown)
-            : "Hover a bar for that turn's TTFT · dashed line is chat avg"}
+            : "Dashed line is the average"}
         </small>
       </div>
     </section>
   );
 }
 
-/** Live prompt cache window status, requested vs observed TTL, break reason, and 1h->5m mismatch warning. */
+/** A 1h cache was asked for but only 5m writes came back: said in sight, not under More details. */
+function CacheWarning({ cache }: { cache?: ChatCacheState | null }) {
+  if (!cache || !resolveCacheState(cache, Date.now()).ttlMismatch) return null;
+  return (
+    <p className="cd-cache-warn" role="status">
+      1h cache was requested, but only 5m writes were observed in this session.
+    </p>
+  );
+}
+
+/** Live prompt cache window status, requested vs observed TTL and break reason. */
 function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -214,7 +234,7 @@ function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
   const resolved = resolveCacheState(cache, now);
   const label = formatCacheStatus(cache, now);
   const tone = cacheTone(cache, now);
-  const badgeClass = tone === "success" ? "good" : tone === "warning" ? "warn" : "neutral";
+  const badgeClass = tone === "success" || tone === "warning" ? tone : "neutral";
   const detailParts: string[] = [];
   if (resolved.status === "broken") {
     detailParts.push("Broken by " + cacheBreakLabel(resolved.brokenReason).toLowerCase());
@@ -236,19 +256,15 @@ function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
         <span className={"cd-badge " + badgeClass}>{label}</span>
       </div>
       <small className="cd-sub">{detailParts.join(" · ")}</small>
-      {resolved.ttlMismatch && (
-        <p className="cd-cache-warn" role="status">
-          1h cache was requested, but only 5m writes were observed in this session.
-        </p>
-      )}
     </section>
   );
 }
 
 /**
- * The context window's makeup and this chat's token use, opened from the header's context ring.
- * The ring is the header's only context control, so what to do about the context is here too:
- * Compact, and for the person's own main chat, its threads and Reset context.
+ * The Context window popup: how full it is and what fills it, then what the chat cost, with the
+ * numbers few people need under More details. Opened from the header's ring, Chat options and the
+ * Details pane. What to do about the context is here too: Compact, and Reset context for the
+ * person's own main chat.
  */
 export default function ContextDetails({
   chat,
@@ -279,7 +295,7 @@ export default function ContextDetails({
   useEffect(() => {
     body.current?.focus({ preventScroll: true });
     const away = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node) && !(e.target as HTMLElement).closest(".context-open")) close();
+      if (box.current && !box.current.contains(e.target as Node) && !(e.target as HTMLElement).closest(".context-open, .chat-side-context")) close();
     };
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
     document.addEventListener("mousedown", away);
@@ -292,10 +308,16 @@ export default function ContextDetails({
   const c = chat.context!;
   const budget = contextBudget(c);
   const ttft = chatTtft(runs);
-  const fillTone = budget.percent >= 90 ? "cd-fill-danger" : budget.percent >= 70 ? "cd-fill-warning" : "cd-tone-accent";
+  const cost = chatCost(runs, { includeWorking: true });
+  const pressure = budget.percent >= 90 ? "danger" : budget.percent >= 70 ? "warning" : undefined;
+  const ofWindow = (tokens: number) => {
+    const percent = budget.limit > 0 ? (tokens / budget.limit) * 100 : 0;
+    return percent > 0 && percent < 1 ? "<1%" : Math.round(percent) + "%";
+  };
   const subParts = [
     formatContextTokens(budget.free) + " free",
-    ...(budget.messages !== undefined ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
+    // The Conversation row counts them where there is one.
+    ...(budget.messages !== undefined && !budget.hasBreakdown ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
     ...(c.updatedAt ? ["updated " + ago(c.updatedAt)] : []),
   ];
   // What the model's own provider states about it, for the model the chat last ran on (or its effective model).
@@ -311,87 +333,21 @@ export default function ContextDetails({
         { label: "Knowledge to", value: model.knowledge },
       ].filter((fact) => fact.value)
     : [];
-  const visibleSegments = budget.segments.filter((seg) => seg.tokens > 0);
-  const usage = (
-    <div className="cd-column">
-      {budget.hasBreakdown ? (
-        <>
-          <div className="cd-sec">
-            <span>{"Inside " + formatContextTokens(budget.current) + " used"}</span>
-            <span>100%</span>
-          </div>
-          <div
-            className="cd-bar cd-bar-zoom"
-            role="img"
-            aria-label={budget.segments.map((seg) => seg.label + " " + seg.percent + "%").join(", ")}
-          >
-            {visibleSegments.map((seg) => (
-              <i key={seg.key} className={"cd-tone-" + seg.tone} style={{ flexGrow: seg.tokens, flexBasis: 0 }} />
-            ))}
-          </div>
-          <div className="cd-budget-card">
-            {budget.rows.map((row) => (
-              <div key={row.key} className="cd-budget-row">
-                <div className="cd-budget-head">
-                  <span className="cd-budget-label">
-                    <i className={"cd-swatch cd-tone-" + row.tone} />
-                    <span>{row.label}</span>
-                    {row.subcount && <small>{row.subcount}</small>}
-                  </span>
-                  <span className="cd-budget-val">
-                    <strong>{formatContextTokens(row.tokens)}</strong>
-                    <span>{row.percent}%</span>
-                  </span>
-                </div>
-                <div className="cd-budget-track" aria-hidden="true">
-                  <i className={"cd-tone-" + row.tone} style={{ width: (row.tokens > 0 ? Math.max(2, row.share * 100) : 0) + "%" }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : (
-        <dl className="cd-parts">
-          <div>
-            <dt>
-              <i className="cd-tone-accent" />
-              In use
-            </dt>
-            <dd>{formatContextTokens(budget.current)}</dd>
-          </div>
-          <div>
-            <dt>Free</dt>
-            <dd>{formatContextTokens(budget.free)}</dd>
-          </div>
-          {budget.messages !== undefined && (
-            <div>
-              <dt>Messages in context</dt>
-              <dd>{n(budget.messages)}</dd>
-            </div>
-          )}
-        </dl>
-      )}
-      <CacheSection cache={c.cache} />
-      <TtftSection ttft={ttft} />
-    </div>
-  );
-  const details = (
-    <div className="cd-column">
-      <CostSection runs={runs} />
-      {model && facts.length > 0 && (
-        <dl className="cd-parts">
-          <div className="cd-section">
-            {model.name}
-            {model.providerName ? " · as " + model.providerName + " states it" : ""}
-          </div>
-          {facts.map((fact) => (
-            <div key={fact.label}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+  const usage = budget.hasBreakdown && (
+    <div className="cd-budget-card">
+      {budget.rows.map((row) => (
+        <div key={row.key} className="cd-budget-head">
+          <span className="cd-budget-label">
+            <i className={"cd-swatch cd-tone-" + row.tone} />
+            <span>{row.label}</span>
+            {row.subcount && <small>{row.subcount}</small>}
+          </span>
+          <span className="cd-budget-val">
+            <strong>{formatContextTokens(row.tokens)}</strong>
+            <span>{ofWindow(row.tokens)}</span>
+          </span>
+        </div>
+      ))}
     </div>
   );
   return (
@@ -404,24 +360,58 @@ export default function ContextDetails({
       </div>
       <div className="cd-body" ref={body} tabIndex={0} role="region" aria-label="Context usage and cost">
         <div className="cd-hero">
-          <div className="cd-hero-main">
-            <div className="cd-total">
-              <b>{budget.percent}%</b>
-              <span>{formatContextTokens(budget.current)} / {formatContextTokens(budget.limit)}</span>
-            </div>
-            <small className="cd-sub">{subParts.join(" · ")}</small>
+          <div className="cd-total">
+            <b className={pressure}>{budget.percent}%</b>
+            <span>{formatContextTokens(budget.current)} / {formatContextTokens(budget.limit)}</span>
           </div>
-          {ttft.count > 0 && (
-            <span className="cd-badge info cd-ttft-pill">Avg TTFT {formatTtft(ttft.avgMs)}</span>
-          )}
+          <small className="cd-sub">{subParts.join(" · ")}</small>
         </div>
-        <div className="cd-bar" role="img" aria-label={"Context fill " + budget.percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}>
-          <i className={fillTone} style={{ width: budget.percent + "%" }} />
+        <div
+          className="cd-bar"
+          role="img"
+          aria-label={"Context fill " + budget.percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"
+            + (budget.hasBreakdown ? ": " + budget.segments.map((seg) => seg.label + " " + ofWindow(seg.tokens)).join(", ") : "")}
+        >
+          {budget.hasBreakdown
+            ? budget.segments.filter((seg) => seg.tokens > 0).map((seg) => <i key={seg.key} className={"cd-tone-" + seg.tone} style={{ width: (seg.tokens / budget.limit) * 100 + "%" }} />)
+            : <i className={pressure ? "cd-fill-" + pressure : "cd-tone-accent"} style={{ width: budget.percent + "%" }} />}
         </div>
-        <div className="cd-columns">{usage}{details}</div>
+        <CacheWarning cache={c.cache} />
+        <div className="cd-columns">
+          <div className="cd-column">{usage}</div>
+          <div className="cd-column">{cost.turns > 0 && <CostSection cost={cost} />}</div>
+        </div>
+        {(cost.turns > 0 || c.cache || ttft.count > 0 || facts.length > 0) && (
+          <details className="cd-more">
+            <summary>More details<ChevronRight size={14} aria-hidden="true" /></summary>
+            <div className="cd-columns">
+              <div className="cd-column">
+                <CostParts cost={cost} />
+                <CacheSection cache={c.cache} />
+              </div>
+              <div className="cd-column">
+                <TtftSection ttft={ttft} />
+                {model && facts.length > 0 && (
+                  <dl className="cd-parts">
+                    <div className="cd-section">
+                      {model.name}
+                      {model.providerName ? " · as " + model.providerName + " states it" : ""}
+                    </div>
+                    {facts.map((fact) => (
+                      <div key={fact.label}>
+                        <dt>{fact.label}</dt>
+                        <dd>{fact.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
+            </div>
+          </details>
+        )}
       </div>
       <div className="cd-actions">
-        <small>Compact frees conversation room. The chat itself stays.</small>
+        <small>Compact summarizes earlier turns to free room. The chat stays.</small>
         <span className="cd-buttons">
           {reset && (
             <button className="btn small quiet danger" disabled={busy} onClick={reset}>

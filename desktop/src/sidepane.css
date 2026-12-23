@@ -200,27 +200,6 @@ button.route-row:focus-visible {
   gap: 10px;
   align-content: start;
 }
-.computer-here-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 0 6px;
-}
-.computer-here-glyph {
-  width: 44px;
-  height: 44px;
-  flex: none;
-  border-radius: 12px;
-  background: var(--raised);
-  display: grid;
-  place-items: center;
-}
-.computer-here-head strong {
-  font-size: calc(16px * var(--text-scale));
-}
-.computer-here-head small {
-  color: var(--muted);
-}
 .computer-here .group-label {
   margin: 10px 0 0;
   padding-left: 2px;
@@ -228,6 +207,6 @@ button.route-row:focus-visible {
 .computer-here .pane-screen {
   padding: 0;
 }
-.computer-here .access-cua {
-  margin: 0;
+.computer-here .row-value.high {
+  color: var(--warning);
 }

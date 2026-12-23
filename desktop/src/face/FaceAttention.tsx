@@ -28,7 +28,7 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   approval: ShieldCheck, question: CircleHelp, form: CircleHelp, secure: KeyRound, card: CircleHelp, connection: Plug, review: SquareCheck,
   workflow: Workflow, failure: CircleAlert, answer: MessageCircle, update: Newspaper,
 };
-/** Rows shown before "Show more". */
+/** Rows shown before "Show more": this bot's own first, then the other bots. */
 const FIRST = 3;
 
 export type FaceAttentionProps = {
@@ -86,29 +86,31 @@ export function FaceAttention({ state, bot, items, dismissed = [], dismissals, c
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-wait="${CSS.escape(item.key)}"] .face-wait-head`)?.focus());
   }, [target?.n]);
   if (!items.length && !others.length && !dismissed.length) return null;
+  const total = items.length + others.length;
   const shown = all ? items : items.slice(0, FIRST);
-  const more = items.length - shown.length;
+  const shownOthers = all ? others : others.slice(0, FIRST - shown.length);
+  const more = total - shown.length - shownOthers.length;
   return (
     <section ref={list} className="face-attention face-roles" aria-label="Waiting for you" style={faceVars(colors)} onFocus={() => { held.current = true; }}
       onBlur={(event) => { if (event.relatedTarget) held.current = false; }}>
-      {(shown.length > 0 || others.length > 0) && <ul>
+      {total > 0 && <ul>
         {shown.map((item) => (
           <Row key={item.key} item={item} state={state} bot={state.bots.find((b) => b.id === item.botId) ?? bot} open={open === item.key}
             toggle={() => setOpen(open === item.key ? undefined : item.key)} openThread={openThread} openTask={openTask} openFlow={openFlow} fail={fail} dismissals={dismissals} />
         ))}
-        {others.map(({ bot: other, count }) => (
+        {shownOthers.map(({ bot: other, count }) => (
           <li key={other.id} className="face-wait">
             <div className="face-wait-top">
               <button type="button" className="face-wait-head" onClick={() => openBot?.(other)}>
                 <BotAvatar bot={other} size={28} state="waiting" />
-                <span><strong>{other.name} needs you</strong><small>{count === 1 ? "1 thing waiting" : count + " things waiting"}</small></span>
+                <span><strong>{other.name} needs you</strong>{count > 1 && <small>{count} waiting</small>}</span>
                 <ArrowUpRight size={17} aria-hidden="true" />
               </button>
             </div>
           </li>
         ))}
       </ul>}
-      {(more > 0 || all && items.length > FIRST) && (
+      {(more > 0 || all && total > FIRST) && (
         <button type="button" className="face-wait-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${more} more`}</button>
       )}
       <Dismissed items={dismissed} by={dismissals} />
@@ -183,7 +185,7 @@ function Body({ item, state, bot, go, fail }: { item: DesktopAttention; state: S
     {text && <p className="face-wait-text">{safeStreamingText(text, true)}</p>}
     <div className="inbox-actions">
       {chat && <button type="button" className="btn soft" onClick={() => void window.botkins.setChatFlags(chat.id, { unread: false }).catch(fail)}>Mark as read</button>}
-      <button type="button" className="btn primary" onClick={go}>Open thread</button>
+      <button type="button" className="btn primary" onClick={go}>Open chat</button>
     </div>
   </>;
 }

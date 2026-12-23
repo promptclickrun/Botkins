@@ -26,6 +26,7 @@ import { promptSegments, referenceLabels, tagDeletion, tagLabels } from "./share
 import { catalogWithOptions, insertTag, slashArgumentHint, slashMenu } from "./shared/composerSlash";
 import {
   filterSlashOptions,
+  SLASH_KINDS,
   sharedCatalogCache,
 } from "./composerAutocomplete";
 import {
@@ -461,6 +462,18 @@ export default function Composer({
       submitting.current = false;
     }
   }
+  // While a reply runs, Send does what Settings › Chat says; the arrow beside it has the other ways.
+  const sendAs = (delivery: "steer" | "queue" | "interrupt") => () => {
+    input.current?.focus();
+    void submit(delivery);
+  };
+  const otherSends = busy && !side && ready
+    ? [
+        ...(busyDelivery !== "steer" ? [{ label: "Steer", icon: CornerUpRight, run: sendAs("steer") }] : []),
+        ...(busyDelivery !== "queue" && !steerOnly ? [{ label: "Queue", icon: ListPlus, run: sendAs("queue") }] : []),
+        ...(busyDelivery !== "interrupt" && stop ? [{ label: "Interrupt & send", icon: Square, run: sendAs("interrupt") }] : []),
+      ]
+    : [];
   const needCatalog = showCatalog || hasSlashText;
   useEffect(() => {
     const cached = sharedCatalogCache.peek(botId, chatId, sourceKey);
@@ -543,6 +556,11 @@ export default function Composer({
         : []
       : catalog;
   const matches = slash?.mode === "subcommand" ? options : filterSlashOptions(options, query, busy, false, atStart);
+  // Before anything is typed the list is in kinds, each under its heading. Typing puts the best match first, whatever it is.
+  const rows = matches.map((c, i) => ({ c, i }));
+  const sections: { kind?: Capability["kind"]; items: typeof rows }[] = slash?.mode === "subcommand" || query
+    ? [{ items: rows }]
+    : SLASH_KINDS.map((kind) => ({ kind, items: rows.filter(({ c }) => c.kind === kind) })).filter(({ items }) => items.length);
   const visible =
     showCatalog && !argument && (slash?.mode !== "subcommand" || (!!subOptions.length && !!matches.length));
   const selected = Math.min(index, Math.max(0, matches.length - 1));
@@ -859,19 +877,10 @@ export default function Composer({
                 <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
               </button>
             )}
-            {busy && !side && ready && busyDelivery !== "steer" && (
-              <button type="button" className="composer-control composer-delivery" aria-label="Steer reply" title="Guide the current reply" disabled={sending} onClick={() => void submit("steer")}>
-                Steer
-              </button>
-            )}
-            {busy && !side && ready && busyDelivery !== "queue" && !steerOnly && (
-              <button type="button" className="composer-control composer-delivery" aria-label="Queue message" title="Send after this reply" disabled={sending} onClick={() => void submit("queue")}>
-                Queue
-              </button>
-            )}
-            {busy && !side && ready && stop && busyDelivery !== "interrupt" && (
-              <button type="button" className="composer-control composer-delivery" aria-label="Interrupt and send" title="Stop this reply and send right away" disabled={sending} onClick={() => void submit("interrupt")}>
-                Interrupt
+            {otherSends.length > 0 && (
+              <button type="button" className="composer-icon-button composer-send-more" aria-label="Other ways to send" title="Other ways to send" aria-haspopup="menu" disabled={sending}
+                onClick={(event) => menu.show(event, "Other ways to send", otherSends)}>
+                <ChevronDown size={16} aria-hidden="true" />
               </button>
             )}
             {!busy && !side && !ready && canVoice && voice.live}
@@ -879,7 +888,7 @@ export default function Composer({
               <button
                 type="submit"
                 className="composer-send"
-                aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Guide reply") : "Send message"}
+                aria-label={busy && !side ? (busyDelivery === "queue" ? "Queue message" : busyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply") : "Send message"}
                 title={busy && !side ? (busyDelivery === "queue" ? "Send after this reply" : busyDelivery === "interrupt" ? "Stop this reply and send right away" : "Guide the current reply when supported, or send after it finishes") : undefined}
                 aria-busy={sending || undefined}
                 disabled={sending || (!files.length && !mentions.length && !refs.length && (!draft.trim() || draft.trim() === "/"))}
@@ -926,32 +935,41 @@ export default function Composer({
           onMouseDown={(e) => e.preventDefault()}
         >
           {loading ? (
-            <p>Reading this bot’s capabilities…</p>
+            <p>Loading…</p>
           ) : error ? (
             <p role="alert">{error}</p>
           ) : !matches.length ? (
             <p>No matches</p>
           ) : (
-            matches.map((c, i) => (
-              <button
-                type="button"
-                role="option"
-                id={listId + "-" + i}
-                aria-selected={i === selected}
-                key={c.command}
-                tabIndex={-1}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => select(i, true)}
-              >
-                <span className="mention-icon" aria-hidden="true">
-                  {c === goalCommand ? <Target size={20} /> : c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
-                </span>
-                <span>
-                  <strong>{slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : c.name}</strong>
-                  <small>{c.description || c.hint}</small>
-                </span>
-                <em>{slash?.mode === "subcommand" ? "Option" : c.source === "Script" ? "Script" : c.source === "plugin" ? "Plugin" : c.kind}</em>
-              </button>
+            sections.map((section) => (
+              <div key={section.kind ?? "all"} role={section.kind && "group"} aria-label={section.kind && section.kind + "s"}>
+                {section.kind && <div className="slash-heading" aria-hidden="true">{section.kind}s</div>}
+                {section.items.map(({ c, i }) => {
+                  const tag = slash?.mode === "subcommand" ? "" : c.source === "Script" ? "Script" : c.source === "plugin" ? "Plugin" : section.kind ? "" : c.kind;
+                  return (
+                    <button
+                      type="button"
+                      role="option"
+                      id={listId + "-" + i}
+                      aria-selected={i === selected}
+                      key={c.command}
+                      tabIndex={-1}
+                      title={c.description || c.hint || undefined}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => select(i, true)}
+                    >
+                      <span className="mention-icon" aria-hidden="true">
+                        {c === goalCommand ? <Target size={20} /> : c.kind === "Skill" ? <Sparkles size={20} /> : c.kind === "Tool" ? <Wrench size={20} /> : <SquareTerminal size={20} />}
+                      </span>
+                      <span>
+                        <strong>{slash?.mode === "subcommand" ? c.name.split(" ").at(-1) : c.name}</strong>
+                        <small>{c.description || c.hint}</small>
+                      </span>
+                      {tag && <em>{tag}</em>}
+                    </button>
+                  );
+                })}
+              </div>
             ))
           )}
         </div>

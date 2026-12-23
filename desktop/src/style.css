@@ -550,6 +550,9 @@ dialog p {
   font-weight: 500;
 }
 .slash-menu small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   margin-top: 2px;
   font-weight: 400;

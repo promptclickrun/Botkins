@@ -160,7 +160,7 @@
   translate: 0 1px;
 }
 
-/* ---- Text controls: the model, and Steer, Queue and Interrupt while a reply runs ------------ */
+/* ---- Text controls: the model ---------------------------------------------------------------- */
 .composer-control {
   display: inline-flex;
   flex: none;
@@ -194,9 +194,6 @@
 .composer-control:disabled {
   opacity: 0.64;
   pointer-events: none;
-}
-.composer-delivery {
-  border-color: var(--line);
 }
 .composer-model-pick {
   flex: 0 1 auto;

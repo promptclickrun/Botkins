@@ -1668,15 +1668,21 @@ article:focus-within .msg-actions {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
 }
 .cd-column:empty { display: none; }
-.cd-breakdown summary {
+.cd-more summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
   cursor: pointer;
+  list-style: none;
   font-size: calc(13px * var(--text-scale));
   color: var(--muted);
 }
-.cd-breakdown .cd-stack { margin-block: 8px; }
+.cd-more summary::-webkit-details-marker { display: none; }
+.cd-more[open] summary svg { transform: rotate(90deg); }
 @container (width < 480px) {
   .context-details .cd-actions small { display: none; }
-  .context-details .cd-hero, .context-details .cd-budget-label { flex-wrap: wrap; }
+  .context-details .cd-budget-label { flex-wrap: wrap; }
 }
 .cd-body:focus-visible {
   outline: 2px solid var(--ring);
@@ -1692,12 +1698,6 @@ article:focus-within .msg-actions {
   border-radius: 6px;
 }
 .cd-hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-.cd-hero-main {
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -1713,6 +1713,8 @@ article:focus-within .msg-actions {
   letter-spacing: -0.5px;
   font-variant-numeric: tabular-nums;
 }
+.cd-total b.warning { color: var(--warning); }
+.cd-total b.danger { color: var(--danger); }
 .cd-total span {
   color: var(--muted);
   font-size: calc(13px * var(--text-scale));
@@ -1721,11 +1723,6 @@ article:focus-within .msg-actions {
 .cd-sub {
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
-  font-variant-numeric: tabular-nums;
-}
-.cd-ttft-pill {
-  margin-top: 2px;
-  padding: 3px 9px;
   font-variant-numeric: tabular-nums;
 }
 .cd-bar {
@@ -1738,12 +1735,6 @@ article:focus-within .msg-actions {
 .cd-bar i {
   display: block;
   height: 100%;
-}
-.cd-bar-zoom {
-  gap: 2px;
-}
-.cd-bar-zoom i {
-  min-width: 3px;
 }
 .cd-tone-info,
 .cd-system {
@@ -1774,10 +1765,6 @@ article:focus-within .msg-actions {
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--sunken);
-}
-.cd-budget-row {
-  display: grid;
-  gap: 5px;
 }
 .cd-budget-head {
   display: flex;
@@ -1821,17 +1808,6 @@ article:focus-within .msg-actions {
   text-align: right;
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
-}
-.cd-budget-track {
-  height: 4px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--line);
-}
-.cd-budget-track i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
 }
 .cd-cache {
   display: grid;
