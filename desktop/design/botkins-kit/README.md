@@ -1,5 +1,7 @@
 # Botkins design kit
 
+> This kit holds the character artwork, palettes and motion clips. [DESIGN.md](../../../DESIGN.md) decides the product's color, type, layout and motion. The kit's fonts and color tokens now serve only the optional Botkins theme and font.
+
 Open studio.html in a browser after extracting the ZIP. Pick a character, palette, and state. Replay restarts a reaction. Save SVG exports that exact combination, including your reduced-motion selection.
 
 ## Using the assets
