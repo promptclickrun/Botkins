@@ -1058,7 +1058,7 @@ function GithubOutputSettings({
                 )}
               </>
             ) : null}
-            {" — "}
+            {" · "}
             {GITHUB_UNCERTAIN_WARNING}
           </div>
           <div className="wf-uncertain-actions">
@@ -1106,7 +1106,7 @@ function GithubOutputSettings({
         >
           {WORKFLOW_GITHUB_ACTION_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value} disabled={issueOnly && opt.prOnly}>
-              {opt.label}{opt.prOnly ? " (PR only)" : ""} — {opt.hint}
+              {opt.label}{opt.prOnly ? " (PR only)" : ""} · {opt.hint}
             </option>
           ))}
         </select>
