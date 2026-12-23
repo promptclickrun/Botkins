@@ -373,7 +373,7 @@ export function ProjectAccess({ state, project, botPage, fail }: { state: State;
         rows
         note={
           everyone
-            ? "All bots can use every channel’s work. Choose per bot in Settings › Access."
+            ? "All bots can use every channel’s work. Choose per bot in Settings › Bot access."
             : "Bots with access can chat here and keep the to-do list."
         }
       >

@@ -227,7 +227,7 @@ try {
     const root = document.querySelector(".worker-chat");
     const head = root?.querySelector(".chathead")?.getBoundingClientRect();
     if (!root || !head) return false;
-    return [".chathead-back", ".chathead-title h2", ".chathead-title .cw-crumb", ".cw-specs"].every((sel) => {
+    return [".chathead-back", ".chathead-title h2", ".chathead-title small", ".cw-specs"].every((sel) => {
       const r = root.querySelector(sel)?.getBoundingClientRect();
       return !!r && r.height > 0 && r.top >= head.top - 1 && r.bottom <= head.bottom + 1 && r.left >= head.left - 1 && r.right <= head.right + 1;
     });
