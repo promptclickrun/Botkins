@@ -116,7 +116,7 @@ export default function ChannelActivity() {
   if (!owner) return <OwnerOnlyPage title="Activity" />;
 
   const activeConn = connFilter ? channels.find((c) => c.id === connFilter) : undefined;
-  const caption = activeConn ? `${activeConn.label} · metadata only` : "All channels · metadata only";
+  const caption = `${activeConn?.label ?? "All channels"}. Message text is never stored.`;
 
   const selectedConn = selectedBlocked
     ? channels.find((c) => c.id === selectedBlocked.connectionId)
@@ -152,7 +152,7 @@ export default function ChannelActivity() {
     <Page title="Activity" caption={caption} onRefresh={onRefresh} refreshing={refreshing}>
       <Stack.Screen
         options={{
-          headerRight: () => (
+          headerRight: channels.length < 2 ? undefined : () => (
             <MenuView
               title="Filter by channel"
               actions={[
@@ -202,7 +202,7 @@ export default function ChannelActivity() {
           title="No activity yet"
           text={
             filter === "all"
-              ? "Blocks, pairings and replies show here, never message text."
+              ? undefined
               : `No ${filter} events in this view.`
           }
         />

@@ -8,7 +8,7 @@ import type { BackgroundSyncSetting, McpServer, McpServerInput } from "@/link/ty
 import { useCan, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
-import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, More, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
@@ -88,7 +88,7 @@ const keepsKey = (draft: Draft) => draft.keyStored && !draft.keyReplace && draft
 
 function problemsOf(draft: Draft) {
   const out: { name?: string; url?: string; command?: string; key?: string; header?: string } = {};
-  if (!draft.name.trim()) out.name = "Give the tool a name.";
+  if (!draft.name.trim()) out.name = "Give the server a name.";
   if (draft.where === "web") {
     if (!/^https?:\/\/\S+$/i.test(draft.url.trim())) out.url = "Start with http:// or https://";
     if (draft.signIn === "key" && !keyHeaderName(draft)) out.header = "Enter the header's name, such as X-API-Key.";
@@ -148,6 +148,8 @@ function startSignIn(id: string, done?: () => void) {
   });
 }
 
+const REMOVE_NOTE = "No bot can use this server any more, and its saved keys and sign-in are deleted from your computer.";
+
 export default function ToolEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const server = usePart("mcp")?.find((item) => item.id === id);
@@ -156,9 +158,9 @@ export default function ToolEditor() {
   const canView = useCan("mcp", "view");
   const canCreate = useCan("mcp", "create");
   const canManage = useCan("mcp", "manage");
-  if (!canView || (id === "new" && !canCreate)) return <Sheet title="Tool"><EmptyState title="Your team role can't use this tool screen" action="Close" onAction={() => router.back()} /></Sheet>;
+  if (!canView || (id === "new" && !canCreate)) return <Sheet title="MCP server"><EmptyState title="Your team role can't open this page" action="Close" onAction={() => router.back()} /></Sheet>;
   if (id !== "new" && !server)
-    return <Sheet title="Tool">{synced ? <EmptyState title="This tool is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Sheet>;
+    return <Sheet title="MCP server">{synced ? <EmptyState title="This server is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Sheet>;
   if (server && !(canManage && canCreate)) return <ReadOnly server={server} />;
   return <Editor key={host + ":" + id} server={server} />;
 }
@@ -167,10 +169,10 @@ function ReadOnly({ server }: { server: McpServer }) {
   const canUse = useCan("mcp", "use");
   const canDelete = useCan("mcp", "delete");
   const [test, setTest] = useState<string>();
-  const run = async () => setTest((await attempt(api.testMcpServer(server.id)))?.status ?? "Couldn't test this tool");
-  const remove = () => Alert.alert("Remove " + server.name + "?", undefined, [
+  const run = async () => setTest((await attempt(api.testMcpServer(server.id)))?.status ?? "Couldn't test this server");
+  const remove = () => Alert.alert("Remove " + server.name + "?", REMOVE_NOTE, [
     { text: "Cancel", style: "cancel" },
-    { text: "Remove", style: "destructive", onPress: () => void attempt(api.removeMcpServer(server.id), "Tool removed").then(() => router.back()) },
+    { text: "Remove", style: "destructive", onPress: () => void attempt(api.removeMcpServer(server.id), "Server removed").then(() => router.back()) },
   ]);
   return (
     <Sheet title={server.name}>
@@ -178,7 +180,7 @@ function ReadOnly({ server }: { server: McpServer }) {
         <Row title="Type" value={server.type} />
         <Row title="Status" value={server.enabled ? "On" : "Off"} />
         {canUse && <Row title="Test" value={test} onPress={() => void run()} />}
-        {canDelete && <Row title="Remove tool" tone="danger" onPress={remove} />}
+        {canDelete && <Row title="Remove server" tone="danger" onPress={remove} />}
       </Group>
     </Sheet>
   );
@@ -241,7 +243,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
     setSaving(true);
     const input = inputOf(draft, server, canBgSync);
     if (isNew) input.bots = selection.bots;
-    const id = await attempt(api.saveMcpServer(input), isNew ? "Tool added" : "Saved");
+    const id = await attempt(api.saveMcpServer(input), isNew ? "Server added" : "Saved");
     // A typed client secret leaves the phone's memory once it was sent, whether or not that worked.
     if (draft.clientSecret) set({ clientSecret: "" });
     setSaving(false);
@@ -284,14 +286,14 @@ function Editor({ server }: { server: McpServer | undefined }) {
 
   const remove = () => {
     if (!server) return;
-    Alert.alert("Remove " + server.name + "?", undefined, [
+    Alert.alert("Remove " + server.name + "?", REMOVE_NOTE, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
         style: "destructive",
         onPress: () => {
           exit.finish();
-          void attempt(api.removeMcpServer(server.id), "Tool removed");
+          void attempt(api.removeMcpServer(server.id), "Server removed");
         },
       },
     ]);
@@ -300,7 +302,7 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const testOk = !!test.status && /^(connected|ok|ready)/i.test(test.status);
 
   return (
-    <Sheet title={isNew ? "New tool" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={incompleteTrust || (isNew ? !selection.bots : !changed)} actionLoading={saving}>
+    <Sheet title={isNew ? "New server" : server.name} action={isNew ? "Add" : "Save"} onAction={() => void save()} actionDisabled={incompleteTrust || (isNew ? !selection.bots : !changed)} actionLoading={saving}>
       <Field label="Name" placeholder="linear" value={draft.name} onChangeText={(name) => set({ name })} autoCapitalize="none" autoCorrect={false} error={shown.name} returnKeyType="next" autoFocus={isNew} />
       {isNew && <InstallBotsPicker selection={selection} busy={saving} />}
 
@@ -459,21 +461,6 @@ function Editor({ server }: { server: McpServer | undefined }) {
         </>
       )}
 
-      {canBgSync && (
-        <>
-          <Group>
-            <Row
-              title="Background sync"
-              subtitle="Allow proactive sweeps, unattended routines, and upkeep passes. Off keeps this server working in interactive chats."
-              subtitleLines={3}
-              toggled={draft.backgroundSync !== "deny"}
-              onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
-            />
-          </Group>
-          <SourceTrustField value={draft.trust} onChange={(trust) => set({ trust })} />
-        </>
-      )}
-
       {server && (
         <Group>
           <Row
@@ -507,7 +494,27 @@ function Editor({ server }: { server: McpServer | undefined }) {
             ) : (
               <Row leading={<IconTile icon={LogIn} color={colors.accent} />} title="Sign in" tone="accent" onPress={signIn} />
             ))}
-          <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Remove tool" tone="danger" onPress={remove} />
+        </Group>
+      )}
+
+      {canBgSync && (
+        <More open={draft.backgroundSync === "deny" || draft.trust.mode !== "auto"}>
+          <Group>
+            <Row
+              title="Background sync"
+              subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
+              subtitleLines={3}
+              toggled={draft.backgroundSync !== "deny"}
+              onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
+            />
+          </Group>
+          <SourceTrustField value={draft.trust} onChange={(trust) => set({ trust })} />
+        </More>
+      )}
+
+      {server && (
+        <Group>
+          <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Remove server" tone="danger" onPress={remove} />
         </Group>
       )}
     </Sheet>

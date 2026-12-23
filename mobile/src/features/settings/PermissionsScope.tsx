@@ -57,11 +57,11 @@ export default function PermissionsScope() {
     setBusyId("");
   };
 
-  const title = detail?.name ?? (kind === "routine" ? "Routine scopes" : "Space scopes");
+  const title = detail?.name ?? (kind === "routine" ? "Routine" : "Space");
   const subtitle =
     kind === "routine"
-      ? "Routines can only narrow their bot's access, never widen it."
-      : "Enforced at dispatch for every chat and panel run in this Space.";
+      ? `It can do less than ${detail && "botName" in detail ? detail.botName : "its bot"}, never more.`
+      : "Applies to every chat in this Space. A bot can do less here, never more.";
 
   return (
     <Page title={title} caption={subtitle} refreshing={refreshing} onRefresh={reload}>
@@ -71,7 +71,7 @@ export default function PermissionsScope() {
         <View>
           <Label>Connectors</Label>
           <Group>
-            {detail.connectors.map((item, idx) => {
+            {detail.connectors.map((item) => {
               const capNote = kind === "routine" ? routineCapNote(item.maxLevel) : null;
               return (
                 <View
@@ -79,8 +79,6 @@ export default function PermissionsScope() {
                   style={{
                     paddingHorizontal: space.md,
                     paddingVertical: space.sm + 2,
-                    borderTopWidth: idx === 0 ? 0 : 1,
-                    borderTopColor: colors.line,
                     gap: space.sm,
                   }}
                 >
@@ -102,7 +100,7 @@ export default function PermissionsScope() {
                           accessibilityState={{ selected: active, disabled: !allowed }}
                           accessibilityLabel={`${item.label} ${opt.label}`}
                           style={{
-                            minHeight: 38,
+                            minHeight: 44,
                             paddingHorizontal: 12,
                             borderRadius: 10,
                             justifyContent: "center",

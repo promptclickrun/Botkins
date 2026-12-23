@@ -144,7 +144,7 @@ function BotDetailBody({
       <Group>
         <Row
           title={`Deny all access to ${botName}`}
-          subtitle="Explicit denials always win over templates and future-bot selectors."
+          subtitle="A denied bot stays denied, whatever else is set."
           subtitleLines={2}
           tone="danger"
           trailing={

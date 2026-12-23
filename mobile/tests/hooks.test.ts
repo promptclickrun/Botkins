@@ -298,10 +298,16 @@ test("the editor hides conditions for other events, tests the saved hook and con
   assert.equal(field("Command")?.props.mono, true);
   assert.ok(field("Tools") && field("Files"), "a tool event shows tools and files");
   assert.equal(find("RunRow").length, 1, "History lists the runs");
-  // Each event is a choice with its about text.
+  // The event in use says what it is. Opening it lists the others, each with its about text.
+  const when = () => find("Row").find((row) => row.props.title === "When it runs");
+  assert.equal(when()?.props.value, "After a tool runs");
+  assert.match(when()?.props.subtitle ?? "", /\w/);
+  assert.equal(find("Row").some((row) => row.props.title === "Bot finishes"), false);
+  await act(async () => when()!.props.onPress());
   const finishes = find("Row").find((row) => row.props.title === "Bot finishes");
   assert.match(finishes?.props.subtitle ?? "", /\w/);
   await act(async () => finishes!.props.onPress());
+  assert.equal(when()?.props.value, "Bot finishes", "choosing one closes the list");
   assert.equal(field("Tools"), undefined, "a non-tool event has no conditions");
   assert.match(textOf(page.root.root as never), /only apply to tool events/);
 

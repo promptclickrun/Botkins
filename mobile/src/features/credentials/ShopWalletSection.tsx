@@ -1,9 +1,10 @@
+import { ShoppingBag } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, View } from "react-native";
 import { settingsOnline, settingsTarget, useSettingsAccess } from "@/features/settings/SettingsGate";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Field, Group, Label, Loading, Row, Segmented, Sheet, T } from "@/ui";
+import { Field, Group, IconTile, Label, Loading, Row, Segmented, Sheet, T } from "@/ui";
 import { Modal } from "@/ui/Modal";
 import type { ShopWalletAction, ShopWalletStatus } from "../../../../desktop/src/shared/shopWallet";
 import { approvalLink, balance, browserInfo, emptyGrant, fields, grantInput, orderDetails, periods, recentStores, shopCapability, shopConsent, stopInfo, type ShopDraft } from "../../../../desktop/src/shared/shopWalletForm";
@@ -85,19 +86,19 @@ function ShopWallet({ target, refreshKey }: { target: string; refreshKey: number
 
   if (!wallet) return busy ? <Loading /> : <Group><Row title="Shop didn't load" value="Retry" onPress={() => void run()} /></Group>;
   const close = () => { if (!busy) edit(undefined); };
+  const mark = <IconTile icon={ShoppingBag} size={36} />;
   return <View>
-    <Label>Shop</Label>
     <Group>
-      {!wallet.canConnect ? <Row title="Browser checkout" subtitle={browserInfo} subtitleLines={5} /> : <>
-        {wallet.connected ? <Row title="Connected" subtitle={wallet.canPay ? undefined : "Payments are unavailable."} /> :
-          <Row title="Connect Shop" subtitle="Connect in your browser to use Shop at checkout." subtitleLines={3} disabled={busy} tone="accent" onPress={() => void run({ action: "connect" })} />}
+      {!wallet.canConnect ? <Row leading={mark} title="Browser checkout" subtitle={browserInfo} subtitleLines={5} /> : <>
+        {wallet.connected ? <Row leading={mark} title="Shop" value="Connected" subtitle={wallet.canPay ? undefined : "Payments are unavailable."} /> :
+          <Row leading={mark} title="Connect Shop" subtitle="Bots can check out with Shop. You sign in with your browser." subtitleLines={3} disabled={busy} tone="accent" onPress={() => void run({ action: "connect" })} />}
         {!!wallet.notice && <Row title={wallet.notice} titleLines={6} />}
         {wallet.permissions.map(p => <Row key={p.id} title={p.shop} titleLines={3} subtitle={balance(p)} subtitleLines={10}
           disabled={busy} value={p.active ? "Stop using" : undefined} onPress={p.active ? () => stop(p.shop, p.id) : undefined} />)}
         {wallet.connected && wallet.canGrant && <Row title="Add store" tone="accent" disabled={busy} onPress={() => edit(emptyGrant)} />}
         {wallet.connected && <Row title="Disconnect Shop" tone="danger" disabled={busy} onPress={() => stop()} />}
       </>}
-      <Row title="Shop orders" subtitle={!wallet.orders.length ? "No orders yet." : undefined} value="Refresh" disabled={busy} onPress={() => void run({ action: "refresh" })} />
+      {(wallet.connected || wallet.orders.length > 0) && <Row title="Shop orders" subtitle={!wallet.orders.length ? "None yet" : undefined} value="Refresh" disabled={busy} onPress={() => void run({ action: "refresh" })} />}
       {wallet.orders.map(order => <Row key={order.id} title={order.shop} titleLines={3} subtitle={orderDetails(order)} subtitleLines={8}
         value="Verify order" disabled={busy} onPress={() => void run({ action: "verify", id: order.id })} />)}
     </Group>

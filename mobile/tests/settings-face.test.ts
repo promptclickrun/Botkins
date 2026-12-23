@@ -33,6 +33,7 @@ const RETIRED = {
     "Owner only": "a member reads one line instead of a row",
     "No bots yet": "an empty list shows nothing",
     "No bot yet": "an empty list shows nothing",
+    "No installations bound": "it only stood in for an empty list; the page says how to add one",
   } as Record<string, string>,
 };
 /** Rows that are a button now, with the page that has it. */
@@ -41,9 +42,10 @@ const BUTTONS_NOW: Record<string, { to: string; file: string }> = {
   "Refresh status": { to: "Check again", file: "ClaudeArtifacts.tsx" },
 };
 /** Pages that go by another name now, the same one as on the desktop. */
-const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access" };
+const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access", tools: "MCP servers" };
 /** Controls that go by another name now: the same choice, on the same page unless a note says otherwise. */
 const RENAMED_CONTROLS: Record<string, string> = {
+  "This computer": "Device simulators",
   "Built-in browser on this computer": "Built-in browser",
   "Auto-prune workspace": "Clean up automatically",
   "Show": "Usage shows",
@@ -65,16 +67,18 @@ const RENAMED_CONTROLS: Record<string, string> = {
 };
 /** Rows that are not a setting, by page. Every other row has to be found by search. */
 const NOT_SETTINGS: Record<string, string[]> = {
-  // What a page says when there is nothing to list, or when something has to happen first.
+  // What a page says when there is nothing to list, or when something has to happen first. Channels' is what has happened.
   "About.tsx": ["No recent commands."],
+  "Channels.tsx": ["Activity"],
   "General.tsx": ["Couldn't load models"],
-  "Github.tsx": ["No installations bound", "No repositories yet"],
+  "Github.tsx": ["No repositories yet"],
   "HostComputerUse.tsx": ["Choose a Decision model"],
   // What a preview build left: where the copy of the data is, and what going back can't promise.
   "Host.tsx": ["Data copy", "Going back to stable"],
   "Location.tsx": ["Home and work time zones", "The computer for your places isn't paired any more", "Background location is off", "Update your computer", "No places yet"],
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
+  "PermissionsSection.tsx": ["No flows yet", "No Spaces yet", "None", "None right now"],
   // A version, on a page that search finds.
   "Harness.tsx": ["Installed on your computer"],
   // What was sent, and a way to send more.
