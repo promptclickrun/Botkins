@@ -464,6 +464,8 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
     }
   }
   // Defaults for everything belong to no bot, so they wear no bot's color.
+  // Edit bot's Intelligence page and its Backup model fold already name these two.
+  const onBotPage = !done && (scope === "bot" || scope === "botBackup");
   const tint = bot && ["chat", "bot", "botBackup", "message", "routine"].includes(scope) ? faceVars(faceColors(lookOf(bot), colorOf(bot))) : undefined;
   return (
     <div
@@ -481,9 +483,9 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
         <button type="button" className="mp-round" aria-label="Close" title="Close" onClick={cancel}><X size={20} aria-hidden="true" /></button>
       </div>}
       <div className="mp-intro">
-        <h3>{done ? "Intelligence" : words.title}</h3>
-        <p aria-live="polite">{[draft && patch ? "Not applied yet" : draft || scope === "global" ? words.own : words.inherited, host.name].filter(Boolean).join(" · ")}</p>
-        {scope === "bot" && <p>For new chats. Chats you already have keep their model.</p>}
+        {!done && !onBotPage && <h3>{words.title}</h3>}
+        <p aria-live="polite">{[draft && patch ? "Not applied yet" : draft || scope === "global" ? words.own : words.inherited, host.name, onBotPage && scope === "bot" && "For new chats"].filter(Boolean).join(" · ")}</p>
+        {scope === "bot" && !onBotPage && <p>For new chats. Chats you already have keep their model.</p>}
         {busy && <p>The reply under way keeps its model. A change starts with your next message.</p>}
       </div>
       <div className="mp-head">

@@ -171,7 +171,7 @@ await run((ws) => {
   // Edit bot: every part one row deep.
   await space.getByRole("button", { name: "Edit bot" }).click();
   const edit = page.getByRole("region", { name: "Edit bot", exact: true });
-  for (const row of ["Character and palette", "Name and role", "Personality", "Voice", "Instructions", "Intelligence", "Memory", "Capabilities", "Channel access"])
+  for (const row of ["Character and palette", "Name and role", "Personality", "Voice", "Instructions", "Intelligence", "Memory", "Capabilities", "Project access"])
     await expect(edit.locator(".face-row", { hasText: row }).first()).toBeVisible();
   await shot(page, "bot-edit");
   await edit.locator(".face-row", { hasText: "Name and role" }).click();

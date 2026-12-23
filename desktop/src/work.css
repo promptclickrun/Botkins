@@ -93,22 +93,8 @@
 
 /* An empty tab: one quiet line with a tile, on the canvas. */
 .work-empty {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 4px;
-}
-.work-empty > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.work-empty strong {
-  font-size: calc(14px * var(--text-scale));
-  font-weight: 600;
-}
-.work-empty small {
-  font-size: calc(13px * var(--text-scale));
+  margin: 0;
+  color: var(--muted);
 }
 
 /* ---- Routines ------------------------------------------------------------------------------- */

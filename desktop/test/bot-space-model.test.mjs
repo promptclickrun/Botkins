@@ -150,9 +150,9 @@ test("old links open the exact item with its owner, a list opens on the primary,
 });
 
 test("Edit bot has every part the spec names, each once", () => {
-  const rows = EDIT_GROUPS.flatMap((g) => g.rows);
+  const rows = [...EDIT_GROUPS.flatMap((g) => g.rows), ...EDIT_MORE];
   assert.equal(new Set(rows).size, rows.length);
-  for (const row of ["look", "identity", "personality", "voice", "instructions", "intelligence", "memory", "capabilities", "access"]) assert.ok(rows.includes(row) && EDIT_TITLES[row], row);
+  for (const row of ["look", "identity", "personality", "voice", "instructions", "intelligence", "memory", "capabilities", "access", "teamwork", "loading", "files"]) assert.ok(rows.includes(row) && EDIT_TITLES[row], row);
 });
 
 /** The window's own `openAlertItem` and `openOld`, run from src/app.tsx with the real link rules and recorded doors. */

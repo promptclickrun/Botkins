@@ -229,11 +229,12 @@ test("Edit bot keeps every row of the old bot page for the owner, and only their
   sync({ bots, sections: [], routines, settings: {} });
   const owner = (await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }))).rows();
   assert.deepEqual(owner, [
-    "Character and palette", "Message bubble", "Name and role", "Personality", "Voice", "Instructions",
-    "Model", "Backup model", "Memory", "Wiki", "Profile files", "Self-improvement",
-    "Capabilities", "Morning brief", "New routine", "All routines", "Proactive", "Tool loading",
-    "Channel access", "Computer control", "Credential Vault", "Teamwork",
+    "Character and palette", "Message bubble", "Name and role", "Instructions", "Personality", "Voice",
+    "Model", "Backup model", "Memory", "Wiki", "Self-improvement",
+    "Capabilities", "Morning brief", "New routine", "All routines", "Proactive",
+    "Project access", "Computer control", "Credential Vault", "Teamwork",
     "Pinned", "Section", "Duplicate", "Save as template", "Export template…", "Make primary", "Hide", "Delete bot",
+    "Tool loading", "Profile files",
   ]);
   sync({ bots, sections: [], routines, settings: {} }, { member: true });
   const page = await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }));

@@ -812,9 +812,8 @@ function RoutineModel({ bot, value, inherited, change, hostId }: { bot?: Bot; va
 export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open: (target: { id?: string; botId?: string; create?: boolean }) => void }) {
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   return (
-    <section className="profile-card bot-routines">
+    <section className="profile-card bot-routines" aria-label="Flows">
       <div className="sectionhead">
-        <h2>Flows</h2>
         <button className="textbutton" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
           <Plus size={14} />
           New flow

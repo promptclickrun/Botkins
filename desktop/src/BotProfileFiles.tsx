@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { RotateCw } from "lucide-react";
 import type { Bot, BotProfileFileName, BotProfileFiles as Files } from "./types";
 import { errorText } from "./SettingsRows";
 import { useAsk } from "./Pages";
@@ -11,17 +10,16 @@ import "./integrations.css";
 const api = window.botkins;
 /** A save that met a file changed since it was opened (desktop/bot-profile-files.mjs PROFILE_CONFLICT). */
 const CONFLICT = /changed since you opened it/i;
-/** The tab's short name for each file. */
-const TAB: Record<BotProfileFileName, string> = {
+/** The tab's short name for each file. The personality has a page of its own. */
+const TAB: Record<Exclude<BotProfileFileName, "PERSONALITY.md">, string> = {
   "AGENTS.md": "Agents",
   "USER.md": "User",
   "IDENTITY.md": "Identity",
-  "PERSONALITY.md": "Personality",
   "TOOLS.md": "Tools",
   "PROACTIVE_PREFERENCES.md": "Proactive",
 };
 
-/** One profile file's editor: its text, Save over the text it was opened with, Revert, Reload. */
+/** One profile file's editor: its text, and Save over the text it was opened with. Reload shows when the file changed or couldn't be read. */
 export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onDirty }: { bot: Bot; file: BotProfileFileName; rows?: number; help?: string; openLibrary?: (copy?: string) => void; onDirty?: (dirty: boolean) => void }) {
   const dialogs = useAsk();
   const [view, setView] = useState<Files>();
@@ -59,7 +57,7 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
       await api.setBotProfile(bot.id, file, held.text, text);
       setConflict(false);
       await load();
-      setNote(file + " saved.");
+      setNote(openLibrary ? "Saved" : file + " saved");
     } catch (e) {
       const said = errorText(e);
       setConflict(CONFLICT.test(said));
@@ -76,13 +74,9 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
   return (
     <div className="set-card" {...stopCancel}>
       {dialogs.node}
-      {file === "PERSONALITY.md" && openLibrary && <div className="set-row">
-        <span className="set-name">{file}</span>
-        <button type="button" className="set-button" disabled={busy || dirty || !held || !!held.error} onClick={() => openLibrary()}>Switch personality</button>
-      </div>}
       <div className="set-row stacked">
         <label className="visually-hidden" htmlFor={id}>
-          {file}
+          {openLibrary ? bot.name + "'s personality" : file}
         </label>
         <textarea
           id={id}
@@ -90,7 +84,7 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
           rows={rows}
           spellCheck={false}
           disabled={busy || !held || !!held.error}
-          aria-describedby={id + "-help " + id + "-count"}
+          aria-describedby={(help ? id + "-help " : "") + id + "-count"}
           placeholder={!held ? "Loading…" : "Nothing here yet."}
           value={text}
           onChange={(e) => {
@@ -101,25 +95,31 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
       </div>
       <div className="set-actions">
         <span className={"set-wait int-count-note" + (over ? " over" : "")} id={id + "-count"} role={note ? "status" : undefined}>
-          {over ? "Update the app on that computer to save a longer file." : note || (dirty ? "Not saved" : "")}
+          {over ? "Update the app on that computer to save a longer file." : note || (dirty ? "Not saved" : help ? "" : bot.name + " reads this with each turn.")}
         </span>
-        {file === "PERSONALITY.md" && openLibrary && <button type="button" className="set-link" disabled={busy || dirty || !text.trim()} onClick={() => openLibrary(text)}>Save a copy</button>}
-        <button type="button" className="set-link int-refresh" disabled={busy || (dirty && !conflict)} onClick={() => void load(conflict).then(() => setConflict(false))}>
-          <RotateCw size={12} aria-hidden="true" />
-          {conflict ? "Reload, keep my text" : "Reload"}
-        </button>
-        {dirty && (
-          <button type="button" className="set-button" disabled={busy} onClick={() => setText(held?.text ?? "")}>
-            Revert
+        {(conflict || (error && !dirty)) && (
+          <button type="button" className="set-link" disabled={busy} onClick={() => void load(conflict).then(() => setConflict(false))}>
+            {conflict ? "Reload, keep my text" : "Reload"}
           </button>
         )}
-        <button type="button" className="set-button primary" disabled={busy || !dirty || over} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save"}
-        </button>
+        {openLibrary && !dirty && !busy && (
+          <>
+            {!!text.trim() && <button type="button" className="set-button" onClick={() => openLibrary(text)}>Save a copy</button>}
+            <button type="button" className="set-button" disabled={!held || !!held.error} onClick={() => openLibrary()}>Switch personality</button>
+          </>
+        )}
+        {dirty && !busy && (
+          <button type="button" className="set-button" onClick={() => setText(held?.text ?? "")}>
+            Discard
+          </button>
+        )}
+        {(dirty || busy) && (
+          <button type="button" className="set-button primary" disabled={busy || over} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        )}
       </div>
-      <p className="set-foot" id={id + "-help"}>
-        {help ?? (held ? bot.name + " reads this with each turn: " + held.purpose + "." : "")}
-      </p>
+      {help && <p className="set-foot" id={id + "-help"}>{help}</p>}
       {error && (
         <p className="set-status error-text" role="alert">
           {error}
@@ -129,9 +129,9 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
   );
 }
 
-/** Bots & capabilities › Profile files: a tab for each file the bot reads with each turn. */
-export default function BotProfileFiles({ bot, start = "AGENTS.md", personalities }: { bot: Bot; start?: BotProfileFileName; personalities: boolean }) {
-  const [file, setFile] = useState<BotProfileFileName>(start);
+/** Edit bot › Profile files: a tab for each file the bot reads with each turn. Or, with `personality`, that one on its own page. */
+export default function BotProfileFiles({ bot, personality = false }: { bot: Bot; personality?: boolean }) {
+  const [file, setFile] = useState<BotProfileFileName>(personality ? "PERSONALITY.md" : "AGENTS.md");
   const [library, setLibrary] = useState<{ copy?: string }>();
   const [dirty, setDirty] = useState(false);
   const dialogs = useAsk();
@@ -140,21 +140,20 @@ export default function BotProfileFiles({ bot, start = "AGENTS.md", personalitie
     setFile(next);
     setDirty(false);
   }
-  if (library && personalities) return <Personalities bots={[bot]} quick copy={library.copy} onReturn={() => setLibrary(undefined)} />;
+  if (library) return <Personalities bots={[bot]} quick copy={library.copy} onReturn={() => setLibrary(undefined)} />;
   return (
     <section className="set-group">
       {dialogs.node}
-      <div className="int-grouphead">
-        <h3>Profile files</h3>
-      </div>
-      <div className="segmented profile-file-tabs" role="tablist" aria-label="Profile files">
-        {(Object.keys(TAB) as BotProfileFileName[]).filter(name => personalities || name !== "PERSONALITY.md").map((name) => (
-          <button key={name} type="button" role="tab" aria-selected={file === name} title={name} onClick={() => { if (file !== name) void switchTo(name); }}>
-            {TAB[name]}
-          </button>
-        ))}
-      </div>
-      <ProfileFileEditor key={file} bot={bot} file={file} onDirty={setDirty} openLibrary={copy => setLibrary({ copy })} />
+      {!personality && (
+        <div className="segmented profile-file-tabs" role="tablist" aria-label="Profile files">
+          {(Object.keys(TAB) as (keyof typeof TAB)[]).map((name) => (
+            <button key={name} type="button" role="tab" aria-selected={file === name} title={name} onClick={() => { if (file !== name) void switchTo(name); }}>
+              {TAB[name]}
+            </button>
+          ))}
+        </div>
+      )}
+      <ProfileFileEditor key={file} bot={bot} file={file} onDirty={setDirty} openLibrary={personality ? (copy) => setLibrary({ copy }) : undefined} />
     </section>
   );
 }

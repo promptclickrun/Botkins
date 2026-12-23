@@ -16,7 +16,7 @@ export function Personalities({ bots, market = false, refreshed, quick, onReturn
   const [saving, setSaving] = useState(false);
   return <section className="set-group personalities">
     <div className="personality-toolbar">
-      {quick ? <button type="button" className="set-link" disabled={editing || saving} onClick={onReturn}>Profile files</button>
+      {quick ? <button type="button" className="set-link" disabled={editing || saving} onClick={onReturn}>Back</button>
         : bots.length > 0 && <label>Bot <select disabled={editing || saving} value={bot?.id ?? ""} onChange={e => setChosen(e.target.value)}>
           {!bot && <option disabled value="">Choose a bot</option>}
           {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}

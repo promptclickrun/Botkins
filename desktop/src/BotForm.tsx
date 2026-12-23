@@ -288,7 +288,6 @@ function StartPicker({ remote, saved, agents, source, pick, close, deleted, comp
   lostTarget: boolean;
 }) {
   const [page, setPage] = useState<Picker>("Start from");
-  const starterLabel = page === "Templates" ? "All starters" : "Starters";
   const [menu, setMenu] = useState("");
   const [error, setError] = useState("");
   function show(next: Picker) {
@@ -370,9 +369,9 @@ function StartPicker({ remote, saved, agents, source, pick, close, deleted, comp
           </div>
         </>
       )}
-      {page !== "Import" && (
-        <div className="template-section" role="group" aria-label={starterLabel}>
-          <span className="template-heading">{starterLabel}</span>
+      {page === "Start from" && (
+        <div className="template-section" role="group" aria-label="Starters">
+          <span className="template-heading">Starters</span>
           {STARTERS.map(s => (
             <button type="button" key={s.id} className="template-item" aria-label={s.name} aria-pressed={source === s} onClick={() => pick(s)}>
               <BotAvatar look={s.look} size={36} />

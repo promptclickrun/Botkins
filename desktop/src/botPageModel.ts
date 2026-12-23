@@ -12,34 +12,39 @@ type ChatLike = { id: string; botId: string; botIds?: string[]; title: string; s
 const FAILED = new Set(["Failed", "Needs you", "Interrupted", "Stopped", "Timed out"]);
 
 /**
- * The bot's Activity: its turns under way first (newest first), then routines that will run (soonest
- * first), then finished turns (newest first), `limit` rows at most in each of the last two.
+ * The bot's Activity: its turns under way first (newest first), then flows that will run (soonest
+ * first), then finished turns (newest first), `limit` rows at most in each of the last two. A turn
+ * named after its chat doesn't say the name twice.
  */
 export function activityRows(botId: string, chats: ChatLike[], runs: RunLike[], now = Date.now(), limit = 6): ActivityRow[] {
   const mine = new Map(chats.filter((c) => c.botId === botId || c.botIds?.includes(botId)).map((c) => [c.id, c]));
   const own = runs.filter((r) => mine.has(r.chatId));
+  const elsewhere = (r: RunLike, title: string) => {
+    const chat = mine.get(r.chatId)!.title;
+    return chat === title ? "" : chat;
+  };
   const working = own
     .filter((r) => r.status === "Working")
     .sort((a, b) => b.time - a.time)
-    .map((r): ActivityRow => ({ id: "w:" + r.id, kind: "working", title: r.title || mine.get(r.chatId)!.title || "Working", sub: mine.get(r.chatId)!.title || "Chat", time: r.time, chatId: r.chatId }));
+    .map((r): ActivityRow => {
+      const title = r.title || mine.get(r.chatId)!.title || "Chat";
+      return { id: "w:" + r.id, kind: "working", title, sub: elsewhere(r, title), time: r.time, chatId: r.chatId };
+    });
   const upcoming: ActivityRow[] = [];
   for (const chat of mine.values())
     for (const entry of chat.schedules ?? [])
       if (entry.routine && entry.enabled !== false && entry.nextAt != null && entry.nextAt >= now)
-        upcoming.push({ id: "u:" + chat.id + ":" + entry.id, kind: "upcoming", title: entry.name || chat.title || "Routine", sub: "Routine", time: entry.nextAt, routineId: chat.id });
+        upcoming.push({ id: "u:" + chat.id + ":" + entry.id, kind: "upcoming", title: entry.name || chat.title || "Flow", sub: "Flow", time: entry.nextAt, routineId: chat.id });
   upcoming.sort((a, b) => a.time - b.time);
   const done = own
     .filter((r) => r.status !== "Working")
     .sort((a, b) => b.time - a.time)
     .slice(0, limit)
-    .map((r): ActivityRow => ({
-      id: "d:" + r.id,
-      kind: FAILED.has(r.status) ? "failed" : "done",
-      title: r.title || mine.get(r.chatId)!.title || "Chat",
-      sub: FAILED.has(r.status) ? r.status : mine.get(r.chatId)!.title || "Done",
-      time: r.time,
-      chatId: r.chatId,
-    }));
+    .map((r): ActivityRow => {
+      const title = r.title || mine.get(r.chatId)!.title || "Chat";
+      const failed = FAILED.has(r.status);
+      return { id: "d:" + r.id, kind: failed ? "failed" : "done", title, sub: failed ? r.status : elsewhere(r, title) || "Done", time: r.time, chatId: r.chatId };
+    });
   return [...working, ...upcoming.slice(0, limit), ...done];
 }
 

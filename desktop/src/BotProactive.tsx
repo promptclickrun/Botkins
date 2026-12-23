@@ -58,6 +58,12 @@ export const showsProactive = (state: State, bot: Bot) => {
   return hasProactive(state) && (viewer.manages || !!state.proactive?.bots[bot.id]?.people?.[viewer.id]);
 };
 
+/** Where the bot's agent stands for the person looking, as Edit bot's row says it. */
+export function proactiveWord(state: State, bot: Bot) {
+  const standing = proactiveStanding(state.proactive, state.proactive?.bots[bot.id], proactiveViewer(state).id);
+  return { setup: "Not set up", on: "On", paused: "Paused", off: "Off", "mine-off": "Off", out: undefined }[standing as string];
+}
+
 /** The bot page's Proactive card. `setUpNow` opens the setup steps as the card appears (the shell's `proactiveSetup`). */
 export default function BotProactive({
   state,
