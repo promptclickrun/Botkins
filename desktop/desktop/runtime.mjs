@@ -694,6 +694,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
   copilot.adoptSessions(workspace.sessionIds());
   // A reaction's turn reads the chat model's plan, as the provider reports it, before it spends a turn (desktop/reaction-turns.mjs).
   workspace.reactionTurns.usage = async (id) => (await providerUsage.list()).find((entry) => entry.provider === id) ?? null;
+  // A turn used some of its provider's plan: read that one again, behind the turn.
+  workspace.events.on("turn", ({ run }) => void providerUsage.turnEnded(run.router?.parent?.provider ?? run.provider).catch(() => {}));
   host.theme.set(workspace.state.settings.appearance.theme);
   // Routines and notifications (desktop/routines.mjs, desktop/notify.mjs)
   const notifier = new Notifier(workspace, {
