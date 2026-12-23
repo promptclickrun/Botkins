@@ -287,6 +287,44 @@
 .proactive-status small {
   flex-basis: 100%;
 }
+/* Each choice is a row: its name and one line on the left, the choice on the right. */
+.bot-proactive > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 16px;
+  min-height: 48px;
+  margin: 0;
+}
+.bot-proactive > label > select {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: auto;
+}
+.bot-proactive > label > small {
+  grid-column: 1;
+}
+.bot-proactive > label > textarea {
+  grid-column: 1 / -1;
+}
+.bot-proactive .proactive-status {
+  align-items: center;
+}
+.bot-proactive .proactive-status .profile-save {
+  margin: 0 0 0 auto;
+}
+.bot-proactive .set-card > .set-foot {
+  margin: 0;
+  padding: 0 16px 12px;
+}
+.bot-proactive .checklist > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.bot-proactive .checklist > label small {
+  display: block;
+}
 .proactive-hours {
   border: 0;
   margin: 0;

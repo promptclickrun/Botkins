@@ -4,7 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AudioLines, Bell, BellOff, BookmarkPlus, Brain, BrainCircuit, CalendarClock, Copy, Download, Eye, EyeOff, FileText, FolderKanban, IdCard, KeyRound,
-  Palette, Pin, PinOff, Puzzle, ScrollText, SlidersHorizontal, SmilePlus, Sparkles, Star, Trash2, TrendingUp, type LucideIcon,
+  Palette, Pin, PinOff, Puzzle, ScrollText, SlidersHorizontal, SmilePlus, Sparkles, Star, Trash2, TrendingUp, Users, type LucideIcon,
 } from "lucide-react";
 import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
@@ -17,7 +17,7 @@ import { listHost, modelName, openProviderSettings } from "./providers";
 import { deleteBot, useAsk, type PageActions } from "./Pages";
 import { BotRoutines, routineItems } from "./Routines";
 import BotAccess from "./BotAccess";
-import BotProactive, { showsProactive } from "./BotProactive";
+import BotProactive, { proactiveWord, showsProactive } from "./BotProactive";
 import BotLearning, { hasLearning, remoteHostFor } from "./BotLearning";
 import BotVoiceCard from "./BotVoiceCard";
 import BotCredentials from "./BotCredentials";
@@ -28,15 +28,16 @@ import BotTools from "./BotTools";
 import { grantSummary } from "./access";
 import { memberTeam, teamCan } from "./teamAccess";
 import { counted, type BotDetail } from "./botPageModel";
-import { EDIT_GROUPS, EDIT_TITLES, type EditRow } from "./shared/botSpace";
+import { botVoiceSummary } from "./botVoice";
+import { EDIT_GROUPS, EDIT_MORE, EDIT_TITLES, type EditRow } from "./shared/botSpace";
 import { FaceRow } from "./face/FaceRow";
 import type { Bot, Catalog, State } from "./types";
-import { Group, errorText } from "./SettingsRows";
+import { More, errorText } from "./SettingsRows";
 import "./integrations.css";
 import "./agents.css";
 import "./botpage.css";
 
-/** The detail each row opens. Teamwork is a switch inside Capabilities, and Notifications one on its own row. */
+/** The detail each row opens. Teamwork and Notifications are switches on their own rows. */
 const DETAIL_OF: Partial<Record<EditRow, BotDetail>> = {
   look: "look", identity: "identity", personality: "personality", voice: "voice", instructions: "instructions",
   intelligence: "model", memory: "memory", files: "files", learning: "learning",
@@ -47,7 +48,7 @@ const ICONS: Record<EditRow, LucideIcon> = {
   look: Palette, identity: IdCard, personality: SmilePlus, voice: AudioLines, instructions: ScrollText,
   intelligence: BrainCircuit, memory: Brain, files: FileText, learning: TrendingUp,
   capabilities: Puzzle, flows: CalendarClock, proactive: Sparkles, loading: SlidersHorizontal,
-  access: FolderKanban, vault: KeyRound, teamwork: Puzzle, notifications: Bell,
+  access: FolderKanban, vault: KeyRound, teamwork: Users, notifications: Bell,
 };
 export const detailTitle = (detail: BotDetail) => EDIT_TITLES[(Object.keys(DETAIL_OF) as EditRow[]).find((row) => DETAIL_OF[row] === detail)!];
 
@@ -99,13 +100,16 @@ export function BotEdit({ state, bot, actions, open, removed }: {
   const primary = state.bots[0]?.id === bot.id;
   const muted = state.settings.notifications?.mutedBots?.includes(bot.id) ?? false;
   const off = (bot.skillsOff?.length ?? 0) + (bot.mcpOff?.length ?? 0);
+  const flows = routineItems(state, bot.id).length;
   const values: Partial<Record<EditRow, string>> = {
     identity: bot.role,
     instructions: bot.instructions.split("\n").find((line) => line.trim())?.trim() || "None yet",
-    intelligence: bot.model ? modelName(bot.model) : "Default",
+    voice: botVoiceSummary(bot.voice, undefined),
+    intelligence: bot.model ? modelName(bot.model) : "Team default",
     capabilities: off ? off + " off" : "All on",
-    flows: counted(routineItems(state, bot.id).length, "flow"),
-    loading: may.toolPolicy ? "Always, on demand or off" : "Update the computer",
+    flows: flows ? counted(flows, "flow") : "None",
+    proactive: proactiveWord(state, bot),
+    loading: may.toolPolicy ? undefined : "Update the computer",
     learning: bot.learning?.on === false ? "Off" : "On",
     access: grantSummary(state, bot),
   };
@@ -114,37 +118,51 @@ export function BotEdit({ state, bot, actions, open, removed }: {
   const manage: ReactNode[] = [
     <FaceRow key="pin" icon={bot.pinned ? <PinOff size={20} /> : <Pin size={20} />} title={bot.pinned ? "Unpin" : "Pin"} onClick={() => flags({ pinned: !bot.pinned })} />,
     !primary && may.manages && <FaceRow key="primary" icon={<Star size={20} />} title="Make primary" sub="First on Home" onClick={() => act(window.botkins.makePrimary(bot.id))} />,
+    <FaceRow key="hide" icon={bot.hidden ? <Eye size={20} /> : <EyeOff size={20} />} title={bot.hidden ? "Show" : "Hide"} sub={primary && !bot.hidden ? "The primary bot can’t be hidden" : undefined} disabled={primary && !bot.hidden} onClick={() => flags({ hidden: !bot.hidden })} />,
     teamCan(state, "agents", "create") && <FaceRow key="copy" icon={<Copy size={20} />} title="Duplicate" onClick={() => act(window.botkins.duplicateBot(bot.id).then((id) => actions.botPage(id)))} />,
     may.owner && <FaceRow key="template" icon={<BookmarkPlus size={20} />} title="Save as template" onClick={() => act(window.botkins.saveTemplate(bot.id).then(() => setNote("Saved as a template. Find it in Create a bot.")))} />,
     may.owner && <FaceRow key="export" icon={<Download size={20} />} title="Export template…" onClick={() => act(window.botkins.exportTemplate({ botId: bot.id }).then((done) => done && setNote("Template exported. Anyone with Botkins can import it.")))} />,
-    <FaceRow key="hide" icon={bot.hidden ? <Eye size={20} /> : <EyeOff size={20} />} title={bot.hidden ? "Show" : "Hide"} sub={primary && !bot.hidden ? "The primary bot can’t be hidden" : undefined} disabled={primary && !bot.hidden} onClick={() => flags({ hidden: !bot.hidden })} />,
     teamCan(state, "agents", "delete") && <FaceRow key="delete" danger icon={<Trash2 size={20} />} title="Delete…" sub={state.bots.length < 2 ? "Keep at least one bot" : undefined} disabled={state.bots.length < 2} onClick={() => act(deleteBot(bot, dialogs.ask, state).then((gone) => gone && removed()))} />,
   ];
+  const draw = (row: EditRow): ReactNode[] => {
+    const Icon = ICONS[row];
+    if (row === "notifications") return [
+      <label key={row} className="face-row bot-row-switch">
+        <span className="face-row-icon" aria-hidden="true">{muted ? <BellOff size={20} /> : <Bell size={20} />}</span>
+        <span className="face-row-main"><strong>Notifications</strong><small>{muted ? "Replies and flows are quiet" : "Approvals and @mentions always come through"}</small></span>
+        <Switch
+          aria-label={"Notifications from " + bot.name}
+          checked={!muted}
+          onCheckedChange={(on) => {
+            const list = new Set(state.settings.notifications?.mutedBots ?? []);
+            if (on) list.delete(bot.id);
+            else list.add(bot.id);
+            act(window.botkins.setPreferences({ notifications: { ...state.settings.notifications, mutedBots: [...list] } }));
+          }}
+        />
+      </label>,
+    ];
+    if (row === "teamwork") {
+      if (!may.owner) return [];
+      // Off for every bot is changed in one place, so the row goes there.
+      if (state.settings.teamwork === false) return [<FaceRow key={row} icon={<Icon size={20} />} title={EDIT_TITLES[row]} sub="Off for every bot in Settings › Teamwork" onClick={() => openSettings("Teamwork")} chevron />];
+      return [
+        <label key={row} className="face-row bot-row-switch">
+          <span className="face-row-icon" aria-hidden="true"><Icon size={20} /></span>
+          <span className="face-row-main"><strong>{EDIT_TITLES[row]}</strong><small>Can ask other bots for help, and be asked</small></span>
+          <Switch aria-label={"Teamwork for " + bot.name} checked={bot.teamwork !== false} onCheckedChange={(teamwork) => flags({ teamwork })} />
+        </label>,
+      ];
+    }
+    const detail = DETAIL_OF[row];
+    if (!detail || !canOpenDetail(state, bot, detail)) return [];
+    return [<FaceRow key={row} icon={<Icon size={20} />} title={EDIT_TITLES[row]} value={values[row]} onClick={() => open(detail)} chevron />];
+  };
+  const more = EDIT_MORE.flatMap(draw);
   return (
     <div className="bot-edit">
       {EDIT_GROUPS.map((group) => {
-        const rows = group.rows.flatMap((row) => {
-          const Icon = ICONS[row];
-          if (row === "notifications") return [
-            <label key={row} className="face-row bot-row-switch">
-              <span className="face-row-icon" aria-hidden="true">{muted ? <BellOff size={20} /> : <Bell size={20} />}</span>
-              <span className="face-row-main"><strong>Notifications</strong><small>{muted ? "Replies and flows are quiet" : "Approvals and @mentions always come through"}</small></span>
-              <Switch
-                aria-label={"Notifications from " + bot.name}
-                checked={!muted}
-                onCheckedChange={(on) => {
-                  const list = new Set(state.settings.notifications?.mutedBots ?? []);
-                  if (on) list.delete(bot.id);
-                  else list.add(bot.id);
-                  act(window.botkins.setPreferences({ notifications: { ...state.settings.notifications, mutedBots: [...list] } }));
-                }}
-              />
-            </label>,
-          ];
-          const detail = DETAIL_OF[row];
-          if (!detail || !canOpenDetail(state, bot, detail)) return [];
-          return [<FaceRow key={row} icon={<Icon size={20} />} title={EDIT_TITLES[row]} value={values[row]} onClick={() => open(detail)} chevron />];
-        });
+        const rows = group.rows.flatMap(draw);
         return rows.length > 0 && (
           <section key={group.title} className="bot-space-group" aria-label={group.title}>
             <h2>{group.title}</h2>
@@ -157,18 +175,20 @@ export function BotEdit({ state, bot, actions, open, removed }: {
         {manage}
         {note && <p className="bot-space-quiet" role="status">{note}</p>}
       </section>
+      {more.length > 0 && <More><div className="bot-space-group">{more}</div></More>}
       {dialogs.node}
     </div>
   );
 }
 
+const openSettings = (page: string) => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: page }));
+
 /** One row of Edit bot, open. */
-export function BotEditDetail({ state, bot, actions, detail, open, proactiveSetup, routines }: {
+export function BotEditDetail({ state, bot, actions, detail, proactiveSetup, routines }: {
   state: State;
   bot: Bot;
   actions: PageActions;
   detail: BotDetail;
-  open: (detail: BotDetail) => void;
   proactiveSetup?: boolean;
   routines?: Routines;
 }) {
@@ -192,9 +212,8 @@ export function BotEditDetail({ state, bot, actions, detail, open, proactiveSetu
             />
           </section>
           {may.failover && (
-            <section className="profile-card">
-              <h3>Backup model</h3>
-              <p className="muted">This bot&apos;s own backup, used before the Backup model in Settings › General when its model can&apos;t answer.</p>
+            <More label="Backup model" value={bot.backupModel ? modelName(bot.backupModel) : "Same as Settings"}>
+              <p className="muted">Used when this bot’s model can’t answer.</p>
               <ModelPicker
                 key={bot.id + "-backup"}
                 scope="botBackup"
@@ -205,7 +224,7 @@ export function BotEditDetail({ state, bot, actions, detail, open, proactiveSetu
                 hostId={listHost(state, bot.hostId)}
                 openProviders={openProviderSettings}
               />
-            </section>
+            </More>
           )}
         </>
       )}
@@ -215,10 +234,10 @@ export function BotEditDetail({ state, bot, actions, detail, open, proactiveSetu
       {detail === "memory" && <section className="profile-card"><BotMemory bot={bot} state={state} /></section>}
       {(detail === "files" || detail === "personality") && (
         <section className="profile-card">
-          <BotProfileFiles key={bot.id + detail} bot={bot} personalities={may.personalities} start={detail === "personality" ? "PERSONALITY.md" : undefined} />
+          <BotProfileFiles key={bot.id + detail} bot={bot} personality={detail === "personality"} />
         </section>
       )}
-      {detail === "apps" && <BotApps state={state} bot={bot} openTools={() => open("tools")} />}
+      {detail === "apps" && <BotApps key={bot.id} state={state} bot={bot} />}
       {detail === "routines" && routines && <BotRoutines state={state} bot={bot} open={routines} />}
       {detail === "proactive" && <BotProactive state={state} bot={bot} setUpNow={proactiveSetup} />}
       {detail === "access" && <BotAccess state={state} bot={bot} />}
@@ -239,6 +258,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
   const [studio, setStudio] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const bubbles = document.documentElement.dataset.agentMessages === "bubbles";
   const changed = (FIELDS[part] as readonly Field[]).filter((k) => draft[k].trim() !== initial[k].trim());
   const dirty = changed.length > 0;
   const valid = changed.every((k) => k === "summary" || k === "bubbleColor" || draft[k].trim());
@@ -276,9 +296,9 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
     >
       {part === "look" && (
         <>
-          <button type="button" className="bot-look" aria-haspopup="dialog" onClick={() => setStudio(true)}>
+          <button type="button" className="bot-look" aria-haspopup="dialog" aria-label="Change character and palette" onClick={() => setStudio(true)}>
             <BotAvatar look={lookOf(bot)} size={132} />
-            <span>Change character and palette</span>
+            <span>Change</span>
           </button>
           {studio && (
             <BotStudio
@@ -293,7 +313,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
           <div className="profile-bubble-field">
             <div className="profile-bubble-head">
               <span>Message bubble color</span>
-              <small>Used when Agent messages are set to Bubbles in Appearance.</small>
+              {!bubbles && <small>Shows when Agent message style is Bubbles, in Settings › Appearance.</small>}
             </div>
             <div className="bubble-swatches">
               <button
@@ -374,17 +394,16 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
         </label>
       )}
       <div className="profile-save">
-        <button className="btn primary" disabled={!dirty || !valid || saving}>{saving ? "Saving…" : "Save"}</button>
-        {dirty && <button type="button" className="btn soft" onClick={() => setDraft(initial)}>Discard</button>}
+        {(dirty || saving) && <button className="btn primary" disabled={!valid || saving}>{saving ? "Saving…" : "Save"}</button>}
+        {dirty && !saving && <button type="button" className="btn soft" onClick={() => setDraft(initial)}>Discard</button>}
         <small role="status">{saved && !dirty ? "Saved" : ""}</small>
       </div>
     </form>
   );
 }
 
-/** Apps & Skills: the skills and MCP servers this bot leaves out, Teamwork, and a way to Tool loading. */
-function BotApps({ state, bot, openTools }: { state: State; bot: Bot; openTools: () => void }) {
-  const go = (section: "skills" | "mcp" | "teamwork") => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: section === "mcp" ? "MCP servers" : section === "skills" ? "Skills" : "Teamwork" }));
+/** The skills and MCP servers this bot leaves out, and what its harness sees of them. */
+function BotApps({ state, bot }: { state: State; bot: Bot }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -401,61 +420,60 @@ function BotApps({ state, bot, openTools }: { state: State; bot: Bot; openTools:
   };
   return (
     <section className="profile-card bot-apps">
-      <BotIntegrations state={state} bot={bot} teamworkOn={state.settings.teamwork !== false} go={go} />
-      <FaceRow className="bot-apps-tools" icon={<SlidersHorizontal size={20} />} title="Tool loading" sub="Always, on demand or off" onClick={openTools} />
-      {/* What the bot can use, as its harness sees it: kept from Settings › Bots & capabilities. */}
-      <Group title="Inspect">
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">What {bot.name} can use</span>
-            <small>Plugins, MCP servers, skills, commands and tools.</small>
+      <BotIntegrations state={state} bot={bot} go={openSettings} />
+      <section className="set-group">
+        <div className="set-card">
+          <div className="set-row">
+            <div className="set-label">
+              <span className="set-name">What {bot.name} can use now</span>
+              <small>Plugins, MCP servers, skills, commands and tools.</small>
+            </div>
+            <div className="set-control">
+              <button type="button" className="set-button" aria-label={"Show what " + bot.name + " can use now"} disabled={busy} onClick={() => void inspect()}>
+                {busy ? "Working…" : "Show"}
+              </button>
+            </div>
           </div>
-          <div className="set-control">
-            <button type="button" className="set-button" disabled={busy} onClick={() => void inspect()}>
-              {busy ? "Working…" : "Inspect capabilities"}
-            </button>
-          </div>
+          {catalog && (
+            <div className="set-row stacked inventory">
+              <small>
+                {catalog.choices.filter((c) => c.kind === "Skill").length} skills · {catalog.choices.filter((c) => c.kind === "Command").length} commands ·{" "}
+                {catalog.choices.filter((c) => c.kind === "Tool").length} tools
+              </small>
+              <details>
+                <summary>Plugins ({catalog.plugins.length})</summary>
+                {catalog.plugins.map((p, i) => (
+                  <small key={i}>
+                    {p.name} · {p.enabled ? "enabled" : "disabled"}
+                  </small>
+                ))}
+              </details>
+              <details>
+                <summary>MCP servers ({catalog.servers.length})</summary>
+                {catalog.servers.map((s) => (
+                  <small key={s.name}>
+                    {s.name} · {s.status}
+                  </small>
+                ))}
+              </details>
+              <details>
+                <summary>Commands, skills and tools</summary>
+                {catalog.choices.map((c) => (
+                  <small key={c.command}>
+                    /{c.command} · {c.source}
+                    {c.exposure === "indirect" ? " · indirect" : ""}
+                  </small>
+                ))}
+              </details>
+            </div>
+          )}
         </div>
-        {catalog && (
-          <div className="set-row stacked inventory">
-            <h3>Available to {bot.name}</h3>
-            <small>
-              {catalog.choices.filter((c) => c.kind === "Skill").length} skills · {catalog.choices.filter((c) => c.kind === "Command").length} commands ·{" "}
-              {catalog.choices.filter((c) => c.kind === "Tool").length} tools
-            </small>
-            <details>
-              <summary>Plugins ({catalog.plugins.length})</summary>
-              {catalog.plugins.map((p, i) => (
-                <small key={i}>
-                  {p.name} · {p.enabled ? "enabled" : "disabled"}
-                </small>
-              ))}
-            </details>
-            <details>
-              <summary>MCP servers ({catalog.servers.length})</summary>
-              {catalog.servers.map((s) => (
-                <small key={s.name}>
-                  {s.name} · {s.status}
-                </small>
-              ))}
-            </details>
-            <details>
-              <summary>Commands, skills and tools</summary>
-              {catalog.choices.map((c) => (
-                <small key={c.command}>
-                  /{c.command} · {c.source}
-                  {c.exposure === "indirect" ? " · indirect" : ""}
-                </small>
-              ))}
-            </details>
-          </div>
+        {error && (
+          <p className="set-status error-text" role="alert">
+            {error}
+          </p>
         )}
-      </Group>
-      {error && (
-        <p className="set-status error-text" role="alert">
-          {error}
-        </p>
-      )}
+      </section>
     </section>
   );
 }

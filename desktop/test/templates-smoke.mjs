@@ -106,11 +106,12 @@ try {
   await expect(dialog.getByRole("textbox", { name: "Instructions" })).toHaveValue("");
   await start.click();
   await shoot("create-bot-template-menu");
+  await expect(picker.getByRole("group", { name: "Starters" }).getByRole("button", { name: "Trip Planner" })).toBeVisible();
   await picker.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByRole("button", { name: "Import from file…", exact: true }).click();
   // Importing picks the template and closes the menu; reopen it to see the choice.
   const mine = await openTemplates();
-  await expect(templates.getByRole("group", { name: "All starters" }).getByRole("button", { name: "Trip Planner" })).toBeVisible();
+  await expect(templates.getByRole("group", { name: "Starters" })).toHaveCount(0);
   await expect(mine.getByRole("button", { name: "Fact Finder", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(templates).toHaveCount(0);

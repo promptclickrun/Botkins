@@ -26,7 +26,7 @@ async function profilePage(t) {
     plugins: [{ name: "unrelated-panels", setup(b) {
       b.onResolve({ filter: /^\.\/(Pages|BotProfileFiles|ProactiveSetup|AlertActions)$/ }, ({ path }) => ({ path, namespace: "stub" }));
       b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: `
-        export const useAsk = () => ({}), ProfileFileEditor = () => null, hasProactiveTeam = () => true;
+        export const useAsk = () => ({ ask: async (question) => { (window.asked ??= []).push(question); return window.answer; } }), ProfileFileEditor = () => null, hasProactiveTeam = () => true;
         export default () => null;` }));
     } }],
     stdin: { loader: "tsx", resolveDir: fileURLToPath(new URL("../src", import.meta.url)), contents: `
@@ -49,6 +49,8 @@ async function profilePage(t) {
       });
       window.show = () => root.render(<><ExperimentalSettings bots={[bot]} settings={{}} state={state} />
         <BotProactive bot={bot} state={state}/></>);
+      window.showPeople = () => root.render(<BotProactive bot={bot} state={{ ...state, team: { people: [{ id: "m1", name: "Sam" }] },
+        proactive: { enabled: true, bots: { pip: { ...entry, people: { ...entry.people, m1: { on: true } } } } } }} />);
       window.learning = (settings = {}, remote) => root.render(<BotLearning bot={bot} state={{ ...state, settings, remote }} />);
       window.showHost = (id, member = false) => {
         const old = { id: "old", capabilities: ["proactive-agent-v2", "proactive-team-v1"] };
@@ -185,7 +187,7 @@ test("retrying a failed Learn from chats opt-in cannot undo another device's new
 test("Proactive shows the paused clock and edits opening days; upkeep reports today's spend without limit controls", async (t) => {
   const { page, errors } = await profilePage(t);
   if (!page) return;
-  const panel = page.locator('section[aria-labelledby="bot-proactive-title"]');
+  const panel = page.locator('section[aria-label="Proactive"]');
   await panel.getByText("Alerts today: 4", { exact: true }).waitFor();
   await panel.getByText(/Guidance for the bot/).waitFor();
   await panel.getByText(/Paused until .*22:00.*outside active hours/).waitFor();
@@ -215,5 +217,30 @@ test("Proactive shows the paused clock and edits opening days; upkeep reports to
   await panel.getByText("Paused (turned off)", { exact: true }).waitFor();
   assert.equal(await panel.getByLabel("From", { exact: true }).count(), 0, "no management controls for a viewer");
   assert.equal(await panel.getByRole("button", { name: "Check now" }).count(), 0, "no routine access");
+  assert.deepEqual(errors, []);
+});
+
+test("Proactive asks before it drops a person, or yourself, and says what is lost", async (t) => {
+  const { page, errors } = await profilePage(t);
+  if (!page) return;
+  const panel = page.locator('section[aria-label="Proactive"]');
+  await panel.getByText("Alerts today: 4", { exact: true }).waitFor();
+  await page.evaluate(() => { window.patch = undefined; window.answer = false; window.showPeople(); });
+  const theirs = panel.getByRole("combobox", { name: "Sam", exact: true });
+  await theirs.selectOption("remove");
+  await page.waitForFunction(() => window.asked?.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.asked[0]), {
+    title: "Stop looking out for Sam?", body: "Their alerts stop, and what Pip learned for them is removed.", confirm: "Remove", danger: true,
+  });
+  assert.equal(await page.evaluate(() => window.patch), undefined, "Cancel changes nothing");
+  await page.evaluate(() => { window.answer = true; });
+  await theirs.selectOption("remove");
+  await page.waitForFunction(() => window.patch);
+  assert.deepEqual(await page.evaluate(() => window.patch), { people: { m1: null } });
+  await page.evaluate(() => { window.patch = undefined; window.answer = false; window.showHost("updated", true); });
+  await panel.getByRole("button", { name: "Stop looking out for me…" }).click();
+  await page.waitForFunction(() => window.asked?.length === 3);
+  assert.equal(await page.evaluate(() => window.asked[2].title), "Stop Pip looking out for you?");
+  assert.equal(await page.evaluate(() => window.patch), undefined);
   assert.deepEqual(errors, []);
 });

@@ -7,7 +7,7 @@ import { Switch } from "glisse";
 import { BookOpen, ChevronRight, Clock, Eye, History, ListChecks, Minus, Plus, RotateCcw, SlidersHorizontal, Square, Wrench, X } from "lucide-react";
 import LoadingGrid from "./LoadingGrid";
 import { useAsk } from "./Pages";
-import { errorText } from "./SettingsRows";
+import { More, errorText } from "./SettingsRows";
 import { parseScopedBotId } from "./botRowOrder";
 import { agentIntent, LEARNING_COPY, LEARNING_POLICY_CAP, policyAvailable, recoveryMessage, sendIntent, type Intent, type PolicyView } from "./shared/learningConsent";
 import { fmtUsd, UPKEEP_SPEND_NOTE, UPKEEP_SPEND_TITLE, upkeepSpendToday } from "./shared/upkeepSpend";
@@ -43,12 +43,12 @@ const TITLES: Record<Detail, string> = {
   skills: "Learned skills",
   repairs: "Repair threads",
   passes: "Upkeep passes",
-  upkeep: "Recent upkeep runs",
+  upkeep: "Upkeep runs",
 };
-const FROM = { bot: "This bot's own number.", computer: "The computer's default.", default: "The default." } as const;
+const FROM = { bot: "Set for this bot", computer: "Same as Settings", default: "Same as Settings" } as const;
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };
 const VERDICT: Record<LearningChange["verdict"], string> = { keep: "Keep", revert: "Take back", wait: "Watching", kept: "Kept", reverted: "Taken back" };
-const UPKEEP_STATUS: Record<string, string> = { promoted: "Promoted", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
+const UPKEEP_STATUS: Record<string, string> = { promoted: "Applied", undone: "Undone", skipped: "Skipped", rejected: "Rejected" };
 const REPAIR_STATUS: Record<string, string> = { open: "Open", repaired: "Repaired", expired: "Closed" };
 const repairMeta = (r: RepairThread) =>
   [
@@ -284,17 +284,29 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
   const repairs = view?.repairs ?? view?.openRepairs ?? [];
   const upkeepRuns = view?.upkeepRuns ?? [];
   const upkeepPasses = view?.upkeepPasses ?? [];
-  const rows: { key: Detail; icon: typeof Eye; title: string; count: number }[] = view
-    ? [
-        ...(repairs.length > 0 || upkeepSupported ? [{ key: "repairs" as const, icon: Wrench, title: TITLES.repairs, count: repairs.length }] : []),
+  type DetailRow = { key: Detail; icon: typeof Eye; title: string; count: number };
+  // What it learned stays in sight. The rest of the list is for looking into, under More.
+  const rows: DetailRow[] = view
+    ? ([
         { key: "pending", icon: ListChecks, title: TITLES.pending, count: view.pending.length },
         { key: "open", icon: Eye, title: TITLES.open, count: view.open.length },
         { key: "recent", icon: History, title: TITLES.recent, count: view.recent.length },
-        ...(view.learnedSkills ? [{ key: "skills" as const, icon: BookOpen, title: TITLES.skills, count: view.learnedSkills.length }] : []),
-        ...(upkeepSupported && upkeepPasses.length > 0 ? [{ key: "passes" as const, icon: SlidersHorizontal, title: TITLES.passes, count: upkeepPasses.length }] : []),
-        ...(upkeepSupported ? [{ key: "upkeep" as const, icon: Clock, title: TITLES.upkeep, count: upkeepRuns.length }] : []),
-      ]
+        { key: "skills", icon: BookOpen, title: TITLES.skills, count: view.learnedSkills?.length ?? 0 },
+      ] as DetailRow[]).filter((row) => row.count > 0)
     : [];
+  const moreRows: DetailRow[] = ([
+    { key: "passes", icon: SlidersHorizontal, title: TITLES.passes, count: upkeepSupported ? upkeepPasses.length : 0 },
+    { key: "upkeep", icon: Clock, title: TITLES.upkeep, count: upkeepSupported ? upkeepRuns.length : 0 },
+    { key: "repairs", icon: Wrench, title: TITLES.repairs, count: repairs.length },
+  ] as DetailRow[]).filter((row) => row.count > 0);
+  const drawRow = ({ key, icon: Icon, title, count }: DetailRow) => (
+    <button key={key} type="button" className="group-row" onClick={() => setDetail(key)}>
+      <Icon size={16} />
+      <span className="row-main">{title}</span>
+      <span className="muted">{count}</span>
+      <ChevronRight size={16} className="row-chevron" />
+    </button>
+  );
   const max = view?.maxChanges;
   const spentToday = view ? upkeepSpendToday(view) : undefined;
   const upkeepEnabled = !!view && view.on && view.hostOn && view.upkeep !== false && view.upkeepHostOn !== false;
@@ -302,16 +314,13 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
     ? ""
     : view.upkeepHostOn === false
       ? "Off on this computer: Settings › Chat."
-      : view.upkeepRunning && view.upkeepActivePass
-        ? "Running " + view.upkeepActivePass.passId + " now."
-        : view.upkeepOnBattery
-          ? "Paused while on battery."
-          : "Quiet-moment and scheduled upkeep passes.";
+      : view.upkeepOnBattery && !view.upkeepRunning
+        ? "Paused while on battery."
+        : "Tidies memory and checks changes when the computer is quiet.";
   return (
-    <section className="profile-card profile-manage" aria-labelledby={id + "-title"}>
-      <h2 id={id + "-title"}>Self-improvement</h2>
+    <section className="profile-card profile-manage" aria-label="Self-improvement">
       <p className="muted">
-        {bot.name} notes when you correct it, state a rule, or a tool fails, then quietly improves its own memory and instructions. Each change is measured and taken back if it didn't help.
+        {bot.name} learns from corrections and failures, and changes its own memory and instructions. Changes that don’t help are taken back.
       </p>
       {!view ? (
         error ? <p className="field-error" role="alert">{error}</p> : <LoadingGrid compact label="Loading" />
@@ -351,7 +360,7 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
               {view.upkeepRunning && (
                 <div className="switch-row compact">
                   <label>
-                    <strong>{view.upkeepActivePass ? "Running " + view.upkeepActivePass.passId : "Upkeep running"}</strong>
+                    <strong>Running now</strong>
                     <small>{view.upkeepActivePass?.startedAt ? "Started " + new Date(view.upkeepActivePass.startedAt).toLocaleTimeString() : "In progress"}</small>
                   </label>
                   <button type="button" className="textbutton danger learning-inline-btn" disabled={stopping} onClick={() => void stopUpkeep()}>
@@ -370,41 +379,39 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
               )}
             </>
           )}
-          {max !== undefined && (
-            <div className="switch-row compact">
-              <label>
-                <strong>Changes per review</strong>
-                <small>{FROM[view.maxChangesFrom ?? "default"]} Up to this many changes each time it reviews itself.</small>
-              </label>
-              <span className="learning-stepper" role="group" aria-label="Changes per review">
-                <button type="button" aria-label="Fewer" disabled={max <= 1 || !view.on} onClick={() => set({ maxChanges: max - 1 })}>
-                  <Minus size={14} />
-                </button>
-                <output aria-live="polite">{max}</output>
-                <button type="button" aria-label="More" disabled={max >= 10 || !view.on} onClick={() => set({ maxChanges: max + 1 })}>
-                  <Plus size={14} />
-                </button>
-              </span>
-            </div>
-          )}
-          <div className="group">
-            {rows.map(({ key, icon: Icon, title, count }) => (
-              <button key={key} type="button" className="group-row" disabled={!count} onClick={() => setDetail(key)}>
-                <Icon size={16} />
-                <span className="row-main">{title}</span>
-                <span className="muted">{count}</span>
-                <ChevronRight size={16} className="row-chevron" />
-              </button>
-            ))}
-            <button type="button" className="group-row danger" disabled={!rows.some((r) => r.key !== "upkeep" && r.key !== "repairs" && r.key !== "passes" && r.count)} onClick={() => void reset()}>
-              <span className="row-main">Reset…</span>
-            </button>
-          </div>
+          {rows.length ? <div className="group">{rows.map(drawRow)}</div> : <p className="muted">Nothing learned yet.</p>}
           {error && (
             <p className="field-error" role="alert">
               {error}
             </p>
           )}
+          <More>
+            <div>
+              {max !== undefined && (
+                <div className="switch-row compact">
+                  <label>
+                    <strong>Changes per review</strong>
+                    <small>{FROM[view.maxChangesFrom ?? "default"]}</small>
+                  </label>
+                  <span className="learning-stepper" role="group" aria-label="Changes per review">
+                    <button type="button" aria-label="Fewer" disabled={max <= 1 || !view.on} onClick={() => set({ maxChanges: max - 1 })}>
+                      <Minus size={14} />
+                    </button>
+                    <output aria-live="polite">{max}</output>
+                    <button type="button" aria-label="More" disabled={max >= 10 || !view.on} onClick={() => set({ maxChanges: max + 1 })}>
+                      <Plus size={14} />
+                    </button>
+                  </span>
+                </div>
+              )}
+              <div className="group">
+                {moreRows.map(drawRow)}
+                <button type="button" className="group-row danger" disabled={!rows.length} onClick={() => void reset()}>
+                  <span className="row-main">Reset…</span>
+                </button>
+              </div>
+            </div>
+          </More>
         </>
       )}
       {detail && view && (
@@ -512,7 +519,7 @@ function LearningDetail({
           ? (view.upkeepRuns ?? []).map((r) => (
               <li key={r.promoteId || r.runId + r.at}>
                 <strong>
-                  {r.passId}
+                  {new Date(r.at).toLocaleString()}
                   <span className="muted"> · {UPKEEP_STATUS[r.status] ?? r.status}</span>
                   {r.cost > 0 && <span className="muted"> · {fmtUsd(r.cost)}</span>}
                   {r.recovered && <span className="muted"> · Recovered</span>}
@@ -521,10 +528,7 @@ function LearningDetail({
                 {r.changes?.length > 1 && (
                   <small className="muted">{r.changes.map((c) => `${c.target}: ${c.summary || c.op}`).join(" · ")}</small>
                 )}
-                <small className="muted">
-                  {new Date(r.at).toLocaleString()}
-                  {r.model ? " · " + r.model : ""}
-                </small>
+                <small className="muted">{[r.passId, r.model].filter(Boolean).join(" · ")}</small>
                 {r.canUndo && !r.undone && (
                   <span className="learning-actions">
                     <button
@@ -553,17 +557,16 @@ function LearningDetail({
                     <span className={"learning-skill-status" + (status ? " status-" + status : "")}>{skillStatus(s)}</span>
                   </div>
                   <p className="muted">{s.description}</p>
-                  <div className="learning-skill-meta">
+                  {open === s.name && <div className="learning-skill-meta">
                     {s.trend && <small className="muted">Trend: {s.trend.summary}</small>}
                     {!isRetired && nextReviewText && <small className="muted">Next review: {nextReviewText}</small>}
-                    {isRetired && <small className="muted">Retired (not loaded in sessions)</small>}
-                    {s.measure?.proxy && <small className="muted">Proxy: {s.measure.proxy}</small>}
-                    {s.measure?.successCriterion && <small className="muted">Criterion: {s.measure.successCriterion}</small>}
+                    {s.measure?.proxy && <small className="muted">Measured by: {s.measure.proxy}</small>}
+                    {s.measure?.successCriterion && <small className="muted">Works when: {s.measure.successCriterion}</small>}
                     {s.measure?.rationale && <small className="muted">Note: {s.measure.rationale}</small>}
-                  </div>
-                  {links.length > 0 && (
-                    <div className="learning-evidence-row" aria-label="Evidence links">
-                      <small className="muted">Evidence:</small>
+                  </div>}
+                  {open === s.name && links.length > 0 && (
+                    <div className="learning-evidence-row" aria-label="Learned from">
+                      <small className="muted">Learned from:</small>
                       {links.map((ev, idx) =>
                         ev.type === "chat" && ev.available && openChat ? (
                           <button

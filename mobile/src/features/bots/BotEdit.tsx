@@ -62,7 +62,7 @@ import { learningHost, SELF_IMPROVEMENT } from "./upkeep";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
-import { EDIT_GROUPS, EDIT_TITLES, type EditRow, VIEW_TITLES } from "./botSpace";
+import { EDIT_GROUPS, EDIT_MORE, EDIT_TITLES, type EditRow, VIEW_TITLES } from "./botSpace";
 import { FaceScroll, FaceSection } from "./FaceScroll";
 import { savePrimary } from "./primary";
 import { removeBot } from "./removeBot";
@@ -365,6 +365,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
           )}
           {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete bot" tone="danger" onPress={() => removeBot(bot, bots, canManage, true)} />}
         </FaceSection>
+        <FaceSection title="More">{EDIT_MORE.flatMap((row) => drawn(rows[row]).map((node, index) => <Fragment key={row + index}>{node}</Fragment>))}</FaceSection>
       </FaceScroll>
     </FacePage>
   );

@@ -123,7 +123,7 @@ try {
   await search(page, "Activity");
   await page.getByRole("heading", { name: "Activity", exact: true, level: 1 }).waitFor();
   await expect(main().getByRole("button", { name: /^All\s*20$/ })).toBeVisible();
-  await expect(main().getByRole("button", { name: /^Needs you\s*0$/ })).toBeVisible();
+  await expect(main().getByRole("button", { name: "Needs you", exact: true })).toBeVisible();
   await openBotPart(page, "Scout", "Activity");
   await expect(main().getByRole("button", { name: /^All\s*21$/ })).toBeVisible();
   await expect(main().getByRole("button", { name: /^Needs you\s*1$/ })).toBeVisible();

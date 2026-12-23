@@ -2,35 +2,35 @@ import { useState } from "react";
 import { Search } from "lucide-react";
 import { Switch } from "glisse";
 import type { Bot, State } from "./types";
-import { Group, SwitchRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, errorText } from "./SettingsRows";
 import { skillOrigin, useSkills } from "./SkillsSettings";
-import { canSetBackgroundSync, serverSummary } from "./McpSettings";
+import { serverSummary } from "./McpSettings";
 import { botSkillRows } from "../desktop/link/bot-skills.mjs";
 import "./integrations.css";
 
 const api = window.botkins;
+/** Skills shown before Show all. */
+const PEEK = 6;
 
-/** Bots & capabilities › Capabilities: the skills and MCP servers from Settings this bot leaves out, and Teamwork. */
-export default function BotIntegrations({
-  state,
-  bot,
-  teamworkOn,
-  go,
-}: {
+/** Edit bot › Capabilities: the skills and MCP servers from Settings this bot leaves out. */
+export default function BotIntegrations({ state, bot, go }: {
   state: State;
   bot: Bot;
-  /** Settings › Teamwork's main switch. */
-  teamworkOn: boolean;
-  /** Opens another Settings section. */
-  go: (section: "skills" | "mcp" | "teamwork") => void;
+  /** Opens a Settings page. */
+  go: (page: "Skills" | "MCP servers") => void;
 }) {
   const { list } = useSkills(JSON.stringify(state.skills ?? null));
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const [all, setAll] = useState(false);
   const skillsOff = bot.skillsOff ?? [];
   const mcpOff = bot.mcpOff ?? [];
+  // What was off when the page opened comes first. A switch flipped now leaves its row where it is.
+  const [offFirst] = useState(() => new Set(skillsOff));
   const named = botSkillRows(list?.skills ?? [], bot);
-  const skills = named.filter((s) => s.enabled);
+  const originOf = (s: (typeof named)[number]) => (s.learned ? "Learned" : s.market ? "From Marketplace" : s.shared ? skillOrigin(s.shared, list) : "Bot template");
+  const rank = (s: (typeof named)[number]) => (offFirst.has(s.name) ? 0 : originOf(s) === "Built in" ? 2 : 1);
+  const skills = named.filter((s) => s.enabled).sort((a, b) => rank(a) - rank(b));
   const servers = (state.mcpServers ?? []).filter((s) => s.enabled);
   const hidden = named.length - skills.length + (state.mcpServers ?? []).length - servers.length;
   const q = query.trim().toLowerCase();
@@ -39,86 +39,68 @@ export default function BotIntegrations({
     setError("");
     void api.setBotIntegrations(bot.id, patch).catch((e) => setError(errorText(e)));
   };
-  const canBgSync = canSetBackgroundSync(state);
-  const toggleBgSync = (kind: "mcp" | "mac", target: string, allow: boolean) => {
-    setError("");
-    void api.setBackgroundSync(kind, target, allow ? "allow" : "deny").catch((e) => setError(errorText(e)));
-  };
-  const macLevels = state.settings.macTools ?? { imessage: "off", mail: "off" };
-  const macSources = (
-    [
-      { id: "imessage" as const, name: "iMessage", level: macLevels.imessage },
-      { id: "mail" as const, name: "Mail", level: macLevels.mail },
-    ] as const
-  ).filter((item) => state.macTools?.available && item.level !== "off");
   const flip = (list: string[], item: string, on: boolean) => (on ? list.filter((x) => x !== item) : [...new Set([...list, item])]);
-  const shownSkills = skills.filter((s) => match(s.name + " " + s.description));
+  const found = skills.filter((s) => match(s.name + " " + s.description));
+  // One that is off is never behind Show all.
+  const shownSkills = all || q ? found : found.filter((s, i) => i < PEEK || skillsOff.includes(s.name));
   const shownServers = servers.filter((s) => match(s.name + " " + serverSummary(s)));
+  const manage = (page: "Skills" | "MCP servers", label: string) => <button type="button" className="set-link" aria-label={label} onClick={() => go(page)}>Manage</button>;
   return (
     <>
-      <section className="set-group">
-        <div className="int-grouphead">
-          <h3>Skills and MCP servers</h3>
-          <span>
-            <button type="button" className="set-link" onClick={() => go("skills")}>
-              Manage skills
-            </button>
-            <button type="button" className="set-link" onClick={() => go("mcp")}>
-              Manage MCP servers
-            </button>
-          </span>
-        </div>
-        <div className="set-card">
-          <div className="set-row int-intro">
-            <small>
-              Choose which skills and MCP servers {bot.name} can use.
-            </small>
-            {skills.length + servers.length > 8 && (
-              <label className="int-filter compact">
-                <Search size={13} aria-hidden="true" />
-                <input type="search" aria-label="Filter skills and servers" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} />
-              </label>
-            )}
-          </div>
-          <div className="int-subhead">Skills</div>
+      {skills.length + servers.length > 8 && (
+        <label className="int-filter">
+          <Search size={15} aria-hidden="true" />
+          <input type="search" aria-label="Filter skills and servers" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+      )}
+      {error && (
+        <p className="set-status error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {q && !found.length && !shownServers.length && <p className="set-foot" role="status">Nothing matches “{query.trim()}”.</p>}
+      {(!q || found.length > 0) && (
+        <Group title="Skills" aside={manage("Skills", "Manage skills")}>
           {!list ? (
-            <div className="set-row">
-              <small>Loading…</small>
-            </div>
+            <EmptyRow>Loading…</EmptyRow>
           ) : !skills.length ? (
-            <div className="set-row">
-              <small>No skills are on in Settings.</small>
-            </div>
+            <EmptyRow>No skills are on in Settings.</EmptyRow>
           ) : (
-            shownSkills.map((s) => (
-              <div className="set-row int-item compact" key={s.name}>
-                <div className="set-label">
-                  <span className="int-title">
-                    <span className="set-name">{s.name}</span>
-                    <span className="int-origin">{s.learned ? "Learned" : s.market ? "From Market" : s.shared ? skillOrigin(s.shared, list) : "Bot template"}</span>
-                  </span>
-                  {s.description && <small className="int-line" title={s.description}>{s.description}</small>}
+            shownSkills.map((s) => {
+              const origin = originOf(s);
+              return (
+                <div className="set-row int-item compact" key={s.name}>
+                  <div className="set-label">
+                    <span className="int-title">
+                      <span className="set-name">{s.name}</span>
+                      {origin !== "Built in" && <span className="int-origin">{origin}</span>}
+                    </span>
+                    {s.description && <small className="int-line" title={s.description}>{s.description}</small>}
+                  </div>
+                  <div className="set-control">
+                    <Switch
+                      aria-label={"Skill " + s.name}
+                      checked={!skillsOff.includes(s.name)}
+                      onCheckedChange={(on) => save({ skillsOff: flip(skillsOff, s.name, on) })}
+                    />
+                  </div>
                 </div>
-                <div className="set-control">
-                  <Switch
-                    aria-label={"Skill " + s.name}
-                    checked={!skillsOff.includes(s.name)}
-                    onCheckedChange={(on) => save({ skillsOff: flip(skillsOff, s.name, on) })}
-                  />
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
-          <div className="int-subhead">MCP servers</div>
+          {shownSkills.length < found.length && (
+            <button type="button" className="set-row set-row-link" onClick={() => setAll(true)}>
+              <span className="set-label">Show all {found.length}</span>
+            </button>
+          )}
+        </Group>
+      )}
+      {(!q || shownServers.length > 0) && (
+        <Group title="MCP servers" aside={state.mcpServers?.length ? manage("MCP servers", "Manage MCP servers") : undefined}>
           {!servers.length ? (
-            <div className="set-row">
-              <small>
-                No MCP servers are on in Settings.{" "}
-                <button type="button" className="set-link" onClick={() => go("mcp")}>
-                  Add one
-                </button>
-              </small>
-            </div>
+            state.mcpServers?.length
+              ? <EmptyRow>No MCP servers are on in Settings.</EmptyRow>
+              : <EmptyRow action={<button type="button" className="set-button" aria-label="Add an MCP server" onClick={() => go("MCP servers")}>Add</button>}>No MCP servers yet.</EmptyRow>
           ) : (
             shownServers.map((s) => (
               <div className="set-row int-item compact" key={s.id}>
@@ -130,19 +112,6 @@ export default function BotIntegrations({
                   <small className="int-mono int-line" title={serverSummary(s)}>
                     {serverSummary(s)}
                   </small>
-                  {canBgSync && (
-                    <small className="int-note">
-                      {"Background sync: " + (s.backgroundSync === "deny" ? "Deny" : "Allow")}
-                      <button
-                        type="button"
-                        className="set-link int-more"
-                        aria-label={(s.backgroundSync === "deny" ? "Allow" : "Deny") + " background sync for " + s.name}
-                        onClick={() => toggleBgSync("mcp", s.id, s.backgroundSync === "deny")}
-                      >
-                        {s.backgroundSync === "deny" ? "Allow" : "Deny"}
-                      </button>
-                    </small>
-                  )}
                 </div>
                 <div className="set-control">
                   <Switch
@@ -154,63 +123,13 @@ export default function BotIntegrations({
               </div>
             ))
           )}
-          {canBgSync && macSources.length > 0 && (
-            <>
-              <div className="int-subhead">Mac sources (background sync)</div>
-              {macSources.map((source) => (
-                <SwitchRow
-                  key={source.id}
-                  label={source.name}
-                  help="Allow proactive sweeps, unattended routines, and upkeep passes to read this Mac source."
-                  checked={state.settings.backgroundSync?.mac?.[source.id] !== "deny"}
-                  onChange={(on) => toggleBgSync("mac", source.id, on)}
-                />
-              ))}
-            </>
-          )}
-          {q && !shownSkills.length && !shownServers.length && (
-            <div className="set-row">
-              <small>Nothing matches “{query.trim()}”.</small>
-            </div>
-          )}
-        </div>
-        {hidden > 0 && (
-          <p className="set-foot">
-            {hidden === 1 ? "1 more is" : hidden + " more are"} switched off in Settings for every bot.
-          </p>
-        )}
-      </section>
-      {error && (
-        <p className="set-status error-text" role="alert">
-          {error}
+        </Group>
+      )}
+      {hidden > 0 && (
+        <p className="set-foot">
+          {hidden === 1 ? "1 more is" : hidden + " more are"} switched off in Settings for every bot.
         </p>
       )}
-      <Group
-        title="Teamwork"
-        footer={
-          teamworkOn ? (
-            bot.teamwork !== false ? (
-              bot.name + " can ask other bots for help, and they can ask " + bot.name + "."
-            ) : (
-              bot.name + " neither asks other bots for help nor is asked."
-            )
-          ) : (
-            <>
-              Teamwork is off for every bot.{" "}
-              <button type="button" className="set-link" onClick={() => go("teamwork")}>
-                Open Teamwork
-              </button>
-            </>
-          )
-        }
-      >
-        <SwitchRow
-          label="Takes part in Teamwork"
-          checked={bot.teamwork !== false}
-          disabled={!teamworkOn}
-          onChange={(on) => void api.setBotFlags(bot.id, { teamwork: on }).catch((e) => setError(errorText(e)))}
-        />
-      </Group>
     </>
   );
 }

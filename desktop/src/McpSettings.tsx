@@ -39,8 +39,6 @@ import "./integrations.css";
 
 const api = window.botkins;
 
-export { canSetBackgroundSync };
-
 /** "a", "a and b", "a, b and c". */
 export const listText = (items: string[]) => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1));
 

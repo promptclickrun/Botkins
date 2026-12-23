@@ -12,7 +12,7 @@ import { hasProactiveTeam } from "./AlertActions";
 import { remoteHostFor } from "./BotLearning";
 import { useAsk } from "./Pages";
 import ProactiveSetup from "./ProactiveSetup";
-import { errorText } from "./SettingsRows";
+import { More, errorText } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
 import { logWords } from "./shared/proactiveLog";
 import { ACTIVE_HOURS_CAPABILITY, ACTIVE_HOURS_HELP, activeHoursOf, activeHoursPatch, activeHoursWords, alertsTodayWords, checkNowState, checkStatusOf, checkStatusWords, DAY_LABELS, toggleDay, type ProactiveActiveHours } from "./shared/proactiveHours";
@@ -30,7 +30,7 @@ const SWEEP = [0, 1, 2, 3, 6, 12];
 const CAP = [3, 6, 10, 20];
 const WATCH: { id: ProactiveWatch; label: string; help: string }[] = [
   { id: "context", label: "Personal context", help: "Wake when goals, memories or your conversations with this bot change." },
-  { id: "runs", label: "Failed routines and stopped turns", help: "A run that ended needing you, or stopped with steps left." },
+  { id: "runs", label: "Failed flows and stopped replies", help: "A run that ended needing you, or stopped with steps left." },
   { id: "tasks", label: "Tasks waiting on you", help: "In Review or Blocked for more than four hours." },
   { id: "requests", label: "Unanswered requests", help: "An approval or question open for more than 15 minutes." },
 ];
@@ -57,6 +57,12 @@ export const showsProactive = (state: State, bot: Bot) => {
   const viewer = proactiveViewer(state);
   return hasProactive(state) && (viewer.manages || !!state.proactive?.bots[bot.id]?.people?.[viewer.id]);
 };
+
+/** Where the bot's agent stands for the person looking, as Edit bot's row says it. */
+export function proactiveWord(state: State, bot: Bot) {
+  const standing = proactiveStanding(state.proactive, state.proactive?.bots[bot.id], proactiveViewer(state).id);
+  return { setup: "Not set up", on: "On", paused: "Paused", off: "Off", "mine-off": "Off", out: undefined }[standing as string];
+}
 
 /** The bot page's Proactive card. `setUpNow` opens the setup steps as the card appears (the shell's `proactiveSetup`). */
 export default function BotProactive({
@@ -95,7 +101,7 @@ export default function BotProactive({
   };
   const routine = p.chatId ? state.chats.find((c) => c.id === p.chatId) : undefined;
   const description = learning
-    ? bot.name + " uses your goals and previous conversations" + (owner ? " and its saved memory" : "") + " to find what you could do next, and offers to take care of it. Rate an alert in your Feed or react with 👍 or 👎 in chat to teach it what helps."
+    ? bot.name + " uses your goals" + (owner ? ", past conversations and saved memory" : " and past conversations") + " to find what you could do next, and offers to do it."
     : bot.name + " checks for changes and tells you what needs your attention.";
   const running = !!p.chatId && state.streams[p.chatId] !== undefined;
   const standing = proactiveStanding(state.proactive, entry, me);
@@ -121,22 +127,26 @@ export default function BotProactive({
   const others = Object.entries(p.people ?? {}).filter(([person]) => person !== me);
   const choose = (person: string, value: string) => set({ people: { [person]: value === "remove" ? null : { on: value !== "off", ...(value !== "off" && { notify: value === "notified" }) } } });
   const setup = settingUp && <ProactiveSetup state={state} bot={bot} entry={entry} viewer={viewer} watches={watches} close={() => setSettingUp(false)} />;
-  const head = (
-    <>
-      <h2 id="bot-proactive-title">Proactive</h2>
-      <p className="muted">{description}</p>
-    </>
-  );
+  const head = <p className="muted">{description}</p>;
+  /** Removing someone, or yourself, also drops what it learned, so each asks first. */
+  const remove = async (person: string) => {
+    const yes = await dialogs.ask({ title: "Stop looking out for " + nameOf(person) + "?", body: "Their alerts stop, and what " + bot.name + " learned for them is removed.", confirm: "Remove", danger: true });
+    if (yes) choose(person, "remove");
+  };
+  const leave = async () => {
+    const yes = await dialogs.ask({ title: "Stop " + bot.name + " looking out for you?", body: "Your alerts stop, and what it learned for you is removed.", confirm: "Stop", danger: true });
+    if (yes) set(null);
+  };
   if (!teams)
     return (
-      <section className="profile-card" aria-labelledby="bot-proactive-title">
+      <section className="profile-card bot-proactive" aria-label="Proactive">
         {head}
         <p className="muted">Update the app on your computer.</p>
       </section>
     );
   if (standing === "setup")
     return (
-      <section className="profile-card" aria-labelledby="bot-proactive-title">
+      <section className="profile-card bot-proactive" aria-label="Proactive">
         {head}
         <p className="muted">{shared ? WIZARD.waiting : "The owner hasn't set this up yet."}</p>
         <div className="profile-save">
@@ -147,7 +157,7 @@ export default function BotProactive({
           )}
           {owner && entry && (
             <button type="button" className="textbutton" onClick={() => void forget()}>
-              Forget settings
+              Forget settings…
             </button>
           )}
         </div>
@@ -161,20 +171,33 @@ export default function BotProactive({
       </section>
     );
   return (
-    <section className="profile-card" aria-labelledby="bot-proactive-title">
+    <section className="profile-card bot-proactive" aria-label="Proactive">
       {head}
       {(routine || (mine && status)) && (
         <div className="proactive-status">
           <strong>{alerts.line}</strong>
           {next && <span>{next.line}</span>}
           {hoursSupported && standing === "on" && !status?.paused && alerts.note && <small>{alerts.note}</small>}
+          {routine && (
+            <div className="profile-save">
+              <button type="button" className="secondary" disabled={running || !checkNow.enabled} onClick={() => void api.runRoutine(routine.id).catch((e) => setError(errorText(e)))}>
+                {running ? "Checking…" : "Check now"}
+              </button>
+              {!running && checkNow.note && <small>{checkNow.note}</small>}
+            </div>
+          )}
         </div>
+      )}
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
       )}
       {owner && (
         <div className="switch-row compact">
           <label htmlFor={baseId + "-out"}>
             <strong>{bot.name + " looks out"}</strong>
-            <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone below."}</small>
+            <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone it looks out for."}</small>
           </label>
           <Switch id={baseId + "-out"} aria-label={bot.name + " looks out"} checked={p.enabled} onCheckedChange={(on) => set({ enabled: on })} />
         </div>
@@ -208,28 +231,27 @@ export default function BotProactive({
           </div>
         )
       )}
-      {owner && (
-        <>
-          <h3>Who it looks out for</h3>
-          {others.map(([person, own]) => (
-            <label key={person}>
-              {nameOf(person)}
-              <select aria-label={nameOf(person)} value={!own.on ? "off" : own.notify ? "notified" : "quiet"} onChange={(e) => choose(person, e.target.value)}>
-                <option value="notified">{personLine({ on: true, notify: true })}</option>
-                <option value="quiet">{personLine({ on: true, notify: false })}</option>
-                <option value="off">{personLine({ on: false, notify: true })}</option>
-                <option value="remove">Remove</option>
-              </select>
-            </label>
-          ))}
-          <p className="muted">Each person gets their own alerts. Nobody sees another person's.</p>
-          <button type="button" className="secondary" onClick={() => setSettingUp(true)}>
-            Add or remove people
-          </button>
-        </>
-      )}
       {shared ? (
         <>
+          {owner && preferences ? (
+            <>
+              <h3>{PREFERENCES_TITLE}</h3>
+              <ProfileFileEditor bot={bot} file="PROACTIVE_PREFERENCES.md" rows={8} help={PREFERENCES_HELP} />
+            </>
+          ) : (
+            <>
+              <label>
+                Rules
+                <textarea rows={3} maxLength={2000} value={instructions} placeholder={WIZARD.rulesPlaceholder} onChange={(e) => setInstructions(e.target.value)} />
+                <small>{preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't. Up to 2,000 characters."}</small>
+              </label>
+              <div className="profile-save">
+                <button type="button" className="secondary" disabled={instructions.trim() === p.instructions} onClick={() => set({ instructions })}>
+                  Save rules
+                </button>
+              </div>
+            </>
+          )}
           <label>
             Check for changes
             <select value={p.every} onChange={(e) => set({ every: Number(e.target.value) })}>
@@ -307,43 +329,6 @@ export default function BotProactive({
             </select>
             <small>{learning && p.deliver === "feed" ? "If your Feed is shared, alerts go to private chat." : "Quiet hours pause automatic checks."}</small>
           </label>
-          <fieldset className="checklist">
-            <legend>What Botkins watches</legend>
-            {watches.map((w) => (
-              <label key={w.id}>
-                <input type="checkbox" aria-label={w.label} checked={watched.includes(w.id)} onChange={(e) => set({ watch: e.target.checked ? [...watched, w.id] : watched.filter((x) => x !== w.id) })} />
-                <span>
-                  {w.label} <small>{w.help}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          {owner && preferences ? (
-            <>
-              <h3>{PREFERENCES_TITLE}</h3>
-              <ProfileFileEditor bot={bot} file="PROACTIVE_PREFERENCES.md" rows={12} help={PREFERENCES_HELP} />
-            </>
-          ) : (
-            <>
-              <label>
-                Rules
-                <textarea rows={3} maxLength={2000} value={instructions} placeholder={WIZARD.rulesPlaceholder} onChange={(e) => setInstructions(e.target.value)} />
-                <small>{preferences ? "Your words under Tell me about in " + bot.name + "'s proactive preferences." : "What is worth telling people, and what isn't. Up to 2,000 characters."}</small>
-              </label>
-              <div className="profile-save">
-                <button type="button" className="secondary" disabled={instructions.trim() === p.instructions} onClick={() => set({ instructions })}>
-                  Save rules
-                </button>
-              </div>
-            </>
-          )}
-          {owner && (
-            <div className="profile-save">
-              <button type="button" className="textbutton" onClick={() => void forget()}>
-                Forget settings
-              </button>
-            </div>
-          )}
         </>
       ) : (
         <p className="muted">
@@ -351,21 +336,29 @@ export default function BotProactive({
           {hoursSupported && hours.enabled ? " Active hours: " + activeHoursWords(hours) + "." : ""}
         </p>
       )}
-      {!owner && mine && (
-        <button type="button" className="textbutton" onClick={() => set(null)}>
-          Stop looking out for me
-        </button>
-      )}
-      {p.nextReviewAt && <p className="muted">Planned follow-up · {new Date(p.nextReviewAt).toLocaleString()}</p>}
-      {p.learning && p.learning.rated > 0 && (
+      {owner && (
         <>
-          <h3>What helped</h3>
-          <p>{p.learning.rated} {p.learning.rated === 1 ? "rated suggestion" : "rated suggestions"}</p>
-          {p.learning.preferred.length > 0 && <p>Preferred approaches · {p.learning.preferred.join(", ")}</p>}
-          {p.learning.retired.length > 0 && <p>Less helpful · {p.learning.retired.join(", ")}</p>}
-          <p>Ratings guide future suggestions. To silence a topic, add it to Never tell me about.</p>
+          {others.length > 0 && <h3>Who it looks out for</h3>}
+          {others.map(([person, own]) => (
+            <label key={person}>
+              {nameOf(person)}
+              <select aria-label={nameOf(person)} value={!own.on ? "off" : own.notify ? "notified" : "quiet"} onChange={(e) => (e.target.value === "remove" ? void remove(person) : choose(person, e.target.value))}>
+                <option value="notified">{personLine({ on: true, notify: true })}</option>
+                <option value="quiet">{personLine({ on: true, notify: false })}</option>
+                <option value="off">{personLine({ on: false, notify: true })}</option>
+                <option value="remove">Remove…</option>
+              </select>
+            </label>
+          ))}
+          {others.length > 0 && <p className="muted">Each person gets their own alerts. Nobody sees another person's.</p>}
+          <div className="profile-save">
+            <button type="button" className="secondary" onClick={() => setSettingUp(true)}>
+              {others.length > 0 ? "Add or remove people" : "Add people"}
+            </button>
+          </div>
         </>
       )}
+      {p.nextReviewAt && <p className="muted">Planned follow-up · {new Date(p.nextReviewAt).toLocaleString()}</p>}
       {routine && (
         <>
           <h3>Recent</h3>
@@ -385,18 +378,49 @@ export default function BotProactive({
             <p className="muted">Nothing yet.</p>
           )}
           <p className="muted">
-            Its runs are in Routines, as “{routine.title.replace(/^Routine · /, "")}”.
+            Runs are in Flows as “{routine.title.replace(/^Routine · /, "")}”.
           </p>
-          <button type="button" className="secondary" disabled={running || !checkNow.enabled} onClick={() => void api.runRoutine(routine.id).catch((e) => setError(errorText(e)))}>
-            {running ? "Checking…" : "Check now"}
-          </button>
-          {!running && checkNow.note && <p className="muted">{checkNow.note}</p>}
         </>
       )}
-      {error && (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
+      {!owner && mine && (
+        <button type="button" className="textbutton" onClick={() => void leave()}>
+          Stop looking out for me…
+        </button>
+      )}
+      {(shared || (p.learning && p.learning.rated > 0)) && (
+        <More>
+          <div>
+            {shared && (
+              <fieldset className="checklist proactive-hours">
+                <legend>What Botkins watches</legend>
+                {watches.map((w) => (
+                  <label key={w.id}>
+                    <input type="checkbox" aria-label={w.label} checked={watched.includes(w.id)} onChange={(e) => set({ watch: e.target.checked ? [...watched, w.id] : watched.filter((x) => x !== w.id) })} />
+                    <span>
+                      {w.label} <small>{w.help}</small>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {p.learning && p.learning.rated > 0 && (
+              <>
+                <h3>What helped</h3>
+                <p>{p.learning.rated} {p.learning.rated === 1 ? "rated suggestion" : "rated suggestions"}</p>
+                {p.learning.preferred.length > 0 && <p>Preferred approaches · {p.learning.preferred.join(", ")}</p>}
+                {p.learning.retired.length > 0 && <p>Less helpful · {p.learning.retired.join(", ")}</p>}
+              </>
+            )}
+            {learning && shared && <p className="muted">Rate an alert in your Feed to teach it what helps.</p>}
+            {owner && (
+              <div className="profile-save">
+                <button type="button" className="textbutton danger" onClick={() => void forget()}>
+                  Forget settings…
+                </button>
+              </div>
+            )}
+          </div>
+        </More>
       )}
       {setup}
       {dialogs.node}

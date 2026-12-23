@@ -226,21 +226,23 @@ export function offlineNote(name: string | undefined, state: string | undefined)
 /* ------------------------------------------------------------------ Edit bot */
 
 /**
- * Edit bot, in the spec's order (page 34). Each row is one place to change one thing. The apps keep
- * their own rules for who sees a row.
+ * Edit bot, in the order people use it. Each row is one place to change one thing. The apps keep their
+ * own rules for who sees a row.
  */
 export const EDIT_GROUPS = [
-  { title: "Who it is", rows: ["look", "identity", "personality", "voice", "instructions"] },
-  { title: "How it thinks", rows: ["intelligence", "memory", "files", "learning"] },
-  { title: "What it can do", rows: ["capabilities", "flows", "proactive", "loading"] },
+  { title: "Who it is", rows: ["look", "identity", "instructions", "personality", "voice"] },
+  { title: "How it thinks", rows: ["intelligence", "memory", "learning"] },
+  { title: "What it can do", rows: ["capabilities", "flows", "proactive"] },
   { title: "What it can reach", rows: ["access", "vault", "teamwork", "notifications"] },
 ] as const;
-export type EditRow = (typeof EDIT_GROUPS)[number]["rows"][number];
+/** What few people change, folded at the end of the page. */
+export const EDIT_MORE = ["loading", "files"] as const;
+export type EditRow = (typeof EDIT_GROUPS)[number]["rows"][number] | (typeof EDIT_MORE)[number];
 export const EDIT_TITLES: Record<EditRow, string> = {
   look: "Character and palette", identity: "Name and role", personality: "Personality", voice: "Voice", instructions: "Instructions",
   intelligence: "Intelligence", memory: "Memory", files: "Profile files", learning: "Self-improvement",
   capabilities: "Capabilities", flows: "Flows", proactive: "Proactive", loading: "Tool loading",
-  access: "Channel access", vault: "Credential Vault", teamwork: "Teamwork", notifications: "Notifications",
+  access: "Project access", vault: "Credential Vault", teamwork: "Teamwork", notifications: "Notifications",
 };
 
 /* ------------------------------------------------------------------ old links */
