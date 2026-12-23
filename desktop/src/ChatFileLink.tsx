@@ -1,3 +1,4 @@
+import { revealWord } from "./revealWord";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { findPathSpans } from "../desktop/path-detector.mjs";
@@ -124,7 +125,7 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
     }}>{children}</a>
     {error && <small role="alert">{error}</small>}
     {menu && createPortal(<div className="chat-file-menu" ref={menuRef} role="menu" style={pos ?? { left: menu.x, top: menu.y }}>
-      {!scope.remote && <button type="button" role="menuitem" onClick={() => void act("reveal")}>Show in folder</button>}
+      {!scope.remote && <button type="button" role="menuitem" onClick={() => void act("reveal")}>{revealWord()}</button>}
       <button type="button" role="menuitem" onClick={() => void act("preview")}>Preview here</button>
       <button type="button" role="menuitem" onClick={() => void act("copy")}>Copy path</button>
     </div>, document.body)}

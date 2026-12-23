@@ -298,8 +298,8 @@ button.work-author[aria-pressed="true"] { background: var(--face-selection); col
 .pane-screen { padding: 4px var(--work-pad, 20px) 24px; }
 .pane-screen-note { margin: 0 0 12px; color: var(--muted); }
 .work-pane .chat-side { display: flex; flex: 1; width: auto; border: 0; background: none; padding: 4px var(--work-pad) var(--work-pad); gap: 24px; }
-.work-pane .chat-side .group { background: color-mix(in srgb, var(--face-ink) 4%, transparent); border: 0; box-shadow: none; border-radius: var(--face-radius-card); }
-.work-pane .chat-side .group-label { padding-left: 4px; }
+.work-pane :is(.chat-side, .computer-here) .group { background: color-mix(in srgb, var(--face-ink) 4%, transparent); border: 0; box-shadow: none; border-radius: var(--face-radius-card); }
+.work-pane :is(.chat-side, .computer-here) .group-label { padding-left: 4px; }
 .pane-body.inspect { padding: 0; }
 
 /* Lists of files read from the left, at a size to press. */
