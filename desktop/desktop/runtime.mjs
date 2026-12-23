@@ -2261,10 +2261,10 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     // Words for a live voice to say outside a tool call (the bot's answer to a request that
     // outlasted its call). A Codex session, this window's or a phone's, is told through Codex;
     // this window's other sessions are told through the page, which holds their connection.
-    say: async (sessionId, text) => {
+    say: async (sessionId, text, { runId } = {}) => {
       if (await codexVoice?.say(sessionId, text)) return true;
       if (!voiceDesk.isOwn(sessionId)) return false;
-      return host.window.send("live-voice", { sessionId, type: "say", text });
+      return host.window.send("live-voice", { sessionId, type: "say", text, ...(runId && { runId }) });
     },
     log: (line) => console.log(line),
   });

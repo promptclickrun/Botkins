@@ -1,6 +1,6 @@
 import type { Line } from "./types";
 
-type HistoryLine = Line & { afterVoiceId?: string };
+type HistoryLine = Line & { afterVoiceId?: string; runId?: string };
 
 /** Send whole snapshots serially. While the link is busy only the newest text for each line waits. */
 export class VoiceHistoryWriter {

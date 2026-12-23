@@ -63,7 +63,8 @@ const voiceContext = (instructions) => {
   if (typeof instructions !== "string" || !instructions.trim()) return "";
   return instructions
     .split(/\n\n+/)
-    .filter((part) => !/\bask_bot\b|Never call a tool silently/i.test(part))
+    // What a call says about its work names the other tools too: this voice's rules say how to hand those over.
+    .filter((part) => !/\b(?:ask_bot|bot_status|stop_bot)\b|Never call a tool silently/i.test(part))
     .join("\n\n")
     .trim()
     .slice(0, 16_000);
@@ -73,7 +74,7 @@ const voiceContext = (instructions) => {
 const voiceRules = (name, instructions) => {
   const parts = [
     (name ? `You are the voice of my bot "${name}". When I ask who you are, you are ${name}. Never say that you are ChatGPT, Codex, or another OpenAI assistant. ` : "") +
-      "You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak the language I speak.",
+      "You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. That includes how the work is going, a correction to it, and a request to stop it. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak the language I speak.",
   ];
   const extra = voiceContext(instructions);
   if (extra) parts.push(extra);
@@ -81,9 +82,9 @@ const voiceRules = (name, instructions) => {
 };
 
 /** Developer instructions for the backing Codex model when realtime v3 delegates a turn. */
-const backendRules = (name) =>
+const backendRules = (name, more) =>
   (name ? `You are the relay for the bot "${name}". ` : "You are the relay for the bot. ") +
-  `For every delegated user request, call the ${NAMESPACE}.ask_bot tool immediately with the person's request in their own words. Do not output filler or commentary before calling the tool (the voice model already acknowledges). Never guess or answer without calling ${NAMESPACE}.ask_bot. After receiving the tool result, return a brief spoken answer containing only what the tool returned.`;
+  `${more ? `When the person asks how the work is going, what is done or what is happening now, call ${NAMESPACE}.bot_status and nothing else. When they clearly ask to stop the work itself, call ${NAMESPACE}.stop_bot: never because they said stop, wait or quiet to you, or are hanging up. ` : ""}For every ${more ? "other " : ""}delegated user request, call the ${NAMESPACE}.ask_bot tool immediately with the person's request in their own words. Do not output filler or commentary before calling the tool (the voice model already acknowledges). Never guess or answer without calling ${more ? "one of these tools" : NAMESPACE + ".ask_bot"}. After receiving the tool result, return a brief spoken answer containing only what the tool returned.`;
 
 export class CodexVoice {
   /**
@@ -152,7 +153,7 @@ export class CodexVoice {
    * `chatId`, `botId` and `botName` say whom the voice speaks for; the link passes them for a
    * phone's session, and the desktop's own (desktop/voicedesk.mjs) passes them too.
    */
-  async live({ sdp, voice, instructions, tools = [], chatId, botId, botName, name, author }) {
+  async live({ sdp, voice, instructions, tools = [], chatId, botId, botName, name, author, delivery }) {
     const id = "codex-" + randomUUID();
     const session = { id, threadId: null, rpc: null, dir: null, ended: false, chatId: chatId ?? null };
     // One live Codex voice session per chat: starting a new one replaces any stale or in-flight
@@ -164,7 +165,7 @@ export class CodexVoice {
     }
     this.sessions.set(id, session);
     // Before anything is started: a tool call must find its chat as soon as the voice can speak.
-    if (chatId) this.onSession(id, { chatId, botId, ...(author && { author }) });
+    if (chatId) this.onSession(id, { chatId, botId, ...(author && { author }), ...(delivery && { delivery }) });
     try {
       session.dir = await mkdtemp(join(tmpdir(), "botkins-voice-"));
       if (session.ended) throw new Error("Codex voice session was replaced.");
@@ -265,7 +266,7 @@ export class CodexVoice {
           version: "v3",
           includeStartupContext: false,
           delegationAckFiller: true,
-          realtimeStartInstructions: backendRules(resolvedName),
+          realtimeStartInstructions: backendRules(resolvedName, tools.some((tool) => tool.name === "bot_status")),
           initialItems: [{ role: "developer", text: voiceRules(resolvedName, instructions) }],
           ...(usable && { voice }),
         },

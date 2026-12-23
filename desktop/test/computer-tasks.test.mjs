@@ -689,7 +689,7 @@ test("an owner can steer by text and voice once, even without native parent stee
   f.done("a", "cancelled");
   await f.start("b");
   const voice = new VoiceDesk({ workspace: () => f.ws });
-  voice.sessions.set("speech", { chatId: f.chat.id });
+  voice.noteSession("speech", { chatId: f.chat.id });
   assert.match(await voice.liveTool("speech", "ask_bot", { request: "Actually use green" }), /correction/);
   assert.equal((await f.incoming((e) => e.type === "response.cancel")).response_id, "b");
   f.done("b", "cancelled");

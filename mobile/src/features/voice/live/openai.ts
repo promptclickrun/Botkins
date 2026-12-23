@@ -2,7 +2,7 @@
 // WebSocket. Names are from the Realtime guides and the event reference, read 2026-11-19.
 import { type InputMode, MicGate, micGateOptionsFor, MIN_TURN_MS, pcmMs, RELEASE_TAIL_MS } from "./input";
 import { ResponseQueue } from "./responses";
-import { argsOf, type Connect, type DuplexLike, LiveBase, type LiveStatus, type Line, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type ToolRunner } from "./types";
+import { argsOf, type Connect, type DuplexLike, LiveBase, type LiveStatus, type Line, obj, OPEN, OutputLevel, parseJson, type SocketLike, str, type Telling, type ToolRunner } from "./types";
 
 type Hooks = {
   send(event: Record<string, unknown>): void;
@@ -149,6 +149,11 @@ export class OpenAIRealtime {
     }
   }
 
+  /** Words for the voice to say, outside a tool call. They wait for the voice and the person (responses.ts). */
+  say(text: string) {
+    this.responses.respond([{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } }]);
+  }
+
   /** A response ended: run the tools it called (only when it wasn't cut off), then ask for the next. */
   private async done(response: Record<string, unknown>) {
     const status = str(response.status);
@@ -167,6 +172,15 @@ export class OpenAIRealtime {
     }
     // The person may have spoken, or the voice still plays: the answer is asked for when it is quiet.
     if (outputs.length) this.responses.respond(outputs);
+  }
+}
+
+/** The written reply the next response reads: OpenAI answers the words when it is quiet, not as they are sent. */
+export class NextResponse {
+  runId?: string;
+  begins(reads: (runId: string) => void) {
+    if (this.runId) reads(this.runId);
+    this.runId = undefined;
   }
 }
 
@@ -194,6 +208,7 @@ export class OpenAISocketTransport extends LiveBase {
   private turnMs = 0;
   private speaker = false;
   private muted = false;
+  private telling = new NextResponse();
 
   constructor(
     private readonly session: OpenAISocketSession,
@@ -215,9 +230,19 @@ export class OpenAISocketTransport extends LiveBase {
       audio: (base64, itemId) => this.play(base64, itemId),
       // OpenAI heard the person (only what the phone sent: never the bot's own sound).
       interrupted: () => this.stopPlaying(),
-      responding: (on) => (this.responding = on),
+      responding: (on) => {
+        this.responding = on;
+        if (on) this.telling.begins((runId) => this.reads(runId));
+      },
       audible: () => this.gate.botSounding(),
     });
+  }
+
+  override tell(text: string, about: Telling): Promise<boolean> {
+    if (this.ended || this.socket?.readyState !== OPEN || !about.wanted()) return Promise.resolve(false);
+    this.telling.runId = about.runId;
+    this.protocol.say(text);
+    return Promise.resolve(true);
   }
 
   private send(event: Record<string, unknown>) {

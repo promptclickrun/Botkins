@@ -10,8 +10,8 @@
 // talk turns turn detection off and the track is on only while the button is held.
 import type { LiveProvider, LiveSession } from "@/link/types";
 import { MIN_TURN_MS, RELEASE_TAIL_MS } from "./input";
-import { OpenAIRealtime, transcription, turnsByHand } from "./openai";
-import { LiveBase, obj, type ToolRunner } from "./types";
+import { NextResponse, OpenAIRealtime, transcription, turnsByHand } from "./openai";
+import { LiveBase, obj, type Telling, type ToolRunner } from "./types";
 
 type WebRTC = typeof import("react-native-webrtc");
 type Peer = InstanceType<WebRTC["RTCPeerConnection"]>;
@@ -45,6 +45,7 @@ export class WebRTCTransport extends LiveBase {
   private sending: ReturnType<typeof setTimeout> | null = null;
   /** How long the button has been held in this turn (a quick press again goes on with it). */
   private turnMs = 0;
+  private telling = new NextResponse();
 
   constructor(
     private readonly webrtc: WebRTC,
@@ -69,7 +70,10 @@ export class WebRTCTransport extends LiveBase {
       // voice cannot stay open without tools.
       error: (message) => (this.codex ? this.fail(message) : this.emit("error", message)),
       // The provider cuts the bot's unplayed sound itself when the person talks over it.
-      responding: (on) => (this.responding = on),
+      responding: (on) => {
+        this.responding = on;
+        if (on) this.telling.begins((runId) => this.reads(runId));
+      },
       playing: (on) => {
         this.sounding = on;
         this.gate.playing(on);
@@ -123,6 +127,14 @@ export class WebRTCTransport extends LiveBase {
     } finally {
       this.reading = false;
     }
+  }
+
+  /** A ChatGPT voice is told by its computer, never from here. */
+  override tell(text: string, about: Telling): Promise<boolean> {
+    if (this.ended || this.codex || this.channel?.readyState !== "open" || !about.wanted()) return Promise.resolve(false);
+    this.telling.runId = about.runId;
+    this.protocol.say(text);
+    return Promise.resolve(true);
   }
 
   private send(event: Record<string, unknown>) {

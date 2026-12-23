@@ -125,6 +125,8 @@
     "uploads.mjs",
     "vendor/qrcode.mjs",
     "video.mjs",
+    "voice-call.d.mts",
+    "voice-call.mjs",
     "voice-citations.d.mts",
     "voice-citations.mjs",
     "voice-history.mjs",

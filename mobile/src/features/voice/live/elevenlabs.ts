@@ -53,6 +53,12 @@ export class ElevenLabsTransport extends LiveBase {
     if (this.socket?.readyState === OPEN) this.socket.send(JSON.stringify(message));
   }
 
+  protected override put(text: string): boolean {
+    if (this.ready || this.socket?.readyState !== OPEN) return false;
+    this.send({ type: "user_message", text });
+    return true;
+  }
+
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
       let opened = false;

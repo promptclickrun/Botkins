@@ -8,7 +8,7 @@ import { type Negotiate, WebRTCTransport } from "./webrtc";
 import { WatchRTCTransport } from "./watch-rtc";
 
 export type { Line, LiveStatus, LiveTransport } from "./types";
-export { chatTools, type ChatAccess, type ChatSnapshot } from "./askBot";
+export { type ChatAccess, type ChatCall, chatTools, followChat } from "./askBot";
 
 type WebRTC = typeof import("react-native-webrtc");
 

@@ -3193,11 +3193,12 @@ export class Workspace {
     if (isGroup(chat) && !chat.projectChat && options.attachments?.length && options.from?.kind !== "guest")
       throw new Error("Group chats take text only. Send files in a chat with one bot.");
     // A voice turn already belongs to this session. A phone's ask_bot should
-    // correct the display now, even if ordinary typed messages default to Queue.
+    // correct the display now, whatever the busy setting it names for typed messages.
     const voiceSteer = options.voiceId && !options.author && !agentSent && this.active.get(chat.id)?.computerSteer;
-    const defaultDelivery = voiceSteer ? "steer" : this.state.settings.chatDisplay?.busyDelivery ?? "steer";
-    const asked =
-      delivery === "steer" || delivery === "queue" || delivery === "interrupt"
+    const defaultDelivery = this.state.settings.chatDisplay?.busyDelivery ?? "steer";
+    const asked = voiceSteer
+      ? "steer"
+      : delivery === "steer" || delivery === "queue" || delivery === "interrupt"
         ? delivery
         : delivery === "default"
           ? defaultDelivery

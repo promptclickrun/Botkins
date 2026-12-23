@@ -3284,7 +3284,7 @@ declare global {
       beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string; selection?: number }): Promise<{ handle: string }>;
       startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean; handle?: string }): Promise<DeskLiveSession>;
       /** Runs a tool the live voice called (ask_bot): resolves with the bot's reply, ready to speak. */
-      liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant" }): Promise<void>;
+      liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant"; runId?: string }): Promise<void>;
       liveVoiceTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<string>;
       endLiveVoice(sessionId: string): Promise<void>;
       /** What a live session in the main process (Codex) heard and said, and when it ended. */
@@ -5569,8 +5569,8 @@ export type DeskLiveSession = LiveSession & { tools: LiveTool[] };
 export type LiveVoiceEvent = { sessionId: string } & (
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { type: "ended"; reason?: string }
-  /** Words to put into the session for the voice to say: the bot's answer to a request that outlasted its tool call. */
-  | { type: "say"; text: string }
+  /** Words to put into the session for the voice to say: a result, or what the bot needs. `runId`: the turn whose written reply they are. */
+  | { type: "say"; text: string; runId?: string }
 );
 
 /** A pattern of friction a bot noted and has not reviewed yet (desktop/hill-climber.mjs). */

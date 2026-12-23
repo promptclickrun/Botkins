@@ -74,6 +74,10 @@ export class GeminiTransport extends LiveBase {
     return true;
   }
 
+  protected override put(text: string): boolean {
+    return this.setupDone && this.send({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } });
+  }
+
   start(): Promise<void> {
     this.sessionInput = this.input;
     this.setupDone = false;
