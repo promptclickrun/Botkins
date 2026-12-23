@@ -95,10 +95,9 @@ export function ComputerAlerts() {
       <View>
         <Label>On your computer</Label>
         <Group>
-          {quiet && <Row leading={<IconTile icon={BellOff} color={colors.ink2} />} title="Quiet hours" subtitle={quiet.enabled ? `${timeWords(quiet.from)} to ${timeWords(quiet.to)}` : "Off"} subtitleLines={0} chevron onPress={() => router.push("/settings/quiet-hours")} />}
-          <Row leading={<IconTile icon={MessageCircle} color={colors.ink2} />} title="Replies" subtitle="When a bot finishes in the background" toggled={alerts.replies} disabled={!online} onToggle={(replies) => set({ replies })} />
-          <Row leading={<IconTile icon={Repeat} color={colors.ink2} />} title="Routines" subtitle="When a routine finishes or fails" toggled={alerts.routines} disabled={!online} onToggle={(routines) => set({ routines })} />
-          <Row leading={<IconTile icon={CircleHelp} color={colors.ink2} />} title="Questions and approvals" subtitle="When a bot needs your answer" toggled={alerts.requests} disabled={!online} onToggle={(requests) => set({ requests })} />
+          <Row leading={<IconTile icon={MessageCircle} color={colors.ink2} />} title="Replies" toggled={alerts.replies} disabled={!online} onToggle={(replies) => set({ replies })} />
+          <Row leading={<IconTile icon={CircleHelp} color={colors.ink2} />} title="Questions and approvals" toggled={alerts.requests} disabled={!online} onToggle={(requests) => set({ requests })} />
+          <Row leading={<IconTile icon={Repeat} color={colors.ink2} />} title="Routines" toggled={alerts.routines} disabled={!online} onToggle={(routines) => set({ routines })} />
           {/* One plain reminder for what is left waiting, for each person and their own phones too. No model. */}
           <Row
             leading={<IconTile icon={AlarmClock} color={colors.ink2} />}
@@ -112,17 +111,17 @@ export function ComputerAlerts() {
             <Row
               leading={<IconTile icon={Mail} color={colors.ink2} />}
               title="Goal Briefing Letters"
-              subtitle="Opt-in alert when an overnight Goal Briefing Letter arrives"
-              subtitleLines={2}
+              subtitle="When a new weekly letter is ready"
               toggled={alerts.goalLetters === true}
               disabled={!online}
               onToggle={(goalLetters) => set({ goalLetters })}
             />
           )}
+          {quiet && <Row leading={<IconTile icon={BellOff} color={colors.ink2} />} title="Quiet hours" value={quiet.enabled ? undefined : "Off"} subtitle={quiet.enabled ? `${timeWords(quiet.from)} to ${timeWords(quiet.to)}` : undefined} subtitleLines={0} chevron onPress={() => router.push("/settings/quiet-hours")} />}
           <Row
             leading={<IconTile icon={BellRing} color={colors.ink2} />}
-            title="Send test"
-            subtitle={canTest ? "Shows on your computer" : "Update the app on your computer"}
+            title="Test notification"
+            subtitle={canTest ? undefined : "Update the app on your computer"}
             disabled={!canTest || !online}
             onPress={() => void attempt(callHost(serverId, "testNotification"), "Sent. Nothing? Allow Botkins in your computer's system settings.")}
           />

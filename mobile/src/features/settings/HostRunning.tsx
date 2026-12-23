@@ -111,7 +111,7 @@ export function HostRunning({ serverId, name }: { serverId: string; name: string
     <View>
       <Label>{"Botkins on " + name}</Label>
       <Group>
-        <Row leading={<IconTile icon={MonitorCog} color={colors.ink2} />} title="Keep running with its window closed" titleLines={2} subtitle="Routines keep running, and your phones can reach it" subtitleLines={2} toggled={background.keepRunning} disabled={!online} onToggle={(keepRunning) => void set({ keepRunning })} />
+        <Row leading={<IconTile icon={MonitorCog} color={colors.ink2} />} title="Keep running with its window closed" titleLines={2} subtitle="Flows keep running, and your phones can reach it" subtitleLines={2} toggled={background.keepRunning} disabled={!online} onToggle={(keepRunning) => void set({ keepRunning })} />
         <Row leading={<IconTile icon={LogIn} color={colors.ink2} />} title="Start when the computer starts" titleLines={2} subtitle="Opens quietly when you sign in to it" subtitleLines={2} toggled={background.runAtStartup} disabled={!online} onToggle={(runAtStartup) => void set({ runAtStartup })} />
         <Row leading={<IconTile icon={ScreenShare} color={colors.ink2} />} title="Computer use on this computer" titleLines={2} subtitle="Let bots see and click apps. Grant access on the computer." subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void change(setComputerUseBusy, next, { computerUse: next })} />
         {hasNativeBrowser && (

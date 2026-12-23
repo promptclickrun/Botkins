@@ -31,6 +31,25 @@ const RETIRED = {
 };
 /** Pages that go by another name now, the same one as on the desktop. */
 const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access" };
+/** Controls that go by another name now: the same choice, on the same page unless a note says otherwise. */
+const RENAMED_CONTROLS: Record<string, string> = {
+  "Show": "Usage shows",
+  "Position after response completes": "When a reply finishes",
+  "Proactive signals": "Send bot alerts to",
+  "Auto-summarize": "Name chats automatically",
+  "Personal continuity context": "Use what bots know about you",
+  // Its home is Settings › People. Chat has it for a computer too old to have that page.
+  "Share memory bank across bots": "Share across your bots",
+  "A bot replies": "Replies",
+  "A bot needs me": "Questions and approvals",
+  "A routine finishes": "Routines",
+  "A Botkins update is out": "Botkins updates",
+  "Send a test": "Test notification",
+  "Send test": "Test notification",
+  "When arriving (enter)": "When I arrive",
+  "When leaving (exit)": "When I leave",
+  "Bound computer is no longer paired": "The computer for your places isn't paired any more",
+};
 /** Rows that are not a setting, by page. Every other row has to be found by search. */
 const NOT_SETTINGS: Record<string, string[]> = {
   // What a page says when there is nothing to list, or when something has to happen first.
@@ -42,7 +61,7 @@ const NOT_SETTINGS: Record<string, string[]> = {
   "HostComputerUse.tsx": ["Choose a Decision model"],
   // What a preview build left: where the copy of the data is, and what going back can't promise.
   "Host.tsx": ["Data copy", "Going back to stable"],
-  "Location.tsx": ["Home and work time zones", "Bound computer is no longer paired", "Background location is off", "Update your computer", "No places yet"],
+  "Location.tsx": ["Home and work time zones", "The computer for your places isn't paired any more", "Background location is off", "Update your computer", "No places yet"],
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
   "Storage.tsx": ["Owner only"],
@@ -69,9 +88,9 @@ test("the scan reads a row whatever comes before its title", () => {
     <Button title="Not a row" /><Row title={bot.name} subtitle="title=&quot;No&quot;" />
   </Group>;`;
   assert.deepEqual(controlTitles(source), ["After an icon", "After a function", "In braces", "Inside"]);
-  const appearance = controlsNow()["Appearance.tsx"];
-  assert.ok(appearance.includes("Haptics"), "a real row with an icon before its title");
-  assert.ok(Object.values(before.controls).flat().includes("Haptics"), "and the list from before has it too");
+  const location = controlsNow()["Location.tsx"];
+  assert.ok(location.includes("Home time zone"), "a real row with an icon before its title");
+  assert.ok(Object.values(before.controls).flat().includes("Home time zone"), "and the list from before has it too");
 });
 
 test("every page from before Face is still listed, or retired for a reason", () => {
@@ -91,7 +110,9 @@ test("every settings link from before Face still opens", () => {
 test("every control from before Face is still here, or retired for a reason", () => {
   // A row that only led to a page is still here while Settings lists that page.
   const now = new Set([...Object.values(controlsNow()).flat(), ...rows().map((row) => row.title)]);
-  const missing = [...new Set(Object.values(before.controls).flat())].filter((title) => !now.has(title));
+  const names = new Set(Object.values(before.controls).flat());
+  for (const [was, is] of Object.entries(RENAMED_CONTROLS)) if (names.has(was)) assert.ok(now.has(is) && !now.has(was), was + " is " + is + " now");
+  const missing = [...names].filter((title) => !now.has(title) && !RENAMED_CONTROLS[title]);
   assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort());
   const appearance = readFileSync(here("src/features/settings/Appearance.tsx"), "utf8");
   for (const words of ["StartScreenSetting", "Name tag", "settings/tabs"]) assert.ok(!appearance.includes(words), words);
@@ -120,13 +141,15 @@ test("search finds every setting that is left, and names it", () => {
 test("search never names a setting the person can't see on that page", () => {
   const found = (access: typeof owner, words: string) => settingsResults(directory(access), words).flatMap((group) => group.rows).filter((row) => row.subtitle?.endsWith(" · " + words)).map((row) => row.key);
   const member = { ...owner, owner: false, manage: false };
-  for (const [key, name] of [["notifications", "Questions and approvals"], ["location", "Home time zone"], ["computers", "Remove gadget…"], ["computers", "Pair a new device"]]) {
+  for (const [key, name] of [["notifications", "Goal Briefing Letters"], ["location", "Home time zone"], ["computers", "Remove gadget…"], ["computers", "Pair a new device"]]) {
     assert.ok(found(owner, name).includes(key), "the owner is shown " + name);
     assert.ok(!found(member, name).includes(key), "a member isn't shown " + name);
   }
   // A page a member can open may match by its own words. These it doesn't hold at all.
-  for (const words of ["Questions and approvals", "Remove gadget…"]) assert.deepEqual(settingsResults(directory(member), words), [], words);
+  for (const words of ["Goal Briefing Letters", "Remove gadget…"]) assert.deepEqual(settingsResults(directory(member), words), [], words);
   assert.ok(found(member, "Show previews").includes("notifications"), "a member still finds what they do see");
+  // Voice is the owner's page, so a member's own switch is on Chat and an owner's is on Voice.
+  assert.deepEqual([found(owner, "Read replies aloud"), found(member, "Read replies aloud")], [["voice"], ["chat"]]);
   const phone = (ios: boolean) => controlsOn("notifications", { owner: true, ios }).includes("Live Activities");
   assert.deepEqual([phone(true), phone(false)], [true, false]);
 });

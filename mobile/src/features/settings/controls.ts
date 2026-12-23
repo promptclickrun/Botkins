@@ -1,22 +1,23 @@
 // The settings each page holds, by the words on the screen, for Settings' search. Keyed as in
 // directory.ts. tests/settings-face.test.ts fails when a control on a page is missing here.
 export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
-  appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Agent messages", "Default bubble color", "Controls", "Avatar animations", "Haptics"],
+  appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Bot replies", "Default bubble color", "Controls", "Avatar animations", "Haptics"],
   chat: [
-    "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Timestamps", "Show model used under each turn", "Show usage under replies", "Show",
-    "Default project", "Proactive signals", "Show routine chats", "Position after response completes", "Markdown", "Color code", "Wrap code", "Composer style",
-    "When sending during a reply", "Return sends", "Keep keyboard open after send", "Read replies aloud", "Auto-summarize", "Bots learn from chats", "Background upkeep",
-    "Changes per review", "Share memory bank across bots", "Personal continuity context",
+    "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Timestamps", "Show model used under each turn", "Show usage under replies", "Usage shows",
+    "Default project", "Send bot alerts to", "Show link previews", "Show routine chats", "When a reply finishes", "Markdown", "Color code", "Wrap code", "Composer style",
+    "When sending during a reply", "Return sends", "Keep keyboard open after send", "Name chats automatically", "Bots learn from chats", "Background upkeep",
+    "Changes per review", "Use what bots know about you",
   ],
+  voice: ["Speed", "Find a voice by vibe", "Read replies aloud", "Working sound", "Bot voices"],
+  people: ["Share across your bots"],
   notifications: [
-    "A bot replies", "A bot needs me", "A routine finishes", "Spaces", "Goal Briefing Letters", "A Botkins update is out", "Show previews", "Live Activities", "Send a test",
-    "Replies", "Routines", "Questions and approvals", "Reminders", "Send test",
+    "On this phone", "Replies", "Questions and approvals", "Routines", "Spaces", "Goal Briefing Letters", "Botkins updates", "Show previews", "Live Activities", "Test notification", "Reminders",
   ],
   quiet: ["Silence notifications"],
   approvals: ["Forget remembered approvals"],
   about: ["Your computer", "Electron", "Chromium", "Platform", "Share usage and diagnostics", "Object ID", "Device ID", "Computer's Device ID", "Energy readout", "Diagnostics"],
   global: ["Default model", "Thinking level"],
-  window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color", "Show link previews"],
+  window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color"],
   computers: [
     "Switch computer", "Computer in use", "Operate all bots in one view", "Pair a new device", "Connect a computer", "Join a team", "Set up a new Botkins",
     "Check for updates", "Last update", "Install updates automatically", "Preview builds", "Name",
@@ -31,26 +32,29 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   images: ["ChatGPT sign-in", "Azure resource", "Remove key"],
   artifacts: ["Availability", "Refresh status"],
   usage: ["Context window", "Cache", "Full report"],
-  teamwork: ["Teamwork"],
+  teamwork: ["Bots ask each other for help"],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Send your gh token to the relay"],
   access: ["This computer", "Device simulators", "Allow bots to control simulators", "All bots can use every project"],
-  location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Places", "Monitor places on this phone", "Add place", "Delete place", "When arriving (enter)", "When leaving (exit)", "Active"],
+  location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Places", "Monitor places on this phone", "Add place", "Delete place", "When I arrive", "When I leave", "Active"],
   experimental: ["Proactive agent"],
 };
 
 /** Settings that only the computer's owner sees, on a page that others can open too. */
 const OWNER_ONLY: Readonly<Record<string, readonly string[]>> = {
-  notifications: ["Goal Briefing Letters", "A Botkins update is out", "Replies", "Routines", "Questions and approvals", "Reminders", "Send test"],
+  notifications: ["Goal Briefing Letters", "Botkins updates", "Reminders"],
   computers: ["Pair a new device", "Check for updates", "Last update", "Install updates automatically", "Preview builds",
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…"],
-  location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Add place", "Delete place", "When arriving (enter)", "When leaving (exit)", "Active"],
+  location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Add place", "Delete place", "When I arrive", "When I leave", "Active"],
 };
 /** Settings an iPhone has and an Android phone doesn't. */
 const IOS_ONLY: Readonly<Record<string, readonly string[]>> = { notifications: ["Live Activities"] };
 
+/** Settings that move to a page only the owner opens, and stay on this one for everyone else. */
+const MEMBER_ONLY: Readonly<Record<string, readonly string[]>> = { chat: ["Read replies aloud"] };
+
 /** The settings on a page that this person sees on this phone. Search never points to one they don't have. */
 export function controlsOn(key: string, { owner, ios }: { owner: boolean; ios: boolean }): readonly string[] {
-  return (CONTROLS[key] ?? []).filter((name) => (owner || !OWNER_ONLY[key]?.includes(name)) && (ios || !IOS_ONLY[key]?.includes(name)));
+  return [...(CONTROLS[key] ?? []), ...(owner ? [] : MEMBER_ONLY[key] ?? [])].filter((name) => (owner || !OWNER_ONLY[key]?.includes(name)) && (ios || !IOS_ONLY[key]?.includes(name)));
 }
 
 /** The one of these settings that a search means, to name it under its page. */

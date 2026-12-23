@@ -100,12 +100,12 @@ export default function LocationSettings() {
       return;
     }
     if (!owner || !targetHostId) {
-      showToast("Places can only be bound to an owner computer.", "error");
+      showToast("Connect to a computer you own to use Places.", "error");
       return;
     }
     Alert.alert(
       "Turn on Places?",
-      `Botkins uses your phone's low-power region monitoring (not continuous GPS) to notify ${host.pairing?.name ?? "your computer"} when you enter or leave places you name. Coordinates stay on this phone.`,
+      `Botkins uses your phone's low-power location, without constant GPS, to tell ${host.pairing?.name ?? "your computer"} when you arrive at or leave places you name. Where they are stays on this phone.`,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Continue", onPress: () => void enableGeofences() },
@@ -124,14 +124,14 @@ export default function LocationSettings() {
                 <Row
                   leading={<IconTile icon={Clock} color={brand.tide} />}
                   title="Home time zone"
-                  subtitle={homeZone ? describeTimeZone(homeZone) : "Falls back to your computer's time zone"}
+                  subtitle={homeZone ? describeTimeZone(homeZone) : "Same as your computer"}
                   chevron
                   onPress={() => router.push({ pathname: "/settings/location-timezone", params: { field: "home" } })}
                 />
                 <Row
                   leading={<IconTile icon={Clock} color={brand.fern} />}
                   title="Work time zone"
-                  subtitle={workZone ? describeTimeZone(workZone) : "Optional"}
+                  subtitle={workZone ? describeTimeZone(workZone) : "Not set"}
                   chevron
                   onPress={() => router.push({ pathname: "/settings/location-timezone", params: { field: "work" } })}
                 />
@@ -140,26 +140,26 @@ export default function LocationSettings() {
               <Row
                 leading={<IconTile icon={Clock} color={brand.tide} />}
                 title="Home and work time zones"
-                subtitle="Update the app on your computer to configure home and work time zones."
+                subtitle="Update the app on your computer to set them."
               />
             )}
           </Group>
           <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
             {phoneZone
-              ? `This phone is in ${phoneZone}. Your messages use this phone's time zone first, then your home time zone.`
-              : "Messages use your device's time zone first, then your home time zone."}
+              ? `This phone is in ${phoneZone.replace(/_/g, " ")}. Your messages use its time zone first, then your home one.`
+              : "Your messages use this phone's time zone first, then your home one."}
           </T>
         </View>
       )}
 
       <View>
-        <Label>Places (geofences)</Label>
+        <Label>Places</Label>
         {!owner && !enabled ? (
           <Group>
             <Row
               leading={<IconTile icon={MapPin} color={brand.tide} />}
               title="Places"
-              subtitle={host.parts.meta?.you?.kind === "member" ? "Opt-in geofences are available to the computer's owner." : "Select an online owner computer to configure Places."}
+              subtitle={host.parts.meta?.you?.kind === "member" ? "The computer's owner can use Places." : "Connect to a computer you own to use Places."}
             />
           </Group>
         ) : (
@@ -171,9 +171,9 @@ export default function LocationSettings() {
                 subtitle={
                   enabled
                     ? boundPairing
-                      ? `On · bound to ${boundPairing.name}`
-                      : "On · low-power region monitoring"
-                    : "Off by default"
+                      ? `Tells ${boundPairing.name} when you arrive or leave`
+                      : undefined
+                    : "Can start a flow when you arrive or leave"
                 }
                 toggled={enabled}
                 disabled={busy || !loaded}
@@ -181,15 +181,17 @@ export default function LocationSettings() {
               />
               {boundMissing && (
                 <Row
-                  title="Bound computer is no longer paired"
-                  subtitle="Turn Places off and back on to bind monitoring to this computer."
+                  title="The computer for your places isn't paired any more"
+                  titleLines={2}
+                  subtitle="Turn this off and on again to use the computer you have now."
+                  subtitleLines={2}
                 />
               )}
               {permission === "denied" && (
                 <Row
                   leading={<IconTile icon={SettingsIcon} color={brand.honey} />}
                   title="Background location is off"
-                  subtitle="Allow Always location in Settings to detect arrivals and departures."
+                  subtitle="Places needs Always location"
                   value="Open Settings"
                   chevron
                   onPress={() => void Linking.openSettings()}
@@ -198,12 +200,12 @@ export default function LocationSettings() {
               {owner && !hasGeofencesCap && (
                 <Row
                   title="Update your computer"
-                  subtitle="Update the app on your computer so place transitions can trigger routines."
+                  subtitle="Then a place can start a flow there."
                 />
               )}
             </Group>
             <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
-              Uses OS region monitoring, not continuous GPS, so battery impact stays minimal. Place coordinates and radii stay on this phone; only the place name and enter or exit event are sent to your bound computer.
+              Where a place is stays on this phone. Your computer hears only its name, and that you arrived or left. Your phone watches for this without constant GPS, so it uses little battery.
             </T>
           </>
         )}
@@ -211,12 +213,12 @@ export default function LocationSettings() {
 
       {owner && (
         <View>
-          <Label>{`Named places · ${places.length} of ${MAX_GEOFENCE_PLACES}`}</Label>
+          <Label>{places.length ? `Your places · ${places.length} of ${MAX_GEOFENCE_PLACES}` : "Your places"}</Label>
           <Group>
             {places.length === 0 ? (
               <Row
                 title="No places yet"
-                subtitle="Name places like Home, Work, or Gym to trigger routines when you arrive or leave."
+                subtitle="Home, work or the gym, for example"
               />
             ) : (
               places.map((place) => (

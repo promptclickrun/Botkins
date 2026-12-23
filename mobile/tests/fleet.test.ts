@@ -39,7 +39,7 @@ test("roles and the row's line", () => {
   assert.equal(roleOf(host("a", { node: true })), "Node host");
   assert.equal(roleOf(host("a", { member: true, primary: true })), "Team");
   assert.equal(hostLine(host("a", { primary: true, bots: 1, version: "0.9" }), available), "Main · 1 bot · Botkins 1.0.0");
-  assert.equal(hostLine(host("a", { state: "away", bots: 0 }), undefined), "Host");
+  assert.equal(hostLine(host("a", { state: "away", bots: 0 }), undefined), "");
 });
 
 test("unified view lists the included computers with each one's own version", () => {

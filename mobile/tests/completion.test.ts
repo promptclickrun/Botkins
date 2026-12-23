@@ -1,4 +1,4 @@
-// "Position after response completes" (src/features/chat/completion.ts): when a finished reply is
+// "When a reply finishes" (src/features/chat/completion.ts): when a finished reply is
 // shown from its beginning. Once per run, only after a reply that finished, only once it is drawn
 // and the chat is on screen, and never when the person had scrolled away.
 import assert from "node:assert/strict";

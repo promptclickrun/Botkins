@@ -50,9 +50,11 @@ test("everyday words lead to the right settings, with the same visibility rules 
 test("role, platform and capability restrictions also apply to deep results", () => {
   const member = directory({ ...owner, owner: false, manage: false, tools: false, ios: false });
   const older = directory({ ...owner, capabilities: [], quiet: false });
-  for (const term of ["quiet hours", "backup model", "apple watch", "approvals", "credential vault", "mcp servers", "dictation", "storage"]) {
+  for (const term of ["quiet hours", "backup model", "apple watch", "credential vault", "mcp servers", "dictation", "storage"]) {
     assert.deepEqual(settingsResults(member, term), [], term);
   }
+  // A member's phone can tell them about approvals. The page that sets them stays the owner's.
+  assert.deepEqual(settingsResults(member, "approvals").flatMap(group => group.rows).map(row => row.key), ["notifications"]);
   assert.ok(settingsResults(member, "skills").length);
   for (const term of ["quiet hours", "backup model", "botkins router", "dictation"]) assert.deepEqual(settingsResults(older, term), [], term);
   assert.equal(destinations(older, "advanced").some(row => row.href === "/settings/about"), true);
@@ -145,7 +147,7 @@ test("an offline Settings target keeps phone opt-outs usable without the primary
     "@/device/geofences": { getGeofencePermissionStatus: async () => "granted", syncPhoneGeofences: async ({ enabled }: { enabled: boolean }) => { monitored.push(enabled); } },
   }).default;
   const page = (name: string, screen: typeof Location) => mount(gate.settingsLayout({ route: { name }, children: createElement(screen) }));
-  for (const [name, screen, label] of [["notifications", Notifications, "Notifications"], ["location", Location, "Monitor places on this phone"]] as const) {
+  for (const [name, screen, label] of [["notifications", Notifications, "On this phone"], ["location", Location, "Monitor places on this phone"]] as const) {
     const { root, unmount } = await page(`settings/${name}`, screen);
     assert.deepEqual(root.root.findAllByType(list.Row).map(row => row.props.title), [label]);
     for (const fail of [true, false]) {

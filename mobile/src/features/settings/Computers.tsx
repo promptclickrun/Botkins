@@ -18,7 +18,7 @@ import { brand, Button, Group, IconButton, IconTile, Label, Page, radius, Row, s
 import { addComputer } from "@/features/home/computers";
 import { profileHostSubtitle } from "@/features/profile/profileLogic";
 import { Devices } from "./Devices";
-import { HostChips, HostRow } from "./FleetRows";
+import { HostRow } from "./FleetRows";
 import { fleetSummary, updateAllTargets } from "./fleet";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { useFleetHosts, useFleetUpdates, useHostMetas } from "./useFleet";
@@ -67,7 +67,8 @@ export default function Computers() {
 
   return (
     <Page title="Computers">
-      <View style={{ gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.surface }}>
+      {/* With one computer and nothing to install, its row below says all of this. */}
+      {(hosts.length > 1 || summary.ready > 0) && <View style={{ gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.surface }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
           <IconTile icon={Layers} color={brand.fern} size={40} />
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -79,14 +80,12 @@ export default function Computers() {
             </T>
           </View>
         </View>
-        {hosts.length > 1 && <HostChips hosts={hosts} />}
         {owner && summary.ready > 0 && (
           <Button title={targets.length > 1 ? "Update all" : "Update"} icon={Download} wide disabled={targets.length === 0} onPress={updateAll} />
         )}
-      </View>
+      </View>}
 
       <View>
-        <Label>{hosts.length === 1 ? "Computer" : "Computers"}</Label>
         <Group>
           {hosts.map((host) => (
             <HostRow key={host.id} host={host} update={updates[host.id]} result={results[host.id]} onPress={() => router.push({ pathname: "/settings/host/[id]", params: { id: host.id } })} />
@@ -96,13 +95,12 @@ export default function Computers() {
 
       {pairings.length >= 2 && (
         <View>
-          <Label>Unified view</Label>
           <Group>
             <Row
               leading={<IconTile icon={Layers} color={brand.fern} />}
               title="Operate all bots in one view"
-              subtitle="Bots, chats and approvals from every computer, together"
-              subtitleLines={3}
+              subtitle="Combines bots and chats, and keeps every computer connected"
+              subtitleLines={2}
               toggled={unifiedPref}
               onToggle={(next) => setUnifiedHosts(next)}
             />
@@ -115,7 +113,7 @@ export default function Computers() {
                     key={"inc:" + p.serverId}
                     leading={<IconTile icon={p.member ? Users : Monitor} color={p.member ? brand.clay : brand.tide} />}
                     title={p.name || (p.member ? "Team" : "Computer")}
-                    subtitle={!included ? "Excluded from unified view" : status?.state === "online" ? "Connected" : status?.state === "connecting" ? "Connecting…" : "Offline"}
+                    subtitle={!included ? "Not in the one view" : status?.state === "online" ? "Connected" : status?.state === "connecting" ? "Connecting…" : "Offline"}
                     toggled={included}
                     onToggle={(next) => setUnifiedHostIncluded(p.serverId, next)}
                   />
@@ -138,10 +136,10 @@ export default function Computers() {
                     key={id}
                     leading={<IconTile icon={host.member ? Users : Monitor} color={host.member ? brand.clay : brand.tide} />}
                     title={name}
-                    subtitle={id === primary ? "Primary host" : undefined}
+                    subtitle={id === primary ? "Opens first" : undefined}
                     trailing={
                       <View style={{ flexDirection: "row" }}>
-                        <IconButton icon={Star} label={(primary === id ? "Unset " : "Set ") + name + " as primary host"} disabled={!enrolled} color={primary === id ? colors.accentText : colors.muted} onPress={() => void setPrimaryHost(primary === id ? null : id)} />
+                        <IconButton icon={Star} label={primary === id ? "Stop opening " + name + " first" : "Open " + name + " first"} disabled={!enrolled} color={primary === id ? colors.accentText : colors.muted} onPress={() => void setPrimaryHost(primary === id ? null : id)} />
                         <IconButton icon={ArrowUp} label={"Move " + name + " up"} disabled={index === 0} onPress={() => setPrefs({ computerOrder: moveComputer(ids, index, -1) })} />
                         <IconButton icon={ArrowDown} label={"Move " + name + " down"} disabled={index === ids.length - 1} onPress={() => setPrefs({ computerOrder: moveComputer(ids, index, 1) })} />
                       </View>
@@ -154,7 +152,7 @@ export default function Computers() {
           <Button title={editing ? "Done" : "Edit order"} variant="secondary" onPress={() => setEditing(!editing)} />
           {editing && (
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              Use the arrows to reorder. Star one to open it when Botkins starts.
+              Star the one to open when Botkins starts.
             </T>
           )}
         </View>
@@ -191,7 +189,7 @@ export default function Computers() {
           <Row
             leading={<IconTile icon={QrCode} color={brand.fern} />}
             title="Pair a new device"
-            subtitle={pairableHosts.length === 1 ? "Show QR code or link for " + pairableHosts[0]!.name : "Show a QR code or link for another phone or computer"}
+            subtitle={pairableHosts.length === 1 ? "With a QR code or link from " + pairableHosts[0]!.name : "With a QR code or link"}
             subtitleLines={2}
             chevron
             onPress={() => setPairOpen(true)}
