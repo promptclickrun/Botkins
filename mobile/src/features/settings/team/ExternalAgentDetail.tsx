@@ -210,7 +210,7 @@ function AgentDetailBody({
   const askRevokeCredential = (credId: string) => {
     Alert.alert(
       `Revoke credential ${credId}?`,
-      "This token and any earlier tokens it replaced will stop working immediately.",
+      "This token and any earlier ones it replaced stop working now, and so does queued work started with them.",
       [
         { text: "Keep credential", style: "cancel" },
         {
