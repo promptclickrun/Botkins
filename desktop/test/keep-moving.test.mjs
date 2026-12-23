@@ -2,8 +2,9 @@
 // next step, when a plan earns another turn, and which queued messages are read together.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
-  MAX_CONTINUATIONS, STALL_NOTE, asksUser, mergeable, mergedPrompt, namesNextStep, nextMove, openSignature, openSteps, planNote, takeBatch,
+  MAX_CONTINUATIONS, STALL_NOTE, asksUser, awaitsCommand, mergeable, mergedPrompt, namesNextStep, nextMove, openSignature, openSteps, planNote, takeBatch,
 } from "../desktop/keep-moving.mjs";
 
 // Replies that named the next step (or asked whether to go on) and stopped.
@@ -50,6 +51,11 @@ test("a reply that names its next step, or asks whether to go on, is caught", ()
 
 test("a goodbye, an offer, a real question and finished work are not caught", () => {
   for (const text of NOT_STALLS) assert.equal(namesNextStep(text), false, JSON.stringify(text));
+});
+
+test("a reply that waits for its own command is told from one that left a server running", () => {
+  const { cases } = JSON.parse(readFileSync(new URL("../../contracts/command-wait-v1.json", import.meta.url), "utf8"));
+  for (const { reply, commands, waits } of cases) assert.equal(awaitsCommand(reply, commands), waits, JSON.stringify([reply, commands]));
 });
 
 test("a question to the person ends the chain, but asking whether to continue does not", () => {

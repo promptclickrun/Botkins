@@ -55,6 +55,29 @@ keep working and report back once. Later calls wait normally. A queued message d
 From `desktop/`, run `node test/botkins-live.mjs` with the pinned engine to measure time
 from steering to the next corrected model request.
 
+### A turn that waits for its own command
+
+A command can outlive the reply that started it. When the reply ends and such a command still
+runs, the harness keeps the turn open if a result is owed:
+
+- a foreground command moved to the background when its time ran out;
+- the plan has open steps;
+- the reply is empty or `[SILENT]`, or it names the next step;
+- the reply says it is waiting for the command ("Waiting on the full suite", "The tests are
+  still running", "I'll report once it finishes").
+
+The turn then ends with the reply to the command's result, so a board task reaches Review with
+that reply. There is no time limit. Stop ends the wait. A question to the person ends the turn.
+
+The last rule reads words on purpose. The engine knows only that a command is running, and a test
+suite and a dev server look the same to it. Holding every task with a running command would never
+end for a server the person wanted left on. So the reply must name work that ends, such as tests,
+a build or an install. A server, a helper or a person doesn't count. Neither does CI, unless one
+of the running commands watches it (`gh`, `glab`, `curl`, `ssh` or a `sleep` loop).
+
+Every host must decide the same way. `awaitsCommand` in `keep-moving.mjs` holds the words, and
+`contracts/command-wait-v1.json` holds golden cases for it. The wait applies to the default engine.
+
 ### Coding turn performance
 
 Both engines can run independent tool calls from one model response concurrently. Within a
