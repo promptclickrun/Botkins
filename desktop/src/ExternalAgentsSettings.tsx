@@ -796,7 +796,7 @@ function ConnectWizard({
               <small>
                 {overview.listener.active
                   ? `Local Inbox listener active on 127.0.0.1:${overview.listener.port} (${overview.listener.discoveryPath}). Expose only over private HTTPS.`
-                  : "External Inbox listener is off on this host. Set BOTKINS_EXTERNAL_PORT and expose over private HTTPS before enrolling."}
+                  : "External Inbox listener is off on this computer. Set BOTKINS_EXTERNAL_PORT and expose over private HTTPS before enrolling."}
               </small>
             </div>
           </div>

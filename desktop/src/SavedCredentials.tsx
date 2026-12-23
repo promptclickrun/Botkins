@@ -427,7 +427,7 @@ export default function SavedCredentials({ remote, owner, lockSaid, more }: { re
       </Group>
       <Group title="Wallet" footer="Cards stay encrypted on this computer. You approve every purchase in Link, and Botkins never stores your Link card number.">
         <div className="set-row">
-          <span className="set-name">Payment cards</span>
+          <div className="set-label"><span className="set-name">Payment cards</span></div>
           <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing("card")}>Add a payment card</button>
         </div>
         {cards.map(credentialRow)}

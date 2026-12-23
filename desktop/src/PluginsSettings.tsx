@@ -50,7 +50,7 @@ import {
 } from "./marketCache";
 import { CredentialChoice, useSavedCredentials, type Picked } from "./CredentialPicker";
 import { useAsk } from "./Pages";
-import { Group, Sheet, errorText } from "./SettingsRows";
+import { EmptyRow, Group, Sheet, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import { PluginContentsView } from "./PluginRuns";
 import { PLUGIN_STARTS, decisionText, heldBack, linkedError, onOffLabel, readTold, sentToLines, startQuestion, switchedOffNotice, writeTold, type Step, type Where } from "./pluginStarts";
@@ -120,7 +120,6 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
   const [refreshError, setRefreshError] = useState("");
   const [refreshed, setRefreshed] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [marketLoading, setMarketLoading] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [selection, setSelection] = useState<Selection | undefined>(open ? { kind: "installed", id: open } : undefined);
@@ -152,9 +151,8 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     if (!supported) return;
     const cached = !force ? peekPluginMarkets(state.remote) : undefined;
     if (cached) setMarkets(cached);
-    else setMarketLoading(true);
     setError("");
-    try { setMarkets(await loadPluginMarkets(state.remote, force)); } catch (e) { setError(errorText(e)); } finally { setMarketLoading(false); }
+    try { setMarkets(await loadPluginMarkets(state.remote, force)); } catch (e) { setError(errorText(e)); }
   }
   async function loadBrowse(nextCursor?: string, force = false) {
     if (!supported) return;
@@ -311,10 +309,10 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     } finally { setBusy(false); }
   }
   async function uninstall(plugin: InstalledPlugin) {
-    const ok = await dialogs.ask({ title: "Remove " + plugin.name + "?", body: "Its installed files, settings and tools will be removed from this computer. This can't be undone.", confirm: "Remove", danger: true });
+    const ok = await dialogs.ask({ title: (linkedError(plugin) ? "Remove " : "Uninstall ") + plugin.name + "?", body: "Its files, settings and tools are deleted from this computer. This can't be undone.", confirm: linkedError(plugin) ? "Remove" : "Uninstall", danger: true });
     if (!ok) return;
     setBusy(true);
-    try { await api["plugins.uninstall"](plugin.id); setLocalInstalled((all) => all.filter((item) => item.id !== plugin.id)); setSelection(undefined); setNote("Removed " + plugin.name + "."); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    try { await api["plugins.uninstall"](plugin.id); setLocalInstalled((all) => all.filter((item) => item.id !== plugin.id)); setSelection(undefined); setNote((linkedError(plugin) ? "Removed " : "Uninstalled ") + plugin.name + "."); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   async function signIn(serverId: string, pluginName: string) {
     setBusy(true); setError("");
@@ -382,12 +380,12 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     {view === "added" ? <MarketAdded key={hostId} state={state} plugins={installed} pluginActions={pluginActions} refreshed={refreshed} browse={() => selectView(home ? "home" : "agents")} /> :
     view === "flows" ? <MarketFlows key={hostId} state={state} /> :
     view === "personalities" ? <Personalities key={hostId} bots={bots} market refreshed={refreshed} /> :
-    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed}>{listsV2 && <MarketCatalog key={hostId} show="templates" state={state} refreshed={refreshed} />}</MarketAgents> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Installed (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
-      <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button><Button variant="glass" className="lg-compact" icon={<Plus size={14} />} onClick={() => setAddMarketplaceOpen(true)}>Add marketplace</Button></div>
-      <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>
-      {marketLoading && <p className="set-status">Loading marketplaces…</p>}{error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<Group title="Plugins">{loading ? <p className="set-status">Searching plugins…</p> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group>
+    view === "home" && home ? home((next) => { setView(next); setSelection(undefined); }, refreshed) : view === "recipes" && canReadSkills ? <MarketRecipes key={hostId} state={state} refreshed={refreshed} /> : view === "hooks" && hooksMarketAllowed(state) ? <MarketHooks key={hostId} state={state} refreshed={refreshed} openHooks={openHooks} /> : view === "apps" ? <MarketApps state={state} /> : view === "agents" ? <MarketAgents state={state} createBot={createBot} refreshed={refreshed}>{listsV2 && <MarketCatalog key={hostId} show="templates" state={state} refreshed={refreshed} />}</MarketAgents> : !supported ? <Group><div className="int-empty plugin-unavailable"><span className="int-empty-icon" aria-hidden="true"><ShieldAlert size={20} /></span><strong>Plugins need an update</strong><p>Update the app on your computer to use Marketplace plugins here.</p></div></Group> : selection ? detail : <><GlassTabBar className="plugin-mode-tabs-glass" aria-label="Plugins" value={mode} items={[{ value: "browse", label: "Browse" }, { value: "installed", label: `Added (${installed.length})` }]} onValueChange={(next) => setMode(next as PluginMode)} />{mode === "browse" ? <>
+      <div className="set-toolbar int-toolbar plugin-toolbar"><SearchField aria-label="Search plugins" placeholder="Search plugins" value={query} onValueChange={setQuery} /><Button variant="glass" className="lg-compact" icon={<FolderPlus size={14} />} onClick={() => void addFolder()} disabled={busy}>Add from computer</Button></div>
+      {markets.length > 1 && <div className="plugin-market-chips" role="group" aria-label="Plugin marketplaces"><button type="button" className={marketplace ? "" : "selected"} aria-pressed={!marketplace} onClick={() => setMarketplace("")}>All</button>{markets.map((market) => <button type="button" key={market.id} className={marketplace === market.id ? "selected" : ""} aria-pressed={marketplace === market.id} onClick={() => setMarketplace(market.id)}>{market.name}</button>)}</div>}
+      {error && <ErrorNotice message={error} retry={() => void loadBrowse()} />}<section aria-label="Plugins"><Group>{loading ? <div className="set-row"><small role="status">Loading plugins…</small></div> : listings.length ? listings.map((plugin) => <PluginListingRow key={plugin.id} plugin={plugin} marketplace={marketplaceLabel(markets, plugin.marketplace)} onClick={() => setSelection({ kind: "listing", id: plugin.id })} />) : <div className="set-row"><small>No plugins match this search.</small></div>}{cursor && <div className="set-actions"><button type="button" className="set-button" onClick={() => void loadBrowse(cursor)} disabled={loading}>More plugins</button></div>}</Group></section>
       {listsV2 && <MarketCatalog key={hostId} show="packs" state={state} refreshed={refreshed} />}
-      <MarketplacesGroup markets={markets} loading={marketLoading} onAdd={() => setAddMarketplaceOpen(true)} onRemove={(market) => void removeMarketplace(market)} onRetry={() => void loadMarkets(true)} />
+      <MarketplacesGroup markets={markets} onAdd={() => setAddMarketplaceOpen(true)} onRemove={(market) => void removeMarketplace(market)} onRetry={() => void loadMarkets(true)} />
     </> : <><InstalledGroup plugins={installed} markets={markets} onOpen={(plugin) => setSelection({ kind: "installed", id: plugin.id })} onAdd={() => setMode("browse")} /><PiPackages key={hostId} state={state} refreshed={refreshed} /></>}</>}
     {dialogs.node}
     {addMarketplaceOpen && <AddMarketplaceSheet close={() => setAddMarketplaceOpen(false)} saved={(market) => { setAddMarketplaceOpen(false); invalidateMarketCache(state.remote); const nextMarkets = [...markets.filter((item) => item.id !== market.id), market]; setPluginMarketsCache(state.remote, nextMarkets); setMarkets(nextMarkets); setMarketplace(market.id); setNote("Added " + market.name + "."); void loadBrowse(undefined, true); }} />}
@@ -492,11 +490,10 @@ function MarketMoreMenu({ items, active, onSelect }: { items: MarketCategoryTab[
 
 function ErrorNotice({ message, retry }: { message: string; retry: () => void }) { return <p className="set-status error-text plugin-error" role="alert"><span>{message}</span><button type="button" className="set-link" onClick={retry}>Retry</button></p>; }
 function PluginListingRow({ plugin, marketplace, onClick }: { plugin: PluginListing; marketplace: string; onClick: () => void }) { return <button type="button" className="plugin-listing" onClick={onClick}><span className="plugin-listing-icon" aria-hidden="true"><Wrench size={16} /></span><span className="plugin-listing-copy"><strong>{plugin.name}</strong><small>{plugin.description || "Adds capabilities to your bots."}</small><em>{marketplace}{plugin.version ? " · v" + plugin.version : ""}</em></span><ChevronRight size={16} aria-hidden="true" /></button>; }
-function InstalledGroup({ plugins, markets, onOpen, onAdd }: { plugins: InstalledPlugin[]; markets: PluginMarketplace[]; onOpen: (plugin: InstalledPlugin) => void; onAdd: () => void }) { return plugins.length ? <Group title="Installed">{plugins.map((plugin) => <button type="button" className="plugin-listing" key={plugin.id} onClick={() => onOpen(plugin)}><span className="plugin-listing-icon" aria-hidden="true"><Wrench size={16} /></span><span className="plugin-listing-copy"><strong>{plugin.name}</strong><small>{plugin.detail || statusLabel(plugin)}</small><em>{onOffLabel(plugin)} · {plugin.bots === "all" ? "All bots" : plugin.bots.length + " bot" + (plugin.bots.length === 1 ? "" : "s")}{plugin.marketplace !== "folder" ? " · " + marketplaceLabel(markets, plugin.marketplace) : " · Computer"}</em></span><ChevronRight size={16} aria-hidden="true" /></button>)}</Group> : <Group><div className="int-empty"><span className="int-empty-icon" aria-hidden="true"><Wrench size={20} /></span><strong>No installed plugins</strong><p>Browse a catalog or add a folder.</p><button type="button" className="set-button primary" onClick={onAdd}>Browse plugins</button></div></Group>; }
+function InstalledGroup({ plugins, markets, onOpen, onAdd }: { plugins: InstalledPlugin[]; markets: PluginMarketplace[]; onOpen: (plugin: InstalledPlugin) => void; onAdd: () => void }) { return plugins.length ? <Group>{plugins.map((plugin) => <button type="button" className="plugin-listing" key={plugin.id} onClick={() => onOpen(plugin)}><span className="plugin-listing-icon" aria-hidden="true"><Wrench size={16} /></span><span className="plugin-listing-copy"><strong>{plugin.name}</strong><small>{plugin.detail || statusLabel(plugin)}</small><em>{onOffLabel(plugin)} · {plugin.bots === "all" ? "All bots" : plugin.bots.length + " bot" + (plugin.bots.length === 1 ? "" : "s")}{plugin.marketplace !== "folder" ? " · " + marketplaceLabel(markets, plugin.marketplace) : " · Computer"}</em></span><ChevronRight size={16} aria-hidden="true" /></button>)}</Group> : <Group><EmptyRow action={<button type="button" className="set-button" onClick={onAdd}>Browse plugins</button>}>No plugins added yet</EmptyRow></Group>; }
 
-function MarketplacesGroup({ markets, loading, onAdd, onRemove, onRetry }: { markets: PluginMarketplace[]; loading: boolean; onAdd: () => void; onRemove: (market: PluginMarketplace) => void; onRetry: () => void }) {
+function MarketplacesGroup({ markets, onAdd, onRemove, onRetry }: { markets: PluginMarketplace[]; onAdd: () => void; onRemove: (market: PluginMarketplace) => void; onRetry: () => void }) {
   return <Group title="Marketplaces" actions={<button type="button" className="set-button" onClick={onAdd}><Plus size={14} /> Add marketplace</button>}>
-    {loading && <div className="set-row"><small>Refreshing catalogs…</small></div>}
     {markets.map((market) => <div className="set-row int-item plugin-marketplace-row" key={market.id}><span className="int-glyph" aria-hidden="true"><Globe size={15} /></span><div className="set-label"><span className="int-title"><span className="set-name">{market.name}</span><span className="int-origin">{market.builtIn ? "Built in" : "Added"}</span></span><small className="int-mono int-line" title={market.source}>{market.source}{market.count !== undefined ? " · " + market.count + " plugins" : ""}</small>{market.error && <small className="int-note bad"><i aria-hidden="true" />{market.error} <button type="button" className="set-link int-more" onClick={onRetry}>Retry</button></small>}</div><div className="set-control">{!market.builtIn && <button type="button" className="set-button danger" onClick={() => onRemove(market)}>Remove</button>}</div></div>)}
   </Group>;
 }
@@ -523,7 +520,7 @@ function PluginDetail({ selection, preview, previewLoading, installed, where, ma
       {"homepage" in item && item.homepage && <a href={item.homepage} target="_blank" rel="noreferrer" className="set-link" onClick={(e) => { e.preventDefault(); void api.openLink(item.homepage!); }}>Homepage <ExternalLink size={13} /></a>}
     </div>
   );
-  const remove = installed && <button type="button" className="set-button danger" disabled={busy} onClick={() => onRemove(installed)}><Trash2 size={14} /> Remove</button>;
+  const remove = installed && <button type="button" className="set-button danger" disabled={busy} onClick={() => onRemove(installed)}><Trash2 size={14} /> {linkedError(installed) ? "Remove" : "Uninstall"}</button>;
   let body: ReactNode;
   if (!installed) {
     body = <>

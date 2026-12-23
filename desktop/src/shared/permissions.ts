@@ -158,7 +158,7 @@ export function permissionsRows(overview: PermissionsOverview | null): Array<{
   const narrowed = (count = 0) => (count ? `${count} narrowed` : undefined);
   return [
     { id: "bots", title: "Bots", count: overview?.bots.count ?? 0, subtitle: overview ? (overview.bots.allProjects ? "All projects" : "Chosen per bot") : undefined },
-    { id: "routines", title: "Routines", count: overview?.routines.count ?? 0, subtitle: narrowed(overview?.routines.scopedCount) },
+    { id: "routines", title: "Flows", count: overview?.routines.count ?? 0, subtitle: narrowed(overview?.routines.scopedCount) },
     { id: "spaces", title: "Spaces", count: overview?.spaces.count ?? 0, subtitle: narrowed(overview?.spaces.scopedCount) },
     { id: "recipients", title: "Recipients", count: overview?.recipients.count ?? 0, subtitle: "People bots can write to without asking" },
     { id: "codes", title: "Codes", count: overview?.codes.count ?? 0, subtitle: "One-time codes in use now" },

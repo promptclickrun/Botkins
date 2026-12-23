@@ -4,7 +4,7 @@ import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
-import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, InstallBotsScope, McpServer, State } from "./types";
@@ -999,11 +999,11 @@ function AppPage({
       {canBgSync && (signedIn || app.noAuth) && (
         <Group
           title="Background sync"
-          footer={composioDenied ? "Background sync is denied on the Composio MCP server, so all Composio apps stay interactive only." : undefined}
+          footer={composioDenied ? "Background sync is off on the Composio MCP server, so every Composio app stays only in your chats." : undefined}
         >
           <SwitchRow
             label={"Allow " + app.name + " in background"}
-            help="Proactive sweeps, unattended routines, and upkeep passes can read this app when enabled. Turn off to keep it interactive only."
+            help={BACKGROUND_SYNC_HELP}
             checked={bgAllowed}
             onChange={(on) => {
               setBgError("");

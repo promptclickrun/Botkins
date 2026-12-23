@@ -275,7 +275,7 @@ function ScopeSegmentControl({
             aria-checked={active}
             className={"perm-seg-btn" + (active ? " active" : "")}
             disabled={disabled || !allowed}
-            title={!allowed ? "Routines cannot widen access beyond their bot's policy." : undefined}
+            title={!allowed ? "More than the bot itself may do" : undefined}
             onClick={() => onChange(opt.value)}
           >
             {opt.label}
@@ -489,7 +489,7 @@ export default function AccessSettings({ state }: { state: State }) {
     if (activeRoutine) {
       return (
         <NavPage
-          back="Routines"
+          back="Flows"
           title={activeRoutine.name}
           onBack={() => setSelectedId(null)}
         >
@@ -525,7 +525,7 @@ export default function AccessSettings({ state }: { state: State }) {
     return (
       <NavPage
         back="Bot access"
-        title="Routines"
+        title="Flows"
         onBack={() => {
           setSelectedId(null);
           setSection(null);
@@ -544,7 +544,7 @@ export default function AccessSettings({ state }: { state: State }) {
           ) : (
             <Group>
               <NavList
-                label="Routines"
+                label="Flows"
                 onOpen={(key) => setSelectedId(key)}
                 items={routines.map((r) => ({
                   key: r.id,
