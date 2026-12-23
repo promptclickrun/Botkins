@@ -102,12 +102,6 @@
 .int-origin.warn {
   color: var(--warning);
 }
-.set-row small.int-clamp {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
 .set-row small.int-line {
   display: block;
   overflow: hidden;

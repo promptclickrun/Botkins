@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import { Bot as BotIcon, CalendarClock, ChevronRight, Globe, KeyRound, Layers, MailCheck, Monitor, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
-import { Switch } from "glisse";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Bot as BotIcon, CalendarClock, ChevronRight, KeyRound, Layers, MailCheck, Monitor, ShieldCheck, ShieldOff } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { ComputerUseModes, computerUseHost, openSettingsPage } from "./ComputerUseModes";
 import { globalAccess, grantOf, grantSummary, openBotPage } from "./access";
 import { DeviceSimulatorsSection } from "./SimulatorSettings";
 import { NavList, NavPage } from "./NavRows";
-import { Group, errorText } from "./SettingsRows";
+import { EmptyRow, Group, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { useAsk } from "./Pages";
 import { UpdateHost, needsUpdate } from "./UpdateHost";
 import {
@@ -33,8 +32,8 @@ import "./access.css";
 
 const NATIVE_DISPLAY_OPTIONS: { value: "auto" | "visible" | "headless"; label: string }[] = [
   { value: "auto", label: "Auto" },
-  { value: "visible", label: "Visible" },
   { value: "headless", label: "Hidden" },
+  { value: "visible", label: "Visible" },
 ];
 
 export function NativeBrowserSection({
@@ -48,22 +47,17 @@ export function NativeBrowserSection({
   displayMode?: "auto" | "visible" | "headless";
   persist?: boolean;
 }) {
-  const id = useId();
-  const persistId = useId();
+  const dialogs = useAsk();
   const [status, setStatus] = useState<NativeBrowserStatus | null>(null);
-  const [busy, setBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearNote, setClearNote] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (remote || !window.botkins?.nativeBrowserStatus) return;
-    setBusy(true);
     try {
       setStatus(await window.botkins.nativeBrowserStatus());
     } catch {
       // ignore on remote/older host
-    } finally {
-      setBusy(false);
     }
   }, [remote]);
 
@@ -83,9 +77,13 @@ export function NativeBrowserSection({
 
   const clearData = async () => {
     if (!window.botkins?.clearNativeBrowserProfile || clearing) return;
-    if (typeof window.confirm === "function" && !window.confirm("Clear built-in browser cookies, logins, and site data?")) {
-      return;
-    }
+    const ok = await dialogs.ask({
+      title: "Clear built-in browser data?",
+      body: "This signs you out of sites in the built-in browser and deletes its cookies and site data. Your own browser is not touched.",
+      confirm: "Clear data",
+      danger: true,
+    });
+    if (!ok) return;
     setClearing(true);
     setClearNote(null);
     try {
@@ -99,132 +97,81 @@ export function NativeBrowserSection({
     }
   };
 
-  const activeVisible = status ? status.visible : displayMode === "visible";
-  const activePersistent = status ? status.persistent : persist;
+  const ready = enabled && status?.available;
 
   return (
-    <section className="access-cua" aria-label="Built-in browser">
-      <div className="switch-row">
-        <label htmlFor={id}>
-          <strong>Built-in browser on this computer</strong>
-          <small>
-            Allow interactive owner-chat bots to browse public web pages in an isolated Chromium
-            instance (paired browser extensions still take precedence).
-          </small>
-        </label>
-        <Switch
-          id={id}
-          aria-label="Built-in browser on this computer"
+    <section aria-label="Built-in browser">
+      <Group footer={ready ? "Public pages only. Private networks and downloads stay blocked." : undefined}>
+        <SwitchRow
+          label="Built-in browser"
+          help="Bots in your chats browse public pages in a separate browser. A paired browser comes first."
           checked={enabled}
-          onCheckedChange={(on) =>
-            void window.botkins.setPreferences({ nativeBrowser: on }).catch(() => {})
-          }
+          onChange={(on) => void window.botkins.setPreferences({ nativeBrowser: on }).catch(() => {})}
         />
-      </div>
-
-      {enabled && status && (
-        <div className="access-cua-card">
-          <div className="access-cua-head">
-            <span className="access-cua-title">
-              <Globe size={14} />
-              <strong>Isolated Chromium engine</strong>
-            </span>
-            <button type="button" className="ghost-btn" onClick={() => void refresh()} disabled={busy}>
-              <RefreshCw size={12} /> Refresh
-            </button>
-          </div>
-          {!status.available ? (
-            <p className="access-cua-warn">
-              No Chrome, Chromium, Edge, or Brave executable was found on this computer. Install one
-              or set BOTKINS_CHROMIUM_PATH.
+        {enabled && status && !status.available && (
+          <div className="set-row">
+            <p className="set-status error-text" role="status" title="A browser in another place can be named with BOTKINS_CHROMIUM_PATH">
+              No Chrome, Chromium, Edge or Brave was found on this computer. Install one to use this.
             </p>
-          ) : (
-            <>
-              <div className="access-cua-notes">
-                <p className="access-cua-note">
-                  {status.running
-                    ? `Running with ${status.tabs} ${status.tabs === 1 ? "tab" : "tabs"} open, ${activeVisible ? "shown on Screen" : "hidden"}, ${activePersistent ? "keeping sign-ins" : "forgetting sign-ins when it closes"}.`
-                    : `Ready. It opens when a bot needs it, ${activeVisible ? "shown on Screen" : "hidden"}, ${activePersistent ? "keeping sign-ins" : "forgetting sign-ins when it closes"}.`}
-                </p>
-                <p className="access-cua-note">
-                  Public http(s) pages only. Private networks, downloads, and Chromium password-save prompts stay blocked.
-                </p>
+          </div>
+        )}
+        {ready && (
+          <>
+            {status.running && <ValueRow label="Status" value={`Running · ${status.tabs} ${status.tabs === 1 ? "tab" : "tabs"}`} />}
+            <div className="set-row">
+              <div className="set-label">
+                <span className="set-name">Display</span>
+                <small>Auto shows it on Screen when this computer can, and hides it otherwise.</small>
               </div>
-
-              <div className="access-cua-perms">
-                <div className="access-cua-perm-row">
-                  <span>
-                    <strong>Display mode</strong>
-                    <small>Auto shows the browser on Screen when this computer has one to show it on, and keeps it hidden otherwise.</small>
-                  </span>
-                  <div className="segmented set-choices" role="group" aria-label="Built-in browser display mode">
-                    {NATIVE_DISPLAY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        aria-pressed={displayMode === opt.value}
-                        onClick={() => void setDisplay(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="access-cua-perm-row">
-                  <label htmlFor={persistId} className="access-cua-label">
-                    <strong>Keep cookies and logins</strong>
-                    <small>Kept inside Botkins. Your own browser is never touched.</small>
-                  </label>
-                  <Switch
-                    id={persistId}
-                    aria-label="Keep cookies and logins"
-                    checked={persist}
-                    onCheckedChange={(on) => {
-                      setClearNote(null);
-                      void window.botkins.setPreferences({ nativeBrowserPersist: on }).catch(() => {});
-                    }}
-                  />
-                </div>
-
-                <div className="access-cua-perm-row">
-                  <span>
-                    <strong>Built-in browser data</strong>
-                    <small>{clearNote ?? "Sign out of sites and clear cookies stored by Botkins."}</small>
-                  </span>
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    onClick={() => void clearData()}
-                    disabled={clearing}
-                  >
-                    {clearing ? "Clearing…" : "Clear built-in browser data"}
-                  </button>
+              <div className="set-control">
+                <div className="segmented set-choices" role="group" aria-label="Built-in browser display mode">
+                  {NATIVE_DISPLAY_OPTIONS.map((opt) => (
+                    <button key={opt.value} type="button" aria-pressed={displayMode === opt.value} onClick={() => void setDisplay(opt.value)}>
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-            </>
-          )}
-        </div>
-      )}
+            </div>
+            <SwitchRow
+              label="Keep cookies and logins"
+              help="Kept inside Botkins. Your own browser is never touched."
+              checked={persist}
+              onChange={(on) => {
+                setClearNote(null);
+                void window.botkins.setPreferences({ nativeBrowserPersist: on }).catch(() => {});
+              }}
+            />
+            <div className="set-row">
+              <div className="set-label">
+                <span className="set-name">Browser data</span>
+                {clearNote && <small role="status">{clearNote}</small>}
+              </div>
+              <div className="set-control">
+                <button type="button" className="set-button danger" onClick={() => void clearData()} disabled={clearing}>
+                  {clearing ? "Clearing…" : "Clear browser data…"}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </Group>
+      {dialogs.node}
     </section>
   );
 }
 
 /** `modes` (ComputerUseModes) shows under the switch while Computer use is on. */
 export function ComputerUseSection({ enabled, remote, modes }: { enabled: boolean; remote?: boolean; modes?: ReactNode }) {
-  const id = useId();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     if (remote || !window.botkins?.computerUseStatus) return;
-    setBusy(true);
     try {
       setStatus(await window.botkins.computerUseStatus());
     } catch {
       // ignore on remote/older host
-    } finally {
-      setBusy(false);
     }
   }, [remote]);
 
@@ -247,81 +194,40 @@ export function ComputerUseSection({ enabled, remote, modes }: { enabled: boolea
     }
   };
 
+  const missing: { kind: "accessibility" | "screenRecording"; name: string; why: string }[] = [];
+  if (enabled && status?.platform === "darwin") {
+    if (!status.permissions.accessibility) missing.push({ kind: "accessibility", name: "Accessibility", why: "Bots need it to read app controls and to click and type." });
+    if (!status.permissions.screenRecording) missing.push({ kind: "screenRecording", name: "Screen Recording", why: "Bots need it to see windows and the screen." });
+  }
+
   return (
-    <section className="access-cua" aria-label="Computer use">
-      <div className="switch-row">
-        <label htmlFor={id}>
-          <strong>Computer use on this computer</strong>
-          <small>Allow owner-chat bots to inspect and interact with native apps.</small>
-        </label>
-        <Switch
-          id={id}
-          aria-label="Computer use on this computer"
+    <section aria-label="Computer use">
+      <Group>
+        <SwitchRow
+          label="Computer use on this computer"
+          help="Bots in your chats can see and use apps on this computer."
           checked={enabled}
-          onCheckedChange={(on) => void window.botkins.setPreferences({ computerUse: on }).catch(() => {})}
+          onChange={(on) => void window.botkins.setPreferences({ computerUse: on }).catch(() => {})}
         />
-      </div>
-
-      {enabled && modes}
-
-      {enabled && status && (
-        <div className="access-cua-card">
-          <div className="access-cua-head">
-            <span className="access-cua-title">
-              <Monitor size={14} />
-              <strong>System permissions &amp; driver</strong>
-            </span>
-            <button type="button" className="ghost-btn" onClick={() => void refresh()} disabled={busy}>
-              <RefreshCw size={12} /> Refresh
-            </button>
+        {enabled && status && !status.bundled && (
+          <div className="set-row"><p className="set-status error-text" role="status">This build doesn't include computer use.</p></div>
+        )}
+        {missing.map((grant) => (
+          <div className="set-row" key={grant.kind}>
+            <div className="set-label">
+              <span className="set-name">Needs {grant.name}</span>
+              <small>{grant.why}</small>
+            </div>
+            <div className="set-control">
+              <button type="button" className="set-button" aria-label={"Allow " + grant.name} onClick={() => void request(grant.kind)} disabled={busy}>Allow</button>
+            </div>
           </div>
-
-          {!status.bundled && (
-            <p className="access-cua-warn">
-              The bundled CUA driver is not present in this build.
-            </p>
-          )}
-
-          {status.platform === "darwin" && (
-            <div className="access-cua-perms">
-              <div className="access-cua-perm-row">
-                <span>
-                  <strong>Accessibility</strong>
-                  <small>Read app controls and send background input.</small>
-                </span>
-                {status.permissions.accessibility ? (
-                  <span className="primary-badge"><ShieldCheck size={12} /> Granted</span>
-                ) : (
-                  <button type="button" onClick={() => void request("accessibility")} disabled={busy}>
-                    Grant Accessibility
-                  </button>
-                )}
-              </div>
-              <div className="access-cua-perm-row">
-                <span>
-                  <strong>Screen Recording</strong>
-                  <small>Window snapshots and live screen preview.</small>
-                </span>
-                {status.permissions.screenRecording ? (
-                  <span className="primary-badge"><ShieldCheck size={12} /> Granted</span>
-                ) : (
-                  <button type="button" onClick={() => void request("screenRecording")} disabled={busy}>
-                    Grant Screen Recording
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {status.notes?.length > 0 && (
-            <div className="access-cua-notes">
-              {status.notes.map((line, idx) => (
-                <p key={idx} className="access-cua-note">{line}</p>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        ))}
+        {enabled && status?.notes?.map((line) => (
+          <div className="set-row" key={line}><small>{line}</small></div>
+        ))}
+      </Group>
+      {enabled && modes}
     </section>
   );
 }
@@ -369,7 +275,7 @@ function ScopeSegmentControl({
             aria-checked={active}
             className={"perm-seg-btn" + (active ? " active" : "")}
             disabled={disabled || !allowed}
-            title={!allowed ? "Routines cannot widen access beyond their bot's policy." : undefined}
+            title={!allowed ? "More than the bot itself may do" : undefined}
             onClick={() => onChange(opt.value)}
           >
             {opt.label}
@@ -380,12 +286,10 @@ function ScopeSegmentControl({
   );
 }
 
-/** Settings › Safety › Permissions: grouped overview (Bots, Routines, Spaces, Recipients, Codes) with one-tap drill-downs. */
+/** Settings › Permissions › Bot access: what every bot may reach, one row per subject, each opening its own list. */
 export default function AccessSettings({ state, computer }: { state: State; /** Opens on This computer (the chat's Computer pane links there). */ computer?: boolean }) {
-  const allId = useId();
   const dialogs = useAsk();
   const everyone = globalAccess(state);
-  const projects = state.projects?.length ?? 0;
   const hostName = "this computer";
 
   const [section, setSection] = useState<PermissionsSectionId | "computer" | null>(computer ? "computer" : null);
@@ -454,6 +358,10 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
 
   useEffect(() => {
     void loadSectionData(section);
+    // Codes run out and approvals change while another window is in front.
+    const again = () => void loadSectionData(section);
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
   }, [section, loadSectionData]);
 
   const setRoutineScope = async (routineId: string, connectorId: string, level: ConnectorScopeLevel) => {
@@ -490,7 +398,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
 
   const revokeRecipient = async (grant: RecipientGrant) => {
     const ok = await dialogs.ask({
-      title: "Revoke standing recipient approval?",
+      title: "Revoke this approval?",
       body: `${grant.botName || grant.botId} will ask before sending ${recipientChannelLabel(grant.channel)} messages to ${grant.recipient}.`,
       confirm: "Revoke",
       danger: true,
@@ -501,7 +409,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     setNote("");
     try {
       await window.botkins.revokeRecipientGrant(grant.id);
-      setNote(`Revoked standing approval for ${grant.recipient}.`);
+      setNote(`Bots ask before writing to ${grant.recipient}.`);
       await loadSectionData("recipients");
       void loadOverview();
     } catch (e) {
@@ -536,30 +444,18 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
 
   if (section === "bots") {
     return (
-      <NavPage back="Permissions" title="Bots" onBack={() => setSection(null)}>
+      <NavPage back="Bot access" title="Bots" onBack={() => setSection(null)}>
         <div className="access-settings">
-          <div className="switch-row">
-            <label htmlFor={allId}>
-              <strong>All bots can use every project</strong>
-              <small>
-                {everyone ? "Any bot can access any project." : "Managed per bot on each bot's page."}
-              </small>
-            </label>
-            <Switch
-              id={allId}
-              aria-label="All bots can use every project"
+          <Group>
+            <SwitchRow
+              label="All bots can use every project"
+              help={everyone ? undefined : "Off: choose projects on each bot's page."}
               checked={everyone}
-              onCheckedChange={(on) => void window.botkins.setPreferences({ access: { allBots: on } }).catch(() => {})}
+              onChange={(on) => void window.botkins.setPreferences({ access: { allBots: on } }).catch(() => {})}
             />
-          </div>
-          <section className="access-overview" aria-label="Bots">
-            <div className="access-overview-head">
-              <strong>Bot access &amp; tools</strong>
-              <small>
-                {state.bots.length} {state.bots.length === 1 ? "bot" : "bots"} · {projects} {projects === 1 ? "project" : "projects"}
-              </small>
-            </div>
-            <ul className="edit-list">
+          </Group>
+          <Group>
+            <ul className="edit-list access-bots" aria-label="Bots">
               {state.bots.map((b) => {
                 const g = grantOf(b);
                 const none = !everyone && !g.all && !g.projects.length;
@@ -574,23 +470,15 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
                       <BotAvatar bot={b} size={30} />
                       <span className="grow">
                         <strong>{b.name}</strong>
-                        <small className={none ? "no-access" : ""}>
-                          {everyone ? "All projects · Open bot tools & credentials" : grantSummary(state, b)}
-                        </small>
+                        {!everyone && <small className={none ? "no-access" : ""}>{grantSummary(state, b)}</small>}
                       </span>
-                      {(everyone || g.all) && (
-                        <span className="primary-badge">
-                          <ShieldCheck size={12} /> All
-                        </span>
-                      )}
                       <ChevronRight size={15} />
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <small className="access-foot">Select a bot to manage its project access, tools, and credentials.</small>
-          </section>
+          </Group>
         </div>
       </NavPage>
     );
@@ -601,15 +489,15 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     if (activeRoutine) {
       return (
         <NavPage
-          back="Routines"
+          back="Flows"
           title={activeRoutine.name}
           onBack={() => setSelectedId(null)}
         >
           <div className="access-settings">
             {error && <p className="set-status error-text" role="alert">{error}</p>}
             <Group
-              title={`Connector scopes (${activeRoutine.botName})`}
-              footer="Routines can only narrow their bot's access, never widen it. Options above this bot's policy are disabled."
+              title="Connectors"
+              footer={`A flow can do less than ${activeRoutine.botName}, never more.`}
             >
               {activeRoutine.connectors.map((c) => {
                 const capNote = routineCapNote(c.maxLevel);
@@ -636,15 +524,15 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     }
     return (
       <NavPage
-        back="Permissions"
-        title="Routines"
+        back="Bot access"
+        title="Flows"
         onBack={() => {
           setSelectedId(null);
           setSection(null);
         }}
       >
         <div className="access-settings">
-          {olderHost && <UpdateHost name={hostName} what="manage routine connector scopes" />}
+          {olderHost && <UpdateHost name={hostName} what="choose connectors for each flow" />}
           {error && <p className="set-status error-text" role="alert">{error}</p>}
           {routines === null ? (
             <div className="perm-skeleton-list" aria-busy="true">
@@ -652,24 +540,20 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
               <div className="perm-skeleton-row" />
             </div>
           ) : !routines.length ? (
-            <div className="int-empty">
-              <span className="int-empty-icon" aria-hidden="true"><CalendarClock size={20} /></span>
-              <strong>No routines yet</strong>
-              <p>Create a routine to narrow which connectors it can use when running on a schedule.</p>
-            </div>
+            <Group><EmptyRow>No flows yet</EmptyRow></Group>
           ) : (
-            <NavList
-              label="Routines"
-              onOpen={(key) => setSelectedId(key)}
-              items={routines.map((r) => ({
-                key: r.id,
-                leading: <CalendarClock size={16} aria-hidden="true" />,
-                title: r.name,
-                subtitle: `${r.botName}${r.overrideCount ? ` · ${r.overrideCount} narrowed` : " · Inheriting bot access"}`,
-                count: r.overrideCount || undefined,
-                countLabel: "narrowed connectors",
-              }))}
-            />
+            <Group>
+              <NavList
+                label="Flows"
+                onOpen={(key) => setSelectedId(key)}
+                items={routines.map((r) => ({
+                  key: r.id,
+                  leading: <CalendarClock size={16} aria-hidden="true" />,
+                  title: r.name,
+                  subtitle: r.botName + (r.overrideCount ? ` · ${r.overrideCount} narrowed` : " · Same as the bot"),
+                }))}
+              />
+            </Group>
           )}
         </div>
       </NavPage>
@@ -688,8 +572,8 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
           <div className="access-settings">
             {error && <p className="set-status error-text" role="alert">{error}</p>}
             <Group
-              title="Connector scopes"
-              footer="Applied at dispatch for every chat and panel run in this Space. Scopes narrow bot access and never widen it."
+              title="Connectors"
+              footer="Applies to every chat in this space. A bot can do less here, never more."
             >
               {activeSpace.connectors.map((c) => (
                 <div className="set-row perm-scope-row" key={c.id}>
@@ -712,7 +596,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
     }
     return (
       <NavPage
-        back="Permissions"
+        back="Bot access"
         title="Spaces"
         onBack={() => {
           setSelectedId(null);
@@ -720,7 +604,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
         }}
       >
         <div className="access-settings">
-          {olderHost && <UpdateHost name={hostName} what="manage Space connector scopes" />}
+          {olderHost && <UpdateHost name={hostName} what="choose connectors for each space" />}
           {error && <p className="set-status error-text" role="alert">{error}</p>}
           {spaces === null ? (
             <div className="perm-skeleton-list" aria-busy="true">
@@ -728,24 +612,20 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
               <div className="perm-skeleton-row" />
             </div>
           ) : !spaces.length ? (
-            <div className="int-empty">
-              <span className="int-empty-icon" aria-hidden="true"><Layers size={20} /></span>
-              <strong>No Spaces found</strong>
-              <p>Spaces appear here once created.</p>
-            </div>
+            <Group><EmptyRow>No spaces yet</EmptyRow></Group>
           ) : (
-            <NavList
-              label="Spaces"
-              onOpen={(key) => setSelectedId(key)}
-              items={spaces.map((s) => ({
-                key: s.id,
-                leading: <Layers size={16} aria-hidden="true" />,
-                title: s.name,
-                subtitle: s.overrideCount ? `${s.overrideCount} narrowed` : "Inheriting bot access",
-                count: s.overrideCount || undefined,
-                countLabel: "narrowed connectors",
-              }))}
-            />
+            <Group>
+              <NavList
+                label="Spaces"
+                onOpen={(key) => setSelectedId(key)}
+                items={spaces.map((s) => ({
+                  key: s.id,
+                  leading: <Layers size={16} aria-hidden="true" />,
+                  title: s.name,
+                  subtitle: s.overrideCount ? `${s.overrideCount} narrowed` : "Same as the bot",
+                }))}
+              />
+            </Group>
           )}
         </div>
       </NavPage>
@@ -755,23 +635,16 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
   if (section === "recipients") {
     return (
       <NavPage
-        back="Permissions"
+        back="Bot access"
         title="Recipients"
         onBack={() => setSection(null)}
       >
         <div className="access-settings">
-          {olderHost && <UpdateHost name={hostName} what="manage standing recipient approvals" />}
+          {olderHost && <UpdateHost name={hostName} what="manage recipients" />}
           {note && <p className="set-status" role="status">{note}</p>}
           {error && <p className="set-status error-text" role="alert">{error}</p>}
           <Group
-            title="Standing recipient approvals"
-            footer="Exact single-recipient grants for private owner chats. Unknown recipients and group chats always ask."
-            actions={
-              <button type="button" className="set-button" onClick={() => void loadSectionData("recipients")}>
-                <RefreshCw size={14} aria-hidden="true" />
-                Refresh
-              </button>
-            }
+            footer="Unknown recipients and group chats always ask."
           >
             {recipients === null ? (
               <div className="perm-skeleton-list" aria-busy="true">
@@ -779,11 +652,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
                 <div className="perm-skeleton-row" />
               </div>
             ) : !recipients.length ? (
-              <div className="int-empty">
-                <span className="int-empty-icon" aria-hidden="true"><MailCheck size={20} /></span>
-                <strong>No standing recipient approvals</strong>
-                <p>Choose “Always allow for …” when approving an email or iMessage send.</p>
-              </div>
+              <EmptyRow>None. Choose Always allow on an email or iMessage approval to add one.</EmptyRow>
             ) : (
               recipients.map((g) => (
                 <div className="set-row int-item" key={g.id}>
@@ -804,7 +673,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
                       type="button"
                       className="set-button scred-small danger"
                       disabled={busyKey === `rcpt:${g.id}`}
-                      aria-label={`Revoke standing approval for ${g.recipient}`}
+                      aria-label={`Revoke approval for ${g.recipient}`}
                       onClick={() => void revokeRecipient(g)}
                     >
                       Revoke
@@ -815,7 +684,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
             )}
           </Group>
           {!!recipientAudit?.length && (
-            <Group title="Recent outbound approvals" footer="Message content is never logged.">
+            <Group title="Activity" footer="Message content is never logged.">
               {recipientAudit.slice(0, 15).map((a) => (
                 <div className="set-row int-item" key={a.id}>
                   <span className="int-glyph" aria-hidden="true">
@@ -843,34 +712,23 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
   if (section === "codes") {
     return (
       <NavPage
-        back="Permissions"
+        back="Bot access"
         title="Codes"
         onBack={() => setSection(null)}
       >
         <div className="access-settings">
-          {olderHost && <UpdateHost name={hostName} what="inspect active verification code handles" />}
+          {olderHost && <UpdateHost name={hostName} what="show codes in use" />}
           {note && <p className="set-status" role="status">{note}</p>}
           {error && <p className="set-status error-text" role="alert">{error}</p>}
           <Group
-            title="Active verification codes"
-            footer="Codes stay in memory only, expire automatically, and are wiped immediately after one approved fill. Digits are never shown or stored."
-            actions={
-              <button type="button" className="set-button" onClick={() => void loadSectionData("codes")}>
-                <RefreshCw size={14} aria-hidden="true" />
-                Refresh
-              </button>
-            }
+            footer="Kept in memory only and wiped after one use. The digits are never shown."
           >
             {codes === null ? (
               <div className="perm-skeleton-list" aria-busy="true">
                 <div className="perm-skeleton-row" />
               </div>
             ) : !codes.length ? (
-              <div className="int-empty">
-                <span className="int-empty-icon" aria-hidden="true"><KeyRound size={20} /></span>
-                <strong>No active verification codes</strong>
-                <p>When a bot retrieves a protected one-time code for a site or checkout, its handle appears here until used or expired.</p>
-              </div>
+              <EmptyRow>None right now.</EmptyRow>
             ) : (
               codes.map((c) => (
                 <div className="set-row int-item" key={c.id}>
@@ -908,7 +766,7 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
 
   if (section === "computer") {
     return (
-      <NavPage back="Permissions" title="This computer" onBack={() => setSection(null)}>
+      <NavPage back="Bot access" title="Computer use and simulators" onBack={() => setSection(null)}>
         <div className="access-settings">
           <ComputerUseSection enabled={state.settings.computerUse === true} remote={!!state.remote?.using} modes={
             <ComputerUseModes settings={state.settings} host={computerUseHost(state)} openDefaults={openSettingsPage("Default models")} openDecision={openSettingsPage("Decision")} />
@@ -925,41 +783,45 @@ export default function AccessSettings({ state, computer }: { state: State; /** 
   const rows = permissionsRows(overview);
   return (
     <div className="access-settings">
-      {olderHost && <UpdateHost name={hostName} what="use the unified Permissions screen" />}
+      {olderHost && <UpdateHost name={hostName} what="show what bots may do" />}
       {error && <p className="set-status error-text" role="alert">{error}</p>}
-      <NavList
-        label="Permissions"
-        onOpen={(key) => {
-          setSelectedId(null);
-          setSection(key as PermissionsSectionId);
-        }}
-        items={rows.map((row) => {
-          const Icon = SECTION_ICONS[row.id];
-          return {
-            key: row.id,
-            leading: <Icon size={16} aria-hidden="true" />,
-            title: row.title,
-            subtitle: row.subtitle,
-            count: row.count,
-            countLabel: row.title.toLowerCase(),
-          };
-        })}
-      />
-      <NavList
-        label="Computer controls"
-        onOpen={() => setSection("computer")}
-        items={[
-          {
-            key: "computer",
-            leading: <Monitor size={16} aria-hidden="true" />,
-            title: "This computer",
-            subtitle: [
-              state.settings.computerUse ? (state.settings.realtimeComputerUse ? "Computer use on · Real-time" : "Computer use on") : "Computer use off",
-              state.settings.deviceSimulators ? "Simulators on" : "Simulators off",
-            ].join(" · "),
-          },
-        ]}
-      />
+      <Group>
+        <NavList
+          label="Bot access"
+          onOpen={(key) => {
+            setSelectedId(null);
+            setSection(key as PermissionsSectionId);
+          }}
+          items={rows.map((row) => {
+            const Icon = SECTION_ICONS[row.id];
+            return {
+              key: row.id,
+              leading: <Icon size={16} aria-hidden="true" />,
+              title: row.title,
+              subtitle: row.subtitle,
+              count: row.count,
+              countLabel: row.title.toLowerCase(),
+            };
+          })}
+        />
+      </Group>
+      <Group>
+        <NavList
+          label="Computer controls"
+          onOpen={() => setSection("computer")}
+          items={[
+            {
+              key: "computer",
+              leading: <Monitor size={16} aria-hidden="true" />,
+              title: "Computer use and simulators",
+              subtitle: [
+                state.settings.computerUse ? (state.settings.realtimeComputerUse ? "Computer use on · Real-time" : "Computer use on") : "Computer use off",
+                state.settings.deviceSimulators ? "Simulators on" : "Simulators off",
+              ].join(" · "),
+            },
+          ]}
+        />
+      </Group>
     </div>
   );
 }

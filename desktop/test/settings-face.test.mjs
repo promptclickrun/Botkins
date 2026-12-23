@@ -22,6 +22,17 @@ const RETIRED = {
     "Hide the side column": "part of the sidebar",
   },
 };
+// Settings that are still here under a plainer name. Search finds their page by the old words too.
+const RENAMED = {
+  Label: "Name",
+  "Bound bot": "Answers as",
+  "DM policy": "Direct messages",
+  "Phone notifications for replies": "Phone alerts",
+  "Allow group channels": "Groups",
+  "Group trigger mode": "Group replies",
+  "Allowed group channel IDs": "Allowed group IDs",
+  "Daily turn cap": "Daily limit",
+};
 // An empty list says so in a row; that is not a setting.
 const isSetting = (label) => !/^No /.test(label);
 
@@ -50,8 +61,12 @@ test("every page from before Face is still here, or retired for a reason", () =>
 test("every control from before Face is still here, or retired for a reason", () => {
   const now = controlsNow();
   const was = [...new Set(Object.values(before.controls).flat())];
-  const missing = was.filter((label) => !now.has(label));
+  const missing = was.filter((label) => isSetting(label) && !now.has(label) && !(label in RENAMED));
   assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort(), "each removal has its reason in RETIRED, and nothing else went");
+  for (const [old, name] of Object.entries(RENAMED)) {
+    assert.ok(was.includes(old) && now.has(name), old + " is " + name + " now");
+    assert.ok(searchPages(old, all).includes("channels"), old + " still finds it");
+  }
 });
 
 test("search finds every control that is left, and names it", () => {

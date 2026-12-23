@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { LockKeyhole } from "lucide-react";
+import { Ellipsis, LockKeyhole } from "lucide-react";
+import { useMenu } from "./Pages";
 import { Sheet } from "./SettingsRows";
 import type { PasswordManagerStatus } from "./types";
 import { PROTON_DISCONNECT, PROTON_GUIDE, protonAction, protonBadge, protonConsent, protonDate, sendProtonPassword, useProtonSetup, type ProtonCalls } from "./proton-pass";
@@ -20,6 +21,7 @@ type Setup = ReturnType<typeof useProtonSetup>;
 export function ProtonManagerRow({ status, setup, browse, locked }: { status: PasswordManagerStatus; setup: Setup; browse: () => void; locked: boolean }) {
   const action = protonAction(status);
   const connected = status.expiresAt !== undefined;
+  const menu = useMenu();
   const guide = () => void api.openLink(PROTON_GUIDE);
   return (
     <div className="set-row scred-manager" role="group" aria-label="Proton Pass">
@@ -30,25 +32,24 @@ export function ProtonManagerRow({ status, setup, browse, locked }: { status: Pa
           <span className={"set-pill " + (status.state === "ready" ? "good" : status.state === "expired" || status.state === "error" ? "bad" : "quiet")}>{protonBadge(status)}</span>
         </span>
         {!!status.message && <small>{status.message}</small>}
-        {status.account && <small>{status.account}</small>}
+        {(status.account || connected) && (
+          <small>{[status.account, connected && status.sharedVaults?.join(", "), connected && "Access ends " + protonDate(status.expiresAt!)].filter(Boolean).join(" · ")}</small>
+        )}
         {(status.state === "installing" || status.state === "signing-in") && <small>Setup is in progress on another screen.</small>}
         {status.unsupported && <button className="set-link" type="button" onClick={guide}>Install guide</button>}
-        {connected && (
-          <>
-            <small>Shared vaults: {status.sharedVaults?.join(", ")}{" "}
-              <button className="set-link" type="button" disabled={locked} onClick={() => setup.begin("sign-in", true)}>Change</button>
-            </small>
-            <small>Access ends {protonDate(status.expiresAt!)}</small>
-            <small>
-              {status.state === "expiring" && <button className="set-link" type="button" disabled={locked} onClick={browse}>Browse</button>}{" "}
-              <button className="set-link" type="button" disabled={locked} onClick={() => setup.begin("disconnect")}>Disconnect</button>
-            </small>
-          </>
-        )}
       </div>
-      {!!action && <div className="set-control"><button type="button" className="set-button primary" disabled={locked} onClick={
-        action === "Browse" ? browse : () => setup.begin(action === "Set up" ? "install" : "sign-in", action === "Renew")
-      }>{action}</button></div>}
+      {(!!action || connected) && <div className="set-control">
+        {!!action && <button type="button" className="set-button" disabled={locked} onClick={
+          action === "Browse" ? browse : () => setup.begin(action === "Set up" ? "install" : "sign-in", action === "Renew")
+        }>{action}</button>}
+        {connected && <button type="button" className="int-icon" aria-label="More for Proton Pass" title="More" aria-haspopup="menu" disabled={locked} onClick={(e) => menu.show(e, "Proton Pass", [
+          ...(action !== "Browse" ? [{ label: "Browse", run: browse }] : []),
+          { label: "Change shared vaults", run: () => setup.begin("sign-in", true) },
+          "separator",
+          { label: "Disconnect…", danger: true, run: () => setup.begin("disconnect") },
+        ])}><Ellipsis size={16} /></button>}
+      </div>}
+      {menu.node}
     </div>
   );
 }
@@ -113,7 +114,6 @@ export function ProtonPassSheet({ setup }: { setup: Setup }) {
           </fieldset>
         ) : view.phase === "setting-up" ? <p role="status">Setting up Proton Pass…</p> : (
           <>
-            <p>Open Proton's page</p>
             <p role="status">Waiting for you to finish signing in on Proton's page.</p>
             {!!view.url && <div className="set-control">
               <button type="button" className="set-button primary" onClick={() => void api.openLink(view.url!).catch(fail)}>Open</button>

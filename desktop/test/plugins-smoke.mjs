@@ -227,7 +227,7 @@ try {
   assert.equal(state.plugins[0].version, "1.2.0");
   assert.deepEqual(state.plugins[0].bots, ["pip"], "update keeps the existing bot scope");
   await page.getByRole("button", { name: "Back to plugins", exact: true }).click();
-  await dialog.getByRole("tab", { name: /Installed \(1\)/ }).waitFor();
+  await dialog.getByRole("tab", { name: /Added \(1\)/ }).waitFor();
 
   // Add the same source as a local folder plugin: the host switches it on, as an install does (the
   // window warns before a folder is added), and the renderer reflects the second State.plugins
@@ -235,15 +235,15 @@ try {
   const local = await call("plugins.addFolder", plugin);
   assert.equal(local.enabled, true);
   assert.deepEqual(local.bots, []);
-  await dialog.getByRole("tab", { name: /Installed \(2\)/ }).click();
+  await dialog.getByRole("tab", { name: /Added \(2\)/ }).click();
   await dialog.locator(".plugin-listing", { hasText: "Computer" }).waitFor({ timeout: 30000 });
 
   // Remove the catalog plugin through its page and confirmation, then remove its marketplace.
   await dialog.locator(".plugin-listing", { hasText: "local-fixture-market" }).click();
-  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
-  const remove = page.getByRole("dialog", { name: "Remove fixture?", exact: true }).getByRole("button", { name: "Remove", exact: true });
+  await dialog.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const remove = page.getByRole("dialog", { name: "Uninstall fixture?", exact: true }).getByRole("button", { name: "Uninstall", exact: true });
   await remove.click();
-  await page.getByText("Removed fixture.", { exact: true }).waitFor();
+  await page.getByText("Uninstalled fixture.", { exact: true }).waitFor();
   state = await snapshot();
   assert.equal(state.plugins.length, 1);
   await dialog.getByRole("tab", { name: "Browse", exact: true }).click();
@@ -269,7 +269,7 @@ try {
     entry("unmarked", { starts: undefined, contents: { skills: [], agents: [], commands: [], mcpServers: [], hooks: [] } }),
   ];
   await app.evaluate(({ BrowserWindow }, state) => BrowserWindow.getAllWindows()[0].webContents.send("changed", state), current);
-  await dialog.getByRole("tab", { name: /Installed \(4\)/ }).click();
+  await dialog.getByRole("tab", { name: /Added \(4\)/ }).click();
   // Said one time, at the top of the page: closed with OK, and not there again.
   const notice = dialog.getByRole("status", { name: "Botkins switched off 2 plugins", exact: true });
   await expect(notice).toContainText("Botkins now shows everything a plugin runs on this computer. Review each one, then turn it on.");

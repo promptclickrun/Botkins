@@ -4,7 +4,7 @@ import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
-import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, InstallBotsScope, McpServer, State } from "./types";
@@ -1002,7 +1002,7 @@ function AppPage({
         >
           <SwitchRow
             label={"Allow " + app.name + " in background"}
-            help="Bots can read this app when you aren't chatting. Off keeps it to chats."
+            help={BACKGROUND_SYNC_HELP}
             checked={bgAllowed}
             onChange={(on) => {
               setBgError("");

@@ -39,18 +39,16 @@ import type {
   PasswordManagerStatus,
   PasswordManagerVault,
   PaymentCardType,
-  RecipientGrant,
   SavedCredential,
   SavedCredentialInput,
   State,
 } from "./types";
-import { connectorShortLabel, recipientChannelLabel } from "./shared/permissions";
 import { useAsk } from "./Pages";
-import { Group, Sheet, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Sheet, errorText } from "./SettingsRows";
 import { UpdateHost, needsUpdate } from "./UpdateHost";
 import { ProtonManagerRow, ProtonPassSheet, protonCalls } from "./ProtonPassSetup";
 import { isUnsharedProtonVault, useProtonSetup } from "./proton-pass";
-import { LinkWalletSection } from "./LinkWalletSection";
+import { LinkWalletRows, PaymentActivity } from "./LinkWalletSection";
 import { splitWallet } from "./shared/wallet";
 import { walletProfileAccess } from "./shared/walletProfile";
 import { WalletProfileRows } from "./WalletProfileRows";
@@ -169,21 +167,21 @@ function Words({ text }: { text: string }) {
 
 const hostOf = (url: string | undefined) => (url ? (/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(url)?.[1] ?? url) : undefined);
 
-/** The one line at the top of the tab: what these are for. */
+/** The one line at the top of the page: the promise that holds for every list on it. */
 export function CredentialsIntro() {
   return (
     <p className="scred-intro">
-      Store secrets locally or link a password manager. Never sent to phones.
+      Encrypted on this computer. Values are never shown again, logged or sent to phones.
     </p>
   );
 }
 
-export default function SavedCredentials({ remote, owner }: { remote?: NonNullable<State["remote"]>["using"]; owner: boolean }) {
+/** `lockSaid`: the page already says that the vault is locked. `more`: what the page folds at its end, above the activity. */
+export default function SavedCredentials({ remote, owner, lockSaid, more }: { remote?: NonNullable<State["remote"]>["using"]; owner: boolean; lockSaid?: boolean; more?: ReactNode }) {
   const [managers, setManagers] = useState<PasswordManagerStatus[] | null>();
   const [checking, setChecking] = useState(false);
   const [list, setList] = useState<{ locked?: boolean; entries: SavedCredential[] }>();
   const [grants, setGrants] = useState<CredentialGrant[]>();
-  const [recipientGrants, setRecipientGrants] = useState<RecipientGrant[]>();
   const [audit, setAudit] = useState<CredentialAuditEntry[]>();
   const [checks, setChecks] = useState<Record<string, { ok: boolean; message?: string } | "checking">>({});
   const [unlockedHere, setUnlockedHere] = useState<PasswordManagerId[]>([]);
@@ -202,11 +200,6 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
       .credentialGrants?.()
       .then((rows) => setGrants(rows))
       .catch((e) => setError(errorText(e)));
-  const loadRecipientGrants = () =>
-    api
-      .recipientGrants?.()
-      .then((rows) => setRecipientGrants(rows))
-      .catch(() => setRecipientGrants([]));
   const loadAudit = () =>
     api
       .credentialAudit?.({ limit: 50 })
@@ -227,9 +220,14 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
   useEffect(() => {
     void load();
     void loadManagers();
-    void loadGrants();
-    void loadRecipientGrants();
-    void loadAudit();
+    // A bot can be allowed, or use one, while this page is behind another window.
+    const again = () => {
+      void loadGrants();
+      void loadAudit();
+    };
+    again();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
   }, []);
   const put = (status: PasswordManagerStatus) => setManagers((now) => now?.map((m) => (m.id === status.id ? status : m)) ?? [status]);
   const proton = useProtonSetup(protonCalls, (status) => {
@@ -269,7 +267,7 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
   }
   async function revokeGrant(g: CredentialGrant) {
     const ok = await dialogs.ask({
-      title: "Revoke standing credential grant?",
+      title: "Revoke this approval?",
       body: g.destination.startsWith("routine:") ? `${g.destinationLabel} will stop until you approve the API key again.` : `${g.botName || g.botId} will ask before using ${g.credentialName || g.credentialId} on ${g.destination}.`,
       confirm: "Revoke",
       danger: true,
@@ -286,24 +284,6 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
       setError(errorText(e));
     }
   }
-  async function revokeRecipient(g: RecipientGrant) {
-    const ok = await dialogs.ask({
-      title: "Revoke standing recipient approval?",
-      body: `${g.botName || g.botId} will ask before sending ${recipientChannelLabel(g.channel)} messages to ${g.recipient}.`,
-      confirm: "Revoke",
-      danger: true,
-    });
-    if (!ok) return;
-    setNote("");
-    setError("");
-    try {
-      await api.revokeRecipientGrant(g.id);
-      setNote(`Revoked ${g.botName || g.botId} standing approval for ${g.recipient}.`);
-      await loadRecipientGrants();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
   async function lock(m: PasswordManagerStatus) {
     try {
       put(await api.lockPasswordManager(m.id));
@@ -315,15 +295,107 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
   const locked = !!list?.locked;
   const profileAccess = remote ? walletProfileAccess(!!remote.member, remote.capabilities) : "open";
   const { cards, remaining } = splitWallet(list?.entries ?? []);
+  const credentialRow = (c: SavedCredential) => {
+    const Glyph = c.source === "vault" ? (KIND_ICON[c.kind] ?? KeyRound) : (MANAGER_ICON[c.source] ?? KeyRound);
+    const aliasHosts = (c.aliases ?? []).map((a) => hostOf(a)).filter(Boolean);
+    const facts =
+      c.source === "vault"
+        ? (structuredFacts(c) ?? [c.username, hostOf(c.website), aliasHosts.length ? `+${aliasHosts.length} alias${aliasHosts.length > 1 ? "es" : ""}` : undefined].filter(Boolean).join(" · "))
+        : [c.reference, c.username, hostOf(c.website)].filter(Boolean).join(" · ");
+    const state = checks[c.id];
+    const originText =
+      c.source === "vault"
+        ? c.copied && c.copiedFrom
+          ? `${KIND_LABEL[c.kind]} · Copied from ${managerName(c.copiedFrom.manager)}`
+          : `${KIND_LABEL[c.kind]} · Typed in here`
+        : "From " + managerName(c.source);
+    return (
+      <div className="set-row int-item scred-item" key={c.id} aria-label={c.name}>
+        <span className="int-glyph" aria-hidden="true">
+          <Glyph size={14} />
+        </span>
+        <div className="set-label">
+          <span className="int-title">
+            <span className="set-name">{c.name}</span>
+            <span className="int-origin">{originText}</span>
+            {c.hasTotp && <span className="set-pill ok">2FA</span>}
+            {c.copied && <span className="set-pill warn">Copy</span>}
+          </span>
+          {facts && <small className="int-line">{facts}</small>}
+          {state && (
+            <small className={"scred-check" + (state !== "checking" ? (state.ok ? " ok" : " bad") : "")} role="status">
+              {state === "checking" ? "Checking…" : state.ok ? "Can be read now." : (state.message ?? "It can't be read right now.")}
+            </small>
+          )}
+        </div>
+        <div className="set-control int-trailing">
+          {state && state !== "checking" && !state.ok && c.source === "protonpass" && isUnsharedProtonVault(state.message) && (
+            <button type="button" className="set-button scred-small" disabled={locked} onClick={() => proton.begin("sign-in", true)}>Share more vaults</button>
+          )}
+          <button type="button" className="set-button scred-small" aria-label={"Check " + c.name} disabled={state === "checking"} onClick={() => void check(c)}>
+            Check
+          </button>
+          <button type="button" className="int-icon" aria-label={"Edit " + c.name} title="Edit" disabled={locked} onClick={() => setEditing(c)}>
+            <Pencil size={14} />
+          </button>
+          <button type="button" className="int-icon danger" aria-label={"Remove " + c.name} title="Remove…" disabled={locked} onClick={() => void remove(c)}>
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+    );
+  };
   return (
     <>
+      {locked && !lockSaid && (
+        <div className="cred-lost" role="status">
+          <LockKeyhole size={15} aria-hidden="true" />
+          <span>Saved credentials are locked on this computer. Quit and reopen Botkins, then allow keychain access when asked.</span>
+        </div>
+      )}
+      {note && (
+        <p className="set-status" role="status">
+          {note}
+        </p>
+      )}
+      {error && (
+        <p className="set-status error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <Group
+        title="Saved credentials"
+        actions={
+          remaining.length > 0 && (
+            <button type="button" className="set-button" disabled={locked} onClick={() => setEditing("new")}>
+              <Plus size={14} aria-hidden="true" />
+              Add credential
+            </button>
+          )
+        }
+      >
+        {!list ? (
+          <EmptyRow>Loading…</EmptyRow>
+        ) : !remaining.length ? (
+          <EmptyRow
+            action={
+              <button type="button" className="set-button" disabled={locked} onClick={() => setEditing("new")}>
+                <Plus size={14} aria-hidden="true" />
+                Add credential
+              </button>
+            }
+          >
+            {locked ? "Locked" : "Nothing saved yet"}
+          </EmptyRow>
+        ) : (
+          remaining.map(credentialRow)
+        )}
+      </Group>
       <Group
         title="Password managers"
-        footer="Read on demand through each manager's local CLI."
-        actions={
-          <button type="button" className="set-button" disabled={checking} onClick={() => void loadManagers(true)}>
+        aside={
+          <button type="button" className="int-icon" aria-label="Check again" title="Check again" aria-busy={checking} disabled={checking} onClick={() => void loadManagers(true)}>
             <RefreshCw size={14} aria-hidden="true" className={checking ? "spin" : undefined} />
-            {checking ? "Checking…" : "Check again"}
           </button>
         }
       >
@@ -353,142 +425,35 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
               />
             ))}
       </Group>
-      {locked && (
-        <div className="cred-lost" role="status">
-          <LockKeyhole size={15} aria-hidden="true" />
-          <span>Saved credentials are locked on this computer. Quit and reopen Botkins, then allow keychain access when asked.</span>
+      <Group title="Wallet" footer="Cards stay encrypted on this computer. You approve every purchase in Link, and Botkins never stores your Link card number.">
+        <div className="set-row">
+          <div className="set-label"><span className="set-name">Payment cards</span></div>
+          <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing("card")}>Add a payment card</button>
         </div>
-      )}
-      {note && (
-        <p className="set-status" role="status">
-          {note}
-        </p>
-      )}
-      {error && (
-        <p className="set-status error-text" role="alert">
-          {error}
-        </p>
-      )}
-      {[
-        { title: "Wallet", entries: cards, wallet: true },
-        { title: "Saved credentials", entries: remaining, wallet: false },
-      ].map(({ title, entries, wallet }) => (
-      <Group
-        key={title}
-        title={title}
-        footer={wallet ? "Payment cards stay encrypted on your computer." : "Values are never shown again once saved."}
-        actions={
-          <button type="button" className="set-button" disabled={!list || locked} onClick={() => setEditing(wallet ? "card" : "new")}>
-            <Plus size={14} aria-hidden="true" />
-            {wallet ? "Add a payment card" : "Add credential"}
-          </button>
-        }
-      >
-        {!list ? (
-          <div className="set-row">
-            <small>Loading…</small>
-          </div>
-        ) : !entries.length && wallet ? (
-          <div className="set-row"><small>No payment cards saved yet.</small></div>
-        ) : !entries.length ? (
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <KeyRound size={20} />
-            </span>
-            <strong>Nothing saved yet</strong>
-            <p>Add a key or a password, or link one from a password manager above.</p>
-          </div>
-        ) : (
-          entries.map((c) => {
-            const Glyph = c.source === "vault" ? (KIND_ICON[c.kind] ?? KeyRound) : (MANAGER_ICON[c.source] ?? KeyRound);
-            const aliasHosts = (c.aliases ?? []).map((a) => hostOf(a)).filter(Boolean);
-            const facts =
-              c.source === "vault"
-                ? (structuredFacts(c) ?? [c.username, hostOf(c.website), aliasHosts.length ? `+${aliasHosts.length} alias${aliasHosts.length > 1 ? "es" : ""}` : undefined].filter(Boolean).join(" · "))
-                : [c.reference, c.username, hostOf(c.website)].filter(Boolean).join(" · ");
-            const state = checks[c.id];
-            const originText =
-              c.source === "vault"
-                ? c.copied && c.copiedFrom
-                  ? `${KIND_LABEL[c.kind]} · Copied from ${managerName(c.copiedFrom.manager)}`
-                  : `${KIND_LABEL[c.kind]} · Typed in here`
-                : "From " + managerName(c.source);
-            return (
-              <div className="set-row int-item scred-item" key={c.id} aria-label={c.name}>
-                <span className="int-glyph" aria-hidden="true">
-                  <Glyph size={14} />
-                </span>
-                <div className="set-label">
-                  <span className="int-title">
-                    <span className="set-name">{c.name}</span>
-                    <span className="int-origin">{originText}</span>
-                    {c.hasTotp && <span className="set-pill ok">2FA</span>}
-                    {c.copied && <span className="set-pill warn">Copy</span>}
-                  </span>
-                  {facts && <small className="int-line">{facts}</small>}
-                  {state && (
-                    <small className={"scred-check" + (state !== "checking" ? (state.ok ? " ok" : " bad") : "")} role="status">
-                      {state === "checking" ? "Checking…" : state.ok ? "Can be read now." : (state.message ?? "It can't be read right now.")}
-                    </small>
-                  )}
-                </div>
-                <div className="set-control int-trailing">
-                  {state && state !== "checking" && !state.ok && c.source === "protonpass" && isUnsharedProtonVault(state.message) && (
-                    <button type="button" className="set-button scred-small" disabled={locked} onClick={() => proton.begin("sign-in", true)}>Share more vaults</button>
-                  )}
-                  <button type="button" className="set-button scred-small" aria-label={"Check " + c.name} disabled={state === "checking"} onClick={() => void check(c)}>
-                    Check
-                  </button>
-                  <button type="button" className="int-icon" aria-label={"Edit " + c.name} title="Edit" disabled={locked} onClick={() => setEditing(c)}>
-                    <Pencil size={14} />
-                  </button>
-                  <button type="button" className="int-icon danger" aria-label={"Remove " + c.name} title="Remove…" disabled={locked} onClick={() => void remove(c)}>
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-        {wallet && list && !locked && profileAccess !== "hidden" && (!remote || remote.state === "online") && (
+        {cards.map(credentialRow)}
+        {list && !locked && profileAccess !== "hidden" && (!remote || remote.state === "online") && (
           remote && profileAccess === "update"
             ? <UpdateHost name={remote.name} hostId={remote.id} what="manage contact and shipping addresses" />
             : <WalletProfileRows />
         )}
-        {wallet && list && !locked && owner && !remote?.member && (!remote || remote.state === "online") && (
+        {list && !locked && owner && !remote?.member && (!remote || remote.state === "online") && (
           remote && !remote.capabilities?.includes(shopCapability)
             ? <UpdateHost name={remote.name} hostId={remote.id} what="manage Shop orders" />
             : <ShopWalletRows />
         )}
+        <LinkWalletRows />
       </Group>
-      ))}
       <Group
-        title="Standing bot grants"
-        footer="Each grant covers one bot, credential, site and action. Without one, bots ask every time."
-        actions={
-          <button type="button" className="set-button" onClick={() => void loadGrants()}>
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </button>
-        }
+        title="Remembered approvals"
+        footer={grants?.length ? "Each covers one bot, credential, site and action." : undefined}
       >
-        {grants === undefined ? (
-          <div className="set-row">
-            <small>Loading…</small>
-          </div>
-        ) : !grants.length ? (
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <ShieldCheck size={20} />
-            </span>
-            <strong>No standing grants</strong>
-            <p>Bots ask before using a saved credential.</p>
-          </div>
+        {!grants?.length ? (
+          <EmptyRow>{grants ? "None. Bots ask every time." : "Loading…"}</EmptyRow>
         ) : (
           grants.map((g) => {
             const pill = GRANT_LABEL[g.level] ?? { label: g.level, tone: "" };
             return (
-              <div className="set-row int-item scred-grant-row" key={g.id} aria-label={`${g.botName || g.botId} — ${g.credentialName || g.credentialId}`}>
+              <div className="set-row int-item scred-grant-row" key={g.id} aria-label={`${g.botName || g.botId}, ${g.credentialName || g.credentialId}`}>
                 <span className="int-glyph" aria-hidden="true">
                   {g.level === "deny" ? <ShieldOff size={14} /> : <ShieldCheck size={14} />}
                 </span>
@@ -513,105 +478,37 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
           })
         )}
       </Group>
-      <Group
-        title="Standing recipient approvals"
-        footer="Each grant covers one bot, channel, and exact recipient. Unknown recipients still ask."
-        actions={
-          <button type="button" className="set-button" onClick={() => void loadRecipientGrants()}>
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </button>
-        }
-      >
-        {recipientGrants === undefined ? (
-          <div className="set-row">
-            <small>Loading…</small>
-          </div>
-        ) : !recipientGrants.length ? (
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <ShieldCheck size={20} />
-            </span>
-            <strong>No standing recipient approvals</strong>
-            <p>Choose “Always allow for …” on an email or iMessage approval card to add one.</p>
-          </div>
-        ) : (
-          recipientGrants.map((g) => (
-            <div className="set-row int-item scred-grant-row" key={g.id} aria-label={`${g.botName || g.botId} — ${g.recipient}`}>
-              <span className="int-glyph" aria-hidden="true">
-                <ShieldCheck size={14} />
-              </span>
-              <div className="set-label">
-                <span className="int-title">
-                  <span className="set-name">{g.botName || g.botId}</span>
-                  <span className="int-origin">{g.recipient}</span>
-                  <span className="set-pill ok">{recipientChannelLabel(g.channel)}</span>
+      <More>
+        {more}
+        <Group title="Activity">
+          {!audit?.length ? (
+            <EmptyRow>{audit ? "Nothing yet" : "Loading…"}</EmptyRow>
+          ) : (
+            audit.slice(0, 25).map((entry) => (
+              <div className="set-row int-item scred-audit-row" key={entry.id}>
+                <span className="int-glyph" aria-hidden="true">
+                  <History size={14} />
                 </span>
-                <small className="int-line">
-                  <code className="int-mono">{connectorShortLabel(g.connector)}</code>
-                  {g.account ? ` · ${g.account}` : ""} · Last used: {formatWhen(g.lastUsedAt)}
-                </small>
-              </div>
-              <div className="set-control int-trailing">
-                <button
-                  type="button"
-                  className="set-button scred-small danger"
-                  aria-label={`Revoke ${g.botName || g.botId} approval for ${g.recipient}`}
-                  onClick={() => void revokeRecipient(g)}
-                >
-                  Revoke
-                </button>
-              </div>
-            </div>
-          ))
-        )}
-      </Group>
-      <Group
-        title="Credential audit log"
-        footer="Secret values are never logged."
-        actions={
-          <button type="button" className="set-button" onClick={() => void loadAudit()}>
-            <RefreshCw size={14} aria-hidden="true" />
-            Refresh
-          </button>
-        }
-      >
-        {audit === undefined ? (
-          <div className="set-row">
-            <small>Loading…</small>
-          </div>
-        ) : !audit.length ? (
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <History size={20} />
-            </span>
-            <strong>No credential activity yet</strong>
-            <p>Every credential use, denial, and blocked attempt appears here.</p>
-          </div>
-        ) : (
-          audit.slice(0, 25).map((entry) => (
-            <div className="set-row int-item scred-audit-row" key={entry.id}>
-              <span className="int-glyph" aria-hidden="true">
-                <History size={14} />
-              </span>
-              <div className="set-label">
-                <span className="int-title">
-                  <span className="set-name">{entry.botName || entry.botId}</span>
-                  <span className="int-origin">
-                    {entry.credentialName || entry.credentialId || "Credential"}
-                    {entry.source ? ` (${entry.source === "vault" ? "Botkins vault" : managerName(entry.source)})` : ""}
+                <div className="set-label">
+                  <span className="int-title">
+                    <span className="set-name">{entry.botName || entry.botId}</span>
+                    <span className="int-origin">
+                      {entry.credentialName || entry.credentialId || "Credential"}
+                      {entry.source ? ` (${entry.source === "vault" ? "Botkins vault" : managerName(entry.source)})` : ""}
+                    </span>
+                    <span className={"set-pill " + (OUTCOME_TONE[entry.outcome] ?? "")}>{entry.outcome}</span>
                   </span>
-                  <span className={"set-pill " + (OUTCOME_TONE[entry.outcome] ?? "")}>{entry.outcome}</span>
-                </span>
-                <small className="int-line">
-                  {entry.destination ? <code className="int-mono">{entry.destination}</code> : "—"} · <code className="int-mono">{entry.operation}</code> · {formatWhen(entry.at)}
-                  {entry.reason ? ` · ${entry.reason}` : ""}
-                </small>
+                  <small className="int-line">
+                    {entry.destination ? <code className="int-mono">{entry.destination}</code> : "—"} · <code className="int-mono">{entry.operation}</code> · {formatWhen(entry.at)}
+                    {entry.reason ? ` · ${entry.reason}` : ""}
+                  </small>
+                </div>
               </div>
-            </div>
-          ))
-        )}
-      </Group>
+            ))
+          )}
+        </Group>
+        <PaymentActivity failed={setError} />
+      </More>
       {editing && (
         <CredentialSheet
           credential={typeof editing === "string" ? undefined : editing}
@@ -643,7 +540,6 @@ export default function SavedCredentials({ remote, owner }: { remote?: NonNullab
       )}
       {dialogs.node}
       {proton.view && <ProtonPassSheet setup={proton} />}
-      <LinkWalletSection />
     </>
   );
 }
@@ -701,7 +597,7 @@ function ManagerRow({
                 Lock
               </button>
             )}
-            <button type="button" className="set-button primary" aria-label={"Browse " + name} disabled={locked} onClick={browse}>
+            <button type="button" className="set-button" aria-label={"Browse " + name} disabled={locked} onClick={browse}>
               Browse…
             </button>
           </>

@@ -2079,6 +2079,10 @@ p.phone-note {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.nav-row .nav-row-sub {
+  font-weight: 400;
+  color: var(--muted);
+}
 .nav-row-trailing {
   flex: none;
   max-width: 50%;

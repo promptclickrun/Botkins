@@ -158,7 +158,7 @@ export default function MarketAdded({ state, plugins, pluginActions, refreshed, 
           {item.kind === "app" && item.on && !item.fix && <button type="button" className="set-button" disabled={busy === item.key} onClick={() => void check(item)}>Check connection</button>}
           {can.bots && <button type="button" className="set-button" onClick={() => setChoosing(item)}>Choose bots</button>}
           <button type="button" className="set-button" onClick={() => change(item)}>{item.kind === "bot" ? "Open bot" : item.kind === "flow" ? "Open flow" : "Settings"}</button>
-          {item.remove && can.remove && <button type="button" className="set-button danger" disabled={busy === item.key} onClick={() => void remove(item)}>Remove</button>}
+          {item.remove && can.remove && <button type="button" className="set-button danger" disabled={busy === item.key} onClick={() => void remove(item)}>{item.kind === "plugin" ? "Uninstall" : "Remove"}</button>}
         </div>
         {item.keep && <p className="set-foot">{item.keep}</p>}
       </div>}
