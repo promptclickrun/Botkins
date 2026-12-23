@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chatUpdates, isTucked, needsPerson, tucksUpdates, updateOf, updatesLabel } from "../src/shared/chatUpdates.ts";
+import { chatUpdates, isTucked, needsPerson, tucksUpdates, updateOf, updatesLabel, waitingHere } from "../src/shared/chatUpdates.ts";
+import { waitingCount } from "../src/shared/faceAttention.ts";
 
 const mine = { role: "user", text: "Ship it", time: 10 };
 const reply = { role: "assistant", text: "On it. The task update says it passed.", time: 11, runId: "r" };
@@ -45,10 +46,10 @@ test("which chats keep updates out: the person's, not a routine's log or two bot
 test("none, one, many, and the pill's words", () => {
   assert.deepEqual(chatUpdates([mine, reply], 0, undefined).unseen, []);
   const one = chatUpdates([mine, reply, fromBot], 0, undefined);
-  assert.deepEqual(updatesLabel(one.unseen, one.needsYou), { text: "1 update", spoken: "1 update from Alfie" });
+  assert.deepEqual(updatesLabel(one.unseen, one.waiting.length), { text: "1 update", spoken: "1 update from Alfie" });
   const many = chatUpdates([mine, fromBot, result, routine, approval], 0, undefined);
   assert.deepEqual(many.unseen.map((u) => u.index), [3, 2, 1], "newest first, without the approval");
-  assert.deepEqual(updatesLabel(many.unseen, many.needsYou), { text: "3 updates · needs you", spoken: "3 updates from Morning brief, Glory and Alfie, needs you" });
+  assert.deepEqual(updatesLabel(many.unseen, many.waiting.length), { text: "1 needs you · 3 updates", spoken: "1 needs you, 3 updates from Morning brief, Glory and Alfie" });
 });
 
 test("what was seen is one time, so a reload and a second device agree; old chats open with no pile", () => {
@@ -67,4 +68,18 @@ test("what was seen is one time, so a reload and a second device agree; old chat
   assert.deepEqual([next.unseen.length, next.latest], [1, 40]);
   // A later page of a long chat has no first message to keep.
   assert.equal(chatUpdates([fromBot], 50, 0).all.length, 1);
+});
+
+test("the pill also counts what waits outside the chat: requests, questions, tasks, other threads and other bots", () => {
+  const items = [{ group: "decision", title: "Publish?" }, { group: "decision", title: "Which photo?" }, { group: "failure", title: "Fix login", task: {} }, { group: "answer", title: "Island" }, { group: "update", title: "News" }];
+  const count = waitingCount(items, [{ count: 2 }]);
+  assert.deepEqual(count, { needs: 5, news: 2, tasks: ["Fix login"] });
+  assert.deepEqual(updatesLabel([], count.needs, count.news), { text: "5 need you · 2 updates", spoken: "5 need you, 2 updates" });
+  assert.equal(updatesLabel([], 1).text, "1 needs you");
+  assert.equal(updatesLabel([], 0, 1).text, "1 update");
+  // A blocked task is listed itself, so its notice in the chat isn't a second one.
+  const blocked = { ...result, taskResult: { ...result.taskResult, status: "blocked" } };
+  const { waiting } = chatUpdates([mine, blocked, approval], 0, undefined);
+  assert.equal(waiting.length, 2);
+  assert.deepEqual(waitingHere(waiting, count.tasks).map((one) => one.update.title), ["Approve deploy"]);
 });

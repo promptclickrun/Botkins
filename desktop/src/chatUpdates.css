@@ -47,7 +47,10 @@
   backdrop-filter: blur(30px) saturate(1.7);
   animation: updates-in 180ms ease;
 }
+.messages-wrap > .updates-panel[hidden] { display: none; }
 .updates-panel:focus-visible { outline: none; }
+/* What waits outside the chat comes first, at the panel's own width. */
+.updates-scroll > .face-attention { width: 100%; margin: 4px 0 8px; }
 @keyframes updates-in {
   from { opacity: 0; scale: .96; }
 }

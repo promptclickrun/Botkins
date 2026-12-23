@@ -106,7 +106,7 @@ import { leftEmpty, newChatToReuse } from "./emptyChat";
 import { defaultThreadProject } from "./threadProject";
 import { botUnreadChats, keptUnread } from "./unread";
 import { useInboxDay } from "./useInboxDay";
-import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots } from "./shared/faceAttention";
+import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots, waitingCount } from "./shared/faceAttention";
 import { attentionOf, mainOf, type DesktopAttention } from "./face/attention";
 import { FaceAttention } from "./face/FaceAttention";
 import { Dismissed, DismissButton } from "./face/Dismissed";
@@ -1432,14 +1432,14 @@ function App() {
     else if (keepsMain && canStart) void mainChat(b.id).catch(fail);
     else botChat(b);
   });
-  const faceWaiting = (b: Bot, mainId?: string) => {
+  const faceWaiting = (b: Bot, mainId?: string, close?: () => void) => {
     const items = elsewhere(attention?.attentionFor(b.id) ?? [], mainId);
     const others = mainId ? waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id).map(({ botId, count }) => ({ bot: state.bots.find((x) => x.id === botId)!, count })) : [];
-    // With nothing else to list, Main keeps only Undo over its messages. The profile has Restore dismissed.
+    // With nothing else to list, Main's panel keeps only Undo. The profile has Restore dismissed.
     const aside = elsewhere(attention?.dismissedFor(b.id) ?? [], mainId).filter((item) => !mainId || items.length > 0 || others.length > 0 || dismissals.undo.includes(item.ref ?? ""));
     if (!items.length && !others.length && !aside.length) return undefined;
-    const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); run(...args); };
-    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} dismissed={aside} dismissals={dismissals} others={others} openBot={faceMain} fail={fail}
+    const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); close?.(); run(...args); };
+    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} dismissed={aside} dismissals={dismissals} others={others} openBot={go(faceMain)} fail={fail}
       openThread={go((id, at, requestId) => open(id, at, undefined, requestId))} openTask={go((id) => openTask(id))}
       openFlow={teamCan(state, "workflows") ? go(() => routines()) : undefined} target={mainId ? attentionTarget : undefined} />;
   };
@@ -1631,7 +1631,10 @@ function App() {
         // The call sits left of the model. Its start runs in the message box, where its checks and notes are.
         mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
-        waiting: c.main ? faceWaiting(b, c.id) : undefined,
+        waiting: c.main ? {
+          count: waitingCount(elsewhere(attention?.attentionFor(b.id) ?? [], c.id), waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id)),
+          list: (close) => faceWaiting(b, c.id, close), asked: attentionTarget?.n,
+        } : undefined,
       }}
       updates={updates}
       completions={completionByHost.get(host)!}

@@ -220,7 +220,7 @@ test("splitSentences and cutForSpeech cut at sentence ends", () => {
   assert.match(cut, /here\. The rest is in the chat\.$/);
 });
 
-const ACK_FIRST = /first say one short sentence out loud that you're on it and who or what you're asking.*and only then call the tool\. Never call a tool silently\./;
+const ACK_FIRST = /first say one short sentence out loud, in the first person, that you're on it.*and only then call the tool\. Never call a tool silently\. .*Never say that you'll ask, tell or pass something/;
 
 test("startLive gives the voice the bot's name and role, ask_bot, and the tools for the work under way", async () => {
   const voice = fakeVoice();
@@ -239,7 +239,7 @@ test("startLive gives the voice the bot's name and role, ask_bot, and the tools 
   assert.match(ASK_BOT.description, /Not for what the conversation or your notes already answer/);
   // Acknowledge first, then call the tool: in the instructions every provider gets, and in the tool's own description.
   assert.match(args.instructions, ACK_FIRST);
-  assert.match(ASK_BOT.description, /Always speak first: say one short sentence out loud that you're on it and who you're asking, and only then call this tool\. Never call it silently\./);
+  assert.match(ASK_BOT.description, /Always speak first: say one short sentence out loud, in the first person, that you're on it, and only then call this tool\. Never call it silently\./);
   assert.deepEqual(args.about, { chatId: "chat-1", botId: "bot-1", botName: "Pip" }, "whom the voice speaks for, for a helper that needs to know");
   assert.equal(desk.isOwn("live-1"), true, "a session this window started");
   assert.deepEqual(ASK_BOT.parameters.required, ["request"]);
@@ -351,7 +351,7 @@ test("dictation starts only where this computer has its own", () => {
 test("the instructions keep to the bot", () => {
   const text = liveInstructions({ name: "Wren", role: "Writes", instructions: "x".repeat(5000) });
   assert.ok(text.includes("x".repeat(5000)));
-  assert.ok(liveInstructions({ name: "Wren" }).length < 1500);
+  assert.ok(liveInstructions({ name: "Wren" }).length < 2000);
   const layered = liveInstructions({ name: "Wren", instructions: "Speak in Spanish." }, "IDENTITY.md\nSpeak in English.");
   assert.ok(layered.indexOf("Speak in Spanish.") > layered.indexOf("Speak in English."));
   assert.match(liveInstructions({ instructions: "x".repeat(25000) }), /including small talk, call ask_bot/);

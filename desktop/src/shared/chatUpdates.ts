@@ -125,10 +125,19 @@ export function chatUpdates<M extends UpdateMessage>(messages: readonly M[], fro
   return { all, unseen: all.filter((one) => (one.message.time ?? 0) > since), waiting, needsYou: waiting.length > 0, since, latest };
 }
 
-/** "3 updates · needs you", and for a screen reader "3 updates from Alfie and Glory, needs you". */
-export function updatesLabel(unseen: readonly Listed<unknown>[], needsYou: boolean): { text: string; spoken: string } {
-  const count = unseen.length + (unseen.length === 1 ? " update" : " updates");
-  const names = [...new Set(unseen.map((one) => one.update.who))];
+/** Those in the chat that wait on the person, without the notice of a task that is listed itself. */
+export const waitingHere = <M>(waiting: readonly Listed<M>[], tasks: readonly string[]): readonly Listed<M>[] =>
+  waiting.filter((one) => !(one.update.kind === "task" && tasks.includes(one.update.title)));
+
+/**
+ * The pill under the face: "2 need you · 3 updates", and for a screen reader "2 need you, 3 updates from
+ * Alfie and Glory". `news` are the updates that aren't in this chat: answers in other threads and feed entries.
+ */
+export function updatesLabel(unseen: readonly Listed<unknown>[], needs: number, news = 0): { text: string; spoken: string } {
+  const total = unseen.length + news;
+  const count = total ? total + (total === 1 ? " update" : " updates") : "";
+  const need = needs ? needs + (needs === 1 ? " needs you" : " need you") : "";
+  const names = news ? [] : [...new Set(unseen.map((one) => one.update.who))];
   const who = names.length > 3 ? names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " others" : names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0];
-  return { text: count + (needsYou ? " · needs you" : ""), spoken: count + (who ? " from " + who : "") + (needsYou ? ", needs you" : "") };
+  return { text: [need, count].filter(Boolean).join(" · "), spoken: [need, count + (who ? " from " + who : "")].filter(Boolean).join(", ") };
 }

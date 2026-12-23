@@ -238,3 +238,11 @@ const NAMES: Record<AttentionKind, string> = {
   connection: "Needs an app reconnected", review: "Ready for review", workflow: "Flow needs approval", failure: "Went wrong", answer: "New answer", update: "Update",
 };
 export const attentionName = (item: Pick<AttentionItem, "kind">) => NAMES[item.kind];
+
+/** What the pill under a bot's face counts besides the chat's own updates. `tasks` are the titles of listed tasks, so their notice in the chat isn't counted twice. */
+export type WaitingCount = { needs: number; news: number; tasks: readonly string[] };
+export function waitingCount(items: readonly Pick<AttentionItem, "group" | "title" | "task">[], others: readonly { count: number }[]): WaitingCount {
+  const { decision, failure, answer, update } = countAttention(items);
+  return { needs: others.reduce((sum, other) => sum + other.count, decision + failure), news: answer + update, tasks: items.flatMap((item) => (item.task ? item.title : [])) };
+}
+export const NOTHING_WAITS: WaitingCount = { needs: 0, news: 0, tasks: [] };

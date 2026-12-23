@@ -1,4 +1,4 @@
-// What waits on the person, at the top of a bot's Main chat and profile (Face spec pages 7, 28 and 40;
+// What waits on the person, in the panel of a Main chat's pill (features/chat/Updates.tsx) and in the profile (Face spec pages 7, 28 and 40;
 // the desktop's is desktop/src/face/FaceAttention.tsx). Every row stands for the original: it opens or
 // answers that very request, flow, task or feed entry, so an answer anywhere clears it everywhere.
 // Listing something never marks it read: opening its thread does.
@@ -50,8 +50,10 @@ export function openAttention({ request, workflow, entry, task, chatId, chat, at
  * `mainId` is the Main chat it sits in: what that chat already shows is left out, and the primary's
  * also points at the other bots that need the person. Without it (the profile) everything is listed.
  */
-export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }: {
+export function FaceAttention({ bot, mainId, openBot, room, leave = (open) => open() }: {
   bot: Bot; mainId?: string; openBot?: (id: string) => void;
+  /** The height its panel has: everything is listed, and the panel scrolls. */
+  room?: number;
   /** Closes what it sits in before something opens. */
   leave?: (open: () => void) => void;
 }) {
@@ -61,7 +63,7 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
   const list = attentionFor(bot.id);
   const items = mainId ? elsewhere(list, mainId) : list;
   const others = mainId && openBot ? waitingBots(attentionFor, bots, bot.id) : [];
-  // With nothing else to list, Main keeps only Undo over its messages. The profile has Restore dismissed.
+  // With nothing else to list, Main's panel keeps only Undo. The profile has Restore dismissed.
   const aside = dismissedFor(bot.id);
   const dismissed = !mainId ? aside : elsewhere(aside, mainId).filter((item) => items.length > 0 || others.length > 0 || undo.includes(item.ref!));
   if (!items.length && !others.length && !dismissed.length) return null;
@@ -74,7 +76,7 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
     <View accessibilityLabel="Waiting for you" style={{ gap: space.sm }}>
       {inline?.request && (
         <View>
-          <RequestPanel key={inline.key} request={inline.request} bot={asker(inline)} maxHeight={Math.max(280, height * 0.55)} />
+          <RequestPanel key={inline.key} request={inline.request} bot={asker(inline)} maxHeight={room ?? Math.max(280, height * 0.55)} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
             {!!inline.chat && inline.chatId !== mainId && <ThreadLink label={"Open in " + inline.chat.title} open={() => leave(() => openChat(inline.chatId!))} />}
             <DismissFirst dismiss={() => dismiss(inline.ref!)} />
@@ -82,11 +84,11 @@ export function FaceAttention({ bot, mainId, openBot, leave = (open) => open() }
         </View>
       )}
       {inline?.workflow && <FlowDecision key={inline.key} run={inline.workflow} open={() => leave(() => openAttention(inline))} dismiss={() => dismiss(inline.ref!)} />}
-      <AttentionRows items={rest} first={inline ? FIRST - 1 : FIRST} leave={leave}>
+      <AttentionRows items={rest} first={room ? rest.length : inline ? FIRST - 1 : FIRST} leave={leave}>
         {others.map(({ botId, count }) => {
           const other = bots.find((entry) => entry.id === botId)!;
           return <Row key={botId} leading={<BotAvatar bot={other} size={32} still state="waiting" />} title={other.name + " needs you"}
-            subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => openBot!(botId)} />;
+            subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => leave(() => openBot!(botId))} />;
         })}
       </AttentionRows>
       <Dismissed items={dismissed} />

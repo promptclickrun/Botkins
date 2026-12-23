@@ -57,7 +57,7 @@ function load(parts: Record<string, unknown>, state: Record<string, unknown> = {
     "@/ui": { BotAvatar: "BotAvatar", Button: "Button", Group: box("Group"), IconButton: "IconButton", IconTile: "IconTile", InlineCard: box("InlineCard"), Label: box("Label"), Row: (props: Record<string, unknown>) => el("Row", props, props.trailing as never, props.action as never), space: {}, T: box("T"), Tap: box("Tap"), useTheme: () => ({ colors: {} }) },
     "./useFaceAttention": attention,
   });
-  return { calls, FaceAttention, HomeAttention, prefs, count: attention.useAttentionCount,
+  return { calls, FaceAttention, HomeAttention, prefs, count: attention.useAttentionCount, waits: attention.useMainWaiting,
     list: (id: string) => attention.faceAttention(app, midnight, prefs.usePrefs.getState().inboxDismissed).attentionFor(id) };
 }
 const rows = (root: ReactTestInstance) => root.findAll((node) => (node.type as unknown) === "Row");
@@ -293,4 +293,23 @@ test("opening a bot's Main leaves its other threads unread; opening its latest c
   };
   assert.equal(await seen("main"), "open main-b");
   assert.match(await seen("latest"), /t1/);
+});
+
+test("the pill counts what Main's panel lists, and the panel lists all of it", async (t) => {
+  const { FaceAttention, waits } = load({
+    requests: [ask("first", "permission", { time: now - 9000 }), ask("q"), ask("f", "form"), ask("s", "secure"), ask("own", "question", { chatId: "main-b" })],
+    chats: [chat("main-b", { main: true }), chat("t1"), chat("new", { unread: true })],
+  });
+  let count: unknown;
+  function Pill() { count = waits("b", "main-b"); return null; }
+  const pill = await mount(el(Pill));
+  t.after(pill.unmount);
+  assert.deepEqual(count, { needs: 4, news: 1, tasks: [] }, "not Main's own question, which is in the chat");
+  let left = 0;
+  const { root, unmount } = await mount(el(FaceAttention, { bot: bots[1], mainId: "main-b", room: 500, leave: (open: () => void) => { left++; open(); } }));
+  t.after(unmount);
+  assert.equal(find(root.root, "RequestPanel")[0]!.props.maxHeight, 500);
+  assert.equal(rows(root.root).length, 4, "no Show more");
+  rows(root.root)[0]!.props.onPress();
+  assert.equal(left, 1, "the panel closes before something opens");
 });

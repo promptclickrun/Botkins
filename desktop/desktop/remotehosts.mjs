@@ -104,6 +104,8 @@ export const HERE = new Set([
   "holdDictateOpenPermissionSettings",
   "holdDictateComplete",
   "holdDictatePhase",
+  "holdDictatePause",
+  "holdDictateKeys",
   "remoteHosts",
   "cancelPausedUpload",
   "remoteScreen",

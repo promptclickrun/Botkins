@@ -7,6 +7,7 @@
  * external app currently has focus via CGEvent Unicode typing.
  */
 import { spawn } from "node:child_process";
+import { HOLD_KEY_RULE, holdKeyCodes, holdKeyLabel } from "./hold-keys.mjs";
 import { cleanEvents, macScript } from "./link/input.mjs";
 
 export const DEFAULT_HOLD_KEY = "right-option";
@@ -98,16 +99,26 @@ export function defaultHoldDictate() {
   return { enabled: false, key: DEFAULT_HOLD_KEY };
 }
 
+/** One of the choices above, or the person's own keys ("keys:58+2", hold-keys.mjs). */
 export function holdKeyChoice(id) {
+  const own = holdKeyCodes(id);
+  if (own) return { id, label: holdKeyLabel(id), description: "Your own hold key.", keyCodes: own, altKeyCodes: null };
   return HOLD_KEY_BY_ID.get(id) ?? HOLD_KEY_BY_ID.get(DEFAULT_HOLD_KEY);
 }
+
+/** The key as it is saved, or null when it can't be one. */
+const cleanHoldKey = (id) => {
+  if (typeof id === "string" && HOLD_KEY_BY_ID.has(id)) return id;
+  const own = holdKeyCodes(id);
+  return own && "keys:" + own.join("+");
+};
 
 /** Validates and merges a computer-local hold-to-dictate preference patch. */
 export function holdDictateField(value, current = defaultHoldDictate()) {
   const currentKey = current?.key ?? current?.holdKey;
   const base = {
     enabled: typeof current?.enabled === "boolean" ? current.enabled : false,
-    key: HOLD_KEY_BY_ID.has(currentKey) ? currentKey : DEFAULT_HOLD_KEY,
+    key: cleanHoldKey(currentKey) ?? DEFAULT_HOLD_KEY,
   };
   if (value === undefined) return base;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -120,19 +131,21 @@ export function holdDictateField(value, current = defaultHoldDictate()) {
   if (typeof enabled !== "boolean") throw new Error("Hold-to-dictate enabled must be true or false.");
 
   const rawKey = value.key !== undefined ? value.key : value.holdKey;
-  const key = rawKey === undefined ? base.key : rawKey;
-  if (typeof key !== "string" || !HOLD_KEY_BY_ID.has(key)) {
-    throw new Error("Choose one of the supported hold keys.");
-  }
+  const key = rawKey === undefined ? base.key : cleanHoldKey(rawKey);
+  if (!key) throw new Error("Choose one of the supported hold keys. " + HOLD_KEY_RULE);
   return { enabled, key };
 }
 
 /**
  * macOS JXA key-down/key-up monitor script.
  *
- * Checks Accessibility permission once on start, then polls CGEventSourceKeyState at 25ms intervals
- * and flushes exact "ready", "down", and "up" transitions to stdout. Works for both modifier keys
- * (Right Option, Fn, Right Command, Right Control) and regular keys/chords in any focused app.
+ * Checks Accessibility permission once on start, then polls what is held and writes exact "ready",
+ * "down" and "up" transitions to stdout, in any focused app.
+ *
+ * A modifier's side is read from the event flags. CGEventSourceKeyState can't tell it: macOS reports
+ * Right Option (61) as Left Option (58), and the same for Control, Shift and Command, so a listener
+ * that waits for key 61 waits forever. A keyboard that names no side (some remote ones) counts as either.
+ * A choice of modifiers alone must be held for a moment first, so Command+C starts nothing.
  */
 export const MAC_HOLD_MONITOR_SCRIPT = `
 ObjC.import("ApplicationServices");
@@ -145,10 +158,25 @@ function emit(line) {
   stdout.writeData(data);
 }
 
-function allDown(codes) {
-  for (var i = 0; i < codes.length; i++) {
-    if (!$.CGEventSourceKeyState(1, codes[i])) return false;
-  }
+// key code: [the bit of its side, both sides' bits, the modifier's bit]
+var SIDES = {
+  59: [0x1, 0x2001, 0x40000], 62: [0x2000, 0x2001, 0x40000],
+  56: [0x2, 0x6, 0x20000], 60: [0x4, 0x6, 0x20000],
+  55: [0x8, 0x18, 0x100000], 54: [0x10, 0x18, 0x100000],
+  58: [0x20, 0x60, 0x80000], 61: [0x40, 0x60, 0x80000]
+};
+function keyDown(code, flags) {
+  var side = SIDES[code];
+  if (!side) return !!$.CGEventSourceKeyState(1, code);
+  if (!(flags & side[2])) return false;
+  return !!(flags & side[0]) || !(flags & side[1]);
+}
+function allDown(codes, flags) {
+  for (var i = 0; i < codes.length; i++) if (!keyDown(codes[i], flags)) return false;
+  return true;
+}
+function modifiersOnly(codes) {
+  for (var i = 0; i < codes.length; i++) if (!SIDES[codes[i]]) return false;
   return true;
 }
 
@@ -160,8 +188,21 @@ function run(argv) {
   }
   emit("ready");
   var pressed = false;
+  var since = 0;
+  var gone = 0;
+  var wait = modifiersOnly(spec.keyCodes) ? 150 : 0;
   while (true) {
-    var now = allDown(spec.keyCodes) || (spec.altKeyCodes ? allDown(spec.altKeyCodes) : false);
+    var flags = Number($.CGEventSourceFlagsState(1));
+    var held = allDown(spec.keyCodes, flags) || (spec.altKeyCodes ? allDown(spec.altKeyCodes, flags) : false);
+    if (held) {
+      gone = 0;
+      if (!since) since = Date.now();
+    } else {
+      since = 0;
+      if (!gone) gone = Date.now();
+    }
+    // Another key or a mouse event can clear the flags for one look, so a release counts after 80 ms.
+    var now = pressed ? held || Date.now() - gone < 80 : held && Date.now() - since >= wait;
     if (now && !pressed) {
       pressed = true;
       emit("down");
@@ -296,6 +337,7 @@ export function createHoldDictateManager({
   let error = null;
   let conflict = false;
   let disposed = false;
+  let paused = null;
 
   const checkPermissions = () => {
     if (!supported) {
@@ -342,7 +384,7 @@ export function createHoldDictateManager({
   };
 
   const hasQuickChatConflict = (holdKey, quickChatOverride) => {
-    if (holdKey !== "option-space") return false;
+    if (!["option-space", "keys:58+49", "keys:61+49"].includes(holdKey)) return false;
     const qc = quickChatOverride ?? (typeof getQuickChatConfig === "function" ? getQuickChatConfig() : null);
     return !!(qc?.enabled && qc?.shortcut === "Alt+Space");
   };
@@ -483,7 +525,7 @@ export function createHoldDictateManager({
         emit();
       },
       onDown() {
-        if (monitor !== handle || disposed) return;
+        if (monitor !== handle || disposed || paused) return;
         // Re-check permissions on trigger in case the person revoked them in System Settings.
         const perms = checkPermissions();
         const missing = missingPermissions(perms);
@@ -627,8 +669,18 @@ export function createHoldDictateManager({
     return result;
   };
 
+  /** While the person presses a new key in Settings the old one starts nothing. It ends by itself. */
+  const pause = (on) => {
+    clearTimeout(paused);
+    paused = null;
+    if (!on || disposed) return;
+    paused = setTimeout(() => (paused = null), 30_000);
+    paused.unref?.();
+  };
+
   const dispose = () => {
     disposed = true;
+    pause(false);
     stopMonitor();
     conflict = false;
     error = null;
@@ -637,6 +689,7 @@ export function createHoldDictateManager({
   return {
     supported,
     apply,
+    pause,
     checkPermissions,
     requestPermission,
     openPermissionSettings,

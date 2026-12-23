@@ -3296,6 +3296,10 @@ declare global {
       holdDictateOpenPermissionSettings(kind: "accessibility" | "microphone"): Promise<boolean>;
       holdDictateComplete(payload: { text?: string; error?: string; cancelled?: boolean }): Promise<{ ok: boolean; inserted?: boolean; error?: string }>;
       holdDictatePhase(payload: { phase: string; line?: string; detail?: string }): Promise<void>;
+      /** While the person presses a new hold key in Settings, the old one starts nothing. */
+      holdDictatePause(on: boolean): Promise<void>;
+      /** Names keys held in Settings (`KeyboardEvent.code`), with the value to save when they can be the hold key. */
+      holdDictateKeys(held: string[]): Promise<{ label: string; key: string | null; rule: string }>;
       /** { prepare: true } readies this window for WebRTC, before the offer is made. */
       /**
        * Binds a live call before the microphone opens: on another computer, to that computer and connection, the chat and the
