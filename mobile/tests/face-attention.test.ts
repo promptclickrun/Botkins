@@ -54,7 +54,7 @@ function load(parts: Record<string, unknown>, state: Record<string, unknown> = {
     "@/state/hooks": { useCan: () => true },
     "@/state/link": { api: new Proxy({}, { get: (_, name) => async (...args: unknown[]) => { calls.push(String(name) + " " + JSON.stringify(args)); } }), attempt: (work: Promise<unknown>) => work },
     "@/state/pushRouting": require("../src/state/pushRouting"),
-    "@/ui": { BotAvatar: "BotAvatar", Button: "Button", Group: box("Group"), IconButton: "IconButton", IconTile: "IconTile", InlineCard: box("InlineCard"), Label: box("Label"), Row: (props: Record<string, unknown>) => el("Row", props, props.trailing as never), space: {}, T: box("T"), Tap: box("Tap"), useTheme: () => ({ colors: {} }) },
+    "@/ui": { BotAvatar: "BotAvatar", Button: "Button", Group: box("Group"), IconButton: "IconButton", IconTile: "IconTile", InlineCard: box("InlineCard"), Label: box("Label"), Row: (props: Record<string, unknown>) => el("Row", props, props.trailing as never, props.action as never), space: {}, T: box("T"), Tap: box("Tap"), useTheme: () => ({ colors: {} }) },
     "./useFaceAttention": attention,
   });
   return { calls, FaceAttention, HomeAttention, prefs, count: attention.useAttentionCount,
