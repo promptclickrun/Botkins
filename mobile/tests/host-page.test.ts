@@ -38,11 +38,11 @@ test("Botkins on <name> shows and changes the computer whose page it is", async 
   t.after(page.unmount);
   const row = (title: string) => page.root.root.findAll((node) => node.type === "Row" && node.props.title === title)[0];
   // B's own switches, not A's.
-  assert.equal(row("Keep running with its window closed").props.toggled, false);
-  assert.equal(row("Start when the computer starts").props.toggled, true);
+  assert.equal(row("Keep running when the window is closed").props.toggled, false);
+  assert.equal(row("Run at startup").props.toggled, true);
   assert.equal(row("Computer use on this computer").props.toggled, true);
   assert.equal(row("Built-in browser"), undefined, "B has no built-in browser");
-  await act(async () => row("Keep running with its window closed").props.onToggle(true));
+  await act(async () => row("Keep running when the window is closed").props.onToggle(true));
   await act(async () => row("Computer use on this computer").props.onToggle(false));
   assert.deepEqual(calls, [
     ["b", "setPreferences", { background: { keepRunning: true, runAtStartup: true } }],

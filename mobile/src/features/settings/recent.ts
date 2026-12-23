@@ -6,7 +6,7 @@ const labels = {
   appearance: {
     mode: "Mode", lightTheme: "Light theme", darkTheme: "Dark theme", themePicked: "Theme", accentTheme: "Accent",
     backdrop: "Backdrop", thinkingStyle: "Thinking style", textSize: "Text size", textSizePicked: "Text size",
-    font: "Font", fontPicked: "Font", controlSize: "Controls", haptics: "Haptics", avatarAnimations: "Avatar animations",
+    font: "Font", fontPicked: "Font", controlSize: "Controls", haptics: "Haptics", avatarAnimations: "Animations",
     agentMessages: "Bot replies", agentBubbleColor: "Bubble color",
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {

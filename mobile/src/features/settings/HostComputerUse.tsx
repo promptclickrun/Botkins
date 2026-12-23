@@ -60,7 +60,6 @@ export function HostComputerUse({ serverId, name, open }: { serverId: string; na
       <Group>
         <Row title="Mode" value={MODE_LABELS[mode]} subtitle={MODE_HELP[mode]} subtitleLines={3} />
         <Row
-         
           title={LIVE_TITLE}
           titleLines={2}
           subtitle={!on && blocker ? blocker : LIVE_HELP}
@@ -71,7 +70,6 @@ export function HostComputerUse({ serverId, name, open }: { serverId: string; na
         />
         {!on && blocker.includes("Decision") && open && <Row title="Choose a Decision model" chevron disabled={!online} onPress={() => open("decision")} />}
         <Row
-         
           title={MODEL_TITLE}
           titleLines={2}
           subtitle={model ? [shown.label, unavailable ? MODEL_UNAVAILABLE : computerTransport(shown.model)].filter(Boolean).join(" · ") : MODEL_INHERIT}

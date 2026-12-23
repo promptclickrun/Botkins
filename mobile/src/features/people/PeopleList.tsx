@@ -25,7 +25,7 @@ function groupItems(items: PersonSummary[]) {
   const occasional = people.filter((i) => i.closenessTier === "Occasional");
   if (close.length) sections.push({ key: "close", title: "Close", items: close });
   if (regular.length) sections.push({ key: "regular", title: "Regular", items: regular });
-  if (occasional.length) sections.push({ key: "occasional", title: "Now and then", items: occasional });
+  if (occasional.length) sections.push({ key: "occasional", title: "Occasional", items: occasional });
   if (groups.length) sections.push({ key: "groups", title: "Groups", items: groups });
   return sections;
 }

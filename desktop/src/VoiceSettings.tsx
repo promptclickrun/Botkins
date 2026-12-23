@@ -305,6 +305,8 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
   const [editingBotId, setEditingBotId] = useState<string | null>(null);
   // Choosing a voice by vibe, and the bots with a voice of their own, are each one step in, like Local models.
   const [view, setView] = useState<"" | "vibe" | "bots">("");
+  // The row that opened it has the keyboard again on the way back.
+  const [left, setLeft] = useState<"" | "vibe" | "bots">("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [keysFocus, setKeysFocus] = useState<VoiceKeyProvider | null>(null);
   const [engineNotice, setEngineNotice] = useState("");
@@ -418,7 +420,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     return (
       <div className="int-section voice-settings" {...stopCancel}>
         <div className="voice-detail-head">
-          <button type="button" className="set-link voice-back" onClick={() => setEditingBotId(null)}>
+          <button type="button" className="set-link voice-back" autoFocus onClick={() => setEditingBotId(null)}>
             <ArrowLeft size={15} aria-hidden="true" /> Bot voices
           </button>
           <h2>{editingBot.name}</h2>
@@ -592,7 +594,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     return (
       <div className="int-section voice-settings" {...stopCancel}>
         <div className="voice-detail-head">
-          <button type="button" className="set-link voice-back" onClick={() => setView("")}>
+          <button type="button" className="set-link voice-back" autoFocus onClick={() => { setLeft(view); setView(""); }}>
             <ArrowLeft size={15} aria-hidden="true" /> Voice
           </button>
           <h2>{view === "vibe" ? "Find a voice by vibe" : "Bot voices"}</h2>
@@ -662,6 +664,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         {activeVoiceList.length > 0 && s.tts.provider !== "azure" ? (
           <Pick label="Voice" value={s.tts.voice ?? ""} options={activeVoiceList} change={(voice) => void change({ tts: { voice } }).catch(() => {})} />
         ) : <ValueRow label="Voice" value={s.tts.voice || TTS.find((item) => item.id === s.tts.provider)?.name} />}
+        {tts.error && !advancedOpen && <p className="set-status error-text voice-inline" role="alert">{tts.error}</p>}
         <Row label="Speed" help={s.tts.provider === "gemini" ? "Gemini reads at its own speed." : undefined}>
           {(id, describedBy) => (
             <span className="voice-speed">
@@ -671,7 +674,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
           )}
         </Row>
         {hasVibes && (
-          <button type="button" className="set-row set-row-link" onClick={() => setView("vibe")}>
+          <button type="button" className="set-row set-row-link" autoFocus={left === "vibe"} onClick={() => setView("vibe")}>
             <span className="set-label"><span>Find a voice by vibe</span></span>
             <ChevronRight size={16} aria-hidden="true" />
           </button>
@@ -844,7 +847,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
       {(state.bots.length > 0 || !mac) && (
         <Group>
           {!mac && <ValueRow label="Hold key to dictate anywhere" value="Mac only" />}
-          {state.bots.length > 0 && <button type="button" className="set-row set-row-link" onClick={() => setView("bots")}>
+          {state.bots.length > 0 && <button type="button" className="set-row set-row-link" autoFocus={left === "bots"} onClick={() => setView("bots")}>
             <span className="set-label"><span>Bot voices</span></span>
             <span className="set-value">{customBots.length ? customBots.length + " custom" : "All the same"}</span>
             <ChevronRight size={16} aria-hidden="true" />
@@ -995,7 +998,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
 
           {s.providers.local.available && (
             <Group title="Local models">
-              <button type="button" className="voice-feature-row" onClick={() => setShowLocalModels(true)}>
+              <button type="button" className="voice-feature-row" onClick={() => { setLeft(""); setShowLocalModels(true); }}>
                 <span className="voice-feature-icon" aria-hidden="true"><Cpu size={17} /></span>
                 <span className="voice-feature-copy">
                   <strong>Manage local voice models</strong>

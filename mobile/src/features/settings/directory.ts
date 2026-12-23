@@ -57,7 +57,7 @@ export function directory(a: Access): Section[] {
   intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli", a.agents);
   intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   const you = group("You");
-  you("appearance", "Appearance", "/settings/appearance", "app icon logo home screen black white theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations accessibility vibration haptics bubbles");
+  you("appearance", "Appearance", "/settings/appearance", "app icon logo home screen black white theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations avatar accessibility vibration haptics bubbles");
   you("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project new message typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
   you("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
   you("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);

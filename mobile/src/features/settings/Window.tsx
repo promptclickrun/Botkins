@@ -123,7 +123,8 @@ export default function Window() {
             value={look.agentMessages === "bubbles" ? "bubbles" : "canvas"}
             onChange={(agentMessages) => setLook({ agentMessages })}
           />
-          {look.agentBubble !== undefined && (
+          {/* A plain reply has no bubble to color. */}
+          {look.agentMessages === "bubbles" && look.agentBubble !== undefined && (
             <Group>
               <Row
                 title="Use the theme's color"

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronRight, Plus, Store } from "lucide-react";
 import { useAsk } from "./Pages";
-import { assignmentPrompt, clearPrompt, currentPersonality, personalityCredit, personalityPanel, removePrompt, type PersonalityDraft } from "./shared/personalities";
+import { assignmentPrompt, clearPrompt, personalityCredit, personalityInUse, personalityPanel, removePrompt, type PersonalityDraft } from "./shared/personalities";
 import type { Bot, PersonalityAction } from "./types";
 import "./personalities.css";
 
@@ -63,7 +63,7 @@ function PersonalityList({ bot, market, quick, copy, slot, refreshed, onEditing,
   return <>
     {dialogs.node}
     {bot && !market && library && slot && createPortal(<>
-      <span>Using {currentPersonality(library)}</span>
+      <span>{personalityInUse(library)}</span>
       {library.current && !draft && <button type="button" className="set-button" disabled={saving} onClick={() => void change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))}>Clear…</button>}
     </>, slot)}
     {error && <p role="alert" className="set-status error-text">{error} <button type="button" className="set-link" onClick={() => void panel.load()}>Reload</button></p>}
@@ -98,7 +98,7 @@ function PersonalityList({ bot, market, quick, copy, slot, refreshed, onEditing,
         <div className="set-actions">
           {saved && <>
             <button type="button" className="set-button" disabled={saving} onClick={() => setDraft({ id: saved.id, revision: saved.revision, name: saved.name, text: saved.text })}>Edit</button>
-            <button type="button" className="set-button danger" disabled={saving} onClick={() => void change({ op: "remove", id: saved.id, revision: saved.revision }, "Removed from your library.", removePrompt(saved.name))}>Remove</button>
+            <button type="button" className="set-button danger" disabled={saving} onClick={() => void change({ op: "remove", id: saved.id, revision: saved.revision }, "Removed from your library.", removePrompt(saved.name))}>Remove…</button>
           </>}
           {preview && <button type="button" className="set-button" disabled={saving} onClick={() => void change({ op: "install", token: preview.token }, "Saved to your library.")}>Save to library</button>}
           {bot && <button type="button" className="set-button primary" disabled={saving || (!!saved && saved.id === library?.activeId)} onClick={useForBot}>

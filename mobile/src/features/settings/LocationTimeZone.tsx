@@ -116,7 +116,7 @@ export default function LocationTimeZonePicker() {
           )}
         </Group>
         {!query.trim() && allZones.length > matches.length && (
-          <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
             Search to see all {allZones.length}.
           </T>
         )}

@@ -352,7 +352,7 @@ export function BackgroundSettings({ settings, change, fail }: Props) {
     <Group title="Background">
       <SwitchRow
         label="Keep running when the window is closed"
-        help={"Stays in the " + (mac ? "menu bar" : "system tray") + " for routines and phone links."}
+        help={"Stays in the " + (mac ? "menu bar" : "system tray") + " for flows and phone links."}
         checked={background.keepRunning}
         onChange={(on) => set({ keepRunning: on })}
       />
@@ -1241,7 +1241,7 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
               />
             )}
           </Row>
-          {instructions !== settings.clarificationInstructions && <div className="set-actions">
+          {instructions.trim() !== settings.clarificationInstructions && <div className="set-actions">
             <button type="submit" className="set-button">Save instructions</button>
           </div>}
         </div>

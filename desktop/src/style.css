@@ -865,12 +865,6 @@ article.user a {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
-.bubble-preview {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0 12px;
-  background: var(--canvas);
-}
 .preference-section .secondary {
   justify-self: start;
 }
