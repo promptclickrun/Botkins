@@ -252,6 +252,8 @@ test("the bot's color stays readable in every theme, light and dark, for the kit
     const colors = dark ? theme.dark : theme.light;
     const said = `${face.fill} ${theme.id} ${dark ? "dark" : "light"}`;
     assert.ok(contrast(chat.onBubble, chat.bubble) >= 4.5, "bubble " + said);
+    assert.ok(contrast(chat.onSend, chat.send) >= 4.5, "Send " + said);
+    if (!dark) assert.equal(chat.onSend, "#ffffff", "a white icon in light");
     assert.ok(contrast(colors.ink, chat.top) >= 7, "ink at the top " + said);
     const under = mix(chat.canvas, face.fill, (dark ? GLOW.dark : GLOW.light)[1]);
     for (const bg of [chat.canvas, under]) assert.ok(contrast(colors.muted, bg) >= 4.4, "quiet text " + said);

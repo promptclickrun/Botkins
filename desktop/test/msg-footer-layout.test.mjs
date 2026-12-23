@@ -81,7 +81,7 @@ test("background counts follow the originating run, prefer worker state, and nev
   assert.match(line({run:origin, jobs:jobs('waiting')}), /1 still running/);
   const notice = status => renderToStaticMarkup(React.createElement(mod.WorkNotices, {jobs:jobs(status), open() {}}));
   assert.equal((notice('waiting').match(/needs you/g) ?? []).length, 1);
-  assert.equal((notice('failed').match(/Glory failed/g) ?? []).length, 1);
+  assert.equal(notice('failed'), '', 'a failed helper stays inside the activity');
   assert.equal(notice('done'), '');
 });
 

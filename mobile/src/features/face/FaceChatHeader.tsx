@@ -27,7 +27,7 @@ import { faceChatColors, GLOW } from "./faceChat";
 import { FlightTarget } from "./FaceFlight";
 import { menuPanel } from "./FaceMenu";
 import { openFaceProfile } from "@/features/face/layout/beside";
-import { FACE_TOUCH as SIDE, useFaceType } from "./tokens";
+import { FACE_TOUCH as SIDE, useFaceType, useMoreContrast } from "./tokens";
 
 /** What a name keeps beside its face before the chat's work takes room in the row. */
 const NAME = 104;
@@ -49,7 +49,8 @@ export function FaceChatPage({ bot, bleed, children }: { bot?: Bot; /** The safe
   const { colors, dark } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const face = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
-  const accent = useMemo(() => (face ? faceChatColors(face, dark) : null), [face, dark]);
+  const contrast = useMoreContrast();
+  const accent = useMemo(() => (face ? faceChatColors(face, dark, contrast) : null), [face, dark, contrast]);
   const [top, edge] = dark ? GLOW.dark : GLOW.light;
   return (
     <ChatAccent.Provider value={accent}>

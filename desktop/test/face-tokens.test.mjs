@@ -60,6 +60,16 @@ for (const dark of [false, true]) for (const more of [false, true]) {
   });
 }
 
+test("Send is a darker shade of the bot's color with a white icon in light, a lighter one with a dark icon in dark", () => {
+  for (const [name, colors] of looks) for (const more of [false, true]) {
+    const light = faceRoles(colors, { dark: false, contrast: more }), dark = faceRoles(colors, { dark: true, contrast: more });
+    assert.equal(light.onSend, "#ffffff", name);
+    assert.ok(contrast(light.send, "#000000") < contrast(colors.fill, "#000000"), name + " is darker");
+    assert.ok(contrast(dark.send, "#000000") > contrast(colors.fill, "#000000"), name + " is lighter");
+    assert.ok(contrast(dark.onSend, "#ffffff") > 7, name + " has a dark icon");
+  }
+});
+
 test("text on glass holds over the worst backdrop, and glass turns solid when asked", () => {
   for (const [name, colors] of looks) for (const dark of [false, true]) {
     const roles = faceRoles(colors, { dark });

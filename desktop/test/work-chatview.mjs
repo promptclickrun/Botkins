@@ -215,7 +215,7 @@ try {
     swatch.remove(); return matches && el.clientHeight >= 44;
   })).toBe(true);
   await publish('failed');
-  await expect(column.locator('.work-notice')).toHaveText('Glory failed');
+  await expect(column.locator('.work-notice'), 'a failed helper stays inside the activity').toHaveCount(0);
   await expect(live).not.toContainText('Glory');
   await publish('stopped');
   await expect(column.locator('.work-story-line').last()).toHaveText('Stopped · 1 event · 3s');

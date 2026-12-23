@@ -141,8 +141,8 @@ export function badgeColors(theme: Pick<Theme, "colors" | "themeId">): { backgro
 export const VeiledChat = createContext(false);
 const veiledThemes = new WeakMap<Theme, Theme>();
 
-/** A Face chat's own colors (src/features/face): the bot's wash and the person's bubble. `top` is the wash at the screen's top edge. */
-export type ChatAccentColors = Pick<Colors, "canvas" | "bubble" | "onBubble"> & { top: string };
+/** A Face chat's own colors (src/features/face): the bot's wash, the person's bubble and Send. `top` is the wash at the screen's top edge. */
+export type ChatAccentColors = Pick<Colors, "canvas" | "bubble" | "onBubble"> & { top: string; send: string; onSend: string };
 export const ChatAccent = createContext<ChatAccentColors | null>(null);
 const accentedThemes = new WeakMap<ChatAccentColors, WeakMap<Theme, Theme>>();
 function accented(theme: Theme, chat: ChatAccentColors): Theme {
@@ -178,6 +178,13 @@ export function useTheme(): Theme {
     veiledThemes.set(theme, shown);
   }
   return chat ? accented(shown, chat) : shown;
+}
+
+/** Send's circle and icon: the bot's color in its chat, the theme's action color anywhere else. */
+export function useSendColors(): { send: string; onSend: string } {
+  const chat = useContext(ChatAccent);
+  const { colors } = useTheme();
+  return chat ?? { send: colors.primary, onSend: colors.onPrimary };
 }
 
 /** The type scale at the person's text size. */

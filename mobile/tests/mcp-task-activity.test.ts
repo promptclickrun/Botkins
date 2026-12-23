@@ -26,7 +26,7 @@ test('Activity and worker details confirm an MCP stop before sending its local I
     'expo-router': {}, '@/features/bots/BotActivityItem': {}, '@/features/bots/botSettingsGroups': {}, '@/features/bots/FaceScroll': {}, '@/features/bots/OldLink': {},
     '@/features/chat/navigate': {}, '@/features/chat/ActivityWidgets': {}, '@/features/chat/activityModel': {}, '@/state/time': {},
     '@/features/chat/childWork': work, '@/features/chat/useElapsedClock': clock, '@/features/chat/workers': workers, './bits': {}, './notifyTargets': {} });
-  const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, './CrewCard': crew, './workers': workers, './feedModel': feedModel,
+  const { default: WorkerThread } = phoneModule('../src/features/chat/WorkerThread', { ...base, '@/data/botLook': { colorOf: () => '#888888', lookOf: () => ({ head: 'clover', palette: 'original' }) }, '@/features/face/tokens': { useMoreContrast: () => false }, './CrewCard': crew, './workers': workers, './feedModel': feedModel,
     './childWork': work, './navigate': {}, './RequestPanel': {}, './RunActivity': {}, './WorkerChatRows': {}, 'lucide-react-native': { ChevronDown: 'Down', ChevronLeft: 'Back', Wrench: 'Wrench' },
     'expo-router': { router: {}, useLocalSearchParams: () => row }, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     'react-native-keyboard-controller': { KeyboardStickyView: 'Sticky', useKeyboardState: () => 0 }, '@react-native-menu/menu': { MenuView: 'Menu' }, '@/state/unified': { hostOfId: () => 'host' },

@@ -120,6 +120,7 @@ function loadComposer(overrides: {
     "@/state/store": { showToast: () => {} },
     "@/link/pr-reference": { draftPulls: () => [] },
     "@/ui/LinkHold": { MessageLink: { _currentValue: () => {}, Provider: "Provider", Consumer: "Consumer", $$typeof: Symbol.for("react.context") } },
+    "@/ui/theme": { useSendColors: () => ({ send: "#7a1f45", onSend: "#ffffff" }) },
     "@/ui": {
       brand: { cream: "#FFF8EA" },
       Chip: "Chip",
