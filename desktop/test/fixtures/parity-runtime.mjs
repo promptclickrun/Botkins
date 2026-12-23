@@ -89,9 +89,10 @@ async function bounded(promise, ms, label) {
 
 function stream(response, sequence, decision) {
   const id = "parity-" + sequence;
-  const call = typeof decision.name === "string";
-  const delta = call ? { ...(decision.text && { content: decision.text }), tool_calls: [{ index: 0, id: "call_" + id, type: "function",
-    function: { name: decision.name, arguments: JSON.stringify(decision.arguments) } }] } : { content: decision.text };
+  const calls = decision.calls ?? (typeof decision.name === "string" ? [decision] : []);
+  const call = calls.length > 0;
+  const delta = call ? { ...(decision.text && { content: decision.text }), tool_calls: calls.map((c, index) => ({ index, id: "call_" + id + (index ? "-" + index : ""), type: "function",
+    function: { name: c.name, arguments: JSON.stringify(c.arguments) } })) } : { content: decision.text };
   const chunk = (delta, finish_reason, extra) => "data: " + JSON.stringify({
     id, object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }], ...extra,
   }) + "\n\n";
@@ -106,7 +107,8 @@ function stream(response, sequence, decision) {
  * turn(prompt, decide) resolves to { text, run, requests } or throws on a failed turn/decision.
  * decide sees EVERY inference request: { model, messages, tools: [{ name, parameters, description }], body }.
  * `body` is the complete incoming Chat Completions payload; names and tool call IDs are unchanged.
- * Return { name, arguments: {...} } (with `text` to say something before the call) or { text }. ctx.requests spans all turns; result.requests only this turn.
+ * Return { name, arguments: {...} } (with `text` to say something before the call) or { text }. ctx.background can also
+ * return { calls: [{ name, arguments }, ...] } for calls that run side by side. ctx.requests spans all turns; result.requests only this turn.
  * options.mainEngine: ({ dataDir, bridge, env }) => the default Botkins engine.
  */
 export async function withRuntime(harness, callback, { additionalHarnesses = [], mainEngine = null } = {}) {
