@@ -114,6 +114,8 @@ export type ModelInfo = {
   /** A service inside the provider, when it holds several (OpenCode's "Anthropic", "Google"). */
   group?: string;
   description?: string;
+  /** A listing Botkins adds that this account's access to hasn't been checked. */
+  supplemental?: boolean;
   recommended?: boolean;
   /** The thinking levels the model takes, lowest first. Empty when the provider manages thinking. */
   efforts: string[];
@@ -2255,7 +2257,7 @@ export type Appearance = {
   textSize?: "small" | "default" | "large" | "larger";
   /** Backdrop behind Liquid Glass surfaces, on computers that support it. */
   backdrop?: "clean" | "mesh" | "botkins" | "grid";
-  thinkingStyle?: "coast" | "current" | "orbit";
+  thinkingStyle?: "bands" | "peek" | "crew" | "juggle" | "melt" | "coast" | "current" | "orbit";
   /** Missing on older computers means the desktop's usual default: on. */
   avatarAnimations?: boolean;
 };

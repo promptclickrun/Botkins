@@ -511,13 +511,13 @@ const HALVES: { id: Mode; name: string }[] = [
   { id: "dark", name: "Dark mode" },
 ];
 
-export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & { bot?: Bot }) {
+export function ThinkingStyleSettings({ settings, change, fail }: Props) {
   const [effort, setEffort] = useState("medium");
   const style = thinkingStyleOf(settings.appearance?.thinkingStyle);
   return <Group title="Scene" footer="Move the slider to preview it. This doesn't change how much your model thinks.">
     <div className="set-row stacked ts-preview">
       <Choices label="Thinking style" options={thinkingStyles} value={style} onChange={(thinkingStyle) => void change({ appearance: { thinkingStyle } }).catch(fail)} />
-      <ThinkingSlider preview={style} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} bot={bot} />
+      <ThinkingSlider preview={style} note="" label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} />
     </div>
   </Group>;
 }

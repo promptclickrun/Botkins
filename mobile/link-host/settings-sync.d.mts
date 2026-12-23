@@ -4,7 +4,8 @@ export const AVATAR_MODEL_CAP: "avatar-generation-v2";
 export function requiresAvatarCapability(method: string, args: readonly unknown[]): boolean;
 export function requiresComputerUseModelCapability(method: string, args: readonly unknown[]): boolean;
 export function isComputerUseSettingsCall(method: string, args: readonly unknown[]): boolean;
-export const THINKING_STYLES: readonly ["coast", "current", "orbit"];
+export const THINKING_STYLES: readonly ["bands", "peek", "crew", "juggle", "melt"];
+export const OLD_THINKING_STYLES: readonly ["coast", "current", "orbit"];
 
 export type SyncedChatDisplay = {
   steps: "open" | "folded" | "failed";

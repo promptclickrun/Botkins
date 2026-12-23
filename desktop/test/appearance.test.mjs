@@ -12,15 +12,24 @@ import { Workspace } from "./starter.mjs";
 
 const catalog = JSON.parse(readFileSync(new URL("../desktop/themes.json", import.meta.url), "utf8"));
 const theme = (id) => catalog.themes.find((t) => t.id === id);
-const usual = { theme: "system", colorTheme: "ink", themePicked: false, darkColorTheme: null, backdrop: "clean", thinkingStyle: "coast", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "theme", agentMessages: "canvas", agentBubble: "theme", avatarAnimations: true, lightBackground: "cream", darkBackground: "charcoal" };
+const usual = { theme: "system", colorTheme: "ink", themePicked: false, darkColorTheme: null, backdrop: "clean", thinkingStyle: "bands", contrast: 0, textSize: "default", font: "system", fontPicked: false, bubble: "theme", agentMessages: "canvas", agentBubble: "theme", avatarAnimations: true, lightBackground: "cream", darkBackground: "charcoal" };
 
 test("the thinking style survives other appearance edits and rejects unknown scenes on write", () => {
-  assert.equal(appearanceField({ thinkingStyle: "flux" }).thinkingStyle, "coast");
-  for (const thinkingStyle of ["current", "orbit", "coast"]) {
+  assert.equal(appearanceField({ thinkingStyle: "flux" }).thinkingStyle, "bands");
+  for (const thinkingStyle of ["peek", "crew", "juggle", "melt", "bands"]) {
     const settings = changeSettings(defaultSettings, { appearance: { thinkingStyle } });
     assert.equal(changeSettings(settings, { appearance: { backdrop: "mesh" } }).appearance.thinkingStyle, thinkingStyle);
   }
   assert.throws(() => changeSettings(defaultSettings, { appearance: { thinkingStyle: "flux" } }), /Invalid appearance/);
+});
+
+test("a saved Coast, Current or Orbit is Bands, and an older app that sends one changes nothing", () => {
+  for (const thinkingStyle of ["coast", "current", "orbit"]) {
+    assert.equal(appearanceField({ thinkingStyle }).thinkingStyle, "bands");
+    const chosen = changeSettings(defaultSettings, { appearance: { thinkingStyle: "melt" } });
+    const next = changeSettings(chosen, { appearance: { thinkingStyle, backdrop: "mesh" } });
+    assert.deepEqual([next.appearance.thinkingStyle, next.appearance.backdrop], ["melt", "mesh"]);
+  }
 });
 
 test("the themes are Botkins, the six named after the kit's palettes, Paper and Ink; Ink is what a new person sees", () => {

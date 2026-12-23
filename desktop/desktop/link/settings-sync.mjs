@@ -16,7 +16,9 @@ export const AVATAR_MODEL_CAP = "avatar-generation-v2";
 export function requiresAvatarCapability(method, args) {
   return (method === "setModel" && args[0] === "avatar") || (method === "avatars.generate" && Object.hasOwn(args[0] ?? {}, "refine"));
 }
-export const THINKING_STYLES = ["coast", "current", "orbit"];
+export const THINKING_STYLES = ["bands", "peek", "crew", "juggle", "melt"];
+/** The styles before these. A saved one becomes Bands; one an older app sends is accepted and left alone. */
+export const OLD_THINKING_STYLES = ["coast", "current", "orbit"];
 
 function patchesComputerUse(method, args, key) {
   const patch = args[0];
@@ -477,8 +479,9 @@ export function hostAppearanceToMobilePrefs(appearance) {
   if (typeof appearance.backdrop === "string" && ["clean", "mesh", "botkins", "grid"].includes(appearance.backdrop)) {
     patch.backdrop = appearance.backdrop;
   }
-  if (appearance.thinkingStyle !== undefined) {
-    patch.thinkingStyle = THINKING_STYLES.includes(appearance.thinkingStyle) ? appearance.thinkingStyle : "coast";
+  // An older computer still holds an old style: the phone keeps its own pick.
+  if (THINKING_STYLES.includes(appearance.thinkingStyle)) {
+    patch.thinkingStyle = appearance.thinkingStyle;
   }
   if (typeof appearance.font === "string" && appearance.font) {
     patch.font = appearance.font;
