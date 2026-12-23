@@ -9,6 +9,7 @@ export type UpdateMessage = {
   text?: string;
   time?: number;
   automatic?: boolean;
+  taskCardId?: string;
   interim?: boolean;
   from?: { kind?: string; botId?: string; name?: string };
   handoffFrom?: { botId?: string; name?: string };
@@ -69,6 +70,9 @@ export function needsPerson(message: UpdateMessage): boolean {
   return !!message.a2uiSurfaces?.length && ASKS.test(JSON.stringify(message.a2uiSurfaces));
 }
 
+/** The person's own words: the computer also writes task briefs, reviews and prompts in their place. */
+const byPerson = (m: UpdateMessage) => m.role === "user" && !m.from && !m.handoffFrom && !m.automatic && !m.taskUpdate && !m.taskResult && !m.taskCardId;
+
 /** The computer keeps how far the updates were seen; without it they stay in the conversation. */
 export const CHAT_UPDATES_CAP = "chat-updates-v1";
 
@@ -77,7 +81,7 @@ type TuckChat = { main?: boolean; topicChannel?: unknown; projectChat?: boolean;
 /** A chat whose updates are kept out of the conversation: one the person uses, not a routine's own log or two bots talking. */
 export const tucksUpdates = (chat: TuckChat | undefined, messages: readonly UpdateMessage[], from: number): boolean =>
   !!chat && !chat.schedules?.some((entry) => entry.routine) &&
-  (!!(chat.main || chat.topicChannel || chat.projectChat) || from > 0 || messages.some((m) => m.role === "user" && !m.from && !m.automatic && !m.taskUpdate));
+  (!!(chat.main || chat.topicChannel || chat.projectChat) || from > 0 || messages.some(byPerson));
 
 /** Kept out of the conversation. What opened a chat stays in it: it is what the chat is about. */
 export const isTucked = (message: UpdateMessage, index: number): boolean => index > 0 && !needsPerson(message) && !!updateOf(message);
@@ -103,7 +107,7 @@ export type ChatUpdates<M> = {
  * person last wrote counts as seen, so an old chat doesn't open with a pile.
  */
 export function chatUpdates<M extends UpdateMessage>(messages: readonly M[], from: number, seenAt: number | undefined, nameOf?: NameOf): ChatUpdates<M> {
-  const asked = messages.reduce((last, m) => (m.role === "user" && !m.from && !m.automatic && !m.taskUpdate ? Math.max(last, m.time ?? 0) : last), 0);
+  const asked = messages.reduce((last, m) => (byPerson(m) ? Math.max(last, m.time ?? 0) : last), 0);
   const since = seenAt ?? asked;
   const all: Listed<M>[] = [];
   const waiting: Listed<M>[] = [];

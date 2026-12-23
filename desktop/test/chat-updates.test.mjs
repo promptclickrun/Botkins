@@ -37,6 +37,7 @@ test("which chats keep updates out: the person's, not a routine's log or two bot
   assert.equal(tucksUpdates({ main: true }, two, 0), true);
   assert.equal(tucksUpdates({}, two, 0), false, "nobody wrote here");
   assert.equal(tucksUpdates({}, [mine, fromBot], 0), true);
+  assert.equal(tucksUpdates({}, [{ role: "user", text: "Review this", taskCardId: "t" }, { role: "user", text: "Done", taskResult: {} }, fromBot], 0), false, "what the computer wrote for the person");
   assert.equal(tucksUpdates({ main: true, schedules: [{ routine: true }] }, [mine], 0), false);
   assert.equal(tucksUpdates(undefined, [mine], 0), false);
 });
