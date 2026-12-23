@@ -226,6 +226,9 @@ function normalizeRole(role) {
   return typeof role === "string" ? role.trim().toLowerCase().replace(/\s+/g, " ") : "";
 }
 
+/** What two controls that are alike have in common: the role, whether it is a secure field, the app's own name and the label. */
+const kindOf = (node) => JSON.stringify([normalizeRole(node.role), node.secure, node.id, node.secure ? undefined : node.title]);
+
 const LABEL_FLAGS = /^(?:\s*(?:not_|is_|has_)?(?:focused|keyboard_focus|secure|password|enabled|disabled|checked|selected)\s*(?:=\s*(?:true|false))?\s*[,;]?)+$/i;
 /** What is written in parentheses right after a role: the control's label, or undefined for what earlier drivers have there, such as `(value="5", focused)`. */
 function labelOf(meta) {
@@ -1009,6 +1012,8 @@ export class ComputerUse {
     const snapshotId = typeof data?.snapshot_id === "string" && data.snapshot_id.trim() ? data.snapshot_id.trim() : undefined;
     const uiTreeRevision = Number.isInteger(data?.ui_tree_revision) ? data.ui_tree_revision : undefined;
     const nodes = collectNodes(data);
+    const kinds = new Map();
+    if (publicRead) for (const node of nodes) kinds.set(kindOf(node), (kinds.get(kindOf(node)) ?? 0) + 1);
     let sawSecureFocus = false;
     let sawNonSecureFocus = false;
     for (const node of nodes) {
@@ -1016,7 +1021,7 @@ export class ComputerUse {
       if (publicRead) {
         this.#observed.delete(key);
         this.#observed.set(key, { secure: node.secure, role: node.role, title: node.secure ? undefined : node.title,
-          id: node.id, among: nodes.length, app, windowTitle, windowId: resolvedWindowId });
+          id: node.id, among: nodes.length, only: kinds.get(kindOf(node)) === 1, app, windowTitle, windowId: resolvedWindowId });
         if (this.#observed.size > MAX_TRACKED_TOKENS) this.#observed.delete(this.#observed.keys().next().value);
       }
       if (node.focused) {
@@ -1047,12 +1052,12 @@ export class ComputerUse {
     // A driver whose tokens are the controls' own names one control with each.
     if (!match) return here;
     // Neither an unchanged index nor an unchanged revision proves identity. Its label or the app's own name for it does, when no
-    // other has the same: then it is found where it is now. (The first digit in a calculator takes a line away and moves every key
-    // by one.) One of several that are alike, such as the "Delete" of each row of a list, and one without a name, can only be where
-    // it was, among as many as there were.
+    // other had the same as it was seen and none has it now: then it is found where it is now. (The first digit in a calculator takes
+    // a line away and moves every key by one.) One that had others like it, such as the "Delete" of each row of a list, and one
+    // without a name, can only be where it was, among as many as there were: the one "Delete" that is left may be another row's.
     const named = !!cached.id || (!cached.secure && !!cached.title?.trim());
     const alike = fresh.nodes.filter(same);
-    if (alike.length === 1 && named) return alike[0];
+    if (alike.length === 1 && named && cached.only) return alike[0];
     return cached.among === fresh.nodes.length ? here : null;
   }
 
@@ -1194,7 +1199,8 @@ export class ComputerUse {
       app: fresh.app, windowTitle: fresh.windowTitle, step, generation: this.#generation.signal,
       focused: validated.element_token ? undefined : fresh.resolvedToken,
       meta: fresh.target && { app: fresh.app, windowId: fresh.windowId, role: fresh.target.role,
-        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title, id: fresh.target.id, among: fresh.nodes.length },
+        secure: fresh.target.secure, title: fresh.target.secure ? undefined : fresh.target.title, id: fresh.target.id, among: fresh.nodes.length,
+        only: fresh.nodes.filter((node) => kindOf(node) === kindOf(fresh.target)).length === 1 },
     };
     return validated;
   }

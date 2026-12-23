@@ -30,7 +30,7 @@ const bundle = await build({
     b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export const BotAvatar = null, useAsk = null, Backdrop = null, BackdropPreview = null, RichText = null;" }));
   } }],
 });
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || chromium.executablePath() });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || process.env.CHROMIUM || chromium.executablePath() });
 try {
   const page = await browser.newPage({ reducedMotion: "reduce", viewport: {width: 320, height: 640} });
   page.on("pageerror", error => console.error(error));

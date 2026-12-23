@@ -64,6 +64,12 @@ test("a host that is already built is staged as it is, and nothing is built", ()
     for (const beside of ["bk-exec", "botkins"]) writeFileSync(join(dir, beside), "#!" + beside);
     let built = false;
     const target = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "host"), env: { BOTKINS_HOST_BIN: source }, build: () => (built = true), log() {} });
+    // One name for several targets, as a release packages them.
+    const several = join(dir, "x86_64-unknown-linux-gnu");
+    mkdirSync(several, { recursive: true });
+    for (const name of ["botkins-host", "bk-exec", "botkins"]) writeFileSync(join(several, name), "for x64: " + name);
+    const chosen = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "x64"), env: { BOTKINS_HOST_BIN: join(dir, "{triple}", "botkins-host") }, build: () => (built = true), log() {} });
+    assert.equal(readFileSync(chosen, "utf8"), "for x64: botkins-host");
     assert.equal(built, false);
     assert.equal(target, join(dir, "out", "host", "botkins-host"));
     assert.equal(readFileSync(target, "utf8"), "#!host");

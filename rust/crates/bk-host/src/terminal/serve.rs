@@ -116,13 +116,37 @@ impl Service {
     pub(super) async fn set_config(&self, next: Value) -> Result<()> {
         let before = self.config();
         let saved = self.save(&next)?;
-        let Some(assembly) = self.assembly.get().and_then(Weak::upgrade) else { return Ok(()) };
+        self.agree(&before, &saved).await;
+        Ok(())
+    }
+
+    /// Switches one setting on or off for whoever asked the running host (a phone). It is saved when
+    /// this returns; what runs agrees with it soon after.
+    pub(super) fn choose(self: &Arc<Self>, key: &'static str, on: bool) {
+        let before = self.config();
+        match with_setting(&before, key, json!(on)).and_then(|next| self.save(&next)) {
+            Ok(saved) => {
+                let this = self.clone();
+                tokio::spawn(async move { this.agree(&before, &saved).await });
+            }
+            Err(error) => self.log.error(&format!("{key}: {}", error.message())),
+        }
+    }
+
+    /// Makes the running host agree with a config that was just saved.
+    async fn agree(&self, before: &Value, saved: &Value) {
+        let Some(assembly) = self.assembly.get().and_then(Weak::upgrade) else { return };
         // `telemetry.enabled: false` stops usage and diagnostics now: what waits is dropped.
         assembly.care.telemetry.recheck();
-        self.apply(&assembly, &saved).await;
-        assembly.linked.profile.config_saved(flag(&before, "link.enabled"), flag(&saved, "link.enabled"));
+        self.apply(&assembly, saved).await;
+        // Preview builds turned on or off (here, by `botkins config`, or from a phone): look again now.
+        if flag(before, "updates.preview") != flag(saved, "updates.preview")
+            && let Some(updates) = &assembly.care.updates
+        {
+            updates.look_again();
+        }
+        assembly.linked.profile.config_saved(flag(before, "link.enabled"), flag(saved, "link.enabled"));
         self.changed();
-        Ok(())
     }
 
     /// Makes the running link agree with the settings. What only a start picks up is left for the next one.
@@ -374,7 +398,7 @@ async fn serve(ctx: RoleContext, options: Options, stop: CancellationToken, path
         addresses,
         announce: Some(!trial && flag(&config, "link.announce")),
     };
-    let updates = HeadlessUpdates::new(&service, &version, paths.root.clone());
+    let updates = HeadlessUpdates::new(&service, &version, paths.root.clone(), paths.data_dir.clone());
     let settings = Arc::downgrade(&service);
     let app = AppParts {
         updater: Some(updates.clone() as Arc<dyn Updater>),

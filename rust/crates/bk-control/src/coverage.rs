@@ -203,6 +203,7 @@ const AUTO: &[(&str, Spec)] = &[
     ("relay.set", Null),
     ("relay.reset", Null),
     ("update.install", Null),
+    ("update.back", Null),
     ("tools.add", ArgField(0, "name")),
     ("tools.edit", ValOr(&["name"], 0)),
     ("tools.remove", ValOr(&["name"], 0)),

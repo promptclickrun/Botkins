@@ -80,6 +80,7 @@ export const NOT_IN_THE_APP = {
   "config.replace": "The desktop app has no config file (`botkins config`). Its settings are in the app's window.",
   "relay.set": "The relay of the desktop app is switched in the app's window (`botkins relay on` and `off` change the terminal host's config file).",
   "update.install": "The desktop app installs its updates from its own window, because the install restarts it.",
+  "update.back": "The desktop app goes back from a preview in its own window (Settings › About), because the install restarts it.",
 };
 
 /**

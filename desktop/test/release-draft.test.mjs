@@ -55,6 +55,18 @@ test("uploads installer and terminal assets and ends by checking the GitHub draf
   assert.ok(names.includes("install.sh"));
   assert.deepEqual(mock.calls.at(-1), [process.execPath, ["scripts/check-release.mjs", version]]);
 });
+test("a preview's draft is a prerelease that can never be the latest", () => {
+  const calls = [];
+  const run = (tool, args) => {
+    calls.push(args);
+    if (args[1] === "list") return "[]";
+    if (args[1] === "view") return JSON.stringify({ isDraft: true, assets: [] });
+    return "";
+  };
+  uploadDraft({ version: "1.2.4-preview.1", names: [], local, run });
+  const create = calls.find((args) => args[1] === "create");
+  assert.ok(create.includes("--prerelease") && create.includes("--latest=false") && create.includes("--draft"));
+});
 test("a missing terminal build stops before a draft is created", () => {
   const mock = fixture();
   const partial = { ...local, paths: new Map(local.paths) };

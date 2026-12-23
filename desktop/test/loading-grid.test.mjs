@@ -54,13 +54,13 @@ test("compact transitions show a decorative Beacon and preserve the status capti
   assert.match(html, /loading-grid-region compact/);
   assert.match(html, /class="cove-beacon" aria-hidden="true"/);
   assert.match(html, />Loading files</);
-  assert.doesNotMatch(html, /cove-cabin/);
+  assert.doesNotMatch(html, /crew-launch/);
 });
 
-test("launch shows Cabin Light instead of the Beacon", () => {
+test("launch shows the three faces instead of the Beacon", () => {
   const html = renderToStaticMarkup(React.createElement(LoadingGrid, { delay: 0, launch: true, label: 'Opening Botkins' }));
   assert.match(html, /aria-label="Opening Botkins"/);
-  assert.match(html, /class="cove-cabin" aria-hidden="true"/);
+  assert.match(html, /class="crew-launch-art" aria-hidden="true"/);
   assert.doesNotMatch(html, /cove-beacon/);
 });
 

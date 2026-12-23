@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bk-base = { path = "../bk-base" }
+bk-care = { path = "../bk-care" }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 libc = "0.2"
 parking_lot = "0.12"

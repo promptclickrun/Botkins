@@ -414,7 +414,7 @@ pub fn remote_methods() -> &'static [&'static str] {
         add(&["setPreferences", "appInfo", "setMyAvatar"]);
         // The computer's own updates ("app-update-v1"). Where a release comes from is fixed on the computer:
         // no call takes a version, an address or a channel (appUpdateArgs).
-        add(&["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto"]);
+        add(&["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate"]);
         // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
         add(&["telemetryStatus", "setTelemetry"]);
         // Bots

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FINGERPRINT, checkFiles, checkInstaller, checkMacManifest, checkRelease, checkSignature, expectedFiles, parseSums, readFolders, readGitHub } from "../scripts/check-release.mjs";
+import { FINGERPRINT, checkFiles, checkInstaller, checkMacManifest, checkRelease, checkSignature, expectedFiles, notedPlatforms, parseSums, readFolders, readGitHub } from "../scripts/check-release.mjs";
 
 const VERSION = "1.4.2";
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -167,4 +167,24 @@ test("a draft on GitHub is found by its tag, with GitHub's own checksums", (t) =
   assert.deepEqual(calls[1].filter((_, index) => calls[1][index - 1] === "--pattern"), ["SHA256SUMS", "SHA256SUMS.asc", "botkins-release.asc", "latest-mac.yml", "install.sh"]);
   assert.deepEqual(checkFiles({ version: VERSION, files: found.files, sums: bytes.get("SHA256SUMS") }), []);
   assert.throws(() => readGitHub("9.9.9", dir, gh), /GitHub has no release v9\.9\.9/);
+});
+
+test("a preview is checked against the platforms its notes name, and a changed file is found", () => {
+  const version = "1.4.3-preview.1";
+  const platforms = notedPlatforms("## Preview\r\nPlatforms: mac-app, terminal-linux-x64, docker\r\nMore.");
+  assert.deepEqual(platforms, ["mac-app", "terminal-linux-x64", "docker"]);
+  const names = expectedFiles(version, platforms).map((file) => file.name);
+  assert.deepEqual(names, ["Botkins-1.4.3-preview.1-arm64-mac.zip", "Botkins-1.4.3-preview.1-arm64-mac.zip.blockmap", "latest-mac.yml", "botkins-terminal-1.4.3-preview.1-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.asc", "botkins-release.asc"]);
+  const bytes = new Map(names.map((name) => [name, "bytes of " + name]));
+  bytes.set("SHA256SUMS", expectedFiles(version, platforms).filter((file) => file.signed).map(({ name }) => sha(bytes.get(name)) + "  " + name).join("\n") + "\n");
+  const files = new Map([...bytes].map(([name, text]) => [name, sha(text)]));
+  const check = (over = {}) => checkFiles({ version, platforms, files, sums: bytes.get("SHA256SUMS"), ...over });
+  assert.deepEqual(check(), []);
+  assert.match(check({ files: new Map([...files, [names[3], sha("tampered")]]) }).join(), /does not match its checksum/);
+  const missing = new Map(files);
+  missing.delete("latest-mac.yml");
+  assert.match(check({ files: missing }).join(), /latest-mac\.yml is missing/);
+  assert.match(check({ files: new Map([...files, ["Botkins-1.4.3-preview.1-win.zip", "x"]]) }).join(), /win\.zip is for windows-app, which the "Platforms:" line does not name/);
+  assert.match(check({ platforms: [] }).join(), /names its platforms on a "Platforms:" line/);
+  assert.match(check({ platforms: ["windows"] }).join(), /names windows\. The names are/);
 });

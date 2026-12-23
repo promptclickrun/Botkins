@@ -194,6 +194,8 @@ export async function startService({ paths, version, trial = false, reach = !tri
       // `telemetry.enabled: false` stops usage and diagnostics now: what waits is dropped and its timer stops.
       runtime.telemetry?.recheck();
       await apply(config);
+      // Preview builds turned on or off (here, by `botkins config`, or from a phone): look again now.
+      if (prior.updates.preview !== config.updates.preview) runtime.updates?.check?.().catch(() => {});
       if (prior.link.enabled !== config.link.enabled) profile.noteLocalLinkSetting(config.link.enabled === true);
       if (config.link.enabled === true && profile.token()) void profile.ensureLocalHost({ existing: !!runtime.workspace.state.bots.length || !!runtime.workspace.state.chats.length || !!runtime.workspace.nodeHost?.enabled }).catch((error) => log.error("Profile local host: " + error.message));
       if (profile.token()) void profile.bindAll().catch((error) => log.error("Profile bind: " + error.message));

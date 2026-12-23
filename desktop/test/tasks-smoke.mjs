@@ -36,7 +36,7 @@ try {
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   }
   await search(page, "Tasks");
-  await expect(page.getByRole("region", { name: "Tasks", exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Work", exact: true }).first()).toBeVisible();
 
   // Add a task to Later through the lane's Add button; it waits there.
   await lane("Later").getByRole("button", { name: "Add" }).click();

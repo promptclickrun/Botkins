@@ -23,6 +23,8 @@ const steady = (text) => {
   const [head, ...rows] = text.split("\n").map((line) => line.split(","));
   return [head, ...rows.map((row) => row.map((cell, at) => (MEASURED.test(head[at] ?? "") && cell !== "" ? "N" : cell)))].join("\n");
 };
+/** 20261222-2254 as minutes. */
+const minute = (text) => Date.parse(text.replace(/(....)(..)(..)-(..)(..)/, "$1-$2-$3T$4:$5Z")) / 60000;
 /** A call that answers an export, as a phone or as the window; kept steady. */
 const exported = async (h, as, method, ...args) => {
   let said;
@@ -32,6 +34,8 @@ const exported = async (h, as, method, ...args) => {
     said = { error: error?.message ?? String(error) };
   }
   if (typeof said.ok?.text === "string") said.ok.text = steady(said.ok.text);
+  // Each host is asked at its own minute. How far back the export goes stays in its name.
+  if (typeof said.ok?.name === "string") said.ok.name = said.ok.name.replace(/(\d{8}-\d{4})-to-(\d{8}-\d{4})/, (_, from, to) => "<" + (minute(to) - minute(from)) + " min>");
   h.keep((as === "window" ? "window " : "") + method, said);
 };
 
@@ -90,7 +94,7 @@ const COMMON = {
   "appInfo\\.ok\\.node$": "Botkins in Rust runs no Node, so it has no Node version to tell",
   "harnesses\\.ok\\[0\\]\\.(description|version)$": "JavaScript shows the legacy Pi's version and an empty description (a class field hides the getter); Rust has the one harness, with its own",
   "(workspaceStats|workspacePrune)\\.ok\\.(bytes|beforeBytes|afterBytes)$": "The size on disk is measured and differs by what each host writes",
-  "hostResources\\.ok\\.metrics\\.load1$": "The load of the computer is measured",
+  "hostResources\\.ok\\.metrics\\.(load1|pressure)$": "The load of the computer is measured, and shared by its processors",
   "bot [^.]*\\.look": "The look of a new bot is picked at random",
 };
 

@@ -2021,6 +2021,7 @@ name = "bk-service"
 version = "0.1.0"
 dependencies = [
  "bk-base",
+ "bk-care",
  "flate2",
  "libc",
  "parking_lot",

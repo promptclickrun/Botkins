@@ -334,6 +334,22 @@ async fn one_of_several_buttons_that_are_alike_is_pressed_only_where_nothing_mov
     w.driver.rows.store(3, Ordering::SeqCst);
     assert!(w.computer.act(&args, Some(&binding), &Default::default(), None).await.is_err());
     assert_eq!(w.driver.pressed.lock().len(), 1);
+
+    // Of two rows the first goes away: the one button that is left is the other row's, however unique it is now.
+    let first = |token: String| format!("{}:2", token.split_once(':').expect("a token").0);
+    for rows in [2, 1] {
+        w.driver.rows.store(2, Ordering::SeqCst);
+        let token = first(second().await);
+        w.driver.rows.store(rows, Ordering::SeqCst);
+        assert_eq!(press(token).await.is_ok(), rows == 2, "{rows} rows");
+    }
+    w.driver.rows.store(2, Ordering::SeqCst);
+    let token = first(second().await);
+    let (args, binding) =
+        w.computer.preflight_act(&json!({"pid": 5151, "action": "click", "element_token": token}), None, false).await.expect("nothing moved yet");
+    w.driver.rows.store(1, Ordering::SeqCst);
+    assert!(w.computer.act(&args, Some(&binding), &Default::default(), None).await.is_err());
+    assert_eq!(*w.driver.pressed.lock(), ["AXButton (Delete) at 4", "AXButton (Delete) at 2"]);
 }
 
 #[tokio::test]

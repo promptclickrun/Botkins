@@ -130,7 +130,10 @@ for _ in $(seq 1 30); do now=$(pid_of); [ -n "$now" ] && [ "$now" != "$before" ]
 echo "pid $before → ${now:-not running}"
 [ -n "$now" ] && [ "$now" != "$before" ] || fail "launchd did not load the job again."
 launchctl print "gui/$(id -u)/app.botkins.terminal" | grep -E "^\s*(state|pid) =" | sed 's/^[[:space:]]*/  /'
-bk doctor | grep "Service files"
+# Doctor's exit code also counts checks that can lag a moment behind the reload, such as reaching the service.
+# This step asks only about the job file; the Doctor step below checks the rest.
+bk doctor | grep -A1 "Service files" | tee "$work/fresh.txt" || true
+grep -q "^ok .*Service files" "$work/fresh.txt" || fail "Doctor did not say that the job file is now this version's."
 run service refresh
 phone --pairing "$work/pairing-lan.json" --via lan --bot Nova --message "Still there after the job was loaded again?" | tee "$work/after-refresh.json"
 [ "$(json .chat.status < "$work/after-refresh.json")" = Completed ] || fail "The phone could not chat after the job was loaded again."

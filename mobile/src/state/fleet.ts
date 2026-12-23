@@ -50,13 +50,20 @@ export async function setHostUpdateAuto(id: string, on: boolean): Promise<void> 
   setUpdate(id, await callHost<AppUpdate>(id, "setAppUpdateAuto", on));
 }
 
-/** Installs on one computer. The restart can cut the reply short, so a failed call asks where it stands first. */
-export async function installHostUpdate(id: string): Promise<FleetResult> {
+export async function setHostUpdatePreview(id: string, on: boolean): Promise<void> {
+  setUpdate(id, await callHost<AppUpdate>(id, "setAppUpdatePreview", on));
+}
+
+/**
+ * Installs on one computer, or takes it from a preview back to stable. The restart can cut the
+ * reply short, so a failed call asks where it stands first.
+ */
+export async function installHostUpdate(id: string, method: "installAppUpdate" | "goBackAppUpdate" = "installAppUpdate"): Promise<FleetResult> {
   const before = useFleet.getState().updates[id];
   setResult(id, { kind: "installing" });
   let result: FleetResult;
   try {
-    const after = await callHost<AppUpdate>(id, "installAppUpdate");
+    const after = await callHost<AppUpdate>(id, method);
     setUpdate(id, after);
     result = startedResult(id, before, after, Date.now());
   } catch (error) {

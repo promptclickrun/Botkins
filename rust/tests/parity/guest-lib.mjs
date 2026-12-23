@@ -47,6 +47,13 @@ export function browser(url, kept = {}) {
   };
 }
 
+/** Whether the host a phone talks to has guest links at all: 0.17.99, which a person can go back to, has none. */
+export const knowsGuests = (client, chat) =>
+  client.call("guestLinks", chat).then(
+    () => true,
+    (error) => !/can't be done from a phone/.test(error.message),
+  );
+
 /** What a guest was answered, or why not. */
 export const answered = async (run) => {
   try {

@@ -14,7 +14,7 @@ use std::{
 use bk_base::{Value, json};
 use bk_care::{
     release::Release,
-    updates::{InstallError, Updater},
+    updates::{InstallError, Restart, Updater},
 };
 use bk_core::{Args, BoxFuture, Call, Caller, Event, Headless, Workspace};
 use bk_host::{
@@ -218,7 +218,7 @@ impl Updater for Releases {
         Box::pin(async { Err("no release is looked for here".to_owned()) })
     }
 
-    fn restart(&self, _unasked: bool) -> BoxFuture<Result<(), InstallError>> {
+    fn restart(&self, _restart: Restart) -> BoxFuture<Result<(), InstallError>> {
         Box::pin(async { Ok(()) })
     }
 }

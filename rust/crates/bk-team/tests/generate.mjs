@@ -14,7 +14,8 @@ import * as W from "./world.mjs";
 const dir = new URL("./golden/", import.meta.url);
 mkdirSync(dir, { recursive: true });
 // Stored gzipped: the cases repeat themselves, so the files are a twentieth of their size and stay reviewable in a diff of the generator.
-for (const old of readdirSync(dir)) rmSync(new URL(old, dir));
+// channel-rights.json is written by bk-projects/tests/channels.mjs.
+for (const old of readdirSync(dir)) if (old.endsWith(".gz")) rmSync(new URL(old, dir));
 const write = (name, value) => writeFileSync(new URL(name + ".gz", dir), gzipSync(JSON.stringify(value) + "\n", { level: 9 }));
 
 write("team.json", { refs, cases: team.generate() });

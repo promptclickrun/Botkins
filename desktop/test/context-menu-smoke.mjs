@@ -1,4 +1,4 @@
-// Non-live smoke for right-click menus: a chat thread row on a bot's page and an agent row on the Bots page
+// Non-live smoke for right-click menus: a chat thread row in a bot's Threads and a bot's row on the Bots page
 // each open their menu at the cursor, in a layer on the body over the page and its bar, flipped to
 // stay inside the window near its right and bottom edges, with focus on the first item. Escape, a
 // click outside and picking an item close it.
@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { home, openBotPage, openPlace } from "./welcome-helper.mjs";
+import { home, openPlace } from "./welcome-helper.mjs";
+import { openBotPart } from "./spaces-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-context-menu-"));
@@ -61,7 +62,7 @@ try {
 
   // ---- An agent row, on the Bots page.
   await openPlace(page, "Bots");
-  const agent = page.getByRole("region", { name: "Bots", exact: true }).locator(".botcard-wrap").filter({ hasText: ws.bots[1].name }).first();
+  const agent = page.getByRole("region", { name: "Bots", exact: true }).locator(".bots-row").filter({ hasText: ws.bots[1].name }).first();
   await expect(agent).toBeVisible(long);
   const agentAt = await rightClick(agent, "start");
   let spot = await where();
@@ -89,8 +90,8 @@ try {
   await expect(menu).toHaveCount(0);
   await expect(page.getByRole("region", { name: ws.bots[1].name, exact: true })).toBeVisible();
 
-  // ---- A thread row, on its bot's page.
-  await openBotPage(page, ws.bots[0].name);
+  // ---- A thread row, in its bot's Threads.
+  await openBotPart(page, ws.bots[0].name, "Threads");
   const threads = page.locator(".rowwrap").filter({ hasText: "Fence plan" });
   await expect(threads.first()).toBeVisible(long);
   const thread = threads.filter({ hasText: "Fence plan 2" }).first();

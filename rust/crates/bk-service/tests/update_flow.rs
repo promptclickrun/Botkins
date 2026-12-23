@@ -10,6 +10,7 @@ mod common;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
+use bk_care::preview::{Files, Newest};
 use bk_service::{
     archive,
     install::{self, Applied, Apply, DIED, Shape, Step, Switch, is_put_back},
@@ -74,6 +75,8 @@ async fn apply(
         shape: &Shape::default(),
         scratch: &scratch,
         key_file: "release.asc",
+        preview: None,
+        back: false,
         after,
     })
     .await;
@@ -196,6 +199,8 @@ async fn a_release_without_a_signed_build_for_this_system_is_not_tried() {
         shape: &Shape::default(),
         scratch: &rig.root,
         key_file: "release.asc",
+        preview: None,
+        back: false,
         after: None,
     })
     .await
@@ -473,6 +478,7 @@ async fn switch_to_refuses_what_is_unsafe_to_switch() {
                 host,
                 refresh: &NoRefresh,
                 shape: &Shape::default(),
+                back: false,
                 after: None,
             })
             .await
@@ -488,4 +494,209 @@ async fn switch_to_refuses_what_is_unsafe_to_switch() {
     let error = run("1.1.0", archive.clone()).await.expect_err("there already");
     assert!(error.message().contains("is already unpacked"), "{error}");
     let _ = DIED;
+}
+
+// ── preview builds ──────────────────────────────────────────────────────────────────────────────
+
+/// GitHub with a stable release and a preview.
+struct Both {
+    stable: &'static str,
+    preview: &'static str,
+}
+
+impl install::Latest for Both {
+    fn latest(&self) -> install::BoxFuture<'_, bk_base::Result<install::Release>> {
+        Box::pin(async { Ok(install::Release { version: self.stable.into(), assets: assets(self.stable) }) })
+    }
+    fn previews(&self, after: String, files: Files) -> install::BoxFuture<'_, bk_base::Result<Newest>> {
+        assert_eq!(files(self.preview), [assets(self.preview)], "what a build for this system must hold");
+        let found = install::is_newer(self.preview, &after).expect("versions");
+        Box::pin(async move {
+            Ok(if found { Newest::Found(install::Release { version: self.preview.into(), assets: assets(self.preview) }) } else { Newest::Nothing })
+        })
+    }
+}
+
+/// Publishes a release that brings the key which the one after it is checked with, as the real ones do.
+fn with_key(rig: &Rig, version: &str) {
+    let mut files = release_files(version);
+    files.push((format!("{}/release.asc", folder(version)), rig.key.public.clone(), 0o644));
+    publish(&rig.server, &rig.key, version, tarball(&files));
+}
+
+/// One update with the preview switch and the way back, and what it said and recorded.
+async fn update(rig: &Rig, both: &Both, on: bool, back: bool, save: install::SaveData<'_>) -> (bk_base::Result<Applied>, Vec<String>) {
+    update_or(rig, both, on, back, save, &|copy| panic!("{} is kept", copy.display()), None).await
+}
+
+async fn update_or(
+    rig: &Rig,
+    both: &Both,
+    on: bool,
+    back: bool,
+    save: install::SaveData<'_>,
+    discard: install::DiscardData<'_>,
+    manager: Option<&Recorder>,
+) -> (bk_base::Result<Applied>, Vec<String>) {
+    let (said, host) = (std::sync::Mutex::new(Vec::new()), plain_host());
+    let verifier = Gpgv { fingerprint: rig.key.fingerprint.clone(), runner: Box::new(System) };
+    let scratch = rig.root.join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder");
+    let result = install::apply_update(&Apply {
+        entry: &rig.old.entry,
+        manager: manager.map(|manager| manager as &dyn install::Managed),
+        say: &|line: &str| said.lock().expect("lock").push(line.to_owned()),
+        report: &|record: &bk_base::Value| {
+            assert!(install::write_last_update(&host, &rig.old.install_root, record, &rig.root), "a record that can be kept: {record}");
+        },
+        image: None,
+        platform: "linux",
+        arch: "x64",
+        latest: both,
+        fetch: &Http::new("test"),
+        verifier: &verifier,
+        base: &rig.server.base,
+        health: Duration::from_millis(20),
+        poll: Duration::from_millis(10),
+        check_owner: false,
+        host: &host,
+        refresh: &NoRefresh,
+        shape: &Shape::default(),
+        scratch: &scratch,
+        key_file: "release.asc",
+        preview: Some(install::Previews { on, save, discard }),
+        back,
+        after: None,
+    })
+    .await;
+    assert!(
+        !std::fs::read_dir(&rig.old.install_root).expect("root").any(|entry| entry.expect("entry").file_name().to_string_lossy().starts_with(".update-")),
+        "no half-unpacked folder is left"
+    );
+    let said = said.lock().expect("lock").clone();
+    (result, said)
+}
+
+#[tokio::test]
+async fn a_signed_preview_is_taken_only_with_the_switch_on_and_going_back_is_its_own_request() {
+    let Some(rig) = rig() else { return };
+    let (stable, preview) = ("1.0.0", "1.1.0-preview.2");
+    for version in [stable, preview] {
+        with_key(&rig, version);
+    }
+    let both = Both { stable, preview };
+    let saved = std::sync::Mutex::new(Vec::new());
+    let save = |from: &str, to: &str| {
+        saved.lock().expect("lock").push((from.to_owned(), to.to_owned()));
+        Ok(std::path::PathBuf::from("/copy"))
+    };
+    let in_use = || current_version(&rig.old.install_root);
+    assert_eq!(update(&rig, &both, false, false, &save).await.0.expect("current"), Applied::Current { current: stable.into() });
+    // No copy of the data, no preview.
+    let full = |_: &str, _: &str| Err(bk_base::Error::new("The disk is full."));
+    let error = update(&rig, &both, true, false, &full).await.0.expect_err("no copy");
+    assert_eq!(error.message(), "Botkins couldn't save a copy of your data first, so the preview wasn't installed: The disk is full.");
+    assert_eq!(in_use(), folder(stable));
+    let error = update(&rig, &both, true, true, &save).await.0.expect_err("nothing to go back from");
+    assert_eq!((error.code(), error.message()), (Some("NO_WAY_BACK"), "There is no stable release to go back to from Botkins 1.0.0."));
+
+    let (installed, said) = update(&rig, &both, true, false, &save).await;
+    let copy = "A copy of your data from before the preview is in /copy.";
+    assert_eq!(installed.expect("installed"), Applied::Installed { current: preview.into(), previous: stable.into(), note: Some(copy.into()) });
+    assert!(said.iter().any(|line| line == copy), "{said:?}");
+    assert_eq!((in_use(), saved.lock().expect("lock").clone()), (folder(preview), vec![(stable.to_owned(), preview.to_owned())]));
+    let last = install::read_last_update(&rig.old.install_root).expect("a record");
+    assert_eq!((last["to"].as_str(), last["ok"].as_bool()), (Some(preview), Some(true)), "the record of a preview is one the service shows");
+
+    // Off again: an update leaves the preview where it is. Going back takes stable, over the copy of it that was kept.
+    assert_eq!(update(&rig, &both, false, false, &save).await.0.expect("current"), Applied::Current { current: preview.into() });
+    std::fs::write(rig.old.install_root.join(folder(stable)).join("left"), "from before").expect("a file");
+    let back = update(&rig, &both, false, true, &save).await.0.expect("back");
+    assert_eq!(back, Applied::Installed { current: stable.into(), previous: preview.into(), note: None });
+    assert_eq!(in_use(), folder(stable));
+    assert!(!rig.old.install_root.join(folder(stable)).join("left").exists(), "it is the release that was just verified, not what was left");
+    // And the preview again, over its own kept folder.
+    assert!(matches!(update(&rig, &both, true, false, &save).await.0.expect("again"), Applied::Installed { .. }));
+    assert_eq!(in_use(), folder(preview));
+}
+
+#[tokio::test]
+async fn the_kept_version_comes_back_whole_when_going_back_fails() {
+    let Some(rig) = rig() else { return };
+    let (stable, preview) = ("1.0.0", "1.1.0-preview.1");
+    with_key(&rig, preview);
+    let both = Both { stable, preview };
+    let save = |_: &str, _: &str| Ok(std::path::PathBuf::from("/copy"));
+    update(&rig, &both, true, false, &save).await.0.expect("the preview");
+    let root = &rig.old.install_root;
+    std::fs::write(root.join(folder(stable)).join("mark"), "kept").expect("a file");
+    let archive = rig.root.join("stable.tar.gz");
+    std::fs::write(&archive, tarball(&release_files(stable))).expect("an archive");
+    let (host, shape) = (plain_host(), Shape::default());
+    let dies = Recorder::default();
+    *dies.dies_after.lock().expect("lock") = Some(0);
+    let switch = |version: &'static str, back: bool, manager: Option<&'static Recorder>| Switch {
+        archive: &archive,
+        install_root: root,
+        version,
+        platform: "linux",
+        arch: "x64",
+        manager: manager.map(|manager| manager as &dyn install::Managed),
+        health: Duration::from_millis(20),
+        poll: Duration::from_millis(5),
+        check_owner: false,
+        host: &host,
+        refresh: &NoRefresh,
+        shape: &shape,
+        back,
+        after: None,
+    };
+    let dies: &'static Recorder = Box::leak(Box::new(dies));
+    let error = install::switch_to(&switch(stable, true, Some(dies))).await.expect_err("it doesn't stay up");
+    assert!(install::is_put_back(&error), "{error}");
+    assert_eq!(current_version(root), folder(preview), "the preview runs again");
+    assert_eq!(std::fs::read_to_string(root.join(folder(stable)).join("mark")).expect("the kept version is whole"), "kept");
+    // An update never goes to an older version, and going back never to a preview or a newer one.
+    assert_eq!(
+        install::switch_to(&switch(stable, false, None)).await.expect_err("older").message(),
+        "Botkins 1.0.0 is not newer than the installed 1.1.0-preview.1."
+    );
+    for version in ["1.1.0-preview.0", "1.1.0", "1.0.0-preview.1"] {
+        assert!(install::switch_to(&switch(version, true, None)).await.is_err(), "{version}");
+    }
+    install::switch_to(&switch(stable, true, None)).await.expect("back");
+    assert_eq!(current_version(root), folder(stable));
+    let refused = install::switch_to(&switch(stable, true, None)).await.expect_err("no preview is installed");
+    assert_eq!(refused.message(), "Going back needs an installed preview and an older stable release.");
+}
+
+#[tokio::test]
+async fn the_copy_of_the_data_goes_when_its_preview_never_ran_and_stays_once_it_has() {
+    let Some(rig) = rig() else { return };
+    let (stable, preview) = ("1.0.0", "1.1.0-preview.1");
+    let both = Both { stable, preview };
+    let save = |_: &str, _: &str| Ok(std::path::PathBuf::from("/copy"));
+    let gone = std::sync::Mutex::new(0);
+    let discard = |copy: &Path| {
+        assert_eq!(copy, Path::new("/copy"));
+        *gone.lock().expect("lock") += 1;
+        Ok(())
+    };
+    // A release that isn't what it says never runs.
+    let mut wrong = release_files(preview);
+    for (path, bytes, _) in &mut wrong {
+        if path.ends_with("package.json") {
+            *bytes = br#"{"version":"9.9.9"}"#.to_vec();
+        }
+    }
+    publish(&rig.server, &rig.key, preview, tarball(&wrong));
+    let error = update_or(&rig, &both, true, false, &save, &discard, None).await.0.expect_err("another version");
+    assert_eq!((error.message(), *gone.lock().expect("lock")), ("The release's own version isn't 1.1.0-preview.1.", 1));
+    // One that ran and didn't stay up has had the data in its hands.
+    with_key(&rig, preview);
+    let dies = Recorder::default();
+    *dies.dies_after.lock().expect("lock") = Some(0);
+    let error = update_or(&rig, &both, true, false, &save, &discard, Some(&dies)).await.0.expect_err("it doesn't stay up");
+    assert!(is_put_back(&error), "{error}");
+    assert_eq!(*gone.lock().expect("lock"), 1, "the copy stays");
 }

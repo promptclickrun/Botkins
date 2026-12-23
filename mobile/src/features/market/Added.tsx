@@ -8,7 +8,7 @@ import { useOlderComputer } from "@/features/market/plugins/calls";
 import { askToRun } from "@/features/market/plugins/PluginPage";
 import { useCan, useHostMember, useOnline, usePart } from "@/state/hooks";
 import { attempt } from "@/state/link";
-import { BotAvatar, Button, Chip, Dot, EmptyState, Group, IconTile, Label, Page, Row, space, T } from "@/ui";
+import { BotAvatar, Button, Chip, Dot, EmptyState, Group, IconTile, Label, Page, PlainRows, Row, space, T } from "@/ui";
 import { ADDON_KINDS, type AddonKind, type AddonTone, needsPerson } from "../../../../desktop/src/shared/addons";
 import { type Addon, addonHref, checkConnection, giveBot, hasAddon, itemHref, removeAddon, resumeSignIn, setOn, useAdded, useAddonBots } from "./addons";
 
@@ -43,8 +43,10 @@ export default function Added() {
           {kinds.map((entry) => <Chip key={entry.id} label={entry.label} selected={kind === entry.id} onPress={() => setKind(entry.id)} />)}
         </ScrollView>
       )}
+      <PlainRows.Provider value>
       {waiting.length > 0 && <View><Label>Needs you</Label><Group>{waiting.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
       {rest.length > 0 && <View><Label>Added</Label><Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
+      </PlainRows.Provider>
       {!shown.length && <EmptyState icon={Puzzle} title="Nothing added yet" text="Bots, apps, plugins and flows you add are listed here." />}
     </Page>
   );

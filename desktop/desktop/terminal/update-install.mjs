@@ -27,11 +27,13 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import semver from "semver";
 import { verifyRelease } from "../linux-service/botkins-update-helper.mjs";
-import { latestRelease } from "../updates.mjs";
+import { isPreview, latestRelease, previewRelease, withPreview } from "../updates.mjs";
 
 const RELEASES = "https://github.com/promptclickrun/Botkins/releases/download/";
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const FOLDER = /^botkins-terminal-(\d+\.\d+\.\d+)-(linux|macos)-(x64|arm64)$/;
+const FOLDER = /^botkins-terminal-(\d+\.\d+\.\d+(?:-preview\.[1-9]\d*)?)-(linux|macos)-(x64|arm64)$/;
+/** A version this updater knows: stable, or a preview build. */
+const released = (version) => STABLE.test(version) || isPreview(version);
 const run = promisify(execFile);
 
 /**
@@ -46,13 +48,12 @@ const run = promisify(execFile);
  * own (the job refuses any other), so what the job writes here can't be redirected.
  */
 export const lastUpdateFile = (installRoot) => join(installRoot, "last-update.json");
-const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 /** A record as it may be shown: versions that are versions, a date that is a date, a message of a sensible length. Anything else is no record. */
 export function cleanLastUpdate(record) {
   if (record === null || typeof record !== "object") return null;
   const { at, from, to, ok, message } = record;
   if (typeof at !== "string" || at.length > 40 || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(at) || Number.isNaN(Date.parse(at))) return null;
-  if (typeof from !== "string" || from.length > 32 || !VERSION.test(from) || typeof to !== "string" || to.length > 32 || !VERSION.test(to) || typeof ok !== "boolean") return null;
+  if (typeof from !== "string" || from.length > 32 || !released(from) || typeof to !== "string" || to.length > 32 || !released(to) || typeof ok !== "boolean") return null;
   // `back` is for this computer alone: the new version was running, didn't stay up, and the old one was put back.
   return { at, from, to, ok, ...(typeof message === "string" && message.trim() && { message: message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300) }), ...(record.back === true && !ok && { back: true }) };
 }
@@ -143,11 +144,20 @@ export function takeRequest(root, name = "update-requested") {
   }
 }
 
+/** What the service's request asks for: "back" (from a preview to stable), else an update. Read with the data folder owner's rights. */
+export function requestedMode(root, name = "update-requested") {
+  try {
+    return asOwnerOf(root, () => (readFileSync(join(root, "run", name), "utf8").trim() === "back" ? "back" : "update"));
+  } catch {
+    return "update";
+  }
+}
+
 /** "linux" or "macos", as a release names the system. */
 export const systemName = (platform = process.platform) => (platform === "darwin" ? "macos" : "linux");
 /** The folder a version is installed in, which is also the one folder inside its tarball. */
 export function folderName(version, platform = process.platform, arch = process.arch) {
-  if (!STABLE.test(version) || !["x64", "arm64"].includes(arch) || !["linux", "darwin"].includes(platform)) throw new Error("There is no Botkins terminal host release for this system (" + platform + "/" + arch + ").");
+  if (!released(version) || !["x64", "arm64"].includes(arch) || !["linux", "darwin"].includes(platform)) throw new Error("There is no Botkins terminal host release for this system (" + platform + "/" + arch + ").");
   return "botkins-terminal-" + version + "-" + systemName(platform) + "-" + arch;
 }
 export const assetName = (version, platform, arch) => folderName(version, platform, arch) + ".tar.gz";
@@ -300,7 +310,7 @@ const refreshWith = (exec) => async (folder) => {
  * @param options.refresh  (folder) → brings the service's files up to date with the version in `folder`; answers with the files it wrote.
  * @returns { version, folder, previous, note? }  `note` says what a person should know about an install that went well.
  */
-export async function switchTo({ archive, installRoot, version, platform = process.platform, arch = process.arch, manager, healthMs = 30_000, pollMs = 1000, checkOwner = process.getuid?.() === 0, exec = run, refresh = refreshWith(exec) }) {
+export async function switchTo({ archive, installRoot, version, platform = process.platform, arch = process.arch, manager, healthMs = 30_000, pollMs = 1000, checkOwner = process.getuid?.() === 0, exec = run, refresh = refreshWith(exec), back = false }) {
   const top = folderName(version, platform, arch);
   const target = join(installRoot, top);
   const current = join(installRoot, "current");
@@ -309,12 +319,17 @@ export async function switchTo({ archive, installRoot, version, platform = proce
   const prior = resolve(installRoot, readlinkSync(current));
   const priorVersion = FOLDER.exec(basename(prior))?.[1];
   if (dirname(prior) !== installRoot || !priorVersion || !lstatSync(prior).isDirectory()) throw new Error("The version in use isn't one this updater installed.");
-  if (!semver.gt(version, priorVersion)) throw new Error("Botkins " + version + " is not newer than the installed " + priorVersion + ".");
-  if (existsSync(target)) throw new Error("Botkins " + version + " is already unpacked in " + target + ". Remove that folder to install it again.");
+  if (back) {
+    if (!isPreview(priorVersion) || isPreview(version) || !semver.lt(version, priorVersion)) throw new Error("Going back needs an installed preview and an older stable release.");
+  } else if (!semver.gt(version, priorVersion)) throw new Error("Botkins " + version + " is not newer than the installed " + priorVersion + ".");
+  // Moving between a preview and stable, the version wanted may be the one kept from before.
+  const again = back || isPreview(version) || isPreview(priorVersion);
+  if (existsSync(target) && !(again && target !== prior && lstatSync(target).isDirectory())) throw new Error("Botkins " + version + " is already unpacked in " + target + ". Remove that folder to install it again.");
   // Everything in the tarball is inside its one folder, and nothing climbs out of it.
   const { stdout } = await exec("tar", ["-tzf", archive], { maxBuffer: 64 * 1024 * 1024 });
   if (stdout.trimEnd().split("\n").some((path) => path.split("/")[0] !== top || path.split("/").includes(".."))) throw new Error("The release holds files outside its own folder.");
   const temp = mkdtempSync(join(installRoot, ".update-"));
+  const kept = join(temp, "kept");
   let placed = false;
   let switched = false;
   // What the service's files held before the new version wrote its own, and why it couldn't, if it couldn't.
@@ -330,6 +345,8 @@ export async function switchTo({ archive, installRoot, version, platform = proce
     if (JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).version !== version) throw new Error("The release's own version isn't " + version + ".");
     symlinkSync(prior, join(temp, "previous"));
     symlinkSync(target, join(temp, "next"));
+    // The kept copy steps aside for the one just verified, and comes back if that one fails.
+    if (existsSync(target)) renameSync(target, kept);
     renameSync(stage, target);
     placed = true;
     // One rename: `current` is the old version or the new one, never neither.
@@ -379,6 +396,7 @@ export async function switchTo({ archive, installRoot, version, platform = proce
       await manager?.restart().catch(() => {});
     }
     if (placed) rmSync(target, { recursive: true, force: true });
+    if (existsSync(kept)) renameSync(kept, target);
     // `putBack` says that the new version ran here and the old one had to come back: that, and not
     // a download that failed, is what speaks against the release itself.
     throw switched ? Object.assign(new Error(error.message + (problem ? " " + problem : "") + " Botkins " + priorVersion + " was put back."), { putBack: true }) : error;
@@ -405,6 +423,9 @@ export async function switchTo({ archive, installRoot, version, platform = proce
  *   undone one included. Not called when there was nothing newer to install.
  * @param options.watched  What tells of an error nobody caught (the process). Tests pass their own.
  * @param options.die      (code) → ends the process once such an error is recorded.
+ * @param options.preview  { on, save(from, to) → folder, discard(folder) }: the preview builds switch, and
+ *   the copy of the data made before the first preview goes on, removed again if that never ran. Left out, only stable releases are taken.
+ * @param options.back     From an installed preview to the latest stable release.
  * @returns { status: "current" | "installed", current, latest?, previous?, note? }
  */
 export async function applyUpdate({ report = () => {}, now = () => new Date(), watched = process, die = (code) => process.exit(code), ...options }) {
@@ -440,12 +461,20 @@ export function unmanaged(env = process.env) {
   if (env.BOTKINS_IMAGE) return "This Botkins runs from the Docker image " + env.BOTKINS_IMAGE + ", so it is updated by pulling the new image, not from inside the container. On the computer that runs it: `docker compose pull && docker compose up -d` (or `docker pull " + env.BOTKINS_IMAGE + ":latest` and start the container again). The data volume stays.";
   return "This copy of Botkins wasn't installed from a release, so it doesn't update itself. Update it the way it was installed (a checkout: `git pull`).";
 }
-async function install({ entry, layout, found, env = process.env, manager, say = () => {}, platform = process.platform, arch = process.arch, latest = () => latestRelease({ token: "" }), fetcher = fetch, verifier, healthMs, checkOwner = process.getuid?.() === 0 }) {
+async function install({ entry, layout, found, env = process.env, manager, say = () => {}, platform = process.platform, arch = process.arch, latest = () => latestRelease({ token: "" }), fetcher = fetch, verifier, healthMs, checkOwner = process.getuid?.() === 0, preview, previews = previewRelease, back = false }) {
   if (!layout) throw Object.assign(new Error(unmanaged(env)), { code: "UNMANAGED" });
   // Said before anything is downloaded: an install folder root can't trust is one nothing will be installed into.
   if (checkOwner) rootOwned(layout.installRoot);
-  const { version, assets } = await latest();
-  if (!semver.gt(version, layout.version)) return { status: "current", current: layout.version };
+  let release = await latest();
+  if (back) {
+    if (!isPreview(layout.version) || !semver.lt(release.version, layout.version)) throw Object.assign(new Error("There is no stable release to go back to from Botkins " + layout.version + "."), { code: "NO_WAY_BACK" });
+  } else if (preview?.on) {
+    const offer = await withPreview({ stable: release, current: layout.version, previews, files: (one) => [[assetName(one, platform, arch), "SHA256SUMS", "SHA256SUMS.asc"]] });
+    release = offer.release;
+    if (offer.note) say(offer.note);
+  }
+  const { version, assets } = release;
+  if (!back && !semver.gt(version, layout.version)) return { status: "current", current: layout.version };
   found(version);
   const name = assetName(version, platform, arch);
   for (const file of [name, "SHA256SUMS", "SHA256SUMS.asc"]) if (!assets.includes(file)) throw Object.assign(new Error("Botkins " + version + " has no signed terminal host build for this system yet (" + file + " is not in the release)."), { code: "NO_BUILD" });
@@ -455,9 +484,32 @@ async function install({ entry, layout, found, env = process.env, manager, say =
     await download({ version, name, dir, fetcher });
     say("Checking its signature and checksum.");
     await verify({ dir, name, keyFile: join(layout.folder, "desktop", "linux-service", "botkins-release.asc"), verifier });
+    // Before the first preview: no copy of the data, no preview.
+    let saved;
+    let copy;
+    if (isPreview(version) && !isPreview(layout.version)) {
+      try {
+        copy = preview.save(layout.version, version);
+        saved = "A copy of your data from before the preview is in " + copy + ".";
+      } catch (error) {
+        throw new Error("Botkins couldn't save a copy of your data first, so the preview wasn't installed: " + error.message);
+      }
+      say(saved);
+    }
     say("Installing it beside Botkins " + layout.version + (manager ? " and restarting the service." : "."));
-    const done = await switchTo({ archive: join(dir, name), installRoot: layout.installRoot, version, platform, arch, manager, healthMs, checkOwner });
-    return { status: "installed", current: version, latest: version, previous: done.previous, ...(done.note && { note: done.note }) };
+    const done = await switchTo({ archive: join(dir, name), installRoot: layout.installRoot, version, platform, arch, manager, healthMs, checkOwner, back }).catch((error) => {
+      // Once the preview has run on the data, the copy stays. Otherwise each new try would leave another.
+      if (copy && !error.putBack) {
+        try {
+          preview.discard?.(copy);
+        } catch (problem) {
+          say("The copy of your data in " + copy + " was not removed: " + problem.message);
+        }
+      }
+      throw error;
+    });
+    const note = [done.note, saved].filter(Boolean).join(" ");
+    return { status: "installed", current: version, latest: version, previous: done.previous, ...(note && { note }) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

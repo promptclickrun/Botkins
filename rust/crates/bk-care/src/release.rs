@@ -21,8 +21,12 @@ use crate::{
 };
 
 pub const RELEASE_PAGE: &str = "https://github.com/promptclickrun/Botkins/releases/latest";
+/// The project's own page, which every address here starts with.
+pub(crate) const REPO_PAGE: &str = "https://github.com/promptclickrun/Botkins";
+/// The project's releases in GitHub's API.
+pub(crate) const API_RELEASES: &str = "https://api.github.com/repos/promptclickrun/Botkins/releases";
 const API: &str = "https://api.github.com/repos/promptclickrun/Botkins/releases/latest";
-const ASK_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The latest stable release: its version and the names of the files it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +43,7 @@ pub struct Cause {
 }
 
 impl Cause {
-    fn new(clause: impl Into<String>) -> Self {
+    pub(crate) fn new(clause: impl Into<String>) -> Self {
         Self { clause: clause.into() }
     }
 
@@ -49,14 +53,14 @@ impl Cause {
     }
 }
 
-async fn ask(web: &dyn Web, mut request: WebRequest) -> Result<WebResponse, Cause> {
+pub(crate) async fn ask(web: &dyn Web, mut request: WebRequest) -> Result<WebResponse, Cause> {
     request.timeout = ASK_TIMEOUT;
     web.send(request).await.map_err(|code| Cause::new(format!("it could not be reached ({code})")))
 }
 
 /// The text of an error that JSON's reading raised, as `response.json()` words it (V8's wording
 /// for the common kinds; a rarer kind is told as an unexpected token).
-fn json_error(text: &str, error: &serde_json::Error) -> String {
+pub(crate) fn json_error(text: &str, error: &serde_json::Error) -> String {
     if error.is_eof() || text.trim_matches(|c: char| js::is_space(c)).is_empty() {
         return "Unexpected end of JSON input".into();
     }
@@ -106,6 +110,54 @@ async fn from_api(web: &dyn Web, token: Option<&str>) -> Result<Release, Cause> 
     Ok(Release { version, assets })
 }
 
+/// The address a release's files are downloaded from.
+fn download_base(version: &str) -> String {
+    format!("{REPO_PAGE}/releases/download/v{version}/")
+}
+
+/// What a release holds, without the API: the files its `SHA256SUMS` lists, and of `others` the
+/// ones that are there. `list_optional`: a release with no list is still asked about its files.
+pub(crate) async fn release_files(web: &dyn Web, version: &str, others: &[String], list_optional: bool) -> Result<Vec<String>, Cause> {
+    let base = download_base(version);
+    let sums = ask(web, WebRequest::new("GET", format!("{base}SHA256SUMS"), ASK_TIMEOUT)).await?;
+    if !(sums.ok() || list_optional && sums.status == 404) {
+        return Err(Cause::new(format!("the list of what Botkins {version} holds did not come (HTTP {})", sums.status)));
+    }
+    let line = Regex::new(r"^[a-f0-9]{64} [ *]([^\n\r\u{2028}\u{2029}]+)$").expect("a fixed pattern");
+    let mut held: Vec<String> = if sums.ok() {
+        String::from_utf8_lossy(&sums.body)
+            .split('\n')
+            .filter_map(|raw| line.captures(raw.strip_suffix('\r').unwrap_or(raw)).map(|found| found[1].to_owned()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut asked: Vec<&String> = Vec::new();
+    for name in others {
+        if !held.contains(name) && !asked.contains(&name) {
+            asked.push(name);
+        }
+    }
+    // A file that is there answers with a redirect to where it is kept; one that is not, with 404.
+    // Any other answer says nothing about the file, so it is not taken for one.
+    let mut there = Vec::new();
+    for name in asked {
+        let mut request = WebRequest::new("HEAD", format!("{base}{name}"), ASK_TIMEOUT);
+        request.follow = false;
+        let response = ask(web, request).await?;
+        match response.status {
+            404 => {}
+            200..=399 => there.push(name.clone()),
+            status => return Err(Cause::new(format!("it did not say whether Botkins {version} has {name} (HTTP {status})"))),
+        }
+    }
+    if sums.ok() {
+        held.push("SHA256SUMS".into());
+    }
+    held.extend(there);
+    Ok(held)
+}
+
 /// The same without the API: the version from where `/releases/latest` leads, and the files from
 /// the release's `SHA256SUMS`. The files the Mac app's own updater takes are not in that list, so
 /// the Mac app has each asked for by name.
@@ -122,43 +174,12 @@ async fn from_page(web: &dyn Web, mac: bool) -> Result<Release, Cause> {
     let Some(version) = version.filter(|version| tag == format!("v{version}") && !Version::parse(version).is_ok_and(|parsed| parsed.is_prerelease())) else {
         return Err(Cause::new(format!("its release page did not lead to a stable release of Botkins (HTTP {})", page.status)));
     };
-    let base = format!("https://github.com/promptclickrun/Botkins/releases/download/{tag}/");
-    let sums = ask(web, WebRequest::new("GET", format!("{base}SHA256SUMS"), ASK_TIMEOUT)).await?;
-    if !(sums.ok() || mac && sums.status == 404) {
-        return Err(Cause::new(format!("the list of what Botkins {version} holds did not come (HTTP {})", sums.status)));
-    }
-    let line = Regex::new(r"^[a-f0-9]{64} [ *]([^\n\r\u{2028}\u{2029}]+)$").expect("a fixed pattern");
-    let listed: Vec<String> = if sums.ok() {
-        String::from_utf8_lossy(&sums.body)
-            .split('\n')
-            .filter_map(|raw| line.captures(raw.strip_suffix('\r').unwrap_or(raw)).map(|found| found[1].to_owned()))
-            .collect()
-    } else {
-        Vec::new()
-    };
     let mut others = vec!["SHA256SUMS.asc".to_owned()];
     if mac {
         others.push("latest-mac.yml".into());
         others.extend(["arm64", "x64", "universal"].map(|arch| format!("Botkins-{version}-{arch}-mac.zip")));
     }
-    // A file that is there answers with a redirect to where it is kept; one that is not, with 404.
-    // Any other answer says nothing about the file, so it is not taken for one.
-    let mut there = Vec::new();
-    for name in &others {
-        let mut request = WebRequest::new("HEAD", format!("{base}{name}"), ASK_TIMEOUT);
-        request.follow = false;
-        let response = ask(web, request).await?;
-        match response.status {
-            404 => there.push(false),
-            200..=399 => there.push(true),
-            status => return Err(Cause::new(format!("it did not say whether Botkins {version} has {name} (HTTP {status})"))),
-        }
-    }
-    let mut assets = listed;
-    if sums.ok() {
-        assets.push("SHA256SUMS".into());
-    }
-    assets.extend(others.into_iter().zip(there).filter_map(|(name, there)| there.then_some(name)));
+    let assets = release_files(web, &version, &others, mac).await?;
     Ok(Release { version, assets })
 }
 

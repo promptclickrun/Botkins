@@ -54,7 +54,7 @@ export function isSkippedMarkReadError(message) {
 export const HERE = new Set([
   "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
   "renderGeneratedFace",
-  "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
+  "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate", "openAppRelease",
   // About's usage and diagnostics: this install's own switch, Object ID and Device ID, whichever computer is on view.
   "telemetryStatus", "setTelemetry",
   "viewing",

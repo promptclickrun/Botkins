@@ -123,7 +123,8 @@ try {
   assert.equal(made.role, "Inbox triage");
   assert.equal(made.summary, "Sorts your inbox into what needs you today and what can wait.");
   assert.match(made.instructions, /Ask before you send or delete anything\./);
-  assert.deepEqual({ head: made.look?.head, palette: made.look?.palette }, { head: "pip", palette: "fern" });
+  // The template names a character that was retired: the bot gets the one that took its place (desktop/link/botkin-heads.mjs).
+  assert.deepEqual({ head: made.look?.head, palette: made.look?.palette }, { head: "drip", palette: "fern" });
 
   // Create a bot opened plainly starts empty again.
   // Creation opens the new bot's Main chat.

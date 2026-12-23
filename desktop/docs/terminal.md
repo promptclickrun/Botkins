@@ -1178,6 +1178,7 @@ botkins config edit
 | `secrets.keyFile` | none | The key file for the source `file`. |
 | `updates.check` | `true` | Look for a new release at intervals, and tell the paired phones about it. |
 | `updates.auto` | `false` | Install a new signed release without a request, when no bot is in a turn. |
+| `updates.preview` | `false` | Take preview builds. They are not finished, so they can have bugs. |
 | `logs.level` | `info` | `error`, `info` or `debug`. |
 | `logs.lines` | `5000` | The number of log lines that the service keeps in memory. |
 
@@ -1297,7 +1298,7 @@ On macOS, launchd reads a job file only when it loads the job. A changed job fil
 
 The service looks for a new release at intervals. When it finds one, it tells the paired phones of the owner, one time for each version. Team members get no such message.
 
-The owner can check for an update and start it from a paired phone. A bot can do the same if you ask it to. No call names a version or an address. The service installs only the latest signed release.
+The owner can check for an update and start it from a paired phone. A bot can do the same if you ask it to. No call names a version or an address. The service installs only the latest signed release, or a signed preview if you switched preview builds on.
 
 The service has no permission to replace its own program, so it only makes a request. A root job (`botkins-update.service`) sees the request and does the same signed update. The link to the phone drops while the service restarts. When the link is back, the phone shows the result: the new version, or the reason that the update failed and the old version came back. `botkins status --json` shows the same result as `update.last`. The result stays there while it describes the version that runs.
 
@@ -1319,6 +1320,27 @@ This setting is off by default. You can also change it from a paired phone. When
 - If an install fails before the new version starts, the service tries again at its next check. Examples are a download that stops and a signature check that has no GnuPG. Such a failure tells nothing about the release. The service reports the same cause for the same release only one time.
 
 The setting applies only to an installation from a release that runs as a service. A checkout and a Docker container do not update themselves.
+
+### Preview builds
+
+```sh
+botkins config set updates.preview true
+botkins update --check
+sudo botkins update
+```
+
+This setting is off by default. You can also change it from a paired phone. A preview build is a new version that is not finished. Its version is like `0.18.1-preview.1`, and it has the same signature checks as a stable release.
+
+Before the first preview, the service copies its databases and settings to `data/before-preview/` in its data folder, and says where.
+
+To go back, switch the setting off. The preview stays installed until you ask:
+
+```sh
+botkins config set updates.preview false
+sudo botkins update --back
+```
+
+`--back` installs the latest stable release. It opens your data as it is now and does not restore the copy. If that release is not known to open the data, the command says so before you confirm. Without a terminal, add `--yes`.
 
 ## Docker
 

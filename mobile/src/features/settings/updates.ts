@@ -16,6 +16,17 @@ export const RESTART_BANNER_MS = 2 * 60_000;
 /** The update is under way or being looked for: the buttons wait. */
 export const updateBusy = (update: AppUpdate | undefined) => !!update && (update.status === "checking" || update.status === "downloading" || update.status === "restarting");
 
+const isPreview = (version: string | undefined) => !!version?.includes("-preview.");
+
+/** What the "Preview builds" switch means, and why none is offered when that is so. */
+export const previewLine = (update: AppUpdate) => "Get new versions before they are finished, so they may have bugs." + (update.previewNote ? " " + update.previewNote : "");
+
+/** The alert before going back from a preview: what can't be promised is said before the yes. */
+export const goBackQuestion = (name: string, back: NonNullable<AppUpdate["back"]>) => ({
+  title: "Go back to Botkins " + back.version + " on " + name + "?",
+  message: "Botkins on " + name + " restarts. " + (back.warning ?? "Your data stays as it is now."),
+});
+
 /** The line under "Updates": the computer's own sentence when it has one, else the desktop app's words. */
 export function updateLine(update: AppUpdate | undefined): string {
   if (!update) return "";
@@ -24,7 +35,9 @@ export function updateLine(update: AppUpdate | undefined): string {
     case "current":
       return "You’re up to date.";
     case "available":
-      return "Version " + update.latest + " is available.";
+      if (!isPreview(update.latest)) return "Version " + update.latest + " is available.";
+      // One this copy can't install is taken on the computer, which copies the data as it opens the page.
+      return "Preview " + update.latest + " is available." + (update.canInstall ? "" : " Get it from Settings › About on the computer, which copies your data first.");
     case "checking":
       return "Checking GitHub…";
     case "downloading":
@@ -55,9 +68,10 @@ export function lastLine(last: AppUpdate["last"]): string | null {
 }
 
 /** The alert before installing: what happens, in one sentence. */
-export const installQuestion = (name: string, latest: string | undefined) => ({
+export const installQuestion = (name: string, latest: string | undefined, current?: string) => ({
   title: "Update Botkins on " + name + "?",
-  message: "Botkins on " + name + " restarts to install " + (latest ? "version " + latest : "the update") + ". Its bots stop for a moment and pick up where they were.",
+  message: "Botkins on " + name + " restarts to install " + (latest ? (isPreview(latest) ? "preview " : "version ") + latest : "the update") + ". " +
+    (isPreview(latest) && current && !isPreview(current) ? "It saves a copy of your data first. " : "") + "Its bots stop for a moment and pick up where they were.",
 });
 
 /**

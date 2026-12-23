@@ -581,10 +581,10 @@ async fn the_whole_computers_service_asks_with_a_request_file_nobody_can_redirec
     std::fs::write(glue.root.join("precious"), "keep").expect("a file");
     // A link left under the request's name is not written through.
     std::os::unix::fs::symlink(glue.root.join("precious"), glue.root.join("run").join("update-requested")).expect("a link");
-    assert!(glue.updates.restart(false).is_err());
+    assert!(glue.updates.restart(false, false).is_err());
     assert_eq!(std::fs::read_to_string(glue.root.join("precious")).expect("text"), "keep");
     std::fs::remove_file(glue.root.join("run").join("update-requested")).expect("removed");
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     let request = glue.root.join("run").join("update-requested");
     assert_eq!(request.metadata().expect("a file").permissions().mode() & 0o777, 0o600);
     assert_eq!(request.metadata().expect("a file").len(), 0);
@@ -601,7 +601,7 @@ async fn the_whole_computers_service_asks_with_a_request_file_nobody_can_redirec
 #[tokio::test]
 async fn a_request_nobody_takes_up_is_taken_back_and_said() {
     let glue = glue(Some(Scope::System), "linux");
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     until("it gives up", || !glue.notes.gave_up.lock().expect("lock").is_empty()).await;
     assert!(!glue.root.join("run/update-requested").exists(), "the request is taken back, so a watch that starts later doesn't install unasked");
     assert_eq!(
@@ -620,7 +620,7 @@ async fn a_failed_install_is_said_and_the_same_failure_for_the_same_release_is_n
     *glue.notes.latest.lock().expect("lock") = Some("1.1.0".into());
     for round in 0..3 {
         let before = glue.notes.gave_up.lock().expect("lock").len();
-        glue.updates.restart(true).expect("asked");
+        glue.updates.restart(true, false).expect("asked");
         std::fs::remove_file(glue.root.join("run/update-requested")).expect("taken");
         *glue.last.lock().expect("lock") = Some(
             json!({"at": format!("2025-03-04T05:06:0{round}.000Z"), "from": "1.0.0", "to": "1.1.0", "ok": false, "message": "Botkins 1.1.0 couldn't be checked."}),
@@ -630,14 +630,14 @@ async fn a_failed_install_is_said_and_the_same_failure_for_the_same_release_is_n
     let told = glue.notes.gave_up.lock().expect("lock").clone();
     assert_eq!(told, [GiveUp::Said("Botkins 1.1.0 couldn't be checked.".into()), GiveUp::Quiet, GiveUp::Quiet]);
     // One that was asked for is always answered.
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     std::fs::remove_file(glue.root.join("run/update-requested")).expect("taken");
     *glue.last.lock().expect("lock") =
         Some(json!({"at": "2025-03-04T05:06:09.000Z", "from": "1.0.0", "to": "1.1.0", "ok": false, "message": "Botkins 1.1.0 couldn't be checked."}));
     until("it hears", || glue.notes.gave_up.lock().expect("lock").len() > 3).await;
     assert_eq!(glue.notes.gave_up.lock().expect("lock")[3], GiveUp::Said("Botkins 1.1.0 couldn't be checked.".into()));
     // A record without a message says the general thing.
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     std::fs::remove_file(glue.root.join("run/update-requested")).expect("taken");
     *glue.last.lock().expect("lock") = Some(json!({"at": "2025-03-04T05:06:10.000Z", "from": "1.0.0", "to": "1.1.0", "ok": false}));
     until("it hears", || glue.notes.gave_up.lock().expect("lock").len() > 4).await;
@@ -648,7 +648,7 @@ async fn a_failed_install_is_said_and_the_same_failure_for_the_same_release_is_n
 #[tokio::test]
 async fn an_install_that_never_says_how_it_ended_is_given_up_on() {
     let glue = glue(Some(Scope::System), "linux");
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     std::fs::remove_file(glue.root.join("run/update-requested")).expect("taken");
     until("it gives up", || !glue.notes.gave_up.lock().expect("lock").is_empty()).await;
     assert_eq!(
@@ -660,7 +660,7 @@ async fn an_install_that_never_says_how_it_ended_is_given_up_on() {
 #[tokio::test]
 async fn one_persons_service_starts_the_install_outside_its_own_group() {
     let glue = glue(Some(Scope::User), "linux");
-    glue.updates.restart(false).expect("asked");
+    glue.updates.restart(false, false).expect("asked");
     let launched = glue.launched.0.lock().expect("lock").clone();
     assert_eq!(launched.len(), 1);
     assert_eq!(launched[0].0, "systemd-run");
@@ -669,13 +669,41 @@ async fn one_persons_service_starts_the_install_outside_its_own_group() {
     assert!(!glue.root.join("run/update-requested").exists());
     glue.updates.stop();
     let mac = self::glue(Some(Scope::System), "darwin");
-    mac.updates.restart(false).expect("asked");
+    mac.updates.restart(false, false).expect("asked");
     let launched = mac.launched.0.lock().expect("lock").clone();
     assert_eq!(
         (launched[0].0.as_str(), launched[0].1.as_slice()),
         ("/opt/botkins/current/bin/botkins", ["update".to_owned(), "--apply".to_owned()].as_slice())
     );
     mac.updates.stop();
+}
+
+#[tokio::test]
+async fn going_back_from_a_preview_is_asked_for_by_the_word_in_the_request() {
+    let glue = glue(Some(Scope::System), "linux");
+    let request = glue.root.join("run/update-requested");
+    let host = bk_service::rights::Host::real();
+    let asked_back = || bk_service::install::asked_back(&host, &glue.root, bk_service::install::REQUEST);
+    assert!(!asked_back(), "no request asks for nothing");
+    glue.updates.restart(false, true).expect("asked");
+    assert_eq!(std::fs::read_to_string(&request).expect("text"), "back\n");
+    assert!(asked_back());
+    // An update asked for next, before the job came, is an update.
+    glue.updates.restart(false, false).expect("asked");
+    assert_eq!(std::fs::read_to_string(&request).expect("text"), "");
+    assert!(!asked_back());
+    // Words that are not the one word ask for an update, and so does a link.
+    std::fs::write(&request, "back to 1.0.0").expect("a file");
+    assert!(!asked_back());
+    std::fs::remove_file(&request).expect("removed");
+    std::fs::write(glue.root.join("words"), "back").expect("a file");
+    std::os::unix::fs::symlink(glue.root.join("words"), &request).expect("a link");
+    assert!(!asked_back());
+    glue.updates.stop();
+    let person = self::glue(Some(Scope::User), "linux");
+    person.updates.restart(false, true).expect("asked");
+    assert_eq!(person.launched.0.lock().expect("lock")[0].1[4..], ["update", "--apply", "--back"]);
+    person.updates.stop();
 }
 
 #[test]

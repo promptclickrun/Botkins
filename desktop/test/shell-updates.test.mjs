@@ -52,3 +52,16 @@ test("an install that fails after the answer is told once, and only then", async
   driver.emit("error", new Error("again"));
   assert.deepEqual(failures, ["no signature"]);
 });
+
+test("a preview is a prerelease to the updater, and only going back may take a lower version", async () => {
+  const { did, driver, update } = updater({ offers: "0.18.1-preview.2" });
+  await update({ op: "stage", version: "0.18.1-preview.2" });
+  assert.deepEqual(did[0], ["feed", "https://github.com/promptclickrun/Botkins/releases/download/v0.18.1-preview.2/"]);
+  assert.deepEqual([driver.allowPrerelease, driver.allowDowngrade], [true, false]);
+  driver.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: "0.18.0" } });
+  await update({ op: "stage", version: "0.18.0", back: true });
+  assert.deepEqual([driver.allowPrerelease, driver.allowDowngrade], [false, true]);
+  await update({ op: "stage", version: "0.18.0" });
+  assert.deepEqual([driver.allowPrerelease, driver.allowDowngrade], [false, false], "the next update may not go down again");
+  for (const version of ["0.18.1-beta.1", "0.18.1-preview", "0.18.1-preview.1/../x"]) await assert.rejects(update({ op: "stage", version }), { code: "INVALID" });
+});

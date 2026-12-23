@@ -51,9 +51,18 @@ pub struct Observed {
     pub id: Option<String>,
     /// How many controls there were in all.
     pub among: usize,
+    /// Whether it was the only one of its kind: no other had its role, its name and its label.
+    pub only: bool,
     pub app: Option<String>,
     pub window_title: Option<String>,
     pub window_id: Option<String>,
+}
+
+/// What two controls that are alike have in common: the role, whether it is a secure field, the app's own name and the label.
+type Kind<'a> = (String, bool, Option<&'a str>, Option<&'a str>);
+
+fn kind_of(node: &Node) -> Kind<'_> {
+    (normalize_role(node.role.as_deref()), node.secure, node.id.as_deref(), if node.secure { None } else { node.title.as_deref() })
 }
 
 /// A secure field that was seen focused or clicked.
@@ -443,6 +452,10 @@ impl ComputerUse {
         let ui_tree_revision = js::integer(data.at("ui_tree_revision"));
         let nodes = collect_nodes(data);
         let (mut saw_secure, mut saw_plain) = (false, false);
+        let mut kinds: HashMap<Kind<'_>, usize> = HashMap::new();
+        for node in nodes.iter().filter(|_| public_read) {
+            *kinds.entry(kind_of(node)).or_default() += 1;
+        }
         for node in &nodes {
             let key = format!("{pid}:{}", node.token);
             if public_read {
@@ -456,6 +469,7 @@ impl ComputerUse {
                         title: if node.secure { None } else { node.title.clone() },
                         id: node.id.clone(),
                         among: nodes.len(),
+                        only: kinds.get(&kind_of(node)) == Some(&1),
                         app: app.clone(),
                         window_title: window_title.clone(),
                         window_id: resolved.clone(),
@@ -487,9 +501,10 @@ impl ComputerUse {
     }
 
     /// The control a token names in a window read again, only when it is the same control: neither an unchanged index nor an unchanged
-    /// revision proves identity. Its label or the app's own name for it does, when no other has the same: then it is found where it is
-    /// now. (The first digit in a calculator takes a line away and moves every key by one.) One of several that are alike, such as the
-    /// "Delete" of each row of a list, and one without a name, can only be where it was, among as many as there were.
+    /// revision proves identity. Its label or the app's own name for it does, when no other had the same as it was seen and none has it
+    /// now: then it is found where it is now. (The first digit in a calculator takes a line away and moves every key by one.) One that
+    /// had others like it, such as the "Delete" of each row of a list, and one without a name, can only be where it was, among as many
+    /// as there were: the one "Delete" that is left may be another row's.
     fn resolve_fresh_node(&self, pid: i64, requested: &str, fresh: &Inspected, cached: Option<&Observed>) -> Option<Node> {
         let looked = if cached.is_none() { self.lookup(pid, requested) } else { None };
         let cached = cached.or(looked.as_ref());
@@ -515,7 +530,7 @@ impl ComputerUse {
         let named = cached.id.is_some() || (!cached.secure && cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty()));
         let mut alike = fresh.nodes.iter().filter(same);
         match (alike.next(), alike.next()) {
-            (Some(only), None) if named => Some(only.clone()),
+            (Some(only), None) if named && cached.only => Some(only.clone()),
             _ => there.filter(same).filter(|_| cached.among == fresh.nodes.len()).cloned(),
         }
     }
@@ -690,6 +705,7 @@ impl ComputerUse {
                 title: if target.secure { None } else { target.title.clone() },
                 id: target.id.clone(),
                 among: fresh.fresh.nodes.len(),
+                only: fresh.fresh.nodes.iter().filter(|node| kind_of(node) == kind_of(target)).count() == 1,
                 app: fresh.fresh.app.clone(),
                 window_title: None,
                 window_id: fresh.fresh.window_id.clone(),

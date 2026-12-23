@@ -7,6 +7,10 @@
 //! checksums with the key in `/etc/botkins/release.gpg`, and only then unpacks the archive next to the
 //! version in use and switches to it with one rename.
 //!
+//! What an administrator installs today is still the JavaScript helper, which also takes previews and
+//! goes back from one (`botkins-update@preview.service`, `botkins-update@back.service`). This one
+//! knows stable releases only.
+//!
 //! A crash at any step leaves a version that starts: the new folder is made whole in a staging folder
 //! of its own and moved into place, and `current` is changed by renaming a link over it. The old link
 //! is kept as `previous` until the new service has stayed up for the health window.

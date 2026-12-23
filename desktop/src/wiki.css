@@ -487,6 +487,11 @@
 .wiki-section-view .page-actions .btn {
   flex: none;
 }
+/* Titled like every page (facePage.css). */
+.wiki .face-parts .page-head .page-title {
+  font: 800 calc(clamp(30px, 4.4vw, 50px) * var(--text-scale)) / 1 var(--face-display);
+  letter-spacing: -.045em;
+}
 .wiki-section-top {
   display: flex;
   flex-direction: column;
@@ -529,7 +534,7 @@
 .wiki-more-row .row-sub {
   color: var(--ink-2);
 }
-/* Sections sit two side by side on a wide page, each a label over a card of its newest pages. */
+/* Sections sit two side by side on a wide page, each a label over its newest pages. */
 .wiki-section-grid {
   list-style: none;
   margin: 0;
@@ -550,6 +555,10 @@
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+}
+.wiki .face-parts .group-label .wiki-section-card {
+  border: 0;
+  box-shadow: none;
 }
 .wiki-section-card:hover {
   color: var(--ink);

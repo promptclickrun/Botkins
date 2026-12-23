@@ -1018,6 +1018,13 @@ test("a key that moved is pressed where it is now, and one of several that are a
   assert.deepEqual(pressed(), [2, 4, 4], "nothing moved");
   list(4);
   await assert.rejects(press(`${seen}:4`), "another row's button is where this one was");
+  // Of two rows the first goes away: the one button that is left is the other row's, however unique it is now.
+  list(2);
+  ({ snapshot_id: seen } = await cu.observe({ pid: 4242 }));
+  const approved = await cu.preflightAct({ pid: 4242, action: "click", element_token: `${seen}:2` });
+  list(1);
+  await assert.rejects(press(`${seen}:2`), "looked at with two rows, clicked with one");
+  await assert.rejects(cu.act(approved), "approved with two rows, clicked with one");
   assert.equal(pressed().length, 3);
 });
 

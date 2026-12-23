@@ -20,9 +20,10 @@ use std::{
 use bk_base::{Error, Json, Result, Value, json, json::truthy};
 use bk_care::{
     platform::{MacProblem, RealFiles, diagnose_mac_install, mac_install_failure},
+    preview::is_preview,
     release::{Release, latest_release},
     schedule::Power,
-    updates::{InstallError, UpdateOptions, Updater},
+    updates::{InstallError, Kind, Restart, UpdateOptions, Updater},
     web::Net,
 };
 use bk_core::{BoxFuture, Host, Workspace};
@@ -665,10 +666,22 @@ pub struct AppUpdater {
     shell: Arc<Shell>,
     mac: bool,
     linux: bool,
+    /// An installed copy, which is the only one that takes a preview.
+    installed: bool,
 }
 
 /// The unit that replaces an app from a tarball. Only its helper, installed apart, may change files.
-const LINUX_UNIT: &str = "botkins-update.service";
+/// The one for a preview and the one for going back are instances of the template unit that a newer
+/// updater installs (desktop/desktop/linux-service/README.md).
+fn linux_unit(kind: Option<Kind>) -> &'static str {
+    match kind {
+        None => "botkins-update.service",
+        Some(Kind::Preview) => "botkins-update@preview.service",
+        Some(Kind::Back) => "botkins-update@back.service",
+    }
+}
+
+const NEWER_UPDATER: &str = "Previews need the newer updater on this computer. An administrator installs it with the steps in linux-service/README.md.";
 
 /// Whether this program runs from the folder that `current` points at, as the tarball's installer leaves it.
 fn from_a_tarball(program: &Path) -> bool {
@@ -688,7 +701,7 @@ impl AppUpdater {
     pub fn of(shell: &Arc<Shell>) -> Arc<Self> {
         let told = shell.told.lock();
         let linux = cfg!(target_os = "linux") && told.packaged && std::env::var_os("APPIMAGE").is_none() && from_a_tarball(Path::new(&told.program));
-        Arc::new(Self { shell: shell.clone(), mac: told.updates, linux })
+        Arc::new(Self { shell: shell.clone(), mac: told.updates, linux, installed: told.packaged })
     }
 
     fn problem(&self) -> Option<MacProblem> {
@@ -717,25 +730,27 @@ impl Updater for AppUpdater {
         Box::pin(async move { latest_release(&web, None, mac).await.map_err(|cause| cause.message()) })
     }
 
-    fn stage(&self, version: &str) -> BoxFuture<std::result::Result<(), InstallError>> {
+    fn stage(&self, version: &str, back: bool) -> BoxFuture<std::result::Result<(), InstallError>> {
         // The unit gets its download itself.
-        if self.linux { Box::pin(async { Ok(()) }) } else { self.step(json!({"op": "stage", "version": version})) }
+        if self.linux { Box::pin(async { Ok(()) }) } else { self.step(json!({"op": "stage", "version": version, "back": back})) }
     }
 
-    fn restart(&self, _unasked: bool) -> BoxFuture<std::result::Result<(), InstallError>> {
+    fn restart(&self, restart: Restart) -> BoxFuture<std::result::Result<(), InstallError>> {
         if !self.linux {
             return self.step(json!({"op": "restart"}));
         }
+        let kind = if restart.back { Some(Kind::Back) } else { is_preview(&restart.version).then_some(Kind::Preview) };
         // The system has the job and the look at how it went, also after this program was started again.
-        Box::pin(async {
-            let done = systemctl(&["--no-ask-password", "start", LINUX_UNIT], Duration::from_secs(480)).await;
-            done.map(drop).ok_or_else(|| InstallError::new(format!("{LINUX_UNIT} did not start")))
+        Box::pin(async move {
+            let unit = linux_unit(kind);
+            let done = systemctl(&["--no-ask-password", "start", unit], Duration::from_secs(480)).await;
+            done.map(drop).ok_or_else(|| InstallError::new(format!("{unit} did not start")))
         })
     }
 
-    fn linux_unit_available(&self) -> BoxFuture<bool> {
-        Box::pin(async {
-            let state = systemctl(&["show", LINUX_UNIT, "--property=LoadState", "--value"], Duration::from_secs(10)).await;
+    fn linux_unit_available(&self, kind: Option<Kind>) -> BoxFuture<bool> {
+        Box::pin(async move {
+            let state = systemctl(&["show", linux_unit(kind), "--property=LoadState", "--value"], Duration::from_secs(10)).await;
             state.as_deref() == Some("loaded")
         })
     }
@@ -750,6 +765,18 @@ impl Updater for AppUpdater {
         options.linux = self.linux;
         if !self.mac && !self.linux {
             options.auto = None;
+        }
+        // A copy that isn't installed takes no preview. Windows installs by hand, from the release's
+        // page, and so does a Linux copy that came some other way than the tarball (an AppImage).
+        if !self.installed {
+            options.preview = None;
+        }
+        options.preview_unit_missing = Some(NEWER_UPDATER.to_owned());
+        let of_arch = if options.arch == "arm64" { "-arm64" } else { "" };
+        if cfg!(windows) {
+            options.files = Some(Arc::new(|version| vec![vec![format!("Botkins-{version}-win.zip")]]));
+        } else if cfg!(target_os = "linux") && !self.linux {
+            options.files = Some(Arc::new(move |version| vec![vec![format!("Botkins-{version}{of_arch}.AppImage"), "SHA256SUMS".into()]]));
         }
     }
 

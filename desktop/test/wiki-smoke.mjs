@@ -173,9 +173,9 @@ try {
   await expect(page.locator(".wiki-home h1")).toHaveText("Wiki");
   const sectionNames = ["Goals", "Meetings", "People", "Playbooks", "Projects"];
   for (const name of sectionNames) await expect(wikiNav().getByRole("button", { name: new RegExp("^" + name + " \\d+ pages?$") })).toBeVisible();
-  await expect(page.locator(".wiki-section-card")).toHaveCount(5);
+  await expect(page.locator(".wiki-section-card")).toHaveCount(3);
   await expect(page.locator(".wiki-section-card", { hasText: "Projects" })).toContainText("Projects1 page");
-  await expect(page.getByRole("region", { name: "Records without a page" })).toContainText("1 project has no page yet");
+  await expect(page.getByRole("region", { name: "Records without a page" })).toContainText("1 channel has no page yet");
   await expect(page.getByRole("region", { name: "Records without a page" })).toContainText("Contoso");
   await expect(page.locator(".wiki-home .wiki-row").first()).toContainText("Round trip");
   await shot("home");

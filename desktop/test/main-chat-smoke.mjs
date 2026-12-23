@@ -7,7 +7,7 @@ import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { defaultSettings } from "../desktop/preferences.mjs";
 import { goHome, openBot, openBotPage, openPlace, search } from "./welcome-helper.mjs";
-import { openSpace } from "./spaces-helper.mjs";
+import { openBoard } from "./spaces-helper.mjs";
 
 const { output } = await build({ logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -54,6 +54,7 @@ async function openApp(unified) {
     window.botkins = new Proxy({
       snapshot: async () => structuredClone(state), subscribe(cb) { subscribers.add(cb); return () => subscribers.delete(cb); },
       providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
+      "artifacts.list": async () => ({ items: [], nextCursor: null }),
       models: async () => [], installedFaces: async () => [],
       importableAgents: async () => [],
       mainChat: async id => { events.push(["main", id]); return state.chats.find(c => c.main && c.botId === id)?.id; },
@@ -186,7 +187,7 @@ async function exercise(mode) {
   assert.ok(calls.some(([what, id]) => what === "view" && id === target));
   // The band's own bot has its page, on its own computer.
   await openBotPage(page, name);
-  await expect(page.locator(".bot-profile h1")).toHaveText(name);
+  await expect(page.getByRole("region", { name, exact: true }).getByRole("heading", { level: 1 })).toHaveText(name);
   if (mode === "regular") {
     await goHome(page);
     await search(page, "New group chat");
@@ -217,11 +218,8 @@ async function recommendation(source) {
     const main = state.chats.find(c => c.id === prefix + "own-main");
     const alert = { runId: "notice", offer: "Check hours", alternative: "Plan a visit" };
     if (feed) {
-      const space = { id: "feed", name: "Feed", builtin: "feed", can: "own", mine: true, access: "private",
-        pinned: true, by: { id: "owner", name: "Home" }, count: 1, changed: 0, here: [], rev: 1, updatedAt: Date.now() };
-      state.spaces = [space];
-      window.botkins["spaces.read"] = async () => ({ space, panels: [], cards: [{ id: "note", botId: main.botId, kind: "feed",
-        status: "open", title: "Library pickup", body: "Your hold is ready.", createdAt: Date.now(), read: true, alert }] });
+      state.board = [{ id: "note", botId: main.botId, kind: "feed", status: "open", title: "Library pickup",
+        body: "Your hold is ready.", links: [], createdAt: Date.now(), updatedAt: Date.now(), read: true, alert }];
     } else main.messages.push({ role: "assistant", text: "Library pickup\n\nYour hold is ready.", time: Date.now(), alert });
     const chat = { ...main, main: false, title: label, id, loaded: null, messages: [], time: Date.now() };
     // The computer answers when the test says so; the new work chat reaches the list before the answer.
@@ -241,7 +239,7 @@ async function recommendation(source) {
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const composer = page.getByRole("combobox", { name: "Message", exact: true });
   if (feed) {
-    await openSpace(page, "Feed");
+    await openBoard(page, "Feed", name);
     await page.locator(".board-row").click();
   } else {
     await openBot(page, name);

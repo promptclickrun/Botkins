@@ -49,7 +49,7 @@ pub(crate) fn holds_reference(value: &Value, depth: usize) -> bool {
 }
 
 /// What the desktop app's own socket refuses, and what each says (`NOT_IN_THE_APP`).
-pub const NOT_IN_THE_APP: [(&str, &str); 7] = [
+pub const NOT_IN_THE_APP: [(&str, &str); 8] = [
     ("stop", "`stop` ends the terminal host's service. The desktop app is closed from its own window or its menu."),
     ("config.get", "The desktop app has no config file (`botkins config`). Its settings are in the app's window."),
     ("config.describe", "The desktop app has no config file (`botkins config`). Its settings are in the app's window."),
@@ -57,6 +57,7 @@ pub const NOT_IN_THE_APP: [(&str, &str); 7] = [
     ("config.replace", "The desktop app has no config file (`botkins config`). Its settings are in the app's window."),
     ("relay.set", "The relay of the desktop app is switched in the app's window (`botkins relay on` and `off` change the terminal host's config file)."),
     ("update.install", "The desktop app installs its updates from its own window, because the install restarts it."),
+    ("update.back", "The desktop app goes back from a preview in its own window (Settings › About), because the install restarts it."),
 ];
 
 /// The number of changes, and a wait for the next one (the dashboard, a chat that is read as it streams).

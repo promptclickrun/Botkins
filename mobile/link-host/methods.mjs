@@ -295,7 +295,7 @@ export const REMOTE_METHODS = new Set([
   "setPreferences", "appInfo", "setMyAvatar",
   // The computer's own updates ("app-update-v1"). Where a release comes from is fixed on the computer:
   // no call takes a version, an address or a channel (appUpdateArgs).
-  "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto",
+  "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate",
   // Usage and diagnostics ("telemetry-v1"): the switch, and this computer's Object and Device IDs. The owner's only.
   "telemetryStatus", "setTelemetry",
   // Bots
@@ -3292,8 +3292,8 @@ function keyedConfig(value) {
 
 /** The update calls ("app-update-v1"), cut to their shape: nothing at all, or exactly one boolean. Null for any other call. */
 function appUpdateArgs(method, args) {
-  if (method === "appUpdateStatus" || method === "checkAppUpdate" || method === "installAppUpdate") return [];
-  if (method !== "setAppUpdateAuto") return null;
+  if (method === "appUpdateStatus" || method === "checkAppUpdate" || method === "installAppUpdate" || method === "goBackAppUpdate") return [];
+  if (method !== "setAppUpdateAuto" && method !== "setAppUpdatePreview") return null;
   if (args.length !== 1 || typeof args[0] !== "boolean") throw new Error("Say on or off, and nothing else.");
   return [args[0]];
 }

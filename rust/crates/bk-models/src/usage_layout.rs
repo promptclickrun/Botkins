@@ -1302,7 +1302,7 @@ fn page(parts: &HtmlParts<'_>) -> String {
         esc(heading),
         esc(&span),
         esc(&made),
-        mark_svg("botkins", 22, "#A83519", ""),
+        mark_svg("botkins", 22, "#FF9DBD", ""),
         esc(&made)
     )
 }

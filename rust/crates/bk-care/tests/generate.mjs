@@ -331,6 +331,67 @@ const attempt = (work) => {
   out("release", cases);
 }
 
+// ── preview builds: which there is, what is offered, and what is said before going back ─────────
+{
+  const repo = "https://github.com/promptclickrun/Botkins";
+  const versions = ["0.18.1-preview.1", "0.18.1-preview.0", "0.18.1-preview.01", "0.18.1-preview", "0.18.1-preview.10", "0.18.1-beta.1", "0.18.1", "v0.18.1-preview.1", "00.18.1-preview.1", "0.18.01-preview.1", "0.18-preview.1", "0.18.1-preview.1.2", "0.18.1-preview.1+b", " 0.18.1-preview.1", "0.18.1-preview.1\n", "0.18.1-preview.x", "", "x"];
+  const names = versions.map((version) => ({ version, preview: updates.isPreview(version), url: updates.releaseUrl(version) }));
+  const warnings = [];
+  for (const opensBackTo of [null, "0.18.0", "0.18.1", "0.18.1-preview.1"])
+    for (const to of ["0.17.99", "0.18.0", "0.18.1"])
+      for (const backup of [undefined, null, "/data/before-preview/0.18.0-now"]) warnings.push({ from: "0.18.2-preview.3", to, opensBackTo, backup: backup ?? null, said: updates.goBackWarning("0.18.2-preview.3", to, { opensBackTo, backup }) ?? null });
+
+  const sets = {
+    mac: (version) => ["arm64", "universal"].map((one) => ["Botkins-" + version + "-" + one + "-mac.zip", "latest-mac.yml"]),
+    terminal: (version) => [["botkins-terminal-" + version + "-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.asc"]],
+    image: (version) => [["Botkins-" + version + ".AppImage", "SHA256SUMS"]],
+    windows: (version) => [["Botkins-" + version + "-win.zip"]],
+  };
+  const all = (version) => ["Botkins-" + version + "-arm64-mac.zip", "Botkins-" + version + "-universal-mac.zip", "latest-mac.yml", "botkins-terminal-" + version + "-linux-x64.tar.gz", "SHA256SUMS", "SHA256SUMS.asc", "Botkins-" + version + ".AppImage", "Botkins-" + version + "-win.zip"];
+  const tags = ["0.18.1-preview.1", "0.18.1-preview.2", "0.18.1-preview.10", "0.18.0-preview.4", "0.18.2-preview.1", "0.19.0-preview.1", "0.18.1", "0.18.0", "0.17.99", "0.18.1-rc.1", "0.18.1-preview.0", "nonsense", "0.18.3-preview.1", "0.18.3-preview.2"];
+  const link = (version) => `<link rel="alternate" type="text/html" href="${repo}/releases/tag/v${version}"/>`;
+  const cuts = [{ name: "TimeoutError" }, { code: "ECONNREFUSED" }, { code: "ENOTFOUND" }];
+  const cases = [];
+  for (let at = 0; at < 160; at++) {
+    const listed = tags.filter(() => random() < 0.45);
+    // What each release holds: usually everything, sometimes without this computer's files, its list, or anything.
+    const holds = Object.fromEntries(listed.map((version) => {
+      const held = all(version);
+      const dice = random();
+      if (dice < 0.25) return [version, held.filter((name) => !/mac|terminal|AppImage|win/.test(name) || random() < 0.3)];
+      if (dice < 0.35) return [version, held.filter((name) => name !== "SHA256SUMS")];
+      if (dice < 0.4) return [version, []];
+      if (dice < 0.5) return [version, held.filter(() => random() < 0.7)];
+      return [version, held];
+    }));
+    // What the signed list itself names: the Mac's own files are not in it.
+    const inList = (version) => holds[version].filter((name) => !/mac|SHA256SUMS/.test(name));
+    const feed = random() < 0.12 ? { throw: pick(cuts) } : random() < 0.12 ? pick([{ status: 500, text: "" }, { status: 404, text: "" }, { status: 200, text: "<html>Sign in to the network</html>" }])
+      : { status: 200, text: '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">' + listed.map(link).join("") + '<link href="https://example.com/releases/tag/v9.9.9-preview.1"/></feed>' };
+    const api = random() < 0.15 ? { throw: pick(cuts) } : random() < 0.2 ? pick([{ status: 403, text: "" }, { status: 200, text: "nope" }, { status: 200, text: "{}" }, { status: 200, text: "" }])
+      : { status: 200, text: JSON.stringify(listed.map((version) => ({ tag_name: "v" + version, draft: random() < 0.1, prerelease: version.includes("-"), ...(random() < 0.95 && { assets: holds[version].map((name) => ({ name })) }) }))) };
+    const sums = Object.fromEntries(listed.map((version) => [version, random() < 0.03 ? { throw: pick(cuts) } : holds[version].includes("SHA256SUMS") ? { status: 200, text: inList(version).map((name, index) => String(index).padStart(64, "a") + "  " + name).join("\n") + "\n" } : { status: pick([404, 404, 404, 500]), text: "" }]));
+    const head = random() < 0.05 ? pick([500, 403]) : 302;
+    const kind = pick(Object.keys(sets)), after = pick(["0.17.99", "0.18.0", "0.18.1", "0.18.1-preview.2", "0.19.0"]), token = pick([null, null, null, "tkn"]);
+    const fetcher = async (url) => {
+      const say = (spec) => {
+        if (spec.throw) throw Object.assign(new Error("fetch failed"), spec.throw.code ? { cause: { code: spec.throw.code }, name: "TypeError" } : { name: spec.throw.name });
+        return { status: spec.status, ok: spec.status >= 200 && spec.status < 300, headers: { get: () => null }, json: async () => JSON.parse(spec.text), text: async () => spec.text ?? "" };
+      };
+      if (url === repo + "/releases.atom") return say(feed);
+      if (url === "https://api.github.com/repos/promptclickrun/Botkins/releases?per_page=30") return say(api);
+      const [, version, name] = /\/releases\/download\/v([^/]+)\/(.+)$/.exec(url) ?? [];
+      if (name === "SHA256SUMS") return say(sums[version] ?? { status: 404 });
+      return say({ status: holds[version]?.includes(name) ? head : 404 });
+    };
+    const result = await updates.previewRelease({ fetcher, token: token ?? undefined, after, files: sets[kind] }).then((found) => ({ ok: found }), () => ({ failed: true }));
+    const stable = pick(["0.17.99", "0.18.0", "0.18.1"]), current = pick(["0.17.99", "0.18.0", "0.18.1-preview.2", "0.18.2-preview.1"]);
+    const offer = await updates.withPreview({ stable: { version: stable, assets: ["a"] }, current, files: sets[kind], previews: (options) => updates.previewRelease({ ...options, fetcher, token: token ?? undefined }) });
+    cases.push({ feed, api, sums, holds, head, kind, after, token, result, stable, current, offer });
+  }
+  out("preview", { names, warnings, cases });
+}
+
 // ── telemetry over time: the real class, a fake network and a fake clock ─────────────────────────
 {
   const OBJECT = "11111111-1111-4111-8111-111111111111";

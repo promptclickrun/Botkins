@@ -13,11 +13,12 @@
 
 use std::sync::{Arc, Weak};
 
-use bk_base::{Value, now_ms};
+use bk_base::{Error, Value, now_ms};
 use bk_care::{
     disk::DiskHealth,
     feature::{self, CareFeature, FEATURE_CALLS, Notice, Parts},
     feedback::{Clips, Feedback, Relay},
+    preview::{preview_backup_path, save_before_preview},
     prune::Keeps,
     schedule::{Power, Schedule},
     sentinel::{Limits, Sentinel},
@@ -158,6 +159,21 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
         options.mac = bk_core::platform() == "darwin";
         options.linux = bk_core::platform() == "linux";
         options.auto = Some(feature::SavedAuto::new(ws));
+        options.preview = Some(feature::SavedPreview::new(ws));
+        // The copy of the data made before the first preview. What is on screen now is in it.
+        let (dir, saved) = (ws.dir().to_owned(), Arc::downgrade(ws));
+        options.backup = Some(Arc::new(move |from, to| {
+            let (dir, ws) = (dir.clone(), saved.upgrade());
+            Box::pin(async move {
+                if let Some(ws) = ws {
+                    ws.store().flush().await?;
+                }
+                let copied = tokio::task::spawn_blocking(move || save_before_preview(&dir, &[], &from, &to)).await;
+                copied.unwrap_or_else(|error| Err(Error::system(error.to_string())))
+            })
+        }));
+        let dir = ws.dir().to_owned();
+        options.backup_path = Some(Arc::new(move || preview_backup_path(&dir)));
         // An install the host starts by itself waits until no turn is under way, nor a memory import's read, whatever does the installing.
         let held = Arc::downgrade(ws);
         let scanning = |ws: &Workspace| ws.services.get::<Scans>().is_some_and(|scans| !scans.none());
@@ -195,7 +211,11 @@ mod tests {
     };
 
     use bk_base::{Json, Result, json};
-    use bk_care::{release::Release, telemetry::MapEnv, updates::InstallError};
+    use bk_care::{
+        release::Release,
+        telemetry::MapEnv,
+        updates::{InstallError, Restart},
+    };
     use bk_core::{Args, Caller, Headless, Opening};
     use bk_inbox::{delivery::Admission, install::Options, todos::TaskMaker};
     use bk_memory_import::sources::{Scan, Sources};
@@ -239,7 +259,7 @@ mod tests {
             Box::pin(async { Err("no".to_owned()) })
         }
 
-        fn restart(&self, _unasked: bool) -> BoxFuture<std::result::Result<(), InstallError>> {
+        fn restart(&self, _restart: Restart) -> BoxFuture<std::result::Result<(), InstallError>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async { Err(InstallError::new("no")) })
         }
@@ -323,6 +343,8 @@ mod tests {
             "checkAppUpdate",
             "installAppUpdate",
             "setAppUpdateAuto",
+            "setAppUpdatePreview",
+            "goBackAppUpdate",
             "openAppRelease",
             "appInfo",
             "telemetryStatus",
@@ -404,7 +426,7 @@ mod tests {
             Box::pin(async move { Ok(Release { version: "9.9.9".into(), assets }) })
         }
 
-        fn restart(&self, _unasked: bool) -> BoxFuture<std::result::Result<(), InstallError>> {
+        fn restart(&self, _restart: Restart) -> BoxFuture<std::result::Result<(), InstallError>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
         }

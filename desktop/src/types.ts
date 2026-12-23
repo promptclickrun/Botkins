@@ -3170,6 +3170,8 @@ declare global {
       /** Removes the key or sign-in the provider stored for a service. */
       disconnectProviderService(id: string, serviceId: string): Promise<void>;
       setAppUpdateAuto(on: boolean): Promise<AppUpdate>;
+      setAppUpdatePreview(on: boolean): Promise<AppUpdate>;
+      goBackAppUpdate(): Promise<AppUpdate>;
       appUpdateStatus(): Promise<AppUpdate>;
       checkAppUpdate(): Promise<AppUpdate>;
       installAppUpdate(): Promise<AppUpdate>;
@@ -4367,6 +4369,14 @@ export type AppUpdate = {
   canInstall: boolean;
   /** How the last install ended, kept across the restart it caused. */
   last?: { at: string; from: string; to: string; ok: boolean; message?: string };
+  /** The "Preview builds" switch. Left out by a computer that can't take one. */
+  preview?: boolean;
+  /** Why no preview is offered, said quietly. */
+  previewNote?: string;
+  /** Where the copy of the data made before the first preview is. */
+  backup?: string;
+  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
 /** Usage and diagnostics on a computer (desktop/telemetry.mjs). `locked` names what keeps it off for good. */

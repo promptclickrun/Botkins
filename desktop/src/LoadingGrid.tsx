@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
+import { CREW_BANDS, CREW_EYE_DROP, crewHead } from "./shared/crew";
 import "./loading-grid.css";
 
 export const LOADING_GRID_DELAY_MS = 120;
@@ -14,16 +15,23 @@ export type LoadingGridProps = {
   className?: string;
 };
 
-function CabinLight() {
+/** The three faces of the icon: the pink one is the page, and the other two come up below it. */
+function CrewLaunch() {
   return (
-    <div className="cove-cabin" aria-hidden="true">
-      <svg className="cove-wide" viewBox="0 0 1672 941">
-        <path pathLength="100" d="M1428 596 C1271 492 1087 742 774 742 S486 698 366 770" />
+    <div className="crew-launch-art" aria-hidden="true">
+      <svg className="crew-eyes" viewBox="0 0 450 312">
+        <ellipse cx="78" cy="156" rx="78" ry="156" />
+        <ellipse cx="372" cy="156" rx="78" ry="156" />
       </svg>
-      <svg className="cove-phone" viewBox="0 0 626 1357">
-        <path pathLength="100" d="M436 1012 C315 953 296 1165 50 1142" />
-      </svg>
-      Botkins
+      {CREW_BANDS.map((band) => (
+        <div key={band.color} className={"crew-band crew-" + band.color} style={{ top: band.y * 100 + "%", left: band.x * 100 + "%", "--half": band.half, "--rise": band.rise } as CSSProperties}>
+          <svg viewBox={`0 0 ${band.half * 2} ${band.rise + 40}`}>
+            <path d={crewHead(band)} />
+            {[-1, 1].map((side) => <ellipse key={side} cx={band.half + (side * band.gap) / 2} cy={band.rise - CREW_EYE_DROP} rx={band.eye / 2} ry={band.eye} />)}
+          </svg>
+        </div>
+      ))}
+      <span className="crew-name">Botkins</span>
     </div>
   );
 }
@@ -63,13 +71,13 @@ export function LoadingGrid({
   const width = cellSize || gap ? (cellSize ?? 15) * 3 + (gap ?? 4) * 2 : undefined;
   return (
     <div
-      className={["loading-grid-region", compact && "compact", launch && "cove-launch", className].filter(Boolean).join(" ")}
+      className={["loading-grid-region", compact && "compact", launch && "crew-launch", className].filter(Boolean).join(" ")}
       data-paused={hidden || undefined}
       role="status"
       aria-label={label}
       aria-live="polite"
     >
-      {launch ? <CabinLight /> : (
+      {launch ? <CrewLaunch /> : (
         <div className="cove-beacon" aria-hidden="true" style={{ width }}>
           <span className="cove-lighthouse" />
         </div>

@@ -41,6 +41,8 @@ pub const HERE: &[&str] = &[
     "checkAppUpdate",
     "installAppUpdate",
     "setAppUpdateAuto",
+    "setAppUpdatePreview",
+    "goBackAppUpdate",
     "openAppRelease",
     "telemetryStatus",
     "setTelemetry",

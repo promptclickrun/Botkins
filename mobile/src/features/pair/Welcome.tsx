@@ -13,6 +13,8 @@ import { FACE_RADIUS, type FaceRoles } from "../../../../desktop/src/shared/face
 import { SETUP_WELCOME_SUBTITLE } from "./onboarding";
 
 const WORDMARK = 208;
+/** The wordmark's height over its width (assets/images/wordmark.png). */
+const WORDMARK_SHAPE = 473 / 1400;
 // The page takes Clover's wash, as a Face page takes its bot's.
 const PAGE = faceColors({ head: "clover", palette: "original" }, "");
 // The six Face characters in two rows, as on the computer's first run.
@@ -52,13 +54,13 @@ export default function Welcome() {
   const word = Math.min(WORDMARK, first.width * 0.72, hero * 0.88);
   const top = Math.max(0, insets.top - first.y);
   // Two overlapping rows stand about 1.6 faces tall. Too small to read, they are left out.
-  const face = Math.floor(Math.min(128, first.width / 3.4, (hero - top - word * 0.31 - space.xl) / 1.6));
+  const face = Math.floor(Math.min(128, first.width / 3.4, (hero - top - word * WORDMARK_SHAPE - space.xl) / 1.6));
   const actions = second ?? { ...first, y: first.y + hero, height: first.height - hero };
   return (
     <View style={{ flex: 1, backgroundColor: roles.base }}>
       <View style={{ position: "absolute", left: first.x, top: first.y, width: first.width, height: hero, paddingTop: top, alignItems: "center", justifyContent: "center", gap: space.md, overflow: "hidden" }}>
         <Animated.View entering={FadeInDown.delay(150).duration(500)}>
-          <Image source={dark ? require("../../../assets/images/wordmark-dark.png") : require("../../../assets/images/wordmark.png")} style={{ width: word, height: word * (421 / 1400) }} contentFit="contain" accessibilityLabel="Botkins" />
+          <Image source={dark ? require("../../../assets/images/wordmark-dark.png") : require("../../../assets/images/wordmark.png")} style={{ width: word, height: word * WORDMARK_SHAPE }} contentFit="contain" accessibilityLabel="Botkins" />
         </Animated.View>
         {face >= 40 && (
           <Animated.View entering={FadeIn.duration(500)} style={{ alignItems: "center" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

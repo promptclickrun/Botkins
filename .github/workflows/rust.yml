@@ -126,6 +126,8 @@ jobs:
       - name: The same answers on both hosts
         working-directory: rust
         run: |
+          different=0
           for area in base settings team-devices knowledge tools; do
-            node tests/parity/run.mjs --bin-ready --serial --area "$area"
+            node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done
+          exit $different
