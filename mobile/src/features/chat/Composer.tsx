@@ -113,7 +113,8 @@ function SendButton({
   chrome: Chrome;
   onPress: () => void;
   disabled: boolean;
-  tone: "primary" | "danger";
+  /** Stop is the theme's ink with the canvas on it: white with black in dark, black with white in light. */
+  tone: "primary" | "stop";
   /** Inside a menu that opens on a hold: the hold must not also send. */
   held?: boolean;
   testID: string;
@@ -126,8 +127,8 @@ function SendButton({
   const { colors } = useTheme();
   const pressed = useSharedValue(0);
   const visual = useAnimatedStyle(() => ({ opacity: 1 - pressed.value * 0.3 }));
-  const fill = tone === "danger" ? colors.danger : disabled ? tint(colors.ink, 0.12) : colors.primary;
-  const fade = disabled && tone !== "danger";
+  const fill = tone === "stop" ? colors.ink : disabled ? tint(colors.ink, 0.12) : colors.primary;
+  const fade = disabled && tone !== "stop";
   const box = chrome.slot === SEND_SLOT ? SEND_HIT_BOX : sendHitBox(chrome.slot);
   return (
     <Touchable
@@ -1052,7 +1053,7 @@ export function Composer({
       held={offersDelivery}
       onPress={stop ? () => onStop(pendingStop) : () => void submit()}
       disabled={sendDisabled}
-      tone={stop ? "danger" : "primary"}
+      tone={stop ? "stop" : "primary"}
       testID="composer-send"
       accessibilityLabel={mainLabel}
       accessibilityHint={offersDelivery ? "Hold for other ways to send" : undefined}

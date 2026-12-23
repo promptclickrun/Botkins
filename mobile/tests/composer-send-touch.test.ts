@@ -144,6 +144,7 @@ function loadComposer(overrides: {
       useTheme: () => ({
         colors: {
           ink: overrides.body?.ink ?? "#111",
+          canvas: "#fafafa",
           ink2: "#333",
           muted: "#666",
           faint: "#999",
@@ -858,6 +859,11 @@ test("SendButton disables on empty draft and handles Stop, with voice set up or 
   const stopNode = stopScreen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-send");
   assert.equal(stopNode.props.accessibilityLabel, "Stop");
   assert.equal(stopNode.props.disabled, false);
+  // The theme's text color with its background on the icon: inverted in light and dark, never the danger color.
+  const inside = stopNode.findByProps({ pointerEvents: "none" });
+  assert.equal(Object.assign({}, ...[inside.props.style].flat(3).filter(Boolean)).backgroundColor, "#111");
+  const icon = stopNode.find((n) => n.props.fill !== undefined);
+  assert.ok(icon.props.color === icon.props.fill && icon.props.color !== "#111" && icon.props.color !== "#c00", String(icon.props.color));
   await act(async () => {
     (stopNode.props.onPress as () => void)();
   });

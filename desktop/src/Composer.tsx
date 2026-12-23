@@ -852,7 +852,7 @@ export default function Composer({
             {busy && stop && !side && (
               <button
                 type="button"
-                className={"composer-stop" + (ready ? " quiet" : "")}
+                className="composer-stop"
                 aria-label={stopDisabled(stopPhase) ? "Stopping" : "Stop reply"}
                 title={stopDisabled(stopPhase) ? "Stopping…" : "Stop reply"}
                 disabled={stopDisabled(stopPhase)}
