@@ -35,7 +35,7 @@ import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, sh
 export const AVATAR = 48;
 const INSET = space.lg + AVATAR + space.md;
 
-/** Long-press on a bot: the desktop's bot menu (New chat, Bot page, Mark as read, Pin, Move to section, Make primary, Duplicate, Hide, Delete). */
+/** Long-press on a bot: the desktop's bot menu (New chat, Bot page, Mark as read, Pin, Move to section, Make primary, Hide, Duplicate, Delete). */
 export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
   const bots = useBots();
   const chats = useChats();
@@ -61,7 +61,7 @@ export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
         ...(canArrange ? [{ id: "pin", title: bot.pinned ? "Unpin" : "Pin", image: bot.pinned ? "pin.slash" : "pin" }] : []),
         ...(canManage && !member ? [moveToSection(bot, sections), ...(primary ? [] : [{ id: "primary", title: "Make primary", image: "star" }])] : []),
         // The computer refuses to hide the primary bot.
-        ...(canArrange && !(primary && !member && !bot.hidden) ? [hideAction(bot, false)] : []),
+        ...(canArrange && !(primary && !member && !bot.hidden) ? [hideAction(bot)] : []),
         ...(canCreate ? [{ id: "duplicate", title: "Duplicate", image: "doc.on.doc" }] : []),
         ...(canDelete ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true, disabled: bots.length < 2 } }] : []),
       ]}

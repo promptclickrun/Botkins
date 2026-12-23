@@ -20,6 +20,7 @@ function screen() {
   const state = { ready: true, refuse: "" };
   const calls: unknown[][] = [];
   const copied: string[] = [];
+  const asks: unknown[][] = [];
   const told = <T,>(name: string, change: (...args: never[]) => T) => async (...args: never[]) => {
     calls.push([name, ...args]);
     if (state.refuse) throw new Error(state.refuse);
@@ -60,7 +61,7 @@ function screen() {
 }
 
 test("the phone makes, previews, changes and turns off a guest link", async () => {
-  const { Page, calls, copied, state } = screen();
+  const { Page, calls, copied, asks, state } = screen();
   const { root, unmount } = await mount(el(Page));
   await wait();
   const find = (type: string, key: string, value: string) => root.root.findAll((n) => (n.type as unknown) === type && n.props[key] === value)[0];

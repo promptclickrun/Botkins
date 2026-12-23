@@ -56,6 +56,7 @@ export default function Search() {
   const source = useMemo<PaletteSource>(() => ({
     bots: bots.filter(bot => access(bot.id)?.view),
     chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => {
+      // `main` lets a palette that knows it show a bot’s main thread by the bot’s name.
       const found = { id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat), main: chat.main };
       return found;
     }),
