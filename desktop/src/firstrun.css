@@ -49,10 +49,10 @@
   margin: 0 0 20px -6px;
 }
 :root .welcome h1 {
-  font-family: var(--font-body);
+  font-family: var(--face-display);
   font-size: calc(28px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: -0.4px;
+  font-weight: 780;
+  letter-spacing: -.03em;
   line-height: 1.2;
 }
 
@@ -75,10 +75,10 @@
 }
 .firstrun-side h1 {
   margin: 0;
-  font-family: var(--font-body);
+  font-family: var(--face-display);
   font-size: calc(30px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: -0.4px;
+  font-weight: 780;
+  letter-spacing: -.03em;
   line-height: 1.15;
 }
 .firstrun-side h1:focus,
@@ -166,10 +166,10 @@
 }
 .firstrun-panel-head h2 {
   margin: 0;
-  font-family: var(--font-body);
+  font-family: var(--face-display);
   font-size: calc(24px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: -0.3px;
+  font-weight: 780;
+  letter-spacing: -.03em;
   line-height: 1.2;
 }
 .firstrun-panel-head p {

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { home } from "./welcome-helper.mjs";
+import { goHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-face-attention-"));
@@ -127,6 +127,30 @@ try {
   await shot("attention-profile");
   await page.keyboard.press("Escape");
   await expect(profile).toHaveCount(0);
+
+  // Dismiss puts a request aside for today, everywhere at once. Undo and Restore dismissed bring it back.
+  const photo = (from) => from.locator(".face-wait-head", { hasText: "Which cover photo?" });
+  const putAside = () => list.getByRole("button", { name: "Dismiss Which cover photo? for today" }).click();
+  await putAside();
+  await expect(photo(list)).toHaveCount(0);
+  await list.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(photo(list)).toHaveCount(1);
+  await putAside();
+  await shot("attention-dismissed");
+  const restore = (from) => from.getByRole("button", { name: "Restore dismissed (1)" });
+  await expect(restore(list)).toBeVisible({ timeout: 15_000 });
+  await goHome(page);
+  await expect(band("Alfie")).not.toHaveAttribute("aria-label", /Needs you/);
+  await band("Alfie").click({ position: { x: 60, y: 60 } });
+  await expect(restore(list)).toBeVisible();
+  await page.locator(".face-head-avatar").click();
+  await expect(photo(profile)).toHaveCount(0);
+  await restore(profile).click();
+  await expect(photo(profile)).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(profile).toHaveCount(0);
+  await expect(photo(list)).toHaveCount(1);
+  assert.equal((await calls()).length, 1, "putting a request aside answers nothing");
 
   // The way to the exact thread. Opening it is what reads it.
   await list.locator("[data-wait]", { hasText: "Island sources" }).locator(".face-wait-go").click();

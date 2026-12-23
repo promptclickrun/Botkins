@@ -175,11 +175,17 @@ function resolveTarget(from, target, lookup) {
   return first ? { path: first, exists: false } : null;
 }
 
-/** A page's title and one-line summary, from its text. */
+/** The block of settings between --- lines at the top of a page. */
+const SETTINGS = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/** A page's title and one-line summary, from its text. Its settings aren't text, but may hold the summary. */
 function describe(path, content) {
   let title = "";
-  let summary = "";
-  outsideCode(content, (text) => {
+  const settings = SETTINGS.exec(content);
+  const given = /^summary:[ \t]*(\S.*?)[ \t]*\r?$/m.exec(settings?.[1] ?? "")?.[1].replace(/^(["'])(.*)\1$/, "$2") ?? "";
+  // A sign for text on the lines below (>, |) is not the summary.
+  let summary = /^[>|][-+\d]*$/.test(given) ? "" : clip(given, 180);
+  outsideCode(settings ? content.slice(settings[0].length) : content, (text) => {
     for (const line of text.split("\n")) {
       const trimmed = line.trim();
       if (!title) {

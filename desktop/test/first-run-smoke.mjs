@@ -50,6 +50,8 @@ try {
   // ---- 1. A computer with Copilot agents ----
   mkdirSync(join(root, "home", "agents"), { recursive: true });
   await start("with-agents", "home");
+  await page.getByRole("heading", { name: "Allow AI sharing in Botkins?" }).waitFor();
+  await shoot("ai-sharing");
   await allowSharing(page);
   await heading("Welcome to Botkins").waitFor();
   await setUpHere(page);
