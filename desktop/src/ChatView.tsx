@@ -6,7 +6,7 @@ import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./shared/modelSwitch";
-import { callDividers, dividerSlot } from "./shared/agentCalls";
+import { callDividers, dividerSlot, sharedChat } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { supersededTaskCards, taskChatCard } from "./shared/taskChatCard";
@@ -80,7 +80,8 @@ import { RichText, UserText } from "./RichText";
 import { Ripple, rippleShows } from "./Ripple";
 import { ScrollTimeline } from "./ScrollTimeline";
 import type { TimelineAnchor } from "./scrollTimelineModel";
-import { AnswerText, StreamingText } from "./StreamingText";
+import { AnswerText, LandedAnswer, StreamingText } from "./StreamingText";
+import { replyArrivals } from "./shared/replyPace";
 import { inkOn } from "./themes";
 import { useStableFunctions } from "./stable";
 import type { WindowState } from "./hotState";
@@ -93,10 +94,11 @@ import {
   InterimUpdate,
   MessageFooter,
   ReasoningUpdate,
+  RunApp,
   RunCards,
 } from "./ChatActivity";
 import { stuckSteps, updateWords } from "./shared/workStory";
-import { runEnding, WorkStory, type StoryNote } from "./WorkStory";
+import { lineSteps, runEnding, WorkStory, type StoryNote } from "./WorkStory";
 import { backgroundWork, WorkNotices, type WorkJob } from "./WorkJobs";
 import { LiveSegment, Reconnecting } from "./LiveSegment";
 import { KeepPlace } from "./KeepPlace";
@@ -143,6 +145,8 @@ import { closeTop, dropDetail, enterDetail, frontPanel, NO_WORK, openDetail, ope
 import { openPdf, pdfHost, pdfStore } from "./pdfSession";
 import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { UpdateList, UpdatesPanel } from "./ChatUpdates";
+import { CHAT_UPDATES_CAP, chatUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
 import { foregroundRequests, workersOf } from "./shared/childWork";
 import { foregroundStep } from "./shared/contextRail";
@@ -160,7 +164,7 @@ import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } 
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { TodoControl, TodoPanel } from "./ChatTodos";
 import { keptLine } from "./keep";
-import { chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
+import { appCardSlot, chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
 import { canvasPage, clearedLabel } from "./shared/chatCanvas";
@@ -419,11 +423,11 @@ function ContextRing({ percent }: { percent: number }) {
  * Only this leaf follows a reply's text after the chat has switched to its writing state. Each
  * revealed frame asks the view to follow; while a chase runs that reads nothing (transcriptViewport.ts).
  */
-function LiveReply({ updates, workspace, files, follow, previews }: { previews?: boolean; updates: WindowState; workspace: string; files: ChatFiles; follow?: () => void }) {
+function LiveReply({ updates, workspace, files, follow, previews, animate }: { previews?: boolean; animate: boolean; updates: WindowState; workspace: string; files: ChatFiles; follow?: () => void }) {
   const subscribe = useCallback((fn: () => void) => updates.subscribeText(files.chatId, fn), [updates, files.chatId]);
   const text = useSyncExternalStore(subscribe, () => updates.text(workspace, files.chatId));
   const done = !updates.streaming(workspace, files.chatId);
-  return <StreamingText previews={previews} text={text} files={files} done={done} onReveal={follow} />;
+  return <StreamingText chatId={files.chatId} animate={animate} previews={previews} text={text} files={files} done={done} onReveal={follow} />;
 }
 
 /** One conversation: header, transcript, pending requests and the composer slot. */
@@ -919,15 +923,43 @@ function ChatViewBody({
   if (timelineBusy ? openTurn !== latest.id : openTurn && (openTurn !== latest?.id || !selectionActive)) setOpenTurn(timelineBusy ? latest.id : undefined);
   const heldTurn = !timelineBusy && selectionActive && openTurn === latest?.id ? openTurn : undefined;
   const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
+  // Updates kept out of the conversation (shared/chatUpdates.ts): a pill under the face counts the
+  // unseen ones and opens them. An older computer can't keep what was seen, so there they stay.
+  const updatesHost = state.remote?.using ?? state.remote?.unifiedHosts?.find((host) => host.id === chat.hostId);
+  const tucks = !!faceHead && !searching && (!updatesHost || !!updatesHost.capabilities?.includes(CHAT_UPDATES_CAP)) && tucksUpdates(chat, chat.messages, loadedFrom);
+  const [seenHere, setSeenHere] = useState<{ id: string; at: number }>();
+  const here = seenHere?.id === chat.id ? seenHere.at : undefined;
+  const seenAt = chat.updatesSeenAt === undefined && here === undefined ? undefined : Math.max(chat.updatesSeenAt ?? 0, here ?? 0);
+  const found = useMemo(
+    () => (tucks ? chatUpdates(chat.messages, loadedFrom, seenAt, (id) => state.bots.find((b) => b.id === (id ?? chat.botId))?.name) : undefined),
+    [tucks, chat.messages, loadedFrom, seenAt, state.bots, chat.botId],
+  );
+  // The one a search or a link goes to stays in the chat, and so does a reply of a turn here.
+  const [landed, setLanded] = useState(messageTarget);
+  if (messageTarget && messageTarget !== landed) setLanded(messageTarget);
+  const tuckedKey = found?.all
+    .filter((one) => !(landed?.chatId === chat.id && landed.index === one.index) && !(one.message.role === "assistant" && one.message.runId && runs.has(one.message.runId)))
+    .map((one) => one.index - loadedFrom).join() ?? "";
+  const tucked = useMemo(() => new Set(tuckedKey ? tuckedKey.split(",").map(Number) : []), [tuckedKey]);
+  const [updatesOpen, setUpdatesOpen] = useState<{ chatId: string; since: number }>();
+  const updatesPanel = updatesOpen?.chatId === chat.id && found ? updatesOpen : undefined;
+  // Also one that arrives while the panel is open.
+  useEffect(() => {
+    if (!updatesPanel || !found || found.latest <= (seenAt ?? 0)) return;
+    setSeenHere({ id: chat.id, at: found.latest });
+    void window.botkins.setChatFlags(chat.id, { updatesSeenAt: found.latest }).catch(() => {});
+  }, [updatesPanel, found, seenAt, chat.id]);
+  const freshUpdates = !found ? [] : updatesPanel ? found.all.filter((one) => (one.message.time ?? 0) > updatesPanel.since) : found.unseen;
+  const updatesPill = freshUpdates.length && found ? updatesLabel(freshUpdates, found.needsYou) : undefined;
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
       const entries = chatDisplayEntries(page.messages, runs, timelineBusy ? latest : undefined);
       // Row actions and timeline events use indices into the full loaded page.
       if (page.skip) for (const entry of entries) if (entry.kind === "message") entry.index += page.skip;
-      return oldTaskCards.size ? entries.filter(entry => entry.kind !== "message" || !oldTaskCards.has(entry.index)) : entries;
+      return oldTaskCards.size || tucked.size ? entries.filter(entry => entry.kind !== "message" || (!oldTaskCards.has(entry.index) && !tucked.has(entry.index))) : entries;
     },
-    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards],
+    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards, tucked],
   );
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
@@ -1011,12 +1043,8 @@ function ChatViewBody({
     followState.current = next;
     setAway(next.mode !== "following");
   }, []);
-  const clearBeginning = () => {
-    readingBeginning.current = false;
-    scroller.current?.style.removeProperty("--reply-scroll-room");
-  };
   const toBottom = useCallback(() => {
-    clearBeginning();
+    readingBeginning.current = false;
     const el = scroller.current;
     // A window that slid toward older rows goes back to the newest; the snap follows once they are drawn.
     if (hasNewer.current) {
@@ -1030,7 +1058,7 @@ function ChatViewBody({
   const glideToBottom = () => {
     const el = scroller.current;
     if (!el) return;
-    clearBeginning();
+    readingBeginning.current = false;
     if (hasNewer.current) {
       // The newest rows are not drawn: draw them, then land at the end at once.
       releasePin();
@@ -1244,6 +1272,11 @@ function ChatViewBody({
     if (workingRunId && readingBeginning.current) toBottom();
   }, [workingRunId, toBottom]);
   // New output chases smoothly via rAF only while follow FSM is in "following" mode.
+  // What the person has seen of the reply, so its words are new only once (shared/replyPace.ts).
+  const animateReplies = state.settings.animateReplies !== false;
+  useLayoutEffect(() => (onScreen ? replyArrivals.watch(chat.id) : undefined), [chat.id, onScreen]);
+  const turnId = latest?.status === "Working" ? latest.id : undefined;
+  useLayoutEffect(() => replyArrivals.turn(chat.id, turnId), [chat.id, turnId, onScreen]);
   const liveSteps =
     latest?.status === "Working"
       ? (showTools ? (latest.steps?.length ?? 0) : 0) + (showThinking ? (latest.reasoning?.length ?? 0) : 0)
@@ -1311,15 +1344,15 @@ function ChatViewBody({
       const row = document.getElementById(`message-${chat.id}-${replyIndex}`);
       if (!el || !row || !el.contains(row)) return;
       if (!completions.take(chat.id, { visible: !document.hidden && document.hasFocus(), rendered: pendingRun })) return;
+      const style = getComputedStyle(el);
+      // A reply that already fits on screen from where the chat rests doesn't move.
+      const column = row.closest(".chat-column")!;
+      if (column.getBoundingClientRect().bottom - row.getBoundingClientRect().top <= el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) return;
       chaser.cancel();
       setFollowState({ mode: "released", atEnd: false });
       readingBeginning.current = true;
       // The reply rests below the faded top edge, where the first message rests.
-      const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop);
-      // Even a one-line reply needs enough space below it to align with the top edge.
-      const column = row.closest(".chat-column")!;
-      const missing = Math.max(0, Math.ceil(el.clientHeight - (column.getBoundingClientRect().bottom - row.getBoundingClientRect().top)));
-      el.style.setProperty("--reply-scroll-room", missing + "px");
+      const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(style.paddingTop);
       el.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     };
     showBeginning();
@@ -1870,7 +1903,7 @@ function ChatViewBody({
             <span className="speaker-name">{who.name}</span>
           </b>
         )}
-        {renderAssistantBody(who, <AnswerText previews={state.settings.linkPreviews} text={m.text} files={files} mentions={mentions} />)}
+        {renderAssistantBody(who, <LandedAnswer chatId={chat.id} id={"m" + (loadedFrom + index)} animate={animateReplies} previews={state.settings.linkPreviews} text={m.text} files={files} mentions={mentions} />)}
       </article>
     );
   };
@@ -1919,7 +1952,7 @@ function ChatViewBody({
         <pre className="command-output">{m.text}</pre>
       ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
         (m.voiceCaption ?? m.text).trim()
-          ? renderAssistantBody(speakerOf(m.botId), <AnswerText previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+          ? renderAssistantBody(speakerOf(m.botId), <LandedAnswer chatId={chat.id} id={"m" + (loadedFrom + index)} runId={m.runId ?? ""} animate={animateReplies} previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
           : null
       ) : (
         sentText(m)
@@ -1948,13 +1981,16 @@ function ChatViewBody({
   );
   };
 
+  /** An update's card, drawn as the chat draws the message. */
+  const updateCard = (one: { index: number; message: Message }) => timelineMessage(one.message, one.index - loadedFrom);
+
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
     const owned = ownedByRun.get(run.id) ?? NONE;
-    const related = oldTaskCards.size ? owned.filter(({ index }) => !oldTaskCards.has(index)) : owned;
+    const related = oldTaskCards.size || tucked.size ? owned.filter(({ index }) => !oldTaskCards.has(index) && !tucked.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
-    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
+    type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "app" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
     const events: Event[] = [];
     // The turn's updates for the island's receipt, where they fold with the thinking once it ended.
     const receiptUpdates: IslandUpdate[] = [];
@@ -2052,7 +2088,10 @@ function ChatViewBody({
       const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
       events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
-    for (const call of callDividers(run, state.bots)) {
+    // A group, a channel or a thread shows who answered by each reply's face: only a bot that failed or
+    // stopped without one, and without a failure said under the turn, gets a line.
+    const shown = sharedChat(chat) ? new Set([...reply.map(({ message }) => message.botId ?? chat.botId), ...(run.failures ?? []).map((failure) => failure.botId)]) : undefined;
+    for (const call of callDividers(run, state.bots, "You", shown)) {
       // A failed background job already has an actionable notice beside its reply.
       if (call.edge === "ended" && jobs.some(job => job.id === call.callId && job.status === "failed")) continue;
       const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;
@@ -2060,6 +2099,15 @@ function ChatViewBody({
     }
     // Image generation mount: each picture the bot made sits where it was made, live and after, in one box keyed by its id (src/ImageGenItem.tsx).
     for (const job of run.images ?? []) events.splice(dividerSlot(events, job.at), 0, { kind: "image", at: job.at, order: 0, key: "image-" + job.id, body: <ImageGenItem key={"image-" + job.id} job={job} run={run} files={files} />, fold: null, details: null });
+    // An app shown before the person steered or answered stays above what they said. The rest go with the turn's cards.
+    const placedApps = new Set<string>();
+    for (const card of run.mcpApps ?? []) {
+      const slot = appCardSlot(events, card.at);
+      if (slot < 0) continue;
+      placedApps.add(card.id);
+      events.splice(slot, 0, { kind: "app", at: card.at, order: 0, key: "app-" + card.id, fold: null, details: null,
+        body: <RunApp run={run} card={card} openMcpApp={canShowApp ? openMcpApp : undefined} inlineAppId={inlineAppId} showTools={showTools} /> });
+    }
     // Older records can have a summary and distinct tool names without individual call records.
     const olderWork = !allSteps.length && (run.summary || run.usedTools?.length)
       ? <div className="timeline-legacy-work">{run.summary && <p>{run.summary}</p>}{!!run.usedTools?.length && <ul>{run.usedTools.map((name) => <li key={name}>{name}</li>)}</ul>}</div>
@@ -2067,7 +2115,7 @@ function ChatViewBody({
     // Person messages and surfaced interim media/A2UI remain in the transcript even when the bot's
     // work is folded. They are part of the conversation, not activity hidden behind the work summary.
     const personBody = events
-      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */)
+      .filter((event) => event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "app" || event.kind === "image" /* Image generation mount */)
       .map((event) => <Fragment key={event.key}>{event.body}</Fragment>);
     // The bot speaking now leads a turn under way; a finished turn keeps the face of its own last speaker.
     const currentBot = group ? (live ? speaker : undefined) ?? state.bots.find((b) => b.id === run.speakers?.at(-1)) : bot;
@@ -2081,7 +2129,7 @@ function ChatViewBody({
       if (event.kind !== "person" || isAgentMessage(event.value) || event.value.taskUpdate || event.value.taskResult) continue;
       persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
     }
-    const visibleSteps = folded && showTools ? storySteps(allSteps, run).length : 0;
+    const visibleSteps = folded && showTools ? lineSteps(run).length : 0;
     const visibleOlderWork = showTools ? olderWork : null;
     const visibleThoughts = showThinking && !!run.reasoning?.some((thought) => /\S/.test(thought.text));
     const visibleUpdates = showUpdates && receiptUpdates.length > 0;
@@ -2110,7 +2158,7 @@ function ChatViewBody({
     ) : null;
     const groupTranscript = group
       ? events.map((event) => {
-          const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "image" /* Image generation mount */;
+          const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "app" || event.kind === "image" /* Image generation mount */;
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
             return <Fragment key={event.key}>{event.reply.index === lastReplyIndex && fold}{event.body}</Fragment>;
@@ -2134,14 +2182,16 @@ function ChatViewBody({
                 <span className="speaker-name">{currentBot.name}</span>
               </b>
             )}
-            {renderAssistantBody(currentBot ?? bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
+            {renderAssistantBody(currentBot ?? bot, <LiveReply animate={animateReplies} previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
           </article>
         )}
         {jobs.length > 0 && <WorkNotices jobs={jobs} open={jobOpenerFor(run.id)} requests={canSend ? requests : []} />}
         <RunCards
           run={run}
+          placedApps={placedApps}
           openMcpApp={canShowApp ? openMcpApp : undefined}
           inlineAppId={inlineAppId}
+          showTools={showTools}
           prefill={prefill}
           pickModel={canManageAgents ? pickModel : undefined}
           spaces={state.spaces}
@@ -2176,7 +2226,7 @@ function ChatViewBody({
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, heldTurn, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, heldTurn, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId, tucked],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -2289,7 +2339,7 @@ function ChatViewBody({
                 <pre className="command-output">{m.text}</pre>
               ) : m.textFromCards && (m.a2uiSurfaces?.length || (m.runId && runs.get(m.runId)?.cards?.length)) ? null : m.role === "assistant" ? (
                 (m.voiceCaption ?? m.text).trim()
-                  ? renderAssistantBody(speakerOf(m.botId), <AnswerText previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
+                  ? renderAssistantBody(speakerOf(m.botId), <LandedAnswer chatId={chat.id} id={"m" + (loadedFrom + i)} runId={m.runId ?? ""} animate={animateReplies} previews={state.settings.linkPreviews} text={m.voiceCaption ?? m.text} files={files} mentions={mentions} />)
                   : null
               ) : (
                 sentText(m)
@@ -2382,6 +2432,12 @@ function ChatViewBody({
             </button>
           ) : head;
         })()}
+        {faceHead && found && (updatesPill || updatesPanel) && (
+          <button type="button" className="face-updates" data-needs={found.needsYou || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
+            onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found.since })}>
+            {updatesPill?.text ?? "Updates"}
+          </button>
+        )}
         <div className="chathead-title">
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>
@@ -2490,6 +2546,10 @@ function ChatViewBody({
       </div>
       <div className="messages-wrap">
         {faceHead?.waiting}
+        {updatesPanel && found && (
+          <UpdatesPanel items={freshUpdates} waiting={found.waiting} bots={state.bots} card={updateCard} close={() => setUpdatesOpen(undefined)}
+            jump={(index) => document.getElementById(`message-${chat.id}-${index}`)?.scrollIntoView({ block: "center" })} />
+        )}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails
             chat={chat}
@@ -2760,7 +2820,7 @@ function ChatViewBody({
                   <span className="speaker-name">{speaker.name}</span>
                 </b>
               )}
-              {renderAssistantBody(speaker ?? bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
+              {renderAssistantBody(speaker ?? bot, <LiveReply animate={animateReplies} previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {busy && !timelineBusy && !group && hasText && showUpdates && !transcriptWindow.hasNewer && (
@@ -2771,7 +2831,7 @@ function ChatViewBody({
                   <span className="speaker-name">{bot.name}</span>
                 </b>
               )}
-              {renderAssistantBody(bot, <LiveReply previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
+              {renderAssistantBody(bot, <LiveReply animate={animateReplies} previews={state.settings.linkPreviews} updates={updates} workspace={workspace} files={files} follow={follow} />)}
             </article>
           )}
           {/* Keep one stable bubble after both reply paths, never inside a transient update or tool row. */}
@@ -2976,6 +3036,7 @@ function ChatViewBody({
       {paneCovers && layout === "sheet" && <div className="work-scrim" aria-hidden="true" onClick={closeWork} />}
       {paneShown && (
         <WorkPane key={chat.id} layout={layout} work={beside} change={changeWork} close={closeWork} remove={removeWork} hosted={hosted}
+          chatUpdates={found?.all.length ? <UpdateList items={found.all} bots={state.bots} card={updateCard} /> : undefined}
           suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} address={composer && !chat.hostDispatch ? addressAuthor : undefined}
           inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id}
           pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined}

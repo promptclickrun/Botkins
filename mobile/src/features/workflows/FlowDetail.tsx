@@ -92,7 +92,7 @@ function Detail({ flow, runId }: { flow: Flow; runId?: string }) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
         {bot && <BotAvatar bot={bot} size={60} state={running ? "working" : undefined} badge={false} />}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T style={[type.title, { fontSize: 19, lineHeight: 24, letterSpacing: -0.2 }]}>{triggerLine(flow)}</T>
+          <T style={type.title.at(19, 24)}>{triggerLine(flow)}</T>
           <T variant="subhead" color="muted">{[bot && bot.name + (others.length ? " with " + others.join(", ") : ""), flow.statusLabel].filter(Boolean).join(" · ")}</T>
         </View>
       </View>

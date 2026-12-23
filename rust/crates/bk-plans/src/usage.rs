@@ -693,8 +693,18 @@ impl ProviderUsage {
         self.save(&entries);
     }
 
+    /// Whether a provider's numbers are old enough to be read again behind something else, and nobody reads them now.
+    fn is_due(&self, entry: Option<&Entry>) -> bool {
+        entry.is_none_or(|entry| entry.loading.is_none() && (self.now)() - entry.checked_at >= self.timing.fresh_ms)
+    }
+
     /// Asks one provider now. Everyone who asks while it is being read shares the one read.
     fn read(self: &Arc<Self>, status: &Value) -> Option<watch::Receiver<bool>> {
+        self.read_when(status, false)
+    }
+
+    /// The same, only when the numbers are due if `due` says so: nothing when they aren't.
+    fn read_when(self: &Arc<Self>, status: &Value, due: bool) -> Option<watch::Receiver<bool>> {
         let id = status.text("id")?.to_owned();
         let provider = self.providers.require(&id).ok()?.clone();
         let who = who_of(status);
@@ -702,6 +712,9 @@ impl ProviderUsage {
         let (done, loading) = watch::channel(false);
         {
             let mut entries = self.entries.lock();
+            if due && !self.is_due(entries.get(&id)) {
+                return None;
+            }
             let entry = entries.entry(id.clone()).or_default();
             if let Some(loading) = &entry.loading {
                 return Some(loading.clone());
@@ -789,6 +802,22 @@ impl ProviderUsage {
                 .collect(),
         )
         .await
+    }
+
+    /// A turn on this provider ended, so its numbers moved: they are read again behind it, at most once every `fresh_ms`. Nothing
+    /// waits for this, and a provider that is off or signed out is never read.
+    pub async fn turn_ended(self: &Arc<Self>, id: &str) {
+        if !self.is_due(self.entries.lock().get(id)) {
+            return;
+        }
+        let Ok(Some(status)) = self.providers.status_of(id).await else { return };
+        if !status.truthy("enabled") || !status.truthy("connected") {
+            return;
+        }
+        if let Some(mut loading) = self.read_when(&status, true) {
+            let _ = loading.wait_for(|done| *done).await;
+            (self.changed)();
+        }
     }
 
     /// Forces a fresh read of one provider right after something that changes it (redeeming a

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use bk_base::{Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse};
-use bk_core::{Event, OWNER, Said, Sender, Turn, Workspace, queued, rules};
+use bk_core::{Corrects, Event, OWNER, Said, Sender, Turn, Workspace, queued, rules};
 use bk_state::{Chat, Message, State};
 
 use crate::{
@@ -17,17 +17,19 @@ use crate::{
     voice,
 };
 
-/// Corrects a live display at once, also while the model waits for a tool.
-pub(crate) type Corrects = Arc<dyn Fn(String) -> bk_core::BoxFuture<Result<bool>> + Send + Sync>;
+/// What a turn corrects the display it controls with, while it controls one.
+#[derive(Default)]
+struct Display(parking_lot::Mutex<Option<Corrects>>);
 
-/// What a turn has to correct a live display with.
-pub(crate) struct Display(pub Corrects);
+fn display_of(turn: &Turn) -> Option<Corrects> {
+    turn.parts.get::<Display>()?.0.lock().clone()
+}
 
 fn corrects_display(turn: &Turn, item: &Value) -> bool {
     let plain = item.at("author").filled("memberId").is_none()
         && ["from", "agentOrigin", "quote"].iter().all(|key| !item.truthy(key))
         && ["attachments", "mentions"].iter().all(|key| item.list(key).is_empty());
-    turn.parts.get::<Display>().is_some() && plain && js::len(item.text("text").unwrap_or_default()) <= 4000
+    has_display(turn) && plain && js::len(item.text("text").unwrap_or_default()) <= 4000
 }
 
 /// A project's steer guides the bot that speaks. It never changes the bot or its model in the
@@ -61,7 +63,7 @@ impl Truthy for Value {
 
 /// Whether the turn has a live display that takes corrections.
 pub(crate) fn has_display(turn: &Turn) -> bool {
-    turn.parts.get::<Display>().is_some()
+    display_of(turn).is_some()
 }
 
 /// Whether a waiting message is for the bot, and the model, that this turn answers with.
@@ -101,6 +103,12 @@ fn set_item(state: &mut State, chat: &str, id: &str, change: impl FnOnce(&mut Va
 }
 
 impl TurnEngine {
+    pub(crate) fn set_display(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, how: Option<Corrects>) {
+        *turn.parts.get_or_put(Display::default).0.lock() = how;
+        // The apps show whether words can go in now.
+        ws.mark("live");
+    }
+
     pub(crate) fn steer_soon(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str) {
         let (engine, ws, id) = (self.clone(), ws.clone(), id.to_owned());
         tokio::spawn(async move { engine.flush_steering(&ws, &id).await });
@@ -185,8 +193,8 @@ impl TurnEngine {
             (refs, files, zone, prompt)
         };
         let accepted = if display {
-            match turn.parts.get::<Display>() {
-                Some(display) => (display.0)(text.to_owned()).await?,
+            match display_of(turn) {
+                Some(correct) => correct(text.to_owned()).await?,
                 None => false,
             }
         } else {

@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
 import { countPhoneTimers } from "./phone-timers";
-import { fitHeaderWork, workActions, workMenu, workPlacement } from "../src/features/chat/duoActions";
+import { chatButtons, fitHeaderWork, workActions, workMenu, workPlacement } from "../src/features/chat/duoActions";
 import { workSlots } from "../src/ui/duoLayout";
+
+const icon = { ProviderIcon: "ProviderIcon", markColored: (family: string) => family === "claude" };
 
 test("the active header owns portrait Duo and tablet work; only a ready Touch Bar takes it away", () => {
   const portrait = { duo: true, tablet: false, active: true, sheet: false, rail: false, ready: false };
@@ -33,11 +35,12 @@ test("Duo native overflow and portrait chat work never duplicate the shortcuts",
   const fallback = workMenu(all, 0, false);
   assert.deepEqual(fallback.buttons, []);
   assert.deepEqual(fallback.choices.map(item => item.key), ["activity", "pr", "queue"]);
-  assert.deepEqual(workMenu(all.slice(0, 3), 3, false).choices, []);
+  assert.deepEqual(workMenu(all.slice(1, 3), 3, false).choices, []);
 });
 
-test("active Duo cover keeps Todos, Side panes and an ellipsis within its height", async t => {
+test("active Duo cover keeps Activity, Todos and an ellipsis within its height", async t => {
   const { DuoBar, WorkChoices } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": icon,
     "./useElapsedClock": { useElapsedClock: Date.now },
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
@@ -51,16 +54,16 @@ test("active Duo cover keeps Todos, Side panes and an ellipsis within its height
   const { root, unmount } = await mount(el(DuoBar, { actions: buttons, pick, onReady() {} }));
   t.after(unmount);
   const anchor = root.root.findByType("Anchor" as never);
-  assert.deepEqual(anchor.props.items.map((item: { key: string }) => item.key), ["todos", "panes", "more"]);
+  assert.deepEqual(anchor.props.items.map((item: { key: string }) => item.key), ["activity", "todos", "more"]);
   assert.equal(anchor.props.items[2].symbol, "ellipsis");
   assert.equal(anchor.props.items[2].value, "3");
   await act(() => anchor.props.onWorkPress({ nativeEvent: { key: "more" } }));
   assert.deepEqual(picks, ["more"]);
   await act(() => root.update(el(WorkChoices, { actions: choices, pick })));
   const rows = root.root.findAllByType("Row" as never);
-  assert.deepEqual(rows.map(row => row.props.title), ["Agents, 1 done", "Activity", "Pull requests, 1"]);
+  assert.deepEqual(rows.map(row => row.props.title), ["Side panes, 1", "Agents, 1 done", "Pull requests, 1"]);
   for (const row of rows) row.props.onPress();
-  assert.deepEqual(picks, ["more", "agents", "activity", "pr"]);
+  assert.deepEqual(picks, ["more", "panes", "agents", "pr"]);
 });
 
 test("the work targets never exceed the measured space, even with a long count or only one action", () => {
@@ -79,6 +82,7 @@ test("an Agents swipe dismisses the keyboard before opening and never toggles th
   const record = (event: string) => { events.push(event); };
   let edge: { active: boolean; trailing: { open: () => void; label: string } | null };
   const { useWorkPicker } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": icon,
     "./useElapsedClock": {},
     expo: {}, "../../../modules/botkins-fold": { Fold: null },
     "react-native": { Keyboard: { dismiss: () => record("dismiss") } },
@@ -154,8 +158,8 @@ test("Duo actions are contextual, ordered, and never hide a pending decision in 
   const idle = { panes: 0, pulls: 0, queued: 0 };
   assert.deepEqual(workActions(idle), []);
   const all = workActions({ todos: "3/7", agents: "2", activity: "2:02", panes: 2, pulls: 1, queued: 3 });
-  assert.deepEqual(all.map(item => item.key), ["todos", "panes", "agents", "activity", "pr", "queue"]);
-  assert.deepEqual(workMenu(all, workSlots(466), true).buttons.map(item => item.key), ["todos", "panes", "more"]);
+  assert.deepEqual(all.map(item => item.key), ["activity", "todos", "panes", "agents", "pr", "queue"]);
+  assert.deepEqual(workMenu(all, workSlots(466), true).buttons.map(item => item.key), ["activity", "todos", "more"]);
   assert.equal(workMenu(all, workSlots(466), true).buttons.at(-1)?.value, "4");
   assert.equal(workMenu(all, workSlots(951), true).buttons, all);
   assert.deepEqual(workActions({ ...idle, activity: "" }).map(item => item.label), ["Activity"]);
@@ -168,6 +172,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
     "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled && foreground },
   });
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": icon,
     "./useElapsedClock": elapsed,
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
@@ -176,7 +181,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 10_000 });
   const timers = countPhoneTimers(t);
   const actions = workActions({ todos: "1/3", panes: 1, agents: "2", activity: "", pulls: 1, queued: 1 });
-  const build = (height: number) => el(DuoBar, { actions: workMenu(actions, workSlots(height), true).buttons, since: 1_000, onReady() {}, pick() {} });
+  const build = (height: number) => el(DuoBar, { actions: workMenu(actions, workSlots(height), true, 3).buttons, since: 1_000, onReady() {}, pick() {} });
   const screen = await mount(build(466));
   t.after(screen.unmount);
   const clocks = () => timers.snapshot().active.filter(name => /DuoWork|useElapsedClock/.test(name));
@@ -197,6 +202,7 @@ test("Duo shares the elapsed clock only while Activity fits on the visible rail"
 
 test("Todos and Activity live only in the native Touch Bar, including while attaching and rotating", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": icon,
     "./useElapsedClock": { useElapsedClock: Date.now },
     expo: { requireNativeView: () => "Anchor" },
     "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
@@ -214,10 +220,10 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
   const anchor = () => root.root.findByType("Anchor" as never);
   assert.equal(taps().length, 0, "no inline button flash before native attachment");
   assert.equal(anchor().props.style.position, "absolute");
-  assert.deepEqual(anchor().props.items.map((item: {key: string}) => item.key), ["todos", "panes", "activity"]);
+  assert.deepEqual(anchor().props.items.map((item: {key: string}) => item.key), ["activity", "todos", "panes"]);
   await act(async () => anchor().props.onWorkReady({ nativeEvent: { ready: true } }));
   assert.equal(taps().length, 0, "no duplicate chat pills while attached");
-  assert.equal(anchor().props.items[0].value, "3/7");
+  assert.equal(anchor().props.items[1].value, "3/7");
   await act(async () => anchor().props.onWorkPress({ nativeEvent: { key: "todos" } }));
   await act(async () => anchor().props.onWorkPress({ nativeEvent: { key: "activity" } }));
   assert.deepEqual(picks, ["todos", "activity"]);
@@ -241,6 +247,7 @@ test("Todos and Activity live only in the native Touch Bar, including while atta
 
 test("a missing native view cannot create a second work toolbar", async t => {
   const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": icon,
     "./useElapsedClock": { useElapsedClock: Date.now },
     expo: {}, "../../../modules/botkins-fold": { Fold: null }, "react-native": {},
     "lucide-react-native": {}, "@/ui": { useTheme: () => ({ colors: {} }) },
@@ -321,4 +328,75 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
   await act(() => emit({ window: frame, edge: null }));
   assert.equal(read().hasWorkRail, false, "a lingering edge inset alone cannot own the controls");
 
+});
+
+test("the bar ends with the call, the model and Menu, and work gives them the room", () => {
+  const model = { name: "Opus", effort: "High" };
+  const keys = chatButtons({ call: { active: false }, model });
+  assert.deepEqual(keys.map(item => [item.key, item.label, item.symbol, item.pinned, item.live]), [
+    ["call", "Start voice call", "phone", "yes", undefined],
+    ["model", "Model, Opus, High", "sparkles", "yes", undefined],
+    ["menu", "Menu", "line.3.horizontal", "yes", undefined],
+  ]);
+  const calling = chatButtons({ call: { active: true }, model })[0]!;
+  assert.deepEqual([calling.label, calling.symbol, calling.live], ["End voice call", "phone.down.fill", "yes"]);
+  // No right to change the model, and nobody to call: Menu alone.
+  assert.deepEqual(chatButtons({}).map(item => item.key), ["menu"]);
+
+  const work = workActions({ todos: "1/3", activity: "", panes: 1, pulls: 1, queued: 0 });
+  const bar = (slots: number) => workMenu(work, slots, true, keys.length);
+  assert.deepEqual(bar(13).buttons.map(item => item.key), ["activity", "todos", "panes", "pr"]);
+  assert.deepEqual(bar(5).buttons.map(item => item.key), ["activity", "more"]);
+  // Too short for all of it: work keeps one place, for More, and UIKit never overflows the pinned three.
+  assert.deepEqual(bar(3).buttons.map(item => item.key), ["more"]);
+  assert.equal(bar(3).choices.length, 4);
+  assert.deepEqual(workMenu(work, 0, false, keys.length).buttons, []);
+  assert.deepEqual(workMenu([], 3, true, keys.length).buttons, []);
+});
+
+test("a docked call keeps the bar and puts the work away", () => {
+  const rail = { duo: true, tablet: false, active: true, sheet: false, rail: true, ready: true };
+  assert.deepEqual(workPlacement({ ...rail, docked: true }), { bar: true, native: true, header: false, agents: false });
+  assert.deepEqual(workPlacement({ ...rail, docked: true, rail: false }), { bar: true, native: false, header: false, agents: false });
+  assert.equal(workPlacement({ ...rail, docked: true, sheet: true }).bar, false, "a sheet keeps its own controls");
+});
+
+test("the model button carries the maker's mark, drawn as the header draws it", async t => {
+  const pictured: { options: object; done: (data: string) => void }[] = [];
+  const { DuoBar } = phoneModule("../src/features/chat/DuoWork", {
+    "@/ui/ProviderIcon": {
+      markColored: icon.markColored,
+      // The header's own icon: its drawing is asked for a picture once it is laid out.
+      ProviderIcon: ({ provider, svgRef, onLayout }: { provider: string; svgRef: { current: unknown }; onLayout: () => void }) => {
+        svgRef.current = { toDataURL: (done: (data: string) => void, options: object) => pictured.push({ done, options }) };
+        return el("Icon", { provider, onLayout });
+      },
+    },
+    "./useElapsedClock": { useElapsedClock: Date.now },
+    expo: { requireNativeView: () => "Anchor" },
+    "../../../modules/botkins-fold": { Fold: { hasWorkBar: () => true } },
+    "react-native": { View: "View" }, "lucide-react-native": {}, "@/ui": {},
+  });
+  const picks: string[] = [];
+  const actions = chatButtons({ model: { name: "Opus" } });
+  const build = (mark?: string) => el(DuoBar, { actions, mark, onReady() {}, pick: (key: string) => picks.push(key) });
+  const screen = await mount(build("claude"));
+  t.after(screen.unmount);
+  const model = () => screen.root.root.findByType("Anchor" as never).props.items[0];
+  const draw = async (data: string) => {
+    await act(async () => screen.root.root.findByType("Icon" as never).props.onLayout());
+    await act(async () => pictured.at(-1)!.done(data));
+  };
+  assert.deepEqual([model().image, model().symbol], [undefined, "sparkles"], "until the picture is made");
+  await draw("orange");
+  assert.deepEqual([model().image, model().template], ["orange", undefined], "a mark with its own color keeps it");
+  assert.deepEqual(pictured[0]!.options, { width: 20, height: 20 });
+  await act(async () => screen.root.update(build("codex")));
+  assert.equal(model().image, undefined, "never the last model's mark");
+  await draw("black");
+  assert.deepEqual([model().image, model().template], ["black", "yes"], "an ink mark takes the bar's ink");
+  await act(async () => screen.root.update(build(undefined)));
+  assert.deepEqual([model().image, screen.root.root.findAllByType("Icon" as never).length], [undefined, 0]);
+  await act(async () => screen.root.root.findByType("Anchor" as never).props.onWorkPress({ nativeEvent: { key: "model" } }));
+  assert.deepEqual(picks, ["model"], "the bar's press reaches the chat");
 });

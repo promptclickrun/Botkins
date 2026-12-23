@@ -111,6 +111,8 @@ pub fn usual_folders(home: &Path) -> Vec<PathBuf> {
             ".opencode/bin",
             ".claude/local",
             ".codex/bin",
+            ".kiro/bin",
+            ".antigravity/bin",
             "Library/pnpm",
             ".local/share/pnpm",
         ]
@@ -221,5 +223,37 @@ mod tests {
     fn usual_folders_are_absolute_under_an_absolute_home() {
         let home = if cfg!(windows) { r"C:\Users\person" } else { "/home/person" };
         assert!(usual_folders(Path::new(home)).iter().all(|folder| folder.is_absolute()));
+    }
+
+    /// A bot's shell looks where the JavaScript host's did (`usualFolders` in desktop/providers/cli.mjs), in its order.
+    #[cfg(unix)]
+    #[test]
+    fn usual_folders_are_the_javascript_hosts() {
+        let home = Path::new("/home/person");
+        let theirs = [
+            ".local/bin",
+            "bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/snap/bin",
+            "/home/linuxbrew/.linuxbrew/bin",
+            ".npm-global/bin",
+            ".bun/bin",
+            ".cargo/bin",
+            ".volta/bin",
+            ".asdf/shims",
+            ".local/share/mise/shims",
+            ".yarn/bin",
+            ".opencode/bin",
+            ".claude/local",
+            ".codex/bin",
+            ".kiro/bin",
+            ".antigravity/bin",
+            "Library/pnpm",
+            ".local/share/pnpm",
+        ];
+        assert_eq!(usual_folders(home), theirs.map(|folder| home.join(folder)));
     }
 }

@@ -95,10 +95,13 @@ export function pageMargins(box: WindowBox): { marginRight?: number; marginBotto
     : { marginBottom: box.height - box.shape.fold!.y };
 }
 
+/** From the window's top: the height the rail keeps for the expanded island and the status indicators. */
+export const RAIL_STATUS = 248;
+
 /** The Duo rail shares one height between the expanded island and status indicators,
  * and chat actions. Budget in points, rounding the cover's 245pt
  * status area and 51pt button stride up. Leave the gap outside both glass groups. */
 export function workSlots(height: number) {
-  const status = 248, stride = 52, bottom = 24;
+  const status = RAIL_STATUS, stride = 52, bottom = 24;
   return Math.max(0, Math.floor((height - status - bottom) / stride));
 }

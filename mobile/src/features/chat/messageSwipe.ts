@@ -30,10 +30,10 @@ export const MESSAGE_SWIPE = {
 export function swipeStartsAt(
   x: number, width: number, rtl = false,
   rail: { leading: number; trailing: number } = { leading: 0, trailing: 0 },
-  leadingGuard = MESSAGE_SWIPE.EDGE_GUARD,
+  leadingGuard?: number,
 ): boolean {
   "worklet";
-  return edgeSafeStartsAt(x, width, rtl, leadingGuard + rail.leading, MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing);
+  return edgeSafeStartsAt(x, width, rtl, (leadingGuard ?? MESSAGE_SWIPE.EDGE_GUARD) + rail.leading, MESSAGE_SWIPE.TIMELINE_GUARD + rail.trailing);
 }
 
 /** How far the bubble is drawn for a finger `dx` away: 1:1 up to the trigger, then damped, capped at MAX_X. */

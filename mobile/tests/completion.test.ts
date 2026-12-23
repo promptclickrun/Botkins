@@ -26,9 +26,11 @@ const input = (more: Partial<CompletionInput> = {}): CompletionInput => ({
 const working = input({ running: run("Working"), messages: [ask, interim], runs: {} });
 
 test("an unknown saved choice is the latest content", () => {
-  assert.equal(completionPositionOf("beginning"), "beginning");
-  assert.equal(completionPositionOf("latest"), "latest");
-  for (const odd of [undefined, null, "top", "BEGINNING", 1, {}]) assert.equal(completionPositionOf(odd), "latest", String(odd));
+  assert.equal(completionPositionOf("beginning", undefined), "beginning");
+  assert.equal(completionPositionOf("latest", true), "latest");
+  // Saved whole before the default changed: nobody chose it.
+  assert.equal(completionPositionOf("latest", undefined), "beginning");
+  for (const odd of [undefined, null, "top", "BEGINNING", 1, {}]) assert.equal(completionPositionOf(odd, true), "beginning", String(odd));
 });
 
 test("a finished run is shown from the beginning of its final reply, once", () => {

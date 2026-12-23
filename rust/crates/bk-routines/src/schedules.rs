@@ -213,6 +213,10 @@ impl Scheduler {
                 for key in ["stopRequested", "scriptRunning", "recovery"] {
                     run.extra.drop_field(key);
                 }
+                let chat = run.chat_id.clone();
+                if let Some((chat, run)) = state.chat_and_run_mut(&chat, &id) {
+                    bk_core::people::mark_interrupted(chat, run);
+                }
             }
         }
         self.tick_chat_schedules(ws, now);

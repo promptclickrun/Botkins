@@ -559,7 +559,7 @@ impl TurnEngine {
         // turn that ends takes what waits then with it in a change of its own: nothing is left over.
         let (item, delivery, running) = {
             let mut state = ws.write();
-            if !self.is_taken(ws, &state, id) {
+            if !self.is_busy(ws, id) {
                 let begun = self.publish(ws, &mut state, id, &prompt, &options, inside)?;
                 drop(state);
                 return Ok(self.go(ws, id, begun));
@@ -666,8 +666,8 @@ impl TurnEngine {
 
     /// Sends the next waiting messages of a chat, when it is free.
     pub(crate) fn drain_now(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str) {
-        if let Some(held) = self.held_drains.lock().as_mut() {
-            held.insert(id.to_owned());
+        if let Some(held) = self.held_back.lock().as_mut() {
+            held.drains.insert(id.to_owned());
             return;
         }
         let next = self.next_waiting(ws, &mut ws.write(), id);
@@ -897,7 +897,7 @@ impl TurnEngine {
         };
         // What is said into a live display corrects it now, whatever the busy setting it names for typed messages.
         let speaks = options.truthy("voiceId") && sender.author.is_none() && sender.agent().is_none();
-        let shows = running.is_some_and(|turn| turn.state().more.truthy("computerSteer"));
+        let shows = running.is_some_and(|turn| crate::steer::has_display(turn));
         let asked = match options.text("delivery") {
             _ if speaks && shows => Delivery::Steer,
             Some("default") => named(state.settings().at("chatDisplay").text("busyDelivery")).unwrap_or(Delivery::Steer),

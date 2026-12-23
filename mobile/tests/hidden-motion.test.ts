@@ -126,17 +126,26 @@ const pages = phoneModule("../src/features/face/layout/ChatPages", {
   "@/ui/Screen": { WorkPage: createContext(undefined) }, "@/ui/SwipeAway": { SwipeAway: ({ children }: { children: ReactNode }) => children },
 });
 
+const slider = phoneModule("../src/features/models/ThinkingSlider", {
+  "react-native": { ...reactNative, useWindowDimensions: () => ({ width: 393, height: 852 }) }, "react-native-reanimated": reanimated,
+  "react-native-gesture-handler": { GestureDetector: "Gesture", useCompetingGestures: (pan: unknown) => pan, usePanGesture: (pan: unknown) => pan, useTapGesture() {} },
+  "react-native-worklets": { scheduleOnRN() {} }, "lucide-react-native": {}, "./ThinkingArt": { ThinkingArt: "Art" },
+  "@/state/prefs": prefs, "@/state/models": { effortLabel: String }, "@/ui/faceMotion": face, "@/ui/useMotion": motion,
+  "@/ui": { useTheme: () => ({ dark: false, colors: { canvas: "#ffffff", ink: "#000000" } }), Glass: "Glass", T: "T", Tap: "Tap", space: {}, haptic: { select() {} } },
+});
+
 /* ------------------------------------------------------------------ what moves */
 
-/** One of each: a working bot's face, the loaders and the working marks. */
+/** One of each: a working bot's face, the thinking slider, the loaders and the working marks. */
 const Moving = () => el("Moving", null,
   el(avatar.BotAvatar, { bot: { id: "b" }, state: "working", size: 84, animated: true }),
   el(grid.LoadingGrid, { delay: 0 }),
   el(skeleton.Skeleton, { delay: 0 }),
   el(marks.BreathDot, { color: "red" }),
   el(marks.TurningRing, { color: "red" }),
-  el(liquid.LiquidPulseDots, { delay: 0 }));
-const ALL = ["BotAvatar:blink", "BotAvatar:dots", "BotAvatar:loop", "BreathDot", "LiquidPulseDots", "LoadingGrid", "Skeleton", "TurningRing"];
+  el(liquid.LiquidPulseDots, { delay: 0 }),
+  el(slider.ThinkingSlider, { preview: "bands", levels: ["low", "high"], value: "low", onChange() {} }));
+const ALL = ["BotAvatar:blink", "BotAvatar:dots", "BotAvatar:loop", "BreathDot", "LiquidPulseDots", "LoadingGrid", "Skeleton", "ThinkingSlider", "TurningRing"];
 
 /** Where each view is in the window, for the scroller: `frame` is the scroller, the rest move together. */
 const boxes = { frame: [0, 100, 400, 600], element: [0, 200, 80, 80] };
@@ -150,9 +159,9 @@ async function show(t: TestContext, element: ReactNode) {
     await screen.unmount();
     assert.equal(running(), 0, "nothing is left running once unmounted: " + owners().join());
   });
-  // The skeleton's light starts once it knows its size.
+  // The skeleton's light and the thinking slider start once they know their size.
   const measure = async () => act(async () => {
-    for (const node of screen.root.root.findAll((n) => typeof n.type === "string" && n.props.importantForAccessibility === "no-hide-descendants" && !!n.props.onLayout))
+    for (const node of screen.root.root.findAll((n) => typeof n.type === "string" && (n.props.importantForAccessibility === "no-hide-descendants" || n.props.accessibilityRole === "adjustable") && !!n.props.onLayout))
       node.props.onLayout({ nativeEvent: { layout: { width: 300, height: 200 } } });
   });
   await measure();
@@ -199,7 +208,10 @@ test("the top sheet keeps moving, and rests under the next one", async (t) => {
   await act(async () => void (routes = [routes[0]!, { key: "chat/model", name: "chat/model" }]));
   const screen = await mount(el(Screen, { route: "chat/model", children: el(Moving) }), nodes);
   t.after(screen.unmount);
-  await act(async () => screen.root.root.findAll((n) => typeof n.type === "string" && !!n.props.onLayout && n.props.importantForAccessibility === "no-hide-descendants")[0]!.props.onLayout({ nativeEvent: { layout: { width: 300, height: 200 } } }));
+  await act(async () => {
+    for (const node of screen.root.root.findAll((n) => typeof n.type === "string" && !!n.props.onLayout && (n.props.importantForAccessibility === "no-hide-descendants" || n.props.accessibilityRole === "adjustable")))
+      node.props.onLayout({ nativeEvent: { layout: { width: 300, height: 200 } } });
+  });
   assert.deepEqual(owners(), ALL);
   await go("chat/model", "chat/model-info");
   assert.deepEqual(owners(), []);

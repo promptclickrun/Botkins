@@ -196,7 +196,8 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
             automation,
             trial,
             schedule: schedule.unwrap_or_default(),
-            log: log.unwrap_or_else(|| Arc::new(|line: &str| tracing::info!("{line}"))),
+            // "[stall]" and "[slow]" say what held the host up. A service keeps warnings only, and there it is wanted most.
+            log: log.unwrap_or_else(|| Arc::new(|line: &str| if line.starts_with('[') { tracing::warn!("{line}") } else { tracing::info!("{line}") })),
         },
     );
     ws.around_calls(Arc::new(Observe(Arc::downgrade(&care))));

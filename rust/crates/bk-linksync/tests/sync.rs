@@ -157,6 +157,93 @@ async fn a_reply_comes_in_pieces_at_the_pace_of_its_way() {
     gate.add_permits(1);
 }
 
+/// A turn that is at work in chat `a`, and what a follow of it with this request is sent while its thoughts and its reply grow
+/// by `rounds` words each, one after the other was told.
+async fn told_while_it_grows(principal: Principal, change: impl Fn(&mut Value), rounds: usize) -> (Vec<Value>, Phone) {
+    let folder = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Semaphore::new(0));
+    let held = gate.clone();
+    let link = link(start(folder.path(), &["a"], move |_, _| says("never").when(&held)));
+    link.desk.people.lock().insert("window".into(), principal);
+    let phone = Phone::new(&link, "window", &["a"]);
+    link.host.send("a", "Write");
+    link.host.until("it is asked", |host| !host.harness.prompts().is_empty()).await;
+
+    let wire = Arc::new(Wire::default());
+    let (asking, mut request) = (phone.asking(CancellationToken::new()), phone.request(0));
+    change(&mut request);
+    let (sync, way) = (link.sync.clone(), wire.clone());
+    let following = tokio::spawn(async move { sync.follow(asking, &request, &*way).await.unwrap() });
+    link.host.until("the first answer", |_| wire.count() > 0).await;
+    let turn = link.host.ws.active.get("a").unwrap();
+    for round in 0..rounds {
+        let deltas = [
+            ("assistant.reasoning_delta", json!({"reasoningId": "t", "deltaContent": format!("Thought {round}. ")})),
+            ("assistant.message_delta", json!({"messageId": "1", "deltaContent": format!("word{round} ")})),
+        ];
+        for (kind, data) in deltas {
+            let before = wire.count();
+            let event = json!({"sessionId": "a", "turn": turn.run_id, "type": kind, "data": data});
+            link.host.engine.heard(&link.host.ws, bk_proto::session::tell::EVENT, event).await;
+            link.host.until("the next answer", |_| wire.count() > before).await;
+        }
+    }
+    let sent = wire.sent.lock().iter().filter(|(.., news)| *news).map(|(_, text, _)| serde_json::from_str(text).unwrap()).collect();
+    link.sync.end_session("session-window");
+    following.await.unwrap();
+    gate.add_permits(1);
+    (sent, phone)
+}
+
+/// A paired computer's window asks for no appends, and reads the live text as text. After the first answer of a follow it was
+/// sent whether there is any instead, and the window broke on `true`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follow_that_asked_for_no_appends_is_sent_whole_texts_until_it_ends() {
+    let plain = |request: &mut Value| {
+        for key in ["appends", "text"] {
+            request.as_object_mut().unwrap().shift_remove(key);
+        }
+    };
+    // As the parts are, and cut to what the person's devices see.
+    for principal in [Principal::owner(true), Principal::owner(false)] {
+        let (sent, _) = told_while_it_grows(principal, plain, 4).await;
+        let lives: Vec<&Value> = sent.iter().map(|answer| answer.at("parts").at("live")).filter(|live| !live.is_null()).collect();
+        assert!(lives.len() >= 8, "{} answers with live text", lives.len());
+        for (kind, one) in [("streams", "word"), ("thinking", "Thought")] {
+            let texts: Vec<&str> = lives
+                .iter()
+                .filter_map(|live| live.at(kind).get("a"))
+                .map(|text| text.as_str().unwrap_or_else(|| panic!("live.{kind} is not text: {text}")))
+                .collect();
+            let whole = texts.last().expect("some text");
+            assert_eq!(whole.matches(one).count(), 4, "{kind}: {whole}");
+            assert!(texts.iter().all(|text| whole.starts_with(text)) && texts.len() >= 4, "{kind}: {texts:?}");
+        }
+        let names: Vec<&String> = sent.iter().flat_map(|answer| answer.at("parts").as_object().unwrap().keys()).collect();
+        assert!(!names.iter().any(|name| name.starts_with("text:")), "a part it does not read: {names:?}");
+    }
+}
+
+/// Beside it, a phone that asked for them still gets indicators, and of the text what was added.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follow_that_asked_for_appends_is_sent_what_was_added() {
+    for principal in [Principal::owner(true), Principal::owner(false)] {
+        let (sent, mut phone) = told_while_it_grows(principal, |request| request["text"] = json!("live"), 4).await;
+        let mut added = Vec::new();
+        for answer in &sent {
+            let live = answer.at("parts").at("live");
+            for kind in ["streams", "thinking"] {
+                assert!(live.at(kind).get("a").is_none_or(Value::is_boolean), "live.{kind}: {}", live.at(kind));
+            }
+            added.extend(answer.at("parts").at("text:a").at("stream").text("add").filter(|add| !add.is_empty()).map(str::to_owned));
+            phone.take(&answer.to_string());
+        }
+        assert_eq!(added, ["word0 ", "word1 ", "word2 ", "word3 "]);
+        assert_eq!(phone.texts["a"].1, "word0 word1 word2 word3 ");
+        assert_eq!(phone.texts["a"].2.matches("Thought").count(), 4);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_that_does_not_keep_up_gets_the_latest_when_it_does() {
     let folder = tempfile::tempdir().unwrap();

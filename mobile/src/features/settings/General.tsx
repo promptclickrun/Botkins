@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { isRouterChoice } from "@/features/models/modelRouter";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type SliderTarget, sliderTarget } from "@/features/models/thinking";
-import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
+import { ThinkingSlider } from "@/features/models/ThinkingSlider";
 import { DecisionEntryRow } from "@/features/models/Router";
 import type { ModelChoice, ModelInfo } from "@/link/types";
 import { useBots, useModelsFor, usePart, useProvidersFor } from "@/state/hooks";
@@ -16,7 +16,7 @@ import { BotAvatar, Button, Group, Label, Loading, Page, ProviderIcon, Row, spac
 import { modelPicker, modelScopes, offersScope } from "./directory";
 import { useSettingsAccess } from "./SettingsGate";
 
-function Effort({ slider, viewport }: { slider: SliderTarget & { model: ModelInfo }; viewport: ReturnType<typeof useThinkingViewport> }) {
+function Effort({ slider }: { slider: SliderTarget & { model: ModelInfo } }) {
   const [level, setLevel] = useState(slider.level);
   const [saving, setSaving] = useState(false);
   const routed = isRouterChoice(slider.model);
@@ -29,7 +29,7 @@ function Effort({ slider, viewport }: { slider: SliderTarget & { model: ModelInf
     setSaving(false);
   };
   return <View style={{ gap: space.md }}>
-    <ThinkingSlider viewport={viewport} label={routed ? "Routing level" : "Thinking"} levels={slider.levels} value={level} usual={slider.model.defaultEffort} onChange={next => { if (!saving) setLevel(next); }} />
+    <ThinkingSlider label={routed ? "Routing level" : "Thinking"} levels={slider.levels} value={level} usual={slider.model.defaultEffort} onChange={next => { if (!saving) setLevel(next); }} />
     {level !== slider.level && <Button title={routed ? "Save level" : "Save thinking"} loading={saving} onPress={() => void save()} />}
   </View>;
 }
@@ -42,7 +42,6 @@ function Models({ defaults = false }: { defaults?: boolean }) {
   const catalog = useModelsFor(null);
   const providers = useProvidersFor(null);
   const provider = defaultProviderOf(providers.value);
-  const viewport = useThinkingViewport();
   const describe = (choice?: ModelChoice) => describeChoice(choice, catalog.value, provider);
   const choice = settings?.model;
   const current = describe(choice);
@@ -54,7 +53,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
   const editable = access.manage && online && !!settings;
   const error = catalog.error || providers.error;
   return (
-    <Page title={defaults ? "Model defaults" : "Models & thinking"} caption={meta?.name} onScroll={viewport.measure} onViewportChange={viewport.measure}>
+    <Page title={defaults ? "Model defaults" : "Models & thinking"} caption={meta?.name}>
       {error && <Group><Row title="Couldn't load models" subtitle={error} subtitleLines={0} onPress={() => { void catalog.reload(); void providers.reload(); }} trailing={<T color="accentText">Retry</T>} /></Group>}
       {!settings && online && <Loading />}
       {!defaults && <View style={{ gap: space.md }}>
@@ -65,7 +64,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
             subtitle={choice ? [current.providerLabel, slider && effortLabel(slider.level)].filter(Boolean).join(" · ") : undefined}
             subtitleLines={0} chevron={editable} onPress={editable ? () => router.push(modelPicker("global")) : undefined} />
         </Group>
-        {slider && slider.levels.length > 1 && editable && <Effort key={JSON.stringify([choice, slider.levels, slider.level])} slider={slider} viewport={viewport} />}
+        {slider && slider.levels.length > 1 && editable && <Effort key={JSON.stringify([choice, slider.levels, slider.level])} slider={slider} />}
         <T variant="footnote" color="muted">Bots and chats with their own model keep it.</T>
       </View>}
       {!defaults && <Group>

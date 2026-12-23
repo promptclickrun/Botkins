@@ -1,13 +1,14 @@
 // Pieces of the new Market: a section heading with "See all", an app of the direct catalog as a
 // tile, as a row and as a card, a bot template as a card and as a starter.
 import { type Href, router } from "expo-router";
+import { LayoutGrid } from "lucide-react-native";
 import { memo, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import type { MarketAgent, McpCatalogEntry } from "@/link/types";
-import { Badge, Button, radius, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Button, IconTile, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt, BrandIcon, useBrandTint } from "./art";
-import { appBadge, asksFirst, cardLine, deliverableLine, entryLine, entryPlan, entryState, jobLine } from "./catalog";
+import { appBadge, asksFirst, cardLine, COMPOSIO_ROW, deliverableLine, entryLine, entryPlan, entryState, jobLine } from "./catalog";
 import { CheckBadge } from "./parts";
 
 // Ids are opaque and may hold any character, so they travel as query parameters.
@@ -248,3 +249,7 @@ export const StarterCard = memo(function StarterCard({ agent, width = CARD.start
     </View>
   );
 });
+
+export function ComposioRow() {
+  return <Row leading={<IconTile icon={LayoutGrid} size={36} />} title={COMPOSIO_ROW.title} subtitle={COMPOSIO_ROW.subtitle} chevron onPress={() => router.push("/market/composio" as never)} />;
+}

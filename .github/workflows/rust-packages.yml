@@ -2,6 +2,10 @@
 # installed on a clean system with systemd, and a phone pairs, chats and comes back after a restart; the desktop app starts
 # from its tar.gz and from its AppImage, answers a message, asks before a command and goes on after a crash. A model on the
 # runner itself says what the bots say. Nothing is signed for a release, and nothing leaves the runner.
+#
+# The Docker image is then made of the two terminal packages the way release.yml makes it, with a key made for the run in
+# place of the release key: on each processor it runs as docker-compose.yml runs it and takes over a volume of the 0.18.2
+# image and gives it back, and one job builds it for both processors at once. No image is pushed anywhere.
 name: Rust packages
 
 on:
@@ -67,7 +71,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # What is built for a release is left running for longer.
           BOTKINS_E2E_MINUTES: ${{ startsWith(github.ref_name, 'rust-ci-') && '20' || '2' }}
+          BOTKINS_E2E_SAVE: ${{ runner.temp }}/terminal
         run: bash test/terminal-e2e/run.sh --no-relay
+      - name: Keep the terminal package for the Docker image
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: terminal-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/terminal/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
       - name: Package the desktop app
         if: ${{ !cancelled() }}
@@ -99,3 +113,123 @@ jobs:
           chmod +x "$image" && "$image" --appimage-extract > /dev/null
           sudo chown root:root squashfs-root/chrome-sandbox && sudo chmod 4755 squashfs-root/chrome-sandbox
           cd "$GITHUB_WORKSPACE/rust" && BOTKINS_APP="$RUNNER_TEMP/squashfs-root" BOTKINS_APP_SANDBOX=1 xvfb-run -a node --test tests/shell/app.test.mjs
+
+  image:
+    name: Docker image (${{ matrix.arch }})
+    needs: linux
+    # A failure of the desktop app's tests must not hide what the image does.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      # The last release whose image holds the JavaScript host.
+      OLD: ghcr.io/promptclickrun/botkins:0.18.2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@v4
+      # Both processors' packages: the script that unpacks them for the image takes a release, and a release has both.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: terminal-linux-*
+          path: ${{ runner.temp }}/terminal
+          merge-multiple: true
+      - name: The image's build context, from the packages, signed with a key made for this run
+        working-directory: desktop
+        run: node test/docker-e2e/release-context.mjs --from "$RUNNER_TEMP/terminal" --out "$RUNNER_TEMP/release"
+      - name: Build the image for this processor, as a release builds it
+        uses: docker/build-push-action@v7
+        with:
+          context: desktop
+          build-contexts: botkins-release=${{ runner.temp }}/release
+          target: terminal
+          load: true
+          tags: botkins:ci
+      - name: The image serves, and reports this version
+        run: sh .github/scripts/check-image.sh botkins:ci "$(jq -r .version desktop/package.json)"
+      - name: The published 0.18.2 image and its compose file
+        if: ${{ !cancelled() }}
+        run: |
+          docker pull --quiet "$OLD"
+          git fetch --quiet --depth=1 origin refs/tags/v0.18.2
+          git show FETCH_HEAD:desktop/docker-compose.yml > "$RUNNER_TEMP/compose-0.18.2.yml"
+      - name: End to end as Compose runs it, and a volume of 0.18.2 carried over and back
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: node test/docker-e2e/run.mjs --image botkins:ci --old "$OLD"
+      - name: From 0.18.2 to this image and back, with each release's compose file
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: node test/docker-e2e/move.mjs --image botkins:ci --old-compose "$RUNNER_TEMP/compose-0.18.2.yml"
+      - name: The same with the host key as a Compose secret
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: node test/docker-e2e/move.mjs --image botkins:ci --old-compose "$RUNNER_TEMP/compose-0.18.2.yml" --secret
+      - name: What the 0.18.2 image had and this one lacks
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: node test/docker-e2e/compare.mjs "$OLD" botkins:ci
+
+  image-multiarch:
+    name: Docker image for both processors in one, as release.yml builds it
+    needs: linux
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: terminal-linux-*
+          path: ${{ runner.temp }}/terminal
+          merge-multiple: true
+      - name: The image's build context, from the packages, signed with a key made for this run
+        working-directory: desktop
+        run: node test/docker-e2e/release-context.mjs --from "$RUNNER_TEMP/terminal" --out "$RUNNER_TEMP/release"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      # The same inputs as release.yml's last step, but written to a file.
+      - name: Build for x64 and arm64, and push nothing
+        uses: docker/build-push-action@v7
+        with:
+          context: desktop
+          build-contexts: botkins-release=${{ runner.temp }}/release
+          target: terminal
+          platforms: linux/amd64,linux/arm64
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+      - name: One image for two processors, each with its own programs
+        run: |
+          mkdir oci && tar -xf "$RUNNER_TEMP/image.tar" -C oci
+          blob() { echo "oci/blobs/$(printf %s "$1" | tr : /)"; }
+          index=$(blob "$(jq -r '.manifests[0].digest' oci/index.json)")
+          jq -c '[.manifests[].platform | .os + "/" + .architecture]' "$index"
+          for arch in amd64 arm64; do
+            manifest=$(jq -r --arg arch "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' "$index")
+            test -n "$manifest"
+            mkdir "$arch"
+            for layer in $(jq -r '.layers[].digest' "$(blob "$manifest")"); do
+              tar -xf "$(blob "$layer")" -C "$arch" --wildcards 'opt/botkins/bin/*' 2>/dev/null || true
+            done
+            for program in botkins botkins-host bk-exec; do
+              machine=$(readelf -h "$arch/opt/botkins/bin/$program" | sed -n 's/ *Machine: *//p')
+              echo "$arch: $program is for $machine"
+              case "$arch/$machine" in
+                amd64/*X86-64* | arm64/*AArch64*) ;;
+                *) exit 1 ;;
+              esac
+            done
+          done

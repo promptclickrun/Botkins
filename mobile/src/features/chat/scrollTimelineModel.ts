@@ -4,6 +4,8 @@
 // of a newest-first list are kept for the lists that still are one.
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import type { Message } from "@/link/types";
+import { RAIL_STATUS } from "../../ui/duoLayout";
+import { RAIL_BOTTOM } from "../../ui/shape";
 import { isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { isA2uiProtocolPrompt, isVoiceTranscriptInterim, type Item } from "./turn";
 
@@ -465,4 +467,30 @@ export function resolveActiveAnchorIndex(anchors: readonly MobileTimelineAnchor[
     } else high = mid - 1;
   }
   return owning >= 0 ? owning : 0;
+}
+
+/** Where the transcript is in the window. */
+export type StripFrame = { x: number; y: number; width: number; height: number };
+/** The timeline's place in the Touch Bar strip: its side, and what to keep clear above and below. */
+export type TimelineStrip = { side: "left" | "right"; top: number; bottom: number };
+
+/** How far the timeline reaches into the strip: beside the bar's buttons, which are centred, never under them. */
+export const TIMELINE_STRIP_REACH = 14;
+
+/**
+ * Beside a chat whose edge meets the Touch Bar strip, the timeline stands along the strip's inner edge,
+ * under the clock, battery and camera. Null without a strip there, or without room in it: the timeline
+ * then stays over the transcript's own edge.
+ */
+export function timelineStrip(
+  frame: StripFrame,
+  shape: { rail: "left" | "right" | null; left: number; right: number; viewport: { width: number; height: number } },
+): TimelineStrip | null {
+  const side = shape.rail;
+  if (!side) return null;
+  const gap = side === "right" ? shape.viewport.width - shape.right - (frame.x + frame.width) : frame.x - shape.left;
+  if (Math.abs(gap) > 1) return null;
+  const top = Math.max(0, RAIL_STATUS - frame.y);
+  const bottom = Math.max(0, frame.y + frame.height - (shape.viewport.height - RAIL_BOTTOM));
+  return frame.height - top - bottom < 120 ? null : { side, top, bottom };
 }

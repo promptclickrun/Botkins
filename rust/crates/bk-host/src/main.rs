@@ -14,7 +14,7 @@ use bk_host::terminal::serve as headless;
 use bk_host::{
     assemble::{AppParts, LinkSetting},
     harness_role::{self, HarnessRole},
-    platform,
+    own_folder, platform,
     supervisor::{self, ChildSpec, Supervisor, Timing},
     terminal::{launch, note_stop},
     workspace_role::{self, CALL, METHODS, SHOW, WorkspaceRole},
@@ -231,6 +231,9 @@ async fn supervise(paths: Paths, run: Run, mut serving: Option<launch::Serving>)
         Some(_) => launch::quiet_logging(),
         None => bk_rt::init_logging("host"),
     }
+    if run.trial {
+        own_folder::check(&paths.root, true).map_err(anyhow::Error::msg)?;
+    }
     paths.ensure().context("could not make the host's folders")?;
     // Held until this process ends, however it ends. Whoever hasn't got it writes nothing here: the
     // secret of this start, and later its removal, are the running host's alone.
@@ -241,6 +244,9 @@ async fn supervise(paths: Paths, run: Run, mut serving: Option<launch::Serving>)
             bail!("Botkins is already running on this data folder.");
         }
         bail!("Botkins already runs in {}.", paths.root.display());
+    }
+    if !run.trial {
+        own_folder::check(&paths.root, false).map_err(anyhow::Error::msg)?;
     }
     let boot: String = bk_base::random_bytes::<32>().iter().map(|byte| format!("{byte:02x}")).collect();
     write_private(&paths.run_dir().join("boot"), &boot)?;

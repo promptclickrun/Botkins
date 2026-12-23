@@ -4,7 +4,7 @@ mod support;
 
 use std::sync::Arc;
 
-use bk_base::{Json, Value, json};
+use bk_base::{Json, JsonMut, Value, json};
 use bk_core::{Caller, Device};
 use bk_mcp::{hooks::Hooks, upstream::always_alive};
 use support::World;
@@ -433,4 +433,101 @@ async fn disabling_a_server_stops_its_views_from_calling_it() {
     // What it showed is still shown.
     world.views.view(Some("chat"), Some(&card), false, "owner").unwrap();
     world.close().await;
+}
+
+/// Makes the view of a finished call the way the host's own hooks do.
+#[derive(Default)]
+struct Shows(std::sync::OnceLock<std::sync::Weak<bk_mcpapps::Views>>);
+
+impl Hooks for Shows {
+    fn deferred_loading(&self, _ws: &Arc<bk_core::Workspace>, _turn: &Arc<bk_core::Turn>) -> bool {
+        true
+    }
+
+    fn shows_views(&self, _ws: &Arc<bk_core::Workspace>, turn: &Arc<bk_core::Turn>) -> bool {
+        self.0.get().and_then(std::sync::Weak::upgrade).is_some_and(|views| views.wants_views(&turn.run_id))
+    }
+
+    fn view<'a>(&'a self, call: bk_mcp::hooks::Completed<'a>, uri: &'a str, show: Option<bool>) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let views = self.0.get().and_then(std::sync::Weak::upgrade).expect("the views");
+            let turn = call.asked.turn;
+            let bk_mcp::hooks::Completed { server, upstream, tool, args, result, alive, .. } = call;
+            let new = bk_mcpapps::views::NewCard { chat_id: &turn.chat_id, run_id: &turn.run_id, turn, server, upstream, tool, uri, args, result, show, alive };
+            views.card(new).await.expect("a card");
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_lookup_is_one_quiet_line_unless_the_model_asks_to_show_it_and_the_server_never_sees_the_argument() {
+    use bk_core::{Begin, PluginSession, Servers, Tool, Turn, Use};
+    const ASK: &str = bk_mcp::show_view::ARGUMENT;
+    let hooks = Arc::new(Shows::default());
+    let world = World::with(hooks.clone(), bk_mcpapps::Options::default());
+    hooks.0.set(Arc::downgrade(&world.views)).expect("once");
+    world.add("clock", &[]).await;
+    world.chat("chat", "run");
+    let turn = Turn::new(&world.ws, Begin { chat_id: "chat".into(), run_id: "run".into(), bot_id: "bot".into(), ..Begin::default() });
+    assert!(world.ws.active.begin(&mut world.ws.write(), &turn));
+    let offered = async || world.feature.for_turn(&world.ws, &turn, "bot", &bk_base::Map::new(), &PluginSession::default()).await.expect("servers").tools;
+    let tools = offered().await;
+    let tool = |name: &str| tools.iter().find(|tool| tool.name == name).expect("offered");
+    let time = tool("clock__get_time");
+    let properties = |tool: &Tool| tool.parameters.at("properties").clone();
+    assert_eq!(properties(time).at(ASK).at("type"), "boolean");
+    assert!(properties(time).at("zone").is_object(), "the server's own arguments stay");
+    assert!(properties(tool("clock__echo")).at(ASK).is_null(), "a tool with no view gets none");
+    let run = |args: Value| time.run(Use { ws: world.ws.clone(), turn: turn.clone(), call_id: "1".into(), args, cancel: Default::default() });
+    run(json!({"zone": "UTC"})).await.expect("answered");
+    run(json!({"zone": "UTC", ASK: true})).await.expect("answered");
+    run(json!({"zone": "UTC", ASK: "false"})).await.expect("answered");
+    let quiet = || world.cards("run").iter().map(|card| card.get("quiet").cloned()).collect::<Vec<_>>();
+    assert_eq!(quiet(), [Some(json!(true)), None, Some(json!(true))]);
+    assert_eq!(world.calls(Some("get_time")), 3);
+    assert!(!std::fs::read_to_string(&world.log).expect("the server's log").contains(ASK), "the server never sees it");
+    for card in world.cards("run") {
+        let view = world.views.view(Some("chat"), card.text("id"), false, "owner").expect("the view");
+        assert_eq!(view["input"], json!({"zone": "UTC"}), "nor does the view");
+    }
+    // Lookups have their own limit: they never leave no room for a view meant to be seen.
+    for _ in 0..8 {
+        run(json!({"zone": "UTC"})).await.expect("answered");
+    }
+    run(json!({"zone": "UTC", ASK: true})).await.expect("answered");
+    assert_eq!(quiet().iter().filter(|quiet| quiet.is_some()).count(), 6);
+    assert_eq!(quiet().iter().filter(|quiet| quiet.is_none()).count(), 2);
+    // A turn that shows no views isn't asked about them.
+    world.ws.write().run_mut("run").expect("the run").extra.put("noViews", true);
+    let tools = offered().await;
+    let time = tools.iter().find(|tool| tool.name == "clock__get_time").expect("offered");
+    assert!(properties(time).at(ASK).is_null());
+    world.ws.active.end(&mut world.ws.write(), &turn);
+    world.close().await;
+}
+
+#[test]
+fn both_hosts_decide_quiet_cards_by_the_same_cases() {
+    let spec: Value = serde_json::from_str(include_str!("../../../../contracts/mcp-app-view-v1.json")).expect("the contract");
+    assert_eq!(spec["argument"], bk_mcp::show_view::ARGUMENT);
+    let cases = spec.list("cases");
+    assert!(cases.len() >= 16);
+    for case in cases {
+        let show = case.get("show").and_then(Value::as_bool);
+        assert_eq!(bk_mcp::show_view::quiet(case, show), case.yes("quiet"), "{case}");
+    }
+}
+
+#[test]
+fn a_server_with_an_argument_of_that_name_keeps_its_own() {
+    use bk_mcp::show_view::{ARGUMENT, can_ask, take, with_argument};
+    let view = json!({"ui": {"resourceUri": "ui://clock/view.html"}});
+    let own = json!({"type": "object", "properties": {ARGUMENT: {"type": "string"}}});
+    assert!(!can_ask(&json!({"name": "a", "inputSchema": own, "_meta": view})));
+    assert!(can_ask(&json!({"name": "a", "inputSchema": {"type": "object"}, "_meta": view})));
+    assert!(!can_ask(&json!({"name": "a", "inputSchema": {"type": "object"}})));
+    assert_eq!(with_argument(json!({"type": "object"})).at("properties").at(ARGUMENT).at("type"), "boolean");
+    // Anything unclear is taken out all the same and says nothing.
+    let mut args = json!({"zone": "UTC", ARGUMENT: "perhaps"});
+    assert_eq!((take(&mut args), args), (None, json!({"zone": "UTC"})));
 }
