@@ -66,8 +66,20 @@ try {
     const { bar, width, height } = said.open ? said.room : said.rest;
     return { x: bounds.x + bar.x, y: bounds.y + bar.y, right: Math.abs(bounds.width - width) + Math.abs(bounds.height - height) <= 2 };
   };
-  stands = async () => JSON.stringify({ window: await seen(), page: await dock.evaluate(() => ({ mode: document.querySelector(".dock-stage")?.dataset.mode, hidden: document.hidden, focus: document.hasFocus(), on: document.activeElement?.outerHTML.slice(0, 120) })) });
+  // The last things its page heard, for the message of a step that fails.
+  await dock.evaluate(() => {
+    const heard = (window.__heard = []);
+    const note = (event) => {
+      const on = event.target instanceof Element ? event.target.className || event.target.tagName : "window";
+      heard.push(event.type + (event.key ? " " + event.key : "") + " on " + on + " in " + document.querySelector(".dock-stage")?.dataset.mode);
+      if (heard.length > 24) heard.shift();
+    };
+    for (const type of ["keydown", "click", "focus", "blur", "visibilitychange"]) window.addEventListener(type, note, true);
+  });
+  stands = async () => JSON.stringify({ window: await seen(), page: await dock.evaluate(() => ({ mode: document.querySelector(".dock-stage")?.dataset.mode, hidden: document.hidden, focus: document.hasFocus(), on: document.activeElement?.outerHTML.slice(0, 120), heard: window.__heard })) });
   const near = (a, b, by = 2) => Math.abs(a.x - b.x) <= by && Math.abs(a.y - b.y) <= by;
+  /** The bot the person presses. A droplet's row of small faces has the same names while it fades. */
+  const gordie = (style) => (style === "droplet" ? dock.locator(".dock-drop") : dock.getByRole("button", { name: /^Gordie/ }).first());
   let step = 0;
   async function shot(name) {
     if (!shots) return;
@@ -100,7 +112,7 @@ try {
     if (place !== "top") continue;
     await wait(400);
     await shot(style + "-rest");
-    await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+    await gordie(style).click();
     if (style === "droplet") await dock.getByRole("button", { name: "Message", exact: true }).click();
     await until(style + " opens in place", async () => (await state()).open && (await glass()).right && near(await glass(), want));
     await until("the message box has the keyboard", () => dock.evaluate(() => document.activeElement?.tagName === "TEXTAREA"));
@@ -227,7 +239,7 @@ try {
   });
   const mark = dock.getByRole("button", { name: "End live voice with Gordie" });
   const call = async (style) => {
-    await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+    await gordie(style).click();
     await until("open for a call", async () => (await state()).open);
     await dock.getByRole("button", { name: style === "droplet" ? "Talk" : "Talk with Gordie", exact: true }).click();
     await until("the call", () => dock.locator(".dock-call strong").textContent().then((text) => /Gordie/.test(text)));
@@ -248,7 +260,7 @@ try {
   await set({ style: "droplet" });
   await until("and back in the droplet", async () => (await state()).style === "droplet" && (await state()).open && (await dock.locator(".dock-call:not([inert])").count()) === 1);
   // A click puts it aside.
-  await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+  await gordie("droplet").click();
   await until("at rest with a call", async () => !(await state()).open && (await mark.count()) === 1);
   await wait(500);
   await shot("call-at-rest");
@@ -274,7 +286,7 @@ try {
       await until("a real click opens it", async () => (await state()).open);
       await until("and gives it the keyboard", async () => (await seen()).focused);
     } else {
-      await dock.getByRole("button", { name: /^Gordie/ }).first().click();
+      await gordie("droplet").click();
       await dock.getByRole("button", { name: "Message", exact: true }).click();
       await until("it has the keyboard", async () => (await seen()).focused);
       assert.equal((await desk.front()).app, other, "a panel takes the keyboard and leaves the other app in front");
