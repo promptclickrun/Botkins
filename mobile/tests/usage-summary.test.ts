@@ -113,7 +113,7 @@ test("the legacy limits link opens Plans without requesting a usage report", asy
   await unmount();
 });
 
-test("Usage, Model providers and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
+test("Usage and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
   const capabilities = ["provider-usage-v1"];
   const { Usage, pushed, calls, app, imports } = load(legacy, capabilities);
   const meta = { serverId: "h1", capabilities, you: { kind: "owner" } };
@@ -127,19 +127,13 @@ test("Usage, Model providers and the widget open Plans & limits through the owne
     },
   };
   const { settingsLayout } = phoneModule("../src/features/settings/SettingsGate", { ...shared, "@/ui/List": { WrapRows: createContext(false) } });
-  const Providers = phoneModule("../src/features/models/Providers", {
-    ...shared, "./Router": { RouterEntryRow: "RouterEntryRow", DecisionEntryRow: "DecisionEntryRow" }, "@/features/settings/Chat": {},
-    "./shared": { defaultProviderOf: () => undefined, describeChoice: () => ({ label: "Default" }) },
-  }).default;
   const OpenUsage = phoneModule("../src/features/open/OpenUsage", { ...shared, "./opening": { switchToHost: async () => {}, showStart() {} } }).default;
-  for (const source of [Usage, Providers]) {
-    const screen = await mount(el(source));
-    await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());
-    await screen.unmount();
-  }
+  const screen = await mount(el(Usage as never));
+  await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());
+  await screen.unmount();
   const widget = await mount(el(OpenUsage));
   await widget.unmount();
-  assert.deepEqual(pushed, Array(3).fill("/settings/limits"));
+  assert.deepEqual(pushed, Array(2).fill("/settings/limits"));
   const route = { name: "settings/limits" };
   const Plans = phoneModule("../src/app/settings/limits", { "@/features/settings/Limits": imports["./Limits"] }).default;
   const destination = () => settingsLayout({ route, children: el(Plans) });

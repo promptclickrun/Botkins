@@ -1,13 +1,12 @@
-// Settings › Storage (owner-only): workspace.json size, run history pruning with preview,
-// gzip archive confirmation, automatic daily/startup pruning toggle, and browser cache.
+// Settings › Storage: the workspace's size and cleaning up old runs (previewed as you choose, backed up
+// before anything goes), then the browser cache and the faces downloaded to this phone.
 import { DownloadStorage } from "@/features/bots/FaceMarket";
-import { Archive, CalendarClock, Eraser, HardDrive, Layers, Sparkles, SquareSlash, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import type { WorkspacePruneMode, WorkspacePruneResult, WorkspaceStats } from "@/link/types";
 import { useCapability, useOnline, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, Field, Group, IconTile, Label, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Field, Group, Label, Page, Row, Segmented, space, T } from "@/ui";
 import { formatStorageBytes, megabytes, parseCustomDays, presetForDays, type DayPreset } from "./storageLogic";
 
 const DAY_OPTIONS: { value: DayPreset; label: string }[] = [
@@ -20,11 +19,10 @@ const DAY_OPTIONS: { value: DayPreset; label: string }[] = [
 
 const MODE_OPTIONS: { value: WorkspacePruneMode; label: string }[] = [
   { value: "trim", label: "Trim tool output" },
-  { value: "delete", label: "Delete old runs" },
+  { value: "delete", label: "Delete" },
 ];
 
 export default function Storage() {
-  const { colors } = useTheme();
   const online = useOnline();
   const meta = usePart("meta");
   const settings = useSettings();
@@ -40,6 +38,7 @@ export default function Storage() {
   const [mode, setMode] = useState<WorkspacePruneMode>(pref.mode);
   const [preview, setPreview] = useState<WorkspacePruneResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [problem, setProblem] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [clearing, setClearing] = useState(false);
 
@@ -67,11 +66,13 @@ export default function Storage() {
     async (keepDays: number, nextMode: WorkspacePruneMode) => {
       if (!online || !owner || !canPruneCap) return;
       setPreviewing(true);
+      setProblem(false);
       try {
         const res = await api.workspacePrune({ keepDays, mode: nextMode, dryRun: true });
         setPreview(res);
       } catch {
         setPreview(null);
+        setProblem(true);
       } finally {
         setPreviewing(false);
       }
@@ -91,15 +92,8 @@ export default function Storage() {
   if (!owner) {
     return (
       <Page title="Storage">
+        <EmptyState title="Only the owner can clean up the computer" />
         <DownloadStorage />
-        <Group>
-          <Row
-            leading={<IconTile icon={HardDrive} color={colors.ink2} />}
-            title="Owner only"
-            subtitle="Only the computer's owner can manage storage."
-            subtitleLines={3}
-          />
-        </Group>
       </Page>
     );
   }
@@ -134,25 +128,26 @@ export default function Storage() {
     if (!fresh) return;
     setPreview(fresh);
     if (fresh.affectedCount === 0) {
-      Alert.alert("Nothing to prune", "No eligible runs are older than the selected window.");
+      Alert.alert("Nothing to clean up");
       return;
     }
-    const verb = fresh.mode === "delete" ? "Delete" : "Trim";
+    const count = `${fresh.affectedCount.toLocaleString()} run${fresh.affectedCount === 1 ? "" : "s"}`;
     const archive = fresh.archivePath ?? stats?.archiveDir ?? "data/archive/";
     const details =
-      `${verb} ${fresh.affectedCount.toLocaleString()} run${fresh.affectedCount === 1 ? "" : "s"} to save ${formatStorageBytes(fresh.savedBytes)} (${formatStorageBytes(fresh.beforeBytes)} → ${formatStorageBytes(fresh.afterBytes)}).\n\n` +
-      `A gzip archive will be saved first to:\n${archive}`;
+      (fresh.mode === "delete" ? `Deletes ${count}` : `Drops large tool outputs from ${count}. Steps, summaries and usage stay`) +
+      `. Frees ${formatStorageBytes(fresh.savedBytes)} (${formatStorageBytes(fresh.beforeBytes)} → ${formatStorageBytes(fresh.afterBytes)}).\n\n` +
+      `A backup is saved first to:\n${archive}`;
     Alert.alert(fresh.mode === "delete" ? "Delete old runs?" : "Trim old tool output?", details, [
       { text: "Cancel", style: "cancel" },
       {
-        text: verb + " now",
+        text: fresh.mode === "delete" ? "Delete runs" : "Trim tool output",
         style: fresh.mode === "delete" ? "destructive" : "default",
         onPress: () => {
           void (async () => {
             setPruning(true);
             const result = await attempt(
               api.workspacePrune({ keepDays: effectiveDays, mode, dryRun: false }),
-              `Saved ${formatStorageBytes(fresh.savedBytes)}.`,
+              `Freed ${formatStorageBytes(fresh.savedBytes)}.`,
             );
             setPruning(false);
             if (result) {
@@ -172,132 +167,100 @@ export default function Storage() {
     setClearing(false);
   };
 
-  const previewValue = !canPruneCap
-    ? "Update required"
-    : previewing
-      ? "Checking…"
-      : effectiveDays === null
-        ? "Enter 1–3650"
-        : !preview
-          ? "—"
-          : preview.affectedCount === 0
-            ? "Nothing to prune"
-            : `${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} · −${formatStorageBytes(preview.savedBytes)}`;
-
-  const previewSub =
-    preview && preview.affectedCount > 0
-      ? `${formatStorageBytes(preview.beforeBytes)} → ${formatStorageBytes(preview.afterBytes)}`
-      : "Active and newest runs, and open approvals, tasks and workflows, are kept.";
+  const found = preview?.affectedCount ?? 0;
+  const result = !online
+    ? "Your computer is offline"
+    : effectiveDays === null
+      ? "Enter 1 to 3650 days"
+      : pruning
+        ? "Cleaning up…"
+        : problem
+          ? "Couldn't work out what to clean up"
+          : !preview || previewing
+            ? "Checking…"
+            : found === 0
+              ? "Nothing to clean up"
+              : `${found.toLocaleString()} run${found === 1 ? "" : "s"} · frees ${formatStorageBytes(preview.savedBytes)}`;
 
   return (
     <Page title="Storage" keyboard>
-      <DownloadStorage />
-      <View>
-        <Label>Workspace history</Label>
+      <View style={{ gap: space.md }}>
         <Group>
           <Row
-            leading={<IconTile icon={HardDrive} color={colors.ink2} />}
             title="Workspace size"
-            subtitle={stats ? `${formatStorageBytes(stats.runsBytes)} in run history` : canPruneCap ? undefined : "Update the app on your computer"}
-            value={stats ? formatStorageBytes(stats.bytes) : "—"}
-          />
-          <Row
-            leading={<IconTile icon={Layers} color={colors.ink2} />}
-            title="Saved runs"
             subtitle={
               stats
-                ? `${stats.chatCount.toLocaleString()} chat${stats.chatCount === 1 ? "" : "s"}` +
-                  (stats.trimmedRuns > 0 ? ` · ${stats.trimmedRuns.toLocaleString()} trimmed` : "")
-                : undefined
+                ? `${stats.runCount.toLocaleString()} saved run${stats.runCount === 1 ? "" : "s"} in ${stats.chatCount.toLocaleString()} chat${stats.chatCount === 1 ? "" : "s"}, ${formatStorageBytes(stats.runsBytes)}` +
+                  (stats.trimmedRuns > 0 ? ` · ${stats.trimmedRuns.toLocaleString()} already trimmed` : "")
+                : canPruneCap
+                  ? undefined
+                  : "Update the app on your computer"
             }
-            value={stats ? stats.runCount.toLocaleString() : "—"}
+            subtitleLines={2}
+            value={stats ? formatStorageBytes(stats.bytes) : canPruneCap && online ? "Measuring…" : "—"}
           />
         </Group>
+
+        {canPruneCap && (
+          <>
+            <View style={{ gap: space.sm }}>
+              <Label>Keep the last</Label>
+              <Segmented options={DAY_OPTIONS} value={preset} onChange={onSelectPreset} />
+              {preset === "custom" && (
+                <Field
+                  label="Custom days (1 to 3650)"
+                  value={customDays}
+                  onChangeText={setCustomDays}
+                  onBlur={() => {
+                    if (effectiveDays !== null && effectiveDays !== pref.keepDays) savePref({ keepDays: effectiveDays });
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="30"
+                />
+              )}
+            </View>
+
+            <View style={{ gap: space.sm }}>
+              <Label>Older runs</Label>
+              <Segmented options={MODE_OPTIONS} value={mode} onChange={onSelectMode} />
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                {mode === "trim" ? "Keeps summaries and usage. Drops large tool outputs." : "Deletes them. A backup is saved first."}
+              </T>
+            </View>
+
+            <View style={{ gap: space.sm }}>
+              <Group>
+                <Row title="Clean up automatically" subtitle="Once a day and at startup" toggled={pref.auto} disabled={!online || pruning} onToggle={(auto) => savePref({ auto })} />
+                <Row
+                  title={result}
+                  titleLines={2}
+                  trailing={
+                    online && effectiveDays !== null && !pruning ? (
+                      problem ? (
+                        <Button title="Try again" variant="secondary" size="sm" disabled={previewing} onPress={() => void runPreview(effectiveDays, mode)} />
+                      ) : found > 0 ? (
+                        <Button title="Clean up…" variant="secondary" size="sm" disabled={previewing} onPress={() => void confirmAndPrune()} />
+                      ) : undefined
+                    ) : undefined
+                  }
+                />
+              </Group>
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                Active and open work is never touched. The newest 200 runs stay.
+              </T>
+            </View>
+          </>
+        )}
       </View>
 
-      {canPruneCap && (
-        <View style={{ gap: space.md }}>
-          <View style={{ gap: space.sm }}>
-            <Label>Keep the last</Label>
-            <Segmented options={DAY_OPTIONS} value={preset} onChange={onSelectPreset} />
-            {preset === "custom" && (
-              <Field
-                label="Custom days (1–3650)"
-                value={customDays}
-                onChangeText={setCustomDays}
-                onBlur={() => {
-                  if (effectiveDays !== null && effectiveDays !== pref.keepDays) savePref({ keepDays: effectiveDays });
-                }}
-                keyboardType="number-pad"
-                placeholder="30"
-              />
-            )}
-          </View>
-
-          <View style={{ gap: space.sm }}>
-            <Label>Prune mode</Label>
-            <Segmented options={MODE_OPTIONS} value={mode} onChange={onSelectMode} />
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {mode === "trim"
-                ? "Keeps summaries and usage. Drops large tool inputs and outputs."
-                : "Archives old runs, then deletes them."}
-            </T>
-          </View>
-
-          <View>
-            <Label>Preview & automatic pruning</Label>
-            <Group>
-              <Row
-                leading={<IconTile icon={Archive} color={colors.ink2} />}
-                title="Preview"
-                subtitle={previewSub}
-                subtitleLines={3}
-                value={previewValue}
-                onPress={effectiveDays !== null ? () => void runPreview(effectiveDays, mode) : undefined}
-              />
-              <Row
-                leading={<IconTile icon={CalendarClock} color={colors.ink2} />}
-                title="Auto-prune workspace"
-                subtitle="At startup and once a day, with the settings above"
-                subtitleLines={2}
-                toggled={pref.auto}
-                disabled={!online || pruning}
-                onToggle={(auto) => savePref({ auto })}
-              />
-            </Group>
-          </View>
-
-          <View style={{ flexDirection: "row", gap: space.sm }}>
-            <Button
-              title={previewing ? "Checking…" : "Preview"}
-              variant="secondary"
-              icon={Sparkles}
-              disabled={!online || effectiveDays === null || previewing || pruning}
-              onPress={() => effectiveDays !== null && void runPreview(effectiveDays, mode)}
-              style={{ flex: 1 }}
-            />
-            <Button
-              title={pruning ? "Pruning…" : "Prune now"}
-              variant={mode === "delete" ? "danger" : "primary"}
-              icon={mode === "delete" ? Trash2 : Eraser}
-              disabled={!online || effectiveDays === null || previewing || pruning || (preview?.affectedCount ?? 0) === 0}
-              onPress={() => void confirmAndPrune()}
-              style={{ flex: 1 }}
-            />
-          </View>
-        </View>
-      )}
-
-      {cache && (
-        <View>
-          <Label>Cache</Label>
+      <View style={{ gap: space.md }}>
+        <Label>Downloads and cache</Label>
+        {cache && (
           <Group>
-            <Row leading={<IconTile icon={HardDrive} color={colors.ink2} />} title="Browser cache" value={megabytes(cache.bytes)} />
-            <Row leading={<IconTile icon={SquareSlash} color={colors.ink2} />} title="Saved capability menus" subtitle="So “/” opens fast" value={String(cache.catalogs)} />
+            <Row title="Browser cache" value={megabytes(cache.bytes)} />
             <Row
-              leading={<IconTile icon={Eraser} color={colors.ink2} />}
               title="Clear cache"
-              subtitle={canClear ? "Keeps your chats, bots, panels and routines" : "Update the app on your computer"}
+              subtitle={canClear ? "Keeps your chats, bots, panels and flows" : "Update the app on your computer"}
               subtitleLines={2}
               disabled={!canClear || !online || clearing}
               onPress={() => Alert.alert("Clear cache?", "Your computer will rebuild the cache as needed.", [
@@ -306,8 +269,9 @@ export default function Storage() {
               ])}
             />
           </Group>
-        </View>
-      )}
+        )}
+        <DownloadStorage />
+      </View>
     </Page>
   );
 }

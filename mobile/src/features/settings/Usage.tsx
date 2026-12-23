@@ -1,6 +1,6 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { Bookmark, CalendarRange, ChartColumn, ChevronDown, ChevronRight, Clock3, CreditCard, Download, FileChartColumn, Gauge, Monitor } from "lucide-react-native";
+import { Bookmark, CalendarRange, ChartColumn, ChevronDown, ChevronRight, Download, Monitor } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import type { UsageReport } from "@/link/types";
@@ -11,7 +11,7 @@ import { openChat } from "@/features/chat/navigate";
 import { api, attempt, callHost, hostView, loadUnifiedUsage } from "@/state/link";
 import { useApp } from "@/state/store";
 import { exportBotIdForHost } from "@/state/unified";
-import { BotAvatar, Button, Chip, EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { BotAvatar, Button, Chip, EmptyState, Group, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { limitLine } from "@/features/models/limits";
 import { summaryPeriods, type SummaryMeter, usageSummary } from "@/features/usage/summary";
 import { useUsageRange } from "@/features/usage/rangeStore";
@@ -919,7 +919,6 @@ function UsageSummary({ host }: { host?: string | null }) {
       ) : (
         <>
           <View>
-            <Label>Tokens</Label>
             {stale && (
               <T variant="footnote" color="muted" style={{ marginBottom: space.sm, paddingHorizontal: space.xs }} accessibilityLiveRegion="polite">
                 {online && !failed ? "Updating…" : (online ? "Couldn't update" : "Offline") + " · last read " + new Date(shown.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
@@ -937,29 +936,13 @@ function UsageSummary({ host }: { host?: string | null }) {
               )}
             </Group>
           </View>
-          {(summary.context || summary.cache) && (
-            <View>
-              <Label>Context and cache</Label>
-              <Group>
-                {summary.context && (
-                  <Row leading={<IconTile icon={Gauge} />} title="Context window" titleLines={0} subtitle={summary.context.value + " per turn · " + summary.context.note} subtitleLines={0} chevron onPress={() => openReport("context")} />
-                )}
-                {summary.cache && (
-                  <Row leading={<IconTile icon={Clock3} />} title="Cache" titleLines={0} subtitle={summary.cache.value + " · " + summary.cache.note} subtitleLines={0} chevron onPress={() => openReport("context")} />
-                )}
-              </Group>
-            </View>
-          )}
         </>
       )}
-      <View>
-        <Label>Plans</Label>
-        <Group>
-          <Row leading={<IconTile icon={CreditCard} />} title="Plans & limits" titleLines={0} subtitle={plansLine} subtitleLines={0} chevron onPress={() => router.push("/settings/limits")} />
-        </Group>
-      </View>
       <Group>
-        <Row leading={<IconTile icon={FileChartColumn} />} title="Full report" titleLines={0} subtitle="Cost, harnesses, models, bots, activity and export" subtitleLines={0} chevron onPress={() => openReport()} />
+        {summary?.context && <Row title="Context window" titleLines={0} subtitle={summary.context.value + " per turn · " + summary.context.note} subtitleLines={0} chevron onPress={() => openReport("context")} />}
+        {summary?.cache && <Row title="Cache" titleLines={0} subtitle={summary.cache.value + " · " + summary.cache.note} subtitleLines={0} chevron onPress={() => openReport("context")} />}
+        <Row title="Plans & limits" titleLines={0} subtitle={plansLine} subtitleLines={0} chevron onPress={() => router.push("/settings/limits")} />
+        <Row title="Full report" titleLines={0} subtitle="Cost, models, bots and export" subtitleLines={0} chevron onPress={() => openReport()} />
       </Group>
     </Page>
   );

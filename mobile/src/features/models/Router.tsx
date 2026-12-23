@@ -194,11 +194,17 @@ export default function Router() {
   return (
     <Page title="Botkins Router" onViewportChange={viewport.measure}>
       <Group>
-        <Row title="Use Router" titleLines={0} toggled={status.enabled} disabled={busy || (!status.enabled && !status.pool.length)} onToggle={toggle} />
-        <DecisionEntryRow />
-        <Row title="Model pool" subtitle={modelCountLabel(status.pool.length)} titleLines={0} chevron onPress={() => router.push("/models/router-pool")} />
         <Row
-          title="Prefer plans"
+          title="Use Botkins Router"
+          titleLines={0}
+          subtitle={status.pool.length || status.enabled ? "Picks a model for each turn from your pool" : "Add a model to the pool first"}
+          subtitleLines={0}
+          toggled={status.enabled}
+          disabled={busy || (!status.enabled && !status.pool.length)}
+          onToggle={toggle}
+        />
+        <Row
+          title="Prefer plan models"
           titleLines={0}
           subtitleLines={0}
           subtitle="When two models tie"
@@ -212,38 +218,42 @@ export default function Router() {
           {note}
         </T>
       )}
-      <Label>New chats</Label>
       <Group>
-        {level ? (
-          <View style={{ padding: space.lg, gap: space.sm }}>
-            <ThinkingSlider
-              label="Router effort"
-              viewport={viewport}
-              levels={levels}
-              value={level}
-              usual="balanced"
-              onChange={(next) => (selected ? void saveDefault(next) : setDraft({ host: targetHostId, level: next }))}
-            />
-            <T variant="footnote" color="muted">
-              {LEVEL_TEXT[level].label} · {LEVEL_TEXT[level].about}
-            </T>
-          </View>
-        ) : (
-          <Row title="Effort levels unavailable" titleLines={0} />
-        )}
-        <Row
-          title="Use for new chats"
-          titleLines={0}
-          subtitleLines={0}
-          chevron={selected}
-          subtitle={selected ? "On · Choose another default model" : status.ready ? "Make Router the default" : "Turn on Router first"}
-          disabled={busy || (!selected && (!level || !status.ready))}
-          onPress={() => (selected ? router.push({ pathname: "/chat/model", params: { scope: "global" } }) : void saveDefault(level))}
-        />
+        <Row title="Model pool" value={modelCountLabel(status.pool.length)} titleLines={0} chevron onPress={() => router.push("/models/router-pool")} />
+        <DecisionEntryRow />
       </Group>
-      <T variant="footnote" color="muted" style={{ marginTop: -space.md, paddingHorizontal: space.lg }}>
-        Bot and chat overrides stay as they are.
-      </T>
+      {(status.enabled || selected) && (
+        <View>
+          <Label>New chats</Label>
+          <Group>
+            {level ? (
+              <View style={{ padding: space.lg, gap: space.sm }}>
+                <ThinkingSlider
+                  label="Router effort"
+                  viewport={viewport}
+                  levels={levels}
+                  value={level}
+                  usual="balanced"
+                  onChange={(next) => (selected ? void saveDefault(next) : setDraft({ host: targetHostId, level: next }))}
+                />
+                <T variant="footnote" color="muted">
+                  {LEVEL_TEXT[level].about}
+                </T>
+              </View>
+            ) : (
+              <Row title="Effort levels unavailable" titleLines={0} />
+            )}
+            {selected ? (
+              <Row title="Default model" value="Botkins Router" titleLines={0} chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "global" } })} />
+            ) : (
+              <Row title="Use for new chats" titleLines={0} tone="accent" disabled={busy || !level || !status.ready} onPress={() => void saveDefault(level)} />
+            )}
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.lg }}>
+            Bots and chats with their own model keep it.
+          </T>
+        </View>
+      )}
     </Page>
   );
 }
@@ -257,7 +267,8 @@ export function DecisionEntryRow() {
       titleLines={0}
       subtitleLines={0}
       chevron={on}
-      subtitle={on ? (settings?.decisionModel?.model ?? "Off") : "Update Botkins on your computer to choose a decision model"}
+      value={on ? (settings?.decisionModel?.model ?? "Off") : undefined}
+      subtitle={on ? undefined : "Update Botkins on your computer to choose a decision model"}
       onPress={on ? () => router.push("/models/decision") : undefined}
     />
   );
@@ -363,24 +374,5 @@ export function RouterPool() {
         })}
       </Group>
     </Page>
-  );
-}
-
-/** The row on Models that opens this page. */
-export function RouterEntryRow({ onPress }: { onPress: () => void }) {
-  const on = useHostCapability("model-router-v1");
-  const settings = usePart("settings");
-  const r = settings?.router;
-  const count = r?.pool?.length ?? 0;
-  const ready = !!r?.enabled && count > 0;
-  return (
-    <Row
-      title="Botkins Router"
-      subtitle={!on ? "Update Botkins on your computer" : ready ? "On · " + modelCountLabel(count) + " in pool" : "Off"}
-      titleLines={0}
-      subtitleLines={0}
-      chevron
-      onPress={onPress}
-    />
   );
 }

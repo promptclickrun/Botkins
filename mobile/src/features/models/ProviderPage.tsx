@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { ArrowDownCircle, Copy, Download, ExternalLink, KeyRound, LogOut, Power, RefreshCw } from "lucide-react-native";
+import { Copy, Download, ExternalLink, KeyRound } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import type { ProviderStatus } from "@/link/types";
@@ -23,7 +23,7 @@ import { hostListErrorMessage } from "@/state/hostListError";
 import { api, callHost } from "@/state/link";
 import { useProviderUsage } from "@/state/providerUsage";
 import { showToast, useApp } from "@/state/store";
-import { Button, EmptyState, Group, IconButton, IconTile, Label, Loading, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Group, IconButton, Label, Loading, More, Page, ProviderIcon, radius, Row, space, T, useTheme } from "@/ui";
 import { KEYED_CAPABILITY, keyedParts } from "./keyed";
 import { ProviderCommand, useProviderCli } from "./ProviderCommand";
 import { offersInstall } from "./providerCli";
@@ -33,6 +33,9 @@ import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pending
 import { Services } from "./Services";
 import { providerAction, SIGNIN_CAPABILITY } from "./signin";
 import { providerBadge } from "./status";
+
+/** Models shown before "Show all". */
+const FEW_MODELS = 8;
 
 export default function ProviderPage() {
   const { id, hostId: wanted } = useLocalSearchParams<{ id: string; hostId?: string }>();
@@ -107,6 +110,13 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
   const computer = useListHostMeta(sourceHostId).name ?? "Your computer";
   const command = useProviderCli(sourceHostId ?? settingsHost, provider.id);
   const missing = !command.busy && !command.problem && offersInstall(command.scan, provider.installed);
+  // A command that is missing or doesn't work is the page's next step, so it leaves the fold, and stays out once fixed.
+  const wrongCommand = !!command.problem || (!!command.scan && command.scan.state !== "ready");
+  const [commandFirst, setCommandFirst] = useState(false);
+  useEffect(() => {
+    if (wrongCommand) setCommandFirst(true);
+  }, [wrongCommand]);
+  const [allModels, setAllModels] = useState(false);
   useEffect(() => {
     if (command.scan && (command.scan.state === "ready") !== provider.installed) void refresh("providers", sourceHostId);
   }, [command.scan, provider.installed, sourceHostId]);
@@ -216,15 +226,26 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
 
   const versionValue = cli?.installedVersion ?? provider.version;
   const copyValue = providerCopyLabel(provider.id, cli);
-  const facts = [
+  type Fact = { title: string; value: string };
+  const said = (list: { title: string; value?: string | false }[]) => list.filter((fact): fact is Fact => !!fact.value);
+  const account = said([
     { title: "Account", value: provider.account },
     { title: "Plan", value: provider.plan },
+  ]);
+  const versions = said([
     { title: sdk ? "SDK version" : "Version", value: versionValue },
     { title: "Copy in use", value: copyValue },
     { title: "Runtime version", value: runtime && (runtime.installedVersion ?? "Unknown") },
     { title: "Runtime source", value: runtime && runtimeSourceLabel(runtime.source) },
     { title: "Runtime channel", value: runtime && (runtime.channel === "prerelease" ? "Prerelease" : "Stable") },
-  ].filter((fact): fact is { title: string; value: string } => !!fact.value);
+  ]);
+  // An update, one in progress or one that failed is worth a place on the page; "up to date" waits in More.
+  const updateNews = !!cli && (hasProviderUpdate(cli) || !!cli.updateAvailable || cliBusy || startingUpdate || cli.state === "error" || !!cli.error || !!runtime?.fallbackReason);
+  const checked = cli?.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`;
+  const commandPart = <ProviderCommand cli={command} computer={computer} onChanged={() => refresh("providers", sourceHostId)} />;
+  const commandFolded = !missing && !commandFirst && !wrongCommand;
+  const canRefresh = provider.enabled && provider.connected;
+  const shownModels = allModels || (models?.length ?? 0) <= FEW_MODELS + 2 ? models : models?.slice(0, FEW_MODELS);
 
   return (
     <Page>
@@ -246,7 +267,7 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
       )}
 
       <Group>
-        <Row leading={<IconTile icon={Power} color={provider.enabled ? colors.success : colors.muted} />} title="On" toggled={provider.enabled} onToggle={setOn} />
+        <Row title="On" toggled={provider.enabled} onToggle={setOn} />
       </Group>
 
       {!!keyed?.needs && (
@@ -262,52 +283,6 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
           <T variant="subhead" color="danger">
             Couldn't reach {provider.name}. Check the connection and try again.
           </T>
-        </View>
-      )}
-
-      {cli && provider.installed && (
-        <View>
-          <Label>{runtime ? "Copilot updates" : sdk ? "SDK update" : "CLI update"}</Label>
-          <Group>
-            <Row
-              leading={<IconTile icon={ArrowDownCircle} color={colors.accent} />}
-              title={cliStatus(cli, provider.id)}
-              titleLines={0}
-              subtitle={[
-                cliBusy && cli.message,
-                runtime ? !cliBusy && pendingUpdates(cli) : cli.updateAvailable && cli.latestVersion,
-                !cliBusy && runtime?.fallbackReason,
-                runtime?.updateAvailable && !cliBusy && "Newer Copilot models can need a newer runtime",
-                cli.checkedAt && `Checked ${new Date(cli.checkedAt).toLocaleString()}`,
-              ].filter(Boolean).join(" · ")}
-              subtitleLines={0}
-              trailing={cliBusy || startingUpdate ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
-            />
-            {cli.updateAvailable &&
-              canUpdateCli &&
-              !cliBusy &&
-              (canInstall ? (
-                <Row title="Install when idle" titleLines={0} tone="accent" disabled={startingUpdate || !online} onPress={() => void handleUpdateCli()} />
-              ) : (
-                <Row title={cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it"} titleLines={0} />
-              ))}
-            {runtime && canUpdateCli && (
-              <Row
-                title="Prerelease runtimes"
-                subtitle="Get new Copilot runtimes before they're stable"
-                titleLines={0}
-                subtitleLines={0}
-                toggled={runtimeChannel(cli) === "prerelease"}
-                onToggle={setPrerelease}
-                disabled={startingUpdate || cliBusy || !online}
-              />
-            )}
-          </Group>
-          {!canUpdateCli && cli.updateAvailable && (
-            <T variant="footnote" color="muted" style={{ marginTop: space.xs, paddingHorizontal: space.lg }}>
-              Update Botkins on your computer to install provider updates from here.
-            </T>
-          )}
         </View>
       )}
 
@@ -356,15 +331,14 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
                 Set up its endpoint and models in Settings › Model providers on your computer.
               </T>
             ))}
-          {(facts.length > 0 || (provider.connected && provider.signOut && !keyed)) && (
+          {(account.length > 0 || (provider.connected && provider.signOut && !keyed)) && (
             <View>
-              <Label>Account</Label>
               <Group>
-                {facts.map((fact) => (
+                {account.map((fact) => (
                   <Row key={fact.title} title={fact.title} subtitle={fact.value} titleLines={0} subtitleLines={0} />
                 ))}
                 {provider.connected && provider.signOut && !keyed && (
-                  <Row leading={<IconTile icon={LogOut} color={colors.danger} />} title="Sign out" titleLines={0} tone="danger" onPress={signOut} />
+                  <Row title="Sign out" titleLines={0} tone="danger" onPress={signOut} />
                 )}
               </Group>
             </View>
@@ -375,25 +349,46 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
         )
       )}
 
-      <ProviderCommand cli={command} computer={computer} onChanged={() => refresh("providers", sourceHostId)} />
+      {cli && provider.installed && updateNews && (
+        <View>
+          <Group>
+            <Row
+              title={cliStatus(cli, provider.id)}
+              titleLines={0}
+              subtitle={[
+                cliBusy && cli.message,
+                runtime ? !cliBusy && pendingUpdates(cli) : cli.updateAvailable && cli.latestVersion,
+                !cliBusy && runtime?.fallbackReason,
+                runtime?.updateAvailable && !cliBusy && "Newer Copilot models can need a newer runtime",
+              ].filter(Boolean).join(" · ") || undefined}
+              subtitleLines={0}
+              trailing={cliBusy || startingUpdate ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
+            />
+            {cli.updateAvailable &&
+              canUpdateCli &&
+              !cliBusy &&
+              (canInstall ? (
+                <Row title="Install when idle" titleLines={0} tone="accent" disabled={startingUpdate || !online} onPress={() => void handleUpdateCli()} />
+              ) : (
+                <Row title={cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it"} titleLines={0} />
+              ))}
+          </Group>
+          {!canUpdateCli && cli.updateAvailable && (
+            <T variant="footnote" color="muted" style={{ marginTop: space.xs, paddingHorizontal: space.lg }}>
+              Update Botkins on your computer to install provider updates from here.
+            </T>
+          )}
+        </View>
+      )}
 
-      {(!!models?.length || (provider.enabled && provider.connected)) && (
+      {!commandFolded && commandPart}
+
+      {(!!models?.length || canRefresh) && (
         <View>
           <Label>Models</Label>
           <Group>
             {catalog.error ? <Row title="Models unavailable" /> : !models ? <Loading /> : !models.length && <Row title="No models on this account" titleLines={0} />}
-            {provider.enabled && provider.connected && !canRefreshModels && <Row title="Update Botkins on your computer to refresh models" titleLines={0} />}
-            {provider.enabled && provider.connected && canRefreshModels && (
-              <Row
-                leading={<IconTile icon={RefreshCw} color={colors.accent} />}
-                title={refreshingModels ? "Refreshing models…" : "Refresh models"}
-                titleLines={0}
-                trailing={refreshingModels ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
-                disabled={!online || refreshingModels}
-                onPress={() => void handleRefreshModels()}
-              />
-            )}
-            {(models ?? []).map((model) => (
+            {(shownModels ?? []).map((model) => (
               <Row
                 key={model.id + (model.group ?? "")}
                 title={model.name}
@@ -404,8 +399,51 @@ function Detail({ provider, sourceHostId, stale }: { provider: ProviderStatus; s
                 }
               />
             ))}
+            {!!models && !!shownModels && shownModels.length < models.length && (
+              <Row title={"Show all " + models.length} tone="accent" onPress={() => setAllModels(true)} />
+            )}
           </Group>
         </View>
+      )}
+
+      {((provider.installed && !!cli) || versions.length > 0 || canRefresh || (commandFolded && command.available && command.scan !== null)) && (
+        <More>
+          {(versions.length > 0 || !!cli) && (
+            <Group>
+              {cli && provider.installed && !updateNews && <Row title={cliStatus(cli, provider.id)} titleLines={0} subtitle={checked || undefined} subtitleLines={0} />}
+              {versions.map((fact) => (
+                <Row key={fact.title} title={fact.title} subtitle={fact.value} titleLines={0} subtitleLines={0} />
+              ))}
+              {runtime && canUpdateCli && (
+                <Row
+                  title="Prerelease runtimes"
+                  subtitle="Get new Copilot runtimes before they're stable"
+                  titleLines={0}
+                  subtitleLines={0}
+                  toggled={runtimeChannel(cli) === "prerelease"}
+                  onToggle={setPrerelease}
+                  disabled={startingUpdate || cliBusy || !online}
+                />
+              )}
+            </Group>
+          )}
+          {canRefresh && (
+            <Group>
+              {canRefreshModels ? (
+                <Row
+                  title={refreshingModels ? "Refreshing models…" : "Refresh models"}
+                  titleLines={0}
+                  trailing={refreshingModels ? <ActivityIndicator size="small" color={colors.muted} /> : undefined}
+                  disabled={!online || refreshingModels}
+                  onPress={() => void handleRefreshModels()}
+                />
+              ) : (
+                <Row title="Update Botkins on your computer to refresh models" titleLines={0} />
+              )}
+            </Group>
+          )}
+          {commandFolded && commandPart}
+        </More>
       )}
     </Page>
   );

@@ -25,6 +25,7 @@ function load(calls: unknown[][]) {
       api: new Proxy({}, { get: () => () => assert.fail("a call went to the computer Settings is for") }),
     },
     "@/ui": ui,
+    "./Chat": { ChoiceMenu: "ChoiceMenu" },
     "./shared": { InfoRow: ({ title, children }: { title: string; children: unknown }) => el("InfoRow", { title }, children) },
     "./useFleet": { useHostView: (id: string) => views[id] },
   });
@@ -40,7 +41,7 @@ test("Botkins on <name> shows and changes the computer whose page it is", async 
   assert.equal(row("Keep running with its window closed").props.toggled, false);
   assert.equal(row("Start when the computer starts").props.toggled, true);
   assert.equal(row("Computer use on this computer").props.toggled, true);
-  assert.equal(row("Built-in browser on this computer"), undefined, "B has no built-in browser");
+  assert.equal(row("Built-in browser"), undefined, "B has no built-in browser");
   await act(async () => row("Keep running with its window closed").props.onToggle(true));
   await act(async () => row("Computer use on this computer").props.onToggle(false));
   assert.deepEqual(calls, [
@@ -57,7 +58,7 @@ test("the built-in browser's switches and Clear data go to that computer", async
   const row = (title: string) => page.root.root.findAll((node) => node.type === "Row" && node.props.title === title)[0];
   await act(async () => row("Keep cookies and logins").props.onToggle(false));
   await act(async () => row("Clear built-in browser data").props.onPress());
-  await act(async () => page.root.root.findAll((node) => node.type === "Segmented")[0]!.props.onChange("headless"));
+  await act(async () => page.root.root.findByProps({ title: "Built-in browser display" }).props.onChange("headless"));
   assert.deepEqual(calls, [
     ["a", "setPreferences", { nativeBrowserPersist: false }],
     ["a", "clearNativeBrowserProfile"],

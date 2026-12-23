@@ -1,5 +1,5 @@
 // Model defaults › Orchestration rules ("orchestration-rules-v1") on the phone: the same list, editor and
-// computer preview as the computer's Settings › All defaults. The words and checks are shared
+// computer preview as the computer's Settings › Model defaults. The words and checks are shared
 // (desktop/src/shared/orchestrationRules.ts). Choices open as menus, so they fit a phone's width.
 import { router, useLocalSearchParams } from "expo-router";
 import { Plus } from "lucide-react-native";
@@ -15,7 +15,7 @@ import {
   type OrchestrationRule, type RuleRole,
 } from "../../../../desktop/src/shared/orchestrationRules";
 
-const FOOTER = "Subagents, teammate asks, tasks and pipeline stages follow these for every bot and provider. The main chat doesn't.";
+const FOOTER = "For delegated work only: subagents, teammate asks, tasks and pipeline stages.";
 
 function useRulesAccess() {
   const supported = useCapability(ORCHESTRATION_RULES_CAP);
@@ -38,7 +38,7 @@ export default function OrchestrationRules() {
     <Page title="Orchestration rules">
       <View>
         <Group>
-          {!rules.length && <Row title="No rules yet" subtitle="Delegated work follows the model defaults." subtitleLines={0} />}
+          {!rules.length && <Row title="No orchestration rules" />}
           {rules.map((rule) => (
             <Row
               key={rule.id}

@@ -9,14 +9,14 @@ export type Access = {
 };
 
 export const modelScopes = [
-  { scope: "routines", title: "Routines model", field: "routineModel", capabilities: ["routine-models-v1"], inherit: "Bot model, then team default" },
-  { scope: "subagents", title: "Subagents model", field: "subagentModel", capabilities: ["subagent-models-v1"], inherit: "Parent chat" },
+  { scope: "routines", title: "Routines model", field: "routineModel", capabilities: ["routine-models-v1"], inherit: "Bot's model" },
+  { scope: "subagents", title: "Subagents model", field: "subagentModel", capabilities: ["subagent-models-v1"], inherit: "Parent chat's model" },
   { scope: "computerUse", title: "Computer use model", field: "computerUseModel", capabilities: ["computer-use-model-v1"], inherit: "Current chat's model" },
   // Bot Studio's drawing model: the computer must also have generated avatars.
   { scope: "avatar", title: "Avatar generation", field: "avatarModel", capabilities: ["avatar-generation-v2", "generated-avatars-v1"], inherit: "Automatic" },
-  { scope: "compaction", title: "Compaction model", field: "compactionModel", capabilities: ["compaction-models-v1"], inherit: "Chat model" },
-  { scope: "upkeep", title: "Upkeep model", field: "upkeepModel", capabilities: ["upkeep-v1"], inherit: "Bot's cheap model" },
-  { scope: "backup", title: "Backup model", field: "backupModel", capabilities: ["model-failover-v1"], inherit: "No backup" },
+  { scope: "compaction", title: "Compaction model", field: "compactionModel", capabilities: ["compaction-models-v1"], inherit: "Chat's model" },
+  { scope: "upkeep", title: "Upkeep model", field: "upkeepModel", capabilities: ["upkeep-v1"], inherit: "Bot's low-cost model" },
+  { scope: "backup", title: "Backup model", field: "backupModel", capabilities: ["model-failover-v1"], inherit: "Off" },
 ] as const;
 
 /** Model defaults only the computer's owner may see and change. */
@@ -53,8 +53,8 @@ export function directory(a: Access): Section[] {
   }
   // The four groups on Settings' first page: the same names, pages and order as the desktop's side list.
   const intelligence = group("Intelligence");
-  intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast overrides", a.agents);
-  intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli auto compact retention floor resume", a.agents);
+  intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast", a.agents);
+  intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli", a.agents);
   intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
   const you = group("You");
   you("appearance", "Appearance", "/settings/appearance", "app icon logo home screen black white theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations accessibility vibration haptics bubbles");
@@ -72,7 +72,7 @@ export function directory(a: Access): Section[] {
 
   const models = group("Models & thinking");
   models("global", "Default model", modelPicker("global"), "team default model reasoning effort", a.agents && a.manage);
-  models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance", a.agents);
+  models("defaults", "Model defaults", "/settings/defaults", "overrides inheritance compaction retention floor", a.agents);
   for (const entry of modelScopes) {
     const { scope, title } = entry;
     const words = scope === "backup" ? "fallback failover" : scope === "computerUse" ? "default screen apps vision real-time live stream" : scope === "avatar" ? "model bot studio avatar drawing generate automatic" : "default";
@@ -122,7 +122,7 @@ export function directory(a: Access): Section[] {
   devices("computers", "Computers", "/settings/computers", "hosts teams pair connect join switch unified updates control screen remote devices phones gadgets forget unpair", !a.hostedDemo);
   devices("location", "Location", "/settings/location", "timezone time zone home work geofence geofences places arrival departure", !a.hostedDemo);
   devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session chat widget face complication", a.ios && !a.hostedDemo);
-  devices("storage", "Storage", "/settings/storage", "cache data clean up prune trim", owner);
+  devices("storage", "Storage", "/settings/storage", "cache data clean up prune trim delete old runs saved menus", owner);
   const advanced = group("Advanced");
   advanced("harness", "Runtime", "/settings/harness", "harness pi packages botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   advanced("runtime", "Running", "/settings/runtime", "background startup computer use built-in browser native headless node host", owner);
