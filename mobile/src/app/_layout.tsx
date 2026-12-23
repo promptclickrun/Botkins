@@ -268,7 +268,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
       {asking && <LaunchConsent onLayout={coverShown} />}
-      {ready && <PortalProvider><KeyboardProvider>
+      {ready && <KeyboardProvider><PortalProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <TagFontReady.Provider value={tagFontReady}>
@@ -535,7 +535,7 @@ export default function RootLayout() {
         </ThemeProvider>
         </TagFontReady.Provider>
         </PerfProbe>
-      </KeyboardProvider></PortalProvider>}
+      </PortalProvider></KeyboardProvider>}
       {!asking && cover !== "off" && <LaunchCover holding={!ready || cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );
