@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { asksUser, namesNextStep, openSteps } from "../../../keep-moving.mjs";
+import { asksUser, awaitsCommand, namesNextStep, openSteps } from "../../../keep-moving.mjs";
 import { isSilent } from "../../../link/silent-reply.mjs";
 import { classify, environment } from "../../../compute/runner.mjs";
 import { shellLauncher } from "../../../compute/launch.mjs";
@@ -282,7 +282,8 @@ export class BotkinsSession extends OpenCodeSession {
   needsShellResult(turn, reply) {
     if (!turn.shells?.size || asksUser(reply)) return false;
     return !!(turn.foregroundTimeouts?.size || openSteps(this.plan.rows).length ||
-      !reply.trim() || isSilent(reply) || namesNextStep(reply));
+      !reply.trim() || isSilent(reply) || namesNextStep(reply) ||
+      awaitsCommand(reply, [...turn.shells].map(id => turn.shellCommands?.get(id))));
   }
   async idleMessages(api, turn, info) {
     if (!turn.launchedShells) return super.idleMessages(api, turn, info);
@@ -1186,6 +1187,7 @@ export class BotkinsSession extends OpenCodeSession {
         if (turn.launchedShells?.has(meta.shellID)) return;
         (turn.launchedShells ??= new Set()).add(meta.shellID);
         (turn.shells ??= new Set()).add(meta.shellID);
+        (turn.shellCommands ??= new Map()).set(meta.shellID, this.calls.get(data.id)?.input?.command);
         turn.shellRevision = (turn.shellRevision ?? 0) + 1;
         if (this.calls.get(data.id)?.input?.background !== true) (turn.foregroundTimeouts ??= new Set()).add(meta.shellID);
         this.emit("tool.backgrounded", { toolCallId: data.id });
