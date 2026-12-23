@@ -163,6 +163,9 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
   const live = full || (visible && !quiet);
   const active = useRef(false);
   const isFull = useRef(full);
+  // Where a finger went down on the page, and whether it ever tapped it: a page may not open itself.
+  const finger = useRef<{ x: number; y: number } | null>(null);
+  const touched = useRef(false);
   useLayoutEffect(() => {
     isFull.current = full;
     active.current = live && phase !== "failed";
@@ -265,7 +268,8 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
             doors.current.close();
             return "inline";
           }
-          if (!active.current) return "inline";
+          if (isFull.current) return "fullscreen";
+          if (!active.current || !touched.current) return "inline";
           doors.current.open();
           return "fullscreen";
         },
@@ -312,6 +316,7 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
 
   // The page is built once for a view: a change of theme is told to it, and it stays as it is.
   const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD), baseUrl: "about:blank" } : null, [view]);
+  useEffect(() => { touched.current = false; }, [source]);
 
   const name = card.title || card.tool;
   const border = view?.prefersBorder !== false;
@@ -354,7 +359,16 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
                   </Tap>
                 </View>
               )}
-              <View collapsable={false} style={{ flex: 1 }} onLayout={({ nativeEvent: { layout } }) => {
+              <View collapsable={false} style={{ flex: 1 }}
+                onTouchStart={({ nativeEvent }) => { finger.current = { x: nativeEvent.pageX, y: nativeEvent.pageY }; }}
+                // A swipe that scrolls the chat over the card is not a tap on the page.
+                onTouchCancel={() => { finger.current = null; }}
+                onTouchEnd={({ nativeEvent }) => {
+                  const from = finger.current;
+                  finger.current = null;
+                  if (from && Math.hypot(nativeEvent.pageX - from.x, nativeEvent.pageY - from.y) < 10) touched.current = true;
+                }}
+                onLayout={({ nativeEvent: { layout } }) => {
                 const width = Math.round(layout.width), height = Math.round(layout.height);
                 setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
               }}>

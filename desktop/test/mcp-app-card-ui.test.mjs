@@ -26,7 +26,7 @@ document.getElementById("full").onclick = () => post({ id: ++asked, method: "ui/
 post({ id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26", appInfo: { name: "atlas", version: "1" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } } });
 </script>`;
 
-async function open(t, hash = "") {
+async function open(t, hash = "", app = APP) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-mcp-card-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const outfile = join(dir, "card.js");
@@ -70,7 +70,7 @@ async function open(t, hash = "") {
     new MutationObserver(() => {
       for (const frame of document.querySelectorAll('iframe[src^="botkins-app:"]')) if (!frame.srcdoc) frame.srcdoc = app;
     }).observe(document, { childList: true, subtree: true });
-  }, APP);
+  }, app);
   await page.route("http://card.test/**", (route) => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
   await page.goto("http://card.test/" + hash);
   await page.addStyleTag({ content: readFileSync(join(src, "frost.css"), "utf8") + readFileSync(join(src, "apps.css"), "utf8") });
@@ -122,4 +122,15 @@ test("a view's full screen fills the window and returns without loading the page
   }
   assert.equal(await view.locator("#count").textContent(), "2", "the same page, with what it held");
   assert.equal(await page.locator("body").getAttribute("data-closed"), null, "Escape left full screen, not the sheet");
+});
+
+test("a view that asks for full screen as it loads stays in the chat until the person uses it", async (t) => {
+  const asks = APP.replace('post({ method: "ui/notifications/initialized", params: {} }); }', 'post({ method: "ui/notifications/initialized", params: {} }); document.getElementById("full").onclick(); }')
+    .replace('document.body.dataset.context = JSON.stringify(context);', 'if (data.result?.mode) document.body.dataset.answer = data.result.mode;\n  document.body.dataset.context = JSON.stringify(context);');
+  const page = await open(t, "", asks);
+  const view = page.frameLocator("iframe");
+  await view.locator("body[data-answer=inline]").waitFor();
+  assert.equal(await page.locator(".mcp-app-card[data-full]").count(), 0);
+  await view.locator("#full").click();
+  await page.locator(".mcp-app-card[data-full]").waitFor();
 });

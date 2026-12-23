@@ -107,6 +107,13 @@ async function render(t: TestContext, options: Options = {}) {
   const layout = (width: number, height: number) => act(async () => {
     root.root.findAll(node => node.type === ("View" as any) && !!node.props.onLayout)[0].props.onLayout({ nativeEvent: { layout: { width, height } } });
   });
+  /** A finger on the page: down, `moved` points along, then up (or taken by the chat's scroll). */
+  const touch = (moved = 0, taken = false) => act(async () => {
+    const box = root.root.findAll(node => node.type === ("View" as any) && !!node.props.onTouchStart)[0].props;
+    box.onTouchStart({ nativeEvent: { pageX: 40, pageY: 300 } });
+    if (taken) box.onTouchCancel();
+    box.onTouchEnd({ nativeEvent: { pageX: 40, pageY: 300 - moved } });
+  });
   const size = (height: number) => send("ui/notifications/size-changed", { height });
   const measure = (height: number, hidden: number) => send("botkins/measure", { height, hidden });
   /** The height the chat gives the page: its placeholder while full screen. */
@@ -120,7 +127,7 @@ async function render(t: TestContext, options: Options = {}) {
   };
   /** Whether the page was last told it can be seen. */
   const shown = () => scripts.filter(js => js.includes("__botkinsShown")).at(-1)?.includes("(true)");
-  return { chat, shown, root, viewport, web, send, calls, scripts, told, context, words, update, press, taps, openApp, closeApp, prompts, opened, browsed, layout, size, measure, slot, portal, faded, start, all };
+  return { chat, shown, root, viewport, web, send, calls, scripts, told, context, words, update, press, taps, touch, openApp, closeApp, prompts, opened, browsed, layout, size, measure, slot, portal, faded, start, all };
 }
 
 test("a saved app is interactive in the feed, with one slim header and no model text", async t => {
@@ -193,11 +200,12 @@ test("a page that never reports a size keeps the frame and is measured", async t
 });
 
 test("full screen moves the same page over the chat, keeps clear of its edges, and comes back", async t => {
-  const { web, send, size, slot, portal, start, told, context, scripts, openApp, closeApp, taps, layout, root } = await render(t);
+  const { web, send, size, slot, portal, start, told, context, scripts, openApp, closeApp, taps, touch, layout, root } = await render(t);
   await start();
   await size(180);
   const original = web(), source = original.props.source;
   // The page's own button.
+  await touch();
   await send("ui/request-display-mode", { mode: "fullscreen" }, 7);
   assert.deepEqual(told().find(message => message.id === 7).result, { mode: "fullscreen" });
   await layout(390, 700);
@@ -228,6 +236,22 @@ test("full screen moves the same page over the chat, keeps clear of its edges, a
   assert.ok(web().props.source === source);
   assert.equal(slot(), 180);
   assert.equal(told().filter(message => message.method === "ui/notifications/tool-input").length, 1, "the page was never loaded again");
+});
+
+test("a page can't open itself over the chat: only after the person has tapped it", async t => {
+  const { send, told, portal, start, touch } = await render(t);
+  await start();
+  const ask = async (id: number) => {
+    await send("ui/request-display-mode", { mode: "fullscreen" }, id);
+    return told().find(message => message.id === id).result.mode;
+  };
+  assert.equal(await ask(7), "inline", "asked as it loaded");
+  // A finger that scrolls the chat across the card is not a tap on the page.
+  await touch(60);
+  await touch(0, true);
+  assert.deepEqual([await ask(8), portal()], ["inline", undefined]);
+  await touch(3);
+  assert.deepEqual([await ask(9), portal()], ["fullscreen", "stage"]);
 });
 
 test("a page rests while nobody can see it; full screen it is live and the chat under it rests", async t => {

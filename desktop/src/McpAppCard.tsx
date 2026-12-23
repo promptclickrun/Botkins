@@ -116,6 +116,8 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
       const shown = fullRef.current ? "fullscreen" : mode;
       if (!open || switching || asking) return { mode: shown };
       if (requested === "fullscreen") {
+        // A page may not open itself: the person is in it and has just done something (the browser's own record).
+        if (!fullRef.current && !(document.activeElement === element && navigator.userActivation.isActive)) return { mode: shown };
         setFull(true);
         return { mode: requested };
       }
