@@ -1,11 +1,11 @@
 # Pull requests run the affected suites in parallel. See .github/scripts/ci-plan.mjs.
-# Nightly and manual full runs add the complete Mac and end-to-end matrix.
+# A nightly run adds the Mac. A manual full run adds the complete end-to-end matrix.
 name: Tests
 
 on:
   pull_request:
   schedule:
-    # Nightly full matrix at 09:00 UTC (3:00–4:00 AM Central).
+    # Nightly at 09:00 UTC (3:00–4:00 AM Central).
     - cron: "0 9 * * *"
   workflow_dispatch:
     inputs:
