@@ -148,17 +148,14 @@ try {
   assert.ok(saved.x > 0 && saved.y > 0, JSON.stringify(saved));
 
   // ---- Another style in the middle of a drag, from a phone say, waits until the dock is let go.
-  const box = await dock.locator(".dock-drop").boundingBox();
-  await dock.mouse.move(box.x + 40, box.y + 40);
-  await dock.mouse.down();
-  await dock.mouse.move(box.x + 60, box.y + 50, { steps: 4 });
-  await until("it is being dragged", () => dock.locator(".dock-stage[data-dragging]").count());
+  await dock.evaluate((grip) => window.botkins.dockDrag("start", grip), grip);
   await set({ style: "composer" });
-  await dock.mouse.up();
-  await until("it has the other style, and is let go", async () => (await dock.locator(".dock-stand").count()) === 1 && (await dock.locator(".dock-stage[data-dragging]").count()) === 0);
+  await wait(300);
+  assert.deepEqual([(await seen()).bounds.width, await dock.locator(".dock-drop").count()], [first.bounds.width, 1], "it changed in the person's hand");
+  await dock.evaluate(() => window.botkins.dockDrag("end"));
+  await until("it has the other style once it is let go", async () => (await state()).style === "composer" && (await dock.locator(".dock-stand").count()) === 1);
   await set({ style: "droplet", spot: saved });
   await until("the droplet is on its spot again", async () => (await state()).style === "droplet" && near(await glass(), put, 3));
-  await dock.mouse.move(2, 2);
 
   // ---- Nothing is drawn at rest.
   await wait(1200);
