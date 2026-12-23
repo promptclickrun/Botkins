@@ -349,6 +349,8 @@ export async function runScenario(scenario) {
     let answer;
     try {
       answer = await perform(op);
+      // The next note is a newer one on every system: notes are listed by their files' times, and Linux keeps those in ticks.
+      if (op.name === "goalNoteSave") await new Promise((done) => setTimeout(done, 20));
     } catch (error) {
       step.error = names.text(String(error?.message ?? error));
     }

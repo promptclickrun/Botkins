@@ -261,6 +261,8 @@ const scripts = [];
   scripts.push(script);
 }
 
+/** The next note is a newer one on every system: notes are listed by their files' times, and Linux keeps those in ticks. */
+const later = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 const runGoalScript = (script) => {
   const dir = mkdtempSync(join(tmpdir(), "botkins-goals-"));
   const steps = [];
@@ -274,7 +276,7 @@ const runGoalScript = (script) => {
       let value;
       switch (step.fn) {
         case "writeGoalMd": value = goals.writeGoalMd(dir, args[0], args[1], { secrets }); break;
-        case "writeGoalNote": value = goals.writeGoalNote(dir, args[0], args[1], args[2], { secrets }); break;
+        case "writeGoalNote": value = goals.writeGoalNote(dir, args[0], args[1], args[2], { secrets }); later(); break;
         case "appendGoalProgress": value = goals.appendGoalProgress(dir, args[0], { ...args[1], secrets }); break;
         case "writeGoalBrief": value = goals.writeGoalBrief(dir, args[0], { ...args[1], secrets }, args[2]); break;
         case "upsertGoalLead": value = goals.upsertGoalLead(dir, args[0], args[1], { now: args[2] }); leadId ??= value?.id ?? null; break;
