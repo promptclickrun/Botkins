@@ -288,9 +288,9 @@ export default function NewBot() {
       onPress={() => setPicker(picker === "import" ? "importComputer" : "computer")}
       trailing={<T variant="subhead" color="muted" style={{ maxWidth: "54%", textAlign: "right" }}>{target?.name ?? "Computer unavailable"}</T>} />
   );
-  const starters = (picker === "start" || picker === "templates") && (
+  const starters = (
     <View>
-      <Label>{picker === "start" ? "Starters" : "All starters"}</Label>
+      <Label>Starters</Label>
       <Group>
         {STARTERS.map(starterStart).map(item => (
           <Row key={item.key} title={item.name} titleLines={0} subtitle={item.summary} subtitleLines={0} onPress={() => pick(item)} leading={<BotAvatar look={item.look} size={40} />}
@@ -351,7 +351,6 @@ export default function NewBot() {
         {source ? <MarketTemplates key={`${hostId}:${target?.personId}:${bundlesSupported}`} source={source} pick={(template) => pick(marketStart(template))} />
           : <EmptyState title={unavailable ?? "Choose a computer"} />}
       </View>
-      {starters}
     </Sheet>
   );
   if (picker === "import") return (

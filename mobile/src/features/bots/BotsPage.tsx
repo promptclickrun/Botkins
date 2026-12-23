@@ -108,7 +108,7 @@ export default function BotsPage() {
           <View style={{ gap: space.lg, paddingBottom: space.md }}>
             <LinkBanner />
             <PrimaryNotice />
-            {all.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Find a bot" accessibilityLabel="Find a bot" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
+            {all.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Search bots" accessibilityLabel="Search bots" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
           </View>
         }
         ListEmptyComponent={<Nobody canCreate={canCreate} searching={searching} clear={() => setQuery("")} />} />
@@ -243,9 +243,8 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
         </BotMenu>
       </View>
       <Tap onPress={() => router.push(manageHref(bot.id, profile))} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Manage " + bot.name}
-        style={{ minHeight: 48, minWidth: 48, paddingLeft: space.md, alignItems: "center", justifyContent: "center", gap: 2 }}>
-        <SlidersHorizontal size={22} color={colors.ink} strokeWidth={1.9} />
-        <T variant="caption" color="muted" maxFontSizeMultiplier={1.4}>Manage</T>
+        style={{ width: 44, height: 48, alignItems: "center", justifyContent: "center" }}>
+        <SlidersHorizontal size={20} color={colors.muted} strokeWidth={1.9} />
       </Tap>
     </View>
   );

@@ -173,7 +173,11 @@ function Groups({ bot }: { bot: Bot }) {
   const tasks = botTasks(every, bot.id, bots);
   const open = tasks.filter((task) => task.status !== "done");
   const work = useMemo(() => buildBotActivity({ botId: bot.id, runs, live, chats, routines }), [bot.id, runs, live, chats, routines]);
-  const activity = [...work.active, ...work.recent.filter((row) => row.kind !== "chat"), ...work.upcoming];
+  // A finished turn whose thread is already listed above is left out here. One that failed always shows.
+  const above = new Set(sees.threads ? threads.slice(0, PEEK).map((chat) => chat.id) : []);
+  const turns = work.recent.filter((row) => row.kind !== "chat");
+  const fresh = [...work.active, ...turns.filter((row) => row.topic === "error" || !row.chatId || !above.has(row.chatId)), ...work.upcoming];
+  const activity = fresh.length ? fresh : turns;
 
   const groups = botPageGroups({
     updates: count(waiting.length, aside, synced),

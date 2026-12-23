@@ -132,7 +132,7 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
         <Button title={market ? "Your library" : "Browse Marketplace"} icon={market ? undefined : Store} disabled={saving} variant="secondary" onPress={toggle} />
         {bot && !market && !!library?.current && <Group><Row title="Clear personality…" tone="danger" disabled={locked} onPress={() => change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))} /></Group>}
       </>}
-      {onDone && <Button variant="ghost" title="Back to profile files" disabled={saving} onPress={onDone} />}
+      {onDone && <Button variant="ghost" title="Back" disabled={saving} onPress={onDone} />}
     </>}
   </View>;
 }

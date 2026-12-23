@@ -26,10 +26,11 @@ import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Button, EmptyState, Group, Label, Loading, Row, Sheet, Slider, space, T } from "@/ui";
+import { Button, EmptyState, Group, Label, Loading, More, Row, Sheet, Slider, space, T } from "@/ui";
 
 const SAMPLE = "Hi, I'm your Botkin. This is how I sound.";
 const QUALITY = { premium: "Premium", enhanced: "Enhanced", default: undefined };
+const VOICE_CONTEXT_CAPABILITY = "bot-voice-context-v1";
 const UPDATE_APP_ON_COMPUTER = "Update the app on your computer";
 
 /** The shared choice, named, as the first row of a list. */
@@ -192,9 +193,9 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       </Group>
       {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
       <View style={{ alignItems: "flex-start", marginTop: space.md }}>
-        <Button title={playing ? "Stop" : "Play sample"} icon={playing ? Square : Play} variant="secondary" size="sm" onPress={playing ? stopSpeech : () => speakText("bot-voice-sample", SAMPLE, { botId: bot.id })} />
+        <Button title={playing ? "Stop" : "Play a sample"} icon={playing ? Square : Play} variant="secondary" size="sm" onPress={playing ? stopSpeech : () => speakText("bot-voice-sample", SAMPLE, { botId: bot.id })} />
       </View>
-      <View style={{ marginTop: space.md }}>
+      {vibePool.length > 0 && <View style={{ marginTop: space.md }}>
         <VibeShortlist
           provider={provider}
           voices={vibePool}
@@ -209,7 +210,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
                 : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider))
           }
         />
-      </View>
+      </View>}
     </View>
   );
 }
@@ -225,6 +226,12 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const ready = LIVE_PROVIDERS.filter((item) => item === own?.provider || !lackOf(item));
   const providerChoices: Option[] = [same(voice.live.provider ? providerName(voice.live.provider) : "Off"), ...ready.map((item) => ({ value: item, label: providerName(item), subtitle: lackOf(item) ?? undefined }))];
   const none = provider === voice.live.provider ? "Same as Settings" : "Default";
+  const member = useMember();
+  const sendsBrief = useCapability(VOICE_CONTEXT_CAPABILITY) && !member;
+  const notes = [
+    ...(sendsBrief && provider ? ["Live calls send " + providerName(provider) + " a brief from " + bot.name + "'s identity, your profile, preferences and memory."] : []),
+    ...(ready.length < LIVE_PROVIDERS.length ? ["Add more providers in Settings › Voice."] : []),
+  ];
   const canPreview = previewSupported && canPreviewLiveProvider(provider) && !lackOf(provider);
   useEffect(() => () => {
     if (useSpeakingNow.getState().id === "bot-live-voice-sample") stopSpeech();
@@ -268,11 +275,11 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           />
         )}
       </Group>
-      <Note>Keys and sign-ins are set in Settings › Voice.</Note>
+      {!!notes.length && <Note>{notes.join(" ")}</Note>}
       {canPreview && provider && (
         <View style={{ alignItems: "flex-start", marginTop: space.md }}>
           <Button
-            title={playing ? "Stop" : "Play sample"}
+            title={playing ? "Stop" : "Play a sample"}
             icon={playing ? Square : Play}
             variant="secondary"
             size="sm"
@@ -306,24 +313,21 @@ function PhoneRun({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   );
 }
 
-/** The bot's own working sound in voice mode, over Settings › Voice. "Use default" follows Settings. */
+/** The bot's own working sound in voice mode, over Settings › Voice. "Same as Settings" follows it. */
 function Working({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const supported = useWorkingSoundSupported();
   if (!supported) return null;
   const shared: WorkingLevel = voice.working?.level ?? DEFAULT_WORKING_LEVEL;
-  const options: Option[] = [{ value: "", label: "Use default", subtitle: WORKING_LEVEL_NAMES[shared] }, ...WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))];
+  const options: Option[] = [{ value: "", label: "Same as Settings", subtitle: WORKING_LEVEL_NAMES[shared] }, ...WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))];
   return (
     <View>
-      <Label>Working sound</Label>
       <Group>
-        <Choice title="While it works" value={bot.voice?.working ?? ""} options={options} onChange={(next) => saveVoice(bot, withWorking(bot.voice, (next || undefined) as WorkingLevel | undefined))} />
+        <Choice title="Working sound" value={bot.voice?.working ?? ""} options={options} onChange={(next) => saveVoice(bot, withWorking(bot.voice, (next || undefined) as WorkingLevel | undefined))} />
       </Group>
-      <Note>This bot's choice wins over Settings › Voice.</Note>
+      <Note>Plays in voice mode while it works on a reply.</Note>
     </View>
   );
 }
-
-const VOICE_CONTEXT_CAPABILITY = "bot-voice-context-v1";
 
 function formatDigestSize(bytes: number, maxBytes: number): string {
   const maxKb = Math.round(maxBytes / 1024);
@@ -410,12 +414,13 @@ function VoiceDigest({ bot }: { bot: Bot }) {
     : [];
   const shownError = error || digest?.lastError || "";
   return (
-    <View>
-      <Label>What your bot knows in voice</Label>
+    <>
+    {!!shownError && <T variant="footnote" color="danger" style={{ paddingHorizontal: space.xs }}>{shownError}</T>}
+    <More title={"What " + bot.name + " knows in voice"}>
       <Group>
         <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
           {loading ? (
-            <T variant="caption" color="muted">Reading voice digest…</T>
+            <T variant="caption" color="muted">Loading…</T>
           ) : digest?.body ? (
             <>
               {metaParts.length > 0 && (
@@ -425,16 +430,12 @@ function VoiceDigest({ bot }: { bot: Bot }) {
             </>
           ) : (
             <T variant="caption" color="muted">
-              Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.
+              Not built yet. Until then live voice uses IDENTITY.md and USER.md.
             </T>
-          )}
-          {!!shownError && (
-            <T variant="caption" color="danger">{shownError}</T>
           )}
         </View>
       </Group>
-      <Note>Compiled automatically from your bot&apos;s identity, user profile, preferences, and memory when those files change.</Note>
-      <View style={{ alignItems: "flex-start", marginTop: space.md }}>
+      <View style={{ alignItems: "flex-start" }}>
         <Button
           title={rebuilding ? "Rebuilding…" : "Rebuild"}
           icon={RotateCw}
@@ -444,6 +445,7 @@ function VoiceDigest({ bot }: { bot: Bot }) {
           onPress={() => void rebuild()}
         />
       </View>
-    </View>
+    </More>
+    </>
   );
 }

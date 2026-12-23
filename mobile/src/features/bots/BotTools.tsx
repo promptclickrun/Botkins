@@ -5,7 +5,8 @@ import { Check } from "lucide-react-native";
 import type { BotToolFamilySummary, BotToolSetting, BotToolsSummary } from "@/link/types";
 import { useBot, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { EmptyState, Group, Label, LoadingGrid, Page, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
+import { EmptyState, Field, Group, Label, LoadingGrid, Page, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
+import { EDIT_TITLES } from "./botSpace";
 
 export const TOOL_POLICY_CAPABILITY = "tool-policy-v1";
 
@@ -39,27 +40,12 @@ const notify = () => {
   for (const listener of listeners) listener();
 };
 
-function familySubtitle(family: BotToolFamilySummary): string {
-  const { total, always, deferred, off } = family.counts;
-  if (total === 0) {
-    if (family.setting === "always") return "Always";
-    if (family.setting === "deferred") {
-      return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
-    }
-    if (family.setting === "off") return "Off";
-    return "No tools";
-  }
-  if (always === total) return "Always";
-  if (deferred === total) {
-    return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
-  }
-  if (off === total) return "Off";
-  const parts: string[] = [];
-  if (always) parts.push(`${always} always`);
-  if (deferred) parts.push(`${deferred} on demand`);
-  if (off) parts.push(`${off} off`);
-  return parts.join(" · ");
+/** The one setting all of a group's tools share, or undefined when they differ. */
+function sharedSetting({ counts, setting }: BotToolFamilySummary): BotToolSetting | undefined {
+  if (!counts.total) return setting ?? undefined;
+  return CHOICES.find(({ value }) => counts[value] === counts.total)?.value;
 }
+const stateWord = (family: BotToolFamilySummary) => CHOICES.find((choice) => choice.value === sharedSetting(family))?.label ?? (family.counts.total ? "Mixed" : "No tools");
 
 function applyOptimistic(
   summary: BotToolsSummary,
@@ -173,16 +159,17 @@ function useBotToolsSummary(botId: string | undefined, supported: boolean) {
   return { summary, loading, setPolicy };
 }
 
-/** Per-bot Tools screen: one short grouped list of tool families with counts and chevrons. */
+/** Edit bot › Tool loading: each group of tools with its state, opening on Always, On demand or Off for each tool. */
 export default function BotToolsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
   const supported = useCapability(TOOL_POLICY_CAPABILITY);
   const { summary, loading } = useBotToolsSummary(bot?.id, supported);
+  const [query, setQuery] = useState("");
 
   if (!bot) {
     return (
-      <Page title="Tools">
+      <Page title={EDIT_TITLES.loading}>
         <EmptyState title="This bot is gone" />
       </Page>
     );
@@ -190,30 +177,35 @@ export default function BotToolsScreen() {
 
   if (!supported) {
     return (
-      <Page title="Tools" caption={bot.name}>
-        <EmptyState title="Update your computer" text="Update Botkins on your computer to manage per-bot tool policy." />
+      <Page title={EDIT_TITLES.loading} caption={bot.name}>
+        <EmptyState title="Update the app on your computer to change this" />
       </Page>
     );
   }
 
+  const q = query.trim().toLowerCase();
+  const all = summary?.families ?? [];
+  const families = q ? all.filter((family) => [family.label, ...family.tools.map((tool) => tool.name)].some((name) => name.toLowerCase().includes(q))) : all;
   return (
-    <Page title="Tools" caption={summary?.families.length ? undefined : bot.name}>
+    <Page title={EDIT_TITLES.loading} caption={bot.name}>
       {loading && !summary ? (
         <LoadingGrid label="Loading tools" />
-      ) : !summary || summary.families.length === 0 ? (
-        <EmptyState title="No tools found" text="No tools are registered in this workspace catalog yet." />
+      ) : all.length === 0 ? (
+        <EmptyState title="No tools found" />
       ) : (
-        <View>
-          <Label>{bot.name + " · Tool families"}</Label>
+        <View style={{ gap: space.md }}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>Always loads every turn. On demand loads when needed. Off hides it from this bot.</T>
+          {all.length > 8 && <Field placeholder="Filter" value={query} onChangeText={setQuery} accessibilityLabel="Filter tools" autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" />}
+          {!families.length && <T variant="subhead" color="muted" style={{ paddingHorizontal: space.xs }}>Nothing matches.</T>}
           <Group>
-            {summary.families.map((family) => (
+            {families.map((family) => (
               <Row
                 key={family.id}
                 title={family.label}
                 titleLines={0}
                 subtitleLines={0}
-                subtitle={familySubtitle(family)}
-                value={String(family.counts.total)}
+                subtitle={family.autoEnabledByLink ? "Turned on by connecting Link" : undefined}
+                value={stateWord(family)}
                 chevron
                 onPress={() =>
                   router.push(
@@ -223,9 +215,6 @@ export default function BotToolsScreen() {
               />
             ))}
           </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
-            Choose which tool families {bot.name} loads always, on demand, or leaves off.
-          </T>
         </View>
       )}
     </Page>
@@ -242,7 +231,7 @@ export function BotToolsFamilyScreen() {
 
   if (!bot) {
     return (
-      <Page title="Tools">
+      <Page title={EDIT_TITLES.loading}>
         <EmptyState title="This bot is gone" />
       </Page>
     );
@@ -250,7 +239,7 @@ export function BotToolsFamilyScreen() {
 
   if (loading && !summary) {
     return (
-      <Page title="Tools" caption={bot.name}>
+      <Page title={EDIT_TITLES.loading} caption={bot.name}>
         <LoadingGrid label="Loading tools" />
       </Page>
     );
@@ -259,41 +248,26 @@ export function BotToolsFamilyScreen() {
   const family = summary?.families.find((entry) => entry.id === familyId);
   if (!family) {
     return (
-      <Page title="Tools" caption={bot.name}>
-          <EmptyState title="Family not found" />
+      <Page title={EDIT_TITLES.loading} caption={bot.name}>
+          <EmptyState title="These tools aren't here any more" />
       </Page>
     );
   }
 
-  const familyUniform: BotToolSetting =
-    family.counts.total === 0
-      ? family.setting ?? "deferred"
-      : family.counts.always === family.counts.total
-        ? "always"
-        : family.counts.off === family.counts.total
-          ? "off"
-          : family.setting ?? "deferred";
+  const familyUniform: BotToolSetting = sharedSetting(family) ?? family.setting ?? "deferred";
 
   return (
-    <Page
-      title={family.label}
-      caption={
-        family.counts.total === 0
-          ? `${bot.name} · Family policy`
-          : `${bot.name} · ${family.counts.total} ${family.counts.total === 1 ? "tool" : "tools"}`
-      }
-    >
+    <Page title={family.label} caption={bot.name}>
       {family.tools.length !== 1 && (
-        <View>
-          <Label>Family default</Label>
           <Group>
             <View style={{ padding: space.md, gap: space.sm }}>
+              <T variant="callout" weight="600">{"All of " + family.label}</T>
               <T variant="footnote" color="muted">
                 {family.id === "teamwork" && family.tools.some(tool => tool.name === "active_work")
                   ? "Turn on active_work and work_interject individually. Off blocks both."
                   : family.autoEnabledByLink
                   ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
-                  : `Applies to tools in ${family.label} without a per-tool override.`}
+                  : "Tools you set yourself keep their own choice."}
               </T>
               <ToolChoices
                 value={familyUniform}
@@ -301,12 +275,11 @@ export function BotToolsFamilyScreen() {
               />
             </View>
           </Group>
-        </View>
       )}
 
       {family.tools.length > 0 && (
         <View>
-          <Label>Tools</Label>
+          {family.tools.length !== 1 && <Label>Each tool</Label>}
           <Group>
             {family.tools.map((tool, index) => (
               <View

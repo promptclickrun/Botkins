@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
+import { EDIT_GROUPS, EDIT_TITLES } from "../src/features/bots/botSpace";
 import { can } from "../src/state/team";
 import { useApp } from "../src/state/store";
 import { homeBots } from "../src/features/home/homeBot";
@@ -95,6 +96,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
     "@/features/voice/prefs": { usePhoneVoice() {} }, "@/features/voice/settings/summary": { botVoiceSummary: () => "" }, "@/features/voice/state": { useBotVoiceSupported: () => true, useVoiceSettings: () => undefined },
     "@/features/credentials/shared": { useSupported: () => true }, "@/features/skills/shared": { botSkills: () => [] }, "@/features/chat/people": { myself: () => "me" },
     "./projectAccess": { grantSummary: () => "" }, "./proactive": { peopleOf: () => ({}), proactiveStanding: () => "on", PROACTIVE_CAPABILITY: "proactive-v1" }, "./BotTools": { TOOL_POLICY_CAPABILITY: "tools" },
+    "@/features/workflows/flowKit": { useFlows: () => part("flows") ?? [] },
   }).BotEdit;
   return { went, opened, called, alerts, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink, Takeover: () => use("Takeover").default };
 }
@@ -203,10 +205,10 @@ test("deleting the primary asks who takes over first; another bot is only confir
   sync({ bots });
   const app = phone();
   const Edit = app.Edit();
-  await (await show(t, el(Edit, { bot: bots[0], accent: "" }))).press("Delete bot");
+  await (await show(t, el(Edit, { bot: bots[0], accent: "" }))).press("Delete…");
   assert.equal(app.went[0]![1].pathname, "/bot/takeover");
   assert.equal(app.alerts.length, 0);
-  await (await show(t, el(Edit, { bot: bots[1], accent: "" }))).press("Delete bot");
+  await (await show(t, el(Edit, { bot: bots[1], accent: "" }))).press("Delete…");
   assert.equal(app.alerts.length, 1);
   assert.deepEqual(app.called, []);
 });
@@ -223,23 +225,62 @@ test("a primary that can't be deleted stays primary", async (t) => {
   assert.deepEqual(app.went, [], "the sheet stays open");
 });
 
-test("Edit bot keeps every row of the old bot page for the owner, and only their own for a member", async (t) => {
-  const routines = [{ id: "r", chat: { botId: "2", title: "Brief" }, entry: { name: "Morning brief" } }];
+test("Edit bot keeps every setting for the owner, the technical ones under More, and only their own for a member", async (t) => {
+  const flows = [{ botIds: ["2"] }, { botIds: ["1", "2"] }, { botIds: ["1"] }];
   const bots = some(2);
-  sync({ bots, sections: [], routines, settings: {} });
-  const owner = (await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }))).rows();
-  assert.deepEqual(owner, [
-    "Character and palette", "Message bubble", "Name and role", "Instructions", "Personality", "Voice",
-    "Model", "Backup model", "Memory", "Wiki", "Self-improvement",
-    "Capabilities", "Morning brief", "New routine", "All routines", "Proactive",
-    "Project access", "Computer control", "Credential Vault", "Teamwork",
-    "Pinned", "Section", "Duplicate", "Save as template", "Export template…", "Make primary", "Hide", "Delete bot",
-    "Tool loading", "Profile files",
+  sync({ bots, sections: [], flows, settings: {} });
+  const app = phone();
+  const owner = await show(t, el(app.Edit(), { bot: bots[1], accent: "" }));
+  const titles: Record<string, string[]> = { look: [EDIT_TITLES.look, "Message bubble"], intelligence: ["Model", "Backup model"], access: [EDIT_TITLES.access, "Computer control"], notifications: [] };
+  assert.deepEqual(owner.rows(), [
+    ...EDIT_GROUPS.flatMap((group) => group.rows.flatMap((row) => titles[row] ?? [EDIT_TITLES[row]])),
+    "Pinned", "Section", "Make primary", "Hide", "Duplicate", "Save as template", "Export template…", "Delete…",
+    EDIT_TITLES.loading, EDIT_TITLES.files,
   ]);
-  sync({ bots, sections: [], routines, settings: {} }, { member: true });
+  assert.deepEqual(owner.all("More")[0]!.findAll((node) => node.type === ("Row" as never)).map((row) => row.props.title), [EDIT_TITLES.loading, EDIT_TITLES.files]);
+  const row = (title: string) => owner.all("Row").find((node) => node.props.title === title)!;
+  assert.equal(row(EDIT_TITLES.flows).props.value, "2 flows");
+  await owner.press(EDIT_TITLES.flows);
+  assert.deepEqual(app.went, [["push", "/work/routines?bot=2"]], "its own flows, on the one list");
+  sync({ bots, sections: [], flows, settings: {} }, { member: true });
   const page = await show(t, el(phone().Edit(), { bot: bots[1], accent: "" }));
   assert.deepEqual(page.rows(), ["Model", "Backup model", "Pinned", "Hide"]);
   assert.equal(page.all("Row")[0]!.props.onPress, undefined, "a member sees the model but can't change it");
+  assert.equal(page.all("More").length, 0, "nothing to fold for a member");
+});
+
+test("pin, primary, duplicate and hide go to the computer, and delete asks first", async (t) => {
+  const bots = some(2);
+  sync({ bots, settings: {} });
+  const app = phone();
+  const page = await show(t, el(app.Edit(), { bot: bots[1], accent: "" }));
+  await act(async () => page.all("Row").find((node) => node.props.title === "Pinned")!.props.onToggle(true));
+  for (const title of ["Make primary", "Hide", "Duplicate"]) await page.press(title);
+  assert.deepEqual(app.called.splice(0), [["setBotFlags", "2", { pinned: true }], ["makePrimary", "2"], ["hide", "2"], ["duplicateBot", "2"]]);
+  await page.press("Delete…");
+  assert.deepEqual(app.called, [], "nothing is deleted before the answer");
+  assert.equal(app.alerts[0]![0], "Delete Bot 2?");
+  assert.equal(app.alerts[0]![2][0].onPress, undefined);
+  await act(async () => app.alerts[0]![2][1].onPress());
+  assert.deepEqual(app.called, [["deleteBot", "2"]]);
+});
+
+test("the primary bot can't be hidden or made primary, the only bot can't be deleted, and Teamwork off for all says where", async (t) => {
+  const [only] = some(1);
+  sync({ bots: [only], settings: { teamwork: false } });
+  const app = phone();
+  const page = await show(t, el(app.Edit(), { bot: only, accent: "" }));
+  const row = (title: string) => page.all("Row").find((node) => node.props.title === title);
+  assert.equal(row("Make primary"), undefined);
+  assert.equal(row("Hide")!.props.disabled, true);
+  assert.equal(row("Delete…")!.props.disabled, true);
+  assert.equal(row("Delete…")!.props.subtitle, "Keep at least one bot");
+  assert.equal(row(EDIT_TITLES.teamwork)!.props.toggled, undefined);
+  await page.press(EDIT_TITLES.teamwork);
+  assert.deepEqual(app.went, [["push", "/settings/teamwork"]]);
+  sync({ bots: [only], settings: {} }, { member: true });
+  const member = await show(t, el(phone().Edit(), { bot: only, accent: "" }));
+  assert.equal(member.all("Row").find((node) => node.props.title === "Hide")!.props.disabled, false, "a member's list is their own");
 });
 
 test("a bot's space shows only groups with something in them, no number it doesn't know, and says when its computer is away", async (t) => {

@@ -2,17 +2,18 @@
 // pages 7 and 28): holding a band on Face Home, or tapping the avatar in a chat, opens
 // /face-profile?bot=<id>&from=home|chat. What matters now comes first: a decision the bot waits on,
 // then what it is working on. Under them are its Main chat's context and todos, its helpers at work,
-// the plans it draws on, and the doors to the rest. It is a door to one bot's work, not a second
-// dashboard: empty groups are left out, and a reading nobody gave is unknown, never zero.
+// the doors to the rest, and last the plans it draws on. The pencil opens Edit bot, which has every
+// setting and what can be done with the bot. It is a door to one bot's work, not a second dashboard:
+// empty groups are left out, and a reading nobody gave is unknown, never zero.
 // Beside a chat in its second pane it is the same component, told its bot, chat and way out by props.
 import { openActivity } from "@/features/face/layout/beside";
 import { type Href, router, useLocalSearchParams } from "expo-router";
-import { Activity, Bookmark, Copy, Eye, EyeOff, ListChecks, MessageCircle, Pencil, Pin, SlidersHorizontal, Star, Trash2 } from "lucide-react-native";
+import { Activity, ListChecks, MessageCircle, Pencil, Settings2, SlidersHorizontal, UserRound } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
-import { Alert, useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { usePlaces } from "@/features/all/usePlaces";
-import { toggleHidden } from "@/features/bots/menus";
+import { botHref } from "@/features/bots/links";
 import { contextPercent, contextTone, tokens } from "@/features/chat/contextMath";
 import { chatForTap } from "@/features/chat/habits";
 import { latestTurn } from "@/features/chat/helpers";
@@ -26,8 +27,7 @@ import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { agoWords, limitTone, percentWords, resetWords } from "@/features/models/limits";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import type { Bot, ProviderLimit, ProviderUsage } from "@/link/types";
-import { useBot, useBots, useCan, useCanArrange, useChats, useMember, usePart, useReady, useWatchedChat } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useBot, useBots, useCan, useCanArrange, useChats, usePart, useReady, useWatchedChat } from "@/state/hooks";
 import { useProviderUsage } from "@/state/providerUsage";
 import { chatContext, useApp } from "@/state/store";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
@@ -86,6 +86,8 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
   const chats = useChats();
   const viewer = useWorkAccess()(bot.id);
   const canManage = useCan("agents", "manage");
+  // Edit bot holds what each of these roles may do with the bot: pin, hide, duplicate and delete are there.
+  const canChange = [canManage, useCanArrange(), useCan("agents", "create"), useCan("agents", "delete")].some(Boolean);
   const activity = usePlaces().includes("activity");
   const primary = useFaceAttention().bots[0]?.id === bot.id;
   // Only this person's own Main chat with the bot, never another member's.
@@ -104,24 +106,24 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
           <T accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={1.4} style={[type.title, { color: colors.ink }]}>{bot.name}</T>
           <T variant="footnote" numberOfLines={2} style={{ color: colors.ink }}>{status.label + (bot.role ? " · " + bot.role : "")}</T>
         </View>
-        {canManage && <IconButton icon={Pencil} size={FACE_TOUCH} label={"Edit " + bot.name} color={colors.ink} onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
+        {canChange && <IconButton icon={canManage ? Pencil : Settings2} size={FACE_TOUCH} label={(canManage ? "Edit " : "Settings for ") + bot.name} color={colors.ink} onPress={() => leave(() => router.push(botHref(bot.id, "edit")))} />}
       </View>
 
       <Decisions bot={bot} />
       <Assignment bot={bot} accent={accent} />
       {!!shown && <ChatGlance key={shown} chatId={shown} title={beside && !beside.main ? beside.title : "Main chat"} accent={accent} />}
       <Helpers bot={bot} />
-      <Plans bot={bot} accent={accent} />
 
       <Group>
-        {!fromChat && !(chatId && chatId === main) && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" subtitle={"Continue with " + bot.name} chevron onPress={() => leave(() => openFace(bot.id))} />}
-        <Row leading={<IconTile icon={Bookmark} />} title={bot.name + "’s space"} subtitle="Updates, feed, ideas and goals" chevron onPress={() => leave(() => router.push({ pathname: "/bot/[id]", params: { id: bot.id } }))} />
-        {primary && <Row leading={<IconTile icon={ListChecks} />} title="My to-dos" subtitle="Your own list, with reminders and alarms" chevron onPress={() => leave(() => router.push("/face-todos" as Href))} />}
-        {canManage && <Row leading={<IconTile icon={SlidersHorizontal} />} title="Bot defaults" subtitle="Model and reasoning" chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } })} />}
-        {activity && <Row leading={<IconTile icon={Activity} />} title="Activity" subtitle="Recent runs and their steps" chevron onPress={() => leave(() => router.push("/work/activity" as Href))} />}
+        {!fromChat && !(chatId && chatId === main) && !!viewer && canUseChat(viewer) && <Row leading={<IconTile icon={MessageCircle} />} title="Main chat" chevron onPress={() => leave(() => openFace(bot.id))} />}
+        <Row leading={<IconTile icon={UserRound} />} title="Bot page" chevron onPress={() => leave(() => router.push(botHref(bot.id)))} />
+        {primary && <Row leading={<IconTile icon={ListChecks} />} title="My to-dos" chevron onPress={() => leave(() => router.push("/face-todos" as Href))} />}
+        {canManage && <Row leading={<IconTile icon={SlidersHorizontal} />} title="Intelligence" chevron onPress={() => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } })} />}
+        {activity && <Row leading={<IconTile icon={Activity} />} title="Activity" chevron onPress={() => leave(() => router.push("/work/activity" as Href))} />}
       </Group>
 
-      <Manage bot={bot} />
+      <Plans bot={bot} accent={accent} />
+
     </>
   );
 }
@@ -312,37 +314,5 @@ function PlanWindow({ name, plan, limit, accent }: { name: string; plan: Provide
       )}
       {!!under && <T variant="footnote" color="muted">{under}</T>}
     </View>
-  );
-}
-
-/** What the bot's held menu offers elsewhere (BotMenu in features/home/BotBoard.tsx), with the same permissions. */
-function Manage({ bot }: { bot: Bot }) {
-  const leave = useLeave();
-  const { colors } = useTheme();
-  const bots = useBots();
-  const member = useMember();
-  const canArrange = useCanArrange();
-  const canManage = useCan("agents", "manage");
-  const canCreate = useCan("agents", "create");
-  const canDelete = useCan("agents", "delete");
-  const primary = bots[0]?.id === bot.id;
-  const stays = primary && !member && !bot.hidden;
-  const remove = () =>
-    Alert.alert("Delete " + bot.name + "?", "Its chats and history are deleted too.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => leave(() => void attempt(api.deleteBot(bot.id), bot.name + " deleted")) },
-    ]);
-  const makesPrimary = canManage && !member && !primary;
-  if (!canArrange && !makesPrimary && !canCreate && !canDelete) return null;
-  return (
-    <Section label="Manage">
-      <Group>
-        {canArrange && <Row leading={<IconTile icon={Pin} color={colors.ink2} />} title="Pinned" toggled={!!bot.pinned} onToggle={(pinned) => void attempt(api.setBotFlags(bot.id, { pinned }))} />}
-        {makesPrimary && <Row leading={<IconTile icon={Star} color={colors.ink2} />} title="Make primary" subtitle="Shown first on Home" onPress={() => void attempt(api.makePrimary(bot.id), bot.name + " is first now")} />}
-        {canCreate && <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Duplicate" onPress={() => void attempt(api.duplicateBot(bot.id), "Bot duplicated")} />}
-        {canArrange && <Row leading={<IconTile icon={bot.hidden ? Eye : EyeOff} color={colors.ink2} />} title={bot.hidden ? "Show" : "Hide"} subtitle={stays ? "The primary bot can't be hidden" : undefined} disabled={stays} onPress={() => toggleHidden(bot)} />}
-        {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete bot" tone="danger" disabled={bots.length < 2} onPress={remove} />}
-      </Group>
-    </Section>
   );
 }

@@ -39,7 +39,6 @@ async function open(t: TestContext, options: Options = {}) {
     "react-native-svg": { __esModule: true, default: box("Svg"), Circle: "Circle" },
     "@/features/chat/navigate": { openChat: (id: string) => calls.push("chat " + id) },
     "@/features/all/usePlaces": { usePlaces: () => options.places ?? ["activity"] },
-    "@/features/bots/menus": { toggleHidden: (bot: { id: string }) => calls.push("hide " + bot.id) },
     "@/features/chat/TodoList": { TodoList: "TodoList", TodoSummaryLine: "TodoSummaryLine" },
     "@/features/chat/workers": {
       openWorker: (row: { id: string }) => calls.push("worker " + row.id), useChildWork: () => options.workers, WorkerMark: "WorkerMark",
@@ -85,10 +84,10 @@ async function open(t: TestContext, options: Options = {}) {
   };
 }
 
-test("a quiet bot shows only its doors and what can be done with it", async (t) => {
+test("a quiet bot shows only its doors", async (t) => {
   const page = await open(t);
-  assert.deepEqual(page.labels, ["Manage"]);
-  assert.deepEqual(page.rows, ["Main chat", "Orbit’s space", "Bot defaults", "Activity", "Pinned", "Make primary", "Duplicate", "Hide", "Delete bot"]);
+  assert.deepEqual(page.labels, []);
+  assert.deepEqual(page.rows, ["Main chat", "Bot page", "Intelligence", "Activity"]);
   assert.ok(!page.texts.some((text) => /%|Unknown/.test(text)));
 });
 
@@ -97,7 +96,7 @@ test("from Home it offers Main chat; from the chat it doesn't", async (t) => {
   assert.deepEqual(await home.press("Main chat"), ["back", "main b"], "the profile closes before the chat opens");
   const chat = await open(t, { from: "chat" });
   assert.equal(chat.row("Main chat"), undefined);
-  assert.ok(chat.row("Orbit’s space"));
+  assert.ok(chat.row("Bot page"));
   // The clock is over Home's bands only when Home is behind the sheet.
   assert.deepEqual([home.all("HomeInk").length, chat.all("HomeInk").length], [1, 0]);
 });
@@ -112,11 +111,10 @@ test("in a chat's pane it uses the bot, chat and way out it is given, not the ro
   assert.equal(page.all("HomeInk").length, 0, "a pane never changes its chat's status bar");
   await act(async () => page.all("Sheet")[0].props.onClose());
   assert.equal(closed.splice(0).length, 1);
-  assert.deepEqual(await page.press("Orbit’s space"), ['push {"pathname":"/bot/[id]","params":{"id":"b"}}'], "no router.back: that would leave the chat");
+  assert.deepEqual(await page.press("Bot page"), ['push {"pathname":"/bot/[id]","params":{"id":"b"}}'], "no router.back: that would leave the chat");
   assert.deepEqual(await page.press("Worker 1"), ["worker 1"]);
-  await page.press("Delete bot");
-  await act(async () => page.alerts[0].buttons[1].onPress!());
-  assert.deepEqual(page.calls, ['deleteBot ["b"]']);
+  await act(async () => page.all("IconButton")[0].props.onPress());
+  assert.deepEqual(page.calls, ['push {"pathname":"/bot/[id]","params":{"id":"b","view":"edit"}}']);
   assert.equal(closed.length, 3, "each way out closes the pane once");
   const side = await open(t, pane("side"));
   assert.ok(side.texts.includes("Book the ferry"), "the reading is the chat's beside it");
@@ -131,24 +129,24 @@ test("in a chat's pane it uses the bot, chat and way out it is given, not the ro
 
 test("each door opens its own place", async (t) => {
   const page = await open(t);
-  assert.deepEqual(await page.press("Orbit’s space"), ["back", 'push {"pathname":"/bot/[id]","params":{"id":"b"}}']);
-  assert.deepEqual(await page.press("Bot defaults"), ['push {"pathname":"/chat/model","params":{"scope":"bot","id":"b"}}']);
+  assert.deepEqual(await page.press("Bot page"), ["back", 'push {"pathname":"/bot/[id]","params":{"id":"b"}}']);
+  assert.deepEqual(await page.press("Intelligence"), ['push {"pathname":"/chat/model","params":{"scope":"bot","id":"b"}}']);
   assert.deepEqual(await page.press("Activity"), ["back", "push /work/activity"]);
   const edit = page.all("IconButton")[0];
   assert.equal(edit.props.label, "Edit Orbit");
   await act(async () => edit.props.onPress());
-  assert.deepEqual(page.calls, ['push {"pathname":"/bot/[id]/edit","params":{"id":"b"}}']);
+  assert.deepEqual(page.calls, ["back", 'push {"pathname":"/bot/[id]","params":{"id":"b","view":"edit"}}']);
 });
 
 test("context shows the Main chat's own reading, and nothing when there is none", async (t) => {
   const page = await open(t, { context: { current: 84_000, limit: 200_000 } });
-  assert.deepEqual(page.labels, ["Context", "Manage"]);
+  assert.deepEqual(page.labels, ["Context"]);
   assert.ok(page.texts.includes("42%"));
   assert.ok(page.texts.includes("84K of 200K used"), "what is held and the window it is held in");
   await act(async () => page.all("Tap")[0].props.onPress());
   assert.deepEqual(page.calls, ['push {"pathname":"/chat/context","params":{"id":"main-b"}}']);
   for (const options of [{ context: { current: 5, limit: 0 } }, { context: { current: 9, limit: 10 }, chats: [mainOf("b", { createdBy: "someone-else" })] }, { context: { current: 9, limit: 10 }, chats: [mainOf("b", { archived: true })] }, { context: { current: 9, limit: 10 }, viewer: null }])
-    assert.deepEqual((await open(t, options)).labels, ["Manage"]);
+    assert.deepEqual((await open(t, options)).labels, []);
 });
 
 test("plan usage says what is left and when it resets; an unknown reading is never zero", async (t) => {
@@ -158,7 +156,7 @@ test("plan usage says what is left and when it resets; an unknown reading is nev
     { provider: "key", account: "api-key", limits: [{ id: "k", label: "Key", percentRemaining: 5 }] },
     { provider: "silent", limits: [{ id: "x", label: "Nothing known" }] },
   ] });
-  assert.deepEqual(page.labels, ["Plan limits", "Manage"]);
+  assert.deepEqual(page.labels, ["Plan limits"]);
   assert.ok(page.texts.includes("62% left"));
   assert.ok(page.texts.includes("Max · Weekly"));
   assert.ok(page.texts.some((text) => /^Resets \w+.* · Updated just now$/.test(text)), page.texts.join("|"));
@@ -173,12 +171,12 @@ test("plan usage says what is left and when it resets; an unknown reading is nev
 test("todos follow the chat's own rule and stay compact", async (t) => {
   const todos = Array.from({ length: 8 }, (_, i) => ({ id: "t" + i, title: "Step " + i, status: i ? "pending" : "done" }));
   const page = await open(t, { running: { id: "r", status: "Working", todos } });
-  assert.deepEqual(page.labels, ["Todos", "Manage"]);
+  assert.deepEqual(page.labels, ["Todos"]);
   assert.equal(page.all("TodoList")[0].props.todos.length, 6);
   assert.deepEqual(await page.press("See all 8"), ['push {"pathname":"/chat/todos","params":{"id":"main-b"}}']);
   const carried = { messages: [], runs: {}, todos: todos.slice(0, 2) };
   assert.equal((await open(t, { view: carried })).all("TodoList")[0].props.todos.length, 2);
-  assert.deepEqual((await open(t, { view: { ...carried, todos: todos.slice(0, 1) } })).labels, ["Manage"], "a finished list is not carried forward");
+  assert.deepEqual((await open(t, { view: { ...carried, todos: todos.slice(0, 1) } })).labels, [], "a finished list is not carried forward");
 });
 
 test("the bot's own provider comes first, with each window, and says when it gave no reading", async (t) => {
@@ -203,13 +201,13 @@ test("helpers at work say who, what, how it stands and the latest result, and op
       worker("3", "done"), worker("4", "running", { chatId: "main-a" }),
     ],
   });
-  assert.deepEqual(page.labels, ["Helpers at work", "Manage"]);
+  assert.deepEqual(page.labels, ["Helpers at work"]);
   assert.equal(page.row("Worker 3"), undefined, "a finished one is not at work");
   assert.equal(page.row("Worker 4"), undefined, "another bot's helper is not this one's");
   assert.match(page.row("Worker 1")!.props.subtitle, /^Check the links\nRead 4 pages\nRunning · \d+s$/);
   assert.match(page.row("Glory")!.props.subtitle, /^Ship the site\nNeeds approval\nNeeds you/);
   assert.deepEqual(await page.press("Worker 1"), ["back", "worker 1"]);
-  assert.deepEqual((await open(t, { workers: [worker("3", "done")] })).labels, ["Manage"]);
+  assert.deepEqual((await open(t, { workers: [worker("3", "done")] })).labels, []);
 });
 
 test("while it works, the current assignment comes first and opens that turn", async (t) => {
@@ -219,7 +217,7 @@ test("while it works, the current assignment comes first and opens that turn", a
     live: { streams: { "main-b": false, group: false, side: true }, intents: { "main-b": "Reading the brief" }, speakers: { group: "a" } },
     runs: [{ id: "old", chatId: "main-b", status: "Completed", title: "Old" }, { id: "r1", chatId: "main-b", status: "Working", title: "Plan the trip" }],
   });
-  assert.deepEqual(page.labels, ["Working on", "Context", "Manage"]);
+  assert.deepEqual(page.labels, ["Working on", "Context"]);
   assert.equal(page.row("Plan the trip")!.props.subtitle, "Reading the brief");
   assert.equal(page.row("Group"), undefined, "another bot is speaking there");
   assert.deepEqual(await page.press("Plan the trip"), ['push {"pathname":"/chat/activity","params":{"chatId":"main-b","runId":"r1"}}']);
@@ -228,7 +226,7 @@ test("while it works, the current assignment comes first and opens that turn", a
 
 test("what waits comes before everything, and it closes the profile before it opens anything", async (t) => {
   const page = await open(t, { waiting: ["b"], live: { streams: { "main-b": false } } });
-  assert.deepEqual(page.labels, ["Waiting for you", "Working on", "Manage"]);
+  assert.deepEqual(page.labels, ["Waiting for you", "Working on"]);
   const [list] = page.all("FaceAttention");
   assert.equal(list.props.bot, orbit);
   assert.equal(list.props.mainId, undefined, "everything of the bot's, Main's own requests too");
@@ -256,37 +254,17 @@ test("a long question keeps its Respond button in view", async (t) => {
   assert.ok(boxes[0].height > 464, "long enough to need more than the review's room");
 });
 
-test("pin, primary, duplicate and hide go to the computer; delete asks first", async (t) => {
-  const page = await open(t);
-  await act(async () => page.row("Pinned")!.props.onToggle(true));
-  assert.deepEqual(page.calls.splice(0), ['setBotFlags ["b",{"pinned":true}]']);
-  assert.deepEqual(await page.press("Make primary"), ['makePrimary ["b"]']);
-  assert.deepEqual(await page.press("Duplicate"), ['duplicateBot ["b"]']);
-  assert.deepEqual(await page.press("Hide"), ["hide b"]);
-  assert.deepEqual(await page.press("Delete bot"), [], "nothing is deleted before the answer");
-  assert.equal(page.alerts[0].title, "Delete Orbit?");
-  assert.equal(page.alerts[0].buttons[0].onPress, undefined);
-  await act(async () => page.alerts[0].buttons[1].onPress!());
-  assert.deepEqual(page.calls, ["back", 'deleteBot ["b"]']);
-});
-
 test("a role sees only what it may do", async (t) => {
   const viewer = await open(t, { can: [], arrange: false, member: true, places: [], viewer: { createChat: false } });
-  assert.deepEqual(viewer.rows, ["Orbit’s space"]);
+  assert.deepEqual(viewer.rows, ["Bot page"]);
   assert.deepEqual(viewer.labels, []);
   assert.equal(viewer.all("IconButton").length, 0);
   const member = await open(t, { can: ["manage"], member: true });
-  assert.ok(member.row("Pinned") && member.row("Hide") && member.row("Bot defaults"));
-  for (const title of ["Make primary", "Duplicate", "Delete bot"]) assert.equal(member.row(title), undefined, title);
-});
-
-test("the primary bot can't be hidden or made primary, and the only bot can't be deleted", async (t) => {
-  const page = await open(t, { bot: "a", bots: [glory] });
-  assert.equal(page.row("Make primary"), undefined);
-  assert.equal(page.row("Hide")!.props.disabled, true);
-  assert.equal(page.row("Delete bot")!.props.disabled, true);
-  const member = await open(t, { bot: "a", member: true });
-  assert.equal(member.row("Hide")!.props.disabled, false, "a member's list is their own");
+  assert.ok(member.row("Intelligence"));
+  assert.equal(member.all("IconButton")[0].props.label, "Edit Orbit");
+  // Someone who can only pin, hide or copy a bot still reaches those, under the page's own name for them.
+  const arranger = await open(t, { can: [], member: true });
+  assert.equal(arranger.all("IconButton")[0].props.label, "Settings for Orbit");
 });
 
 test("a bot that is gone says so once the computer has answered", async (t) => {
