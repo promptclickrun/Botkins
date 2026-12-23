@@ -9,7 +9,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Ellipsis, Globe, RefreshCw, TriangleAlert } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { I18nManager, ScrollView, useWindowDimensions, View } from "react-native";
+import { Alert, I18nManager, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -237,14 +237,18 @@ export function ChatPaneContent({ chatId, wanted, select, close, embedded }: {
       </Sheet>
     );
   const bot = bots.find((item) => item.id === panel.botId);
+  const from = bot && panel.kind !== "device" ? "From " + bot.name : "";
   return (
     <Sheet title={panel.title || "Side pane"} scroll={false} contentStyle={{ paddingHorizontal: 0 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: space.sm, alignItems: "center" }}>
-          {panels.map((item) => (
-            <Chip key={item.id} label={item.title || "Untitled"} selected={item.id === panel.id} leading={item.unseen && item.id !== panel.id ? <Dot /> : undefined} onPress={() => select(item.id)} />
-          ))}
-        </ScrollView>
+        {/* One view needs no tabs: the title above names it. */}
+        {panels.length > 1 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: space.sm, alignItems: "center" }}>
+            {panels.map((item) => (
+              <Chip key={item.id} label={item.title || "Untitled"} selected={item.id === panel.id} leading={item.unseen && item.id !== panel.id ? <Dot /> : undefined} onPress={() => select(item.id)} />
+            ))}
+          </ScrollView>
+        ) : <T variant="footnote" color="muted" style={{ flex: 1 }}>{from}</T>}
         <MenuView
           actions={[
             { id: panel.pinned ? "unpin" : "pin", title: panel.pinned ? "Unpin" : "Pin", image: panel.pinned ? "pin.slash" : "pin" },
@@ -252,8 +256,14 @@ export function ChatPaneContent({ chatId, wanted, select, close, embedded }: {
           ]}
           onPressAction={({ nativeEvent }) => {
             const action = nativeEvent.event as "pin" | "unpin" | "remove";
-            void attempt(api.sidePane(chatId, action, panel.id));
-            if (action === "remove" && panels.length === 1) close();
+            if (action !== "remove") return void attempt(api.sidePane(chatId, action, panel.id));
+            Alert.alert("Remove " + (panel.title || "this view") + "?", "It closes in this chat on all your devices.", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Remove", style: "destructive", onPress: () => {
+                void attempt(api.sidePane(chatId, "remove", panel.id));
+                if (panels.length === 1) close();
+              } },
+            ]);
           }}
         >
           <View accessible accessibilityRole="button" accessibilityLabel={"More for " + (panel.title || "this panel")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
@@ -261,9 +271,9 @@ export function ChatPaneContent({ chatId, wanted, select, close, embedded }: {
           </View>
         </MenuView>
       </View>
-      {!!bot && panel.kind !== "device" && (
+      {!!from && panels.length > 1 && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
-          {"From " + bot.name}
+          {from}
         </T>
       )}
       <View style={{ flex: 1 }}>

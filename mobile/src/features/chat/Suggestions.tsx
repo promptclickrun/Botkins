@@ -181,7 +181,7 @@ export function personOptions(query: string, people: { id: string; name: string;
 /** The bots "@" can address: a group chat's members and "everyone", or a one-bot chat's teammates. */
 export function botOptions(query: string, roster: Bot[], group: boolean, iconColor: string, externalNames: string[] = [], channelLead?: string): Option[] {
   const q = query.toLowerCase();
-  const heading = channelLead ? "Channel agents" : group ? "Bots" : "Teammates";
+  const heading = group || channelLead ? "Bots" : "Teammates";
   const out: Option[] = ranked(
     roster.filter((bot) => has(q, bot.name, bot.role)),
     (b) => b.name,

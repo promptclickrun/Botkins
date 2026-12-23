@@ -35,22 +35,22 @@ function AgentPicker({ bots, selected, onChange }: { bots: Bot[]; selected: stri
   const { colors, control } = useTheme();
   const names = new Map(bots.map(bot => [bot.id, bot.name]));
   for (const id of selected) if (!names.has(id)) names.set(id, "Unavailable agent");
-  const summary = selected.length === 0 ? "Any agent" : selected.length <= 2 ? selected.map(id => names.get(id)).join(", ") : selected.length + " selected";
+  const summary = selected.length === 0 ? "Any bot" : selected.length <= 2 ? selected.map(id => names.get(id)).join(", ") : selected.length + " selected";
   const Arrow = expanded ? ChevronUp : ChevronDown;
   const rowHeight = Math.max(44, control.field);
   const row = { height: rowHeight, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, gap: space.sm } as const;
-  const choices = [{ id: null, name: "Any agent" }, ...Array.from(names, ([id, name]) => ({ id, name }))];
+  const choices = [{ id: null, name: "Any bot" }, ...Array.from(names, ([id, name]) => ({ id, name }))];
   // Leave part of the next row visible when there are more choices below.
   const contentHeight = choices.length * rowHeight;
   const listHeight = Math.min(contentHeight, rowHeight * 4.5, windowHeight * 0.3);
   const scrollable = contentHeight > listHeight;
   return (
     <View style={{ gap: 6 }}>
-      <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>Agents</T>
+      <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>Bots</T>
       <Group>
         <Tap
           accessibilityRole="combobox"
-          accessibilityLabel={"Agents, " + summary}
+          accessibilityLabel={"Bots, " + summary}
           accessibilityState={{ expanded }}
           onPress={() => { Keyboard.dismiss(); setExpanded(open => !open); }}
           hitSlop={0} sink={1} feel="select" style={row}
@@ -62,7 +62,7 @@ function AgentPicker({ bots, selected, onChange }: { bots: Bot[]; selected: stri
           <ScrollView
             ref={list}
             style={{ height: listHeight, flexGrow: 0 }}
-            accessibilityLabel="Agent choices"
+            accessibilityLabel="Bot choices"
             scrollEnabled={scrollable}
             nestedScrollEnabled
             scrollsToTop={false}
@@ -140,7 +140,7 @@ function SectionForm({ section, chatId, host, primary }: { section?: ChatSection
           <Field label="Keywords" placeholder="One word or phrase per line" multiline style={{ minHeight: 78 }} value={words} onChangeText={setWords} error={invalid} hint="Includes chats with any of these in the title or messages." />
           <View style={{ gap: space.sm }}>
             <AgentPicker bots={bots} selected={agents} onChange={setAgents} />
-            {!!keywords.length && !!agents.length && <T variant="footnote" color="muted">Chats must include a selected agent and match a keyword.</T>}
+            {!!keywords.length && !!agents.length && <T variant="footnote" color="muted">Chats must include a selected bot and match a keyword.</T>}
           </View>
         </>
       ) : <T variant="footnote" color="muted">Update Botkins on your computer to add section filters.</T>}
