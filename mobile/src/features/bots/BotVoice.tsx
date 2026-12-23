@@ -228,6 +228,10 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const none = provider === voice.live.provider ? "Same as Settings" : "Default";
   const member = useMember();
   const sendsBrief = useCapability(VOICE_CONTEXT_CAPABILITY) && !member;
+  const notes = [
+    ...(sendsBrief && provider ? ["Live calls send " + providerName(provider) + " a brief from " + bot.name + "'s identity, your profile, preferences and memory."] : []),
+    ...(ready.length < LIVE_PROVIDERS.length ? ["Add more providers in Settings › Voice."] : []),
+  ];
   const canPreview = previewSupported && canPreviewLiveProvider(provider) && !lackOf(provider);
   useEffect(() => () => {
     if (useSpeakingNow.getState().id === "bot-live-voice-sample") stopSpeech();
@@ -271,8 +275,7 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           />
         )}
       </Group>
-      {ready.length < LIVE_PROVIDERS.length && <Note>Keys and sign-ins are set in Settings › Voice.</Note>}
-      {sendsBrief && !!provider && <Note>{"Live calls send " + providerName(provider) + " a brief from " + bot.name + "'s identity, your profile, preferences and memory."}</Note>}
+      {!!notes.length && <Note>{notes.join(" ")}</Note>}
       {canPreview && provider && (
         <View style={{ alignItems: "flex-start", marginTop: space.md }}>
           <Button

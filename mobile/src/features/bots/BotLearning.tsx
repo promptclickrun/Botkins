@@ -288,10 +288,10 @@ export default function BotLearning() {
   const repairs = view.repairs ?? view.openRepairs ?? [];
   const upkeepRuns = view.upkeepRuns ?? [];
   const upkeepPasses = view.upkeepPasses ?? [];
-  // What it learned stays in sight. The rest of the list is for looking into, under More. An empty list is left out.
+  // What it learned, and any repair still open, stays in sight. The rest is for looking into, under More. An empty list is left out.
   const some = (list: [Detail, number][]) => list.filter(([, count]) => count > 0);
-  const rows = some([["pending", view.pending.length], ["open", view.open.length], ["recent", view.recent.length], ["skills", view.learnedSkills?.length ?? 0]]);
-  const moreRows = some([["passes", upkeepSupported ? upkeepPasses.length : 0], ["upkeep", upkeepSupported ? upkeepRuns.length : 0], ["repairs", repairs.length]]);
+  const rows = some([["repairs", repairs.length], ["pending", view.pending.length], ["open", view.open.length], ["recent", view.recent.length], ["skills", view.learnedSkills?.length ?? 0]]);
+  const moreRows = some([["passes", upkeepSupported ? upkeepPasses.length : 0], ["upkeep", upkeepSupported ? upkeepRuns.length : 0]]);
   const listRow = ([key, count]: [Detail, number]) => (
     <Row key={key} title={TITLES[key]} value={String(count)} chevron onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id, show: key } })} />
   );
@@ -351,7 +351,7 @@ export default function BotLearning() {
             ? <ChoiceMenu title="Changes per review" subtitle={FROM[view.maxChangesFrom ?? "default"]} value={String(max)} options={CHANGES} onChange={(next) => set({ maxChanges: Number(next) })} />
             : <Row title="Changes per review" subtitle={FROM[view.maxChangesFrom ?? "default"]} value={String(max)} disabled />)}
           {moreRows.map(listRow)}
-          <Row title="Reset…" tone="danger" disabled={!rows.length} onPress={reset} />
+          <Row title="Reset…" tone="danger" disabled={!rows.some(([key]) => key !== "repairs")} onPress={reset} />
         </Group>
       </More>
     </Page>

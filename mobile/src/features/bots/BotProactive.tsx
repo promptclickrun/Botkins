@@ -150,7 +150,7 @@ export default function BotProactive() {
         </Group>
       )}
       <Group>
-        {rules.all && <Row title={bot.name + " looks out"} subtitle={paused ? "Paused: Proactive is off on this computer" : "For everyone below"} subtitleLines={2} toggled={p.enabled} onToggle={(enabled) => set({ enabled })} />}
+        {rules.all && <Row title={bot.name + " looks out"} subtitle={paused ? "Paused: Proactive is off on this computer" : others.length ? "For everyone below" : undefined} subtitleLines={2} toggled={p.enabled} onToggle={(enabled) => set({ enabled })} />}
         {!rules.all && (paused || standing === "off") && <Row title={bot.name + " looks out"} subtitle="Paused by the owner" disabled />}
         {rules.mine ? (
           <>
