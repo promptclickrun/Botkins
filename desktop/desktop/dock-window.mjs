@@ -191,6 +191,8 @@ export function createDock({ electron, name, html, preload, platform = process.p
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.on("will-navigate", (event) => event.preventDefault());
     contents.on("will-frame-navigate", (event) => event.preventDefault());
+    // Its page is the app's, with the app's title. A screen reader and the system tell the two windows apart by name.
+    made.on("page-title-updated", (event) => event.preventDefault());
     made.on("close", (event) => {
       if (!ending() && made === win) event.preventDefault();
     });

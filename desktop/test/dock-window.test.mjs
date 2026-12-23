@@ -113,6 +113,9 @@ test("the window is a clear, quiet one that takes the keyboard only when asked",
   assert.deepEqual([t.win.popup, t.win.policy, t.win.file], [{ action: "deny" }, "disable_non_proxied_udp", ["/app/dist/index.html", { query: { mode: "dock" } }]]);
   // Not over an app in full screen, and the app keeps its own icon in the Mac's Dock.
   assert.deepEqual([t.win.top, t.win.spaces], [[true, "floating"], [true, { skipTransformProcessType: true }]]);
+  let kept = false;
+  t.win.handlers["page-title-updated"]({ preventDefault: () => (kept = true) });
+  assert.deepEqual([options.title, kept], ["Botkins dock", true]);
   // Shown once the page has something to show, and without the focus.
   assert.equal(t.dock.shown(), false);
   t.dock.calls.fit(3);
