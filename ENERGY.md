@@ -14,7 +14,7 @@ One rule: it moves only while someone can see it, in the foreground. A covered v
 
 1. Ask `useFaceMotion(ref)` ([phone](mobile/src/ui/faceMotion.tsx), [desktop](desktop/src/face/useFaceMotion.ts)). It covers the app in front, the page on show, anything lying over it, the scroller, Reduce Motion and the Animations setting. On the phone, `useMotion()` is the same without the scroller, for work with no view to measure.
 2. When it turns false, stop the work itself: the loop, timer or frame callback. When it turns true again, draw the current state and skip what was missed.
-3. Say what the phone can't tell by itself. Use the app's [`Modal`](mobile/src/ui/Modal.tsx). Put a part of a screen that stays mounted out of view in [`Unseen`](mobile/src/ui/cover.tsx): `hidden` when none of it shows (polls and feeds stop too), `covered` when something lies over it. Wrap a new scroller in `FaceViewport`; `Page`, `Sheet` and `FaceScroll` already do.
+3. Say what the phone can't tell by itself. Use the app's [`Modal`](mobile/src/ui/Modal.tsx). Put a part of a screen that stays mounted out of view in [`Unseen`](mobile/src/ui/cover.tsx): `hidden` when none of it shows (polls and feeds stop too), `covered` when something lies over it. Wrap a new scroller in `FaceViewport`; `Page`, `Sheet`, `FacePage` and `FaceScroll` already do.
 4. Add the case to [the loop count test](mobile/tests/hidden-motion.test.ts) and check that every hidden case counts zero.
 
 What is inside the top sheet or modal keeps moving. Live voice, calls, audio and picture in picture carry on in the background; only their drawing rests.

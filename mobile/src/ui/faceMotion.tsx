@@ -8,7 +8,7 @@
 //
 // Two things the phone can't tell by itself:
 // - A scroller has to say it scrolled. Wrap it in `FaceViewport` and spread the handlers it gives you
-//   (Page, Sheet and FaceScroll do). Outside one, an element counts as on screen while its page is.
+//   (Page, Sheet, FacePage and FaceScroll do). Outside one, an element counts as on screen while its page is.
 // - A part of a screen kept mounted out of view isn't a page. Put it in `Unseen` (cover.tsx). A modal
 //   isn't either: the app's `Modal` (Modal.tsx) covers what is under it.
 import { type ReactNode, type RefObject, useContext, useLayoutEffect, useRef, useState } from "react";

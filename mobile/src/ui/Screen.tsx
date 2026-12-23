@@ -324,7 +324,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
       {stacked && !scroll && <T variant="title3" numberOfLines={1} style={[{ paddingHorizontal: space.xl, paddingBottom: space.sm }, face]} accessibilityRole="header">{title}</T>}
       {scroll ? (
         <FaceViewport frame={scroller}>{(seen) => (
-          <KeyboardAwareScrollView ref={scroller as never} style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}
+          <KeyboardAwareScrollView ref={scroller as unknown as RefObject<never>} style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}
             onScrollEndDrag={seen.onScroll} onMomentumScrollEnd={seen.onScroll} onContentSizeChange={seen.onContentSizeChange} onLayout={seen.onLayout}>
             {stacked && <T variant="title3" style={face} accessibilityRole="header">{title}</T>}
             {children}
