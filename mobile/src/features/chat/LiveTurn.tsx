@@ -17,8 +17,7 @@ import { AnswerText } from "./AnswerText";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { FEED } from "./feedModel";
 import { WORK_LINE } from "./fold";
-import { useLandedReply, usePacedReply } from "./replyReveal";
-import { type Release, releaseIn } from "../../../../desktop/src/shared/replyPace";
+import { partRelease, useLandedReply, usePacedReply } from "./replyReveal";
 import { type Item, resolveLiveBody } from "./turn";
 
 /** The height of the row under a reply that holds Read aloud (MessageRow). */
@@ -60,12 +59,6 @@ function ReplyFrame({ bot, text, media = false, children }: { bot?: Bot; text: s
       {children(bubble.isCustom ? bubble.textColor : undefined)}
     </View>
   );
-}
-
-/** The new letters of one piece of a message, between its attachments. */
-export function partRelease(release: Release | undefined, whole: string, part: string) {
-  const start = release ? whole.indexOf(part) : -1;
-  return start < 0 ? undefined : releaseIn(release, start, start + part.length);
 }
 
 /**

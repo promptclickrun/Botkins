@@ -6,7 +6,7 @@ import { useAppActive } from "@/state/useAppActive";
 import { useModalCovered } from "@/ui/cover";
 import { useReducedMotion } from "@/ui/reducedMotion";
 import { useOnShow } from "@/ui/useOnShow";
-import { createReplyPacer, type Release, replyArrivals } from "../../../../desktop/src/shared/replyPace";
+import { createReplyPacer, type Release, releaseIn, replyArrivals } from "../../../../desktop/src/shared/replyPace";
 import { MediaInView } from "./GifMedia";
 
 /** What a reply's text needs to fade its new words in. `ink` undefined: this text never does. False: not now. */
@@ -54,6 +54,12 @@ export function useLandedReply(chatId: string, id: string, run: string | undefin
   const release = useMemo(() => (setting ? replyArrivals.landed(chatId, id, run, text) : undefined), [setting, chatId, id, run, text]);
   const moves = useReplyMotion(!!release);
   return release ? { ink: moves, release: moves ? release : undefined } : {};
+}
+
+/** The new letters of one piece of a message, between its attachments. */
+export function partRelease(release: Release | undefined, whole: string, part: string) {
+  const start = release ? whole.indexOf(part) : -1;
+  return start < 0 ? undefined : releaseIn(release, start, start + part.length);
 }
 
 /** Tells what the person sees of a chat, so a reply is new only once. The chat screen calls it. */
