@@ -645,7 +645,23 @@ try {
       const needs = channelNeeds(p);
       await expect(needs.locator("li")).toHaveCount(1);
       await shot("channel");
-      await needs.locator("li", { hasText: "Ship telemetry cleanup" }).getByRole("button", { name: "Open", exact: true }).click();
+      // Escape in the same moment the panel appears closes it: a quick press isn't lost while it opens.
+      await p.evaluate(() => {
+        window.escapes = 0;
+        new MutationObserver((_, seen) => {
+          if (!document.querySelector("aside.task-drawer")) return;
+          seen.disconnect();
+          window.escapes++;
+          (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      const open = needs.locator("li", { hasText: "Ship telemetry cleanup" }).getByRole("button", { name: "Open", exact: true });
+      await open.click();
+      await expect.poll(() => p.evaluate(() => window.escapes)).toBe(1);
+      await expect(p.locator("aside.task-drawer")).toHaveCount(0);
+
+      await openAtlas(p);
+      await open.click();
       await expect(p.locator("aside.task-drawer")).toContainText("Ship telemetry cleanup");
       await p.keyboard.press("Escape");
       await expect(p.locator("aside.task-drawer")).toHaveCount(0);

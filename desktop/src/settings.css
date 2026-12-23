@@ -719,6 +719,7 @@ dialog.settings-window::backdrop {
 /* A section that lays out its own groups (Model providers, MCP servers…) gets the same spacing. */
 .set-page > .set-stack,
 .set-page > .int-section,
+.setup-step > .int-section,
 .set-page > .set-groups {
   display: flex;
   flex-direction: column;
@@ -1309,6 +1310,8 @@ dialog.bot-studio:not([open]) {
 .welcome-card {
   width: min(440px, 100%);
   display: grid;
+  /* The column is the card's width, whatever is in it: settings rows on a step can't widen it. */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   text-align: left;
 }
@@ -1497,6 +1500,8 @@ dialog.bot-studio:not([open]) {
 .setup-step {
   width: 100%;
   margin-top: 24px;
+  /* Settings rows shown here stack in a narrow column, as they do on their own page. */
+  container-type: inline-size;
 }
 /* First run with no bots: the person's existing agents, or the Create a bot form (src/FirstBot.tsx). */
 .firstbot-card {
@@ -1688,10 +1693,9 @@ dialog.bot-studio:not([open]) {
 }
 
 /* ------------------------------------------------------------ Settings › Phone: the pairing code */
-.phone-pair {
+/* The code, its picture and the ways to use it sit in the middle of the card (a stacked row stretches them). */
+.set-row.stacked.phone-pair {
   align-items: center;
-  /* The code, its picture and the ways to use it sit in the middle of the card. */
-  justify-items: center;
   gap: 12px;
   padding-top: 20px;
   padding-bottom: 18px;
@@ -1739,7 +1743,10 @@ dialog.bot-studio:not([open]) {
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
   user-select: text;
-  white-space: nowrap;
+  /* An address stays whole on its line, unless it is longer than the line. */
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 p.phone-note {
   margin: 0;
@@ -1868,6 +1875,21 @@ p.phone-note {
 }
 
 /* Settings › Phone › Screen: what macOS still has to allow, inside the card. */
+/* The three choices don't fit beside their words in every width: then they go under them, whole. */
+.set-row.phone-screen {
+  flex-wrap: wrap;
+}
+.set-row.phone-screen > .set-label {
+  flex: 1 1 200px;
+}
+.set-row.phone-screen > .set-control {
+  max-width: 100%;
+}
+@container (max-width: 680px) {
+  .set-row.phone-screen > .set-label {
+    flex: none;
+  }
+}
 .phone-screen-note {
   margin: 0;
   padding: 10px 16px;

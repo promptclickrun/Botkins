@@ -34,7 +34,7 @@ import type { ChatFiles } from "./ChatFileLink";
 import { toolKind } from "../desktop/tool-kind.mjs";
 import "./apps.css";
 import { ConnectCard } from "./ConnectCard";
-import { McpAppCard } from "./McpAppCard";
+import { McpAppCard, QuietApp } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
@@ -1119,11 +1119,14 @@ export function RunCards({
   openSpace,
   openMcpApp,
   inlineAppId,
+  showTools = true,
   onContextMenu,
 }: {
   run: Run;
   openMcpApp?: (runId: string, cardId: string) => void;
   inlineAppId?: string;
+  /** Settings › Chat › tool calls. A quiet app line is one of them. */
+  showTools?: boolean;
   prefill: (s: string) => void;
   pickModel?: () => void;
   spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
@@ -1168,7 +1171,9 @@ export function RunCards({
       {run.connects?.map((card) => (
         <ConnectCard key={card.id} chatId={run.chatId} card={card} />
       ))}
-      {run.mcpApps?.map((card) => openMcpApp ? (
+      {run.mcpApps?.map((card) => card.quiet ? showTools && (
+        <QuietApp key={card.id} chatId={run.chatId} card={card} open={openMcpApp && (() => openMcpApp(run.id, card.id))} expanded={inlineAppId === card.id} />
+      ) : openMcpApp ? (
         <div key={card.id} className="frost-launcher">
           <span>{card.title || card.tool}</span>
           <button type="button" className="frost-trigger primary" aria-haspopup="dialog" aria-expanded={inlineAppId === card.id}

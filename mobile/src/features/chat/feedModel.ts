@@ -76,7 +76,7 @@ export function feedItemType(row: FeedRow): string {
  * its web view), so such a row must not be let go like a row of text.
  */
 export function holdsCard(row: FeedRow): boolean {
-  if (row.kind === "mcp-app") return true;
+  if (row.kind === "mcp-app") return !row.card.quiet;
   if (row.kind !== "message") return false;
   const { message, run } = row;
   if (message.a2uiSurfaces?.length || message.actionCard) return true;

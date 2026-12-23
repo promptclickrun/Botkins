@@ -55,7 +55,7 @@ export const screenWaiting = (screen: PhoneLink["screen"] | undefined) =>
 export function ScreenRows({ status, busy, run, remoteName }: { status: PhoneLink; busy: boolean; run: (fn: () => Promise<PhoneLink | void>) => void; remoteName?: string }) {
   return (
     <>
-      <div className="set-row">
+      <div className="set-row phone-screen">
         <div className="set-label">
           <span className="set-name">Screen</span>
           <small>{SCREEN_HELP[status.screen.mode]}</small>

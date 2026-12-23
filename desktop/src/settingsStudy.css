@@ -150,6 +150,7 @@
   & .set-card { border: 1px solid var(--set-edge); border-radius: 17px; background: var(--canvas); box-shadow: none; backdrop-filter: none; }
   & .set-card > .set-row { min-height: 54px; gap: 12px; padding: 11px 16px; overflow-wrap: anywhere; }
   & .set-card > .set-row::before { right: 16px; left: 16px; }
+  & .set-card > .phone-pair { padding-block: 20px 18px; }
   & .set-card > .set-row-link:has(.icon-tile)::before { left: 56px; }
   & .set-row-link .icon-tile { width: 31px; height: 31px; border-radius: 10px; color: var(--tile); background: color-mix(in srgb, var(--tile) 13%, transparent); }
   & .set-row-link .icon-tile.violet { --tile: light-dark(#7044ae, #c6abff); }

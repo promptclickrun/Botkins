@@ -515,7 +515,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const showApps = (run: Run, index?: number) => {
     if (!run.mcpApps?.length) return;
     const reply = index === undefined ? undefined : { message: messages[index], index: from + index, run };
-    for (const card of run.mcpApps) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card, reply });
+    // A quiet card is a line of the bot's tool work, and goes where tool calls go.
+    for (const card of run.mcpApps) if (!card.quiet || showTools) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card, reply });
   };
   const block = (runId: string) => {
     done.add(runId);
