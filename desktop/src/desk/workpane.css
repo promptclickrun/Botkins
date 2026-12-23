@@ -337,7 +337,7 @@ button.work-author[aria-pressed="true"] { background: var(--face-selection); col
 /* The header's way back to the work, with a dot while a bot's new panel waits. */
 .chathead-work { position: relative; }
 .chathead-work .pane-dot { position: absolute; top: 7px; right: 7px; box-shadow: 0 0 0 2px var(--canvas); }
-.conversation[data-work="split"] :is(.messages, .composewrap) { padding-inline: max(14px, 3%); }
+.conversation[data-work="split"] .chat-main { --chat-gutter: max(14px, 3%, 50% - var(--chat-column) / 2); }
 .conversation[data-work="split"] .chat-column { min-width: 0; }
 .conversation[data-work="split"] .composer-model-pick .composer-model-name { max-width: 9ch; }
 .conversation[data-work="split"] .composer-bar { flex-wrap: wrap; }

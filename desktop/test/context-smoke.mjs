@@ -69,13 +69,16 @@ try {
     await expect(replies.nth(i).locator("b.speaker .bot-avatar").first()).toBeVisible();
     await expect(replies.nth(i).locator("b.speaker")).toContainText(bot.name);
   }
+  // One centered column for messages and composer in a wide window. A table may use all of it.
   const wide = await page.evaluate(() => {
-    const width = selector => document.querySelector(selector).getBoundingClientRect().width;
-    const column = width(".chat-column");
-    return column > width(".chat-main") * .89 && Math.abs(width(".composewrap .composer-shell") - column) < 2 &&
-      width(".md-table") > width("article.assistant .md p");
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const middle = r => r.left + r.width / 2;
+    const chat = box(".chat-main"), column = box(".chat-column"), composer = box(".composewrap .composer-shell"), table = box(".md-table");
+    return { ok: column.width < 800 && column.width > 700 && Math.abs(middle(column) - middle(chat)) <= 9 &&
+      Math.abs(composer.left - column.left) < 2 && Math.abs(composer.width - column.width) < 18 && table.right <= column.right + 1,
+      chat: chat.width, column: [column.left, column.width], composer: [composer.left, composer.width], table: table.width };
   });
-  assert.ok(wide, "the thread and composer use the chat's width");
+  assert.ok(wide.ok, "the thread and composer are one centered column: " + JSON.stringify(wide));
   // The same thread from its channel, which has no conversation of its own yet.
   await openPlace(page, "Channels");
   await page.locator(".channel-row", { hasText: "Context project" }).click();

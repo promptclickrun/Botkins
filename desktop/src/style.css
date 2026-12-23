@@ -336,6 +336,10 @@ section + section,
 /* The messages run to the bottom of the column, and the composer area floats over their end.
    ChatView keeps the composer area's height in --compose-room. */
 .chat-main {
+  /* Messages, what waits on the person and the composer are one centered column, so in a wide window the
+     eye doesn't go to its edge for every line. It grows with the text size. */
+  --chat-column: calc(720px * var(--text-scale, 1));
+  --chat-gutter: max(16px, 3%, 50% - var(--chat-column) / 2);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -366,12 +370,12 @@ section + section,
   right: 0;
   bottom: 0;
   z-index: 3;
-  padding: 4px max(16px, 3%) 18px;
+  padding: 4px var(--chat-gutter) 18px;
   display: block;
   /* Only what it holds takes the pointer: between them, the messages scroll and click. */
   pointer-events: none;
 }
-/* The composer and its rail share the transcript's pane-relative gutters. */
+/* The composer and its rail share the transcript's column. */
 .composewrap > * {
   margin-left: auto;
   margin-right: auto;
@@ -382,7 +386,7 @@ section + section,
 .messages {
   flex: 1;
   overflow: auto;
-  padding: 28px max(16px, 3%) calc(28px + var(--compose-room, 0px));
+  padding: 28px var(--chat-gutter) calc(28px + var(--compose-room, 0px));
   -webkit-mask-image: linear-gradient(transparent, #000 24px);
   mask-image: linear-gradient(transparent, #000 24px);
 }

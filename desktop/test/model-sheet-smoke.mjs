@@ -1,6 +1,7 @@
 // The model and reasoning sheet (src/ModelPicker.tsx) in the production renderer with sample data: a chat's sheet
-// from its header, its maker's mark, an old level the new model lacks, what Apply writes, and narrow and dark
-// windows. settings-smoke covers the bot and global sheets. No live provider is used.
+// from its header, how it is laid out, its maker's mark, an old level the new model lacks, the five thinking
+// sliders, what Apply writes, and narrow and dark windows. settings-smoke covers the bot and global sheets. No live
+// provider is used.
 //
 //   xvfb-run -a node test/model-sheet-smoke.mjs
 //   BOTKINS_MODEL_SHOTS=<folder> xvfb-run -a node test/model-sheet-smoke.mjs   also saves screenshots
@@ -78,16 +79,32 @@ try {
   await expect(button.locator('.provider-icon[data-provider="copilot"]')).toHaveCount(0);
   await expect(button.locator('[data-maker="Google"]')).toHaveCount(1);
   await expect(button).toHaveAccessibleName(/Gemini 3 Pro.*made by Google/);
-
-  const sheet = page.getByRole("dialog", { name: "Model" }); // under the model button
+  const sheet = page.locator("dialog.model-dialog");
+  const slider = sheet.getByRole("slider", { name: "Reasoning" });
+  const apply = sheet.getByRole("button", { name: "Apply to this chat" });
+  // Title, card, list and Apply stand one under the other, each as tall as what it holds, inside the window.
+  const laidOut = async (what) => {
+    const box = await sheet.evaluate((el) => {
+      const r = (q) => { const b = el.querySelector(q)?.getBoundingClientRect(); return b && { top: b.top, bottom: b.bottom, height: b.height }; };
+      const b = el.getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, right: b.right, win: [innerWidth, innerHeight], title: r(".mp-top"), card: r(".mp-card"), main: r(".mp-main"), apply: r(".mp-apply"), wide: el.scrollWidth - el.clientWidth };
+    });
+    const ok = box.title.top - box.top < 30 && box.title.height < 70 && box.card.top - box.title.bottom < 30 && box.main.height >= 150 &&
+      box.main.top >= box.card.bottom && (!box.apply || (box.apply.height < 70 && box.apply.bottom <= box.bottom + 1)) &&
+      box.right <= box.win[0] && box.bottom <= box.win[1] && box.wide <= 0;
+    assert.ok(ok, what + ": " + JSON.stringify(box));
+  };
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
   await expect(sheet.locator(".mp-card")).toContainText("Global default");
   await expect(sheet.getByRole("option", { name: /Gemini 3 Pro/ })).toHaveAttribute("aria-selected", "true");
   assert.equal(await sheet.getByRole("button", { name: /^(Bot|Global) default$/ }).count(), 0, "one target per sheet");
   await expect(sheet).not.toContainText(/% of .* left/);
-  // The title and the model's card sit at the top; the rest is for the list.
-  assert.ok(await sheet.evaluate((el) => el.querySelector(".mp-card").getBoundingClientRect().top - el.getBoundingClientRect().top < 80));
+  await expect(slider).toHaveAttribute("aria-valuetext", "High");
+  await page.waitForTimeout(400);
+  await laidOut("as it opens");
+  await shoot("chat");
+
   // Dark: the provider marks and the Fast switch stay readable on the sheet.
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
   await page.locator('html[data-mode="dark"]').waitFor();
@@ -99,30 +116,49 @@ try {
     return Math.min(ratio(lum(el.querySelector(".mp-chip"), "color"), page), fast ? ratio(lum(fast, "color"), lum(fast, "backgroundColor")) : 21, ratio(lum(el.querySelector(".mp-name"), "color"), page));
   })).toBeGreaterThan(4.5);
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
-  await shoot("chat");
 
   // High isn't one of the new model's levels: it says so, offers only what there is, and waits.
-  const apply = sheet.getByRole("button", { name: "Apply to this chat" });
   await sheet.getByRole("button", { name: "ChatGPT" }).click();
   await sheet.getByRole("option", { name: /GPT-5.5 mini/ }).click();
   await expect(sheet.getByRole("alert")).toHaveText("GPT-5.5 mini has no High reasoning. Choose Low or Medium.");
-  const levels = sheet.getByRole("slider", { name: "Reasoning" });
-  await expect(levels).toHaveAttribute("aria-valuemax", "1");
+  await expect(slider).toHaveAttribute("aria-valuemax", "1");
   await expect(apply).toBeDisabled();
   await expect(sheet).toContainText("Not applied yet");
   await shoot("level-gone");
-  await levels.press("End");
-  await expect(levels).toHaveAttribute("aria-valuetext", "Medium");
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Medium");
   await expect(sheet.getByRole("alert")).toHaveCount(0);
-  assert.ok(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await resize(620, 720);
-  await expect.poll(() => sheet.evaluate((el) => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)).toBe(true);
-  await shoot("narrow");
-  await resize(1280, 860);
+
+  // Each of the five sliders draws its own scene here, and is dragged and stepped the same way.
+  const scenes = new Set();
   await sheet.getByRole("button", { name: "Copilot", exact: true }).click();
   await sheet.getByRole("option", { name: /Claude Opus 5.5/ }).click();
-  await levels.press("End");
-  await expect(levels).toHaveAttribute("aria-valuetext", "High");
+  for (const thinkingStyle of ["bands", "peek", "crew", "juggle", "melt"]) {
+    await page.evaluate((thinkingStyle) => window.botkins.setPreferences({ appearance: { thinkingStyle } }), thinkingStyle);
+    await page.waitForTimeout(400);
+    scenes.add(await sheet.locator(".ts-scene").innerHTML());
+    await slider.focus();
+    await slider.press("Home");
+    await expect(slider).toHaveAttribute("aria-valuetext", "Low");
+    await slider.press("ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "Medium");
+    const track = await slider.boundingBox();
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width - 8, track.y + track.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(slider).toHaveAttribute("aria-valuetext", "High");
+    await laidOut(thinkingStyle);
+    await shoot("slider-" + thinkingStyle);
+  }
+  assert.equal(scenes.size, 5, "five different sliders");
+
+  await resize(620, 640);
+  await page.waitForTimeout(400);
+  assert.ok(await sheet.evaluate((el) => { const b = el.getBoundingClientRect(); return b.right <= innerWidth && b.bottom <= innerHeight && el.scrollWidth <= el.clientWidth; }));
+  await expect(apply).toBeInViewport();
+  await shoot("narrow");
+  await resize(1280, 860);
   // The model is checked with the host's own catalog, which has no provider here: save it as the host would.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("setModel");

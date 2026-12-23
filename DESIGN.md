@@ -246,6 +246,7 @@ Show it with the bot that asked: on its band, at the top of Main and on its prof
 
 - **Header.** The menu leads, the living face is centered and a small model-family mark trails. Never add an opaque toolbar, a permanent title, a context meter or a model text pill. Todos and Agents may sit beside the mark where they fit; otherwise they go in Chat options.
 - **Scroll.** Rest on a slight accent wash. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
+- **Column.** On desktop, messages, what waits on the person and the composer share one centered column of about 760 px (`--chat-column`). A narrower pane uses its full width.
 - **Messages.** Assistant text, interim and final, uses the full reading column. Never add a callout rail, an avatar gutter or a narrower cap inside it. The person's messages can be compact bubbles. Keep lists, selection, tables, code, links, cards, copy, retry and attachments.
 - **Composer.** Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. The model control belongs to the header only. Return sends only outside text composition.
 - **Between bots.** A sideways swipe on plain reading matter moves to the next bot. Cards, code, tables and screen edges keep their own gestures.
