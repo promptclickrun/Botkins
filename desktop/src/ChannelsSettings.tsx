@@ -206,6 +206,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   // Per-connection draft editors (for group channel lists & daily caps)
   const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
   const [capDrafts, setCapDrafts] = useState<Record<string, string>>({});
+  const [groupsSeen, setGroupsSeen] = useState<string[]>([]);
 
   useEffect(() => {
     if (Array.isArray(state.channels)) {
@@ -635,6 +636,88 @@ export default function ChannelsSettings({ state }: { state: State }) {
           const test = testResults[conn.id];
           const groupText = groupDrafts[conn.id] ?? (conn.policy.groups?.channels ?? []).join(", ");
           const capText = capDrafts[conn.id] ?? String(conn.policy.limits?.dailyTurnCap ?? 100);
+          // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
+          const groupsOut = Boolean(conn.policy.groups?.enabled) || groupsSeen.includes(conn.id);
+          if (groupsOut && !groupsSeen.includes(conn.id)) setGroupsSeen([...groupsSeen, conn.id]);
+          const groupRows = (
+            <>
+              <SwitchRow
+                label="Groups"
+                help="Answer in the groups you list."
+                checked={Boolean(conn.policy.groups?.enabled)}
+                disabled={busy}
+                onChange={(checked) =>
+                  void runAction(() =>
+                    api.channelSetPolicy(conn.id, {
+                      groups: { ...conn.policy.groups, enabled: checked },
+                    }),
+                  )
+                }
+              />
+
+              {conn.policy.groups?.enabled && (
+                <>
+                  <Row label="Group replies" help={conn.policy.groups.mode === "all" ? "Answers every message in listed groups." : "Answers when @mentioned or replied to."}>
+                    {(id, describedBy) => (
+                      <select
+                        id={id}
+                        aria-describedby={describedBy}
+                        className="set-select"
+                        value={conn.policy.groups.mode}
+                        disabled={busy}
+                        onChange={(e) =>
+                          void runAction(() =>
+                            api.channelSetPolicy(conn.id, {
+                              groups: { ...conn.policy.groups, mode: e.target.value as ChannelGroupMode },
+                            }),
+                          )
+                        }
+                      >
+                        <option value="mention">Mention only</option>
+                        <option value="all">All messages</option>
+                      </select>
+                    )}
+                  </Row>
+
+                  <Row label="Allowed group IDs" help="Separate them with commas.">
+                    {(id, describedBy) => (
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          id={id}
+                          aria-describedby={describedBy}
+                          type="text"
+                          className="set-input"
+                          value={groupText}
+                          placeholder="C12345, C67890"
+                          onChange={(e) => setGroupDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className="set-button"
+                          disabled={busy}
+                          onClick={() => {
+                            const channels = groupText
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            void runAction(
+                              () =>
+                                api.channelSetPolicy(conn.id, {
+                                  groups: { ...conn.policy.groups, channels },
+                                }),
+                              "Saved allowed groups.",
+                            );
+                          }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </Row>
+                </>
+              )}
+            </>
+          );
           return (
             <NavPage key={conn.id} back="Channels" title={conn.label} onBack={backToIndex}>
             <Group>
@@ -821,84 +904,11 @@ export default function ChannelsSettings({ state }: { state: State }) {
                   </select>
                 )}
               </Row>
+              {groupsOut && groupRows}
             </Group>
             <More>
               <Group>
-                <SwitchRow
-                  label="Groups"
-                  help="Answer in the groups you list."
-                  checked={Boolean(conn.policy.groups?.enabled)}
-                  disabled={busy}
-                  onChange={(checked) =>
-                    void runAction(() =>
-                      api.channelSetPolicy(conn.id, {
-                        groups: { ...conn.policy.groups, enabled: checked },
-                      }),
-                    )
-                  }
-                />
-
-                {conn.policy.groups?.enabled && (
-                  <>
-                    <Row label="Group replies" help={conn.policy.groups.mode === "all" ? "Answers every message in listed groups." : "Answers when @mentioned or replied to."}>
-                      {(id, describedBy) => (
-                        <select
-                          id={id}
-                          aria-describedby={describedBy}
-                          className="set-select"
-                          value={conn.policy.groups.mode}
-                          disabled={busy}
-                          onChange={(e) =>
-                            void runAction(() =>
-                              api.channelSetPolicy(conn.id, {
-                                groups: { ...conn.policy.groups, mode: e.target.value as ChannelGroupMode },
-                              }),
-                            )
-                          }
-                        >
-                          <option value="mention">Mention only</option>
-                          <option value="all">All messages</option>
-                        </select>
-                      )}
-                    </Row>
-
-                    <Row label="Allowed group IDs" help="Separate them with commas.">
-                      {(id, describedBy) => (
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <input
-                            id={id}
-                            aria-describedby={describedBy}
-                            type="text"
-                            className="set-input"
-                            value={groupText}
-                            placeholder="C12345, C67890"
-                            onChange={(e) => setGroupDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
-                          />
-                          <button
-                            type="button"
-                            className="set-button"
-                            disabled={busy}
-                            onClick={() => {
-                              const channels = groupText
-                                .split(",")
-                                .map((s) => s.trim())
-                                .filter(Boolean);
-                              void runAction(
-                                () =>
-                                  api.channelSetPolicy(conn.id, {
-                                    groups: { ...conn.policy.groups, channels },
-                                  }),
-                                "Saved allowed groups.",
-                              );
-                            }}
-                          >
-                            Save
-                          </button>
-                        </div>
-                      )}
-                    </Row>
-                  </>
-                )}
+                {!groupsOut && groupRows}
 
                 <SwitchRow
                   label="Phone alerts"

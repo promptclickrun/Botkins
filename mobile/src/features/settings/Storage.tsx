@@ -134,7 +134,7 @@ export default function Storage() {
     const count = `${fresh.affectedCount.toLocaleString()} run${fresh.affectedCount === 1 ? "" : "s"}`;
     const archive = fresh.archivePath ?? stats?.archiveDir ?? "data/archive/";
     const details =
-      (fresh.mode === "delete" ? `Deletes ${count}` : `Drops large tool outputs from ${count}. Steps, summaries and usage stay`) +
+      (fresh.mode === "delete" ? `Deletes ${count}` : `Drops tool inputs and outputs, reasoning, teammate replies and helper results from ${count}. Steps, summaries and usage stay`) +
       `. Frees ${formatStorageBytes(fresh.savedBytes)} (${formatStorageBytes(fresh.beforeBytes)} → ${formatStorageBytes(fresh.afterBytes)}).\n\n` +
       `A backup is saved first to:\n${archive}`;
     Alert.alert(fresh.mode === "delete" ? "Delete old runs?" : "Trim old tool output?", details, [
@@ -224,7 +224,7 @@ export default function Storage() {
               <Label>Older runs</Label>
               <Segmented options={MODE_OPTIONS} value={mode} onChange={onSelectMode} />
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                {mode === "trim" ? "Keeps summaries and usage. Drops large tool outputs." : "Deletes them. A backup is saved first."}
+                {mode === "trim" ? "Keeps summaries and usage. Drops tool inputs and outputs, reasoning, teammate replies and helper results." : "Deletes them. A backup is saved first."}
               </T>
             </View>
 

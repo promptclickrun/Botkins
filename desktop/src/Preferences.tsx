@@ -251,6 +251,17 @@ export function HarnessSettings({
       {shownPrograms.filter((program) => beside.includes(program.id)).map(tool)}
     </Group>
     {children}
+    {/* It can cost money, so it stays in sight. */}
+    {harness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
+      <Group>
+        <SwitchRow
+          label="Keep chats warm"
+          help={CACHE_WARMING_HELP}
+          checked={settings.cacheWarming}
+          onChange={(cacheWarming) => void change({ cacheWarming }).catch(fail)}
+        />
+      </Group>
+    )}
     <div onClickCapture={() => { using.current = true; }}>
     <More>
     <Group>
@@ -271,14 +282,6 @@ export function HarnessSettings({
           help={CODE_MODE_HELP}
           checked={settings.codeMode === true}
           onChange={(codeMode) => void change({ codeMode }).catch(fail)}
-        />
-      )}
-      {harness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
-        <SwitchRow
-          label="Keep chats warm"
-          help={CACHE_WARMING_HELP}
-          checked={settings.cacheWarming}
-          onChange={(cacheWarming) => void change({ cacheWarming }).catch(fail)}
         />
       )}
       <div className="set-row">
@@ -1100,6 +1103,19 @@ export function ChatMoreSettings({ settings, change, fail, chatMode, learning, o
 }) {
   const learns = owner && learning !== null && settings.selfImprovement !== undefined;
   return (
+    <>
+    {/* It uses the person's plan, so it stays in sight. */}
+    {learns && settings.upkeep !== undefined && (
+      <Group>
+        <SwitchRow
+          label="Background upkeep"
+          help="Tidies memory and skills in quiet moments. Uses your AI plan."
+          checked={settings.upkeep !== false}
+          disabled={!learning}
+          onChange={(upkeep) => void change({ upkeep }).catch(fail)}
+        />
+      </Group>
+    )}
     <More>
       <Group>
         <SwitchRow
@@ -1133,15 +1149,6 @@ export function ChatMoreSettings({ settings, change, fail, chatMode, learning, o
             )}
           </Row>
         )}
-        {learns && settings.upkeep !== undefined && (
-          <SwitchRow
-            label="Background upkeep"
-            help="Tidies memory and skills in quiet moments. Uses your AI plan."
-            checked={settings.upkeep !== false}
-            disabled={!learning}
-            onChange={(upkeep) => void change({ upkeep }).catch(fail)}
-          />
-        )}
         {learns && (
           <Row label="Changes per review" help="The most a bot changes after it looks back at a chat.">
             {(id, d) => (
@@ -1166,6 +1173,7 @@ export function ChatMoreSettings({ settings, change, fail, chatMode, learning, o
         {owner && sharing && settings.continuityShare !== undefined && <SharingRow settings={settings} change={change} fail={fail} />}
       </Group>
     </More>
+    </>
   );
 }
 

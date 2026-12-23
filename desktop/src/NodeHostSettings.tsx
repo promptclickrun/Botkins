@@ -153,6 +153,8 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
   const allowlist = node.execPolicy?.allowlist ?? [];
   const auditLog = node.auditLog ?? [];
   const execHelp = EXEC_MODES.find((m) => m.value === execMode)?.help;
+  // Failures are never folded away: a failed request opens More.
+  const failed = last?.status === "failed" || auditLog.slice(0, 25).some((entry) => entry.status === "failed");
   // Ask and Allowlist read the rules. Deny and Full don't, so there rules are only listed.
   const usesRules = execMode === "ask" || execMode === "allowlist";
 
@@ -337,7 +339,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         </Group>
       )}
 
-      <More>
+      <More key={String(failed)} open={failed}>
         <Group title="Activity">
           <ValueRow
             label="Last completed request"

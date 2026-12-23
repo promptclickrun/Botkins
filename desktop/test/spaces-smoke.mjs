@@ -665,7 +665,14 @@ try {
   await expect(noteRows.last()).toContainText("Booked the venue.");
   await expect(notes.getByRole("textbox", { name: "Write a note" })).toHaveValue("");
   await expect(notes.getByRole("textbox", { name: "Write a note" })).toHaveAttribute("maxlength", "2000");
+  // Removing asks first: Cancel keeps the note and the sheet.
+  const ask = win.getByRole("dialog", { name: "Remove the note from Maya?" });
   await notes.getByRole("button", { name: "Remove the note from Maya" }).click();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(noteRows).toHaveCount(3);
+  assert.deepEqual(await callsOf("spaces.removeNote"), []);
+  await notes.getByRole("button", { name: "Remove the note from Maya" }).click();
+  await ask.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(() => callsOf("spaces.removeNote")).toEqual([["p_check", "n1"]]);
   await expect(noteRows).toHaveCount(2);
   await notes.getByRole("button", { name: "Close dialog" }).click();

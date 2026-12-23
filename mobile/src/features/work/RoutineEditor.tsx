@@ -436,6 +436,10 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
           />
         </View>
       )}
+      {/* The cost of a new flow stays in sight. */}
+      {!routine && !scripted && (
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>Each run uses a model.</T>
+      )}
       {(scriptsAllowed || scripted || (needsPrompt && modelsAllowed) || switches.length > 0) && (
         <More title="More options" open={startsWithMore}>
           {(scriptsAllowed || scripted) && (
@@ -452,7 +456,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
                 onChange={(runs) => set({ runs })}
               />
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
+                {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : (routine ? "Each run uses a model. " : "") + "For status checks, use a script. To start on an event, make a flow with steps."}
               </T>
             </View>
           )}

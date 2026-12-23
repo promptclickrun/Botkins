@@ -188,6 +188,18 @@ export default function HarnessSettings() {
       </View>
       {beside && <ProgramSetup key={beside.id} program={beside} capable={capable} reload={reload} inUse />}
       <DirectoryRows rows={destinations(pages, "harness")} />
+      {/* It can cost money, so it stays in sight. */}
+      {botkins && engine === "botkins" && settings.cacheWarming !== undefined && (
+        <Group>
+          <Row
+            title="Keep chats warm"
+            subtitle={CACHE_WARMING_HELP}
+            subtitleLines={0}
+            toggled={warming?.cacheWarming === true}
+            onToggle={(cacheWarming) => void holdWarming({ cacheWarming }, () => api.setPreferences({ cacheWarming }))}
+          />
+        </Group>
+      )}
       <More>
         <Group>
           {botkins && engine !== undefined && (
@@ -209,15 +221,6 @@ export default function HarnessSettings() {
               subtitleLines={0}
               toggled={code?.codeMode === true}
               onToggle={(codeMode) => void holdCode({ codeMode }, () => api.setPreferences({ codeMode }))}
-            />
-          )}
-          {botkins && engine === "botkins" && settings.cacheWarming !== undefined && (
-            <Row
-              title="Keep chats warm"
-              subtitle={CACHE_WARMING_HELP}
-              subtitleLines={0}
-              toggled={warming?.cacheWarming === true}
-              onToggle={(cacheWarming) => void holdWarming({ cacheWarming }, () => api.setPreferences({ cacheWarming }))}
             />
           )}
           <Row

@@ -67,7 +67,7 @@ export default function Memory() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<string>("all");
   const [includeSuperseded, setIncludeSuperseded] = useState(false);
-  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | null>>({});
+  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | "failed" | null>>({});
   const [explainingId, setExplainingId] = useState<string | null>(null);
   const [shareOverride, setShareOverride] = useState<string>(bot?.continuityShare ?? "default");
 
@@ -151,9 +151,8 @@ export default function Memory() {
     setExplainingId(entryId);
     const res = await attempt(api.botMemoryExplain(id, { id: entryId }));
     setExplainingId(null);
-    if (res) {
-      setExplainById((prev) => ({ ...prev, [entryId]: res.entries?.[0] ?? null }));
-    }
+    // A failed read still opens, so Erase stays reachable.
+    setExplainById((prev) => ({ ...prev, [entryId]: res ? (res.entries?.[0] ?? null) : "failed" }));
   };
 
   const forgetEntry = (entry: MemoryHistoryEntry) =>
@@ -336,7 +335,9 @@ export default function Memory() {
                     </View>
                     {expanded && (
                       <View style={{ padding: space.sm, borderRadius: 10, backgroundColor: colors.canvas, gap: space.xs }}>
-                        {!detail ? (
+                        {detail === "failed" ? (
+                          <T variant="footnote" color="muted">Details didn't load.</T>
+                        ) : !detail ? (
                           <T variant="footnote" color="muted">No details for this one.</T>
                         ) : (
                           <>

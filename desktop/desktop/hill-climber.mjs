@@ -895,7 +895,7 @@ export class HillClimber {
         runId: `hill-${slot}-${lesson.evidence[0]}`, summary: `${why}: ${guidance(lesson.code)}`,
         targets: [{ path: current.path, content: JSON.stringify(lesson) + '\n' }],
       }, { lockAlreadyHeld: true, rejectOnStaleTarget: true, now });
-      if (result.ok && result.status === 'promoted') changes.push({ id: result.promoteId, target: slot, change: guidance(lesson.code), undo: 'Settings > Learning > History' });
+      if (result.ok && result.status === 'promoted') changes.push({ id: result.promoteId, target: slot, change: guidance(lesson.code), undo: 'Settings > Chat > Learning history' });
     }
     if (changes.length && this.current(botId, plan)) this.report(botId, { changes, verdicts: [], writes: [] });
     return changes;

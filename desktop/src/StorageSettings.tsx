@@ -241,7 +241,7 @@ export default function StorageSettings({
         </Row>
         <Row
           label="Older runs"
-          help={mode === "trim" ? "Keeps summaries and usage. Drops large tool outputs." : "Deletes them. A backup is saved first."}
+          help={mode === "trim" ? "Keeps summaries and usage. Drops tool inputs and outputs, reasoning, teammate replies and helper results." : "Deletes them. A backup is saved first."}
           stacked
         >
           {() => (
@@ -330,7 +330,7 @@ export default function StorageSettings({
           <p className="storage-confirm-copy">
             {preview.mode === "delete"
               ? `This will delete ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping the newest ${preview.keepRuns} runs and all active or referenced runs).`
-              : `This will trim tool inputs and outputs from ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping step names, summaries, usage and todos).`}
+              : `This will drop tool inputs and outputs, reasoning, teammate replies and helper results from ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping step names, summaries, usage and todos).`}
           </p>
           <div className="set-card">
             <ValueRow

@@ -60,7 +60,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
   const [includeSuperseded, setIncludeSuperseded] = useState(false);
-  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | null>>({});
+  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | "failed" | null>>({});
   const [explainingId, setExplainingId] = useState<string | null>(null);
   const [shareOverride, setShareOverride] = useState<"default" | "on" | "off">(bot.continuityShare ?? "default");
   const dialogs = useAsk();
@@ -161,6 +161,8 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
       setExplainById((prev) => ({ ...prev, [entryId]: res.entries?.[0] ?? null }));
     } catch (e) {
       setError(errorText(e));
+      // A failed read still opens, so Erase stays reachable.
+      setExplainById((prev) => ({ ...prev, [entryId]: "failed" }));
     } finally {
       setExplainingId(null);
     }
@@ -396,7 +398,9 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
                       </div>
                       {expanded && (
                         <div className="int-mem-explain">
-                          {!detail ? (
+                          {detail === "failed" ? (
+                            <p>Details didn't load.</p>
+                          ) : !detail ? (
                             <p>Details are not available for this entry.</p>
                           ) : (
                             <>

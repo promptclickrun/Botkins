@@ -132,6 +132,14 @@ export default function Chat() {
         </View>
       )}
 
+      {/* It uses the person's plan, so it stays in sight. */}
+      {learns && settings.upkeep !== undefined && (
+        <Group>
+          <Row title="Background upkeep" subtitle={locked ?? "Tidies memory and skills in quiet moments. Uses your AI plan."} subtitleLines={3} toggled={settings.upkeep !== false} disabled={!!locked || learningOff}
+            onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))} />
+        </Group>
+      )}
+
       <More>
         <Group>
           <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
@@ -154,10 +162,6 @@ export default function Chat() {
             <ChoiceMenu title="Name chats automatically" subtitle="Uses the routines model. Chats you rename keep your title." subtitleLines={3} value={String(settings.autoSummarize)} options={SUMMARY_TURNS}
               onChange={(turns) => void attempt(api.setPreferences({ autoSummarize: Number(turns) }))} />
           ))}
-          {learns && settings.upkeep !== undefined && (
-            <Row title="Background upkeep" subtitle={locked ?? "Tidies memory and skills in quiet moments. Uses your AI plan."} toggled={settings.upkeep !== false} disabled={!!locked || learningOff}
-              onToggle={(upkeep) => void attempt(api.setPreferences({ upkeep }))} />
-          )}
           {learns && settings.selfImprovementMaxChanges !== undefined && (locked ? (
             <Row title="Changes per review" subtitle={locked} value={String(settings.selfImprovementMaxChanges)} />
           ) : (

@@ -72,13 +72,15 @@ export function ProjectFoldersContent({ project }: { project: Project }) {
               }}
               shouldOpenOnLongPress={false}
             >
-              <Row
-                leading={<IconTile icon={FolderOpen} color={colors.ink2} />}
-                title={folder}
-                subtitle={index === 0 ? "Default folder" : undefined}
-                titleLines={2}
-                chevron
-              />
+              <View accessible accessibilityRole="button" accessibilityLabel={index === 0 ? folder + ", Default folder" : folder} accessibilityHint="Opens the choices">
+                <Row
+                  leading={<IconTile icon={FolderOpen} color={colors.ink2} />}
+                  title={folder}
+                  subtitle={index === 0 ? "Default folder" : undefined}
+                  titleLines={2}
+                  chevron
+                />
+              </View>
             </MenuView>
           ))}
         </Group>

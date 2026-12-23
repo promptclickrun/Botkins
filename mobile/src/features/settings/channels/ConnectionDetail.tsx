@@ -74,6 +74,7 @@ export default function ChannelDetail() {
   const [sheet, setSheet] = useState<SubSheet>(null);
   const [remoteHosts, setRemoteHosts] = useState<ChannelRemoteBotHost[]>([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
+  const [groupsSeen, setGroupsSeen] = useState(false);
 
   // Groups editor draft
   const [groupsEnabled, setGroupsEnabled] = useState(false);
@@ -133,6 +134,18 @@ export default function ChannelDetail() {
     : `${spec?.name ?? conn.kind} · ${transportDisplay(conn)}`;
   const hasSecrets = (spec?.secrets.length ?? 0) > 0;
   const secretsInVault = (conn.configuredSecrets?.length ?? 0) > 0;
+  // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
+  const groupsOut = policy.groups.enabled || groupsSeen;
+  if (groupsOut && !groupsSeen) setGroupsSeen(true);
+  const groupsRow = (
+    <Row
+      title="Groups"
+      value={groupSummary(policy)}
+      chevron
+      disabled={!online || busy !== null}
+      onPress={openGroups}
+    />
+  );
 
   async function runTest() {
     if (!conn) return;
@@ -431,6 +444,7 @@ export default function ChannelDetail() {
           disabled={!online || busy !== null}
           onPress={() => setSheet("tools")}
         />
+        {groupsOut && groupsRow}
       </Group>
 
       <Group>
@@ -448,13 +462,7 @@ export default function ChannelDetail() {
 
       <More>
         <Group>
-          <Row
-            title="Groups"
-            value={groupSummary(policy)}
-            chevron
-            disabled={!online || busy !== null}
-            onPress={openGroups}
-          />
+          {!groupsOut && groupsRow}
           <Row
             title="Phone alerts"
             subtitle="When a reply on this channel finishes."
