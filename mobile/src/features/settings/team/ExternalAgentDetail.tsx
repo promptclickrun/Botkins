@@ -577,6 +577,7 @@ function AgentDetailBody({
               <Button
                 title="Issue credential"
                 icon={KeyRound}
+                variant={issuedToken ? "secondary" : "primary"}
                 size="lg"
                 wide
                 disabled={!online || busy}

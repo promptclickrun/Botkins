@@ -9,7 +9,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
-import { brand, Button, EmptyState, Group, IconButton, IconTile, Label, Page, Row, Skeleton, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Group, IconButton, Label, Page, Row, Skeleton, space, T } from "@/ui";
 import { keepHook, loadHooks, useHookBots, useHooks, useHostName } from "./data";
 import { HOOK_STARTERS, type Hook, hookRowLines, hooksTitle } from "./model";
 import { OutcomeBadge } from "./parts";
@@ -27,7 +27,6 @@ export function HooksUnavailable({ gate, where, what = "set up hooks from here" 
 }
 
 export default function Hooks() {
-  const { colors } = useTheme();
   const { gate, online, hooks, error } = useHooks();
   const where = useHostName();
   const bots = useHookBots(undefined, () => {});
@@ -76,7 +75,6 @@ export default function Hooks() {
               {HOOK_STARTERS.map((starter) => (
                 <Row
                   key={starter.id}
-                  leading={<IconTile icon={Webhook} color={brand.clay} size={36} />}
                   title={starter.name}
                   titleLines={2}
                   subtitle={starter.description}
@@ -97,7 +95,6 @@ export default function Hooks() {
             {hooks.map((hook) => (
               <Row
                 key={hook.id}
-                leading={<IconTile icon={Webhook} color={hook.enabled ? brand.clay : colors.faint} size={36} />}
                 title={hook.name}
                 titleLines={2}
                 subtitle={hookRowLines(hook, bots.name)}

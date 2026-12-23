@@ -185,7 +185,7 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
       <View style={{ gap: space.md }}>
         <Field label="Name" placeholder="Format TypeScript after edits" value={draft.name} onChangeText={(name) => set("name", name)} maxLength={80} returnKeyType="next" />
         <Group>
-          <Row title="When it runs" subtitle={eventsOpen ? undefined : HOOK_EVENT_INFO.find((info) => info.id === draft.event)?.about} subtitleLines={4} value={hookEventLabel(draft.event)}
+          <Row title="When it runs" value={hookEventLabel(draft.event)}
             expanded={eventsOpen} onPress={() => setEventsOpen(!eventsOpen)}
             trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={eventsOpen ? { transform: [{ rotate: "180deg" }] } : undefined} />} />
           {eventsOpen && shown.map((info) => (
@@ -199,6 +199,11 @@ function Editor({ hook, starter, events, where, revision }: { hook?: Hook; start
             />
           ))}
         </Group>
+        {!eventsOpen && (
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: -space.xs }}>
+            {HOOK_EVENT_INFO.find((info) => info.id === draft.event)?.about}
+          </T>
+        )}
       </View>
 
       <View style={{ gap: space.md }}>

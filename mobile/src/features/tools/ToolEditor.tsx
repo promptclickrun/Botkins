@@ -1,14 +1,14 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useDraftExit } from "@/ui/useDraftExit";
 import * as Clipboard from "expo-clipboard";
-import { Check, ChevronDown, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
+import { Check, Copy, FlaskConical, LogIn, LogOut, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 import type { BackgroundSyncSetting, McpServer, McpServerInput } from "@/link/types";
 import { useCan, useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
-import { Badge, Button, EmptyState, Field, Group, IconTile, Loading, More, Row, Segmented, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Field, Group, IconTile, Label, Loading, More, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
 import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { InstallBotsPicker, useInstallBots } from "@/features/settings/InstallBotsPicker";
 import { CredentialPicker, PickedCredential } from "@/features/credentials/CredentialPicker";
@@ -36,7 +36,7 @@ type Draft = {
   /** The key goes as "Authorization: Bearer <key>", or else in a header named `keyHeader`. */
   bearer: boolean;
   keyHeader: string;
-  /** Browser sign-in with an app the person made on the service (Advanced). The secret is typed here only, never read back. */
+  /** Browser sign-in with an app the person made on the service. The secret is typed here only, never read back. */
   clientId: string;
   clientSecret: string;
   scope: string;
@@ -186,6 +186,39 @@ function ReadOnly({ server }: { server: McpServer }) {
   );
 }
 
+/** The address an OAuth app of the person's own must register, from the computer. */
+function RedirectAddress() {
+  const [redirect, setRedirect] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void api.credentials().then((vault) => live && setRedirect(vault?.redirectUrl ?? ""), () => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const copy = async () => {
+    await Clipboard.setStringAsync(redirect);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+  if (!redirect) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      <FormLabel>Redirect address</FormLabel>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <T variant="mono" color="ink2" numberOfLines={2} selectable style={{ flex: 1, paddingHorizontal: space.xs }}>
+          {redirect}
+        </T>
+        <Button title={copied ? "Copied" : "Copy"} icon={copied ? Check : Copy} variant="secondary" size="sm" onPress={() => void copy()} />
+      </View>
+      <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+        Register it with the app you make on the service.
+      </T>
+    </View>
+  );
+}
+
 function FormLabel({ children }: { children: string }) {
   return (
     <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
@@ -204,12 +237,8 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const [draft, setDraft] = useState(start);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [moreHeaders, setMoreHeaders] = useState(start.headers.length > 0);
   const [test, setTest] = useState<{ running: boolean; status?: string; tools?: string[] }>({ running: false });
   const [starting, setStarting] = useState(false);
-  const [advanced, setAdvanced] = useState(!!(start.clientId || start.scope));
-  const [redirect, setRedirect] = useState("");
-  const [copied, setCopied] = useState(false);
 
   const isNew = !server;
   const set = (patch: Partial<Draft>) => setDraft((held) => ({ ...held, ...patch }));
@@ -220,22 +249,10 @@ function Editor({ server }: { server: McpServer | undefined }) {
   const incompleteTrust = canBgSync && recordTypesFor(draft.trust) === undefined;
   const auth = server?.auth?.type === "oauth" ? server.auth : undefined;
   const waiting = !!auth?.signingIn || starting;
+  const web = draft.where === "web";
+  // More starts open when something in it is already set.
+  const inUse = !!(start.clientId || start.scope || start.headers.length || start.backgroundSync === "deny" || start.trust.mode !== "auto");
   const keyShown = draft.signIn === "key" && keepsKey(draft);
-
-  // The address an OAuth app of the person's own must register, from the computer.
-  useEffect(() => {
-    if (draft.signIn !== "browser" || !advanced || redirect) return;
-    let live = true;
-    void api.credentials().then((vault) => live && setRedirect(vault?.redirectUrl ?? ""), () => {});
-    return () => {
-      live = false;
-    };
-  }, [draft.signIn, advanced, redirect]);
-  const copyRedirect = async () => {
-    await Clipboard.setStringAsync(redirect);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
 
   const save = async () => {
     setChecked(true);
@@ -379,75 +396,6 @@ function Editor({ server }: { server: McpServer | undefined }) {
                 <CredentialPicker onPick={(ref, name) => set({ keyRef: { id: ref.$credential, name }, key: "" })} />
               </View>
             ))}
-
-          {draft.signIn === "browser" && (
-            <View style={{ gap: space.md }}>
-              <Tap
-                onPress={() => setAdvanced((open) => !open)}
-                feel="select"
-                sink={1}
-                accessibilityState={{ expanded: advanced }}
-                accessibilityLabel="Advanced"
-                style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}
-              >
-                <T variant="callout" weight="600" style={{ flex: 1 }}>
-                  Advanced
-                </T>
-                <ChevronDown size={18} color={colors.muted} strokeWidth={2.3} style={{ transform: [{ rotate: advanced ? "180deg" : "0deg" }] }} />
-              </Tap>
-              {advanced && (
-                <>
-                  <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                    Only for a server that asks you to make an app yourself.
-                  </T>
-                  <Field label="Client ID" value={draft.clientId} onChangeText={(clientId) => set({ clientId })} autoCapitalize="none" autoCorrect={false} mono />
-                  <Field
-                    label="Client secret"
-                    placeholder={auth?.clientSecret ? "Saved · leave empty to keep" : "Optional"}
-                    value={draft.clientSecret}
-                    onChangeText={(clientSecret) => set({ clientSecret })}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    textContentType="none"
-                    autoComplete="off"
-                  />
-                  <Field label="Scopes" placeholder="read write" hint="Separate them with spaces. Leave empty for the server's own." value={draft.scope} onChangeText={(scope) => set({ scope })} autoCapitalize="none" autoCorrect={false} mono />
-                  {!!redirect && (
-                    <View style={{ gap: 6 }}>
-                      <FormLabel>Redirect address</FormLabel>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                        <T variant="mono" color="ink2" numberOfLines={2} selectable style={{ flex: 1, paddingHorizontal: space.xs }}>
-                          {redirect}
-                        </T>
-                        <Button title={copied ? "Copied" : "Copy"} icon={copied ? Check : Copy} variant="secondary" size="sm" onPress={() => void copyRedirect()} />
-                      </View>
-                      <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                        Register it with the app you make on the service.
-                      </T>
-                    </View>
-                  )}
-                </>
-              )}
-            </View>
-          )}
-
-          <View style={{ gap: space.md }}>
-            <Tap
-              onPress={() => setMoreHeaders((open) => !open)}
-              feel="select"
-              sink={1}
-              accessibilityState={{ expanded: moreHeaders }}
-              accessibilityLabel={"Other headers" + (draft.headers.length ? ", " + draft.headers.length : "")}
-              style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}
-            >
-              <T variant="callout" weight="600" style={{ flex: 1 }}>
-                {"Other headers" + (draft.headers.length ? " · " + draft.headers.length : "")}
-              </T>
-              <ChevronDown size={18} color={colors.muted} strokeWidth={2.3} style={{ transform: [{ rotate: moreHeaders ? "180deg" : "0deg" }] }} />
-            </Tap>
-            {moreHeaders && <SecretList secrets={draft.headers} onChange={(headers) => set({ headers })} namePlaceholder="Header-Name" addLabel="Add header" />}
-          </View>
         </>
       ) : (
         <>
@@ -497,18 +445,50 @@ function Editor({ server }: { server: McpServer | undefined }) {
         </Group>
       )}
 
-      {canBgSync && (
-        <More open={draft.backgroundSync === "deny" || draft.trust.mode !== "auto"}>
-          <Group>
-            <Row
-              title="Background sync"
-              subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
-              subtitleLines={3}
-              toggled={draft.backgroundSync !== "deny"}
-              onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
-            />
-          </Group>
-          <SourceTrustField value={draft.trust} onChange={(trust) => set({ trust })} />
+      {(web || canBgSync) && (
+        <More open={inUse}>
+          {web && draft.signIn === "browser" && (
+            <View style={{ gap: space.md }}>
+              <Label style={{ marginBottom: 0 }}>Your own app</Label>
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                Only for a server that asks you to make an app yourself.
+              </T>
+              <Field label="Client ID" value={draft.clientId} onChangeText={(clientId) => set({ clientId })} autoCapitalize="none" autoCorrect={false} mono />
+              <Field
+                label="Client secret"
+                placeholder={auth?.clientSecret ? "Saved · leave empty to keep" : "Optional"}
+                value={draft.clientSecret}
+                onChangeText={(clientSecret) => set({ clientSecret })}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="none"
+                autoComplete="off"
+              />
+              <Field label="Scopes" placeholder="read write" hint="Separate them with spaces. Leave empty for the server's own." value={draft.scope} onChangeText={(scope) => set({ scope })} autoCapitalize="none" autoCorrect={false} mono />
+              <RedirectAddress />
+            </View>
+          )}
+          {web && (
+            <View style={{ gap: space.md }}>
+              <Label style={{ marginBottom: 0 }}>Other headers</Label>
+              <SecretList secrets={draft.headers} onChange={(headers) => set({ headers })} namePlaceholder="Header-Name" addLabel="Add header" />
+            </View>
+          )}
+          {canBgSync && (
+            <>
+              <Group>
+                <Row
+                  title="Background sync"
+                  subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
+                  subtitleLines={3}
+                  toggled={draft.backgroundSync !== "deny"}
+                  onToggle={(on) => set({ backgroundSync: on ? "allow" : "deny" })}
+                />
+              </Group>
+              <SourceTrustField value={draft.trust} onChange={(trust) => set({ trust })} />
+            </>
+          )}
         </More>
       )}
 
