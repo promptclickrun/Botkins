@@ -77,13 +77,6 @@ pub fn parse(text: &str) -> Option<i64> {
     Some(local.to_zoned(TimeZone::system()).ok()?.timestamp().as_millisecond())
 }
 
-/// Moments as `ps` tells them in its own language, "Tue Dec 22 19:59:29 2026", in the computer's own zone: `TZ` in this
-/// process's environment is not asked, so that every process gives a moment the same words.
-pub fn as_ps_tells() -> impl Fn(i64) -> Option<String> {
-    let zone = std::fs::read("/etc/localtime").ok().and_then(|data| TimeZone::tzif("", &data).ok()).unwrap_or_else(TimeZone::system);
-    move |seconds| Some(jiff::Timestamp::from_second(seconds).ok()?.to_zoned(zone.clone()).strftime("%a %b %-d %H:%M:%S %Y").to_string())
-}
-
 /// This computer's time zone, by its IANA name.
 pub fn local_zone() -> String {
     TimeZone::system().iana_name().unwrap_or("UTC").to_owned()

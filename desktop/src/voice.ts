@@ -1,7 +1,7 @@
 // Voice in the page: reading replies aloud, recording for dictation, and the live voice clients.
 // Every provider call goes through the main process (desktop/voicedesk.mjs); keys never reach here.
 // A live session's audio goes straight between this page and the provider, as desktop/link/VOICE.md says.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { DeskLiveSession, DeskVoiceSettings, LiveProvider, LiveVoiceEvent } from "./types";
 import { liveInputMode, MicGate, RELEASE_TAIL_MS, type InputMode } from "./liveInput";
 import { formatGeminiCloseError, GeminiLiveSession, openAiManualTurn, usesOpenAiRealtimeClientEvents } from "./liveProtocol";
@@ -672,6 +672,12 @@ export function closeLive() {
   call?.end();
   call = null;
   live.set(null);
+}
+/** Ends the call, wherever it runs, as soon as this window's AI sharing choice is no longer "allow". */
+export function useLiveConsent(choice: "allow" | "deny" | undefined) {
+  useEffect(() => {
+    if (choice !== "allow") closeLive();
+  }, [choice]);
 }
 export function muteLive(on: boolean) {
   call?.mute(on);

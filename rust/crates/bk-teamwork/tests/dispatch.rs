@@ -126,7 +126,7 @@ fn a_restart_leaves_no_request_to_redeliver() {
 mod answering {
     use std::sync::Arc;
 
-    use bk_base::{Json, Value, json, now_ms};
+    use bk_base::{Json, JsonMut, Value, json, now_ms};
     use bk_core::BoxFuture;
     use bk_state::{Bot, Doc};
     use bk_teamwork::{Hub, port::Ports};
@@ -170,7 +170,8 @@ mod answering {
             }) as BoxFuture<_>
         });
         let (dir, ws, hub) = scene(engine.clone());
-        let started = hub.receive_dispatch(&ws, peer("s1"), ok(), "submit", &request(ID)).await.expect("taken in");
+        let asked = request(ID);
+        let started = hub.receive_dispatch(&ws, peer("s1"), ok(), "submit", &asked).await.expect("taken in");
         assert!(matches!(started.text("status"), Some("working" | "answered")));
         let mut done = started;
         for _ in 0..200 {
@@ -189,10 +190,15 @@ mod answering {
         assert!(!ws.active.has(&chat.id), "the chat is free again");
         drop(state);
         until(|| !dir.path().join("scratch/dispatch").read_dir().map(|mut entries| entries.next().is_some()).unwrap_or(false)).await;
-        // Asked again, it only reads the receipt: nothing runs twice.
-        let again = hub.receive_dispatch(&ws, peer("s1"), ok(), "submit", &request(ID)).await;
-        assert!(again.is_err(), "the retry carries another date, so another message");
+        // The same request again only reads the receipt: nothing runs twice.
+        let again = hub.receive_dispatch(&ws, peer("s1"), ok(), "submit", &asked).await.expect("the receipt");
+        assert_eq!(again, json!({"status": "answered", "reply": "Answer to: Find sources"}));
+        // One with another date is another message, and the id is taken.
+        let mut later = asked.clone();
+        later.put("createdAt", asked.whole("createdAt").expect("a date") + 1);
+        assert!(hub.receive_dispatch(&ws, peer("s1"), ok(), "submit", &later).await.is_err());
         assert_eq!(engine.seen.lock().len(), 1);
+        assert_eq!(ws.read().chats().iter().filter(|chat| chat.extra.truthy("hostDispatch")).count(), 1);
     }
 
     #[tokio::test]

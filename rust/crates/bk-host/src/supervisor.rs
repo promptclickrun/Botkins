@@ -321,9 +321,11 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(looks.load(Ordering::SeqCst), 0, "nobody asked");
         // Many that wait are one look now, and one for those who came since.
+        asked.send_replace(());
+        until("the first look", &|| looks.load(Ordering::SeqCst) == 1).await;
+        // All at once: on a slow computer a pause between them would be long enough for another look.
         for _ in 0..20 {
             asked.send_replace(());
-            tokio::time::sleep(Duration::from_millis(2)).await;
         }
         until("the second look", &|| looks.load(Ordering::SeqCst) == 2).await;
         tokio::time::sleep(Duration::from_millis(250)).await;
