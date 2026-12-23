@@ -455,7 +455,7 @@ export default function AccessSettings({ state }: { state: State }) {
             />
           </Group>
           <Group>
-            <ul className="edit-list" aria-label="Bots">
+            <ul className="edit-list access-bots" aria-label="Bots">
               {state.bots.map((b) => {
                 const g = grantOf(b);
                 const none = !everyone && !g.all && !g.projects.length;

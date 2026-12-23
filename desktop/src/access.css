@@ -34,22 +34,7 @@
   display: grid;
   gap: 18px;
 }
-.access-overview-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.access-overview-head strong {
-  font-size: calc(14px * var(--text-scale));
-}
-.access-overview .edit-list {
-  background: var(--surface);
-  border: 0;
-  border-radius: var(--radius);
-}
-.access-overview .edit-list > li {
+.edit-list.access-bots > li {
   padding: 2px;
 }
 .access-bot {
@@ -80,13 +65,6 @@
 }
 .access-settings small.no-access {
   color: var(--danger);
-}
-.access-foot {
-  margin-top: 8px;
-  font-size: calc(12px * var(--text-scale));
-}
-.access-overview .primary-badge {
-  gap: 4px;
 }
 .bot-access .checklist {
   border: 0;
@@ -146,10 +124,6 @@
   align-items: center;
   gap: 6px;
   font-size: calc(13px * var(--text-scale));
-}
-.access-cua-perms {
-  display: grid;
-  gap: 10px;
 }
 .access-cua-perm-row {
   display: flex;

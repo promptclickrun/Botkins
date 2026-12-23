@@ -368,8 +368,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
   return (
     <div className="set-stack">
-      {error && <p className="set-error" role="alert">{error}</p>}
-      {note && <p className="set-note" role="status">{note}</p>}
+      {error && <p className="set-status error-text" role="alert">{error}</p>}
+      {note && <p className="set-status" role="status">{note}</p>}
 
       {view === null && (
         <>
