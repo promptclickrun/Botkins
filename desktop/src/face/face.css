@@ -696,7 +696,7 @@
 }
 .face-menu-close:focus-visible,
 .face-menu-row:focus-visible,
-.face-menu-pair:focus-visible {
+.face-menu-home:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
@@ -732,11 +732,8 @@
 @keyframes face-row-in {
   from { opacity: 0; transform: translateX(-10px); }
 }
-.face-menu-pair {
+.face-menu-home {
   all: unset;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   align-self: flex-start;
   margin: 10px 12px 0;
   padding: 12px 18px;
@@ -746,7 +743,12 @@
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   animation: face-row-in 360ms var(--face-ease) 240ms both;
 }
-.face-menu-pair:hover {
+.face-menu-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.face-menu-home:hover {
   background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 
@@ -1015,7 +1017,7 @@
   .face-chat .conversation,
   .face-menu,
   .face-menu-row,
-  .face-menu-pair,
+  .face-menu-home,
   .face-profile,
   .face-menu-scrim,
   .face-profile-scrim,

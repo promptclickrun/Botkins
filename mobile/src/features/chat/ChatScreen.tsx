@@ -1578,12 +1578,15 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
   });
   const pickWork = (key: WorkKey) => openPage && key === selected ? setPage(undefined) : toWork(key);
+  // Beside the chat the model stays in reach of its button, which closes it again.
+  const modelBeside = openPage?.kind === "model";
+  const toggleModel = modelBeside ? () => setPage(undefined) : pickModel;
   const pickBar = (key: WorkKey | ChatKey) => {
     // The system's bar takes taps only: the panels grow from the buttons' places there.
     if (key === "menu") openPanel?.(menuPanel(), railButton(shape, 0));
     else if (key === "model") {
       if (pulledModel && openPanel) openPanel(pulledModel(), railButton(shape, 1));
-      else pickModel?.();
+      else toggleModel?.();
     }
     else if (key === "call") call?.onPress();
     else pickWork(key);
@@ -1731,7 +1734,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const faceHeader = (leading?: ReactNode) => (
     <FaceChatHeader updates={updatesPill} bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
-      model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
+      model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={toggleModel} modelOpen={modelBeside}
       call={call} inBar={placement.native} modelPanel={pulledModel}
       todos={todoButton} agents={agentsButton} options={chatMenu} />
   );
@@ -1977,7 +1980,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       <ChatPages box={box} layout={layout} typing={!!typing} inside={!!sheet || !whole} active={focused && shown} hidden={pageHidden} pages={pages} chat={column}
         restingFill={!project?.folder && bot ? faceColors(lookOf(bot), colorOf(bot)).fill : undefined}
         resting={project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline /> : bot ? <RestingFace bot={bot} /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />} />
-      {placement.bar && <DuoBar key={barLayout} actions={[...(docked ? [] : buttons), ...chatKeys]} mark={chat && modelFamily(choice?.model, model.provider)} selected={selected} pick={pickBar} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
+      {placement.bar && <DuoBar key={barLayout} actions={[...(docked ? [] : buttons), ...chatKeys]} mark={chat && modelFamily(choice?.model, model.provider)} selected={modelBeside ? "model" : selected} pick={pickBar} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
       <McpAppStage name={appStage} />
     </View>

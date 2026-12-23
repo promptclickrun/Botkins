@@ -48,7 +48,8 @@ Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `sr
 
 ## Design and style
 
-- Follow [DESIGN.md](../DESIGN.md) for Ink, system type, bare Bloubs and Liquid Glass on floating controls. Preserve legacy avatar choices. Keep the 22% black veil and adjusted text colors on dark Mesh and Botkins (`src/shared/backdropVeil.ts`).
+- Follow [DESIGN.md](../DESIGN.md) for the Face contract. Draw a bot's or channel's surface with `face-roles` and `faceVars`, and set names, titles, labels and controls in `--face-display`. Use theme tokens where no bot owns the page. Never draw a retired robot head. Keep the 22% black veil and adjusted text colors on dark Mesh and Botkins (`src/shared/backdropVeil.ts`).
+- Keep one chat and one composer mounted while the window resizes. `src/desk/workPane.ts` decides between a split, a sheet and a page. Pages use `FacePage`, and motion asks `useFaceMotion`.
 - Group top-level controls as in Channels. Buttons, tabs and filters respond on press. Use `Skeleton` when replacing lists and `LoadingGrid` elsewhere. Require a confirmation pop-up for every delete, remove or revoke action.
 - `npm run check:gates` enforces contrast (4.5:1 text, 3:1 focus), touch and keyboard alternatives to hover, and layer boundaries. Only shrink `scripts/gates/baselines/` with `--update` after fixes.
 - For [A2UI](../docs/a2ui.md), follow [STYLE.md](../STYLE.md#5-a2ui-cards-house-style): `Card > Column`, `h3`, caption, catalog badge tones, plain `Text` and borderless `openUrl` links.

@@ -112,7 +112,7 @@ export async function goHome(page) {
   await menuButton(page).waitFor({ timeout: 30000 });
   if (!(await homeView(page).count())) {
     await openMenu(page);
-    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Home", exact: true }).click();
+    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
   }
   await atHome(page);
   return page;

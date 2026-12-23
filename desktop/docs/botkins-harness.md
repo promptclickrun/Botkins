@@ -49,6 +49,16 @@ Once a tool call starts, an approval is pending or the stream has changed, Botki
 that step alone. A declined interrupt leaves the correction in the inbox for the next step.
 Stop still cancels undelivered corrections.
 
+A running shell command doesn't hold a correction. Botkins asks the engine to move it to the
+background (`POST /api/session/<id>/background`). The command keeps running, the model reads the
+correction at once, and the result arrives later in the same turn. The engine gives the same
+empty answer when the command isn't registered yet, so Botkins asks again until the command has
+moved or the correction is read. A command that starts while a correction waits, for example
+after its approval, moves too. Other tools and open approvals aren't touched.
+
+The engine's interrupt doesn't reach a moved command, and the end of that command wakes the
+session. So Stop ends the command first, waits for its receipt, and then interrupts.
+
 Accepted steering releases inline teammate and subagent waits when the chat supports late
 results. If it arrives during helper selection, the call skips the wait after setup. Helpers
 keep working and report back once. Later calls wait normally. A queued message does not release waits.
@@ -60,7 +70,7 @@ from steering to the next corrected model request.
 A command can outlive the reply that started it. When the reply ends and such a command still
 runs, the harness keeps the turn open if a result is owed:
 
-- a foreground command moved to the background when its time ran out;
+- a foreground command moved to the background when its time ran out or a correction arrived;
 - the plan has open steps;
 - the reply is empty or `[SILENT]`, or it names the next step;
 - the reply says it is waiting for the command ("Waiting on the full suite", "The tests are

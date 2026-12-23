@@ -49,7 +49,7 @@ function MarkPicture({ family, onPicture }: { family: string; onPicture: (data?:
 
 /** UIKit owns the buttons while ready. Otherwise the chat header fits them into the current pane. */
 export function DuoBar({ actions, selected, pick, since, mark, onReady }: {
-  actions: BarButton[]; selected?: WorkKey; pick: (key: WorkKey | ChatKey) => void;
+  actions: BarButton[]; selected?: WorkKey | ChatKey; pick: (key: WorkKey | ChatKey) => void;
   /** The model maker's mark, for the model button. */
   mark?: string;
   since?: number; onReady: (ready: boolean) => void;

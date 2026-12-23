@@ -425,7 +425,7 @@ try {
   // The Face menu opens inside the app, which is a modal dialog.
   await dialog.getByRole("button", { name: "Menu", exact: true }).click();
   const menu = dialog.getByRole("dialog", { name: "Botkins" });
-  await expect(menu.locator(".face-menu-row")).toHaveText(["Home", "Bots", "Channels", "Flows", "Marketplace", "Settings"]);
+  await expect(menu.locator(".face-menu-row")).toHaveText(["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
   if (shotsDir) await win.screenshot({ path: join(shotsDir, "05-menu.png") });
   await menu.getByRole("button", { name: "Close menu" }).click();
   await expect(menu).toHaveCount(0);
