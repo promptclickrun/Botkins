@@ -6,7 +6,7 @@
 
 use std::{
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -20,6 +20,7 @@ use bk_proto::{
 use bk_rt::RoleContext;
 use serde::Deserialize;
 use serde_json::{Map, Value, json, value::RawValue};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -30,7 +31,7 @@ use crate::{
     install::{EngineInstall, VERSION},
     keys::Keys,
     session::{Message, session_path},
-    wording::{BRAND, botkins_wording},
+    wording::botkins_wording,
     workspace::{Billing, PeerWorkspace},
 };
 
@@ -72,8 +73,8 @@ pub async fn run_with_launcher(
 ) -> Outcome<()> {
     ctx.paths.ensure().map_err(|error| Failure::new(format!("Could not prepare the Botkins harness folders: {error}")))?;
     let stopping = Arc::new(AtomicBool::new(false));
-    let host: Arc<OnceLock<Arc<Host>>> = Arc::new(OnceLock::new());
-    let handler = Served { host: host.clone(), stopping: stopping.clone(), keys: options.keys.clone() };
+    let coming = Arc::new(Coming::default());
+    let handler = Served { coming: coming.clone(), stopping: stopping.clone(), keys: options.keys.clone() };
     let socket = bk_rt::hub::address(&ctx.paths, &ctx.boot);
     let (peer, _) = tokio::select! {
         biased;
@@ -105,7 +106,7 @@ pub async fn run_with_launcher(
     host_options.compute = compute.clone();
     host_options.native_admission = cfg!(windows);
     let started = Host::new(host_options).await?;
-    let _ = host.set(started.clone());
+    coming.arrive(started.clone()).await;
     let stopped = tokio::select! {
         _ = peer.closed() => stopping.load(Ordering::SeqCst),
         _ = stop.cancelled() => true,
@@ -121,15 +122,130 @@ pub async fn run_with_launcher(
     Err(Failure::new("The Botkins workspace connection ended."))
 }
 
+/// How long the host's first calls wait for what the workspace tells it. It comes with the connection, so that is a moment.
+const TOLD: Duration = Duration::from_secs(2);
+
+/// The host, which is made after the connection, and what the workspace tells it.
+///
+/// The workspace speaks as soon as the harness is connected: which texts must never come out of a session (often none), and
+/// the settings of every session. What comes before the host is there is kept for it, and a call waits until the host is
+/// there and has been told both. When they don't come, the calls go on without them: they apply once they are here.
+#[derive(Default)]
+pub struct Coming {
+    /// The host, once it takes calls.
+    ready: watch::Sender<Option<Arc<Host>>>,
+    held: tokio::sync::Mutex<Held>,
+}
+
+#[derive(Default)]
+struct Held {
+    host: Option<Arc<Host>>,
+    /// Told before the host was there.
+    kept: Vec<(String, Value)>,
+    texts: bool,
+    settings: bool,
+}
+
+impl Coming {
+    /// The host is there: it is told what was kept.
+    pub async fn arrive(self: &Arc<Self>, host: Arc<Host>) {
+        let mut held = self.held.lock().await;
+        for (method, params) in std::mem::take(&mut held.kept) {
+            hear(&host, &method, params);
+        }
+        held.host = Some(host.clone());
+        self.look(&held);
+        if self.ready.borrow().is_none() {
+            let coming = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(TOLD).await;
+                if coming.ready.send_if_modified(|ready| ready.is_none() && ready.replace(host).is_none()) {
+                    tracing::warn!("the workspace has not said yet what to hide: the harness goes on, and hides it once it knows");
+                }
+            });
+        }
+    }
+
+    fn look(&self, held: &Held) {
+        if held.texts && held.settings && self.ready.borrow().is_none() {
+            self.ready.send_replace(held.host.clone());
+        }
+    }
+
+    /// Takes in what the workspace tells. It is with the host, or kept for it, when this returns.
+    async fn tell(&self, method: &str, params: Value) {
+        let mut held = self.held.lock().await;
+        held.texts |= method == call::SECRETS;
+        held.settings |= method == call::SETTINGS;
+        match held.host.clone() {
+            Some(host) => hear(&host, method, params),
+            None => {
+                // Only the newest settings and texts count; which plans changed adds up.
+                if method != call::PLANS_CHANGED {
+                    held.kept.retain(|(kept, _)| kept != method);
+                }
+                held.kept.push((method.to_owned(), params));
+            }
+        }
+        self.look(&held);
+    }
+
+    async fn there(&self) -> Option<Arc<Host>> {
+        self.held.lock().await.host.clone()
+    }
+
+    /// The host, for a call. One that is given up, or whose connection ends, doesn't wait any longer.
+    async fn wait(&self, cancel: &CancellationToken) -> Result<Arc<Host>, RpcError> {
+        let mut later = self.ready.subscribe();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(RpcError::cancelled()),
+            held = later.wait_for(Option::is_some) => held.ok().and_then(|held| held.clone()).ok_or_else(RpcError::cancelled),
+        }
+    }
+}
+
+/// Takes in what the workspace tells the harness.
+async fn take_in(coming: &Coming, keys: &Keys, method: &str, params: Value) {
+    if method == call::KEYS {
+        // Kept before the host is there, so a key told early is not lost. The plans and their
+        // models are asked for anew: a key may have turned a provider on or off.
+        keys.replace(&params);
+        if let Some(host) = coming.there().await {
+            host.workspace.changed("plans");
+        }
+        return;
+    }
+    coming.tell(method, params).await;
+}
+
+/// What the workspace tells a host.
+fn hear(host: &Arc<Host>, method: &str, params: Value) {
+    match method {
+        call::SETTINGS => {
+            if let Ok(settings) = serde_json::from_value::<Settings>(params)
+                && host.note_settings(settings)
+            {
+                // The host has them. The engine's config can wait for an engine that is starting, and nobody waits for that.
+                let host = host.clone();
+                tokio::spawn(async move { host.write_config(None).await });
+            }
+        }
+        call::SECRETS => host.set_secrets(strings(params.get("texts"))),
+        call::PLANS_CHANGED => host.gateway.forget_models(&strings(params.get("providers"))),
+        _ => {}
+    }
+}
+
 /// The handler of the contract for a host that is made later, for a connection that is made first.
 /// `keys` holds what the workspace tells (`harness.keys`), also before the host is there.
-pub fn served(host: Arc<OnceLock<Arc<Host>>>, keys: Keys) -> impl Handler {
-    Served { host, stopping: Arc::new(AtomicBool::new(false)), keys }
+pub fn served(coming: Arc<Coming>, keys: Keys) -> impl Handler {
+    Served { coming, stopping: Arc::new(AtomicBool::new(false)), keys }
 }
 
 #[derive(Clone)]
 struct Served {
-    host: Arc<OnceLock<Arc<Host>>>,
+    coming: Arc<Coming>,
     /// The workspace said that the host is stopping: the end of its connection is no crash.
     stopping: Arc<AtomicBool>,
     keys: Keys,
@@ -141,10 +257,15 @@ impl Handler for Served {
             self.stopping.store(true, Ordering::SeqCst);
             return Box::pin(async { reply(&true) });
         }
-        let host = self.host.get().cloned();
+        let (coming, keys) = (self.coming.clone(), self.keys.clone());
         Box::pin(async move {
-            let Some(host) = host else { return Err(RpcError::new(format!("{BRAND} is starting."))) };
             let params: Value = serde_json::from_str(call.params.get()).unwrap_or(Value::Null);
+            // The answer says that it arrived. It never waits for the host.
+            if matches!(call.method.as_str(), call::SECRETS | call::SETTINGS | call::KEYS) {
+                take_in(&coming, &keys, &call.method, params).await;
+                return reply(&true);
+            }
+            let host = coming.wait(&cancel).await?;
             match dispatch(&host, &call.method, params, cancel.clone()).await {
                 Ok(value) => reply(&value),
                 Err(_) if cancel.is_cancelled() => Err(RpcError::cancelled()),
@@ -154,30 +275,11 @@ impl Handler for Served {
     }
 
     fn event(&self, event: Incoming) -> BoxFuture<()> {
-        let host = self.host.get().cloned();
+        let coming = self.coming.clone();
         let keys = self.keys.clone();
         Box::pin(async move {
             let params: Value = serde_json::from_str(event.params.get()).unwrap_or(Value::Null);
-            if event.method == call::KEYS {
-                // Kept before the host is there, so a key told early is not lost. The plans and their
-                // models are asked for anew: a key may have turned a provider on or off.
-                keys.replace(&params);
-                if let Some(host) = host {
-                    host.workspace.changed("plans");
-                }
-                return;
-            }
-            let Some(host) = host else { return };
-            match event.method.as_str() {
-                call::SETTINGS => {
-                    if let Ok(settings) = serde_json::from_value::<Settings>(params) {
-                        host.set_settings(settings).await;
-                    }
-                }
-                call::SECRETS => host.set_secrets(strings(params.get("texts"))),
-                call::PLANS_CHANGED => host.gateway.forget_models(&strings(params.get("providers"))),
-                _ => {}
-            }
+            take_in(&coming, &keys, &event.method, params).await;
         })
     }
 }

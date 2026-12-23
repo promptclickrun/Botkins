@@ -147,10 +147,7 @@ fn nothing_is_captured_or_started_after_the_last_request() {
 
 #[cfg(unix)]
 mod real_programs {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        path::{Path, PathBuf},
-    };
+    use std::path::{Path, PathBuf};
 
     use bk_simulators::system::{Programs, Run, SystemPrograms};
     use rustix::process::{Pid, test_kill_process};
@@ -159,8 +156,14 @@ mod real_programs {
 
     fn script(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("helper.sh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("a script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        // Written by a process of its own. While this one had it open for writing, a program that another test starts would have
+        // it open too for a moment, and Linux starts no file that is ("Text file busy").
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status();
+        assert!(written.expect("a shell").success());
         path
     }
 

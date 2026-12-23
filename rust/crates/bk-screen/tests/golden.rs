@@ -196,8 +196,14 @@ impl Tools {
 
     fn script(&self, name: &str, body: &str) {
         let path = self.dir.path().join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a process of its own. While this one had it open for writing, a program that another test starts would have
+        // it open too for a moment, and Linux starts no file that is ("Text file busy").
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status();
+        assert!(written.expect("a shell").success());
     }
 
     fn path(&self) -> PathBuf {

@@ -425,7 +425,12 @@ async fn xdotool_gets_each_command_and_the_display_it_must_use() {
     let injector = ready(injector_for("linux", &[folder.path()], &InputTools::default(), &env));
     let (one, two) = (display("1", 1920, 1080, true), display("2", 800, 600, false));
     let bounds = Bounds { x: 100, y: 50, width: 801, height: 601 };
-    injector.inject(job(&two, &[one.clone(), two.clone()], Some(bounds), vec![at(Pointer::Click, 0.5, 0.5), Event::Text("hi".into())], false)).await.unwrap();
+    let done = injector.inject(job(&two, &[one.clone(), two.clone()], Some(bounds), vec![at(Pointer::Click, 0.5, 0.5), Event::Text("hi".into())], false)).await;
+    if let Err(error) = done {
+        // The host says no more than that it failed: this is how the stand-in answers when it is started here.
+        let direct = std::process::Command::new(folder.at("xdotool")).arg("asked").output();
+        panic!("{error:?}\nthe stand-in by itself: {direct:?}\nits log: {:?}", folder.read("xdotool.log"));
+    }
     let commands = bk_screen::xdotool_commands(&[at(Pointer::Click, 0.5, 0.5), Event::Text("hi".into())], &bounds);
     let want: String = commands.iter().map(|command| format!(":9|/tmp/auth|{}\n", command.join(" "))).collect();
     assert_eq!(folder.read("xdotool.log"), want);

@@ -88,10 +88,22 @@ impl LinkHost {
     }
 
     /// Keeps a new team that `actor` ("owner" or a member's id) made.
-    pub fn set_team_as(&self, team: Value, actor: &str) -> Result<()> {
+    pub fn set_team_as(&self, mut team: Value, actor: &str) -> Result<()> {
+        // The log's line is kept with the change it tells of: no device is sent the one without the other.
+        let access = self.access_change(&team);
+        if let Some((before, next)) = &access {
+            record_changes(&mut team, before, next, actor);
+        }
         self.set_team_quiet(team)?;
-        self.team_changed_by(actor);
+        self.tell_team(access);
         Ok(())
+    }
+
+    /// What `team` gives people that differs from what was last looked at: before, and now.
+    fn access_change(&self, team: &Value) -> Option<(Value, Value)> {
+        let next = policy_state(team);
+        let before = self.team_memory.previous_access.lock().clone();
+        before.filter(|before| !same(before, &next)).map(|before| (before, next))
     }
 
     /// Changes what one person set for themselves (`views[person]`: their order of bots and chats, their
@@ -147,14 +159,20 @@ impl LinkHost {
 
     /// [`team_changed`](Self::team_changed) for a change `actor` made.
     pub fn team_changed_by(&self, actor: &str) {
-        let next = policy_state(&self.store.team());
-        let before = self.team_memory.previous_access.lock().clone();
-        if let Some(before) = before.filter(|before| !same(before, &next)) {
-            *self.team_memory.previous_access.lock() = Some(next.clone());
-            if let Err(error) = self.change_team(|team| record_changes(team, &before, &next, actor)) {
-                tracing::warn!("the team's log could not be kept: {error}");
-            }
-            self.emit(&LinkEvent::TeamAccess { before, after: next });
+        let access = self.access_change(&self.store.team());
+        if let Some((before, next)) = &access
+            && let Err(error) = self.change_team(|team| record_changes(team, before, next, actor))
+        {
+            tracing::warn!("the team's log could not be kept: {error}");
+        }
+        self.tell_team(access);
+    }
+
+    /// Tells everyone of a team that is kept, and of what it changed for people's access.
+    fn tell_team(&self, access: Option<(Value, Value)>) {
+        if let Some((before, after)) = access {
+            *self.team_memory.previous_access.lock() = Some(after.clone());
+            self.emit(&LinkEvent::TeamAccess { before, after });
         }
         self.bump_team_rev();
         self.share_team();

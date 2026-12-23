@@ -286,7 +286,7 @@ impl ProtonInstaller {
             () = cancel.cancelled() => Err(aborted()),
             () = tokio::time::sleep(Duration::from_secs(5 * 60)) => Err(aborted()),
         };
-        let _ = fs::remove_dir_all(&stage);
+        clear(&stage).await;
         result
     }
 
@@ -348,6 +348,18 @@ fn make_stage(dir: &Path) -> std::io::Result<PathBuf> {
     bk_base::os::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&stage)?;
     Ok(stage)
+}
+
+/// Removes the folder of an install that ended, and all of it: a write that was under way when the work was dropped ends on
+/// a thread of its own, and can still put a file in the folder while it is removed.
+async fn clear(stage: &Path) {
+    for _ in 0..200 {
+        let _ = fs::remove_dir_all(stage);
+        if !stage.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
