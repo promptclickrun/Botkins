@@ -46,6 +46,12 @@ fn open(dir: &std::path::Path) -> Arc<Workspace> {
     ws
 }
 
+/// Ends the workspace as the host does: what was changed is in the database before it is opened again.
+fn close(ws: Arc<Workspace>) {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(ws.store().stop()).expect("saved");
+}
+
 fn draft(id: &str, patch: Value) -> Value {
     let mut base = json!({"op": "save", "id": id, "revision": 0, "title": "Private draft", "sharedWith": [], "remindAt": null});
     for (key, value) in patch.as_object().into_iter().flatten() {
@@ -69,7 +75,7 @@ fn a_private_list_survives_a_restart_and_is_not_another_persons() {
     let ws = open(dir.path());
     let saved = items(&todos.call(&ws, &draft(A, json!({})), "owner").expect("saved"));
     assert_eq!(saved, vec![json!({"id": A, "title": "Private draft", "sharedWith": [], "remindAt": null, "revision": 1, "done": false})]);
-    drop(ws);
+    close(ws);
     let ws = open(dir.path());
     assert_eq!(items(&todos.call(&ws, &json!({"op": "list"}), "owner").expect("listed")), saved);
     // A person with no role has no list at all.
@@ -95,7 +101,7 @@ fn only_an_assignment_makes_a_task_once_across_retries() {
     let assign = draft(A, json!({"revision": row.at("revision"), "sharedWith": [], "assignTo": "patch"}));
     let assigned = items(&todos.call(&ws, &assign, "owner").expect("assigned")).remove(0);
     assert_eq!(assigned.text("taskId"), Some("task-1"));
-    drop(ws);
+    close(ws);
     let ws = open(dir.path());
     // A reply that was lost: the same call again answers the same, and makes no second task.
     let replay = items(&todos.call(&ws, &assign, "owner").expect("replayed")).remove(0);

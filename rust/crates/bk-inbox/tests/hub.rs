@@ -286,6 +286,7 @@ async fn a_restart_goes_on_with_what_waited() {
         listener.close().await;
     }
     let Scene { ws, _dir, .. } = scene;
+    ws.store().stop().await.expect("saved");
     drop(ws);
     let again = Scene::open(_dir).await;
     assert!(again.hub.delivery.enabled());
