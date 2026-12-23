@@ -329,7 +329,8 @@ export function applyHostSettingsSync(state: ReturnType<typeof useApp.getState>)
       if (switches.updates !== undefined) diff.updates = switches.updates;
       if (switches.showThinking !== undefined) diff.showThinking = switches.showThinking;
       if (switches.tools !== undefined) diff.tools = switches.tools;
-      if (clean.completionPosition !== undefined && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
+      // A computer from before the default changed may hold "latest" that nobody chose: it doesn't count.
+      if ((clean.completionPosition === "beginning" || clean.completionPicked) && cur.completionPosition !== clean.completionPosition) diff.completionPosition = clean.completionPosition;
       if (clean.botTap !== undefined && cur.botTap !== clean.botTap) diff.botTap = clean.botTap;
       if (clean.busyDelivery !== undefined && cur.busyDelivery !== clean.busyDelivery) diff.busyDelivery = clean.busyDelivery;
       if (typeof clean.markdown === "boolean" && cur.markdown !== clean.markdown) diff.markdown = clean.markdown;

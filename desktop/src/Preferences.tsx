@@ -989,12 +989,12 @@ export function ChatDisplaySettings({
         )}
       </Row>
       <Row label="Position after response completes">
-        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
+        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "beginning"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";
-          syncDisplay({ completionPosition }, { completionPosition });
+          syncDisplay({ completionPosition, completionPicked: true }, { completionPosition });
         }}>
-          <option value="latest">Keep at latest content</option>
           <option value="beginning">Show beginning of completed response</option>
+          <option value="latest">Keep at latest content</option>
         </select>}
       </Row>
       <Row label="Default project">

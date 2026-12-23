@@ -2386,6 +2386,8 @@ export type Preferences = {
     tools?: boolean;
     foldFinishedSteps?: boolean;
     completionPosition?: "latest" | "beginning";
+    /** Someone chose the position; without it, "latest" was only the old default. */
+    completionPicked?: boolean;
     botTap?: "main" | "latest" | "new";
     busyDelivery?: "steer" | "queue" | "interrupt";
     richCards?: boolean;

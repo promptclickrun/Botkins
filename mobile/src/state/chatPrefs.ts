@@ -44,6 +44,8 @@ export type ChatPrefs = {
   usageLineShows: "tokens" | "cost";
   /** Where a chat lands once a reply has finished: at its end (latest) or its beginning (src/features/chat/completion.ts). */
   completionPosition: CompletionPosition;
+  /** The position was chosen: only then does "latest" stand against the default. */
+  completionPicked?: boolean;
   /** What selecting a bot on Home opens: Main chat, its latest chat, or a new one each time (src/features/chat/habits.ts). */
   botTap: BotTap;
   /** A host-qualified project on this phone only, never a raw project ID. */
@@ -95,7 +97,7 @@ export const chatPrefDefaults: ChatPrefs = {
   usageLine: false,
   showModelUsed: false,
   usageLineShows: "cost",
-  completionPosition: "latest",
+  completionPosition: "beginning",
   botTap: "main",
   defaultProject: null,
   inboxPinView: "half",
@@ -135,7 +137,7 @@ export function loadChatPrefs(): Promise<void> {
           showThinking: switches.showThinking,
           tools: switches.tools,
           showModelUsed: read.showModelUsed === true,
-          completionPosition: completionPositionOf(read.completionPosition),
+          completionPosition: completionPositionOf(read.completionPosition, read.completionPicked),
           botTap: botTapOf(read.botTap),
           defaultProject: read.defaultProject && isScopedId(read.defaultProject) ? read.defaultProject : null,
           inboxPinView: read.inboxPinView === "full" ? "full" : "half",
@@ -166,7 +168,11 @@ const writes = preferenceWrites(useChatPrefs, value => keep(KEY, JSON.stringify(
 });
 
 export function setChatPrefs(given: Partial<ChatPrefs>, edit?: PreferenceEdit<ChatPrefs>) {
-  const patch = "readAloud" in given && !("readAloudPicked" in given) ? { ...given, readAloudPicked: true } : given;
+  const patch = {
+    ...given,
+    ...("readAloud" in given && !("readAloudPicked" in given) && { readAloudPicked: true }),
+    ...("completionPosition" in given && { completionPicked: true }),
+  };
   writes.write(patch, edit, loadChatPrefs());
 }
 

@@ -238,7 +238,8 @@ function App() {
       thinking: incoming.thinking,
       thinkingPicked: true,
       foldFinishedSteps: incoming.foldFinishedSteps,
-      completionPosition: incoming.completionPosition,
+      // A computer from before the default changed may hold "latest" that nobody chose: it doesn't count.
+      ...((incoming.completionPosition === "beginning" || incoming.completionPicked) && { completionPosition: incoming.completionPosition, completionPicked: incoming.completionPicked }),
       botTap: incoming.botTap,
       busyDelivery: incoming.busyDelivery,
     };

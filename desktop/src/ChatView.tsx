@@ -979,12 +979,8 @@ function ChatViewBody({
     followState.current = next;
     setAway(next.mode !== "following");
   }, []);
-  const clearBeginning = () => {
-    readingBeginning.current = false;
-    scroller.current?.style.removeProperty("--reply-scroll-room");
-  };
   const toBottom = useCallback(() => {
-    clearBeginning();
+    readingBeginning.current = false;
     const el = scroller.current;
     // A window that slid toward older rows goes back to the newest; the snap follows once they are drawn.
     if (hasNewer.current) {
@@ -998,7 +994,7 @@ function ChatViewBody({
   const glideToBottom = () => {
     const el = scroller.current;
     if (!el) return;
-    clearBeginning();
+    readingBeginning.current = false;
     if (hasNewer.current) {
       // The newest rows are not drawn: draw them, then land at the end at once.
       releasePin();
@@ -1264,15 +1260,15 @@ function ChatViewBody({
       const row = document.getElementById(`message-${chat.id}-${replyIndex}`);
       if (!el || !row || !el.contains(row)) return;
       if (!completions.take(chat.id, { visible: !document.hidden && document.hasFocus(), rendered: pendingRun })) return;
+      const style = getComputedStyle(el);
+      // A reply that already fits on screen from where the chat rests doesn't move.
+      const column = row.closest(".chat-column")!;
+      if (column.getBoundingClientRect().bottom - row.getBoundingClientRect().top <= el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) return;
       chaser.cancel();
       setFollowState({ mode: "released", atEnd: false });
       readingBeginning.current = true;
       // The reply rests below the faded top edge, where the first message rests.
-      const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop);
-      // Even a one-line reply needs enough space below it to align with the top edge.
-      const column = row.closest(".chat-column")!;
-      const missing = Math.max(0, Math.ceil(el.clientHeight - (column.getBoundingClientRect().bottom - row.getBoundingClientRect().top)));
-      el.style.setProperty("--reply-scroll-room", missing + "px");
+      const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(style.paddingTop);
       el.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     };
     showBeginning();

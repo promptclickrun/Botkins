@@ -319,6 +319,28 @@ test("mobile loadChatPrefs defaults new users to all three switches on and migra
   assert.deepEqual([full.work, full.updates, full.showThinking, full.tools], ["full", false, true, true]);
 });
 
+test("an old saved chat record takes the new completion position, and a chosen one is kept", async () => {
+  const loadWith = async (saved: Record<string, unknown> | null) => {
+    const kept: Record<string, unknown>[] = [];
+    const mod = phoneModule("../src/state/chatPrefs", {
+      "react-native": { Platform: { OS: "ios" } },
+      "@/state/keep": { readKept: async () => (saved ? JSON.stringify(saved) : null), keep: async (_key: string, value: string) => { kept.push(JSON.parse(value)); } },
+    }) as typeof import("../src/state/chatPrefs");
+    await mod.loadChatPrefs();
+    return { mod, kept, position: () => mod.useChatPrefs.getState().completionPosition };
+  };
+  assert.equal((await loadWith(null)).position(), "beginning");
+  // The whole record was written, so this "latest" is the old default.
+  const old = await loadWith({ work: "lines", completionPosition: "latest" });
+  assert.equal(old.position(), "beginning");
+  assert.equal((await loadWith({ completionPosition: "beginning" })).position(), "beginning");
+  assert.equal((await loadWith({ completionPosition: "latest", completionPicked: true })).position(), "latest");
+  // A choice made now is marked, and survives the next start.
+  old.mod.setChatPrefs({ completionPosition: "latest" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await loadWith(old.kept.at(-1)!)).position(), "latest");
+});
+
 test("mobile ensureFaces downloads missing faces once and works offline afterward", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "botkins-mobile-ensure-"));
   t.after(() => {

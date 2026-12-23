@@ -12,6 +12,8 @@ export type SyncedChatDisplay = {
   updates: boolean;
   foldFinishedSteps: boolean;
   completionPosition: "latest" | "beginning";
+  /** Someone chose the position; without it, "latest" was only the old default. */
+  completionPicked?: boolean;
   botTap: "main" | "latest" | "new";
   busyDelivery: "steer" | "queue" | "interrupt";
   richCards: boolean;
@@ -44,6 +46,7 @@ export const DEFAULT_CHAT_DISPLAY: Readonly<SyncedChatDisplay>;
 
 export function chatDisplayField(value?: Record<string, unknown> | null, current?: Partial<SyncedChatDisplay>): SyncedChatDisplay;
 export function cleanChatDisplay(value: unknown): Partial<SyncedChatDisplay> | null;
+export function chosenChatDisplay<T>(record: T): T;
 export function carouselOrderField(value?: unknown): string[];
 export function cleanCarouselOrder(value: unknown): string[];
 export function chatChipOrderField(value?: unknown): string[];

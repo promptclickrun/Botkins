@@ -21,6 +21,8 @@ This is what a client of a Botkins computer builds against: the phone app, and a
 
 A host serves many clients at once. Each client has its own credential. Pairing a new client, or removing one, changes nothing for the others.
 
+`settings.chatDisplay.completionPosition` is `"beginning"` (the default) or `"latest"`. A host that records `completionPosition` from a patch also sets `completionPicked: true`, from older clients too. Records are saved whole, so a `"latest"` without `completionPicked` was the old default: a host drops it when it next reads or merges the record, and a client ignores it. Additive; no capability.
+
 `settings.chatDisplay.realtimeReactions` defaults to true. When false, the host holds reactions for the next regular turn. In `reactToMessage`, an empty emoji clears the caller's reaction. Repeating a set or clear leaves the message unchanged. Older hosts reject the clear operation.
 
 Send an optional fifth argument `writeId` as `<client-session UUID>:<positive sequence number>`. Increment the sequence for each new choice and reuse the same ID on retry. The host remembers the highest sequence per message, actor and client session even after removal. Older clients without IDs retain arrival ordering.
