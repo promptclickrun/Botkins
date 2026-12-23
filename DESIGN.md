@@ -226,7 +226,7 @@ A person should see at a glance where they are, what is set and what they can do
 - **Name a screen once.** The title says what the page is. The first group doesn't repeat it, and no sentence introduces it.
 - **A row is a name and its value.** Add one short help line only for a cost, a privacy effect, a loss, what will run on the computer, or a name that can't say what it does. Say what an unset row follows in its value (**Team default**, **Same as Settings**), not in a sentence.
 - **Give each setting one home.** Link to it by name from elsewhere. Don't offer it twice.
-- **Everyday first.** Put what most people change in sight. Fold expert, rare and diagnostic controls into one `More` at the end of the page ([SettingsRows](desktop/src/SettingsRows.tsx)), closed until asked. A search for a folded setting opens the fold and goes to it.
+- **Everyday first.** Put what most people change in sight. Fold expert, rare and diagnostic controls into one `More` at the end of the page ([desktop](desktop/src/SettingsRows.tsx), [phone](mobile/src/ui/More.tsx)), closed until asked. A search for a folded setting opens the fold and goes to it.
 - **Keep empty quiet.** An empty list is one line and the button that adds the first item. Hide a section that can't hold anything yet.
 - **Order menus by use.** Put what people do most first, related items together and the destructive item last. Fold a long tail under **More**.
 - **Never quiet a problem.** Failures, blocked work, an offline computer and anything waiting for the person stay in sight, outside every fold.
@@ -266,7 +266,7 @@ Work opens in [one pane beside the chat](desktop/src/desk/workPane.ts) when the 
 ### Phone, tablet and Watch
 
 - **Phone** has the same Home and menu, with no tab bar or drawer. Back always leads to Home.
-- **Settings** opens from the gear. Start with the computer summary and a route to Computers › Update all. Keep searchable groups for You, Bots, Connections and This phone, followed by Usage, Experimental, Send feedback and About.
+- **Settings** opens from the gear with a search field and the computer it changes. Below are the same four groups as the desktop's side list, in the same order: Intelligence, You, Bots and people, System. Pages that only the phone has, such as Apple Watch, sit in the group they belong to.
 - **Wide and folding devices** use `useShape()`, side safe areas and two panes from 640pt. Keep actions clear of the hinge in book and laptop poses.
 - **Watch** keeps the same bot identity, state and action words. Lead with the one decision or update that fits at a glance.
 
