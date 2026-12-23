@@ -200,7 +200,8 @@ function Groups({ bot }: { bot: Bot }) {
       onPress={() => (kind === "goal" && workspaces ? openGoal(one.id) : router.push(botHref(bot.id, kind, one.id)))} />
   ));
   const peek: Record<Exclude<BotView, "edit">, () => ReactNode> = {
-    updates: () => <FaceAttention bot={bot} />,
+    // It lays out its own rows, so the section's move out to the edge is taken back.
+    updates: () => <View style={{ marginHorizontal: space.lg }}><FaceAttention bot={bot} /></View>,
     feed: () => card("feed"),
     idea: () => card("idea"),
     goal: () => card("goal"),
