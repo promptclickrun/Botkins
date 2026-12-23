@@ -1541,18 +1541,18 @@ test("one address can hold only so many connections, and failed pairing tries ar
 
 test("a look may carry eyes and its own four colors, and nothing else", async () => {
   const { cleanLook } = await import("../link-host/store.mjs");
-  assert.deepEqual(cleanLook({ head: "sprig", palette: "honey" }), { head: "sprig", palette: "honey" });
-  assert.deepEqual(cleanLook({ head: "sprig", palette: "honey", eyes: "oval" }), { head: "sprig", palette: "honey" }, "the default eyes are not saved");
-  assert.deepEqual(cleanLook({ head: "sprig", palette: "honey", eyes: "wink", extra: 1 }), { head: "sprig", palette: "honey", eyes: "wink" });
-  assert.deepEqual(cleanLook({ head: "sprig", palette: "custom", colors: ["#AA0011", "#00bb22", "#ffffff", "#000000"] }), { head: "sprig", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff", "#000000"] });
+  assert.deepEqual(cleanLook({ head: "clover", palette: "honey" }), { head: "clover", palette: "honey" });
+  assert.deepEqual(cleanLook({ head: "clover", palette: "honey", eyes: "oval" }), { head: "clover", palette: "honey" }, "the default eyes are not saved");
+  assert.deepEqual(cleanLook({ head: "clover", palette: "honey", eyes: "wink", extra: 1 }), { head: "clover", palette: "honey", eyes: "wink" });
+  assert.deepEqual(cleanLook({ head: "clover", palette: "custom", colors: ["#AA0011", "#00bb22", "#ffffff", "#000000"] }), { head: "clover", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff", "#000000"] });
   // Colors belong to "custom" only, and "custom" must have all four.
-  assert.deepEqual(cleanLook({ head: "sprig", palette: "fern", colors: ["#aa0011", "#00bb22", "#ffffff", "#000000"] }), { head: "sprig", palette: "fern" });
+  assert.deepEqual(cleanLook({ head: "clover", palette: "fern", colors: ["#aa0011", "#00bb22", "#ffffff", "#000000"] }), { head: "clover", palette: "fern" });
   for (const bad of [
-    { head: "sprig", palette: "custom" },
-    { head: "sprig", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff"] },
-    { head: "sprig", palette: "custom", colors: ["red", "#00bb22", "#ffffff", "#000000"] },
-    { head: "sprig", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff", "url(x)"] },
-    { head: "sprig", palette: "honey", eyes: "laser" },
+    { head: "clover", palette: "custom" },
+    { head: "clover", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff"] },
+    { head: "clover", palette: "custom", colors: ["red", "#00bb22", "#ffffff", "#000000"] },
+    { head: "clover", palette: "custom", colors: ["#aa0011", "#00bb22", "#ffffff", "url(x)"] },
+    { head: "clover", palette: "honey", eyes: "laser" },
     { head: "../x", palette: "honey" },
   ])
     assert.throws(() => cleanLook(bad), /can't be saved/, JSON.stringify(bad));

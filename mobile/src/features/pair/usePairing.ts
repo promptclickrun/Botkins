@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { LinkError } from "@/link/client";
 import type { PairTarget } from "@/link/pairing";
 import { pairWith } from "@/state/link";
-import { startPath, usePrefs } from "@/state/prefs";
+import { FACE_HOME } from "@/features/face/navigation";
 import { askPersonName } from "./askName";
 import { showToast } from "@/state/store";
 import { haptic } from "@/ui";
@@ -52,7 +52,7 @@ export function usePairing() {
       attempt.navigating = true;
       haptic.success();
       showToast("Paired with " + pairing.name, "success");
-      await afterConnection(startPath(usePrefs.getState()));
+      await afterConnection(FACE_HOME);
       if (!signal.aborted) phase.current = "left";
       return true;
     } catch (reason) {

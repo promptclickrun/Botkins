@@ -9,7 +9,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, goHome, home, openPlace } from "./welcome-helper.mjs";
 import { readPersistedWorkspace, readPersistedWorkspaceText, seedApp } from "./starter.mjs";
 import { oauthMcpServer } from "./oauth-server.mjs";
 
@@ -79,7 +79,7 @@ try {
   await atHome(page);
   await size(1190, 830);
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   const openSettingsPage = async (name, dialog = settings) => {
     const search = dialog.getByRole("searchbox", { name: "Search settings" });
@@ -487,12 +487,15 @@ try {
   await shot("teamwork");
   console.log("Teamwork: main switch off and on; Scout left out.");
 
-  // 8. Pip's Apps & Skills, on Pip's page: switch a skill and a server off for Pip only.
+  // 8. Pip's Capabilities, on Pip's page: switch a skill and a server off for Pip only.
   await settings.getByRole("button", { name: "Close dialog" }).click();
   await expect(settings).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-bot", { detail: "pip" })));
-  const panel = page.locator(".bot-settings-panel");
-  await panel.getByRole("button", { name: /Apps & Skills/ }).click();
+  const pip = page.getByRole("region", { name: "Pip", exact: true });
+  const edit = page.getByRole("region", { name: "Edit bot", exact: true });
+  await pip.getByRole("button", { name: "Edit bot", exact: true }).click();
+  await edit.getByRole("button", { name: /^Capabilities/ }).click();
+  let panel = page.getByRole("region", { name: "Capabilities", exact: true });
   await panel.getByRole("switch", { name: "Skill solo-skill" }).click();
   await expect.poll(async () => (await snap()).bots.find((b) => b.id === "pip").skillsOff).toEqual(["solo-skill"]);
   const github = (await snap()).mcpServers.find((s) => s.name === "github");
@@ -504,8 +507,9 @@ try {
   console.log("Pip leaves out solo-skill and github; other bots keep them.");
 
   // 9. Pip's Memory, on Pip's page: type, Save, check, Clear.
-  await panel.getByRole("button", { name: "Settings", exact: true }).click();
-  await panel.getByRole("button", { name: /^Memory/ }).click();
+  await panel.getByRole("button", { name: "Back to Edit bot" }).click();
+  await edit.getByRole("button", { name: /^Memory/ }).click();
+  panel = page.getByRole("region", { name: "Memory", exact: true });
   const memory = panel.getByRole("textbox", { name: "Pip's memory" });
   await expect(memory).toBeEnabled();
   await memory.fill("Prefers short answers.\nWorks in Pacific time.");
@@ -521,15 +525,15 @@ try {
   console.log("Pip's memory saved and cleared on Pip's page.");
 
   // 10. An older "open Memory" (Settings' Memory tab) lands on the bot page's Memory.
-  await page.locator(".profile-back").click();
+  await goHome(page);
   await expect(panel).toHaveCount(0);
   await page.evaluate(() => window.botkins.setBotMemory("pip", "Likes tea.\nShips on Fridays."));
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Memory", botId: "pip" } })));
-  await expect(page.locator(".bot-settings-panel").getByRole("textbox", { name: "Pip's memory" })).toHaveValue(/^Likes tea.\nShips on Fridays.\n?$/);
+  await expect(panel.getByRole("textbox", { name: "Pip's memory" })).toHaveValue(/^Likes tea.\nShips on Fridays.\n?$/);
   console.log("Memory opens on Pip's page.");
-  await page.locator(".profile-back").click();
+  await goHome(page);
   await expect(panel).toHaveCount(0);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
 
   // 11. Screenshots at the minimum window size.
   if (shots) {
@@ -560,7 +564,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await atHome(page);
   await size(1190, 830);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const again = page.getByRole("dialog", { name: "Settings" });
   await openSettingsPage("Credential Vault", again);
   await expect(again.getByRole("alert").filter({ hasText: "The file that holds your credentials can't be read." })).toBeVisible();

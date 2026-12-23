@@ -1,9 +1,10 @@
 // One row of the chat: a person's bubble, a bot's reply on the canvas, its work line, cards and suggested replies,
 // and the line for a turn that ended without finishing. Which rows there are, in which order, is turn.ts.
+import { openActivity } from "@/features/face/layout/beside";
 import { routedLabel } from "@/features/projects/coordinator";
 import { routerLabel } from "@/features/models/modelRouter";
 import { ChatDivider, TurnTag } from "./TurnRoute";
-import { isModelSwitch, modelSwitchLine, modelSwitchSpoken } from "./modelSwitch";
+import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./modelSwitch";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { BookOpen, Check, CheckSquare, ChevronDown, ChevronRight, CircleAlert, RotateCcw, CirclePause, CornerDownRight, ExternalLink, FileText, FolderKanban, Layers, Sparkles, Square, TimerOff, Volume2 } from "lucide-react-native";
@@ -233,7 +234,7 @@ function DoubleTap({ id, children }: { id: string; children: ReactNode }) {
 
 function activityFor(chatId: string, run?: Run) {
   const summary = run && runActivityMenuSummary(run);
-  return run && summary ? { ...summary, run: () => router.push({ pathname: "/chat/activity", params: { chatId, runId: run.id } }) } : undefined;
+  return run && summary ? { ...summary, run: () => openActivity(chatId, run.id) } : undefined;
 }
 
 /** Keep both wrappers mounted while the final message supplies its copy, save and activity actions. */
@@ -346,13 +347,13 @@ function Reactions({ message }: { message: Message }) {
  * timestamps on, the time is already there, so only the reply swipe is left; with no reply either,
  * the bubble is drawn as it is.
  */
-function SwipeRow({ id, message, actions, timestamps, children }: { /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
+function SwipeRow({ id, message, actions, timestamps, turn, children }: { /** A bot's words, not a bubble or a card. */ turn?: boolean; /** The row's own name in the list: the swipe moves the row a touch began on. */ id: string; message: Message; actions?: MessageActions; timestamps: boolean; children: ReactNode }) {
   const format = useContext(MessageTimestamp);
   const onReply = actions?.onReply && message.text?.trim() ? () => actions.onReply?.(message.text) : undefined;
   const time = timestamps ? undefined : message.time;
-  if (!onReply && !time) return <>{children}</>;
+  if (!onReply && !time && !turn) return <>{children}</>;
   return (
-    <SwipeTarget id={id} onReply={onReply} time={time} format={format}>
+    <SwipeTarget id={id} onReply={onReply} time={time} format={format} turn={turn}>
       {children}
     </SwipeTarget>
   );
@@ -804,7 +805,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
     );
   }
   // A model switch: "<previous> → <selected>" as a divider, where it happened.
-  if (isModelSwitch(message)) return <ChatDivider text={modelSwitchLine(message)} spoken={modelSwitchSpoken(message)} />;
+  if (isModelSwitch(message)) return <ChatDivider text={modelSwitchLine(message)} note={modelSwitchNote(message)} spoken={modelSwitchSpoken(message)} />;
   if (message.role === "command") {
     const hasSurfaces = !!message.a2uiSurfaces?.length;
     return (
@@ -849,7 +850,7 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
       ) : message.voiceCaption ? (
         <Reply message={{ ...message, text: message.voiceCaption }} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} />
       ) : message.textFromCards && (message.a2uiSurfaces?.length || run?.cards?.length) ? null : (
-        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard}>
+        <SwipeRow id={item.key} message={message} actions={actions} timestamps={timestamps || !!taskCard} turn={!taskCard && !!message.text.trim()}>
           <Reply message={message} index={item.index} id={chatId + ":" + item.key} botId={speaker} bot={speakerBot} title={exportTitle} markdown={markdown} actions={actions} activity={activityAction} paths={links.paths} parts={taskCard ? undefined : links.parts} taskCard={taskCard} />
         </SwipeRow>
       )}
@@ -929,7 +930,8 @@ export function KeptNote({ line }: { line: string }) {
  */
 export function EndedNote({ run, ending, retry, lined = false }: { run: Run; ending: Ending; retry: boolean; lined?: boolean }) {
   const { colors } = useTheme();
-  const line = lined ? ending.detail : ending.label + " · " + ending.detail;
+  // The line above says "Stopped" or "Needs attention"; only these two add to that.
+  const line = lined && ending.kind !== "timed-out" && ending.kind !== "interrupted" ? ending.detail : ending.label + " · " + ending.detail;
   const tone = ending.kind === "failed" || ending.kind === "timed-out" ? colors.danger : colors.muted;
   const Icon = ending.kind === "timed-out" ? TimerOff : ending.kind === "stopped" ? CirclePause : CircleAlert;
   return (

@@ -69,8 +69,8 @@ export function compactInsets({ leading, trailing }: { leading: number; trailing
 /** The pill and its controls: regular, or large beside an iPad's wider layout or with Large controls. */
 export function composerChrome(large: boolean) {
   return large
-    ? { large, radius: 31, paddingVertical: 9, slot: 62, circle: 44, icon: 20, plusIcon: 26, modelIcon: 20, chevron: 12 }
-    : { large, radius: 27, paddingVertical: 2, slot: ROW, circle: 30, icon: 16, plusIcon: 20, modelIcon: 16, chevron: 10 };
+    ? { large, radius: 31, paddingVertical: 9, slot: 62, circle: 44, icon: 20, plusIcon: 26 }
+    : { large, radius: 27, paddingVertical: 2, slot: ROW, circle: 30, icon: 16, plusIcon: 20 };
 }
 
 /**

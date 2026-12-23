@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, skipWelcome, home } from "./welcome-helper.mjs";
+import { atHome, skipWelcome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-plugin-ui-"));
@@ -55,13 +55,12 @@ let page;
 const errors = [];
 const settings = () => page.getByRole("dialog", { name: "Settings" });
 async function openMarketplace() {
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const dialog = settings();
   await dialog.getByRole("tab", { name: "Apps & skills" }).click();
   await dialog.getByRole("button", { name: /^Marketplace/ }).click();
   await dialog.getByRole("tablist", { name: "Marketplace" }).waitFor();
-  await dialog.getByRole("button", { name: /^More categories/ }).click();
-  await page.getByRole("menuitemradio", { name: "Plugins", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Plugins", exact: true }).click();
   return dialog;
 }
 async function snapshot() { return page.evaluate(() => window.botkins.snapshot()); }

@@ -63,8 +63,6 @@ for (const name of [
   "avatars.read",
   "renderGeneratedFace",
   "snapshot",
-  "inboxWeatherPermission",
-  "inboxWeatherArea",
   "pickPluginFolder",
   "plugins.marketplaces",
   "plugins.addMarketplace",
@@ -124,6 +122,7 @@ for (const name of [
   "composio.removeAccount",
   "composio.cardOpen",
   "composio.cardCheck",
+  "composio.cardDismiss",
   "mcpApps.view",
   "mcpApps.callTool",
   "mcpApps.readResource",
@@ -307,7 +306,25 @@ for (const name of [
   "projectArtifacts",
   "projectNotebook",
   "saveProjectNote",
+  "channelWork.repositories",
+  "channelWork.grow",
+  "channelWork.update",
+  "channelWork.saveGoal",
+  "channelWork.removeGoal",
+  "channelWork.saveBrief",
+  "channelWork.history",
+  "channelWork.restore",
+  "channelWork.attachRepo",
+  "channelWork.detachRepo",
+  "channelWork.syncRepo",
+  "channelWork.resolveConflict",
   "resolveProjectNote",
+  "guestLinks",
+  "createGuestLink",
+  "updateGuestLink",
+  "renewGuestLink",
+  "turnOffGuestLink",
+  "previewGuests",
   "addTodo",
   "updateTodo",
   "deleteTodo",
@@ -660,6 +677,8 @@ for (const name of [
   "checkAppUpdate",
   "installAppUpdate",
   "setAppUpdateAuto",
+  "setAppUpdatePreview",
+  "goBackAppUpdate",
   "openAppRelease",
   "phoneLink",
   "setPhoneLink",
@@ -730,6 +749,8 @@ for (const name of [
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  "computerAccess",
+  "requestComputerAccess",
   "holdDictateStatus",
   "holdDictateRequestPermission",
   "holdDictateOpenPermissionSettings",
@@ -780,6 +801,12 @@ api.onOpenSettings = (fn) => {
   const listener = (_, tab) => fn(tab);
   ipcRenderer.on("open-settings", listener);
   return () => ipcRenderer.removeListener("open-settings", listener);
+};
+// A notification about something without a chat: a flow that waits, a goal's letter, the to-dos.
+api.onOpenItem = (fn) => {
+  const listener = (_, item) => fn(item);
+  ipcRenderer.on("open-item", listener);
+  return () => ipcRenderer.removeListener("open-item", listener);
 };
 api.onTeamJoin = (fn) => {
   const listener = (_, url) => fn(url);

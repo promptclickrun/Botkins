@@ -210,7 +210,9 @@ test("native back stays edge-only around horizontal content and honors Reduce Mo
   for (const horizontalRoute of [
     "chat/[id]",
     "main",
-    "place/[id]",
+    "chats",
+    "channels",
+    "spaces",
     "workflow/[id]",
     "projects/[id]/chats",
     "settings/channels/who",
@@ -295,21 +297,17 @@ test("iPhone Duo: the edge zones reach past the side rail, on its side only", ()
   assert.equal(screenSwipeOptions("settings/index", { reduceMotion: false, isIOS: true, leadingRail: 84 }).gestureResponseDistance, undefined, "a full-screen swipe needs no strip");
 });
 
-test("forward history records pops, navigates forward, clears on new navigation or tab switch, and never revives deleted items", () => {
-  const tabs = (activeTab = "index"): NavStackSnapshot => ({
-    routes: [{ key: "tabs-1", name: "(tabs)" }],
-    activeTab,
-  });
+test("forward history records pops, navigates forward, clears on new navigation or another place, and never revives deleted items", () => {
+  const home: NavStackSnapshot = { routes: [{ key: "home-1", name: "face" }] };
   const push = (
     base: NavStackSnapshot,
     route: { key: string; name: string; params?: Record<string, unknown> },
   ): NavStackSnapshot => ({
     routes: [...base.routes, route],
-    activeTab: base.activeTab,
   });
 
   let state = initialForwardHistoryState();
-  const s0 = tabs("chats");
+  const s0 = push(home, { key: "chats-1", name: "chats" });
   const s1 = push(s0, { key: "chat-a", name: "chat/[id]", params: { id: "c1" } });
   const s2 = push(s1, { key: "bot-a", name: "bot/[id]/index", params: { id: "b1" } });
 
@@ -324,15 +322,14 @@ test("forward history records pops, navigates forward, clears on new navigation 
   assert.equal(state.stack[0]?.href, "/bot/b1");
   assert.deepEqual(state.stack[0]?.entity, { kind: "bot", id: "b1" });
 
-  // Back from chat -> tabs pushes chat on top of forward stack.
+  // Back from chat -> Threads pushes chat on top of forward stack.
   state = reduceForwardHistory(state, s0);
   assert.equal(state.stack.length, 2);
   assert.equal(state.stack[1]?.href, "/chat/c1");
   assert.deepEqual(state.stack[1]?.entity, { kind: "chat", id: "c1" });
 
-  // Opening and closing a drawer or sheet does NOT clear or pollute forward history.
-  const sDrawer = push(s0, { key: "drawer-1", name: "drawer" });
-  state = reduceForwardHistory(state, sDrawer);
+  // Opening and closing a sheet does NOT clear or pollute forward history.
+  state = reduceForwardHistory(state, push(s0, { key: "search-1", name: "search" }));
   assert.equal(state.stack.length, 2);
   state = reduceForwardHistory(state, s0);
   assert.equal(state.stack.length, 2);
@@ -351,10 +348,10 @@ test("forward history records pops, navigates forward, clears on new navigation 
   );
   assert.equal(state.stack.length, 0);
 
-  // Tab switch clears forward history.
+  // Another place from the menu clears forward history.
   state = reduceForwardHistory(state, s0);
   assert.equal(state.stack.length, 2);
-  state = reduceForwardHistory(state, tabs("work"));
+  state = reduceForwardHistory(state, push(home, { key: "work-1", name: "work/index" }));
   assert.equal(state.stack.length, 0);
 
   // Deleted items are skipped and never revived.
@@ -370,141 +367,47 @@ test("forward history records pops, navigates forward, clears on new navigation 
   assert.equal(allDeleted.entry, null);
   assert.equal(allDeleted.remaining.length, 0);
 
-  // Sheets, modals, drawer, and open/* redirects never enter forward history.
-  for (const excluded of ["drawer", "chat/pane", "chat/message", "search", "pair/scan", "open/chat/[id]"]) {
+  // Home, sheets, modals, and open/* redirects never enter forward history.
+  for (const excluded of ["face", "chat/pane", "chat/message", "search", "pair/scan", "open/chat/[id]"]) {
     assert.equal(isNonForwardableRoute(excluded), true);
     assert.equal(routeToForwardEntry({ name: excluded, params: { id: "1" } }), null);
   }
 });
 
 test("Inbox chat sheets preserve the existing forward entry on push and pop, while regular chats are recorded", () => {
-  const tabs = { key: "root", name: "(tabs)" };
+  const home = { key: "root", name: "face" };
   const chat = { key: "c", name: "chat/[id]", params: { id: "prev" } };
   const sheet = { key: "s", name: "chat/[id]", params: { id: "a", sheet: "1", at: "7" } };
-  const root = { routes: [tabs] };
-  let history = reduceForwardHistory(initialForwardHistoryState(), { routes: [tabs, chat] });
+  const root = { routes: [home] };
+  let history = reduceForwardHistory(initialForwardHistoryState(), { routes: [home, chat] });
   history = reduceForwardHistory(history, root);
   assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
-  history = reduceForwardHistory(history, { routes: [tabs, sheet] });
+  history = reduceForwardHistory(history, { routes: [home, sheet] });
   assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
   history = reduceForwardHistory(history, root);
   assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/prev"]);
   assert.equal(routeToForwardEntry(sheet), null);
   assert.equal(isNonForwardableRoute(chat.name, { sheet: "0" }), false);
   assert.equal(isNonForwardableRoute("projects/[id]/index", { sheet: "1" }), false);
-  assert.equal(reduceForwardHistory(history, { routes: [tabs, chat] }).stack.length, 0);
+  assert.equal(reduceForwardHistory(history, { routes: [home, chat] }).stack.length, 0);
 });
 
-test("snapshotFromRootState unwraps Expo Router __root container, slices to active index, and tracks activeTab", () => {
-  const wrappedRoot = {
-    index: 0,
-    routes: [
-      {
-        key: "__root-1",
-        name: "__root",
-        state: {
-          index: 1,
-          routes: [
-            {
-              key: "tabs-1",
-              name: "(tabs)",
-              state: {
-                index: 1,
-                routes: [
-                  { key: "t-index", name: "index" },
-                  { key: "t-chats", name: "chats" },
-                ],
-              },
-            },
-            { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
-            // Unfocused preloaded/stale route above `index` must be sliced out.
-            { key: "stale-2", name: "settings/index" },
-          ],
-        },
-      },
-    ],
-  };
-
-  const snap1 = snapshotFromRootState(wrappedRoot);
-  assert.deepEqual(snap1, {
-    routes: [
-      { key: "tabs-1", name: "(tabs)", params: undefined },
-      { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
-    ],
-    activeTab: "chats",
-  });
-
-  // Pop back to `(tabs)` inside `__root` records `/chat/c42` in forward history.
-  const wrappedAfterPop = {
-    index: 0,
-    routes: [
-      {
-        key: "__root-1",
-        name: "__root",
-        state: {
-          index: 0,
-          routes: [
-            {
-              key: "tabs-1",
-              name: "(tabs)",
-              state: {
-                index: 1,
-                routes: [
-                  { key: "t-index", name: "index" },
-                  { key: "t-chats", name: "chats" },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    ],
-  };
-  let fh = initialForwardHistoryState();
-  fh = reduceForwardHistory(fh, snap1!);
-  fh = reduceForwardHistory(fh, snapshotFromRootState(wrappedAfterPop)!);
-  assert.equal(fh.stack.length, 1);
-  assert.equal(fh.stack[0]?.href, "/chat/c42");
-
-  // Switching tab inside `__root -> (tabs)` clears forward history.
-  const wrappedTabSwitch = {
-    index: 0,
-    routes: [
-      {
-        key: "__root-1",
-        name: "__root",
-        state: {
-          index: 0,
-          routes: [
-            {
-              key: "tabs-1",
-              name: "(tabs)",
-              state: {
-                index: 0,
-                routes: [
-                  { key: "t-index", name: "index" },
-                  { key: "t-chats", name: "chats" },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    ],
-  };
-  fh = reduceForwardHistory(fh, snapshotFromRootState(wrappedTabSwitch)!);
-  assert.equal(fh.stack.length, 0);
-  assert.equal(fh.lastNav?.activeTab, "index");
-});
-
-test("the tab fallback cannot consume Back ahead of a pane, sheet or editor", () => {
-  const reg = createBackRegistry();
-  const seen: string[] = [];
-  for (const kind of ["route", "tab", "sheet", "pane"] as const) {
-    reg.register(kind, kind, () => { seen.push(kind); reg.unregister(kind); });
-  }
-  while (reg.hasActive()) reg.dispatch();
-  assert.deepEqual(seen, ["pane", "sheet", "route", "tab"]);
+test("snapshotFromRootState unwraps Expo Router's __root container and slices to the active index", () => {
+  const wrapped = (index: number) => ({ index: 0, routes: [{ key: "__root-1", name: "__root", state: { index, routes: [
+    { key: "home-1", name: "face" },
+    { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
+    // An unfocused preloaded or stale route above `index` must be sliced out.
+    { key: "stale-2", name: "settings/index" },
+  ] } }] });
+  const open = snapshotFromRootState(wrapped(1));
+  assert.deepEqual(open, { routes: [
+    { key: "home-1", name: "face", params: undefined },
+    { key: "chat-1", name: "chat/[id]", params: { id: "c42" } },
+  ] });
+  // Back to Home inside `__root` records the chat.
+  let history = reduceForwardHistory(initialForwardHistoryState(), open!);
+  history = reduceForwardHistory(history, snapshotFromRootState(wrapped(0))!);
+  assert.deepEqual(history.stack.map(entry => entry.href), ["/chat/c42"]);
 });
 
 test("unified back priority closes drawer/pane first, then sheet, then route guard, then pops stack", () => {
@@ -557,9 +460,8 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   const appConfig = readFileSync(join(root, "app.config.ts"), "utf8");
   const layout = readFileSync(join(root, "src/app/_layout.tsx"), "utf8");
   const screen = readFileSync(join(root, "src/ui/Screen.tsx"), "utf8");
-  const drawer = readFileSync(join(root, "src/features/home/Drawer.tsx"), "utf8");
   const joinScreen = readFileSync(join(root, "src/features/pair/Join.tsx"), "utf8");
-  const coordinator = readFileSync(join(root, "src/features/projects/ProjectCoordinatorPage.tsx"), "utf8");
+  const brief = readFileSync(join(root, "src/features/channels/ChannelGoals.tsx"), "utf8");
   const profileFiles = readFileSync(join(root, "src/features/bots/ProfileFiles.tsx"), "utf8");
   const paneSheet = readFileSync(join(root, "src/features/pane/PaneSheet.tsx"), "utf8");
   const workers = readFileSync(join(root, "src/features/chat/workers.tsx"), "utf8");
@@ -570,11 +472,9 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(layout, /useForwardHistoryTracker/);
   assert.match(layout, /useRootBackHandler/);
   assert.match(layout, /<EdgeSwipeHost>/);
+  assert.match(layout, /<FaceStackHeader/);
   assert.match(layout, /useReducedMotion/);
   assert.match(screen, /onAccessibilityEscape/);
-  assert.match(drawer, /useBackLayer\("pane"/);
-  assert.match(drawer, /onAccessibilityEscape/);
-  assert.match(drawer, /closingRef/);
   assert.match(paneSheet, /edgeStripHitSlop\("leading",\s*rtl\)/);
   // Both ways out of a Duo sheet must respect focus and the route's removal guards.
   const sheet = layout.slice(layout.indexOf("const screenLayout ="), layout.indexOf("<GestureHandlerRootView"));
@@ -587,6 +487,6 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(forwardHistory, /state\.parts\.channels/);
   assert.doesNotMatch(joinScreen, /BackHandler\.addEventListener/);
   assert.match(joinScreen, /useBackLayer\(\s*"route"/);
-  assert.match(coordinator, /usePreventRemove/);
+  assert.match(brief, /useDraftExit/);
   assert.match(profileFiles, /usePreventRemove/);
 });

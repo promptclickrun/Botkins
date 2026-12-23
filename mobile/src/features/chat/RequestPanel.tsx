@@ -683,10 +683,10 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
  * The card for a bot's request. `count` is how many requests wait in the chat ("1 of 3" beside the
  * heading). `maxHeight` is the most room the card may take; past it, its body scrolls.
  */
-export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close, skip, dismissFromInbox }: {
+export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close }: {
   request: AgentRequest; bot?: Bot; maxHeight: number; count?: number;
   onFold?: () => void; folded?: boolean; source?: React.RefObject<ComponentRef<typeof View> | null>;
-  onReveal?: () => void; close?: () => void; skip?: () => void; dismissFromInbox?: () => void;
+  onReveal?: () => void; close?: () => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -746,8 +746,10 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const privateDraft = secure || (kind === "question" && looksSecret(request.title, request.label)) ||
     (kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([key, field]) => isSecretField(key, field)));
   if (folded && privateDraft) return null;
+  // Drawn in a page that scrolls, the request is as tall as it needs: a limit would cut off its Respond button.
+  const inline = !onFold && !close && !privateDraft;
   const body = (
-      <View style={{ flexShrink: 1, maxHeight, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}>
+      <View style={{ flexShrink: 1, maxHeight: inline ? undefined : maxHeight, borderTopLeftRadius: 34, borderTopRightRadius: 34, overflow: "hidden" }}>
         {!!onFold && <FrostLayer hidden={folded} source={source} />}
         <View ref={head} collapsable={false} onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}>
         {!!onFold && <View style={{ width: 46, height: 4, borderRadius: radius.pill, alignSelf: "center", backgroundColor: colors.lineStrong, marginTop: space.sm }} />}
@@ -793,11 +795,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   );
   if (onFold) return body;
   const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
-  if (close) return <DecisionModal framed title={headingText} close={close}
-    actions={(skip || dismissFromInbox) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-      {dismissFromInbox && <Button title="Dismiss from Inbox" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={dismissFromInbox} />}
-      {skip && <Button title="Skip for now" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={skip} />}
-    </View>}>{body}</DecisionModal>;
+  if (close) return <DecisionModal framed title={headingText} close={close}>{body}</DecisionModal>;
   if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;
 }

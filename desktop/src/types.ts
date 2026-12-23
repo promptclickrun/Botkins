@@ -33,6 +33,8 @@ export type {
   ExternalSetupPrefs,
 } from "./shared/externalAgents";
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "./shared/taskPipelines";
+import type { ChannelWorkCalls, ProjectChannel } from "./shared/channel";
+import type { GuestLink, GuestLinks, GuestPatch, GuestPreview, MadeGuestLink } from "./shared/guests";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "./shared/projectNotebook";
 import type { TaskMessageFields } from "./shared/taskChatCard";
@@ -325,7 +327,7 @@ export type ImportableAgent = {
   /** Why this agent can't become a bot. */
   problem?: string;
 };
-/** One of the design kit's characters in one of its 7 palettes, by id: { head: "sprig", palette: "original" }. */
+/** One of the design kit's characters in one of its 7 palettes, by id: { head: "clover", palette: "original" }. */
 /** A bot's eyes at rest. "oval" is each character's own and is not saved. */
 export type LookEyes = "oval" | "button" | "smile" | "sleepy" | "wink" | "curious";
 /**
@@ -406,7 +408,11 @@ export type AgentMessageFrom = {
   via: "external";
 };
 /** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
-export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** Someone who opened a channel's guest link ("channel-guests-v1"). `id` is theirs in that link alone. */
+export type GuestMessageFrom = { kind: "guest"; id: string; linkId: string; name: string };
+/** What nobody typed: a bot's or an outside agent's message. */
+export type DeliveredFrom = BotMessageFrom | AgentMessageFrom;
+export type MessageFrom = DeliveredFrom | GuestMessageFrom;
 /** A chat transcript's format and what goes in it ("chat-export-v1"). */
 export type ChatExportFormat = "md" | "txt" | "csv";
 export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; includeTools?: boolean; timeZone?: string };
@@ -429,7 +435,7 @@ export type Message = TaskMessageFields & {
   /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
   textFromCards?: boolean;
   /** A "<previous> → <selected>" model-switch divider (a "command" line, never sent to a model). */
-  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
+  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router"; scope?: "chat" | "bot" | "lead" | "global" | "routines" | "kept"; next?: true };
   role: "assistant" | "user" | "command";
   text: string;
   /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
@@ -670,6 +676,8 @@ export type Chat = {
   /** When the chat's last turn ended; set only as a turn ends. An older computer leaves it out, and `time` stands in. */
   completedAt?: number;
   model?: ModelChoice;
+  /** `model` is what this chat kept when its bot's default changed, not a choice made for it. An older computer leaves it out. */
+  modelKept?: true;
   messages: Message[];
   pinned?: boolean;
   archived?: boolean;
@@ -1182,6 +1190,9 @@ export interface WorkflowRun {
   context: Record<string, unknown>;
   steps: Record<string, WorkflowStepRun>;
 }
+
+/** What a notification without a chat opens (desktop/notify.mjs). */
+export type NotificationItem = { kind: "workflow" | "goal"; id: string } | { kind: "todos" };
 
 /** One request from a bot to a teammate, and what came of it. */
 export type TeamAsk = {
@@ -2234,8 +2245,6 @@ declare global {
     botkins: import("./shared/generatedAvatar").AvatarAPI & {
       renderGeneratedFace(id: string, drawing: unknown): Promise<import("./downloadedFaces").InstalledFace>;
       snapshot(): Promise<State>;
-      inboxWeatherPermission(action: "check" | "request" | "denied" | "disable"): Promise<import("./shared/inboxWeather").WeatherAccess>;
-      inboxWeatherArea(cancel?: boolean): Promise<{ latitude: number; longitude: number } | null>;
       installedFaces(): Promise<import("./downloadedFaces").InstalledFace[]>;
       faceCatalog(): Promise<import("../desktop/link/face-market.mjs").MarketFace[]>;
       installFace(id:string): Promise<import("./downloadedFaces").InstalledFace[]>;
@@ -2490,7 +2499,27 @@ declare global {
       projectNotebook(projectId: string, query?: NotebookQuery): Promise<NotebookPage>;
       /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
       saveProjectNote(projectId: string, input: NotebookInput): Promise<NotebookNote>;
+      // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs).
+      "channelWork.repositories"(...args: Parameters<ChannelWorkCalls["channelWork.repositories"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.repositories"]>>;
+      "channelWork.grow"(...args: Parameters<ChannelWorkCalls["channelWork.grow"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.grow"]>>;
+      "channelWork.update"(...args: Parameters<ChannelWorkCalls["channelWork.update"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.update"]>>;
+      "channelWork.saveGoal"(...args: Parameters<ChannelWorkCalls["channelWork.saveGoal"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.saveGoal"]>>;
+      "channelWork.removeGoal"(...args: Parameters<ChannelWorkCalls["channelWork.removeGoal"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.removeGoal"]>>;
+      "channelWork.saveBrief"(...args: Parameters<ChannelWorkCalls["channelWork.saveBrief"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.saveBrief"]>>;
+      "channelWork.history"(...args: Parameters<ChannelWorkCalls["channelWork.history"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.history"]>>;
+      "channelWork.restore"(...args: Parameters<ChannelWorkCalls["channelWork.restore"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.restore"]>>;
+      "channelWork.attachRepo"(...args: Parameters<ChannelWorkCalls["channelWork.attachRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.attachRepo"]>>;
+      "channelWork.detachRepo"(...args: Parameters<ChannelWorkCalls["channelWork.detachRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.detachRepo"]>>;
+      "channelWork.syncRepo"(...args: Parameters<ChannelWorkCalls["channelWork.syncRepo"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.syncRepo"]>>;
+      "channelWork.resolveConflict"(...args: Parameters<ChannelWorkCalls["channelWork.resolveConflict"]>): Promise<ReturnType<ChannelWorkCalls["channelWork.resolveConflict"]>>;
       resolveProjectNote(projectId: string, noteId: string, reason?: string): Promise<NotebookNote>;
+      /** A channel's guest links ("channel-guests-v1", shared/guests.ts): the owner's alone. */
+      guestLinks(channel: string): Promise<GuestLinks>;
+      createGuestLink(channel: string, input?: GuestPatch): Promise<MadeGuestLink>;
+      updateGuestLink(channel: string, id: string, patch: GuestPatch): Promise<GuestLink>;
+      renewGuestLink(channel: string, id: string): Promise<MadeGuestLink>;
+      turnOffGuestLink(channel: string, id: string): Promise<GuestLink>;
+      previewGuests(channel: string): Promise<GuestPreview>;
       addTodo(projectId: string, text: string): Promise<string>;
       updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): Promise<void>;
       deleteTodo(projectId: string, todoId: string): Promise<void>;
@@ -2885,6 +2914,8 @@ declare global {
       "composio.cardOpen"(chatId: string, cardId: string): Promise<ConnectCardState & { url?: string }>;
       /** Looks at a chat's card again (back from the browser), and goes on with the chat once it is connected. */
       "composio.cardCheck"(chatId: string, cardId: string): Promise<ConnectCardState>;
+      /** Not now: closes the card on every device, and stops its sign-in unless another card uses it. Never starts a turn. */
+      "composio.cardDismiss"(chatId: string, cardId: string): Promise<ConnectCardState>;
       // An MCP App's view in a chat ("mcp-apps-v1"): what it shows, and its calls to the server its card came from
       "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): Promise<McpAppView>;
       /** The tool's whole result for the view, or `needsApproval` when the person must allow it first (then call again with `approved`). */
@@ -3135,6 +3166,8 @@ declare global {
       /** Removes the key or sign-in the provider stored for a service. */
       disconnectProviderService(id: string, serviceId: string): Promise<void>;
       setAppUpdateAuto(on: boolean): Promise<AppUpdate>;
+      setAppUpdatePreview(on: boolean): Promise<AppUpdate>;
+      goBackAppUpdate(): Promise<AppUpdate>;
       appUpdateStatus(): Promise<AppUpdate>;
       checkAppUpdate(): Promise<AppUpdate>;
       installAppUpdate(): Promise<AppUpdate>;
@@ -3236,6 +3269,8 @@ declare global {
       quickChatStatus(): Promise<QuickChatStatus>;
       quickChatHide(): Promise<void>;
       quickChatOpenInBotkins(chatId?: string): Promise<void>;
+      computerAccess(): Promise<ComputerAccess[]>;
+      requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
       holdDictateStatus(): Promise<HoldDictateStatus>;
       holdDictateRequestPermission(kind: "accessibility" | "microphone"): Promise<{ granted: boolean; status: HoldDictateStatus }>;
       holdDictateOpenPermissionSettings(kind: "accessibility" | "microphone"): Promise<boolean>;
@@ -3397,6 +3432,8 @@ declare global {
       /** A notification click asks to open a chat. */
       onOpenChat(fn: (chatId: string, requestId?: string) => void): () => void;
       onOpenSettings(fn: (tab: string) => void): () => void;
+      /** A notification about something without a chat was clicked. */
+      onOpenItem?(fn: (item: NotificationItem) => void): () => void;
       onTeamJoin(fn: (url: string) => void): () => void;
       onOpenSpace(fn: (target: { space: string; panel?: string }) => void): () => void;
       onQuickChatFocus(fn: () => void): () => void;
@@ -3427,6 +3464,12 @@ export type QuickChatStatus = {
   conflict?: boolean;
   error: string;
   presets?: { accelerator: string; label: string }[];
+};
+
+/** One system permission this computer's features use (desktop/computer-access.mjs). */
+export type ComputerAccess = {
+  id: "accessibility" | "screenRecording" | "microphone" | "notifications" | "fullDisk";
+  state: "granted" | "ask" | "denied" | "unknown";
 };
 
 export type HoldDictateStatus = {
@@ -4330,6 +4373,14 @@ export type AppUpdate = {
   canInstall: boolean;
   /** How the last install ended, kept across the restart it caused. */
   last?: { at: string; from: string; to: string; ok: boolean; message?: string };
+  /** The "Preview builds" switch. Left out by a computer that can't take one. */
+  preview?: boolean;
+  /** Why no preview is offered, said quietly. */
+  previewNote?: string;
+  /** Where the copy of the data made before the first preview is. */
+  backup?: string;
+  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
 /** Usage and diagnostics on a computer (desktop/telemetry.mjs). `locked` names what keeps it off for good. */
@@ -4507,6 +4558,8 @@ export type Preferences = {
   showRoutineChats?: boolean;
   /** The person finished the welcome screen. */
   onboarded?: boolean;
+  /** The person's AI sharing choice in this computer's window. Missing until they are asked (src/AIConsent.tsx). */
+  aiSharing?: "allow" | "deny";
   /** A new workspace has no default model until a provider is connected (desktop/workspace.mjs firstDefaultModel). */
   modelUnset?: boolean;
   approval: "ask" | "read" | "assisted" | "all";
@@ -5156,7 +5209,7 @@ export type BoardItem = {
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
 /** A project workspace. With a folder, its chats are coding chats with modes and Changes. */
-export type Project = {
+export type Project = ProjectChannel & {
   /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions. */
@@ -5254,9 +5307,11 @@ export type ClaudeArtifactsStatus = {
  * needed: not connected yet. waiting: a sign-in page is open. sign_in: Botkins isn't signed in to
  * Composio. unavailable: the chat's bot can no longer use Composio.
  */
-export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable";
-export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; note?: string; updatedAt: number; resumed?: boolean };
-export type ConnectCardState = { card: string; app: string; status: ConnectStatus; note?: string };
+export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable" | ConnectClosed;
+/** The person pressed Not now, or the bot took its card back. Another computer sends it in `closed`, with a `status` that older apps can draw (shared/connectCard.ts). */
+export type ConnectClosed = "dismissed" | "withdrawn";
+export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; closed?: ConnectClosed; note?: string; updatedAt: number; resumed?: boolean };
+export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 
 /** The card of a tool with an MCP App view (desktop/mcp-apps.mjs): what anyone in the chat may see. The view's data stays on the computer. */
 export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };

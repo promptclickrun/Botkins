@@ -9,8 +9,43 @@
 // and route actions directly to that host without switching computers.
 
 import { OWNER_CALLS, ownerRoute } from "./owner-calls.mjs";
-import { PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
+import { CHANNEL_WORK_METHODS, PERSONALITY_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./link/methods.mjs";
 import { isComputerUseSettingsCall } from "./link/settings-sync.mjs";
+
+/**
+ * The bots and chats in a channel's own fields ("channel-work-v1"), each id through `s`. Goals, people and guests keep
+ * theirs: they are named with their channel.
+ */
+const channelAuthor = (author, s) => (author?.kind === "bot" && author.id ? { ...author, id: s(author.id) } : author);
+export function channelBots(part, s) {
+  if (!part || typeof part !== "object") return part;
+  return { ...part, ...(Array.isArray(part.botIds) && { botIds: part.botIds.map(s) }), ...(part.leadId && { leadId: s(part.leadId) }) };
+}
+export function scopeRepo(repo, s) {
+  if (!repo || typeof repo !== "object" || !Array.isArray(repo.branches)) return repo;
+  return { ...repo, branches: repo.branches.map((b) => (b && typeof b === "object" ? { ...b, chatId: s(b.chatId), ...(b.botId && { botId: s(b.botId) }) } : b)) };
+}
+const scopeGoal = (goal, s) => ({ ...goal, author: channelAuthor(goal.author, s), ...(goal.updatedBy && { updatedBy: channelAuthor(goal.updatedBy, s) }) });
+export function scopeProjectChannel(p, s) {
+  return {
+    ...(p.channel && { channel: { ...p.channel, ...(p.channel.chatId && { chatId: s(p.channel.chatId) }), ...(p.channel.botIds && { botIds: p.channel.botIds.map(s) }) } }),
+    ...(p.goals && { goals: p.goals.map((g) => scopeGoal(g, s)) }),
+    ...(p.repo && { repo: scopeRepo(p.repo, s) }),
+  };
+}
+/** What a channel call answers, with its computer's bots and chats scoped. */
+export function scopeChannelAnswer(method, result, s) {
+  // The names of repositories are no ids of that computer.
+  if (method === "channelWork.repositories") return result;
+  if (typeof result === "string") return s(result);
+  if (Array.isArray(result)) return result.map((e) => ({ ...e, author: channelAuthor(e.author, s), ...(e.what === "details" && { before: channelBots(e.before, s), after: channelBots(e.after, s) }) }));
+  if (!result || typeof result !== "object") return result;
+  if (result.conflict) return { conflict: { current: scopeChannelAnswer(method, result.conflict.current, s) } };
+  if (method === "channelWork.update") return channelBots(result, s);
+  if (method === "channelWork.saveGoal" || method === "channelWork.removeGoal") return scopeGoal(result, s);
+  return scopeRepo(result, s);
+}
+
 
 // Private Wallet forms and shop grants follow the Settings computer only. Their values never pick a computer.
 /** Host-wide learning follows Settings. A bot's own switch follows its scoped ID instead. */
@@ -375,6 +410,7 @@ export function scopeRemoteSnapshot(snap, { hostId, hostName, member = false, te
       coordinator: { ...project.coordinator, botId: s(project.coordinator.botId) },
     }),
     ...(hasText(project.defaultPipelineId) && { defaultPipelineId: scopePipelineId(project.defaultPipelineId, s) }),
+    ...scopeProjectChannel(project, s),
     ...(project.brief && typeof project.brief === "object" && hasText(project.brief.updatedBy) && project.brief.updatedBy !== "person" && {
       brief: { ...project.brief, updatedBy: s(project.brief.updatedBy) },
     }),
@@ -879,6 +915,7 @@ export function rescopeResult(name, hostId, result) {
   if (name === "projectNotebook" && result && typeof result === "object" && Array.isArray(result.notes)) {
     return { ...result, notes: result.notes.map(scopeNote), ...(Array.isArray(result.related) && { related: result.related.map(scopeNote) }) };
   }
+  if (CHANNEL_WORK_METHODS.includes(name)) return scopeChannelAnswer(name, result, s);
   if (name === "saveProjectNote" || name === "resolveProjectNote") return scopeNote(result);
   if (name === "forkChat" && typeof result === "string") return s(result);
   // Artifacts keep their host's IDs scoped, so a later read, thumbnail or copy goes back to it.
@@ -1413,7 +1450,7 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "changeChatGoal",
   "chat.saveWidget",
   "chat.confirmRecipeWorkflow",
-  "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck",
+  "respond", "chat.cardAction", "chat.a2uiAction", "chat.a2uiPatchData", "composio.cardOpen", "composio.cardCheck", "composio.cardDismiss",
   "workflowRespondApproval", "reviewTask", "taskStageGate", "moveTask",
   "spaces.dbQuery",
   "spaces.dbExec",
@@ -1425,6 +1462,10 @@ const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
   "spaces.removeNote",
   // A project's notebook ("project-notebook-v1"): the project picks the computer, never a note's words.
   "projectNotebook", "saveProjectNote", "resolveProjectNote",
+  // A channel's shared work ("channel-work-v1"): the channel picks the computer, never its words.
+  ...CHANNEL_WORK_METHODS,
+  // A channel's guest links ("channel-guests-v1"): the channel picks the computer.
+  "guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests",
 ]);
 
 /**
@@ -1514,6 +1555,8 @@ export function routeUnifiedCall(name, args = [], { settingsHost = LOCAL_HOST_ID
       if (name === "changeChatGoal" && args[1]?.agent) {
         args = [args[0], { ...args[1], agent: unscopeValueForHost(args[1].agent, parsed.hostId) }];
       }
+      if (name === "channelWork.update") args = [args[0], ...args.slice(1).map((part) => channelBots(part, (id) => unscopeValueForHost(id, parsed.hostId)))];
+      if (name === "channelWork.resolveConflict") args = [args[0], unscopeId(args[1])];
       // A notebook's task filter is a task of the same computer.
       if (name === "projectNotebook" && hasText(args[1]?.task) && parseScopedId(args[1].task)?.hostId === parsed.hostId) {
         args = [args[0], { ...args[1], task: unscopeId(args[1].task) }];

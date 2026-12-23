@@ -9,6 +9,7 @@ import {
   screen,
   ShareMenu,
   shell,
+  Notification,
   systemPreferences,
   Tray,
   nativeImage,
@@ -25,6 +26,8 @@ import { exportPdf } from "./pdf-export.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { renderGeneratedFace } from "./avatar-studio.mjs";
+import { AI_OFF_ERROR, carriesToAI } from "./link/ai-sharing.mjs";
+import { createComputerAccess } from "./computer-access.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePreferences, windowPreferences } from "./remotehosts.mjs";
 import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
@@ -46,8 +49,6 @@ import {
   unscopeId,
 } from "./unified-hosts.mjs";
 import { adminModeStore, hasAdminMode, ownerWindowView } from "./admin-view.mjs";
-import { inboxWeatherPermission, usePlatformLocation, WEATHER_URL, NWS_ORIGIN } from "./inbox-weather.mjs";
-import { linuxWeatherArea } from "./inbox-location-linux.mjs";
 import { fillSecurePage, VIEWER_PARTITION, attachViewer, guardGuest, guardViewerSession } from "./webviewer.mjs";
 import { APP_SCHEME, AppWindows, registerAppScheme } from "./app-window.mjs";
 import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKeyFromInput } from "./frames.mjs";
@@ -77,7 +78,6 @@ if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appD
 const home = dataHome({ appData: app.getPath("appData"), override: env("DATA_DIR") });
 app.setName(APP_NAME);
 app.setPath("userData", home.dir);
-usePlatformLocation(app.commandLine);
 registerAppScheme();
 app.setAsDefaultProtocolClient("botkins");
 let appWindows;
@@ -95,6 +95,7 @@ let win,
   quickChatWin,
   dictationWin,
   quickChatManager,
+  computerAccess,
   holdDictateManager,
   dictationHideTimer = null,
   pendingHoldEvents = [],
@@ -523,8 +524,8 @@ function keepInBackground() {
 }
 function ensureTray() {
   if (tray) return;
-  // The two Botkins. In the macOS menu bar they are a template image (one color, tinted by the
-  // system, with a sharper copy beside it for Retina screens); elsewhere the app icon in color.
+  // One Botkin face. In the macOS menu bar it is a template image (one color, tinted by the system,
+  // with a sharper copy beside it for Retina screens); elsewhere it is in color.
   const mac = process.platform === "darwin";
   const image = nativeImage.createFromPath(fileURLToPath(new URL(mac ? "../dist/trayTemplate.png" : "../dist/tray.png", import.meta.url)));
   const icon = mac ? image : image.resize({ width: 20, height: 20 });
@@ -554,8 +555,8 @@ function openWindow() {
   win = new BrowserWindow({
     width: 1190,
     height: 830,
-    minWidth: 760,
-    minHeight: 560,
+    minWidth: 480,
+    minHeight: 400,
     title: APP_NAME,
     // The theme's own paper, so the window never flashes another color while its page loads.
     backgroundColor: canvasColor(workspace?.state.settings.appearance, nativeTheme.shouldUseDarkColors),
@@ -861,16 +862,7 @@ else
       }
     });
     const htmlUrl = pathToFileURL(html).href;
-    const weather = inboxWeatherPermission({
-      portal: linuxWeatherArea,
-      main: () => win, htmlUrl, file: join(app.getPath("userData"), "inbox-weather-consent"),
-      ask: async (options) => (await host.dialogs.ask(options)) === 0,
-    });
-    ipcMain.handle("inboxWeatherPermission", weather.permission);
-    ipcMain.handle("inboxWeatherArea", weather.area);
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      // Quick Chat and dictation share index.html, but only the app's own window can use this path.
-      if (details.url.startsWith(WEATHER_URL) || details.url.startsWith(NWS_ORIGIN)) return callback({ cancel: !weather.allowsForecast(details) });
       // Check every subframe request, whoever asks.
       if (details.resourceType === "subFrame" && !isViewAddress(details.url)) return callback({ cancel: true });
       const from = details.frame?.url ?? "";
@@ -887,11 +879,6 @@ else
       }
       callback({});
     });
-    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [NWS_ORIGIN + '*'] }, (details, callback) => {
-      const requestHeaders = details.requestHeaders;
-      requestHeaders['User-Agent'] = `Botkins/${app.getVersion()} (https://github.com/promptclickrun/Botkins)`;
-      callback({ requestHeaders });
-    });
     // A website in the side pane's viewer gets no permission and downloads nothing.
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));
     // The microphone is for the app's own main page (dictation and Live Voice) and the dictation
@@ -906,13 +893,14 @@ else
       return false;
     };
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (permission === "geolocation") return callback(weather.allows(contents, details));
+      // Nothing in this window asks where the computer is.
+      if (permission === "geolocation") return callback(false);
       if (permission !== "media") return callback(true);
       const kinds = details?.mediaTypes ?? [];
       callback(ownAudioPage(contents, details?.requestingUrl) && details?.isMainFrame !== false && kinds.length > 0 && kinds.every((kind) => kind === "audio"));
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) => {
-      if (permission === "geolocation") return weather.allows(contents, details);
+      if (permission === "geolocation") return false;
       if (permission !== "media") return true;
       return !!contents && ownAudioPage(contents, details?.requestingUrl ?? contents.getURL()) && details?.isMainFrame !== false && details?.mediaType !== "video";
     });
@@ -1363,6 +1351,8 @@ else
       quickChatOpenInBotkins: (chatId) => {
         openChatInMainWindow(chatId);
       },
+      computerAccess: () => computerAccess.status(),
+      requestComputerAccess: (id) => computerAccess.request(id),
       holdDictateStatus: () => holdDictateManager.status(),
       holdDictateRequestPermission: async (kind) => {
         const res = await holdDictateManager.requestPermission(kind);
@@ -1668,6 +1658,15 @@ else
       platform: process.platform,
       onTrigger: toggleQuickChat,
     });
+    computerAccess = createComputerAccess({
+      platform: process.platform,
+      computerUse: workspace.computerUse,
+      dictation: () => holdDictateManager,
+      mac: workspace.mac,
+      systemPreferences,
+      notifications: { supported: () => Notification.isSupported(), test: () => runtime.handlers.testNotification() },
+      openExternal: (url) => shell.openExternal(url),
+    });
     holdDictateManager = createHoldDictateManager({
       platform: process.platform,
       systemPreferences,
@@ -1715,6 +1714,9 @@ else
         if (!isMainSender && !isQuickChatSender && !isDictationSender)
           throw new Error("Unknown window");
         if (!isMainSender && (WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name))) throw new Error("Open Wallet in the main window.");
+        // Nothing a person writes, says or shares here leaves for an AI provider, on this computer or
+        // another, before they allowed it in this window (src/AIConsent.tsx).
+        if (workspace.state.settings.aiSharing !== "allow" && carriesToAI(name, args)) throw new Error(AI_OFF_ERROR);
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);

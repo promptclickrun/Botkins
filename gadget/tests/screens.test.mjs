@@ -87,15 +87,15 @@ test("every screen is a PNG of its canvas's size", () => {
 });
 
 test("the Botkin is drawn in its own colours", () => {
-  // Tidepool's honey paint and teal shell; Spool's gold; the original Botkin's green at first start.
+  // Tidepool's cream paint and teal shell; Dune's gold; the original Botkin's green at first start.
   const ready = read("ready");
-  assert.ok(count(ready, hex(0xe1b364), FACE) > 500, "Tidepool's honey");
-  assert.ok(count(ready, hex(0x426c62), FACE) > 300, "Tidepool's shell");
-  assert.ok(count(read("spool-ready"), hex(0xc58e29), FACE) > 300, "Spool's gold");
-  assert.ok(count(read("setup"), hex(0x75926c), FACE) > 300, "the original Botkin's green");
-  assert.equal(count(read("setup"), hex(0x426c62), FACE, 6), 0, "not Tidepool at first start");
+  assert.ok(count(ready, hex(0xf7e7ce), FACE) > 500, "Tidepool's paint");
+  assert.ok(count(ready, hex(0x4a7d6b), FACE) > 300, "Tidepool's shell");
+  assert.ok(count(read("dune-ready"), hex(0xc69a4a), FACE) > 300, "Dune's gold");
+  assert.ok(count(read("setup"), hex(0x639273), FACE) > 300, "the original Botkin's green");
+  assert.equal(count(read("setup"), hex(0x4a7d6b), FACE, 6), 0, "not Tidepool at first start");
   // A pose the bot has no face for: the original Botkin stands in.
-  assert.ok(count(read("missing-face"), hex(0x75926c), FACE) > 300);
+  assert.ok(count(read("missing-face"), hex(0x639273), FACE) > 300);
 });
 
 test("the ring says the state", () => {
@@ -107,7 +107,7 @@ test("the ring says the state", () => {
   assert.ok(near(top(read("removed")), hex(0xe07a55)), "clay when removed");
   // Speaking: the shell colour from the face (Tidepool's #548679, a fifth of the way to white).
   assert.ok(near(top(read("speaking")), hex(0x769e94)), "Tidepool's shell while speaking");
-  assert.ok(!near(top(read("spool-speaking")), hex(0x769e94)), "another bot, another colour");
+  assert.ok(!near(top(read("dune-speaking")), hex(0x769e94)), "another bot, another colour");
   // The working arc grows with the steps: it reaches the left side (three quarters round) only after many.
   const left = (name) => read(name).at(1, 233);
   assert.ok(!near(left("working-first-step"), hex(0xe8a945)));
@@ -204,7 +204,7 @@ test("menus: values that say the state", () => {
 
 test("slides: two pages side by side", () => {
   const mid = read("nav-swipe-mid");
-  assert.ok(count(mid, hex(0xe1b364), [0, 0, 233, 466]) > 150, "Home's Botkin on the left half");
+  assert.ok(count(mid, hex(0xf7e7ce), [0, 0, 233, 466]) > 150, "Home's Botkin on the left half");
   assert.ok(count(mid, CARD, [233, 84, 466, 400], 3) > 8000, "Settings' cards on the right half");
   const push = read("nav-push-mid");
   assert.ok(count(push, HONEY, [340, 90, 420, 140]) > 30, "pushing Sound: its microphone card comes in from the right");

@@ -185,6 +185,8 @@ export function isPrivateChatOf(ws, chat, person) {
   if (!chat || typeof chat !== "object" || !person) return false;
   if ((chat.createdBy ?? "owner") !== person) return false;
   if (chat.channel || chat.temporary || chat.helper || chat.panelId || chat.hostDispatch || chat.subagent) return false;
+  // A guest wrote here once (desktop/guests.mjs). Their words stay in it, so nothing learns from it or treats it as private again.
+  if (chat.hadGuest) return false;
   const people = liveChatPeople(ws, chat);
   if (!people || people.createdBy !== person || people.invited.length > 0) return false;
   return true;
@@ -239,6 +241,8 @@ export function commandHomePerson(ws, chat, task) {
 // transcript an owner conversation or a source of durable owner statements.
 // The session view is created in memory after verification, never read off disk.
 export function canReadPersonalContext(ws, chat, task) {
+  // A channel's conversation is shared by its nature (isChannelChat in groups.mjs).
+  if (chat?.topicChannel || chat?.inTopicChannel || chat?.projectChat) return false;
   if (isOwnerOnlyChat(ws, chat)) return true;
   if (!chat?.hostDispatch || task?.dispatchView !== chat || ws?.active?.get(chat.id) !== task || task.stopped || task.ended) return false;
   const people = liveChatPeople(ws, chat);

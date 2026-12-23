@@ -4,9 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { liveTurnDisplay } from "../src/features/chat/liveDisplay";
 import { harnessChips } from "../src/features/settings/computer";
-import { clockToDate, costNote, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, formatCredits, formatMoney, grantSummary, isHexColor, isUsualMenu, isUsualOrder, megabytes, menuOf, movePlace, placeMoved, placeName, PLACES, placeOrder, placeShown, spacesShown, usualMenu, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
+import { clockToDate, costNote, dateToClock, desktopFonts, desktopFontShown, everyBotAllowed, formatCredits, formatMoney, grantSummary, isHexColor, megabytes, platformName, shareLine, tokens, usageDays, cachePercent } from "../src/features/settings/computer";
 import { filterSkills, folderName, skillOrigin, skillsIn } from "../src/features/skills/shared";
 import { importText, keyHeaderOf, listText, recordTypesFor, sourceTrust, trustSummary } from "../src/features/tools/shared";
 import type { SkillInfo, UsageReport } from "../src/link/types";
@@ -15,62 +14,6 @@ test("every call the new controls make is one a phone may make", () => {
   for (const name of ["setPreferences", "appInfo", "cacheInfo", "credentials", "importMcpServers", "removeSkillFolder", "connectProviderService", "finishProviderService", "cancelProviderService"]) assert.ok(REMOTE_METHODS.has(name), name);
   // The file dialogs stay on the computer (tests/computer-files.test.ts has the calls a phone makes in their place).
   for (const name of ["importMcpServerFile", "addSkillFolder", "revealSkill", "exportUsage", "copyText"]) assert.equal(REMOTE_METHODS.has(name), false, name);
-});
-
-test("the side menu's order is made whole, and a place moves one step at a time", () => {
-  assert.deepEqual([...PLACES], ["Home", "Today", "Chats", "Work", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
-  assert.deepEqual(placeOrder(undefined), [...PLACES]);
-  assert.deepEqual(placeOrder(["Wiki", "Nope", "Home", "Wiki"]).slice(0, 4), ["Wiki", "Home", "Today", "Chats"]);
-  assert.equal(placeOrder(["Wiki", "Nope", "Home", "Wiki"]).length, PLACES.length);
-  const order = placeOrder();
-  assert.deepEqual(movePlace(order, "Today", -1).slice(0, 3), ["Today", "Home", "Chats"]);
-  assert.deepEqual(movePlace(order, "Usage", 1), order);
-  assert.deepEqual(movePlace(order, "Home", -1), order);
-  assert.equal(isUsualOrder(order), true);
-  assert.equal(isUsualOrder(movePlace(order, "Chats", 1)), false);
-});
-
-test("the computer's side menu: the places on it in its order, then the ones on its All page", () => {
-  const usual = usualMenu();
-  // The usual menu is Main, Threads and Work (kept as Home, Chats and Work). Everything else is on All.
-  assert.deepEqual(usual.hidden, ["Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Market", "Activity", "Usage"]);
-  // Without spaces Today is a place, off the menu until it is pinned. With them it is a space, and the spaces have their own switch.
-  assert.deepEqual(menuOf(usual, false), { menu: ["Home", "Chats", "Work"], off: ["Today", "Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"] });
-  assert.deepEqual(menuOf(usual, true).menu, ["Home", "Chats", "Work"]);
-  assert.equal(spacesShown(usual), false);
-  assert.equal(placeName("Home"), "Main");
-  assert.equal(placeName("Chats"), "Threads");
-  assert.equal(placeName("Work"), "Work");
-  assert.equal(isUsualMenu(usual, true), true);
-  assert.equal(isUsualMenu(usual, false), true);
-
-  // A place switched on joins the end of the menu, and keeps that position in what is saved.
-  const withWiki = placeShown(usual, true, "Wiki", true);
-  assert.deepEqual(withWiki.order?.slice(0, 4), ["Home", "Chats", "Work", "Wiki"]);
-  assert.equal(withWiki.hidden.includes("Wiki"), false);
-  assert.deepEqual(menuOf(withWiki, true).menu, ["Home", "Chats", "Work", "Wiki"]);
-  assert.equal(isUsualMenu(withWiki, true), false);
-  // Switched off, it is on the All page again, and the order is left alone.
-  assert.deepEqual(placeShown(withWiki, true, "Wiki", false), { hidden: usual.hidden });
-  // A move is among the places on the menu; the ones off it are not steps on the way.
-  assert.deepEqual(menuOf({ ...withWiki, ...placeMoved(withWiki, true, "Wiki", -1) }, true).menu, ["Home", "Chats", "Wiki", "Work"]);
-  assert.equal(placeMoved(withWiki, true, "Wiki", 1), undefined);
-  assert.equal(placeMoved(withWiki, true, "Home", -1), undefined);
-  assert.equal(placeMoved(withWiki, true, "Usage", -1), undefined, "a place off the menu has no position");
-  assert.equal(isUsualMenu({ ...usual, ...placeMoved(usual, false, "Chats", -1) }, false), false);
-  // The spaces go on and off the menu from here without a position; the computer keeps theirs.
-  const withSpaces = placeShown(usual, true, "Spaces", true);
-  assert.deepEqual(withSpaces, { hidden: ["Today", "Projects", "Tasks", "Routines", "Wiki", "Market", "Activity", "Usage"] });
-  assert.equal(spacesShown(withSpaces), true);
-  assert.equal(isUsualMenu({ ...usual, ...withSpaces }, true), false);
-  assert.deepEqual(placeShown({ ...usual, ...withSpaces }, true, "Spaces", false), { hidden: usual.hidden });
-
-  // A computer from before places could be taken off the menu sends an order alone: its six places, all on the menu.
-  const before = { order: ["Home", "Today", "Chats", "Work", "Wiki", "Market"] };
-  assert.deepEqual(menuOf(before, false), { menu: ["Home", "Today", "Chats", "Work", "Wiki", "Market"], off: [] });
-  assert.equal(isUsualMenu(before, false), true);
-  assert.deepEqual(placeMoved(before, false, "Wiki", -1), { order: ["Home", "Today", "Chats", "Wiki", "Work", "Market"] });
-  assert.equal(isUsualMenu({ order: ["Wiki", "Home"] }, false), false);
 });
 
 test("the computer's fonts are the desktop's, with Windows' own names and faces", () => {
@@ -288,25 +231,6 @@ test("the demo computer keeps a tool's own OAuth client and working folder, neve
 });
 
 test("thinking and interim updates are controlled independently on phone and computer", async () => {
-  const sample = { stream: "Looking at your calendar…", thinking: "Check conflicts first", intent: "Checking calendar" };
-
-  assert.deepEqual(
-    liveTurnDisplay({ ...sample, work: "off", showUpdates: true }),
-    { thinking: undefined, stream: "Looking at your calendar…", intent: "Checking calendar" },
-  );
-  assert.deepEqual(
-    liveTurnDisplay({ ...sample, work: "full", showUpdates: false }),
-    { thinking: "Check conflicts first", stream: "", intent: undefined },
-  );
-  assert.deepEqual(
-    liveTurnDisplay({ ...sample, work: "lines", showUpdates: true }),
-    { thinking: "Check conflicts first", stream: "Looking at your calendar…", intent: "Checking calendar" },
-  );
-  assert.deepEqual(
-    liveTurnDisplay({ ...sample, work: "off", showUpdates: false }),
-    { thinking: undefined, stream: "", intent: undefined },
-  );
-
   const backend = new MockBackend();
   assert.equal(backend.state.settings.showThinking, true);
   assert.equal(backend.state.settings.showUpdates, true);

@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moveBot } from "../src/moveBot.ts";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
 import { defaultThreadProject, projectRef } from "../src/threadProject.ts";
 import { scopeRemoteSnapshot } from "../desktop/unified-hosts.mjs";
@@ -16,14 +15,6 @@ test("old unpicked Steps defaults become Folded and later explicit choices stay"
   assert.equal(settleChatDisplay({steps:"every", stepsPicked:true}, true).foldFinishedSteps, false);
   assert.equal(settleChatDisplay({steps:"open", stepsPicked:true}, true).steps, "open");
   assert.equal(settleChatDisplay({steps:"open"}, true).foldFinishedSteps, false);
-});
-
-test("a drop keeps the primary and hidden bots, supports both edges and empty sections", () => {
-  const bots = ["p","a","b","hidden","c"].map(id => ({id, hidden:id === "hidden", pinned:id === "c"}));
-  assert.equal(moveBot(bots,"p",{pinned:true,sectionId:null}), null);
-  assert.deepEqual(moveBot(bots,"a",{pinned:true,sectionId:null},"c",true).ids, ["p","b","hidden","c","a"]);
-  assert.deepEqual(moveBot(bots,"c",{pinned:false,sectionId:null},"a",false).ids, ["p","c","a","b","hidden"]);
-  assert.deepEqual(moveBot(bots,"a",{pinned:false,sectionId:"empty"}).flags, {pinned:false,sectionId:"empty"});
 });
 
 test("turn text before a step is kept and cumulative finals do not repeat it", () => {
@@ -87,18 +78,11 @@ test("helper steps carry only an explicitly associated helper id", async () => {
   assert.equal(run.agents[0].prompt,"Read the file");
 });
 
-test("Inbox pins open half chat unless this device chose full chat", () => {
-  assert.equal(settleChatDisplay({ inboxPinView: "full", botTap: "new" }).inboxPinView, "full");
-  for (const inboxPinView of ["half", "unexpected", null, 1, undefined]) {
-    assert.equal(settleChatDisplay({ inboxPinView }).inboxPinView, "half");
+test("choosing a bot opens its Main chat; the older choices for that and for the Inbox are ignored", () => {
+  for (const value of ["new", "latest", "full", "", null, 1, undefined]) {
+    assert.equal(settleChatDisplay({ botTap: value }).botTap, "main", String(value));
+    assert.equal(settleChatDisplay({ inboxPinView: value }).inboxPinView, "half", String(value));
   }
-});
-
-test("selecting a bot opens its latest chat unless this device chose a new chat", () => {
-  assert.equal(settleChatDisplay({}).botTap, "main");
-  assert.equal(settleChatDisplay({ botTap: "new" }).botTap, "new");
-  assert.equal(settleChatDisplay({ botTap: "latest" }).botTap, "latest");
-  for (const value of ["", "New", null, 1, undefined]) assert.equal(settleChatDisplay({ botTap: value }).botTap, "main", String(value));
 });
 
 test("a chat nobody wrote in is archived when it is left; every other chat is kept", () => {

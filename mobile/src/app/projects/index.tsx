@@ -1,7 +1,7 @@
-import { useMember } from "@/state/hooks";
-import TeamWork from "@/features/work/TeamWork";
-import OwnerPage from "@/features/projects/Projects";
+import { type Href, Redirect, useLocalSearchParams } from "expo-router";
 
-export default function WorkPage() {
-  return useMember() ? <TeamWork /> : <OwnerPage />;
+/** Before Face, the Projects list. A project is a channel now, and an old "New project" link (`?new=1`) opens New channel. */
+export default function Projects() {
+  const { new: fresh } = useLocalSearchParams<{ new?: string }>();
+  return <Redirect href={(fresh === "1" ? "/topic-channel" : "/channels") as Href} />;
 }

@@ -100,3 +100,199 @@
     display: none;
   }
 }
+
+/* The bot and what to do with it, at the top. */
+.chat-side-card {
+  display: grid;
+  gap: 12px;
+}
+:root .chat-side-bot {
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+}
+:root .chat-side-bot .bot-avatar {
+  margin: 0;
+  flex: none;
+}
+.chat-side-who {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+:root .chat-side-name {
+  font-family: var(--font-body);
+  font-size: calc(19px * var(--text-scale));
+  font-weight: 700;
+  line-height: 1.25;
+}
+.chat-side-who small {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .chat-side-who .chat-side-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.chat-side-state i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+:root .chat-side-who .chat-side-state.ready {
+  color: var(--success);
+}
+:root .chat-side-who .chat-side-state.waiting {
+  color: var(--warning);
+}
+:root .chat-side-actions {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+:root .chat-side .chat-side-act {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: auto;
+  gap: 6px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+}
+:root .chat-side .chat-side-act:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--raised) 100%, transparent);
+  box-shadow: var(--shadow);
+}
+:root .chat-side .chat-side-act:disabled {
+  color: var(--faint);
+}
+/* Computer control: the computer the bots work on, opened here in the pane. */
+.chat-side-computer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+}
+.chat-side-computer:hover {
+  box-shadow: var(--shadow);
+}
+.chat-side-computer[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.chat-side-computer > svg {
+  flex: none;
+}
+.chat-side-computer > .row-chevron {
+  color: var(--muted);
+}
+.chat-side-computer-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.chat-side-computer-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+:root .chat-side-computer small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-side-computer small i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.chat-side-computer small.ok i {
+  background: var(--success);
+}
+.chat-side-next {
+  flex: none;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+}
+.chat-side-made ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.chat-side-made .group-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.chat-side-made .group-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.chat-side-made .row-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-side-more {
+  margin-top: 6px;
+  padding: 6px 4px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.chat-side-more:hover {
+  color: var(--ink);
+}
+:root .chat-side-routines li > :is(button, div) {
+  align-items: center;
+  margin: 0;
+  width: 100%;
+  padding: 8px 12px;
+}
+:root .chat-side button.chat-side-none {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}

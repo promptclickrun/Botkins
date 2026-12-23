@@ -308,16 +308,16 @@ test("the list is one recycling list with the header inside it", async (t) => {
   assert.deepEqual([...new Set(data.map((item, index) => props.getItemType!(item, index)))], ["label", "chat"]);
 
   // The title and its actions stay above the list, clear of the status bar and the page's margins.
-  const bar = view.root().findByType("CompactHeader" as never);
+  const bar = view.root().findByType("FaceHeader" as never);
   assert.deepEqual({ title: bar.props.title, top: bar.props.top, left: bar.props.left, right: bar.props.right }, { title: "Threads", top: 44, left: 20, right: 20 });
   assert.equal(bar.findAll((one) => one.type === ("IconButton" as never) && one.props.label === "New thread").length, 1);
-  assert.equal(view.root().findByType("ListHeader" as never).findAllByType("CompactHeader" as never).length, 0);
-  // The link banner and chips scroll. Search stays below the list, clear of the tabs.
+  assert.equal(view.root().findByType("ListHeader" as never).findAllByType("FaceHeader" as never).length, 0);
+  // The link banner and chips scroll. Search stays below the list, clear of the home indicator.
   const header = view.root().findByType("ListHeader" as never);
   assert.equal(header.findByType("LinkBanner" as never).props.animate, false);
   assert.equal(header.findAllByType("TextInput" as never).length, 0);
   const dock = view.root().findByType("KeyboardAvoidingView" as never);
-  assert.equal(dock.props.style.marginBottom, 64 + 34);
+  assert.equal(dock.props.style.marginBottom, 34);
   assert.equal(dock.findByType("TextInput" as never).props.placeholder, "Search threads or bots");
   assert.equal(header.findAllByType("ChatChips" as never).length, 1);
   assert.equal(view.root().findAllByType("ScrollView" as never).length, 0, "no plain scroll view of rows is left");
@@ -330,7 +330,7 @@ test("More holds Mark all as read, Show routine chats and Sections in every view
   const ctx = threadsScreen({ chats: [makeChat({ id: "c1", unread: true, sectionId: "s1" }), makeChat({ id: "c2", ...routine })], sections: TWO_SECTIONS });
   const view = await ctx.show();
   t.after(view.unmount);
-  const more = () => view.root().findByType("CompactHeader" as never).findByType("MenuView" as never);
+  const more = () => view.root().findByType("FaceHeader" as never).findByType("MenuView" as never);
   const ids = () => (more().props.actions as { id: string }[]).map((action) => action.id);
 
   for (const chip of ["All", "Unread", "Running", "Work"]) {
@@ -346,7 +346,7 @@ test("More holds Mark all as read, Show routine chats and Sections in every view
   for (const options of [{ capabilities: [] }, { canView: false }]) {
     const other = threadsScreen({ chats: [makeChat({ id: "c1" })], sections: TWO_SECTIONS, ...options });
     const shown = await other.show();
-    const menus = shown.root().findByType("CompactHeader" as never).findAllByType("MenuView" as never);
+    const menus = shown.root().findByType("FaceHeader" as never).findAllByType("MenuView" as never);
     assert.ok(menus.every((menu) => !(menu.props.actions as { id: string }[]).some((action) => action.id === "sections")));
     await shown.unmount();
   }

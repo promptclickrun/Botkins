@@ -14,6 +14,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: "app.botkins.mobile",
+    icon: { light: "./assets/images/icon.png", dark: "./assets/images/icon-dark.png", tinted: "./assets/images/icon-tinted.png" },
     // iOS 18: the speech models that run on the phone (modules/botkins-speech) need it, Phonon's
     // Core ML models and Parakeet's int4 encoder both. The extensions and the Watch app keep their own minimums (targets/).
     deploymentTarget: "18.0",
@@ -38,7 +39,7 @@ const config: ExpoConfig = {
       // App Store Connect reads this encryption declaration for each build.
       ITSAppUsesNonExemptEncryption: false,
       NSLocalNetworkUsageDescription: "Botkins finds and connects to your computer on your local network.",
-      NSAlarmKitUsageDescription: "Botkins sets alarms you ask for and shows upcoming Botkins alarms in Inbox.",
+      NSAlarmKitUsageDescription: "Botkins sets alarms you ask for and shows upcoming Botkins alarms in My to-dos.",
       NSAppleMusicUsageDescription: "Botkins lets your bots search, play, and change Apple Music only when you turn on Music under Device access.",
       // Supports phone-owned background live voice + Picture-in-Picture and Watch-owned voice sessions.
       UIBackgroundModes: ["audio"],
@@ -78,8 +79,9 @@ const config: ExpoConfig = {
     // Enables Android's native predictive back gesture (android:enableOnBackInvokedCallback="true").
     predictiveBackGestureEnabled: true,
     adaptiveIcon: {
-      backgroundColor: "#A83519",
+      backgroundColor: "#ff9dbd",
       foregroundImage: "./assets/images/adaptive-foreground.png",
+      monochromeImage: "./assets/images/adaptive-monochrome.png",
     },
   },
   plugins: [
@@ -87,14 +89,11 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        backgroundColor: "#b4cbe4",
-        dark: { backgroundColor: "#142a40" },
-        ios: {
-          image: "./assets/cove/cabin-phone-day.jpg",
-          dark: { image: "./assets/cove/cabin-phone-night.jpg" },
-          resizeMode: "cover",
-          enableFullScreenImage_legacy: true,
-        },
+        // The pink face alone. src/ui/LaunchCover.tsx draws it in the same place and brings up the others.
+        backgroundColor: "#ff9dbd",
+        image: "./assets/images/splash.png",
+        imageWidth: 240,
+        dark: { backgroundColor: "#4b1a30", image: "./assets/images/splash-dark.png" },
       },
     ],
     [
@@ -161,12 +160,12 @@ const config: ExpoConfig = {
     "@react-native-community/datetimepicker",
     "expo-web-browser",
     // Notifications. A build for TestFlight (scripts/testflight.sh sets BOTKINS_BUILD) uses Apple's production service.
-    ["expo-notifications", { mode: process.env.BOTKINS_BUILD ? "production" : "development", enableBackgroundRemoteNotifications: true }],
+    ["expo-notifications", { icon: "./assets/images/notification.png", color: "#ff9dbd", mode: process.env.BOTKINS_BUILD ? "production" : "development", enableBackgroundRemoteNotifications: true }],
     // Device access (Tools › Device access): what bots may use on this phone, each switched on by the person.
     ["expo-calendar", { calendarPermission: "Botkins reads and changes your calendar for your bots, when you turn on Calendar under Device access.", remindersPermission }],
     ["expo-contacts", { contactsPermission: "Botkins looks up and changes your contacts for your bots, when you turn on Contacts under Device access." }],
     ["expo-location", {
-      locationWhenInUsePermission: "Botkins uses your approximate location for local weather when you enable it in Inbox. You can also pick a place or share your location with bots through Device access.",
+      locationWhenInUsePermission: "Botkins uses your location when you pick a place or share it with your bots through Device access.",
       locationAlwaysPermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       locationAlwaysAndWhenInUsePermission: "Botkins uses your location in the background only if you turn it on: Places in Settings detects when you arrive at or leave named places, and Location set to Always under Device access lets your bots check where your phone is.",
       isIosBackgroundLocationEnabled: true,
@@ -190,6 +189,10 @@ const config: ExpoConfig = {
     "./plugins/withBackgroundVoice.js",
     // Sharing the whole screen keeps running in other apps (modules/botkins-screen, iOS 27).
     "./plugins/withScreenCapture.js",
+    // The icons a person can pick in Settings › Appearance (modules/botkins-app-icon).
+    "./plugins/withAppIcons.js",
+    // Android: a sheet stays open when the page under it goes away (plugins/withScreenStackFix.js).
+    "./plugins/withScreenStackFix.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],

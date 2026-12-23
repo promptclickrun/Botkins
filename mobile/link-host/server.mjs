@@ -1,3 +1,4 @@
+import { AI_OFF_HERE } from "./ai-sharing.mjs";
 import { appendEvent, operation, policyState, recordChanges } from "./team-events.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
 // The Botkins link: lets a paired phone use the desktop app over the local network or a tailnet.
@@ -38,6 +39,7 @@ import { AVATAR_MODEL_CAP, carouselOrderField, chatChipOrderField, chatDisplayFi
 import { taskFiltersField } from "./task-factory.mjs";
 import { PullRequests } from "./prs.mjs";
 import { Push } from "./push.mjs";
+import { GuestDoor } from "./guests.mjs";
 import { cleanRelayUrl, RelayHost, roomOf, signWithRelayKey, validRelayKey } from "./relay.mjs";
 import { PEER_CAPABILITY, PeerHost } from "./peer.mjs";
 import { WorkerPeerHost } from "./peer-worker.mjs";
@@ -374,7 +376,7 @@ export class LinkHost extends LinkHttp {
       },
     });
     // Speech through this computer's providers, for the app itself and for phones (voice.mjs).
-    this.voice = new Voice({ dir, protect, reveal, adapter: () => this.backend.voice, onChange: () => this.changed(), log: (line) => this.log(line), ...(fetch && { fetch }) });
+    this.voice = new Voice({ dir, protect, reveal, permit: () => { if (this.backend.aiSharing?.() === "deny") throw new Failure(AI_OFF_HERE); }, adapter: () => this.backend.voice, onChange: () => this.changed(), log: (line) => this.log(line), ...(fetch && { fetch }) });
     // Notifications for phones, and the tools bots can run on one (push.mjs, device.mjs).
     this.push = new Push({
       store: this.store,
@@ -687,6 +689,8 @@ export class LinkHost extends LinkHttp {
     this.chatSections = new ChatSections({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.chatsOf() });
     this.messagePins = new MessagePins({ team: () => this.store.data.team, setTeam: (team) => this.setTeam(team), chats: () => this.chatsOf() });
     // Spaces ("spaces-v1"): how each is shared and each person's view of the list (spaces.mjs).
+    // People without Botkins who opened a link to one channel (guests.mjs). They come in through the relay alone.
+    this.guestDoor = new GuestDoor({ keys: () => this.store.data.keys, ask: (...args) => this.backend.guests?.(...args) ?? { refused: "gone" } });
     this.spaces = new Spaces({
       records: () => {
         const spaces = this.refreshState().spaces;
@@ -975,6 +979,7 @@ export class LinkHost extends LinkHttp {
   /** Stops for good (the app is quitting). */
   async stop() {
     this.unsubscribe?.();
+    clearTimeout(this.guestAddressTimer);
     this.cancelPairing();
     clearTimeout(this.pumping);
     clearTimeout(this.catchUpTimer);
@@ -1048,9 +1053,22 @@ export class LinkHost extends LinkHttp {
       return String(url);
     }
   }
+  /** Where guest links point, for the workspace that makes them (desktop/guests.mjs). Said again until it is heard. */
+  tellGuestAddress(relay) {
+    clearTimeout(this.guestAddressTimer);
+    if (!this.backend.guests) return;
+    const address = relay && { url: relay.url, room: roomOf(this.store.relayKey().publicKey), key: b64u(this.store.data.keys.publicKey) };
+    Promise.resolve().then(() => this.backend.guests("address", address)).catch((error) => {
+      // A workspace from before guests has none to tell.
+      if (!this.server || /Unknown workspace action/.test(String(error?.message))) return;
+      this.guestAddressTimer = setTimeout(() => this.tellGuestAddress(this.relaySettings()), 5000);
+      this.guestAddressTimer.unref?.();
+    });
+  }
   /** Starts, restarts or stops the relay link so it matches the settings and whether phone access is on. */
   applyRelay() {
     const wanted = this.server ? this.relaySettings() : null;
+    this.tellGuestAddress(wanted);
     const link = this.relayLink;
     // A link that gave up the seat (taken) is replaced, so turning things off and on, or changing a setting, tries again.
     if (link && (!wanted || link.url !== wanted.url || link.publicKey !== this.store.data.relay.key?.publicKey || link.taken)) {
@@ -2509,6 +2527,10 @@ export class LinkHost extends LinkHttp {
         if (body.length > MAX_TEAMWORK_BODY) throw new Refused(413, "too_large");
         let message;
         try { message = JSON.parse(body.toString("utf8")); } catch { throw new Refused(400, "bad_json"); }
+        if (message?.guest === 1) {
+          if (via !== "relay" || !this.backend.guests) throw new Refused(404, "not_found");
+          return json(200, await this.guestDoor.receive(message, from));
+        }
         if (message?.teamwork === 1) {
           try {
             if (!this.teamworkPeer) throw new Error();
@@ -2870,6 +2892,8 @@ export class LinkHost extends LinkHttp {
       if (args.length !== 1 || typeof args[0] !== "string") throw new Failure("That profile id is invalid.");
       return this.unbindProfile(principal, args[0]);
     }
+    // Each device asks its own person. What this computer was told is changed on it.
+    if (method === "setPreferences" && args[0] && typeof args[0] === "object" && Object.hasOwn(args[0], "aiSharing")) throw new Failure("Change AI sharing on that computer.");
     let forApp = args;
     // Only the phone running this voice session can caption its bot in this chat.
     if (method === "recordVoiceLine" && args[4] != null) {

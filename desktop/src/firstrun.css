@@ -141,14 +141,17 @@
   background: var(--success);
   color: var(--canvas);
 }
+/* The six Face characters in two rows, at the foot of the route (src/BrandBots.tsx). */
 .firstrun-art {
   margin-top: auto;
-  width: calc(100% + 56px);
-  margin-left: -28px;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  object-position: center 30%;
-  display: block;
+  padding-bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.firstrun-art > .brand-trio + .brand-trio {
+  position: relative;
+  margin-top: -12px;
 }
 .firstrun-main {
   display: flex;

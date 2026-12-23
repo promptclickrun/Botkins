@@ -28,6 +28,7 @@ let app;
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const bot = ws.bots[0];
 const chatId = randomUUID(), now = Date.now();
 const messages = [], runs = [];
@@ -115,7 +116,7 @@ try {
   await expect(button()).toBeHidden(long);
   // While pinned, the reply and its steps keep the view at the end.
   await grow(first, 6);
-  await expect(page.locator('.work-story + article.assistant.live')).toHaveCount(1);
+  await expect(page.locator('article.assistant.live')).toHaveCount(1);
   await expect(page.locator('.live-work .ripple')).toHaveCount(1);
   await expect.poll(atEnd, long).toBe(true);
   await expect(button()).toBeHidden();

@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import { _electron, expect } from "@playwright/test";
 import { LinkHost } from "../desktop/link/index.mjs";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openChat, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 /** A PNG of `width` by `height` whose color at each pixel `paint` gives as [r, g, b]. */
@@ -71,7 +71,7 @@ await seed.stop();
 const workspaceFile = join(dir, "data", "workspace.json");
 const workspace = JSON.parse(readFileSync(workspaceFile, "utf8"));
 const now = Date.now() - 60_000;
-workspace.settings = { ...workspace.settings, onboarded: true };
+workspace.settings = { ...workspace.settings, onboarded: true, aiSharing: "allow" };
 workspace.chats.unshift({
   id: chatId,
   botId: "pip",
@@ -103,9 +103,7 @@ try {
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
 
   await atHome(page);
-  // The side column folded away, so the chat has the window's width for the checks of what is left and right.
-  await page.evaluate(() => window.botkins.setPreferences({ sidebar: { collapsed: true } }));
-  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", id), chatId);
+  await openChat(app, chatId);
   const sam = page.locator("article.from-person", { hasText: "On it." });
   await expect(sam).toBeVisible();
   // Another person's message: on the left, with their name and their picture.
@@ -145,7 +143,7 @@ try {
   }
 
   // Settings › Profile › Your picture.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Profile", exact: true }).click();
   const picture = settings.locator(".your-picture");

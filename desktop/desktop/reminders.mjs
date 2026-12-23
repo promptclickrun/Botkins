@@ -31,6 +31,7 @@ const steps = (n) => n + (n === 1 ? " step" : " steps");
  * `scope` is what the person may hear of (`Proactive.scope`). Each item: `{ key, kind, botId, chatId, title, body, at }`,
  * where `key` is the one the Proactive agent's gate uses for the same thing, `kind` is the watch that covers
  * it ("requests" or "runs") and `at` is since when it waits. `ownerOnly` marks a request only the owner can answer.
+ * A request also carries `requestId`, so a tap opens that very request.
  */
 export function waiting(state, requests, now, scope) {
   const bots = new Map((state.bots ?? []).map((bot) => [bot.id, bot]));
@@ -44,7 +45,7 @@ export function waiting(state, requests, now, scope) {
     const botId = request.botId ?? chat?.botId;
     const ownerOnly = request.kind === "permission" || request.kind === "secure";
     const on = request.kind === "permission" ? "your approval" : request.kind === "secure" ? "a secure input" : "your answer";
-    out.push({ key: "request:" + request.id, kind: "requests", botId, chatId: request.chatId, title: named(botId) + " is waiting on " + on, body: firstLine(request.title) || chat?.title || "Open Botkins to answer.", at, ...(ownerOnly && { ownerOnly: true }) });
+    out.push({ key: "request:" + request.id, kind: "requests", botId, chatId: request.chatId, requestId: request.id, title: named(botId) + " is waiting on " + on, body: firstLine(request.title) || chat?.title || "Open Botkins to answer.", at, ...(ownerOnly && { ownerOnly: true }) });
   }
   const latest = latestRuns(state.runs);
   for (const run of state.runs ?? []) {
@@ -144,7 +145,7 @@ export class Reminders {
     // User-set dates respect quiet hours but don't consume the nudge quota.
     const rollbackInbox = ws.inboxTodos?.stageDue(now);
     if (rollbackInbox) out.unshift({ key: "inbox:" + now, person: OWNER, ownerOnly: true, sentAt: now,
-      title: "To-do reminder", body: "Open My to-dos in Inbox." });
+      title: "To-do reminder", body: "Open My to-dos.", item: { kind: "todos" } });
     ws.state.proactive.reminders = next;
     if (out.length) {
       try { ws.save(false); }

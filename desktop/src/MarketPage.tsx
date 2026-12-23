@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Webhook, Wrench } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Webhook, Workflow as WorkflowIcon, Wrench } from "lucide-react";
+import FacePage from "./face/FacePage";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
@@ -25,33 +26,24 @@ const APPS = 8;
 
 /**
  * The Market: its own page, as on the phone. Discover first (a featured bot, the popular bots, the
- * featured apps, and rows into Plugins and Pi packages), then a view for each catalog.
+ * featured apps, and rows into Plugins and the rest), then a view for each catalog.
  * The views are the ones Settings › Marketplace shows, so both stay in step.
  */
 export default function MarketPage({
   state,
   bots,
   createBot,
-  openSkill,
 }: {
   state: State;
   bots: Bot[];
   /** Opens Create a bot filled in from an agent template. */
   createBot?: (template: MarketAgentTemplate) => void;
-  /** Opens an installed skill in Settings › Skills. Without it, Settings opens on Skills. */
-  openSkill?: (name: string) => void;
 }) {
   const scoped = useMemo(() => settingsState(state), [state]);
   const [problem, setProblem] = useState("");
-  const open = openSkill ?? (() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Skills" })));
   if (!scoped) {
     return (
-      <div className="int-section plugin-settings page wide market-page">
-        <div className="page-head">
-          <div className="page-heading">
-            <h1 className="page-title">Market</h1>
-          </div>
-        </div>
+      <FacePage title="Marketplace">
         <p className="set-status error-text" role="alert">
           {problem || "The selected computer is offline."}
         </p>
@@ -62,7 +54,7 @@ export default function MarketPage({
         >
           Use this computer
         </button>
-      </div>
+      </FacePage>
     );
   }
   const host = settingsHostId(scoped);
@@ -74,7 +66,6 @@ export default function MarketPage({
       state={scoped}
       bots={scopedBots}
       createBot={createBot}
-      openSkill={open}
       home={(go, refreshed) => <Discover state={scoped} go={go} createBot={createBot} refreshed={refreshed} />}
     />
   );
@@ -157,6 +148,7 @@ function Discover({
   const hero = popular[0];
   const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
     { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
+    ...(teamCan(state, "workflows", "create") ? [{ view: "flows" as MarketView, title: "Flows", sub: "Ready-made routines that run on a schedule or an event.", icon: WorkflowIcon, tile: "tide" }] : []),
     ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
     ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
   ];

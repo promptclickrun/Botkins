@@ -1,5 +1,5 @@
 // Pure Safari-style forward navigation history logic.
-// Records routes popped via back navigation, clears on any new forward/tab/replace navigation,
+// Records routes popped via back navigation, clears on any new forward or replace navigation,
 // and validates entries against live entities so a deleted item is never revived.
 // No React or React Native imports so Node tests run every transition directly.
 import { isSheet } from "@/ui/onShow";
@@ -38,8 +38,6 @@ export type NavRouteSnapshot = {
 
 export type NavStackSnapshot = {
   routes: readonly NavRouteSnapshot[];
-  /** Key or name of the active tab inside `(tabs)`, used to detect tab switches. */
-  activeTab?: string;
 };
 
 export type ForwardHistoryState = {
@@ -52,9 +50,8 @@ export type ForwardHistoryState = {
 };
 
 const NON_FORWARDABLE_ROUTES = new Set([
-  "(tabs)",
+  "face",
   "welcome",
-  "drawer",
   "remote",
   "pair/scan",
   "artifacts/gallery",
@@ -216,26 +213,13 @@ export function snapshotFromRootState(raw: unknown): NavStackSnapshot | null {
       : current.routes.length;
   const visible = current.routes.slice(0, end);
 
-  let activeTab: string | undefined;
-  const routes: NavRouteSnapshot[] = visible.map((route) => {
-    if (route.name === "(tabs)" && route.state?.routes?.length) {
-      const tabIndex =
-        typeof route.state.index === "number" &&
-        route.state.index >= 0 &&
-        route.state.index < route.state.routes.length
-          ? route.state.index
-          : 0;
-      const tab = route.state.routes[tabIndex];
-      if (tab?.name) activeTab = tab.name;
-    }
-    return {
-      key: route.key ?? route.name ?? "",
-      name: route.name ?? "",
-      params: route.params,
-    };
-  });
+  const routes: NavRouteSnapshot[] = visible.map((route) => ({
+    key: route.key ?? route.name ?? "",
+    name: route.name ?? "",
+    params: route.params,
+  }));
 
-  return { routes, activeTab };
+  return { routes };
 }
 
 function samePrefix(a: readonly NavRouteSnapshot[], b: readonly NavRouteSnapshot[], count: number): boolean {
@@ -248,9 +232,9 @@ function samePrefix(a: readonly NavRouteSnapshot[], b: readonly NavRouteSnapshot
 /**
  * Transitions forward history from one root navigation stack snapshot to the next.
  * - Popping a regular page appends it to the forward stack.
- * - Dismissing a modal/sheet/drawer leaves existing forward history unchanged.
+ * - Dismissing a modal or sheet leaves existing forward history unchanged.
  * - Completing a `goForward()` push pops the pending entry from the forward stack.
- * - Any other new push, replace, reset, or tab change clears forward history.
+ * - Any other new push, replace or reset clears forward history.
  */
 export function reduceForwardHistory(
   state: ForwardHistoryState,
@@ -262,11 +246,6 @@ export function reduceForwardHistory(
   const prevRoutes = prev.routes;
   const nextRoutes = next.routes;
 
-  // A drawer pick can pop several pages and change the tab in one action.
-  // Those abandoned pages must never become Forward targets in the new tab.
-  if (prev.activeTab && next.activeTab && prev.activeTab !== next.activeTab) {
-    return { stack: [], lastNav: next, pendingHref: null };
-  }
   if (prevRoutes.length === nextRoutes.length && samePrefix(prevRoutes, nextRoutes, nextRoutes.length)) {
     return { ...state, lastNav: next };
   }
@@ -274,7 +253,7 @@ export function reduceForwardHistory(
   // Stack shrank while sharing the remaining prefix -> back/pop/dismiss.
   if (nextRoutes.length < prevRoutes.length && samePrefix(prevRoutes, nextRoutes, nextRoutes.length)) {
     const popped = prevRoutes.slice(nextRoutes.length);
-    // Dismissing only overlays/sheets/drawers preserves whatever forward stack already existed.
+    // Dismissing only overlays and sheets preserves whatever forward stack already existed.
     const poppedForwardable = popped.map(routeToForwardEntry).filter((entry): entry is ForwardEntry => entry !== null);
     if (poppedForwardable.length === 0) {
       return { ...state, lastNav: next, pendingHref: null };
@@ -287,7 +266,7 @@ export function reduceForwardHistory(
   // Stack grew by pushing on top of the previous routes.
   if (nextRoutes.length > prevRoutes.length && samePrefix(prevRoutes, nextRoutes, prevRoutes.length)) {
     const top = nextRoutes[nextRoutes.length - 1]!;
-    // Opening a sheet, drawer, or modal overlay does not destroy forward history underneath.
+    // Opening a sheet or modal overlay does not destroy forward history underneath.
     if (isNonForwardableRoute(top.name, top.params)) {
       return { ...state, lastNav: next };
     }

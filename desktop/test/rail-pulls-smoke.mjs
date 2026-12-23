@@ -139,7 +139,7 @@ try {
   const panel = pane.getByRole("region", { name: "Pull request" });
   await panel.waitFor();
   await expect(card).toHaveCount(0);
-  await expect(pane.getByRole("tab", { name: "Pull request" })).toHaveAttribute("aria-selected", "true");
+  await expect(pane.locator(".work-name")).toHaveText("Pull request");
   // The header: state, repository and number, title, author, branches and totals.
   await panel.getByRole("heading", { level: 2, name: PULLS[41].title }).waitFor();
   const header = panel.locator("header.pr-head");
@@ -241,10 +241,10 @@ try {
   await card.waitFor();
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
-  // A click elsewhere closes it.
+  // A click elsewhere closes it: on the messages' edge, below the floating header.
   await many.click();
   await card.waitFor();
-  await page.locator(".messages-wrap").click({ position: { x: 30, y: 30 } });
+  await page.locator(".messages-wrap").click({ position: { x: 6, y: 120 } });
   await expect(card).toHaveCount(0);
   // The pill toggles it.
   await many.click();

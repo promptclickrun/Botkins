@@ -247,26 +247,6 @@
 }
 
 /* Save bar: stays at the bottom of the scrolling page while there are unsaved changes. */
-.savebar {
-  position: sticky;
-  bottom: 0;
-  margin: 0 -2px;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--raised);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  z-index: 2;
-}
-.savebar small {
-  margin-right: auto;
-}
-.savebar .secondary {
-  padding: 8px 12px;
-  font-size: calc(13px * var(--text-scale));
-}
 .empty-detail {
   border-radius: var(--radius);
   padding: 42px 24px;
@@ -310,7 +290,7 @@
   flex-direction: column;
   display: flex;
 }
-/* The Inbox sheet can be much shorter than the window. Leave space for the floating composer. */
+/* A chat beside open work can be much shorter than the window. Leave space for the floating composer. */
 .messages-wrap:has(.proactive-card) { container-type: size; }
 .messages-wrap .proactive-card { scroll-margin-bottom: calc(var(--compose-room, 130px) + 12px); }
 .messages-wrap .proactive-scroll {

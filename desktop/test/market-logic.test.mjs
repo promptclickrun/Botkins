@@ -103,39 +103,38 @@ test("how an app connects is two short lines", () => {
   assert.deepEqual(connectsLines(entry({ id: "b", auth: "oauth" })), { how: "Over the internet", auth: "In your browser" });
 });
 
-test("Marketplace top-level categories lead with Bots and Apps, have no Skills, and group Plugins and Recipes under More", () => {
+test("Marketplace top-level categories lead with Bots, Apps and Plugins, with the rest under More", () => {
   const settings = marketCategories({ includeDiscover: false, canReadSkills: true, recipesAllowed: true });
   assert.deepEqual(
     settings.primary.map((item) => [item.value, item.label]),
-    [["agents", "Bots"], ["apps", "Apps"]],
+    [["agents", "Bots"], ["apps", "Apps"], ["plugins", "Plugins"]],
   );
   assert.deepEqual(
     settings.more.map((item) => [item.value, item.label]),
-    [["plugins", "Plugins"], ["recipes", "Recipes"]],
+    [["recipes", "Recipes"]],
   );
 
   const page = marketCategories({ includeDiscover: true, canReadSkills: true, recipesAllowed: true, personalitiesAllowed: true });
   assert.deepEqual(
     page.primary.map((item) => [item.value, item.label]),
-    [["home", "Discover"], ["agents", "Bots"], ["personalities", "Personalities"], ["apps", "Apps"]],
+    [["home", "Discover"], ["agents", "Bots"], ["apps", "Apps"], ["plugins", "Plugins"]],
   );
   assert.deepEqual(
     page.more.map((item) => item.value),
-    ["plugins", "recipes"],
+    ["personalities", "recipes"],
   );
 
   const restricted = marketCategories({ includeDiscover: false, canReadSkills: false, recipesAllowed: true });
-  assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps"]);
-  assert.deepEqual(restricted.more.map((item) => item.value), ["plugins"]);
+  assert.deepEqual(restricted.primary.map((item) => item.value), ["agents", "apps", "plugins"]);
+  assert.deepEqual(restricted.more.map((item) => item.value), []);
 
-  assert.equal(isMoreMarketView("plugins"), true);
+  assert.equal(isMoreMarketView("plugins"), false);
   assert.equal(isMoreMarketView("recipes"), true);
   assert.equal(isMoreMarketView("agents"), false);
   assert.equal(isMoreMarketView("apps"), false);
   assert.equal(isMoreMarketView("home"), false);
 
   assert.equal(moreMarketLabel("apps", settings.more), "More");
-  assert.equal(moreMarketLabel("plugins", settings.more), "Plugins");
   assert.equal(moreMarketLabel("recipes", settings.more), "Recipes");
 });
 

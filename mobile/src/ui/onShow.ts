@@ -17,15 +17,21 @@ export type Level = { state: State; key: string };
  * in view. tests/onshow.test.ts fails when this list and that file differ.
  */
 export const SHEETS = new Set([
-  "inbox-update", "demo",
+  "inbox-update", "demo", "face-profile", "ai-sharing",
   "chat/request",
   "open/share",
   "chat/new", "topic-channel", "search", "chat/section", "chat/sections", "chat/model", "node-approval", "chat/activity", "chat/route", "chat/helper", "chat/command", "chat/context", "chat/people", "chat/changes", "chat/pane", "chat/model-info", "chat/message", "chat/todos",
-  "bot/new", "bot/agents", "bot/[id]/edit", "bot/[id]/look", "bot/[id]/bubble", "bot/[id]/instructions", "bot/[id]/memory", "bot/[id]/profile", "bot/[id]/voice", "bot/[id]/proactive-setup",
-  "today/new", "today/routine", "space/share", "space/new-panel", "space/ask", "space/notes", "space/versions", "routine/[id]", "task/[id]", "tools/[id]", "skills/[name]", "market/app/[slug]", "market/plugin-install", "market/plugin-update", "market/add-marketplace", "market/tool", "market/hook",
+  "bot/new", "bot/agents", "bot/takeover", "bot/[id]/edit", "bot/[id]/look", "bot/[id]/bubble", "bot/[id]/instructions", "bot/[id]/memory", "bot/[id]/profile", "bot/[id]/voice", "bot/[id]/proactive-setup",
+  "today/new", "today/routine", "space/share", "space/new-panel", "space/ask", "space/notes", "space/versions", "tools/[id]", "skills/[name]", "market/app/[slug]", "market/plugin-install", "market/plugin-update", "market/add-marketplace", "market/tool", "market/hook",
   "settings/bubble", "settings/usage-export", "settings/usage-range", "settings/channels/add", "settings/team/role", "tools/import", "folders", "credentials/[id]", "wiki/edit", "wiki/export", "models/signin", "projects/add-chats", "projects/attach", "projects/job", "projects/where", "pair/index", "pair/manual", "pair/name", "join", "setup",
 ]);
 export const isSheet = (name: string) => SHEETS.has(name);
+
+/** A page pushed from a sheet. On an iPhone or iPad it opens inside that sheet, away from the status bar. */
+export function inSheet(routes: readonly { key: string; name: string }[], key: string, sheet = isSheet): boolean {
+  const index = routes.findIndex((route) => route.key === key);
+  return index > 0 && !sheet(routes[index].name) && routes.slice(0, index).some((route) => sheet(route.name));
+}
 
 /**
  * On show when, at every navigator: in a stack, everything above the screen's route is a sheet; in

@@ -5,7 +5,7 @@
 // row while it works (LiveSegment and Ripple). The header leads back to the parent chat. A subagent
 // takes the person's messages: one steers it while it works and continues it after it finished.
 // The phone shows the same (mobile/src/features/chat/WorkerThread.tsx).
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Glass } from "glisse";
 import { ArrowLeft, ChevronDown, CircleAlert, Clock, MessagesSquare, Square, Wrench } from "lucide-react";
 import { BotAvatar } from "./Avatar";
@@ -88,7 +88,7 @@ function AgentsMenu({ row, rows, parentTitle, back, open }: { row: ChildWorkRow;
   );
 }
 
-export function WorkerChat({ state, row, back, open }: { state: State; row: ChildWorkRow; back: () => void; open: (row: ChildWorkRow) => void }) {
+export function WorkerChat({ state, row, menu, back, open }: { state: State; row: ChildWorkRow; /** The Face menu's button. */ menu: ReactNode; back: () => void; open: (row: ChildWorkRow) => void }) {
   const page = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -234,8 +234,8 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
       if (live) {
         return (
           <div key={item.key}>
-            <LiveSegment work={work} run={run} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
-              writing={false} showThinking={showThinking} showTools={showTools}>
+            <LiveSegment lineKey={row.chatId + ":" + row.id + ":" + item.key + ":" + run.id} work={work} run={run} bots={state.bots} jobs={NO_JOBS} openJob={() => {}} open={() => setTools(true)} intent={row.intent}
+              showThinking={showThinking} showTools={showTools}>
               <Ripple animate={visible && state.settings.appearance.avatarAnimations !== false} />
             </LiveSegment>
           </div>
@@ -268,7 +268,8 @@ export function WorkerChat({ state, row, back, open }: { state: State; row: Chil
   return (
     <div ref={page} className="conversation worker-chat" role="region" aria-label={row.label}>
       <div className="chat-main" ref={main}>
-        <div className="chathead">
+        <div className="chathead face-head worker-head">
+          {menu}
           <button type="button" className="chathead-back" aria-label={"Back to " + parentTitle} title={"Back to " + parentTitle} onClick={back}>
             <ArrowLeft size={18} />
           </button>

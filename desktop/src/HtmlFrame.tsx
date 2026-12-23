@@ -35,11 +35,25 @@ function theme() {
   return { botkins: 1, type: "theme", mode: root.dataset.mode === "dark" ? "dark" : "light", colors };
 }
 
-export default function HtmlFrame({ frame, height, title, store }: { frame: string; height: number; title?: string; /** The panel's saved state, for a view in a panel of a space. */ store?: FrameStore }) {
+/** A page several bots made marks its parts with data-author. The pane that shows it names them (SidePane.tsx). */
+export type FrameAuthors = {
+  /** Whose parts to outline now. */
+  marked?: { names: string[]; color: string };
+  /** The person points at a part (over, out), presses it (pin) or presses Escape (clear). */
+  tell: (phase: "over" | "out" | "pin" | "clear", author: unknown) => void;
+};
+const AUTHOR_PHASES = new Set(["over", "out", "pin", "clear"]);
+
+export default function HtmlFrame({ frame, height, title, store, authors }: { authors?: FrameAuthors; frame: string; height: number; title?: string; /** The panel's saved state, for a view in a panel of a space. */ store?: FrameStore }) {
   const ref = useRef<HTMLIFrameElement>(null);
   // The state as it is now, for the listener below, and the revisions this view's own saves made.
   const held = useRef(store);
   held.current = store;
+  const authored = useRef(authors);
+  authored.current = authors;
+  // Whether the page last said the pointer is on someone's part.
+  const pointing = useRef(false);
+  const postAuthors = () => authored.current && ref.current?.contentWindow?.postMessage({ botkins: 1, type: "authors", names: authored.current.marked?.names ?? [], color: authored.current.marked?.color ?? "" }, "*");
   const ownRevs = useRef(new Set<number>());
   const toldRev = useRef(store?.rev);
   const [size, setSize] = useState(() => clamp(height, 160));
@@ -79,6 +93,7 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
           if (controls) post({ botkins: 1, type: "inset", top: Math.ceil(controls.getBoundingClientRect().bottom) + 8 });
         }
         post(theme());
+        postAuthors();
       } else if (m.type === "size") setSize((s) => clamp(m.height, s));
       // botkins.state.get(): a view in a chat has no state.
       else if (m.type === "state") post({ botkins: 1, type: "result", id: m.id, value: held.current?.state ?? {} });
@@ -112,6 +127,13 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
           reply(m.id, exec(String(m.sql ?? ""), m.params as unknown[] | Record<string, unknown> | undefined));
         }
       }
+      // Whose part the person is on: names only what the pane marks. It never touches a message.
+      else if (m.type === "author") {
+        if (AUTHOR_PHASES.has(m.phase)) {
+          if (m.phase === "over" || m.phase === "out") pointing.current = m.phase === "over";
+          authored.current?.tell(m.phase, m.author);
+        }
+      }
       else if (m.type === "answer" || m.type === "open") {
         // Only a view the person is working in may hand over text or ask to open a page: the frame has
         // the focus once they click or tab into it. A view that is merely on screen can't act by itself.
@@ -134,6 +156,23 @@ export default function HtmlFrame({ frame, height, title, store }: { frame: stri
       window.clearTimeout(timer);
     };
   }, [frame, attempt, frameRev]);
+
+  const mark = authors && JSON.stringify([authors.marked?.names, authors.marked?.color]);
+  useEffect(() => { if (mark !== undefined) postAuthors(); }, [mark]);
+
+  // Neither the page nor its frame hears the pointer leave. This window hears it move somewhere else.
+  const credits = !!authors;
+  useEffect(() => {
+    if (!credits) return;
+    const elsewhere = (event: PointerEvent) => {
+      if (!pointing.current || event.target === ref.current) return;
+      pointing.current = false;
+      authored.current?.tell("out", null);
+      ref.current?.contentWindow?.postMessage({ botkins: 1, type: "authorsLeft" }, "*");
+    };
+    window.addEventListener("pointermove", elsewhere, { capture: true, passive: true });
+    return () => window.removeEventListener("pointermove", elsewhere, { capture: true });
+  }, [credits]);
 
   // botkins.state.onChange(): the page hears of a change someone else made, not of its own save.
   const rev = store?.rev;

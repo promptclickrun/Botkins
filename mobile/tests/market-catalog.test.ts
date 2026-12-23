@@ -1,8 +1,9 @@
 // Market's plain logic (src/features/market/catalog.ts): what an app of the direct catalog offers by
 // how it signs in, that a program on the computer needs a yes with its exact line, the state line of
-// an added app, the landing's search and shelves (starters first, skills with no query), the Bots
+// an added app, the landing's search and shelves (starters first), the Bots
 // groups, and that Composio is one secondary row on the Apps page, never a gate.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { accountDraft, accountGroups, accountInfo, accountPlan, catalogForHost, chooseProvider, type AppAccount } from "../../desktop/src/shared/appAccounts";
 import { routeMobileCall } from "../src/state/unified";
@@ -145,6 +146,7 @@ const AGENTS = [
   agent({ id: "starter-a", starter: true, group: "builder", name: "Inbox helper", summary: "Sorts your mail" }),
 ];
 
+
 test("each kind of entry offers its own action", () => {
   assert.deepEqual(entryPlan(context7), { kind: "add", label: "Add" });
   assert.deepEqual(entryPlan(notion), { kind: "connect", label: "Connect" });
@@ -211,12 +213,13 @@ test("the landing's shelves with no query: the hero, then bots without it, and a
   assert.equal(shelves.apps.length, ENTRIES.length);
 });
 
-test("the landing's search finds bots and apps", () => {
+test("the landing's search finds bots and apps, and offers no skills", () => {
   const found = landingResults("inbox", { agents: AGENTS, entries: ENTRIES });
   assert.deepEqual(found.bots.map((a) => a.id), ["starter-a"]);
   assert.equal(landingResults("mail", { agents: AGENTS, entries: ENTRIES }).bots[0]?.id, "starter-a");
   assert.deepEqual(landingResults("NOTION", { agents: AGENTS, entries: ENTRIES }).apps.map((e) => e.id), ["notion"]);
   assert.deepEqual(landingResults("search research", { agents: AGENTS, entries: ENTRIES }).apps.map((e) => e.id), ["brave"]);
+  assert.deepEqual(landingResults("skills", { agents: [], entries: [] }), { bots: [], apps: [] });
 });
 
 test("Composio is one secondary row at the end of Apps, not a gate", () => {
@@ -246,31 +249,33 @@ test("a template's pairing reads as a routine with its cadence, or proactive", (
   assert.equal(pairingTitle({ kind: "proactive", note: "Checks in" }), "Proactive");
 });
 
-test("phone Market top-level categories lead with Bots and Apps, have no Skills, and group Plugins and Recipes under More", () => {
+test("phone Market top-level categories lead with Added, Bots, Apps and Plugins, with the rest under More", () => {
   const full = marketCategories({ showBots: true, canPlugins: true, showRecipes: true, showPersonalities: true });
   assert.deepEqual(
     full.primary.map((item) => [item.id, item.label, item.route]),
     [
+      ["added", "Added", "/market/added"],
       ["agents", "Bots", "/market/agents"],
-      ["personalities", "Personalities", "/market/personalities"],
       ["apps", "Apps", "/market/apps"],
+      ["plugins", "Plugins", "/market/plugins"],
     ],
   );
   assert.deepEqual(
     full.more.map((item) => [item.id, item.label, item.route]),
     [
-      ["plugins", "Plugins", "/market/plugins"],
+      ["personalities", "Personalities", "/market/personalities"],
       ["recipes", "Recipes", "/market/recipes"],
     ],
   );
 
   const minimal = marketCategories({ showBots: false, canPlugins: false, showRecipes: false });
-  assert.deepEqual(minimal.primary.map((item) => item.id), ["apps"]);
+  assert.deepEqual(minimal.primary.map((item) => item.id), ["added", "apps"]);
   assert.deepEqual(minimal.more, []);
 
-  assert.equal(isMoreMarketCategory("plugins"), true);
+  assert.equal(isMoreMarketCategory("plugins"), false);
   assert.equal(isMoreMarketCategory("recipes"), true);
+  // Skills and Pi are gone. Their links open the Marketplace.
+  for (const old of ["skills", "pi"]) assert.match(readFileSync(new URL(`../src/app/market/${old}.tsx`, import.meta.url), "utf8"), /Redirect href="\/market"/);
   assert.equal(isMoreMarketCategory("agents"), false);
   assert.equal(isMoreMarketCategory("apps"), false);
-  assert.equal(isMoreMarketCategory("skills"), false);
 });

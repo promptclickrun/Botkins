@@ -1,7 +1,7 @@
 // Opens a chat screen without ever stacking the same chat id twice.
 import { type Href, router } from "expo-router";
 import { navigationRef } from "expo-router/build/global-state/navigationRef";
-import { showThreads } from "@/features/all/open";
+import { leaveChatForGood, showThreads, threadsOpen } from "@/features/all/open";
 import { spaceRoute } from "@/features/spaces/logic";
 import { byId } from "@/state/byId";
 import { snapshotFromRootState } from "@/state/forwardHistoryLogic";
@@ -22,15 +22,22 @@ export function openThreadPage(params: ChatParams) {
   navigateToChat(params, router, rootStackState());
 }
 
-/** Main may be created before its summary arrives. All other selections belong to Threads. */
+/** Leaves a chat that is archived or deleted. */
+export const backToChats = () => leaveChatForGood(rootStackState());
+
+/**
+ * Opens a chat as a page over what is on screen. While Threads is in the path its list takes the
+ * choice instead, except for Main chats and links, which open over Home. Main may be created before
+ * its summary arrives.
+ */
 export function openChat(id: string, extra?: Omit<ChatParams, "id">, options?: { resetToHome?: boolean; main?: boolean; fromThreads?: boolean; replace?: boolean }) {
   const stack = rootStackState();
   const main = options?.main || byId(useApp.getState().parts.chats, id)?.main;
-  if (!main && extra?.sheet !== "1" && (options?.resetToHome || chatInStack(stack, id) === "absent")) {
+  if (!main && !options?.resetToHome && extra?.sheet !== "1" && threadsOpen(stack) && chatInStack(stack, id) === "absent") {
     const target = extra?.draft || extra?.board || extra?.at ? { id, draft: extra.draft, board: extra.board, at: extra.at } : undefined;
     openFromList(id, extra?.pin, target);
     if (options?.fromThreads && router.canGoBack()) return router.back();
-    return showThreads(!!options?.replace || !!options?.resetToHome, stack);
+    return showThreads();
   }
   primeChat(id, { withReply: true });
   const params: ChatParams = {

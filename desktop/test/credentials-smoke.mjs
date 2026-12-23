@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const VALUE = "sk-smoke-VALUE-7f3a9c21d4";
@@ -53,8 +53,9 @@ async function nowhere(secret, what) {
   assert.ok(!fields.includes(secret), what + " is in a field");
   assert.ok(!JSON.stringify(await page.evaluate(() => window.botkins.snapshot())).includes(secret), what + " reached the app's state");
   assert.ok(!JSON.stringify(await page.evaluate(() => window.botkins.savedCredentials())).includes(secret), what + " is in the list");
-  const workspace = find(join(dir, "app"), "workspace.json");
-  assert.ok(workspace.length, "workspace.json exists");
+  // The workspace is a database; what was just written is in its -wal file.
+  const workspace = ["workspace.db", "workspace.db-wal"].flatMap((name) => find(join(dir, "app"), name));
+  assert.ok(workspace.length, "workspace.db exists");
   for (const file of workspace) assert.ok(!read(file).includes(secret), what + " is in " + file);
   for (const file of find(join(dir, "app"), "credentials.json")) assert.ok(!read(file).includes(secret), what + " is readable in " + file);
 }
@@ -75,17 +76,16 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await atHome(page);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1190, 830));
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Permissions", exact: true }).click();
   await settings.getByRole("button", { name: /^Credential Vault/ }).click();
   await settings.getByRole("heading", { name: "Credential Vault", level: 2 }).waitFor();
 
   // 1. What these are for, and each manager with its state: none is installed here.
-  await expect(settings.getByText("Save a password or key here once", { exact: false })).toBeVisible();
-  await expect(settings.getByText("never sent to a phone", { exact: false }).first()).toBeVisible();
+  await expect(settings.getByText("Store secrets locally or link a password manager. Never sent to phones.", { exact: false })).toBeVisible();
   const manager = (name) => settings.getByRole("group", { name, exact: true });
-  for (const [name, tool] of [["1Password", "op"], ["Bitwarden", "bw"], ["Proton Pass", "pass-cli"]]) {
+  for (const [name, tool] of [["1Password", "op"], ["Bitwarden", "bw"]]) {
     await expect(manager(name)).toContainText("Not installed");
     await expect(manager(name)).toContainText("Install the " + name + " command-line tool (" + tool + ") on your computer.");
   }
@@ -93,13 +93,15 @@ try {
     await expect(manager("1Password").getByLabel("Install command for 1Password", { exact: true })).toHaveText("brew install --cask 1password-cli");
     await expect(manager("1Password").getByRole("button", { name: "Copy the install command for 1Password" })).toBeVisible();
   }
-  await expect(manager("Proton Pass").getByRole("button", { name: /install/i })).toBeVisible();
+  // Botkins installs Proton Pass itself, so its row offers that and not a tool to fetch.
+  await expect(manager("Proton Pass")).toContainText("Not installed");
+  await expect(manager("Proton Pass").getByRole("button", { name: "Set up", exact: true })).toBeEnabled();
   // The MCP servers' own list is still there, under a heading of its own.
   await expect(settings.getByRole("heading", { name: "Saved for MCP servers" })).toBeVisible();
   await expect(settings.getByText("No saved credentials")).toBeVisible();
   await expect(settings.getByText("Nothing saved yet")).toBeVisible();
   await shot("credentials-new");
-  console.log("Managers: 1Password, Bitwarden and Proton Pass each say Not installed, with how to install the tool.");
+  console.log("Managers: 1Password, Bitwarden and Proton Pass each say Not installed; the first two with how to install the tool, Proton Pass with Set up.");
 
   // 2. A credential typed in by hand: saved, listed, never shown again.
   await settings.getByRole("button", { name: "Add credential" }).click();
@@ -127,7 +129,10 @@ try {
   await row("Deploy key").getByRole("button", { name: "Edit Deploy key" }).click();
   sheet = page.getByRole("dialog", { name: "Edit Deploy key" });
   await expect(sheet.getByRole("button", { name: "Replace value" })).toBeVisible();
-  await expect(sheet.locator("input[type=password]")).toHaveCount(0);
+  // The only masked field is the one for a 2FA secret, which this credential has none of, and it is empty.
+  await expect(sheet.locator("input[type=password]")).toHaveCount(1);
+  await expect(sheet.getByLabel(/^2FA \/ TOTP secret/)).toHaveValue("");
+  await nowhere(VALUE, "the value being edited");
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("Deploy key (CI)");
   await sheet.getByRole("button", { name: "Save changes" }).click();
   await expect(sheet).toHaveCount(0);

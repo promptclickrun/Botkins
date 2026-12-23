@@ -52,12 +52,23 @@ export class Providers {
     // Until the workspace says otherwise, each provider is on or off as it comes.
     this.isEnabled = (provider) => provider.defaultEnabled !== false;
     this.changed = () => {};
+    // Asked before any conversation opens with a provider, whatever wanted it. Throws to refuse.
+    this.permit = () => {};
+    for (const p of list) {
+      const open = p.openSession;
+      p.openSession = async (...args) => {
+        this.permit();
+        return open.apply(p, args);
+      };
+    }
   }
   /**
    * @param options.enabled  (provider) => whether the person has this provider switched on.
+   * @param options.permit   Throws while nothing may be sent to a provider.
    * @param options.changed  Called when a provider that was slow to answer has answered, so the app can look again.
    */
-  configure({ enabled, changed } = {}) {
+  configure({ enabled, changed, permit } = {}) {
+    if (permit) this.permit = permit;
     if (enabled) this.isEnabled = enabled;
     if (changed) this.changed = changed;
   }

@@ -2,7 +2,7 @@
 //
 // On iPhone Duo (iOS 27.1) the system moves the status bar, the navigation bar's items and the tab
 // bar into one vertical bar on an edge, the side rail, and adds its width to the safe area on that
-// edge. Content must stay out of it, and nothing needs room for a tab bar at the bottom any more.
+// edge. Content must stay out of it.
 // Opened, the inner display has room for two panes (a list beside what it opens). Partly folded,
 // the fold is a band to keep taps and text out of: upright (book) it splits left from right, flat
 // on a table (laptop) it splits top from bottom.
@@ -19,8 +19,6 @@ export type Shape = {
   /** Room to leave on each side: the safe area, which holds the rail. */
   left: number;
   right: number;
-  /** Room to leave at the bottom for the tab bar: none when the tab bar is in the rail. */
-  tabRoom: number;
   /** Room for a list beside what it opens. */
   wide: boolean;
   /** "book": the fold runs top to bottom; "laptop": it runs side to side. "flat": nothing in the way. */
@@ -28,19 +26,9 @@ export type Shape = {
   /** The fold's band, in window points, while the hinge is partly open. */
   fold: Rect | null;
   occlusions?: Rect[];
+  /** The system's last word on the fold and the rail is about another window size: a newer one is on its way. */
+  stale?: boolean;
 };
-
-/** The iPad bar floats above the home indicator, within the window's content. */
-export const IPAD_TAB_HEIGHT = 56;
-export const iPadTabBottom = (safeBottom: number) => Math.max(6, safeBottom - 12);
-
-/** The composer and the floating bar must agree on the bar's top edge. */
-export function phoneDockMetrics(width: number, insets: Insets) {
-  const narrow = width - insets.left - insets.right < 375;
-  const size = narrow ? 52 : 56;
-  const bottom = Math.max(6, insets.bottom - 8);
-  return { size, bottom, pad: narrow ? 8 : 16, tabRoom: size + bottom - insets.bottom };
-}
 
 /** The narrowest content that gets a second pane: the opened iPhone Duo (669 points upright) and up. */
 export const WIDE_MIN = 640;
@@ -78,11 +66,10 @@ export function workRailReady(rail: Shape["rail"], insets: Insets, width: number
 
 /**
  * `ios` false (Android, iPad): the inset is not guessed to be a vertical bar. Android's own buttons
- * can sit on one side in landscape, and an iPad window can have a one-sided inset, with the tab bar
- * still at the bottom. The system's own word (`native.edge`) counts everywhere.
+ * can sit on one side in landscape, and an iPad window can have a one-sided inset. The system's own word (`native.edge`) counts everywhere.
  */
-export function shapeOf(input: { width: number; height: number; insets: Insets; tabBar: number; native?: NativeFoldState | null; rtl?: boolean; ios?: boolean }): Shape {
-  const { width, height, insets, tabBar, native, rtl = false, ios = true } = input;
+export function shapeOf(input: { width: number; height: number; insets: Insets; native?: NativeFoldState | null; rtl?: boolean; ios?: boolean }): Shape {
+  const { width, height, insets, native, rtl = false, ios = true } = input;
   const left = Math.max(0, insets.left);
   const right = Math.max(0, insets.right);
   let rail: Shape["rail"] = null;
@@ -98,7 +85,7 @@ export function shapeOf(input: { width: number; height: number; insets: Insets; 
   const fold = band && band.width >= 0 && band.height >= 0 ? band : null;
   const occlusions = regions?.filter(r => r.active && r.kind === "occlusion").map(r => r.frame);
   const pose = !fold ? "flat" : fold.height >= fold.width ? "book" : "laptop";
-  return { rail, left, right, tabRoom: rail ? 0 : tabBar, wide: hasWideRoom(width - left - right, height), pose, fold, ...(occlusions?.length && { occlusions }) };
+  return { rail, left, right, wide: hasWideRoom(width - left - right, height), pose, fold, ...(occlusions?.length && { occlusions }), ...(native && !sample && { stale: true }) };
 }
 
 /** The list's width beside what it opens: a list column while flat, and the page before the fold in
@@ -145,27 +132,10 @@ export function foldGap(shape: Shape): number {
 export const RAIL_BOTTOM = 24;
 
 /**
- * The room under a chat's message box while the keyboard is down, from the bottom of the screen.
- *
- * A chat in a tab (`pane`): on an iPhone every native tab screen measures its own safe
- * area, and that already holds the tab bar, so `bottom` is all the room there is to leave. Adding
- * the bar's room again put the message box a bar's height too high (2026-11-28). Elsewhere the safe
- * area is the screen's, and the bar's room is added.
- *
- * A chat on a page of its own: the message box brings `pad` of space under itself, and that space
- * sits inside the home indicator's room, so the box rests just clear of the indicator.
- *
- * Beside the iPhone Duo's rail (`rail`) the box lines up with the rail's tabs, on either kind of page.
+ * The room under a chat's message box while the keyboard is down, from the bottom of the screen. The
+ * message box brings `pad` of space under itself, and that space sits inside the home indicator's
+ * room, so the box rests just clear of the indicator. Beside the iPhone Duo's rail it ends with the rail.
  */
-export function chatDockRoom(input: { bottom: number; tabRoom: number; pane: boolean; nativeTabInset: boolean; pad: number; rail?: boolean }): number {
-  if (input.rail) return RAIL_BOTTOM - dockGap(input.pane, input.pad);
-  if (!input.pane) return Math.max(0, input.bottom - input.pad);
-  return input.bottom + (input.nativeTabInset ? 0 : input.tabRoom);
+export function chatDockRoom({ bottom, pad, rail }: { bottom: number; pad: number; rail?: boolean }): number {
+  return rail ? RAIL_BOTTOM - pad : Math.max(0, bottom - pad);
 }
-
-/**
- * The space the message box keeps under itself. Over a tab bar it is 4 points: the bar is its own
- * edge, and every point goes to the chat (Guardrail 3). On a page it is `pad`, which chatDockRoom
- * already takes out of the home indicator's room, so the box rests just clear of the indicator.
- */
-export const dockGap = (pane: boolean, pad: number) => (pane ? Math.min(4, pad) : pad);

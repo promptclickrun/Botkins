@@ -1,0 +1,6 @@
+[
+  { "id": "light", "name": "Light", "background": "#ff9dbd" },
+  { "id": "dark", "name": "Dark", "background": "#4b1a30" },
+  { "id": "black", "name": "Black", "background": "#000000" },
+  { "id": "white", "name": "White", "background": "#ffffff" }
+]

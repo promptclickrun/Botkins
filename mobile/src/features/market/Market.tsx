@@ -2,22 +2,25 @@
 import { MenuView } from "@react-native-menu/menu";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { LayoutGrid, Puzzle, Search, SlidersHorizontal, Webhook } from "lucide-react-native";
+import { LayoutGrid, Puzzle, Search, SlidersHorizontal, Store, UserRound, Webhook, Workflow as WorkflowIcon } from "lucide-react-native";
 import { useDeferredValue, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { MarketAgent } from "@/link/types";
 import { useCan, useHostCapability, useHostMember } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { BotAvatar, Button, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
+import { BotAvatar, Button, Dot, EmptyState, Glass, Group, IconTile, Loading, Page, radius, Row, Skeleton, space, T, Tap, useOnShow, useShape, useTabReady, useTheme } from "@/ui";
 import { SearchDock } from "@/ui/SearchDock";
 import { agentHref } from "./agents/logic";
 import { BotArt, useBotCover } from "./art";
 import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
+import { needsPerson } from "../../../../desktop/src/shared/addons";
+import { itemHref, useAdded } from "./addons";
 import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { TileSkeleton } from "./parts";
 import { RecipeCard, recipeHref, recipesHref } from "./Recipes";
+
 
 function Categories({ categories }: { categories: MarketCategories }) {
   const { colors, control } = useTheme();
@@ -90,6 +93,10 @@ export default function Market() {
   const showPersonalities = useHostCapability("personalities-v1") && !member;
   // Market hooks run a command on the computer: the owner's, on a computer that lists them, as on the computer.
   const showHooks = useHostCapability("hooks-market-v1") && !member;
+  const canCreateFlows = useCan("workflows", "create");
+  const showFlows = useHostCapability("workflows-v1") && canCreateFlows;
+  const added = useAdded();
+  const stuck = added.filter(needsPerson);
 
   const showApps = apps.supported && apps.allowed;
   const showBots = templates.supported && templates.allowed;
@@ -119,11 +126,12 @@ export default function Market() {
   };
 
   const categories = useMemo(
-    () => marketCategories({ showBots, canPlugins, showRecipes, showPersonalities, showHooks }),
-    [showBots, canPlugins, showRecipes, showPersonalities, showHooks],
+    () => marketCategories({ showBots, canPlugins, showRecipes, showPersonalities, showHooks, showFlows }),
+    [showFlows, showBots, canPlugins, showRecipes, showPersonalities, showHooks],
   );
-  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "hooks" ? Webhook : Puzzle);
+  const moreIcon = (id: MarketCategoryId) => (id === "recipes" ? LayoutGrid : id === "hooks" ? Webhook : id === "flows" ? WorkflowIcon : id === "personalities" ? UserRound : Puzzle);
 
+  const more = [...categories.primary.filter((item) => item.id === "plugins" || item.id === "flows"), ...categories.more];
   const loading = templates.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
   const noMatches = results && !results.bots.length && !results.apps.length && !matchingRecipes.length;
   const footer = ready && (
@@ -136,7 +144,7 @@ export default function Market() {
     />
   );
   return (
-    <Page tab title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
+    <Page destination title="Marketplace" viewKey={deferredQuery.trim()} onRefresh={reload} refreshing={refreshing} footer={footer} contentStyle={{ paddingBottom: space.sm }}>
       {!ready ? (
         <Loading />
       ) : noMatches && !synced ? (
@@ -181,8 +189,7 @@ export default function Market() {
                     key={`${recipe.id}@${recipe.version}`}
                     leading={<IconTile icon={LayoutGrid} size={32} />}
                     title={recipe.title}
-                    subtitle={`${recipe.author.name} · v${recipe.version}`}
-                    value={recipe.updateRequired ? "Update required" : recipe.installed ? "Installed" : undefined}
+                    subtitle={[recipe.author.name, "v" + recipe.version, recipe.updateRequired ? "Update required" : recipe.installed && "Installed"].filter(Boolean).join(" · ")}
                     chevron
                     onPress={() => router.push(recipeHref(recipe.id, recipe.version))}
                   />
@@ -196,6 +203,12 @@ export default function Market() {
         </>
       ) : (
         <>
+          <Group>
+            {stuck.slice(0, 3).map((item) => (
+              <Row key={item.key} title={item.name} subtitle={item.state} subtitleLines={3} leading={<Dot tone={item.tone === "bad" ? "danger" : "warning"} />} value="Needs you" chevron onPress={() => router.push(itemHref(item) as never)} />
+            ))}
+            <Row leading={<IconTile icon={Store} size={32} />} title="Added" value={String(added.length)} chevron onPress={() => router.push("/market/added" as never)} />
+          </Group>
           {showBots && (templates.loading ? <HeroSkeleton /> : shelves.hero ? (
             <Hero agent={shelves.hero} />
           ) : templates.error && !templates.value ? (
@@ -245,11 +258,11 @@ export default function Market() {
             </View>
           )}
 
-          {categories.more.length > 0 && (
+          {more.length > 0 && (
             <View>
               <SectionHead title="More" />
               <Group>
-                {categories.more.map((item) => (
+                {more.map((item) => (
                   <Row
                     key={item.id}
                     leading={<IconTile icon={moreIcon(item.id)} size={32} />}

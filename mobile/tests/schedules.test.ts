@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bot, ProjectTodo, WikiTree } from "../src/link/types";
-import { cadenceFromCron, cronFromCadence, cronLabel, everyLabel, scheduleLabel } from "../src/features/work/cron";
+import { cadenceFromCron, cronFromCadence, cronLabel, everyLabel } from "../src/features/work/cron";
 import { ACCESS_REASON, accessVia, moveSteps, orderedTodos } from "../src/features/projects/logic";
 import { canNotify, deliveryToSave, firstPlace, notifyLine, placeOf, placesFor } from "../src/features/work/delivery";
 import { pagesIn, renamedFolder, suggestedLine } from "../src/features/wiki/model";
@@ -31,10 +31,6 @@ test("schedules read as words", () => {
   assert.equal(everyLabel(2 * 3_600_000), "Every 2 hours");
   assert.equal(everyLabel(60_000), "Every minute");
   assert.equal(everyLabel(90_000), "Every 90 seconds");
-  assert.equal(scheduleLabel({ recurring: true, intervalMs: 86_400_000 }), "Every day");
-  assert.equal(scheduleLabel({ recurring: true, cron: "*/5 * * * *" }), "Cron · */5 * * * *");
-  assert.match(scheduleLabel({ recurring: true, cron: "0 8 * * *" }), /^Daily at 8:00/);
-  assert.equal(scheduleLabel({ recurring: false }), "Once");
 });
 
 const todo = (id: string, done = false): ProjectTodo => ({ id, text: id, done, createdAt: 0, ...(done && { doneAt: 1 }) });
@@ -112,9 +108,9 @@ test("a routine's destination: No output only where the computer takes it, and n
   // No output never notifies.
   assert.equal(canNotify("none"), false);
   assert.equal(canNotify("routine"), true);
-  assert.equal(notifyLine("none", true), "No-output routines never publish or notify");
+  assert.equal(notifyLine("none", true), "With no output, it never publishes or notifies");
   assert.equal(notifyLine("chat", true), "When a run finishes");
-  assert.equal(notifyLine("chat", false), "This routine is quiet");
+  assert.equal(notifyLine("chat", false), "This flow is quiet");
 });
 
 test("a routine's chat uses its own model, then the Default routines model, then its bot's and the default", async () => {

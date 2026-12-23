@@ -41,12 +41,3 @@ export function everyLabel(ms: number): string {
   return "Every " + (count === 1 ? name : count + " " + name + "s");
 }
 
-/** Any chat schedule in words: a routine by its cadence, an /every by its interval or cron, an /after as "Once". */
-export function scheduleLabel(schedule: Pick<ChatSchedule, "cadence" | "cron" | "recurring" | "intervalMs">): string {
-  if (schedule.cadence) return cadenceLabel(schedule.cadence);
-  const cadence = schedule.cron ? cadenceFromCron(schedule.cron) : undefined;
-  if (cadence && cadence.kind !== "custom") return cadenceLabel(cadence);
-  if (schedule.cron) return "Cron · " + schedule.cron;
-  if (schedule.recurring && schedule.intervalMs) return everyLabel(schedule.intervalMs);
-  return "Once";
-}

@@ -17,79 +17,84 @@
   color: var(--muted);
 }
 
-.cove-launch {
+/* The launch screen. Colors and shapes are the icon's (shared/crew.ts); --unit is one of its 1024. */
+.crew-launch {
+  --unit: calc(min(100vw, 60vh) / 1024);
+  --crew-ink: #3a0f22;
   position: fixed;
   inset: 0;
   overflow: hidden;
   isolation: isolate;
   justify-content: flex-start;
-  padding-top: 23vh;
-  gap: 1vw;
-  color: #233e54;
-  background: #faf6eb;
+  padding-top: calc(9vh + min(13vw, 10vh, 64px) * 1.3);
+  color: var(--crew-ink);
+  background: #ff9dbd;
 }
 
-.cove-launch .loading-grid-label {
+.crew-launch .loading-grid-label {
   color: inherit;
-  font-size: clamp(14px, 1.95vw, 21px);
+  font-size: clamp(14px, 1.95vw, 17px);
 }
 
-.cove-cabin {
-  font-size: clamp(38px, 6.5vw, 88px);
-  font-weight: 590;
-  letter-spacing: -.04em;
-  line-height: 1.05;
-}
-
-/* Keep the path and its background in the same cover-scaled coordinate space. */
-.cove-cabin svg {
+.crew-launch-art {
   position: absolute;
+  inset: 0;
   z-index: -1;
-  height: auto;
-  background-size: 100% 100%;
 }
 
-.cove-wide {
+.crew-name {
+  position: absolute;
+  top: 9vh;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: min(13vw, 10vh, 64px);
+  font-weight: 700;
+  letter-spacing: -.03em;
+  line-height: 1.16;
+}
+
+.crew-eyes {
+  position: absolute;
   top: 50%;
-  left: 83%;
-  transform: translate(-83%, -50%);
-  width: max(100vw, 177.69vh);
-  background-image: url('./cove/cabin-wide-day.webp');
-}
-
-.cove-phone {
   left: 50%;
-  top: 78%;
-  transform: translate(-50%, -78%);
-  display: none;
-  width: max(100vw, 46.14vh);
-  background-image: url('./cove/cabin-phone-day.webp');
+  width: calc(300 * var(--unit));
+  transform: translate(-50%, -50%);
+  fill: var(--crew-ink);
 }
 
-@media (orientation: portrait) {
-  .cove-wide { display: none; }
-  .cove-phone { display: block; }
-  .cove-launch { padding-top: 29vh; }
-  .cove-cabin { font-size: min(13.7vw, 8vh); }
+.crew-band {
+  --crew-fill: #7ba6ff;
+  --crew-eye: #0a1738;
+  position: absolute;
+  width: 0;
+  animation: crew-rise .75s cubic-bezier(.3, 1.5, .5, 1) both;
 }
 
-.cove-cabin path {
-  fill: none;
-  stroke: #fff6c5;
-  stroke-width: 13;
-  stroke-linecap: round;
-  stroke-dasharray: .01 101;
-  stroke-dashoffset: -.5;
-  filter: drop-shadow(0 0 6px #ffac31) drop-shadow(0 0 12px #ffac31);
-  animation: cove-home 1.9s ease-in-out both;
+.crew-yellow { --crew-fill: #ffc658; --crew-eye: #3b2300; animation-delay: .11s; }
+
+/* The shoulders run off both sides, and past the bottom so a bounce shows no gap. */
+.crew-band::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -100vw;
+  width: 200vw;
+  height: 100vh;
+  background: var(--crew-fill);
 }
 
-@keyframes cove-home {
-  0% { stroke-dashoffset: -100; opacity: 0; }
-  10%, 85% { opacity: 1; }
-  90%, 100% { stroke-dashoffset: 0; }
-  100% { opacity: 0; }
+.crew-band svg {
+  position: absolute;
+  top: calc(var(--rise) * var(--unit) * -1);
+  left: calc(var(--half) * var(--unit) * -1);
+  width: calc(var(--half) * 2 * var(--unit));
 }
+
+.crew-band path { fill: var(--crew-fill); }
+.crew-band ellipse { fill: var(--crew-eye); }
+
+@keyframes crew-rise { from { transform: translateY(75vh); } }
 
 .cove-beacon {
   position: relative;
@@ -111,9 +116,9 @@
   background: url('./cove/beacon-day.webp') center / cover;
 }
 
-:root[data-mode="dark"] .cove-launch { color: #fff6e0; background: #142a40; }
-:root[data-mode="dark"] .cove-wide { background-image: url('./cove/cabin-wide-night.webp'); }
-:root[data-mode="dark"] .cove-phone { background-image: url('./cove/cabin-phone-night.webp'); }
+:root[data-mode="dark"] .crew-launch { --crew-ink: #ff9dbd; background: #4b1a30; }
+:root[data-mode="dark"] .crew-blue { --crew-fill: #1c3270; --crew-eye: #8fb4ff; }
+:root[data-mode="dark"] .crew-yellow { --crew-fill: #7a4a06; --crew-eye: #ffc658; }
 :root[data-mode="dark"] .cove-lighthouse { background-image: url('./cove/beacon-night.webp'); }
 
 .cove-lighthouse::before {
@@ -147,12 +152,12 @@
   to { transform: rotate(14deg); }
 }
 
-.loading-grid-region[data-paused] path,
+.loading-grid-region[data-paused] .crew-band,
 .loading-grid-region[data-paused] .cove-beacon::after,
 .loading-grid-region[data-paused] .cove-lighthouse::before {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cove-cabin path, .cove-beacon::after, .cove-lighthouse::before { animation: none; }
+  .crew-band, .cove-beacon::after, .cove-lighthouse::before { animation: none; }
 }

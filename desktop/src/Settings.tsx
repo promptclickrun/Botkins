@@ -19,6 +19,7 @@ import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shar
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
+import DeviceAccessSettings from "./DeviceAccess";
 import AccessSettings from "./AccessSettings";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
@@ -27,11 +28,11 @@ import SkillsSettings from "./SkillsSettings";
 import McpSettings, { CredentialsSettings } from "./McpSettings";
 import PhoneSettings from "./PhoneSettings";
 import VoiceSettings from "./VoiceSettings";
-import SidebarSettings from "./SidebarSettings";
-import { hasSpaces } from "./spaces";
+import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
+import PiPackages from "./PiPackages";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -54,26 +55,13 @@ import ProviderLimits from "./ProviderLimits";
 import { CHAT_DISPLAY_SWITCHES_CAP, WORK_IN_CHAT_CAP } from "./shared/workStory";
 import "./settings.css";
 import "./settingsStudy.css";
+import "./settingsFace.css";
 
 const api = window.botkins;
 
 export type { SectionId } from "./settingsLayout";
 export { parentOf, sectionFor } from "./settingsLayout";
 
-let nextView: BotView | undefined;
-/**
- * Older callers opened a bot's Memory or Tools in Settings. Those views are on the bot's page now
- * (src/BotProfile.tsx): it reads this once as it opens.
- */
-export function openBotViewNext(view: BotView) {
-  nextView = view;
-}
-/** The bot-page view asked for with `openBotViewNext`, once. */
-export function takeBotView(): BotView | undefined {
-  const v = nextView;
-  nextView = undefined;
-  return v;
-}
 /** Whether an older Settings tab name ("Capabilities", "Bot", "Memory") now means a bot's page. */
 export const isBotTab = (tab: string) => !!botViewFor(tab);
 
@@ -95,12 +83,12 @@ let recent: PreferenceChange[] = [];
 export default function Settings(props: SettingsProps) {
   const state = useMemo(() => settingsState(props.state), [props.state]);
   const [problem, setProblem] = useState("");
-  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : sectionFor(props.initialTab));
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : sectionFor(props.initialTab));
   if (!state) return <div className="settings-page settings-study">
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
       <button type="button" className="set-button" onClick={() => void api.setSettingsHost("local").catch((e) => setProblem(errorText(e)))}>Use this computer</button>
-      <button type="button" className="set-button" onClick={props.close}>Back to chat</button>
+      <button type="button" className="set-button" onClick={props.close}>Back</button>
     </div>
   </div>;
   return <HostSettings {...props} state={state} windowState={props.state} key={settingsHostId(state)} page={page} setSection={setPage} />;
@@ -135,11 +123,13 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "limits" && !supports("provider-usage-v1")) return false;
     if ((id === "quiet" || id === "notifications") && !settings.notifications) return false;
     if (!memberHost) return true;
+    // The choice and the permissions are this window's own, whoever the computer in use belongs to.
+    if (id === "device" || id === "permissions") return true;
     if (id === "skills") return teamCan(state, "skills");
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
     if (id === "mcp") return teamCan(state, "mcp");
     if (id === "tools") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp");
-    return ["overview", "profile", "roster", "history", "appearance", "sliders", "sidebar", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
+    return ["overview", "profile", "roster", "history", "appearance", "sliders", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
   });
   const section = allowed.includes(page) ? page : "overview";
   useEffect(() => { if (section === "skills") setSkillToOpen(undefined); }, [section]);
@@ -226,7 +216,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
-            <h2>{section === "overview" ? "Team settings" : SECTION_TEXT[section].label}</h2>
+            <h2>{SECTION_TEXT[section].label}</h2>
             {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
               {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
               {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
@@ -295,7 +285,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
-          {section === "this" && <>{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
           {section === "advanced" && <>
             {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
             {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
@@ -329,6 +319,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                   persist={state.settings.nativeBrowserPersist !== false}
                 />
               </div>
+              {teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
               {supports("claude-artifacts-v1") && (
                 <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
               )}
@@ -358,7 +349,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
           {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
-          {section === "sidebar" && <SidebarSettings settings={state.settings} spaces={hasSpaces(state)} fail={fail} />}
           {section === "chats" && <>
             {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings
@@ -418,7 +408,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "hooks" && <HooksSettings key={host} state={state} />}
-          {section === "marketplace" && <PluginsSettings openSkill={name => { setSkillToOpen(name); setSection("skills"); }} openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
+          {section === "marketplace" && <PluginsSettings openHooks={() => setSection("hooks")} key={pluginToOpen ?? ""} state={state} bots={bots} open={pluginToOpen} createBot={createBot} />}
           {section === "mcp" && <McpSettings state={state} credentials={() => setSection("credentials")} />}
           {section === "credentials" && <CredentialsSettings state={state} mcp={() => setSection("mcp")} />}
           {section === "teamwork" && (
@@ -431,12 +421,13 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "team" && <TeamSettings state={state} initialView={teamView} />}
           {section === "access" && <AccessSettings state={state} />}
+          {section === "device" && <DeviceAccessSettings state={windowState} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
           {section === "phone" &&
             (state.remote?.using && !state.remote.using.capabilities?.includes("owner-host-v1") ? (
               <UpdateHost name={state.remote.using.name} what="manage its phones and computers from here" />
             ) : (
-              <PhoneSettings state={state} />
+              <PhoneSettings state={state} pairNow={/^phone:pair$/i.test(initialTab.trim())} />
             ))}
           {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
@@ -635,8 +626,24 @@ function About() {
     catch (error) { setProblem(errorText(error)); }
     finally { setWorking(false); }
   }
+  async function change(call: () => Promise<AppUpdate>) {
+    setWorking(true);
+    setProblem("");
+    try { setUpdate(await call()); }
+    catch (error) { setProblem(errorText(error)); }
+    finally { setWorking(false); }
+  }
+  const openRelease = () => void api.openAppRelease().catch((error) => setProblem(errorText(error)));
+  /** From a preview to stable: what can't be promised is in the question, before the yes. */
+  function goBack(back: NonNullable<AppUpdate["back"]>) {
+    if (!back.canInstall) return openRelease();
+    if (!window.confirm("Go back to Botkins " + back.version + " and restart?\n\n" + (back.warning ?? "Your data stays as it is now."))) return;
+    void change(() => api.goBackAppUpdate());
+  }
   const status = update?.status;
-  const label = status === "current" ? "You’re up to date." : status === "available" ? "Version " + update?.latest + " is available."
+  const busy = working || status === "downloading" || status === "restarting";
+  const preview = !!update?.latest?.includes("-preview.");
+  const label = status === "current" ? "You’re up to date." : status === "available" ? (preview ? "Preview " : "Version ") + update?.latest + " is available." + (preview && !update?.current.includes("-preview.") ? " Your data is copied first." : "")
     : status === "checking" ? "Checking GitHub…" : status === "downloading" ? "Downloading update…" : status === "restarting" ? "Restarting after the current request…" : "";
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
@@ -665,7 +672,7 @@ function About() {
         <Row label="Updates" help={problem || update?.message || label || "Botkins checks GitHub Releases automatically."}>
           {(id) => <div className="set-buttons">
             <button id={id} type="button" className="set-button" disabled={working || status === "downloading" || status === "restarting"} onClick={() => void updateAction(!!update?.canInstall)}>{update?.canInstall ? "Update and restart" : "Check for updates"}</button>
-            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={() => void api.openAppRelease()}>Open release</button>}
+            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={openRelease}>Open release</button>}
           </div>}
         </Row>
         {typeof update?.auto === "boolean" && <SwitchRow label="Install updates automatically"
@@ -677,6 +684,13 @@ function About() {
             catch (error) { setProblem(errorText(error)); }
             finally { setWorking(false); }
           }} />}
+        {typeof update?.preview === "boolean" && <SwitchRow label="Preview builds"
+          help={"Get new versions before they are finished, so they may have bugs." + (update.previewNote ? " " + update.previewNote : "")}
+          checked={update.preview} disabled={busy} onChange={(on) => void change(() => api.setAppUpdatePreview(on))} />}
+        {update?.back && <Row label="Go back to stable" help={[update.back.message, update.back.warning].filter(Boolean).join(" ") || "Your data stays as it is now."}>
+          {(id) => <button id={id} type="button" className="set-button" disabled={busy} onClick={() => goBack(update.back!)}>{update.back!.canInstall ? "Go back to " + update.back!.version : "Open release"}</button>}
+        </Row>}
+        {update?.backup && <ValueRow label="Data copy" value="Saved" help={"Your data from before the preview is in " + update.backup} />}
         <ValueRow label="Electron" value={info?.electron ?? "…"} />
         <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
         <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />

@@ -9,8 +9,6 @@ import "../src/style.css";
 import "../src/glisse.css";
 import "../src/ui/liquid-glass/liquid-glass.css";
 import "../src/ui.css";
-import "../src/sidebar.css";
-import "../src/redo.css";
 import "../src/desk/desktop.css";
 import "../src/board.css";
 import GoalWorkspace from "../src/GoalWorkspace";

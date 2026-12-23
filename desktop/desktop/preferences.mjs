@@ -449,6 +449,8 @@ export const defaultSettings = {
   showRoutineChats: false,
   // Set once the person finishes the welcome screen (desktop/main.mjs never sets it on its own).
   onboarded: false,
+  // "aiSharing" ("allow" or "deny") has no default: missing means the person was never asked in this
+  // computer's window. "deny" holds every turn on this computer (Workspace.requireAISharing).
   approval: "ask",
   // Agent access to projects (desktop/access.mjs). On by default so existing setups keep working.
   access: { allBots: true },
@@ -653,6 +655,10 @@ export function changeSettings(settings, patch, { ruleAuthor } = {}) {
       case "showUpdates":
         if (typeof value !== "boolean")
           throw new Error("Choose whether to show updates");
+        next[key] = value;
+        break;
+      case "aiSharing":
+        if (value !== "allow" && value !== "deny") throw new Error("Choose allow or deny for AI sharing");
         next[key] = value;
         break;
       case "onboarded":

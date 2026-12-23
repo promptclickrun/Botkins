@@ -11,6 +11,8 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY relay/src ./src
 COPY relay/node ./node
 COPY link-host/vendor/qrcode.mjs /app/link-host/vendor/qrcode.mjs
+# Which picture stands for a retired character.
+COPY link-host/botkin-heads.mjs link-host/face-market.mjs /app/link-host/
 # The Botkin pictures a shared space's page shows.
 COPY assets/botkins/*.webp /app/assets/botkins/
 

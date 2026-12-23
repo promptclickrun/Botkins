@@ -2553,6 +2553,7 @@ export class Workflows {
     const repository = String(frame.repository || frame.payload?.repository?.full_name || "").trim();
     const payloadObj = frame.payload && typeof frame.payload === "object" ? frame.payload : {};
     if (!deliveryId || !rawEvent || !repository) return [];
+    if (rawEvent === "push") this.ws.channelRepos?.pushed(repository, payloadObj.ref);
 
     const repoLower = repository.toLowerCase();
     const receivedAt = typeof frame.receivedAt === "string" && frame.receivedAt ? frame.receivedAt : new Date(now).toISOString();

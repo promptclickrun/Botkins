@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { finishPlanDraft, planAdmission, settlePlanTurn, startPlanTurn } from "../desktop/chat-plan.mjs";
 import { attachRunA2uiSurfaces, handleChatA2uiAction } from "../desktop/a2ui-host.mjs";
+import { openBot } from "./welcome-helper.mjs";
 const out = process.env.OUT || "../chatview";
 mkdirSync(out, { recursive: true });
 const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
@@ -104,7 +105,7 @@ try {
     await p.addInitScript(
       ({ settings, chat }) => {
         const s = (window.fixture = {
-          settings: { ...settings, onboarded: true },
+          settings: { ...settings, onboarded: true, aiSharing: "allow" },
           bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }],
           chats: [chat],
           requests: [],
@@ -130,14 +131,12 @@ try {
               subs.add(cb);
               return () => subs.delete(cb);
             },
-            inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }),
             providers: async () => [
               { id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" },
             ],
             models: async () => [],
             installedFaces: async () => [],
             importableAgents: async () => [],
-            mainChat: async () => chat.id,
             linkPreview: async url => {
               (window.previewRequests ??= []).push(url);
               return { url, site: "example.org", title: "Dinner menu", description: "Seasonal specials" };
@@ -176,8 +175,7 @@ try {
       });
     try {
       await p.goto("http://localhost/index.html");
-      await btn("Scout, Main chat").click();
-      if (kind === "full") await btn("Expand Main chat").click();
+      await openBot(p, "Scout");
       const input = p.getByRole("combobox", { name: "Message", exact: true });
       await input.fill("Local draft");
       await p.locator(".chat-main").first().waitFor();
@@ -363,7 +361,7 @@ try {
         await p.evaluate(() => window.update({ remote: { using: null, hosts: [], selection: 2 } }));
         await expect(reader).toHaveCount(0);
         await p.evaluate(() => window.update({ remote: { using: null, hosts: [], selection: 1 } }));
-        await btn("Scout, Main chat").click();
+        await openBot(p, "Scout");
         await readAccepted.click();
         await expect(editor.locator("h1")).toHaveText("Offline drafts branch");
         await btn("Close plan").click();

@@ -74,33 +74,34 @@ test("templates are valid, named apart from the kit's palettes, and their eyes r
 });
 
 test("an old look resolves as before", () => {
-  const resolved = looks.resolveLook({ head: "sprig", palette: "honey" });
+  const resolved = looks.resolveLook({ head: "clover", palette: "honey" });
   assert.equal(resolved.custom, null);
   assert.equal(resolved.eyes, "oval");
-  assert.match(String(resolved.image), /sprig-honey\.webp$/);
+  assert.match(String(resolved.image), /clover-honey\.webp$/);
   assert.equal(resolved.shell, "#dfa12e");
   assert.equal(resolved.ink, "#553819");
-  const original = looks.resolveLook({ head: "sprig", palette: "original" });
-  assert.equal(original.shell, generated.HEAD_LIST.find((head) => head.id === "sprig")!.shell);
-  assert.equal(looks.colorOf({ id: "x", look: { head: "sprig", palette: "fern" } }), "#748848");
+  const original = looks.resolveLook({ head: "clover", palette: "original" });
+  assert.equal(original.shell, generated.HEAD_LIST.find((head) => head.id === "clover")!.shell);
+  assert.equal(looks.colorOf({ id: "x", look: { head: "clover", palette: "fern" } }), "#748848");
 });
 
-test("a bot without a saved look keeps its original character as the kit grows", () => {
-  const original = "beacon crumb fathom goggle luna morel muse oakley pearl pip posy pounce ramble skiff spool sprig tinker toast wick wicket".split(" ");
-  assert.deepEqual(looks.availableHeads().map((head) => head.id), original);
-  for (let i = 0; i < original.length; i++) {
-    const id = String.fromCharCode(97 + i);
-    assert.equal(looks.defaultLook(id).head, original[(7 * 31 + 97 + i) % original.length]);
-    assert.equal(looks.lookOf({ id }).head, looks.defaultLook(id).head);
+test("a bot without a saved look, or with a retired one, is drawn as a kept character", () => {
+  const kept = "brim clover drip dune gloop mallow orbit pebble ripple wisp".split(" ");
+  assert.deepEqual(looks.availableHeads().map((head) => head.id), kept);
+  assert.deepEqual(looks.availableHeads(["botkin-heads-v2"]).map((head) => head.id), kept);
+  for (const id of ["a", "b", "patch", ""]) {
+    assert.ok(kept.includes(looks.defaultLook(id).head));
+    assert.deepEqual(looks.lookOf({ id }), looks.defaultLook(id));
   }
+  // An older computer's bot, or a cached chat, still names a retired character.
+  const old = { head: "sprig", palette: "original" };
+  assert.deepEqual(looks.lookOf({ id: "x", look: old }), { head: "clover", palette: "terracotta" });
+  assert.equal(looks.resolveLook(old).head.id, "clover");
+  assert.equal(looks.headName("sprig"), "Clover");
 });
 
-test("new characters are offered on a capable computer, with real artwork for every palette and color slot", () => {
-  const previousHeads = looks.availableHeads().map((head) => head.id);
-  const first = looks.availableHeads(["botkin-heads-v2"]).filter((head) => !previousHeads.includes(head.id));
-  assert.deepEqual(first.map((head) => head.id), ["drip", "orbit", "pebble"]);
-  const added = looks.availableHeads(["botkin-heads-v3"]).filter((head) => !previousHeads.includes(head.id));
-  assert.deepEqual(added.map((head) => head.id), ["brim", "clover", "drip", "dune", "gloop", "mallow", "orbit", "pebble", "ripple", "wisp"]);
+test("every character has real artwork for every palette and color slot", () => {
+  const added = looks.availableHeads();
   for (const { id } of added) {
     for (const palette of generated.PALETTE_LIST) {
       const look = { head: id, palette: palette.id, eyes: "curious" as const };
@@ -126,30 +127,30 @@ test("new characters are offered on a capable computer, with real artwork for ev
 
 test("a template keeps the parts of its look that the paired host can save", () => {
   const look = { head: "drip", palette: "custom", eyes: "wink" as const, colors: TEMPLATES[0].colors };
-  const fallback = looks.defaultLook("template").head;
   assert.deepEqual(looks.lookForHost(look, "template", { advanced: true, capabilities: ["botkin-heads-v2"] }), look);
-  assert.deepEqual(looks.lookForHost(look, "template", { advanced: true }), { ...look, head: fallback });
+  // An older computer is sent the retired id that is drawn as the same character.
+  assert.deepEqual(looks.lookForHost(look, "template", { advanced: true }), { ...look, head: "pip" });
   const wisp = { ...look, head: "wisp" };
-  assert.deepEqual(looks.lookForHost(wisp, "template", { advanced: true, capabilities: ["botkin-heads-v2"] }), { ...wisp, head: fallback });
+  assert.deepEqual(looks.lookForHost(wisp, "template", { advanced: true, capabilities: ["botkin-heads-v2"] }), { ...wisp, head: "tinker" });
   assert.deepEqual(looks.lookForHost(wisp, "template", { advanced: true, capabilities: ["botkin-heads-v3"] }), wisp);
-  assert.deepEqual(looks.lookForHost(look, "template", {}), { head: fallback, palette: "original" });
+  assert.deepEqual(looks.lookForHost(look, "template", {}), { head: "pip", palette: "terracotta" });
 });
 
 test("a custom look resolves to its layers and its own colors", () => {
   const colors: [string, string, string, string] = ["#3E4F86", "#e0b354", "#e8ecf6", "#151a2e"];
-  const resolved = looks.resolveLook({ head: "sprig", palette: "custom", colors, eyes: "wink" });
+  const resolved = looks.resolveLook({ head: "clover", palette: "custom", colors, eyes: "wink" });
   assert.ok(resolved.custom);
   assert.deepEqual(resolved.custom.colors, ["#3e4f86", "#e0b354", "#e8ecf6", "#151a2e"]);
-  assert.match(String(resolved.custom.layers.shell), /layers\/sprig-shell\.webp$/);
-  assert.match(String(resolved.custom.layers.rest), /layers\/sprig-rest\.webp$/);
+  assert.match(String(resolved.custom.layers.shell), /layers\/clover-shell\.webp$/);
+  assert.equal(resolved.custom.layers.rest, null, "nothing drawn outside the colored parts");
   assert.equal(resolved.eyes, "wink");
   assert.equal(resolved.ink, "#151a2e", "eyes are drawn in the fourth color");
   assert.equal(resolved.shell, "#3e4f86");
-  assert.equal(looks.colorOf({ look: { head: "sprig", palette: "custom", colors } }), "#3e4f86", "a custom bot's own color is its shell");
+  assert.equal(looks.colorOf({ look: { head: "clover", palette: "custom", colors } }), "#3e4f86", "a custom bot's own color is its shell");
   // "custom" without four good colors falls back to the character's own colors.
-  assert.equal(looks.resolveLook({ head: "sprig", palette: "custom" }).custom, null);
-  assert.equal(looks.resolveLook({ head: "sprig", palette: "custom", colors: ["#fff", "#000000", "#000000", "#000000"] as never }).custom, null);
-  assert.equal(looks.resolveLook({ head: "sprig", palette: "fern", eyes: "nope" as never }).eyes, "oval");
+  assert.equal(looks.resolveLook({ head: "clover", palette: "custom" }).custom, null);
+  assert.equal(looks.resolveLook({ head: "clover", palette: "custom", colors: ["#fff", "#000000", "#000000", "#000000"] as never }).custom, null);
+  assert.equal(looks.resolveLook({ head: "clover", palette: "fern", eyes: "nope" as never }).eyes, "oval");
 });
 
 test("every head has layers, and a fitted set of its own colors", () => {
@@ -160,20 +161,20 @@ test("every head has layers, and a fitted set of its own colors", () => {
     assert.equal(looks.hasAccent(head.id), layers.accent != null);
     assert.deepEqual(looks.colorsOf({ head: head.id, palette: "original" }), head.own);
   }
-  assert.deepEqual(looks.colorsOf({ head: "sprig", palette: "fig" }), ["#946079", "#b99655", "#f7e1cf", "#482d39"]);
+  assert.deepEqual(looks.colorsOf({ head: "clover", palette: "fig" }), ["#946079", "#b99655", "#f7e1cf", "#482d39"]);
 });
 
 test("looks compare and save the way the computer keeps them", () => {
   const colors: [string, string, string, string] = ["#3e4f86", "#e0b354", "#e8ecf6", "#151a2e"];
-  assert.ok(looks.sameLook({ head: "sprig", palette: "fern" }, { head: "sprig", palette: "fern", eyes: "oval" }));
-  assert.ok(!looks.sameLook({ head: "sprig", palette: "fern" }, { head: "sprig", palette: "fern", eyes: "wink" }));
-  assert.ok(looks.sameLook({ head: "sprig", palette: "custom", colors }, { head: "sprig", palette: "custom", colors: colors.map((color) => color.toUpperCase()) as typeof colors }));
-  assert.ok(!looks.sameLook({ head: "sprig", palette: "custom", colors }, { head: "sprig", palette: "custom", colors: [...colors.slice(0, 3), "#000000"] as typeof colors }));
-  assert.deepEqual(looks.cleanLook({ head: "sprig", palette: "fern", eyes: "oval", colors }), { head: "sprig", palette: "fern" });
-  assert.deepEqual(looks.cleanLook({ head: "sprig", palette: "custom", eyes: "smile", colors }), { head: "sprig", palette: "custom", eyes: "smile", colors });
-  assert.ok(!looks.needsLooksV2({ head: "sprig", palette: "fern", eyes: "oval" }));
-  assert.ok(looks.needsLooksV2({ head: "sprig", palette: "fern", eyes: "sleepy" }));
-  assert.ok(looks.needsLooksV2({ head: "sprig", palette: "custom", colors }));
+  assert.ok(looks.sameLook({ head: "clover", palette: "fern" }, { head: "clover", palette: "fern", eyes: "oval" }));
+  assert.ok(!looks.sameLook({ head: "clover", palette: "fern" }, { head: "clover", palette: "fern", eyes: "wink" }));
+  assert.ok(looks.sameLook({ head: "clover", palette: "custom", colors }, { head: "clover", palette: "custom", colors: colors.map((color) => color.toUpperCase()) as typeof colors }));
+  assert.ok(!looks.sameLook({ head: "clover", palette: "custom", colors }, { head: "clover", palette: "custom", colors: [...colors.slice(0, 3), "#000000"] as typeof colors }));
+  assert.deepEqual(looks.cleanLook({ head: "clover", palette: "fern", eyes: "oval", colors }), { head: "clover", palette: "fern" });
+  assert.deepEqual(looks.cleanLook({ head: "clover", palette: "custom", eyes: "smile", colors }), { head: "clover", palette: "custom", eyes: "smile", colors });
+  assert.ok(!looks.needsLooksV2({ head: "clover", palette: "fern", eyes: "oval" }));
+  assert.ok(looks.needsLooksV2({ head: "clover", palette: "fern", eyes: "sleepy" }));
+  assert.ok(looks.needsLooksV2({ head: "clover", palette: "custom", colors }));
 });
 
 test("a random look needs looks-v2 only when asked for one", () => {

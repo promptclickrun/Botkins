@@ -70,6 +70,7 @@ function chatSummary(chat) {
     ...(Array.isArray(chat.pane?.panels) && chat.pane.panels.length > 0 && { panes: chat.pane.panels.length }),
     ...(chat.fastMode && { fastMode: chat.fastMode }),
     ...(chat.model && { model: chat.model }),
+    ...(chat.modelKept && { modelKept: true }),
     ...(chat.main && { main: true, activeFork: chat.activeFork, forks: chat.forks, canvasClear: chat.canvasClear ?? null }),
     ...(chat.forkedFrom && { forkedFrom: chat.forkedFrom }),
     ...(chat.context && { context: chat.context }),
@@ -259,9 +260,21 @@ function leanAgents(run) {
   return { agents: run.agents.map(({ spec: _spec, messages: _messages, queued: _queued, held: _held, ...agent }) => agent) };
 }
 
+/**
+ * A chat's Connect card as clients are sent it ("connect-dismiss-v1", desktop/connects.mjs). An app
+ * from before that would offer Connect again for a state it doesn't know. So a card the person
+ * dismissed or its bot took back goes out as "unavailable", which every app draws as its note with
+ * no button, and `closed` holds the real state.
+ */
+export function connectPart(card) {
+  const { told: _told, ...rest } = card;
+  return card.status === "dismissed" || card.status === "withdrawn" ? { ...rest, status: "unavailable", closed: card.status } : rest;
+}
+
 function runDetail(run) {
   return {
     ...run,
+    ...(run.connects && { connects: run.connects.map(connectPart) }),
     ...leanAgents(run),
     ...(run.usage && { usage: cleanUsage(run) }),
     ...(run.steps && { steps: run.steps.map(clippedStep) }),
@@ -571,6 +584,10 @@ export function stepDetail(state, chatId, runId, stepId) {
  * One chat's page of messages, with the finished runs they point to. `before` is the index of the
  * first message already held; the page ends just before it.
  */
+/** A guest's message (guests.mjs) names its writer the way another person's does. A message with no author is the owner's, so a phone from before guests would show it as the owner's own. */
+export const guestAuthored = (message) =>
+  message.from?.kind === "guest" ? { ...message, author: { memberId: "guest:" + message.from.id, name: message.from.name + " (guest)" } } : message;
+
 export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(chatId) ?? [], { before, limit = CHAT_PAGE, member = false } = {}) {
   const chat = (state.chats ?? []).find((c) => c.id === chatId);
   if (!chat) return null;
@@ -578,7 +595,7 @@ export function chatPart(state, chatId, runs = runsByChat(state, [chatId]).get(c
   const end = Number.isInteger(before) ? Math.max(0, Math.min(before, all.length)) : all.length;
   const from = Math.max(0, end - limit);
   const rawMessages = all.slice(from, end).map((message) => interned(message, ({ context: _context, location: _loc, reactionCursors: _cursors, ...rest }) => rest));
-  const messages = member ? rawMessages.map(sanitizeMessageForMember) : rawMessages;
+  const messages = (member ? rawMessages.map(sanitizeMessageForMember) : rawMessages).map(guestAuthored);
   const ids = new Set(messages.map((m) => m.runId).filter(Boolean));
   // Older group chats kept the task list on the run alone.
   const todos = chat.todos ?? (chat.botIds?.length > 1 ? runs.find((run) => run.todos)?.todos : undefined);

@@ -4,8 +4,8 @@
 // steps, src/SetupChoice.tsx) and Settings › Computers and teams.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, ReactNode, RefObject } from "react";
-import { Check, ChevronsUpDown, Layers, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
+import type { CSSProperties, RefObject } from "react";
+import { Check, Layers, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import type { ProfileHost, RemoteHost, State, TeamJoinState, TeamJoinTarget } from "./types";
 import { Switch } from "glisse";
 import { Group, errorText } from "./SettingsRows";
@@ -64,203 +64,6 @@ export function HostChip({ name, local }: { name?: string; local?: boolean }) {
   );
 }
 
-/** The model providers as the side menu's computer row shows them: its quiet line and a row of its menu. */
-export type HostModels = { label: string; line: string; on: boolean; icons: ReactNode; open: () => void };
-
-/**
- * The side menu's one bottom row: which computer's bots the window shows, with the model providers
- * on its quiet line. Its menu switches computers, connects another, and opens the model providers
- * and (while it is on) Admin mode. Shown always, so the computer in use is never a guess.
- */
-export function HostSwitcher({
-  state,
-  collapsed,
-  connect,
-  admin,
-  models,
-}: {
-  state: State;
-  collapsed: boolean;
-  connect: () => void;
-  /** Opens Settings › Team, from the Admin mode row. */
-  admin: () => void;
-  models: HostModels;
-}) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [place, setPlace] = useState<CSSProperties>();
-  const box = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const remote = state.remote;
-  const using = remote?.using ?? null;
-  const unified = remote?.unified === true;
-  const unifiedHosts = remote?.unifiedHosts ?? [];
-  const hosts = remote?.hosts ?? [];
-  useDismiss(open, () => setOpen(false), box, menuRef);
-
-  // Measure and clamp the portaled menu into the viewport so it never clips off-screen or inside <aside>.
-  useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const margin = 12;
-    const gap = 6;
-    const at = triggerRef.current.getBoundingClientRect();
-    const menuWidth = menuRef.current?.offsetWidth || 260;
-    const menuHeight = menuRef.current?.offsetHeight || 220;
-    const left = Math.max(margin, Math.min(at.left + 4, window.innerWidth - menuWidth - margin));
-    const roomAbove = at.top - margin - gap;
-    const roomBelow = window.innerHeight - at.bottom - margin - gap;
-    if (roomAbove >= Math.min(menuHeight, 160) || roomAbove >= roomBelow) {
-      setPlace({
-        left,
-        bottom: Math.max(margin, window.innerHeight - at.top + gap),
-        maxHeight: Math.max(120, roomAbove),
-      });
-    } else {
-      setPlace({
-        left,
-        top: Math.max(margin, at.bottom + gap),
-        maxHeight: Math.max(120, roomBelow),
-      });
-    }
-  }, [open, hosts.length, state.adminMode]);
-  const use = (id: string | null) => {
-    setOpen(false);
-    setError("");
-    void api.useRemoteHost(id).catch((e) => setError(said(e)));
-  };
-  const useUnified = () => {
-    setOpen(false);
-    setError("");
-    void api.setUnifiedHosts(true).catch((e) => setError(said(e)));
-  };
-  const onlineCount = unifiedHosts.filter((h) => h.state === "online").length;
-  const totalCount = unifiedHosts.length || hosts.filter((h) => h.included !== false).length + 1;
-  const unifiedState = unifiedHosts.some((h) => h.state === "revoked")
-    ? "revoked"
-    : unifiedHosts.some((h) => h.state === "offline" || h.state === "connecting")
-      ? "connecting"
-      : "online";
-  const unifiedSubtitle = onlineCount === totalCount ? totalCount + " computers online" : onlineCount + " of " + totalCount + " online";
-  const name = unified ? "All computers" : using ? using.name : "This computer";
-  const several = unified || !!using || hosts.length > 0;
-  const portalTarget = box.current?.closest("dialog") ?? document.body;
-  return (
-    <div className="host-switch" ref={box}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={"account host-button" + (using || unified ? " remote" : "")}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={"Computer: " + name + (state.adminMode ? ". Admin mode" : "") + (unified ? ". " + unifiedSubtitle : using ? ". " + hostLine(using) : "") + ". Switch computer"}
-        title={collapsed ? name : undefined}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="host-glyph" aria-hidden="true">
-          {unified ? <Layers size={16} /> : using ? <MonitorSmartphone size={16} /> : <Monitor size={16} />}
-          <i className="host-dot" data-state={unified ? unifiedState : using ? using.state : models.on ? "online" : "offline"} />
-        </span>
-        <span className="nav-label">
-          <span className="host-name">
-            {name}
-            {/* While Admin mode is on, the computer's name says so. */}
-            {state.adminMode && <span className="admin-tag">Admin</span>}
-          </span>
-          <small>{unified ? unifiedSubtitle : using ? (using.member ? memberLabel(using.team) : hostLine(using)) : models.line}</small>
-        </span>
-        <ChevronsUpDown size={14} className="host-chevron" aria-hidden="true" />
-      </button>
-      {error && (
-        <small className="host-error" role="alert">
-          {error}
-        </small>
-      )}
-      {open && createPortal(
-        <div ref={menuRef} className="host-menu" role="menu" aria-label="Computers" style={place}>
-          {/* With only this computer there is nothing to switch between: the menu offers connecting another, and its providers. */}
-          {several && (
-            <>
-              <button type="button" role="menuitemradio" aria-checked={unified} onClick={useUnified}>
-                <Layers size={15} aria-hidden="true" />
-                <span>
-                  All computers
-                  <small>All bots in one view</small>
-                </span>
-                {unified && <Check size={14} aria-hidden="true" />}
-              </button>
-              <hr />
-              <button type="button" role="menuitemradio" aria-checked={!using && !unified} onClick={() => use(null)}>
-                <Monitor size={15} aria-hidden="true" />
-                <span>This computer</span>
-                {!using && !unified && <Check size={14} aria-hidden="true" />}
-              </button>
-              {hosts.map((host) => (
-                <button type="button" role="menuitemradio" aria-checked={!unified && host.current} key={host.id} onClick={() => use(host.id)}>
-                  <MonitorSmartphone size={15} aria-hidden="true" />
-                  <span>
-                    {host.name}
-                    {host.member && host.team ? <small>{memberLabel(host.team)}</small> : host.state && (host.current || unified) && <small>{STATES[host.state] ?? ""}</small>}
-                  </span>
-                  {!unified && host.current && <Check size={14} aria-hidden="true" />}
-                </button>
-              ))}
-              <hr />
-            </>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              connect();
-            }}
-          >
-            <Plus size={15} aria-hidden="true" />
-            <span>Connect to another computer…</span>
-          </button>
-          <hr />
-          {/* The model providers of the computer in use: the row that stood under this one before. */}
-          <button
-            type="button"
-            role="menuitem"
-            aria-label={models.label}
-            onClick={() => {
-              setOpen(false);
-              models.open();
-            }}
-          >
-            <span className="host-menu-icons" aria-hidden="true">
-              {models.icons}
-            </span>
-            <span>
-              Model providers
-              <small>{models.line}</small>
-            </span>
-          </button>
-          {state.adminMode && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                admin();
-              }}
-            >
-              <ShieldCheck size={15} aria-hidden="true" />
-              <span>
-                Admin mode
-                <small>All spaces, bots and chats visible</small>
-              </span>
-            </button>
-          )}
-        </div>,
-        portalTarget,
-      )}
-    </div>
-  );
-}
-
 /** The line across the top while another computer is in use, or when an included unified host is offline/revoked. */
 export function HostBanner({ state, pairAgain }: { state: State; pairAgain: () => void }) {
   const using = state.remote?.using;
@@ -301,8 +104,8 @@ export function HostBanner({ state, pairAgain }: { state: State; pairAgain: () =
       </div>
     );
   }
-  // While the other computer answers, the side menu's computer row already says whose bots these
-  // are, and its menu has "This computer". The line across the top is for trouble only.
+  // Settings › Computers says which computer is in use and switches it. The line across the top is
+  // for trouble only.
   if (!using || using.state === "online") return null;
   const back = () => {
     setBusy(true);
@@ -342,7 +145,7 @@ export function HostBanner({ state, pairAgain }: { state: State; pairAgain: () =
 /**
  * The main window while the computer in use has sent nothing yet: it can't be reached, a different
  * computer answered at its address, or it no longer knows this one. Shown in place of the page, so
- * nothing (a first bot, a chat) is sent to a computer that isn't there; the switcher stays in the side menu.
+ * nothing (a first bot, a chat) is sent to a computer that isn't there; Settings still switches computers.
  */
 export function HostUnreachable({ state, pairAgain }: { state: State; pairAgain: () => void }) {
   const using = state.remote?.using;
@@ -394,7 +197,7 @@ export function HostUnreachable({ state, pairAgain }: { state: State; pairAgain:
             {error}
           </small>
         )}
-        <small className="host-down-foot">Switch computers from the side menu.</small>
+        <small className="host-down-foot">Switch computers in Settings, under Computers.</small>
       </div>
     </div>
   );

@@ -1,17 +1,12 @@
 # Botkins Design System
 
-Botkins is a local-first home for a person's team of bots. On desktop, you can review a request in Briefing, follow the project on Canvas and edit the result in Studio without losing the conversation.
+Botkins is a local-first home for a person's team of bots. Home shows every bot's face and what it needs. A bot's face opens its conversation, and work opens beside the chat.
 
-| [Briefing](#briefing) | [Canvas](#canvas) | [Studio](#studio) |
-| --- | --- | --- |
-| [![A coastal sky above the composer and Mira’s request to review Fieldnotes](docs/assets/screens/desktop-workspace/briefing.png)](docs/assets/screens/desktop-workspace/briefing.png) | [![A dark map links the Fieldnotes brief through Mira, Orbit and Scout to the issue cover](docs/assets/screens/desktop-workspace/canvas.png)](docs/assets/screens/desktop-workspace/canvas.png) | [![Mira’s conversation beside the live Issue 08 page in a wide, adjustable preview](docs/assets/screens/desktop-workspace/studio.png)](docs/assets/screens/desktop-workspace/studio.png) |
-| **What needs my attention?** Review a request or start something. | **How does it fit together?** Trace the work from brief to output. | **Can we change this?** Try the result and give feedback alongside it. |
-
-Select a screenshot to see the [Fieldnotes sample project](desktop/test/desktop-studio-smoke.mjs) at full size. See [layout and navigation](#7-layout-navigation-and-screen-architecture) for behavior and [STYLE.md](STYLE.md) for names, copy, icons and bot cards.
+See [layout and navigation](#7-layout-navigation-and-screen-architecture) for behavior and [STYLE.md](STYLE.md) for names, copy, icons and bot cards.
 
 ## 1. Visual direction
 
-- **Give each view one focal point.** Briefing opens onto a painted coast. Canvas uses light on a dark grid to show relationships. Studio gives the largest uninterrupted area to the work itself. Keep the workspace switch centered and its choices in the same order.
+- **Give each view one focal point.** Home is the roster of faces. A chat is about one bot, in its colors. An open piece of work gets the larger side of the window.
 - **Make space with alignment.** Run columns to the window edges. Separate them with a fine rule. Line up avatars, titles and actions across flat rows. Use a change in type weight or a gap before adding a border.
 - **Use depth to explain what moves.** Keep navigation and reading surfaces solid. Let a composer or switch float above the scene. Give a temporary menu a stronger shadow than a selected row. Reserve the strongest separation for a dialog that owns focus.
 - **Carry the work across views.** Keep the bot, project, thread, pending decision and draft recognizable. A request can lead straight to its output. Returning to chat should leave the person where they were.
@@ -70,7 +65,6 @@ The [desktop palette](desktop/desktop/themes.json) and [phone themes](mobile/src
 
 - Pair `accent` with `on-accent` and `bubble` with `on-bubble`. On phone, use `switchColors` and `badgeColors`. In monochrome themes, draw `IconTile` in ink on `sunken`.
 - Check [text pairs](mobile/tests/themes.test.ts) at 4.5:1 or better and focus indicators at 3:1 against adjacent colors. Check the least legible part of an image or translucent layer.
-- Keep the [Canvas palette](desktop/src/desk/workspace.css) local to the project map and list. The `canvas` theme token still means page background throughout the app. Open menus and dialogs in the person's chosen theme, even over Canvas.
 - Keep the original colors of authored pages, code, charts, images and live previews. Theme the controls around them.
 
 ## 3. Typography
@@ -83,7 +77,6 @@ Use `--font-display` for titles, `--font-body` for text and controls, and `--fon
 
 | Role | Size or treatment | Weight | Tracking |
 | --- | --- | --- | --- |
-| Briefing greeting | 32–50px before text scaling, line height 1.1 | 740 | −0.049em |
 | Page title | `clamp(1.7rem, 2.45vw, 2.3rem)`, line height 1.15 | 715 | −0.042em |
 | Section heading | Short, close to the content it introduces | 670 | −0.029em |
 | Row title | Stronger than its supporting line | 590 | −0.016em |
@@ -144,7 +137,7 @@ With Reduce Transparency, replace translucent fills with opaque theme surfaces a
 
 ## 5. Bloub avatars
 
-Use a bare `BotAvatar` wherever a bot appears, including project nodes, lists and Studio tabs. Keep its name visible when authorship matters. New avatars, mockups, marketing and previews use Bloubs exclusively. Existing bots keep their saved legacy looks.
+Use a bare `BotAvatar` wherever a bot appears, including lists, headers and work. Keep its name visible when authorship matters. New avatars, mockups, marketing and previews use Bloubs exclusively. Existing bots keep their saved legacy looks.
 
 ### Built-in Bloubs
 
@@ -164,7 +157,7 @@ The [avatar catalog](avatars/collections.json) adds 35 Bloubs across three colle
 
 - Place the Bloub directly on the surface. Mark a picker selection with a 2px `line-strong` ring. Keep the area behind the face free of tiles or fills.
 - Offer Original, Terracotta, Honey, Fern, Tidepool, Bluebell and Fig palettes or custom `[shell, accent, faceplate, eyes]` colors. Eye styles are Oval, Button, Smile, Sleepy, Wink and Curious.
-- Animate only the bot the person is with, in its profile, active chat header, live turn rail, voice dock or Bot Studio preview. Lists, Canvas nodes, pickers, messages and sheets hold a still pose with a badge. Label small avatars with their state.
+- Animate only the bot the person is with, in its profile, active chat header, live turn rail, voice dock or Bot Studio preview. Lists, pickers, messages and sheets hold a still pose with a badge. Label small avatars with their state.
 - Honor Reduce Motion, the avatar animation setting and hidden or backgrounded views. Gate repeating motion with `useOnShow` on phone. Open eyes blink every 3.8–5 seconds while animating.
 
 The [phone](mobile/src/ui/avatarEngine.ts) and [desktop](desktop/src/botkins.ts) engines share 21 states.
@@ -196,11 +189,11 @@ The shared radii are `--radius-sm` (10px), `--radius` (15px), `--radius-lg` (22p
 | Component | Radius |
 | --- | --- |
 | Buttons, fields, navigation and menu rows | 11px, 12px for primary actions |
-| Studio preview and decision choices | 13px preview, 15px choices |
+| Work preview and decision choices | 13px preview, 15px choices |
 | Menus, pickers and Settings cards | 17px |
 | Work tiles and grouped cards | 18px tiles, 19px cards |
 | Quick Chat and voice controls | 21px |
-| Composer | 22px in a thread, 24px on Briefing, 26px on Canvas |
+| Composer | 22px |
 | Modal dialogs, sheets and task drawers | 23px |
 
 Use pills for the workspace switch, short filters, badges and status. Use circles for compact actions such as sending a message. Leave the outside corners of adjoining columns square.
@@ -228,39 +221,13 @@ Give smaller controls enough hit slop to reach a 44pt touch target.
 
 ### Desktop workspace
 
-Center the [workspace switch](desktop/src/desk/Navigation.tsx) in its bar. Use one glass track with one raised selection. Keep **Briefing**, **Canvas** and **Studio** in that order. At smaller widths, show labels alone, then named icons. Keep the selected state available to assistive technology. Keys `1`, `2` and `3` switch views while the workspace is active. Leave typing, composition, embedded views, menus, dialogs and Settings alone.
+**Home** ([FaceHome](desktop/src/face/FaceHome.tsx)) is the roster, in the person's order. Each band has one bot's face, name and state. Pressing it opens the bot's Main chat, and holding it opens its profile. The menu has Bots, Channels, Flows, Marketplace and Settings. Every page uses the same [frame](desktop/src/face/FacePage.tsx).
 
-The [resizable sidebar](desktop/src/sideColumnWidth.ts) groups the wordmark, search, destinations and bots, with the computer switcher and Settings at the foot. Respect the person's arrangement and access. Hide the sidebar on Canvas. When Studio splits a window below 1680px, fold navigation to a rail unless the person reopens it.
+Put what waits for the person with the bot it belongs to: on its band, at the top of Main and on its profile. A channel's page lists its own. The window itself asks only what no bot on Home carries.
 
-### Briefing
-
-[Briefing](desktop/src/Inbox.tsx) is the desktop Inbox. Lead with the date, a greeting and a sentence about current work. Keep clear sky behind the text and the lighthouse to the right. Let the [painted coast](desktop/src/desk/briefing.css) change with the day and fade into the page behind the composer. Local weather is optional.
-
-- Center the content within `min(90%, 1080px)`. Give the composer a broad translucent surface at the horizon. Keep attachments, bot, project and model close to the draft. If the destination disappears, keep the draft and let the person choose again.
-- Put **Needs you** first. Show up to four flat rows with a Bloub, specific title, context and one decision action. Offer the full queue. A separate **Studio** preview can open the related work without resolving the request.
-- Follow with **In progress**, then quieter ways to resume work or find a bot. Show completed steps against a real total. Use segments for plans of 2–12 steps. Reserve the all-clear message for a fully synced queue.
-
-### Canvas
-
-[Canvas](desktop/src/desk/WorkspaceCanvas.tsx) shows relationships within the chosen project or **All projects**. The [workspace model](desktop/src/desk/workspaceModel.ts) counts a linked task and conversation once. Prioritize pending decisions and respect access on the selected computer.
-
-- Place the project brief on the left, up to three contributions per page in the middle and one output on the right. Give each contribution a bot, task and written state when available. Let the cover image fill the output, with its title and **Studio** or **Open** action in a short footer.
-- Use a near-black ground (`#090b0f`), warm white type (`#fffaf4`) and a faint 24px dot grid in both appearance modes. Use fine curved links in gold (`#ffc25c`) for attention or blocks, mint (`#80edd6`) for work underway and lavender (`#c79fff`) for other connections. Mark completed work with a check. Keep glow near the active paths and requests.
-- Anchor zoom and **Fit**, the project composer and **Map** / **List** outside the moving graph. Panning, zooming and rearranging affect the view only. List exposes the same work without paging. Below 760px, stack the map in reading order and hide zoom controls.
-
-### Studio
-
-[Studio](desktop/docs/SIDE_PANE.md#studio-on-desktop) replaces the desktop side pane. It belongs to a thread. Enter from a chat, a Briefing request or a Canvas output. The workspace switch resumes a recent thread the person can access in the current project. Opening a chat directly leaves Studio closed until the person or a new bot request opens it.
-
-Keep chat on the left and the work on the right. Show project and item in the wide header, for example **Fieldnotes / Issue 08**. Use one inset frame for the work. Keep the tab title, bot attribution, preview controls and close actions outside it. **Focus** gives Studio the work area. **Show chat** restores the split.
-
-| Interaction | Expected result |
-| --- | --- |
-| Browse views | Offer **Thread** for a single bot, **Plan**, **Files** when supported, **Activity**, **Artifacts** and relevant tools. Keep local views separate from up to eight shared bot tabs. Use **All Studio views** to reach tabs that no longer fit. |
-| A bot shows or updates work | Open the requested item in the active thread. Revise it in place by ID. Respect a pinned selection and mark waiting tabs unseen. Require an explicit choice to resume a live screen or simulator. |
-| Interact with a preview | Keep the same frame when switching between desktop and phone previews (up to 390 × 844px). For a page or table, **Suggest edits** lets the person add feedback to the draft. Answers from an interactive page also go to the draft. The person chooses when to send. |
-| Hide Studio | Keep every tab. If the person closes Studio, suppress automatic reopening for the rest of that turn. A bot can ask to hide Studio without removing its work. |
-| Close a tab | Confirm removal across devices when the person closes a shared tab. A bot can remove its own item by ID. Dismiss Studio when the last displayed item goes away, preserving a local view such as Plan or Files if it is in use. |
+- Order it by [one rule](desktop/src/shared/faceAttention.ts) on both apps: decisions, then failures, answers and updates.
+- **Dismiss** puts a decision aside on this device until the end of the day, in every list, band and count. It answers nothing. Offer **Undo** right after, then **Restore dismissed**. A new or changed prompt shows again.
+- Keep the name and the header's controls in one line. A name gives way before a control does.
 
 #### Thread layout
 
@@ -268,32 +235,32 @@ Keep chat on the left and the work on the right. Show project and item in the wi
 - Open context details below the header. Put usage beside cost and model details when they fit. Scroll the details between the close and context actions, allowing for the current draft and rail height.
 - Size model dialogs to the window in chat and Settings. Show provider names beside their icons when the picker has room.
 
-#### Resizing Studio
+#### Work beside a chat
 
-At 1080px and wider, start Studio near 65% of available space while leaving about 404px for chat where possible. Below 1080px use an adjustable right drawer. The [divider](desktop/src/desk/StudioDivider.tsx) has a 12px hit area and a small grip that brightens on hover, focus and drag.
+Work opens in [one pane beside the chat](desktop/src/desk/workPane.ts) when the conversation is at least 720 by 500. Smaller than that, it is a sheet or a page of its own. The split starts at 42% for the chat and 58% for the work.
 
-- Drag left to widen Studio or right to narrow it. Track the pointer directly, including over an embedded page. Escape cancels a drag.
-- Focus the separator and use Left or Right for 16px steps, or Shift with either arrow for 48px. End maximizes the width. Home or a double-click resets it.
-- [Clamp widths](desktop/src/desk/studioSize.ts) to fit the available space. Save proportions on this device separately for the split, drawer and project chat equivalents. Keep the thread, draft, scroll position and live frame mounted while resizing.
+- Drag left to widen the work or right to narrow it. Track the pointer directly, including over an embedded page. Escape cancels a drag.
+- Focus the separator and use the arrow keys. Home or a double-click resets it.
+- Keep at least 300px for the chat, and keep its header's controls clear of each other at that width. Keep the thread, draft, scroll position and live frame mounted while resizing.
 
 ### Other screens
 
 - **Setup** uses the painted coast on the welcome screen. Keep provider choices and the first action legible on a calm surface.
-- **Settings, Work, Projects and wikis** share the desktop type scale and controls. Use short grouped rows with counts and chevrons for management screens. Give bots and threads flat lists with dividers inset to the text.
+- **Settings, Tasks, Channels and wikis** share the desktop type scale and controls. Use short grouped rows with counts and chevrons for management screens. Give bots and threads flat lists with dividers inset to the text.
 - **Quick Chat, voice and popups** carry the selected theme into separate windows. Use the [same layers](#desktop-surfaces) for pickers, command menus, alerts and confirmations. Keep one prominent action per decision and preserve focus, placement and scrolling.
 - **Media, simulators and full-screen work** use the available space. Keep frame controls outside the content.
 
 ### Phone, tablet and Watch
 
-- **Phone** keeps the start screen (Inbox or Main) and All on the tab bar. Arrange up to three more from Threads, Projects, Spaces, Work and Market in Settings › Tabs or All › Arrange tabs. In Inbox, hold and drag a bot to reorder it independently of the carousel.
+- **Phone** has the same Home and menu, with no tab bar or drawer. Back always leads to Home.
 - **Settings** opens from the gear. Start with the computer summary and a route to Computers › Update all. Keep searchable groups for You, Bots, Connections and This phone, followed by Usage, Experimental, Send feedback and About.
 - **Wide and folding devices** use `useShape()`, side safe areas and two panes from 640pt. Keep actions clear of the hinge in book and laptop poses.
 - **Watch** keeps the same bot identity, state and action words. Lead with the one decision or update that fits at a glance.
 
 ## 8. Interaction and motion
 
-- **Respond on press.** Switch views immediately and load in place with Beacon (`LoadingGrid`) or a skeleton. Keep the workspace switch, scroll anchor and composer steady. Give keyboard focus a visible outline and return focus to the trigger when an overlay closes.
-- **Keep progress near the work.** Keep the typing dots in every live mode. In Lines and Full, show the latest update and a tappable two-line status above Ripple without a chevron. Use the newest thought or foreground tool and keep the tool’s icons. Open the scrolling history above the status by default in Full. Off shows just the dots. Fold completed work above the final answer in every mode. Count running jobs separately from decisions. Mark anything waiting for a response with an icon, text and the theme's warning color outside the fold. Use danger for failures.
+- **Respond on press.** Switch views immediately and load in place with Beacon (`LoadingGrid`) or a skeleton. Keep the scroll anchor and composer steady. Give keyboard focus a visible outline and return focus to the trigger when an overlay closes.
+- **Keep progress near the work.** The typing bubble is the turn’s one live indicator in every mode. Put up to three marks for the calls under way to the left of its dots, then +N by call. Drop each mark when its call ends, and keep the dots’ beat. Write no status line above it. The bubble opens the scrolling log above itself, open by default in Full. Off shows just the dots. Interim messages read as replies until the turn closes. Then fold them and the work into one line above the final answer: “Completed · 3 actions · 1 update”, or “Stopped” or “Needs attention”. Keep a log opened by hand open, and never move the reader. Keep decisions, unresolved failures, files and active cards outside the fold. Mark anything waiting for a response with an icon, text and the theme's warning color. Use danger for failures.
 - **Keep the plan one tap away.** Show completed todos over total in the chat header. Failed and cancelled steps do not count as completed. On tablets and an unfolded Duo without a Touch Bar, fit Todos and Agents into the active chat header before optional controls. Drop labels before moving individual icons into the chat menu. A ready Duo Touch Bar owns its actions exclusively. Open work beside the chat where it fits, otherwise in a sheet.
 - **Distinguish plan states.** In `TodoList` and `TaskDrawer`, use an accent-soft fill, bold title, loader and `NOW` for the active step. Use warning for `BLOCKED` and danger for `FAILED`.
 - **Separate context from quota.** Keep the 84px context pill stable while usage changes. It warns at 90% and expands to show a breakdown. Show weekly quota separately when reported.
@@ -307,7 +274,6 @@ Use `--desk-ease` for desktop movement. Keep the distance small enough that peop
 | --- | --- | --- |
 | Pressed control | Scale to 0.975 over 120ms, color over 130ms and shadow over 160ms | Hit target and adjacent controls |
 | Menu or page heading | Fade in and move up 5px over 160ms for menus and 190ms for headings | Trigger, page body and scroll position |
-| Studio split | Enter from 16px to the right over 240ms | Thread, live preview and draft. Resizing follows the pointer without easing. |
-| Canvas | A point travels along a connection over 3.8s | Nodes, state labels and toolbars |
+| Work pane | Enter from 16px to the right over 240ms | Thread, live preview and draft. Resizing follows the pointer without easing. |
 
-With Reduce Motion, show the settled frame immediately. Keep Cabin Light, Beacon, loaders, Bloubs and map connections still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.
+With Reduce Motion, show the settled frame immediately. Keep the launch faces, Beacon, loaders and Bloubs still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.

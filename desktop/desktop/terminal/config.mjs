@@ -50,6 +50,7 @@ export const SETTINGS = {
   "secrets.keyFile": { check: (value) => (value === null ? null : text(1024)(value)), default: null, restart: true, about: "The key file for the source \"file\". Empty: host.key in the data folder." },
   "updates.check": { check: flag, default: true, restart: true, about: "Look for a new release now and then, and tell the paired phones when there is one." },
   "updates.auto": { check: flag, default: false, about: "Install a new signed release without being asked, once no bot is in the middle of a turn." },
+  "updates.preview": { check: flag, default: false, about: "Preview builds: get new versions before they are finished, so they may have bugs." },
   "telemetry.enabled": { check: flag, default: true, about: "Usage and diagnostics (docs/telemetry.md). false keeps it off for good: neither `botkins telemetry on` nor a phone can turn it on." },
   "logs.level": { check: oneOf(["error", "info", "debug"]), default: "info", about: "How much the service logs." },
   "logs.lines": { check: whole(100, 100000), default: 5000, restart: true, about: "How many recent log lines the service keeps in memory for `botkins logs`." },
@@ -183,6 +184,9 @@ export function saveConfig(file, config) {
   const { config: whole, problems } = validate(config);
   if (problems.length) throw Object.assign(new Error(problems.join(" ")), { problems });
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeAtomic(file, JSON.stringify(whole, null, 2) + "\n");
+  // Written only while on: a version from before it refuses a setting it doesn't know.
+  const written = clone(whole);
+  if (!written.updates.preview) delete written.updates.preview;
+  writeAtomic(file, JSON.stringify(written, null, 2) + "\n");
   return whole;
 }

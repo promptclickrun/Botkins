@@ -3,7 +3,7 @@
 //    the first press against a stale RN Pressability responder region.
 // 2. Uses a stationary >=44x44 outer hit box with inner-only visual press scaling and unclipped
 //    Glass background + ancestor hitSlop for off-center edge taps.
-// 3. Keeps composer-model's right hitSlop at 0 so it never overlaps into Send.
+// 3. Has no model control of its own: the chat's header has it.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { act, createContext, createElement as el, createRef, Profiler, useState, useSyncExternalStore } from "react";
@@ -57,13 +57,14 @@ function loadComposer(overrides: {
   wide?: boolean;
   body?: { ink: string; fontSize: number };
   drafts?: Map<string, unknown>;
+  kept?: Record<string, unknown>;
   suggestions?: Record<string, unknown>;
   picker?: object;
   upload?: (uri: string, name: string) => Promise<{ path: string }>;
 } = {}) {
   const hapticCalls = { tap: 0, select: 0 };
 
-  const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {} });
+  const split = phoneModule("../src/features/chat/split", { "@/state/link": {}, "./navigate": {}, ...(overrides.kept && { "@/state/keptChats": overrides.kept }) });
   for (const [id, draft] of overrides.drafts ?? []) split.drafts.set(id, draft);
   const imports = {
     "./GifMedia": { LocalGif: "LocalGif", MediaInView: createContext(true) },
@@ -73,6 +74,7 @@ function loadComposer(overrides: {
     "lucide-react-native": iconProxy,
     "react-native": {
       Alert: { alert() {} },
+      AppState: { currentState: "active" },
       Image: "Image",
       Linking: { openURL() {} },
       Platform: { OS: overrides.platform ?? "ios", isPad: false },
@@ -195,7 +197,7 @@ function loadComposer(overrides: {
   }, overrides.platform);
   const ComposerMod = phoneModule("../src/features/chat/Composer", { ...imports, "./MessageEditor": editor }, overrides.platform);
 
-  return { ComposerMod, hapticCalls, drafts: split.drafts };
+  return { ComposerMod, hapticCalls, drafts: split.drafts, split };
 }
 
 test("the attach menu holds only Camera, Photos, Files and Draw, with visible icons and Camera on top", async t => {
@@ -251,6 +253,22 @@ test("Photo library sends a photo, video and animated GIF together and restores 
   const actions = menu().actions as { id: string; attributes?: { disabled: boolean } }[];
   assert.ok(actions.every(action => action.attributes?.disabled));
   assert.equal(drafts.get("gif").files.length, 4);
+});
+
+test("a draft kept on the phone that arrives late adds its files to the box on screen", async (t) => {
+  const file = (key: string) => ({ key, name: key + ".gif", uri: `file:///${key}.gif`, status: "done", kind: "image", path: "/uploads/" + key });
+  let known = false, arrive = () => {};
+  const { ComposerMod, drafts, split } = loadComposer({ drafts: new Map([["late", { files: [file("new")] }]]), kept: {
+    readKept: () => known ? { draft: { files: [file("saved")] } } : "unknown", saveKept() {}, resetKept() {}, whenPersonKnown: (_: string, run: () => void) => { arrive = run; },
+  } });
+  split.loadKept("late");
+  const screen = await mount(el(ComposerMod.Composer, { chatId: "late", bots: new Map(), model: { name: "Model" }, value: "", onChange() {}, inputRef: createRef(), onSend: async () => true, keyboardProgress: { value: 0 } }));
+  t.after(screen.unmount);
+  const shown = () => screen.root.root.findAllByType("LocalGif" as never).map((node) => node.props.uri);
+  assert.deepEqual(shown(), ["file:///new.gif"]);
+  await act(async () => { known = true; arrive(); });
+  assert.deepEqual(shown(), ["file:///saved.gif", "file:///new.gif"]);
+  assert.deepEqual(drafts.get("late").files.map((one: { key: string }) => one.key), ["saved", "new"]);
 });
 
 test("text-only group chats cannot open the photo library or sketch picker", async t => {
@@ -656,7 +674,7 @@ test("Android keeps ordinary edits native after a command and a manual delete ca
   assert.equal(draft.getState(), "A");
 });
 
-test("Send button uses an unclipped >=44x44 native Touchable with zero model-button overlap", async (t) => {
+test("Send button uses an unclipped >=44x44 native Touchable with no model button beside it", async (t) => {
   const { ComposerMod, hapticCalls } = loadComposer();
   const sent: string[] = [];
   const keyboardProgress = { value: 0 };
@@ -716,10 +734,7 @@ test("Send button uses an unclipped >=44x44 native Touchable with zero model-but
   assert.equal(circleStyle.width, ComposerMod.SEND_VISUAL_SIZE);
   assert.equal(circleStyle.height, ComposerMod.SEND_VISUAL_SIZE);
 
-  // Model button beside Send must not extend its hitSlop right into Send.
-  const modelNode = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-model");
-  assert.equal(modelNode.props.disabled, false);
-  assert.equal((modelNode.props.hitSlop as { right: number }).right, 0);
+  assert.equal(screen.root.root.findAll((n) => n.props.testID === "composer-model").length, 0, "the model is in the chat's header, not here too");
 
   // Glass must be a background layer inside a pointerEvents="none" wrapper so it never clips Send hits.
   const surface = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-surface");
@@ -1059,42 +1074,6 @@ test("a held Send offers the ways to send while a reply runs, and a pick sends w
     (menu.props.onPressAction as (e: { nativeEvent: { event: string } }) => void)({ nativeEvent: { event: "queue" } });
   });
   assert.deepEqual(sent, [{ delivery: "queue" }]);
-});
-
-test("the composer is one row until its text wraps, then the model's name shows in the control row", async (t) => {
-  const { ComposerMod } = loadComposer();
-  const props = {
-    chatId: "chat-1",
-    botId: "bot-1",
-    group: false,
-    bots: new Map(),
-    value: "A line",
-    onChange: () => {},
-    onSend: async () => true,
-    onStop: () => {},
-    working: false,
-    placeholder: "Message Alfie",
-    model: { provider: "openai", name: "GPT-5", effort: "High" },
-    inputRef: createRef(),
-    keyboardProgress: { value: 1 },
-  };
-  const screen = await mount(el(ComposerMod.Composer, props));
-  t.after(screen.unmount);
-
-  const modelLabel = () => screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.children === "GPT-5").length;
-  assert.equal(modelLabel(), 0, "compact: the model is its mark and a chevron");
-
-  // The row is laid out (the copy measures at its width), then the copy reports two lines.
-  await act(async () => {
-    for (const node of screen.root.root.findAll((n) => n.type === ("View" as never) && typeof n.props.onLayout === "function"))
-      (node.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 44 } } });
-  });
-  const copy = screen.root.root.find((n) => n.type === ("Text" as never) && typeof n.props.onTextLayout === "function");
-  await act(async () => {
-    (copy.props.onTextLayout as (e: unknown) => void)({ nativeEvent: { lines: [{ width: 200, height: 24 }, { width: 80, height: 24 }] } });
-  });
-  assert.equal(modelLabel(), 1, "expanded: the model's name shows");
-  assert.equal(screen.root.root.findAll((n) => n.type === ("T" as never) && n.props.children === "High").length, 1, "with its thinking level");
 });
 
 test("a member without chat controls can queue text but cannot interrupt, stop, upload or call", async t => {

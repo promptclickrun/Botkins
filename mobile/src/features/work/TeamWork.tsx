@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Check, Plus, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
@@ -9,11 +9,14 @@ import { panelText } from "../../../../desktop/src/shared/legacyCard";
 import type { Artifact, BotTask, Project } from "@/link/types";
 import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, EmptyState, Field, Group, IconButton, Label, Page, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
+import { FaceScroll } from "@/features/bots/FaceScroll";
+import { FacePage } from "@/features/face/FacePage";
+import { Button, EmptyState, Field, Group, IconButton, Label, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
-export default function TeamWork({ tasks = false, dock = false }: { tasks?: boolean; dock?: boolean }) {
-  const route = useLocalSearchParams<{ projectId?: string; taskId?: string }>();
-  const { projectId, taskId } = dock ? {} : route;
+export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
+  const route = useLocalSearchParams<{ projectId?: string; taskId?: string; project?: string; item?: string }>();
+  // A channel's page and a moved link name them `project` and `item`.
+  const [projectId, taskId] = [route.projectId ?? route.project, route.taskId ?? route.item];
   const [picked, pick] = useState(projectId ?? "");
   useEffect(() => pick(projectId ?? ""), [projectId, taskId]);
   const projects = usePart("projects") ?? [];
@@ -22,7 +25,8 @@ export default function TeamWork({ tasks = false, dock = false }: { tasks?: bool
   const project = projects.find((item) => item.id === picked) ?? projects[0];
   const title = tasks ? "Tasks" : "Projects";
   return (
-    <Page destination tab={dock} title={title}>
+    <FacePage title={title} scroll={false}>
+      <FaceScroll>
       {!shared || !project || (tasks && !seeTasks) ? <EmptyState title={"No " + title.toLowerCase() + " shared with your role"} /> : (
         <>
           <Label>Shared projects</Label>
@@ -30,14 +34,18 @@ export default function TeamWork({ tasks = false, dock = false }: { tasks?: bool
             {projects.map((p) => <Row key={p.id} title={p.name} trailing={project.id === p.id ? <Check size={18} /> : undefined} onPress={() => pick(p.id)} />)}
           </Group>
           {!!project.description && <T variant="subhead" color="muted">{project.description}</T>}
-          {tasks ? <SharedTasks key={project.id} project={project} selected={taskId} /> : <Checklist key={project.id} project={project} />}
+          {tasks ? <SharedTasks key={project.id} project={project} selected={taskId} /> : <>
+            {seeTasks && <Group><Row title="Tasks" subtitle="Shared with your role" chevron onPress={() => router.push({ pathname: "/work/tasks", params: { projectId: project.id } } as Href)} /></Group>}
+            <Checklist key={project.id} project={project} />
+          </>}
         </>
       )}
-    </Page>
+      </FaceScroll>
+    </FacePage>
   );
 }
 
-function Checklist({ project }: { project: Project }) {
+export function Checklist({ project }: { project: Project }) {
   const { colors } = useTheme();
   const prompt = useTextPrompt();
   const online = useOnline();
@@ -90,7 +98,7 @@ function SharedReview({ task, online }: { task: BotTask; online: boolean }) {
   </ReviewSheet>;
 }
 
-function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
+export function SharedTasks({ project, selected }: { project: Project; selected?: string }) {
   const bots = useBots();
   const tasks = (usePart("tasks") ?? []).filter((task) => task.projectId === project.id && task.status !== "archived")
     .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));

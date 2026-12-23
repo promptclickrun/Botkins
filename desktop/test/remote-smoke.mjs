@@ -1,6 +1,7 @@
 // Using another computer's Botkins from the window, with two copies of the app on data folders of
-// their own: B pairs to A from Settings › Computers and teams, the switcher and the line across the top, the host's own
-// list of devices (type, rename), the host going away and coming back, and the host removing B.
+// their own: B pairs to A from Settings › Computers and teams, the computer in use in Settings › Devices
+// and the line across the top, the host's own list of devices (type, rename), the host going
+// away and coming back, and the host removing B.
 // No model turn is run and nothing leaves this computer. Run it after `npm run build`:
 //   node test/remote-smoke.mjs
 // REMOTE_SHOTS=<folder> also saves pictures of each step. Set BOTKINS_BINARY to test a packaged app.
@@ -10,10 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
 import { fakeClient } from "./fake-copilot.mjs";
-import { openToday } from "./spaces-helper.mjs";
+import { openApp } from "./spaces-helper.mjs";
 import { Workspace, seedApp } from "./starter.mjs";
 import { freePort } from "./free-port.mjs";
-import { home } from "./welcome-helper.mjs";
+import { goHome, home, openPlace } from "./welcome-helper.mjs";
 
 const binary = process.env.BOTKINS_BINARY;
 const out = process.env.REMOTE_SHOTS || null;
@@ -48,24 +49,34 @@ const launch = async (name, more = {}, kept = null) => {
 };
 const a = await launch("a", { BOTKINS_LINK_PORT: String(PORT) });
 let b = await launch("b");
-const settingsPhone = async (w) => {
-  await w.page.getByRole("button", { name: "Settings", exact: true }).first().click();
+const openDevices = async (w) => {
+  await openPlace(w.page, "Settings");
   await w.page.getByRole("tab", { name: "Devices", exact: true }).click();
+};
+/** A row of Settings › Devices › Computer in use. */
+const computer = (w, name) => w.page.getByRole("radiogroup", { name: "Computer in use" }).getByRole("radio", { name });
+const onStudioMac = async (w) => (await computer(w, /^Studio Mac/).getAttribute("aria-checked")) === "true" && /Connected/.test(await computer(w, /^Studio Mac/).textContent());
+const settingsPhone = async (w) => {
+  await openDevices(w);
   await w.page.getByRole("button", { name: /^Phone\b/ }).click();
 };
 try {
   // The host is given a name a person would read, so no real computer name is in a picture.
   await a.page.evaluate(() => window.botkins.setPhoneLink(true));
   await a.page.evaluate(() => window.botkins.renamePhoneLinkComputer("Studio Mac"));
-  await a.page.evaluate(() => window.botkins.createChat("pip"));
+  const chatId = await a.page.evaluate(() => window.botkins.createChat("pip"));
+  const chatIds = async (w) => (await w.snap()).chats.map((chat) => chat.id).sort();
+  const ownChats = await chatIds(b);
+  /** The window lists the host's chats, all of them and no other. */
+  const listsHostChats = async () => { const [here, there] = [await chatIds(b), await chatIds(a)]; return there.includes(chatId) && here.join() === there.join(); };
   await a.page.evaluate(() => window.botkins.saveSavedCredential({ name: "Fixture login", kind: "login", value: "fixture-vault-secret" }));
   const url = (await a.page.evaluate(() => window.botkins.startPhonePairing())).pairing.url;
   // B: Settings › All computers, Connect another computer, paste the link, Connect.
-  await b.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-  await b.page.getByRole("tab", { name: "Devices", exact: true }).click();
+  await openDevices(b);
   await b.page.getByRole("button", { name: /^All computers/ }).click();
   const block = b.page.getByRole("dialog").locator("#set-pane");
-  await block.getByText("This computer", { exact: true }).waitFor({ timeout: 30000 });
+  // This computer is listed under its own name, with what it is below.
+  await block.getByText(/^This computer · \d+ bots?$/).first().waitFor({ timeout: 30000 });
   await b.shot("1-b-settings-computers-empty.png");
   await block.getByRole("button", { name: "Connect another computer", exact: true }).click();
   await block.getByLabel("Pairing link").fill(url);
@@ -80,63 +91,51 @@ try {
   const refusal = await block.getByRole("alert").textContent({ timeout: 30000 });
   assert.match(refusal, /code/i, "a code that isn't right is refused in words");
   await b.page.keyboard.press("Escape");
-  // The switcher appears in the side menu once a computer is paired.
-  let switcher = b.page.getByRole("button", { name: /^Computer: / });
-  await switcher.waitFor({ timeout: 15000 });
-  // The side menu's bottom row stays at its bottom: the switcher (whose line and menu carry the
-  // model providers) and Settings, with all the free space above them. Checked open and narrow.
-  for (const collapsed of [false, true]) {
-    await b.page.evaluate(async (narrow) => window.botkins.setPreferences({ sidebar: { ...(await window.botkins.snapshot()).settings.sidebar, collapsed: narrow } }), collapsed);
-    await b.page.waitForFunction((narrow) => document.querySelector(".shell")?.classList.contains("collapsed") === narrow, collapsed);
-    const rows = await b.page.evaluate(() => {
-      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
-      const [foot, host, settings, menu] = [box(".sidebar-foot"), box(".sidebar-foot .host-switch"), box(".sidebar-foot .settings-link"), document.querySelector(".sidebar-foot").parentElement.getBoundingClientRect()];
-      return { switcherInRow: Math.round(host.top - foot.top), settingsInRow: Math.round(settings.top - foot.top), rowToEnd: Math.round(menu.bottom - foot.bottom) };
-    });
-    for (const [name, gap] of Object.entries(rows)) assert.ok(gap >= 0 && gap <= (collapsed ? 60 : 16), "the bottom row of the side menu sits at its bottom (" + (collapsed ? "narrow" : "open") + "): " + JSON.stringify(rows) + ", " + name);
-    await b.shot("3a-b-side-menu-" + (collapsed ? "narrow" : "open") + ".png");
-  }
-  assert.equal(await switcher.getAttribute("aria-label"), "Computer: This computer. Switch computer");
-  await switcher.click();
-  await b.page.getByRole("menu", { name: "Computers" }).waitFor();
-  await b.shot("3-b-switcher-menu.png");
-  await b.page.getByRole("menuitemradio", { name: /Studio Mac/ }).click();
-  // While the other computer answers, the switcher says whose bots these are; the line across the
+  // Settings › Devices says which computer is in use and switches it, once a computer is paired.
+  await openDevices(b);
+  assert.equal(await computer(b, /This computer/).getAttribute("aria-checked"), "true", "this computer is in use at first");
+  assert.equal(await computer(b, /^Studio Mac/).getAttribute("aria-checked"), "false");
+  await b.shot("3-b-computer-in-use.png");
+  await computer(b, /^Studio Mac/).click();
+  // While the other computer answers, Settings says whose bots these are; the line across the
   // top is only for trouble (offline, removed).
   let banner = b.page.getByRole("status", { name: "Computer in use" });
-  await until("the switcher to say Studio Mac is connected", async () => (await switcher.getAttribute("aria-label")) === "Computer: Studio Mac. Connected. Switch computer");
-  await until("A's chat to be listed on B", async () => (await b.snap()).chats.length === 1);
+  await until("Settings to say Studio Mac is connected", () => onStudioMac(b));
+  await until("A's chat to be listed on B", listsHostChats);
   assert.equal(await banner.count(), 0, "no line across the top while Studio Mac answers");
   assert.deepEqual((await b.snap()).bots.map((bot) => bot.id), (await a.snap()).bots.map((bot) => bot.id), "the window shows the host's bots");
   const choices = await b.page.evaluate(() => window.botkins.savedCredentials());
   assert.deepEqual(choices.entries.map(entry => entry.name), ["Fixture login"]);
   assert.ok(!JSON.stringify(choices).includes("fixture-vault-secret"));
   await b.shot("4-b-using-studio-mac.png");
-  for (const computer of [a, b]) {
-    await openToday(computer.page);
-    await computer.page.frameLocator(".space-page iframe").getByText("42 sales").waitFor({ timeout: 8000 }).catch(error => {
-      throw new Error((computer === a ? "Local" : "Paired") + " Space panel did not render: " + error.message);
+  await b.page.keyboard.press("Escape");
+  for (const w of [a, b]) {
+    await openApp(w.page, "Sales summary");
+    const opened = w.page.getByRole("dialog", { name: "Sales summary", exact: true });
+    await opened.frameLocator("iframe").getByText("42 sales").waitFor({ timeout: 8000 }).catch(error => {
+      throw new Error((w === a ? "Local" : "Paired") + " Space panel did not render: " + error.message);
     });
-    await computer.page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Main", exact: true }).click();
+    await opened.getByRole("button", { name: "Back to Pip" }).click();
+    await goHome(w.page);
   }
   // The app is closed and opened again on the same folder: it is back on Studio Mac by itself,
   // with nothing chosen anew and no pairing step.
   const folder = b.dir;
   await b.app.close();
   b = await launch("b", {}, folder);
-  switcher = b.page.getByRole("button", { name: /^Computer: / });
   banner = b.page.getByRole("status", { name: "Computer in use" });
-  await until("the app opened again to be on the computer it was on", async () => (await switcher.getAttribute("aria-label")) === "Computer: Studio Mac. Connected. Switch computer");
-  await until("Studio Mac's chat to be listed again", async () => (await b.snap()).chats.length === 1);
+  await openDevices(b);
+  await until("the app opened again to be on the computer it was on", () => onStudioMac(b));
+  await until("Studio Mac's chat to be listed again", listsHostChats);
   assert.equal((await b.snap()).remote.hosts.length, 1, "and the pairing is still there");
   await b.shot("4b-b-opened-again-still-on-studio-mac.png");
-  // Dark, with the menu open.
+  // Dark, with the computer in use on screen.
   await b.page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
-  await switcher.click();
-  await b.shot("5-b-using-dark-menu.png");
+  await b.shot("5-b-using-dark.png");
   await b.page.keyboard.press("Escape");
-  assert.equal((await b.snap()).settings.appearance.theme, "dark", "the window's look is its own");
-  assert.notEqual((await a.snap()).settings.appearance.theme, "dark", "and the host's is untouched");
+  // The look is a synced setting (SYNCED_SETTINGS in desktop/remotehosts.mjs): it is saved here and on the computer in use.
+  assert.equal((await b.snap()).settings.appearance.theme, "dark", "the window has the look that was picked");
+  await until("the look to reach Studio Mac", async () => (await a.snap()).settings.appearance.theme === "dark");
   await b.page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   // The host's own list: this computer as a device, with its type, person name and remove control.
   await settingsPhone(a);
@@ -150,9 +149,10 @@ try {
   await devices.scrollIntoViewIfNeeded();
   await a.shot("6-a-devices-list.png");
   assert.ok(!/this phone/.test(await devices.textContent()), "a computer's row says nothing about a phone");
-  // Settings › Phone on B while A is in use: A's devices are managed on A.
+  // Settings › Phone on B while A is in use: A's devices, managed from here by its owner.
   await settingsPhone(b);
-  await b.page.getByRole("dialog").getByText("managed on Studio Mac itself", { exact: false }).waitFor({ timeout: 15000 });
+  await b.page.getByRole("dialog").getByText("The phones and computers paired to Studio Mac.", { exact: true }).waitFor({ timeout: 15000 });
+  await b.page.getByRole("dialog").getByText("River", { exact: true }).waitFor({ timeout: 15000 });
   await b.shot("7-b-settings-phone-while-using.png");
   await b.page.keyboard.press("Escape");
   // The host goes away: B says so and keeps what it had.
@@ -169,9 +169,9 @@ try {
   await b.shot("9-b-revoked.png");
   await banner.getByRole("button", { name: "Use this computer", exact: true }).click();
   await banner.waitFor({ state: "detached", timeout: 15000 });
-  assert.deepEqual([(await b.snap()).remote.using, (await b.snap()).chats.length], [null, 0], "back on its own workspace");
+  assert.deepEqual([(await b.snap()).remote.using, await chatIds(b)], [null, ownChats], "back on its own workspace");
   assert.deepEqual([a.errors, b.errors], [[], []], "no page errors");
-  console.log("Remote smoke: B paired to A from Settings, used it through the switcher, came back on it after being closed and opened, kept its own look, saw A go away and come back, and was removed by A.");
+  console.log("Remote smoke: B paired to A from Settings, switched to it in Settings, came back on it after being closed and opened, shared its look with A, saw A go away and come back, and was removed by A.");
 } catch (error) {
   await b.shot("failed-b.png").catch(() => {});
   await a.shot("failed-a.png").catch(() => {});

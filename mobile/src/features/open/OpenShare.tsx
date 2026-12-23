@@ -2,7 +2,7 @@
 // Reads the staged payload from the shared App Group, lets the person review or edit the target
 // bot and context (or sends directly when ready), uploads any attached files/photos/videos to the
 // computer, sends the message in that bot's chat, cleans up the staged folder, and opens the chat.
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Check, FileText, Film, Image as ImageIcon, Link2, MessageSquareText } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageEditor } from "@/features/chat/MessageEditor";
@@ -11,12 +11,14 @@ import { Activities } from "../../../modules/botkins-activity";
 import { upload } from "@/features/chat/uploads";
 import { homeBots, homeChat } from "@/features/home/homeBot";
 import type { UploadedFile } from "@/link/types";
+import { aiAllowed, useAIChoice } from "@/state/aiChoice";
+import { AIOffLine } from "@/features/consent/AIOffLine";
 import { useBots, useCan, useCapability, useChats, useOnline } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, radius, Row, space, T, useTheme } from "@/ui";
-import { showChat, switchToHost, whenSynced } from "./opening";
+import { showChat, showStart, switchToHost, whenSynced } from "./opening";
 import { formatSharedMessage, parseSharedPayload, shouldAutoSendSharedPayload, type SharedPayload } from "./share";
 
 function formatBytes(bytes: number): string {
@@ -27,6 +29,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function OpenShare() {
+  const sharing = useAIChoice((state) => state.status === "allow");
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { colors, dark, type } = useTheme();
   const bots = useBots();
@@ -118,11 +121,11 @@ export default function OpenShare() {
     setPhase("dismissing");
     setProgress("");
     if (id) await Activities?.clearShare?.(id).catch(() => {});
-    if (!dismissing.signal.aborted) router.replace("/");
+    if (!dismissing.signal.aborted) showStart();
   };
 
   const sendShare = useCallback(async () => {
-    if (!payload || !selectedBotId || busy || transfer.current) return;
+    if (!payload || !selectedBotId || busy || transfer.current || !aiAllowed()) return;
     if (!canChat) {
       showToast("Your team role can't start chats.", "error");
       return;
@@ -185,11 +188,11 @@ export default function OpenShare() {
   // If the fallback handoff already has a chosen bot from the Share Sheet, send once automatically
   // as soon as the app is online rather than asking the person to tap Send a second time.
   useEffect(() => {
-    if (loading || busy || autoSentRef.current) return;
+    if (loading || busy || autoSentRef.current || !sharing) return;
     if (!shouldAutoSendSharedPayload(payload, matchedRequestedBot ? selectedBotId : "", online, canChat)) return;
     autoSentRef.current = true;
     void sendShare();
-  }, [busy, canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare]);
+  }, [busy, canChat, loading, matchedRequestedBot, online, payload, selectedBotId, sendShare, sharing]);
 
   if (loading) {
     return (
@@ -289,6 +292,7 @@ export default function OpenShare() {
           </T>
         )}
 
+        <AIOffLine />
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <View style={{ flex: 1 }}>
             <Button title="Cancel" variant="secondary" disabled={!canCancel} onPress={() => void dismiss()} />
@@ -296,7 +300,7 @@ export default function OpenShare() {
           <View style={{ flex: 2 }}>
             <Button
               title={sending ? "Sending…" : chosenBot ? `Send to ${chosenBot.name}` : "Send"}
-              disabled={busy || !online || !chosenBot}
+              disabled={busy || !online || !chosenBot || !sharing}
               loading={sending}
               onPress={() => void sendShare()}
             />

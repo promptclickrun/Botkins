@@ -291,16 +291,22 @@ export function decideEdgeSwipe(side: EdgeSide, ctx: EdgeSwipeContext): EdgeSwip
  * even on screens that need the native content recognizer to handle that strip.
  */
 export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
-  "(tabs)",
   "welcome",
-  "drawer",
   "chat/[id]",
+  "face",
   "main",
-  "place/[id]",
+  "chats",
+  "channels",
+  "bots",
+  "spaces",
+  "market/index",
+  "brief",
   "space/panel",
   "space/[id]",
   "frame",
   "workflow/[id]",
+  "workflow/edit",
+  "routine/edit",
   "projects/[id]/chats",
   "settings/channels/who",
   "profile/computers",
@@ -342,6 +348,7 @@ export const FULL_SCREEN_SWIPE_EXCLUDED: ReadonlySet<string> = new Set([
 
 /** Routes that disable stack back gestures entirely (root entry or transient redirects). */
 export const GESTURE_DISABLED_ROUTES: ReadonlySet<string> = new Set([
+  "face",
   "welcome",
   "remote",
   "open/bot/[id]",

@@ -24,21 +24,20 @@ test("a working task pauses when scrolled out of the window and resumes at parti
     useImperativeHandle(ref, () => ({ measureInWindow: (read) => read(0, y, 40, 40) }));
     return children;
   }
-  const { TaskPage, WorkingFace } = phoneModule("../src/features/work/Work", {
-    "@/features/home/InboxUpdates": {},
+  const { TaskScroll, WorkingFace } = phoneModule("../src/features/work/Work", {
     "@/features/home/useWorkAccess": {},
-    "expo-router": {}, "@react-native-menu/menu": {}, "lucide-react-native": {},
+    "@/features/bots/FaceScroll": { FaceScroll: "FaceScroll" },
+    "expo-router": {}, "lucide-react-native": {},
     "react-native": { View, useWindowDimensions: () => ({ height: 800 }) },
-    "@/ui": { Page: "Page", BotAvatar: "Face" },
-    "@/state/link": {}, "@/state/prefs": {}, "@/state/hooks": {}, "@/features/chat/navigate": {},
-    "@/features/projects/colors": {}, "./bits": {}, "./notifyTargets": {}, "./cron": {}, "./overview": {},
+    "@/ui": { BotAvatar: "Face" },
+    "@/state/link": {}, "@/state/hooks": {}, "@/state/store": {}, "./bits": {},
   });
-  const screen = await mount(el(TaskPage, { title: "Tasks" }, el(WorkingFace, { bot: { id: "bot" } })));
+  const screen = await mount(el(TaskScroll, null, el(WorkingFace, { bot: { id: "bot" } })));
   t.after(screen.unmount);
   const still = () => screen.root.root.findByType("Face").props.still;
   const scroll = (top: number) => act(async () => {
     y = top;
-    screen.root.root.findByType("Page").props.onViewportChange();
+    screen.root.root.findByType("FaceScroll").props.onViewportChange();
   });
   assert.equal(still(), true);
   await scroll(790);
@@ -201,7 +200,7 @@ test("the resting action never rescans 500 steps as the dots move", async (t) =>
   useApp.setState({ running: { c: { id: "r", chatId: "c", status: "Working", time: 1000, steps } }, parts: {} } as never);
   const screen = await mount(el(WorkingChat, { chatId: "c" }));
   t.after(screen.unmount);
-  const spoken = () => screen.root.root.findByProps({ testID: "live-action" }).props.accessibilityLabel;
+  const spoken = () => screen.root.root.findAllByProps({ testID: "live-bubble" })[0].props.accessibilityLabel;
   const first = spoken();
   assert.equal(first, "Working");
   assert.ok(scans > 0);

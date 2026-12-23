@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 import { SqliteWorkspaceStore } from "../desktop/workspace-sqlite.mjs";
 
@@ -59,6 +59,7 @@ for (let i = 1; i <= 14; i++) {
 }
 editWorkspace(ws => {
   ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
   ws.chats.unshift({ id: chatId, botId: ws.bots[0].id, title: "Garden plan", time: now, established: false, messages });
   ws.runs.unshift(...runs);
 });
@@ -212,7 +213,7 @@ try {
   await entry.fill("");
 
   // ---- Settings › Appearance: the system font is chosen on a fresh folder.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openPlace(page, "Settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Appearance", exact: true }).click();
   const fontChoice = settings.getByLabel("Font", { exact: true });

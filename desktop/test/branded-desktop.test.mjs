@@ -21,7 +21,6 @@ const FILES = [
   "botkins-desktop-session",
   "install-tools",
   "botkins-mark.png",
-  "wallpaper.html",
   "config/openbox/botkins-rc.xml",
   "config/openbox/botkins-menu.xml",
   "share/themes/Botkins/openbox-3/themerc",

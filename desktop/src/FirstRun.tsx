@@ -1,14 +1,15 @@
 // The first run as one guided screen (design B, 2026-12-18): the route stays visible at the left
-// (Provider, First bot, First chat, with the welcome art) and one focused panel at the right holds
+// (Provider, Access, First bot, Home, with the welcome art) and one focused panel at the right holds
 // the step in hand. Setting up on this computer is the way in; the other ways to use Botkins here
 // (pair a phone and finish there, another computer, a team, a node host) are quiet links at the foot.
 //
-// The steps' own screens fill the panel: src/Welcome.tsx the first, src/FirstBot.tsx the second.
-// The third needs no screen: making the bot opens its chat, with a few things to try.
+// The steps' own screens fill the panel: src/Welcome.tsx the first, src/DeviceAccess.tsx the second,
+// src/FirstBot.tsx the third. The fourth needs no screen: Home opens with the new bot on the full stage.
 import type { ReactNode, Ref } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { isConnected, useProviders } from "./providers";
 import "./firstrun.css";
+import { BrandTrio } from "./BrandBots";
 
 /** The other ways to use Botkins here, as src/SetupChoice.tsx names them. */
 export type OtherPath = "phone" | "computer" | "team" | "node";
@@ -23,9 +24,12 @@ const ADVANCED_OTHERS: { id: OtherPath; label: string }[] = [
 
 const STEPS = [
   { short: "Provider", title: "Connect a model provider", line: "Choose how your bots get their AI models. Your bots run on the plans you already have." },
+  { short: "Access", title: "What can Botkins use here?", line: "Choose what this computer shares with your bots. Everything is optional, and you can change it in Settings › Device access." },
   { short: "First bot", title: "Create your first bot", line: "Start with one of these, or write your own. You can add more later." },
-  { short: "First chat", title: "Say hello", line: "Your bot's chat opens with a few things to try. Nothing else to set up." },
+  { short: "Home", title: "Meet your bot", line: "Your bot takes the stage on Home. Tap it to say hello." },
 ];
+/** With Face, setup ends on Home with the new bot on the full stage (src/app.tsx). */
+const FACE_STEPS = [STEPS[0], STEPS[1], STEPS[2], { short: "Home", title: "Meet your bot", line: "Your bot takes the stage on Home. Tap it to say hello." }];
 
 export function FirstRunFrame({
   step,
@@ -38,7 +42,7 @@ export function FirstRunFrame({
   children,
 }: {
   /** The open step, counted from 1. */
-  step: 1 | 2;
+  step: 1 | 2 | 3;
   /** The id of the screen's title. */
   label: string;
   /** Where focus rests: the screen's title, or the open step's. */
@@ -84,7 +88,10 @@ export function FirstRunFrame({
               );
             })}
           </ol>
-          <img className="firstrun-art" src="./welcome.jpg" alt="" />
+          <div className="firstrun-art" aria-hidden="true">
+            <BrandTrio heads={["wisp", "dune", "ripple"]} size={64} />
+            <BrandTrio heads={["orbit", "mallow", "clover"]} size={96} />
+          </div>
         </aside>
         <section className="firstrun-main">
           <header className="firstrun-panel-head">

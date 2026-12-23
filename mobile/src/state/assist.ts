@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { callHost } from './link';
+import { AI_OFF_ERROR } from '../../link-host/ai-sharing.mjs';
 import { authorizeAI, onWithdrawal } from './aiChoice';
 import { loadDevicePrefs, useDevicePrefs } from './devicePrefs';
 import { screenCapture, type ScreenScope, type ScreenSession } from './screenCapture';
@@ -41,8 +42,8 @@ export function stopAssist(){
 export async function beginAssist(t:Target,scope:ScreenScope){
   await loadDevicePrefs();
   if(!permitted(t))throw Error('Screen access is off for this agent.');
+  if(!await authorizeAI())throw Error(AI_OFF_ERROR);
   const {route}=await request(t,{action:'route',id:id()});
-  if(!await authorizeAI(t.host,route,'screen'))return;
   const session=await screenCapture.start({trigger:'tap',owner:{host:t.host,chat:t.chatId},scope,framesPerSecond:2,maxEdge:960});
   if(!session)return;
   if(!permitted(t)){await session.stop();return;}

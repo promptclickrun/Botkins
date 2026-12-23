@@ -3,9 +3,33 @@ import { transformFileSync } from "@babel/core";
 import Module, { createRequire } from "node:module";
 import { act, type ReactElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
+import { create as store } from "zustand";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const load = createRequire(__filename);
+
+const noPrefs = { usePrefs: store(() => ({})) };
+/** What was put aside on the phone: one for each test's own preferences, so a press and every list that reads it agree. */
+const dismissals = new WeakMap<object, unknown>();
+function dismissalsOf(imports: Record<string, unknown>) {
+  const prefs = (imports["@/state/prefs"] ?? noPrefs) as { usePrefs: { setState?: unknown }; setPrefs?: unknown };
+  if (!dismissals.has(prefs)) dismissals.set(prefs, phoneModule("../src/state/dismissals", {
+    "./prefs": { setPrefs: prefs.usePrefs.setState, ...prefs },
+    "./useInboxDay": imports["@/state/useInboxDay"] ?? { useInboxDay: () => new Date().setHours(0, 0, 0, 0) },
+  }));
+  return dismissals.get(prefs);
+}
+const dismissed = (imports: Record<string, unknown>) => phoneModule("../src/features/face/Dismissed", {
+  "react-native": imports["react-native"], "lucide-react-native": imports["lucide-react-native"], "@/ui": imports["@/ui"],
+  "@/state/dismissals": imports["@/state/dismissals"] ?? dismissalsOf(imports),
+});
+/** Small modules many screens use: links go through the test's own router, and nothing is kept on a disk. */
+const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
+  "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
+    : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
+  "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
+  "@/state/keptChats": () => ({ readKept() {}, saveKept() {}, flushKept() {}, resetKept() {}, whenPersonKnown() {}, forgetKeptChats() {} }),
+};
 
 export function phoneModule(path: string, imports: Record<string, unknown>, platform: "ios" | "android" | "web" = "ios") {
   const file = load.resolve(path);
@@ -16,7 +40,12 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
   const fromFile = createRequire(file);
   const mod = new Module(file);
   mod.filename = file;
-  mod.require = (name) => Object.hasOwn(imports, name) ? imports[name] : fromFile(name);
+  mod.require = (name) => {
+    if (Object.hasOwn(imports, name)) return imports[name];
+    // The way Home is the real one, on the test's own router.
+    if (name === "@/features/face/navigation") return phoneModule("../src/features/face/navigation", { "expo-router": imports["expo-router"] ?? { router: {} }, "./FaceFlight": { flyHome: (go: () => void) => go() } }, platform);
+    return SHARED[name]?.(imports) ?? fromFile(name);
+  };
   mod._compile(code, file);
   return mod.exports;
 }

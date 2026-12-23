@@ -141,9 +141,25 @@ export function badgeColors(theme: Pick<Theme, "colors" | "themeId">): { backgro
 export const VeiledChat = createContext(false);
 const veiledThemes = new WeakMap<Theme, Theme>();
 
+/** A Face chat's own colors (src/features/face): the bot's wash and the person's bubble. `top` is the wash at the screen's top edge. */
+export type ChatAccentColors = Pick<Colors, "canvas" | "bubble" | "onBubble"> & { top: string };
+export const ChatAccent = createContext<ChatAccentColors | null>(null);
+const accentedThemes = new WeakMap<ChatAccentColors, WeakMap<Theme, Theme>>();
+function accented(theme: Theme, chat: ChatAccentColors): Theme {
+  let known = accentedThemes.get(chat);
+  if (!known) accentedThemes.set(chat, (known = new WeakMap()));
+  let shown = known.get(theme);
+  if (!shown) {
+    const { canvas, bubble, onBubble } = chat;
+    known.set(theme, (shown = { ...theme, colors: { ...theme.colors, canvas, bubble, onBubble } }));
+  }
+  return shown;
+}
+
 /** The theme in use: the person's light or dark theme, following the phone unless they chose a mode. */
 export function useTheme(): Theme {
   const veiled = useContext(VeiledChat);
+  const chat = useContext(ChatAccent);
   const system = useColorScheme();
   const mode = usePrefs((prefs) => prefs.mode);
   const lightTheme = usePrefs((prefs) => prefs.lightTheme);
@@ -154,14 +170,14 @@ export function useTheme(): Theme {
   const dark = mode === "system" ? system === "dark" : mode === "dark";
   const accent = usePrefs(prefs => prefs.accentTheme);
   const theme = resolveTheme(dark ? darkTheme : lightTheme, dark, textSize, controlSize, font, accent);
-  if (!veiled || !dark) return theme;
+  if (!veiled || !dark) return chat ? accented(theme, chat) : theme;
   // One veiled theme per theme, so what reads it doesn't redraw for nothing.
   let shown = veiledThemes.get(theme);
   if (!shown) {
     shown = { ...theme, colors: veiledColors(theme.colors, "mesh", true) ?? theme.colors };
     veiledThemes.set(theme, shown);
   }
-  return shown;
+  return chat ? accented(shown, chat) : shown;
 }
 
 /** The type scale at the person's text size. */

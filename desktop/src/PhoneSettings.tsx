@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Globe, Link2, Monitor, Smartphone, Speaker, Trash2, TriangleAlert } from "lucide-react";
 import type { PhoneLink, State } from "./types";
 import { plural, when } from "./wikiModel";
@@ -43,7 +43,11 @@ export function shared(status: Pick<PhoneLink, "sources">, deviceId: string) {
   })) + ".";
 }
 
-export default function PhoneSettings({ state }: { state: State }) {
+export default function PhoneSettings({ state, pairNow }: {
+  state: State;
+  /** Show a pairing code as soon as the page opens, turning phone access on first (the first run's Pair my phone). */
+  pairNow?: boolean;
+}) {
   const [status, setStatus] = useState<PhoneLink>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -104,6 +108,19 @@ export default function PhoneSettings({ state }: { state: State }) {
       setBusy(false);
     }
   }
+  /** One step to a code: phone access comes on first if it is off, as Settings › Devices does for any device. */
+  const pair = () =>
+    run(async () => {
+      if (!status?.enabled) await api.setPhoneLink(true);
+      return api.startPhonePairing();
+    });
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!pairNow || asked.current || !status || busy) return;
+    if (status.managed || status.locked || state.remote?.using || (status.pairing && status.pairing.expiresAt > Date.now())) return;
+    asked.current = true;
+    void pair();
+  }, [pairNow, status, busy]);
   /** The person using this device. Its model is kept separately. */
   async function rename() {
     if (!renaming) return;
@@ -187,6 +204,22 @@ export default function PhoneSettings({ state }: { state: State }) {
         <p className="set-status error-text" role="alert">
           {error}
         </p>
+      )}
+      {/* Off, pairing is still one step: Pair a phone turns access on and shows the code. */}
+      {!status.enabled && !remoteName && (
+        <Group>
+          <div className="set-row">
+            <div className="set-label">
+              <span className="set-name">New phone</span>
+              <small>Turns on phone access and shows a code to scan with Botkins on your phone.</small>
+            </div>
+            <div className="set-control">
+              <button type="button" className="set-button primary" disabled={busy} onClick={() => void pair()}>
+                Pair a phone
+              </button>
+            </div>
+          </div>
+        </Group>
       )}
       {status.enabled && !status.listening && (
         <p className="set-status error-text" role="alert">
@@ -293,7 +326,7 @@ export default function PhoneSettings({ state }: { state: State }) {
                   <small>Shows a code to scan with Botkins on your phone.</small>
                 </div>
                 <div className="set-control">
-                  <button type="button" className="set-button primary" disabled={busy} onClick={() => void run(() => api.startPhonePairing())}>
+                  <button type="button" className="set-button primary" disabled={busy} onClick={() => void pair()}>
                     Pair a phone
                   </button>
                 </div>

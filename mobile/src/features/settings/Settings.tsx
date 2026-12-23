@@ -1,12 +1,12 @@
 import { router, Stack } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive,
-  Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, PanelBottom, Puzzle,
-  Radio, Route, ShieldCheck, SlidersHorizontal, Smartphone, UserRound, Users, UsersRound, Watch, Webhook, Wrench,
+  Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, Puzzle,
+  Radio, Route, ShieldCheck, SlidersHorizontal, Smartphone, Store, UserRound, Users, UsersRound, Watch, Webhook, Wrench,
   type LucideIcon,
 } from "lucide-react-native";
 import { useState } from "react";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import type { Preferences } from "@/link/types";
 import { locationSettingSummary } from "@/device/geofencesLogic";
 import { useHooksStore } from "@/features/hooks/data";
@@ -14,12 +14,13 @@ import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { hasProviderUpdate } from "@/features/models/providerSummary";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { useBots, usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
-import { api, attempt, setSettingsHost } from "@/state/link";
+import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
 import { useProfile } from "@/state/profile";
 import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
-import { Button, Chip, Dot, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, themeById, useShape, useTheme } from "@/ui";
+import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, themeById, useShape, useTheme } from "@/ui";
+import { ComputerInUse } from "./ComputerInUse";
 import { type Destination, destinations, directory, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
@@ -32,8 +33,8 @@ const icons: Record<string, LucideIcon> = {
   models: BrainCircuit, providers: Boxes, router: Route, usage: ChartColumn, appearance: Palette, chat: MessageCircle,
   voice: AudioLines, notifications: Bell, peopleHub: UsersRound, connections: Puzzle, security: ShieldCheck,
   devices: MonitorSmartphone, advanced: SlidersHorizontal, profile: UserRound, team: UsersRound, people: Users, personalities: UserRound,
-  computers: Layers, tools: Wrench, skills: LibraryBig, hooks: Webhook, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
-  location: MapPin, watch: Watch, device: Smartphone, tabs: PanelBottom, quiet: MoonStar, style: Palette, storage: HardDrive,
+  computers: Layers, tools: Wrench, added: Store, skills: LibraryBig, hooks: Webhook, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
+  location: MapPin, watch: Watch, device: Smartphone, quiet: MoonStar, style: Palette, storage: HardDrive,
   about: Info, experimental: FlaskConical, feedback: Bug, history: Clock3, credentials: KeyRound, approvals: ShieldCheck,
 };
 
@@ -58,20 +59,6 @@ export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; s
       })}
     </Group>
   );
-}
-
-function HostSelector() {
-  const unified = useApp(s => s.unified);
-  const hosts = useApp(s => s.unifiedHosts).filter(host => host.included);
-  const target = useApp(s => s.settingsHostId ?? s.pairing?.serverId);
-  if (!unified || hosts.length < 2) return null;
-  return <View>
-    <Label>Settings for computer</Label>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm, paddingVertical: space.sm }}>
-      {hosts.map(host => <Chip key={host.id} label={host.name} selected={target === host.id}
-        leading={<Dot tone={host.state === "online" ? "success" : "warning"} size={6} />} onPress={() => setSettingsHost(host.id)} />)}
-    </ScrollView>
-  </View>;
 }
 
 function MigrationNotice() {
@@ -129,10 +116,10 @@ export default function Settings() {
   return (
     <Page keyboard viewKey={query} pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
       <Stack.Screen options={{ headerTitle: "Settings", headerRight: () => <IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} /> }} />
-      <HostSelector />
+      {!searching && <ComputerInUse />}
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>
-        <T variant="subhead" weight="500" color="muted" accessibilityRole="header" style={{ marginStart: space.lg, marginBottom: space.sm }}>{section.label}</T>
+        <Label>{section.label}</Label>
         <DirectoryRows rows={section.rows} summaries={searching ? undefined : summary} />
       </View>)}
       {!found.length && <View style={{ alignItems: "center", gap: space.sm, paddingTop: space.lg }}>
@@ -201,6 +188,6 @@ export function SettingsDevices() {
   const settings = useSettings();
   const access = useSettingsAccess();
   return <Hub id="devices" summaries={{ computers: devices, location: locationSettingSummary(geo, access.owner ? settings?.timezones?.home : null) }}>
-    <DirectoryRows rows={directory(access).flatMap(page => page.rows).filter(row => row.key === "device" || row.key === "tabs")} />
+    <DirectoryRows rows={directory(access).flatMap(page => page.rows).filter(row => row.key === "device")} />
   </Hub>;
 }

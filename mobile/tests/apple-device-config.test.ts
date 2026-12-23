@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import config from "../app.config";
 import { cleanSources, levelsOf } from "../src/device/tools";
-import { act, createElement } from "react";
+import { act, createContext, createElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
 import { layoutBoxes } from "./yoga-layout";
@@ -77,7 +77,7 @@ test("permission choices wrap at their actual width, with the selection thumb fi
     "react-native": { View: "View", StyleSheet: { hairlineWidth: 0.5 } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useSharedValue: value => ({ value }), useAnimatedStyle: fn => fn(), withSpring: x => x },
     "@/state/prefs": { usePrefs: fn => fn({ backdrop: "clean" }) },
-    "./Text": { T: props => createElement("T", { ...props, style: { fontSize: 21, lineHeight: 26 } }) }, "./Button": {}, "./Tap": { Tap: "Tap" },
+    "./Text": { T: props => createElement("T", { ...props, style: { fontSize: 21, lineHeight: 26 } }) }, "./Button": {}, "./List": { PlainRows: createContext(false) }, "./Tap": { Tap: "Tap" },
     "./theme": { useTheme: () => ({ colors: {}, control: { segmented: 34 } }), radius: { md: 16 }, slopFor: () => 0 },
   });
   for (const label of ["Set and cancel", "Play and change"]) {
@@ -113,7 +113,8 @@ test("Apple Home shows the legacy selection separately and requires a tap to ena
     "lucide-react-native": {}, "@/features/bots/proactive": {}, "@/features/tools/shared": {}, "@/state/link": {}, "@/state/time": {},
     "@/device/home": { homeAccess: allowed, homeV2Available: () => true }, "@/device/reminders": { remindersAvailable: () => false },
     "@/device/tools": { ...tools, SOURCES: ["homekit"], HOME_V2: "device-homekit-v2", levelsOf: () => ["off", "read", "interact"] },
-    "./AgentLimits": { AgentLimits: "AgentLimits" },
+    "./AgentLimits": { AgentLimits: "AgentLimits" }, "expo-router": { router: { push() {} } },
+    "@/state/aiChoice": { useAIChoice: (pick: (s: object) => unknown) => pick({ status: "allow" }) },
     "./sources": { SOURCE_UI: { homekit: { says: {}, ask: allowed, check: allowed } } },
     "@/state/devicePrefs": { useDevicePrefs: prefs, setSourceLevel: async (...args) => events.push(args) },
     "@/state/hooks": { useHostCapability: cap => caps.has(cap), useHostMember: () => false, useMember: () => false,
@@ -141,7 +142,7 @@ test("a Home read limit applies to the chosen computer's bot, not a same-ID bot 
   const prefs = create(() => ({ sources: { homekit: "interact" }, homekitV2: true, limits: [] }));
   const state = create(() => ({ pairing: { serverId: "one" }, unified: true, settingsHostId: "two" }));
   const { AgentLimits } = phoneModule("../src/features/device/AgentLimits", {
-    "react-native": { Platform: { OS: "ios" } }, "@/state/aiChoice": { appChoice: async () => "allow" },
+    "react-native": { Platform: { OS: "ios" } }, 
     "@/state/hooks": { useHostCapability: () => true, usePart: () => [{ id: "a", name: "Primary" }, { id: "two:a", name: "Secondary" }] },
     "@/state/store": { useApp: state },
     "@/state/unified": { parseScopedId: id => id.includes(":") ? { hostId: "two", rawId: "a" } : null, unscopeId: id => id.split(":").at(-1) },

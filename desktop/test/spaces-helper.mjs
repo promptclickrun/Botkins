@@ -1,47 +1,36 @@
-// For smokes that go to Today or to its Feed, Ideas and Goals. On a computer with Spaces
-// ("spaces-v1") each of the four is a space in the list of spaces, which the side column shows once
-// Spaces is open; on one without them Today is a place, and the other three are tabs on its page.
+// For smokes that go to a bot's Spaces, or to its Feed, Ideas and Goals. They are parts of the bot's own
+// page (src/BotProfile.tsx). Search's "Spaces" opens the primary bot's. On a computer that lists its
+// spaces' apps they are a gallery there, each opened by itself (openApp); on an older one they are rows.
 
-import { pinPlaces } from "./welcome-helper.mjs";
+import { openBotPage, search } from "./welcome-helper.mjs";
 
-const places = (page) => page.getByRole("navigation", { name: "Workspace" });
-const spaces = (page) => page.getByRole("navigation", { name: "Spaces" });
+const primary = (page) => page.evaluate(async () => (await window.botkins.snapshot()).bots[0].name);
 
-/**
- * Whether the computer has Spaces. Asked of the app: a new side menu shows no space, the list of
- * spaces is in the side column once Spaces is open.
- */
-export const showsSpaces = (page) => page.evaluate(async () => Array.isArray((await window.botkins.snapshot()).spaces));
-
-/**
- * Opens Spaces with the list of spaces showing in the side column. Spaces is a tile on the All page
- * of a new menu, so it is pinned first, and a folded side column is opened.
- */
-export async function openSpaces(page) {
-  if (await spaces(page).count()) return;
-  await pinPlaces(page, "Spaces");
-  await page.evaluate(() => window.botkins.setPreferences({ sidebar: { collapsed: false } }));
-  await places(page).getByRole("button", { name: "Spaces", exact: true }).click();
-  await spaces(page).waitFor();
+/** One part of a bot's page in full: "Feed", "Threads", "Activity"… The page has it once it holds something. */
+export async function openBotPart(page, bot, name) {
+  await openBotPage(page, bot);
+  await page.getByRole("region", { name: bot, exact: true }).getByRole("button", { name: "All " + name.toLowerCase(), exact: true }).click();
+  await page.getByRole("region", { name, exact: true }).first().waitFor();
 }
 
-/** Opens one of the person's pinned spaces by its name. */
+/** The primary bot's Spaces: those with its panels, and those no bot here has a panel in. */
+export async function openSpaces(page) {
+  await search(page, "Spaces");
+  await page.getByRole("region", { name: "Spaces", exact: true }).waitFor();
+}
+
+/** Opens one of the spaces in that list by its name. */
 export async function openSpace(page, name) {
   await openSpaces(page);
-  await spaces(page).getByRole("button", { name, exact: true }).click();
-  await page.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
+  await page.locator(".all-spaces .space-row", { has: page.getByText(name, { exact: true }) }).click();
+  await page.getByRole("region", { name, exact: true }).first().waitFor();
 }
 
-/** Opens Today: the owner's Today space, or the Today place (a tile on the All page of a new menu, so pinned first). */
-export async function openToday(page) {
-  if (await showsSpaces(page)) return openSpace(page, "Today");
-  await pinPlaces(page, "Today");
-  await places(page).getByRole("button", { name: "Today", exact: true }).click();
+/** Opens one app or panel from the gallery. */
+export async function openApp(page, title) {
+  await openSpaces(page);
+  await page.locator(".all-spaces").getByRole("button", { name: "Open " + title, exact: true }).click();
 }
 
-/** Opens Feed, Ideas or Goals: that space, or that tab of the Today page's board. */
-export async function openBoard(page, name) {
-  if (await showsSpaces(page)) return openSpace(page, name);
-  await openToday(page);
-  await page.getByRole("region", { name: "Feed, Ideas and Goals" }).getByRole("tab", { name: new RegExp(name) }).click();
-}
+/** Opens Feed, Ideas or Goals of a bot; of the primary one when no bot is named. */
+export const openBoard = async (page, name, bot) => openBotPart(page, bot ?? await primary(page), name);

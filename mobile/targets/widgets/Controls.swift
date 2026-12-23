@@ -49,8 +49,8 @@ struct BotkinControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
     AppIntentControlConfiguration(kind: "BotkinsControl", intent: BotkinControlConfiguration.self) { configuration in
       ControlWidgetButton(action: OpenBotkinIntent(botkin: configuration.botkin, opens: configuration.opens)) {
-        let head = configuration.botkin?.head ?? "pip"
-        let symbol = botkinHeads[head] != nil ? "botkin." + head : "botkin.pip"
+        let head = botkinKept(configuration.botkin?.head ?? "", "").head
+        let symbol = botkinHeads[head] != nil ? "botkin." + head : "botkin.clover"
         Label(title(configuration), image: symbol)
       }
     }

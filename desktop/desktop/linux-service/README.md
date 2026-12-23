@@ -12,8 +12,11 @@ install -m 0600 update.json.example /etc/botkins/update.json
 gpg --batch --yes --dearmor --output /etc/botkins/release.gpg botkins-release.asc
 install -m 0644 botkins-update-helper.mjs /usr/local/libexec/botkins-update-helper.mjs
 install -m 0644 botkins-update.service /etc/systemd/system/botkins-update.service
+install -m 0644 botkins-update@.service /etc/systemd/system/botkins-update@.service
 install -m 0644 49-botkins-update.rules.example /etc/polkit-1/rules.d/49-botkins-update.rules
 systemctl daemon-reload
 ```
 
 Use **Settings → About → Check for updates** and choose **Install update**, or ask a bot to update the app. The service account can start only the fixed updater unit. The helper fetches the stable public release, verifies the signed checksum, installs the sandbox and atomically replaces the current symlink. The previous version stays on disk. If the new service fails or restarts during the first minute, the helper restores the previous symlink and restarts the old service. Check `journalctl -u botkins-update.service` for the outcome.
+
+**Preview builds** need the template unit `botkins-update@.service`, the helper beside it and the polkit rule above. If you set this up before preview builds existed, install these three again from the new archive with their lines in step 3 (the helper, the template unit and the polkit rule, with your service user in the rule), then run `systemctl daemon-reload`. Keep your `/etc/botkins/update.json`. `botkins-update@preview.service` installs the newest preview or stable release, and `botkins-update@back.service` goes from an installed preview back to the latest stable release. Without them the app still installs stable releases.

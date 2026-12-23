@@ -20,9 +20,10 @@ const entry = `
   import '/src/glisse.css';
   import '/src/ui/liquid-glass/liquid-glass.css';
   import '/src/ui.css';
-  import '/src/sidebar.css';
-  import '/src/redo.css';
+  import '/src/shell.css';
+  import '/src/face/face.css';
   import '/src/desk/desktop.css';
+  import '/src/face/face.css';
   const root = createRoot(document.querySelector('.settings-host'));
   window.data.bots.forEach((bot, i) => bot.look = { head: HEADS[i].id, palette: 'original' });
   window.render = () => {
@@ -30,7 +31,7 @@ const entry = `
     applyAppearance(state.settings.appearance);
     if (window.voiceProfile) {
       root.render(React.createElement(BotProfile, {
-        state, bot: state.bots[0], actions: {}, back: () => {}, target: { detail: 'voice', n: 1 }
+        state, bot: state.bots[0], actions: {}, place: { detail: 'voice', n: 1 }
       }));
       return;
     }
@@ -58,7 +59,7 @@ try {
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/icon.png") return route.fulfill({ path: "public/icon.png", contentType: "image/png" });
     if (url.pathname === "/settings") return route.fulfill({ contentType: "text/html", body: '<!doctype html><div role="dialog" aria-modal="true" class="settings-host"></div>' });
-    const file = output.find(item => "/" + item.fileName === url.pathname);
+    const file = output.find(item => url.pathname.endsWith("/" + item.fileName.split("/").pop()));
     if (!file) return route.abort();
     return route.fulfill({ contentType: file.code ? "application/javascript" : "application/octet-stream", body: file.code ?? Buffer.from(file.source) });
   });
@@ -78,6 +79,7 @@ try {
       remote: { localName: "Test computer", hosts: [] }, team: { name: "Test team", requests: [], members: [], roles: [], groups: [], invites: [] } };
     window.writes = [];
     window.botkins = {
+      learningPolicy: async () => ({ v: 1, available: false }),
       subscribe: () => () => {}, snapshot: async () => structuredClone(data), installedFaces: async () => [],
       models: async () => [{ id: model.model, provider: "codex", providerName: "ChatGPT", name: "GPT-5", available: true, contextWindow: 400000, efforts: ["minimal", "low", "medium", "high"], defaultEffort: "medium" }],
       providers: async () => [{ id: "codex", name: "ChatGPT", default: true, connected: true, installed: true, enabled: true }],
@@ -105,6 +107,7 @@ try {
       },
       voiceOptions: async () => ({ models: [], voices: [] }),
       permissionsOverview: async () => ({ bots: { count: bots.length, allProjects: true }, routines: { count: 0 }, spaces: { count: 0 }, recipients: { count: 0 }, codes: { count: 0 } }),
+      "piPackages.list": async () => [],
       cacheInfo: async () => ({ bytes: 0, catalogs: 0 }), workspaceStats: async () => ({ bytes: 0, runsBytes: 0, chatCount: 0, runCount: 0, trimmedRuns: 0 }),
       workspacePrune: async ({ dryRun }) => { if (!dryRun) throw new Error("Unexpected prune"); return { dryRun, affectedCount: 0, savedBytes: 0 }; },
       appInfo: async () => ({ version: "test", platform: "linux" }), appUpdateStatus: async () => ({ status: "current" }), telemetryStatus: async () => null,
@@ -118,62 +121,46 @@ try {
     await page.keyboard.press("Control+k");
     await search.fill(name);
     await search.press("Enter");
-    await page.getByRole("heading", { name: name === "Overview" ? "Team settings" : name, exact: true, level: 2 }).first().waitFor();
+    await page.getByRole("heading", { name: name, exact: true, level: 2 }).first().waitFor();
   };
-  const slider = page.getByRole("slider", { name: "Thinking level" });
-  await slider.waitFor();
+  await page.locator(".set-row-link", { hasText: "Reasoning" }).first().waitFor();
   await page.getByText("Default for 4 bots").waitFor();
   await page.keyboard.press("Control+k");
   await search.fill("missing-123");
   await page.getByText("No settings found.").waitFor();
   await search.press("Escape");
   assert.equal(await search.inputValue(), "");
-  await page.evaluate(() => {
-    const save = window.botkins.setModel;
-    window.botkins.setModel = async (...args) => {
-      window.botkins.setModel = save;
-      await new Promise(resolve => { window.releaseSave = resolve; });
-      return save(...args);
-    };
-  });
-  await slider.press("Home");
-  await page.waitForFunction(() => document.querySelector(".set-thinking [role=slider]")?.ariaDisabled === "true");
-  const disabledBox = await slider.boundingBox();
-  await page.mouse.move(disabledBox.x + 20, disabledBox.y + 15);
-  await page.mouse.down();
-  await page.mouse.move(2, 2);
-  await page.mouse.up();
-  await page.evaluate(() => window.releaseSave());
-  const waitForEffort = (level) => page.waitForFunction((expected) => {
-    const track = document.querySelector(".set-thinking [role=slider]");
-    return track?.ariaDisabled === "false" && track.ariaValueText.toLowerCase() === expected && data.settings.model.reasoningEffort === expected;
-  }, level);
-  await waitForEffort("minimal");
-  await slider.press("ArrowRight");
-  await waitForEffort("low");
-  await page.keyboard.press("End");
-  await waitForEffort("high");
-  assert.ok(await slider.evaluate(e => e === document.activeElement), "saving an effort preserves focus");
-  assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
-  const beforeDrag = await page.evaluate(() => writes.length);
-  const box = await slider.boundingBox();
-  await page.mouse.move(box.x + 10, box.y + 25);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .65, box.y + 25, { steps: 18 });
-  await page.mouse.up();
-  await waitForEffort("medium");
-  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "one save per gesture");
+  const sheetShot = async (name) => {
+    for (const theme of process.env.SETTINGS_SHOTS ? ["dark", "light"] : []) {
+      await page.evaluate((theme) => { data.settings.appearance = { ...data.settings.appearance, theme }; window.render(); }, theme);
+      await page.waitForFunction(mode => document.documentElement.dataset.mode === mode, theme);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `sheet-${name}-${theme}.png`), animations: "disabled" });
+    }
+  };
+  // The global sheet: nothing is saved until Apply, which says how far it reaches.
+  const beforeSheet = await page.evaluate(() => writes.length);
   await page.locator(".set-default").click();
   const defaults = page.getByRole("dialog", { name: "Default model" });
   await defaults.waitFor();
-  assert.ok(await defaults.evaluate(el => el.offsetWidth > innerWidth * .75 && el.scrollWidth <= el.clientWidth));
-  await page.keyboard.press("Escape");
+  await defaults.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  assert.ok(await defaults.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  const reasoning = defaults.getByRole("radiogroup", { name: "Reasoning" });
+  assert.deepEqual(await reasoning.getByRole("radio").allInnerTexts(), ["Minimal", "Low", "Medium", "High"]);
+  await reasoning.getByRole("radio", { name: "Medium" }).press("End");
+  assert.equal(await reasoning.getByRole("radio", { name: "High" }).getAttribute("aria-checked"), "true");
+  assert.equal(await page.evaluate(() => writes.length), beforeSheet);
+  await sheetShot("global");
+  await defaults.getByRole("button", { name: "Apply everywhere" }).click();
+  await defaults.waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
   await page.getByText("Manage overrides").click();
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
-  await picker.getByRole("slider").first().press("End");
-  assert.equal(await page.evaluate(() => writes.length), beforeDrag + 1, "the override stays staged until Apply");
-  await picker.getByRole("button", { name: "Apply", exact: true }).click();
+  await picker.getByRole("radio", { name: "High" }).click();
+  assert.equal(await page.evaluate(() => writes.length), beforeSheet + 1, "the override stays staged until Apply");
+  await sheetShot("bot");
+  await picker.getByRole("button", { name: "Apply to Fennel", exact: true }).click();
   assert.deepEqual(await page.evaluate(() => writes.at(-1).slice(0, 2)), ["bot", "b2"]);
   assert.equal(await page.evaluate(() => data.bots[2].model.reasoningEffort), "high");
   await go("Quiet hours");
@@ -223,7 +210,7 @@ try {
   assert.deepEqual(overflow, []);
   await page.setViewportSize({ width: 760, height: 560 });
   await go("Appearance");
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).waitFor();
   const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
   await advanced.scrollIntoViewIfNeeded();
   await advanced.click();
@@ -270,10 +257,13 @@ try {
   assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
   await go("Overview");
   await page.getByText("Default for 1 bot", { exact: true }).waitFor();
-  await slider.press("End");
-  await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "high");
+  await page.locator(".set-default").click();
+  await reasoning.getByRole("radio", { name: "Low" }).click();
+  await defaults.getByRole("button", { name: "Apply everywhere" }).click();
+  await defaults.waitFor({ state: "detached" });
+  await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "low");
   assert.deepEqual(await page.evaluate(() => writes.at(-1)[1]), { hostId: "r" });
-  assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "medium");
+  assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "high");
   for (const title of ["Team & people", "All defaults"]) {
     await go(title);
     await page.getByText("Other bot", { exact: true }).waitFor();
@@ -285,12 +275,15 @@ try {
     data.remote.settingsView.settings = {};
     window.render();
   });
-  await page.getByRole("heading", { name: "Team settings" }).waitFor();
+  await page.getByRole("heading", { name: "Overview", exact: true, level: 2 }).waitFor();
   assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
   await go("Appearance");
   assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
-  await page.getByRole("button", { name: "Side menu", exact: true }).click();
-  await page.getByRole("heading", { name: "Side menu", exact: true, level: 2 }).waitFor();
+  // Settings for screens that are gone are gone from the page and from search.
+  assert.equal(await page.getByText(/Side menu|Start screen/).count(), 0);
+  await search.fill("side menu");
+  await page.getByText("No settings found.").waitFor();
+  await search.press("Escape");
   await go("Thinking style");
   await search.fill("vault");
   await page.getByText("No settings found.").waitFor();

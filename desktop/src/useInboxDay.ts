@@ -22,12 +22,11 @@ export function useInboxDay() {
   return day;
 }
 
-// Project and routine summaries show only the request and task portions of Inbox.
+// A channel's page and its tasks show only the requests and tasks of what waits.
 export function useWorkDecisions(state: State) {
   const day = useInboxDay();
   return useMemo(() => {
     const decisions = inboxDecisions({ ...state, chats: [], workflowRuns: [] }, day);
-    const rows = [...decisions.values()];
-    return { decisions, requests: rows.flatMap(row => row.request ?? []), tasks: rows.flatMap(row => row.task ?? []) };
+    return { decisions, requests: [...decisions.values()].flatMap(row => row.request ?? []) };
   }, [state.tasks, state.requests, state.team, state.remote, state.inboxMembers, day]);
 }

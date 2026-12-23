@@ -8,6 +8,7 @@ export type NotificationRouteTarget =
   | { pathname: "/settings/team"; params: { section: "requests" } }
   | "/settings/desktop"
   | "/today"
+  | "/face-todos"
   | { pathname: "/today/goal"; params: { id: string } }
   | { pathname: "/chat/[id]"; params: { id: string } }
   | { pathname: "/chat/request"; params: { id: string; chatId: string; host?: string } }
@@ -100,7 +101,7 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
     return { route: null };
   }
 
-  if (requestId && chatId && (!kind || kind === "request")) {
+  if (requestId && chatId && (!kind || kind === "request" || kind === "reminder")) {
     return { switchHost, route: routeForPendingRequest({ id: requestId, chatId }, host) };
   }
   if (kind === "task" && taskId) {
@@ -112,6 +113,8 @@ export function routeForNotification(input: NotificationTapInput): NotificationR
       route: goalId ? { pathname: "/today/goal", params: { id: goalId } } : "/today",
     };
   }
+  // The only reminder without a chat is a to-do's.
+  if (kind === "reminder" && !chatId) return { switchHost, route: "/face-todos" };
   if (!chatId && kind !== "team" && kind !== "update" && kind !== "space") {
     return { route: null };
   }

@@ -744,11 +744,10 @@
 }
 .usage-label {
   margin: 18px 4px 8px;
-  color: var(--muted);
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--ink);
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 680;
+  font-family: var(--face-display);
 }
 .usage-periods + .usage-label {
   margin-top: 0;

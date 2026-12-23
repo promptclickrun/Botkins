@@ -4,7 +4,7 @@
 // Everything here belongs to the computer it came from and is dropped when that changes.
 import { create, createStore, type StoreApi } from "zustand";
 import { onComputerChange } from "@/state/store";
-import { drafts, keepDraft, resetThreads } from "./split";
+import { drafts, keepDraft, leavePlace, loadKept, onLateDraft, resetThreads } from "./split";
 
 /** Long enough for a pane to come back on its own page, short enough to feel like leaving. */
 export const LEAVE_GRACE = 1500;
@@ -34,6 +34,7 @@ export function setUnsure(chatId: string, unsure: UnsureSend | null) {
 function fieldStore(chatId: string, field: "text" | "quote", stores: typeof texts): StoreApi<string> {
   let store = stores.get(chatId);
   if (!store) {
+    loadKept(chatId);
     store = createStore<string>(() => drafts.get(chatId)?.[field] ?? "");
     store.subscribe((value) => {
       if (stores.get(chatId) === store) keepDraft(chatId, { [field]: value });
@@ -42,6 +43,11 @@ function fieldStore(chatId: string, field: "text" | "quote", stores: typeof text
   }
   return store;
 }
+
+onLateDraft((chatId, draft) => {
+  texts.get(chatId)?.setState(draft.text ?? "", true);
+  quotes.get(chatId)?.setState(draft.quote ?? "", true);
+});
 
 export const draftStore = (id: string) => fieldStore(id, "text", texts);
 export const quoteStore = (id: string) => fieldStore(id, "quote", quotes);
@@ -78,6 +84,7 @@ export function holdChat(chatId: string, left: () => void): () => void {
       if (holds.get(chatId) !== hold || hold.holders > 0) return;
       holds.delete(chatId);
       if (!hold.wrote) hold.left();
+      leavePlace(chatId);
       texts.delete(chatId);
       quotes.delete(chatId);
     }, LEAVE_GRACE);

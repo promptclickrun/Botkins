@@ -99,6 +99,7 @@ export function headlessHost({ version, packaged = false, keys = async () => nul
       send: () => false,
       openChat() {},
       openSettings() {},
+      openItem() {},
       dictate() {},
       peerToPeer() {},
       fillSecurePage: refuseLater("Typing a saved credential into a page"),

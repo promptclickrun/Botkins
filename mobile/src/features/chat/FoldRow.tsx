@@ -1,14 +1,14 @@
-// A finished turn's work as one muted line directly above its final reply (the approved 1219
-// design, 2026-12-19; it replaced the line under the reply): "Worked for 42s" and a small chevron,
-// "· 1 failed" in the danger colour, "· 2 still running" for work the turn started that outlived
-// its reply, "· 1 needs you" in the warning colour for a worker that waits on the person, or how a
-// turn that didn't finish ended ("Stopped after 3m 10s"). No chip, card or background: what floats
-// is glass, finished work is text. A tap opens it in place on a hairline: each thought as one muted
-// line (two lines, then "more"), what the bot said and where the person steered, one line for each
-// group of calls ("Read 3 files, searched files") that opens to the calls themselves, a failed call
-// as a line of its own in the danger colour, and a row for each helper, worker and background
-// command the turn started. "Log" opens the whole activity. Completed work starts collapsed. The live turn's trail above Ripple uses the same
-// rows (LiveSegment.tsx). The story rule is shared with the desktop app (workStory.ts, via fold.ts).
+// A finished turn's work as one muted line directly above its final reply: "Completed · 3 actions ·
+// 1 update" and a small chevron, "· 1 failed" in the danger colour, "· 2 still running" for work the
+// turn started that outlived its reply. A turn that didn't finish leads with "Stopped" or "Needs
+// attention", and the calls it stopped on stay in view under the line. No chip, card or background:
+// what floats is glass, finished work is text. A tap opens it in place on a hairline: each thought as
+// one muted line (two lines, then "more"), what the bot said and where the person steered, one line
+// for each group of calls ("Read 3 files, searched files") that opens to the calls themselves, a
+// failed call as a line of its own in the danger colour, and a row for each helper, worker and
+// background command the turn started. "Log" opens the whole activity. A finished turn starts
+// closed unless its live log (LiveSegment.tsx) was opened by hand. Both draw the same rows, and the
+// story rule is shared with the desktop app (workStory.ts, via fold.ts).
 import { router } from "expo-router";
 import { Bot, ChevronDown, ChevronRight, CircleX, CornerDownRight, Lightbulb, MessageSquareText, SquareTerminal, TriangleAlert } from "lucide-react-native";
 import { type ComponentRef, memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -17,8 +17,10 @@ import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { create } from "zustand";
 import type { Run, Step } from "@/link/types";
 import { space, T, Tap, useTheme } from "@/ui";
+import { openActivity } from "@/features/face/layout/beside";
 import { workWidth } from "./bits";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
+import { stepHeadline } from "./activityModel";
 import { commandSheet, helperSheet } from "./HelperRail";
 import { type Item } from "./turn";
 import { openWorker, useChatWorkers } from "./workers";
@@ -48,7 +50,7 @@ const RULE = { left: 6, gap: 13 } as const;
 /** A worker started by another worker sits this much further in. */
 const NEST = 14;
 
-const activity = (chatId: string, runId: string, stepId?: string) => router.push({ pathname: "/chat/activity", params: stepId ? { chatId, runId, stepId } : { chatId, runId } });
+const activity = openActivity;
 
 /** A thought (or what the bot said): one muted line clamped to two, then "more", which shows it whole. */
 function NoteLine({ line }: { line: Extract<StoryLine, { kind: "thought" | "said" | "person" }> }) {
@@ -208,7 +210,7 @@ export function WorkerLine({ chatId, runId, row }: { chatId: string; runId: stri
   );
 }
 
-/** Work on a hairline: the story lines, then the rows for work the turn started, then anything the caller adds (the live turn's current action). */
+/** Work on a hairline: the story lines, then the rows for work the turn started, then anything the caller adds (the live turn's calls under way). */
 export function TrailList({ chatId, runId, lines, steps, rows, children, live }: { live?: boolean; chatId: string; runId: string; lines: StoryLine[]; steps: Map<string, Step>; rows: readonly WorkRow[]; children?: ReactNode }) {
   const { colors } = useTheme();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -271,8 +273,8 @@ export function useAnchoredFold(key: string, byDefault: boolean, hold?: FoldHold
 }
 
 /**
- * A finished turn's line and, opened, its story. One element for a screen reader: "Worked for 42
- * seconds, 3 steps, 2 still running. Button, collapsed." Drawn above the final reply (Messages.tsx)
+ * A finished turn's line and, opened, its story. One element for a screen reader: "Completed,
+ * 3 actions, 42 seconds, 2 still running. Button, collapsed." Drawn above the final reply (Messages.tsx)
  * and on its own for a turn with no reply (FoldRow). The work it started is counted per this turn,
  * also after the turn itself ended; each worker once.
  */
@@ -298,7 +300,7 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
           style={{ flexShrink: 1, minHeight: LINE, flexDirection: "row", alignItems: "center", gap: 5 }}
         >
           {ended && <TriangleAlert size={14} color={colors.danger} strokeWidth={2.3} />}
-          <T variant="subhead" color={ended ? "danger" : "muted"} numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] }}>
+          <T variant="subhead" color={ended ? "danger" : "muted"} numberOfLines={2} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] }}>
             {words.lead}
             {!!words.failed && (
               <T variant="subhead" color="danger" style={{ fontSize: 15, lineHeight: 20 }}>
@@ -311,15 +313,6 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
               </T>
             )}
           </T>
-          {!!words.waiting && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-              <T variant="subhead" color="muted" style={{ fontSize: 15, lineHeight: 20 }}>·</T>
-              <TriangleAlert size={13} color={colors.warning} strokeWidth={2.4} />
-              <T variant="subhead" weight="600" color="warning" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20 }}>
-                {words.waiting}
-              </T>
-            </View>
-          )}
           <Chevron size={14} color={ended ? colors.danger : colors.muted} strokeWidth={2.4} />
         </Tap>
         {open && (
@@ -337,6 +330,17 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
           </Tap>
         )}
       </View>
+      {!open && item.stuck?.map((step) => {
+        const words = stepHeadline(step) + " failed";
+        return (
+          <Tap key={step.id} testID={"stuck-" + step.id} onPress={() => activity(chatId, item.run.id, step.id)} feel="select" sink={0.99} accessibilityRole="button"
+            accessibilityLabel={words} accessibilityHint="Opens it in Activity" style={{ minHeight: LINE, flexDirection: "row", alignItems: "center", gap: 9 }}>
+            <CircleX size={16} color={colors.danger} strokeWidth={2.1} />
+            <T variant="subhead" color="danger" numberOfLines={2} style={{ flexShrink: 1, fontSize: 14, lineHeight: 19 }}>{words}</T>
+            <ChevronRight size={13} color={colors.danger} strokeWidth={2.4} />
+          </Tap>
+        );
+      })}
       {open && <StoryList chatId={chatId} run={item.run} entries={item.entries} rows={rows} />}
     </View>
   );

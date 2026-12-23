@@ -2,6 +2,7 @@
 // the plain logic. Every function here swallows its own failures: a cache that can't be read or
 // written means a slower start, never a failed one.
 import { Directory, File, Paths } from "expo-file-system";
+import { forgetKeptChats } from "./keptChats";
 import { forgetPlanDrafts } from "./planDrafts";
 import { type BootCache, fileNameOf, filesNaming, parseBootCache, serializeBootCache } from "./bootCacheLogic";
 
@@ -51,6 +52,7 @@ export async function writeBootCache(cache: BootCache): Promise<boolean> {
 /** Deletes every cache that names this computer (it was unpaired). */
 export function forgetBootCache(serverId: string): void {
   forgetPlanDrafts(serverId);
+  forgetKeptChats(serverId);
   try {
     const dir = folder();
     if (!dir.exists) return;

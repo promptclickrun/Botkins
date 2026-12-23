@@ -1,29 +1,19 @@
-// Cabin Light runs only while startup needs a cover. Never wait for the glint to arrive.
+// The launch screen. The native splash is the pink face alone; this draws the same face in the same
+// place, then the other two come up below it. Never wait for them to arrive.
 import { useEffect, useRef, useState } from "react";
 import { Animated, Image, StyleSheet, View, useWindowDimensions } from "react-native";
-import { LAUNCH_FADE_MS, SPLASH_BACKGROUND } from "@/state/launch";
+import Svg, { Ellipse, Path } from "react-native-svg";
+import { LAUNCH_FADE_MS, SPLASH_BACKGROUND, SPLASH_BACKGROUND_DARK, SPLASH_IMAGE_WIDTH } from "@/state/launch";
+import { CREW_BANDS, CREW_COLORS, CREW_EYE_DROP, crewHead, crewUnit } from "../../../desktop/src/shared/crew";
 import { useMotion } from "./useMotion";
 import { useReducedMotion } from "./BotAvatar";
 import { T } from "./Text";
 import { useTheme } from "./theme";
 
-// Equal-distance samples of the dotted paths in the two illustrations, in image coordinates.
-const phone = {
-  aspect: 626 / 1357,
-  x: [.0799, .1367, .1936, .2497, .3042, .3559, .4043, .4496, .493, .5372, .5864, .6422, .6965],
-  y: [.8416, .8429, .8415, .8372, .8296, .8186, .8048, .7889, .7719, .7553, .7422, .7383, .7458],
-};
-const landscape = {
-  aspect: 1672 / 941,
-  x: [.2189, .2688, .3238, .3789, .434, .4891, .5437, .5966, .6476, .6976, .7482, .8019, .8541],
-  y: [.8183, .7777, .778, .7849, .7881, .7868, .7722, .7445, .7076, .666, .6272, .6065, .6334],
-};
-const inputRange = phone.x.map((_, index) => index / (phone.x.length - 1));
-
 export function LaunchCover({ holding, status, onLayout, onGone }: {
   /** False once the app can be shown: the cover fades and then calls `onGone`. */
   holding: boolean;
-  /** The optional status below the wordmark. */
+  /** The optional status below the name. */
   status?: string;
   /** The cover is on screen: the native splash may go. */
   onLayout?: () => void;
@@ -31,26 +21,24 @@ export function LaunchCover({ holding, status, onLayout, onGone }: {
 }) {
   const { dark } = useTheme();
   const { width, height } = useWindowDimensions();
-  const wide = width >= height;
-  const scene = wide ? landscape : phone;
-  const artWidth = Math.max(width, height * scene.aspect);
-  const artHeight = artWidth / scene.aspect;
-  const left = (width - artWidth) * (wide ? .83 : .5);
-  const top = (height - artHeight) * (wide ? .5 : .78);
-  const fontSize = Math.min(76, width * .137, height * .1);
-  const image = wide ? (dark ? require("../../assets/cove/cabin-wide-night.jpg") : require("../../assets/cove/cabin-wide-day.jpg"))
-    : (dark ? require("../../assets/cove/cabin-phone-night.jpg") : require("../../assets/cove/cabin-phone-day.jpg"));
-  const ink = dark ? "#fff6e0" : "#10273b";
+  const colors = CREW_COLORS[dark ? "dark" : "light"];
+  const unit = crewUnit(width, height);
+  const fontSize = Math.min(64, width * 0.13, height * 0.1);
   const moving = useMotion(holding);
-  const travel = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!moving) return;
-    travel.setValue(0);
-    const trip = Animated.timing(travel, { toValue: 1, duration: 1900, useNativeDriver: true, isInteraction: false });
-    trip.start();
-    return () => trip.stop();
-  }, [moving, travel]);
   const reduced = useReducedMotion();
+  const rises = useRef(CREW_BANDS.map(() => new Animated.Value(0))).current;
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    if (!moving) {
+      for (const rise of rises) rise.setValue(1);
+      return;
+    }
+    started.current = true;
+    for (const rise of rises) rise.setValue(0);
+    Animated.stagger(110, rises.map((rise) => Animated.spring(rise, { toValue: 1, speed: 13, bounciness: 9, useNativeDriver: true, isInteraction: false }))).start();
+  }, [moving, rises]);
+  useEffect(() => () => rises.forEach((rise) => rise.stopAnimation()), [rises]);
   const opacity = useRef(new Animated.Value(1)).current;
   const words = useRef(new Animated.Value(0)).current;
   const [line, setLine] = useState(status);
@@ -73,25 +61,45 @@ export function LaunchCover({ holding, status, onLayout, onGone }: {
       onLayout={onLayout}
       accessibilityLabel={line ?? "Botkins"}
       accessibilityLiveRegion="polite"
-      style={[StyleSheet.absoluteFill, { backgroundColor: dark ? "#142a40" : SPLASH_BACKGROUND, alignItems: "center", overflow: "hidden", opacity, zIndex: 100 }]}
+      style={[StyleSheet.absoluteFill, { backgroundColor: dark ? SPLASH_BACKGROUND_DARK : SPLASH_BACKGROUND, alignItems: "center", overflow: "hidden", opacity, zIndex: 100 }]}
     >
-      <Image source={image} style={{ position: "absolute", left, top, width: artWidth, height: artHeight }} fadeDuration={0} accessibilityIgnoresInvertColors />
-      {moving && <Animated.View style={{
-        position: "absolute", left: left - 9, top: top - 9, width: 18, height: 18, borderRadius: 9,
-        backgroundColor: "#fffbd4", borderWidth: 5, borderColor: "#ffbd5299",
-        transform: [
-          { translateX: travel.interpolate({ inputRange, outputRange: scene.x.map(v => v * artWidth) }) },
-          { translateY: travel.interpolate({ inputRange, outputRange: scene.y.map(v => v * artHeight) }) },
-        ],
-      }} />}
-      <View style={{ position: "absolute", top: wide ? "20%" : "29%", alignItems: "center", gap: 8, maxWidth: "90%" }}>
-        <T weight="600" style={{ color: ink, fontSize, lineHeight: fontSize * 1.16, letterSpacing: -2 }}>Botkins</T>
+      <Image
+        source={dark ? require("../../assets/images/splash-dark.png") : require("../../assets/images/splash.png")}
+        style={{ position: "absolute", left: (width - SPLASH_IMAGE_WIDTH) / 2, top: (height - SPLASH_IMAGE_WIDTH) / 2, width: SPLASH_IMAGE_WIDTH, height: SPLASH_IMAGE_WIDTH }}
+        fadeDuration={0}
+        accessibilityIgnoresInvertColors
+      />
+      {CREW_BANDS.map((band, index) => {
+        const tall = band.rise * unit;
+        const below = height * (1 - band.y);
+        const eyes = band.rise - CREW_EYE_DROP;
+        return (
+          <Animated.View
+            key={band.color}
+            style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: below + tall, transform: [{ translateY: rises[index].interpolate({ inputRange: [0, 1], outputRange: [below + tall, 0] }) }] }}
+          >
+            {/* It reaches past the bottom, so a bounce never shows the page under it. */}
+            <View style={{ position: "absolute", left: 0, right: 0, top: tall - 1, bottom: -80, backgroundColor: colors[band.color] }} />
+            <Svg
+              width={band.half * 2 * unit}
+              height={(band.rise + 40) * unit}
+              viewBox={`0 0 ${band.half * 2} ${band.rise + 40}`}
+              style={{ position: "absolute", top: 0, left: width * band.x - band.half * unit }}
+            >
+              <Path d={crewHead(band)} fill={colors[band.color]} />
+              {[-1, 1].map((side) => <Ellipse key={side} cx={band.half + (side * band.gap) / 2} cy={eyes} rx={band.eye / 2} ry={band.eye} fill={colors[`${band.color}Ink`]} />)}
+            </Svg>
+          </Animated.View>
+        );
+      })}
+      <Animated.View style={{ position: "absolute", top: height > width ? "24%" : "9%", alignItems: "center", gap: 4, maxWidth: "90%", opacity: rises[0].interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" }) }}>
+        <T weight="700" style={{ color: colors.ink, fontSize, lineHeight: fontSize * 1.16, letterSpacing: -2 }}>Botkins</T>
         <Animated.View style={{ opacity: words }}>
-          <T variant="footnote" center numberOfLines={1} style={{ color: ink }}>
+          <T variant="footnote" center numberOfLines={1} style={{ color: colors.ink }}>
             {line ?? " "}
           </T>
         </Animated.View>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }

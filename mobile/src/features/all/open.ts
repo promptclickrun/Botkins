@@ -1,57 +1,38 @@
-// Pick a section with navigate. A pushed detail still goes back to the section that opened it.
+// Opens a place, and leaves one. A place opens over Face Home with navigate, which closes what was
+// open over Home before (src/state/screenNavigation.ts). A pushed detail still goes back to its place.
 import { type Href, router } from "expo-router";
 import type { StackState } from "@/features/chat/chatNavigation";
-import { usePrefs } from "@/state/prefs";
-import type { PinId } from "@/state/tabs";
-import { isPin, type PlaceId, placeRoute } from "./places";
+import { goFaceHome } from "@/features/face/navigation";
+import { type PlaceId, placeRoute } from "./places";
 
-const TAB_ROUTES: Record<PinId, string> = { chats: "/chats", projects: "/studio", spaces: "/spaces", work: "/work", market: "/market" };
+const inPath = (stack: StackState | undefined, name: string) =>
+  !!stack?.routes.slice(0, (stack.index ?? stack.routes.length - 1) + 1).some((route) => route.name === name);
 
-/** Whether a tab is on the bar now. */
-export const onBar = (id: PinId) => usePrefs.getState().bar.includes(id);
+/** Whether Threads is in the path. Its list then keeps the choice of thread, beside the chat where there is room. */
+export const threadsOpen = (stack?: StackState) => inPath(stack, "chats");
 
-/** Remove the picker or deep link, never leaving it under the new conversation. */
-export function showThreads(replace: boolean, stack?: StackState) {
-  const top = stack?.routes.at(-1);
-  if (onBar("chats")) {
-    if (top?.name === "(tabs)") return openPlace("chats");
-    return router.dismissTo("/chats");
-  }
-  const place = stack?.routes.findLast(route => route.name === "place/[id]");
-  const href = { pathname: "/place/[id]", params: { id: "chats" } } as const;
-  if (place?.params?.id === "chats") {
-    if (place !== top) router.dismissTo(href);
-    return;
-  }
-  if (replace && top?.name !== "(tabs)") return router.replace(href);
-  openPlace("chats");
-}
+/** Back to Threads, closing the picker or the page over it. */
+export const showThreads = () => router.dismissTo("/chats" as Href);
 
 export function openPlace(id: PlaceId) {
-  if (isPin(id) && onBar(id)) return router.navigate(TAB_ROUTES[id] as Href);
-  if (!isPin(id)) {
-    const route = placeRoute(id);
-    if (route) router.navigate(route as Href);
-    return;
-  }
-  if (id === "projects") router.navigate("/projects");
-  else router.navigate({ pathname: "/place/[id]", params: { id } } as unknown as Href);
+  router.navigate(placeRoute(id) as Href);
 }
+
+/** When a chat is left for good (archived, deleted): the list it was opened from, or Home. */
+export function leaveChatForGood(stack?: StackState) {
+  if (inPath(stack, "chats")) showThreads();
+  else if (inPath(stack, "channels")) router.dismissTo("/channels" as Href);
+  else goFaceHome();
+}
+
+/** Every channel, projects among them (src/features/channels/ChannelsPage.tsx). */
+export const openChannels = () => router.navigate("/channels" as Href);
 
 /**
- * Back to the Chats list from a page over it, when a chat is left for good: its tab when Chats is on
- * the bar, otherwise Chat.
+ * Search, from the Face menu. With no tabs or drawer it is the way to everything the menu leaves out:
+ * Threads, Channels, Tasks, Spaces, Files, Wiki, My to-dos, one thread, one message.
  */
-export function backToChats() {
-  router.dismissTo((onBar("chats") ? "/chats" : "/conversation") as Href);
-}
+export const openSearch = () => router.push("/search" as Href);
 
-/** Push the full list over Inbox or Carousel without changing the first tab. */
-export function openAllBots() {
-  router.navigate({ pathname: "/place/[id]", params: { id: "home" } } as Href);
-}
-
-export function openOtherMain(now: "carousel" | "list") {
-  if (now === "carousel") openAllBots();
-  else router.navigate("/main" as Href);
-}
+/** Every bot, to arrange and manage. */
+export const openAllBots = () => router.navigate("/bots" as Href);

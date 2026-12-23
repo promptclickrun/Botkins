@@ -9,20 +9,20 @@ import type { WikiTree } from "@/link/types";
 import { useBots } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast } from "@/state/store";
-import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
+import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, PlainRows, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { loadTree, useWikiTree } from "./data";
 import { editPage, exportWiki, newPageIn, openPage } from "./nav";
 import { folderName, foldersIn, hasPages, NEW_TEMPLATE, pagesAt, pagesIn, plural, renamedFolder, sections, suggestedLine, when, WIKI_ASKS } from "./model";
 
 
 /** The wiki: its sections and pages, or what a search finds. */
-export default function Wiki({ dock = false }: { dock?: boolean } = {}) {
+export default function Wiki() {
   const { tree, refreshing, refresh } = useWikiTree();
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
   const member = useMember();
   const canRead = useCan("wiki", "view");
-  if (!canRead) return <Page destination tab={dock} title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
+  if (!canRead) return <Page destination title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
 
   const actions = member ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -31,9 +31,11 @@ export default function Wiki({ dock = false }: { dock?: boolean } = {}) {
     </View>
   );
   return (
-    <Page destination tab={dock} title="Wiki" actions={actions} viewKey={query}
+    <Page destination title="Wiki" actions={actions} viewKey={query}
       pinned={tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />} onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
+      <PlainRows.Provider value>
       {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}
+      </PlainRows.Provider>
     </Page>
   );
 }
@@ -75,7 +77,7 @@ function AddMenu({ tree }: { tree?: WikiTree }) {
 function SearchField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, dark, type, control } = useTheme();
   return (
-    <View style={{ height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken, marginTop: -space.sm }}>
+    <View style={{ height: control.field, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, borderRadius: radius.md, backgroundColor: colors.sunken }}>
       <Search size={17} color={colors.muted} strokeWidth={2.3} />
       <TextInput
         value={value}
@@ -305,7 +307,8 @@ function Suggested({ tree }: { tree: WikiTree }) {
     <Group>
       <Row
         leading={<IconTile icon={Inbox} color={colors.ink2} />}
-        title={plural(projects.length, "project") + (projects.length === 1 ? " has" : " have") + " no page yet"}
+        title={plural(projects.length, "channel") + (projects.length === 1 ? " has" : " have") + " no page yet"}
+        titleLines={2}
         subtitle={suggestedLine(tree)}
         subtitleLines={2}
         trailing={<Button title={projects.length === 1 ? "Add page" : "Add pages"} variant="ghost" size="sm" loading={adding} onPress={() => void add()} />}

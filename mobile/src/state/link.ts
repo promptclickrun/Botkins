@@ -16,10 +16,10 @@ import type { ProfileHost } from "@/link/profile";
 import { relayFetch } from "@/link/relay";
 import { streamFetch } from "@/link/stream";
 import type { A2uiActionPayload, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface, Calls, ChatDetail, Parts, ScreenFrame, ScreenInput } from "@/link/types";
+import { permitAI } from "./aiPermit";
 import { loadChatPrefs, textMode, useChatPrefs } from "./chatPrefs";
 import { liveProjectParts, projectForBot } from "./threadProjects";
 import { loadPrefs, setPrefs, usePrefs } from "./prefs";
-import { homeSelection, startBotId } from "./homeTarget";
 import { bootGeofences } from "@/device/geofences";
 import { newPresenceKey, removePresenceKey } from "./presence";
 import { allocateDemo, DEMO_IDLE_MS, DEMO_KEY, type DemoLease, demoTransport, type HostedDemo, readDemo, releaseDemo } from "./hostedDemo";
@@ -187,12 +187,19 @@ export function hostView(serverId: string): { pairing?: Pairing; link: import("@
   if (client && state.pairing?.serverId === serverId) return { pairing: state.pairing, link: state.link, route: state.route, parts: state.parts as Partial<Parts> };
   return { pairing: state.pairings.find((pairing) => pairing.serverId === serverId), link: null, route: null, parts: {} };
 }
+const GUEST_CALLS = new Set(["guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests"]);
 function guardHostCall(method: string, args: unknown[], caps: string[] | undefined): { args: unknown[]; reject?: LinkError } {
   if ((method === "createTopicChannel" || method === "updateTopicChannel") && !caps?.includes("topic-channel-v1")) {
     return { args, reject: new LinkError("remote", "Update Botkins on that computer to use channels.") };
   }
+  if (GUEST_CALLS.has(method) && !caps?.includes("channel-guests-v1")) {
+    return { args, reject: new LinkError("remote", "Update Botkins on that computer to invite guests.") };
+  }
   if (PERSONALITY_CALLS.has(method) && !caps?.includes("personalities-v1")) {
     return { args, reject: new LinkError("remote", "Update the app on that computer to use personalities.") };
+  }
+  if (method === "composio.cardDismiss" && !caps?.includes("connect-dismiss-v1")) {
+    return { args, reject: new LinkError("remote", "Update the app on that computer to dismiss this card.") };
   }
   if (HOOK_METHODS.has(method) && !caps?.includes("hooks-v1")) return { args, reject: new LinkError("remote", "Update the app on that computer to set up hooks from here.") };
   if (method !== "market.catalog" && HOOK_MARKET_METHODS.has(method) && !caps?.includes("hooks-market-v1"))
@@ -361,6 +368,8 @@ function follow(pairing: Pairing) {
     ? resumeStateOf(cachedSlice, pairing, { unified: false, primaryId: null, chatSummaryDeltas: true })
     : null;
   const active = new LinkClient(pairing, {
+    // The demo has its own agreement (src/features/pair/Demo.tsx).
+    ...(!demo && { permit: permitAI }),
     fetch: demo ? demoTransport(fetcher, pairing.hosts) : fetcher,
     get peer() { return !demo && AppState.currentState === "active" && nativePeerOptions(); },
     streamAppends: true,
@@ -476,6 +485,7 @@ function followUnified() {
       parts: cachedSlice ? { ...cachedSlice.parts } : {},
     };
     entry.client = new LinkClient(pairing, {
+      permit: permitAI,
       fetch: fetcher,
       hedgeOffsetMs: pairing.serverId === primaryId ? 0 : Math.min(250, ++secondary * 40),
       get peer() { return AppState.currentState === "active" && nativePeerOptions(); },
@@ -901,12 +911,7 @@ function forgetCached(serverId: string) {
 // is shown at once when opened again and is let go from memory once left for a while.
 
 function startupChatId(state: ReturnType<typeof useApp.getState>) {
-  const prefs = usePrefs.getState();
-  const target = homeSelection(prefs);
-  if (target === "primary") return homeChatIdOf(state.parts, null);
-  const id = target ? startBotId(state, target) : prefs.homeBot;
-  if (target && !id) return undefined;
-  return homeChatIdOf(state.parts, id, target && id ? target.person : undefined);
+  return homeChatIdOf(state.parts, usePrefs.getState().homeBot);
 }
 
 /** True while the chat cache lets go of chats it holds on the device (not a deletion). */
@@ -1633,7 +1638,7 @@ export async function shortcutLink(host?: string) {
   const { kept: saved } = await readSaved();
   const pairing = host ? saved.list.find(item => item.serverId === host) : currentOf(saved);
   if (!pairing) throw new Error(host ? "This computer is no longer paired." : "Open Botkins and pair with your computer first.");
-  return { host: pairing.serverId, name: pairing.name, link: new LinkClient(pairing, { fetch: fetcher, onState() {}, onParts() {} }) };
+  return { host: pairing.serverId, name: pairing.name, link: new LinkClient(pairing, { permit: permitAI, fetch: fetcher, onState() {}, onParts() {} }) };
 }
 
 /**

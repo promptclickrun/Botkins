@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { goHome, search } from "./welcome-helper.mjs";
 
 const out = process.env.OUT;
 if (out) mkdirSync(out, { recursive: true });
@@ -41,7 +42,7 @@ try {
       ],
       messages: [{ role: "assistant", text: "I'll run the phone relay suite first, then the desktop Link tests.", time: T + 55_000 }],
     };
-    const state = { settings: { ...settings, onboarded: true }, bots: [{ id: "one", name: "Glory", role: "Engineer", instructions: "Build", pinned: true }],
+    const state = { settings: { ...settings, onboarded: true, aiSharing: "allow" }, bots: [{ id: "one", name: "Glory", role: "Engineer", instructions: "Build", pinned: true }],
       chats: [chat], requests: [], sections: [], runs: [{ id: runId, chatId, title: "Relay", time: T, finished: T + 1500, status: "Completed", stoppedOpen: true, plan: { open: 2, total: 3 } }], childWork: [worker, other, teammate],
       streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [], remote: { using: null, hosts: [], selection: 1 } };
     const subs = new Set();
@@ -54,8 +55,8 @@ try {
       publish();
     };
     window.botkins = new Proxy({ snapshot: async () => structuredClone(state), subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
-      inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }), providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
-      models: async () => [], installedFaces: async () => [], importableAgents: async () => [], mainChat: async () => chatId,
+      providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
+      models: async () => [], installedFaces: async () => [], importableAgents: async () => [],
       childWorkDetail: async (_chat, id) => structuredClone(id === worker.id ? { ...worker, ...detail } : id === other.id ? { ...other, prompt: "Check the docs.", result: "Docs are current.", log: [] } : { ...teammate, prompt: "Review it.", result: "Looks right.", log: [] }),
       messageWorker: async (chat, id, text) => {
         window.sent.push([chat, id, text]);
@@ -74,8 +75,8 @@ try {
   await page.goto("http://localhost/index.html");
   const shot = async (name) => { if (out) await page.screenshot({ path: join(out, name + ".png") }); };
 
-  await page.getByRole("button", { name: "Threads", exact: true }).click();
-  await page.locator(".chatrow strong", { hasText: "Fix relay reconnect" }).first().click();
+  await goHome(page);
+  await search(page, "Fix relay reconnect");
   const parent = page.locator(".chat-main .chat-column").last();
   await expect(parent).toContainText("A subagent is running the tests.");
   await expect(parent).not.toContainText("Stopped with");
@@ -89,15 +90,20 @@ try {
   await expect(chat.locator(".chathead h2")).toHaveText("Test runner");
   await chat.getByRole("button", { name: "Back to Fix relay reconnect" }).click();
   await expect(chat).toHaveCount(0);
-  // Threads lists the chat's workers under it; one opens in the chat pane.
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  // Activity lists the workers of every chat; one opens as its own chat, over its parent.
+  const openWorker = async () => {
+    await search(page, "Activity");
+    await page.getByRole("tab", { name: /^Workers/ }).click();
+    await page.locator("tr.cw-row", { hasText: "Test runner" }).getByRole("button", { name: "Open", exact: true }).click();
+  };
+  await openWorker();
   const column = chat.locator(".chat-column");
   // It reads as a chat: the task opens it, finished work is the parent chat's fold, and the live row is the parent's too.
   await expect(column.locator("article.worker-task")).toContainText("Glory asked");
   await expect(column.locator("article.worker-task")).toContainText("Run the relay reconnect tests");
-  await expect(column.locator(".work-story-line").first()).toContainText("Worked for 47s");
+  await expect(column.locator(".work-story-line").first()).toHaveText("Completed · 1 action · 47s");
   await expect(column.locator("article.assistant").nth(1)).toContainText("I'll run the phone relay suite first");
-  await expect(column.locator(".live-work")).toContainText("Read held-wake.test.ts");
+  await expect(column.locator(".live-bubble > button")).toHaveAccessibleName(/Read held-wake\.test\.ts/);
   await expect(column.locator(".live-work .ripple")).toHaveCount(1);
   await shot("1-running");
 
@@ -145,10 +151,10 @@ try {
   await chat.getByRole("button", { name: "Back to Fix relay reconnect" }).click();
   await expect(chat).toHaveCount(0);
   await expect(page.locator(".chat-main .chat-column").last()).toContainText("A subagent is running the tests.");
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  await openWorker();
   await chat.locator(".chathead .cw-crumb").click();
   await expect(chat).toHaveCount(0);
-  await page.locator(".cw-kid", { hasText: "Test runner" }).click();
+  await openWorker();
   await chat.locator(".chathead h2").click();
   await page.keyboard.press("Escape");
   await expect(chat).toHaveCount(0);

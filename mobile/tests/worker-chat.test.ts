@@ -6,7 +6,7 @@ import { act, createElement as el, type ReactNode } from "react";
 import * as work from "../src/features/chat/childWork";
 import * as feedModel from "../src/features/chat/feedModel";
 import { mount, phoneModule } from "./render-phone";
-import { liveStatus } from "./live-status";
+import { liveBubble, NO_BOTS } from "./live-bubble";
 
 test("a subagent's page reads as a chat, and its message box sends to the worker", async () => {
   const T0 = 1_800_000_000_000;
@@ -30,22 +30,21 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   const rows = phoneModule("../src/features/chat/WorkerChatRows", {
     "./MessageEditor": { MessageEditor: "Input" },
     "@/ui/chatMotion": { ChatMotion: "Motion" },
-    "@/ui/Shimmer": { Shimmer: "Shimmer" },
     "lucide-react-native": { ArrowUp: "Up", ChevronDown: "Down", ChevronRight: "Right", Clock: "Clock", CornerUpRight: "Steer" },
     "react-native": { StyleSheet: { hairlineWidth: 1 }, TextInput: "Input", View: "View" },
     "@/state/chatPrefs": { useChatPrefs: (pick: (state: typeof prefs) => unknown) => pick(prefs) },
     "@/ui": { ...theme, Glass: "Glass", Label: "Label", Markdown: "Markdown", T: "Text", Tap: "Tap" },
     "./bits": { workWidth: {} }, "./childWork": work, "./FoldRow": { flipFold() {}, TrailList: "Trail", useFoldOpen: (_key, initial) => initial },
-    "./LiveStatus": liveStatus, "./Ripple": { Ripple: "Ripple" },
+    "./LiveBubble": liveBubble, "./Ripple": { Ripple: "Ripple" }, "@/state/hooks": { useBots: () => NO_BOTS },
   });
   const live = el(rows.WorkerLive, { row, item: { kind: "work", key: "active", steps: detail.log, thoughts: [{ id: "t", text: "**Reviewing relay**\n\nChecking wake support.", started: T0 + 10 }], steers: [] }, inView: {} });
   prefs.work = "full";
   const preview = await mount(live);
   const dots = preview.root.root.findByType("Ripple");
-  const status = () => preview.root.root.findByProps({ testID: "live-action" });
+  const status = () => preview.root.root.findAll(node => node.type === ("Tap" as never) && node.props.testID === "live-bubble")[0];
   assert.equal(status().props.accessibilityLabel, "Read held-wake.test.ts");
   assert.equal(status().props.accessibilityState.expanded, true);
-  assert.equal(status().findAllByType("Down").length, 0);
+  assert.equal(status().findAllByType("Mark").length, 1, "the call under way, beside the dots");
   assert.equal(dots.parent!.children.at(-1), dots);
   const trail = preview.root.root.findByType("Trail");
   assert.equal(trail.props.steps.size, 2);
@@ -53,13 +52,14 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
   prefs.work = "lines";
   await act(async () => preview.root.update(el(rows.WorkerLive, live.props)));
   assert.equal(status().props.accessibilityState.expanded, false);
-  assert.equal(status().findAllByType("Right").length, 0);
   assert.equal(preview.root.root.findAllByType("Trail").length, 0);
   prefs.work = "off";
   await act(async () => preview.root.update(el(rows.WorkerLive, live.props)));
   assert.equal(preview.root.root.findByType("Ripple"), dots);
   assert.equal(preview.root.root.findAllByType("Trail").length, 0);
-  assert.equal(preview.root.root.findAllByType("Shimmer").length, 0);
+  assert.equal(status().props.accessibilityState, undefined, "Off: nothing to open");
+  assert.equal(status().props.accessibilityLabel, "Working");
+  assert.equal(preview.root.root.findAllByType("Mark").length, 0);
   await preview.unmount();
   prefs.work = "lines";
   const { default: WorkerThread } = phoneModule("../src/features/chat/WorkerThread", {
@@ -90,10 +90,9 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     assert.equal(screen.root.root.findAllByType("Markdown").at(-1)?.props.user, true);
     assert.deepEqual(said, ["Run the relay tests.", "Relay suite first.", "Skip the docs."], "the task opens it, then what was said in order");
     assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
-    assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Worked for 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
+    assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Completed, 1 action, 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
     assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
     assert.equal(screen.root.root.findByType("Motion").props.active, true);
-    assert.equal(screen.root.root.findByType("Shimmer").props.on, true);
     // The dots are at the list's end: they move only while it is in view.
     const list = screen.root.root.findByType("List");
     const moving = () => screen.root.root.findByType("Motion").props.inView.getState();

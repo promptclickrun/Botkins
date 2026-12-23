@@ -20,7 +20,7 @@
 .chathead .chat-todos[data-issue="blocked"] { color: var(--warning); }
 .chathead .chat-todos:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--hover); }
 @container todo-header (max-width: 540px) {
-  .chat-todos span, .chathead-details span { display: none; }
+  .chat-todos span { display: none; }
   .chathead .chathead-tools { gap: 0; }
   .chathead .chat-todos { padding-inline: 2px; }
 }

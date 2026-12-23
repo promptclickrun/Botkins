@@ -3,10 +3,6 @@
 .routines .filters {
   flex-wrap: wrap;
 }
-.routine-group {
-  margin-top: 28px;
-}
-.routine-group > h2,
 .work-upcoming > h2 {
   display: flex;
   align-items: baseline;
@@ -14,7 +10,6 @@
   font-size: calc(17px * var(--text-scale));
   margin-bottom: 6px;
 }
-.routine-group > h2 small,
 .work-upcoming > h2 small {
   display: inline;
   font-family: var(--font-body);
@@ -22,92 +17,11 @@
   font-size: calc(13px * var(--text-scale));
   color: var(--muted);
 }
-.routine-group > p.muted {
-  font-size: calc(13px * var(--text-scale));
-  margin-bottom: 4px;
-}
 /* A row is a wide button plus a control on the right, so the control isn't nested in the button. */
-/* Rows sit on the canvas, separated by space rather than lines. */
-.routine-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.routine-open {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 14px;
-  padding: 10px 8px;
-  text-align: left;
-  border-radius: var(--radius);
-}
-.routine-open .rowtext strong {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: calc(16px * var(--text-scale));
-}
-.routine-open .rowtext small {
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-}
-.routine-when {
-  text-align: right;
-  white-space: nowrap;
-  flex: none;
-}
-.routine-when small {
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.2;
-  color: var(--muted);
-}
-/* Paused is a state, not a problem: a quiet word. */
-.routine-when small.paused {
-  color: var(--muted);
-  font-weight: 600;
-}
-.routine-when time {
-  color: var(--ink);
-  font-size: calc(13px * var(--text-scale));
-}
-.routine-row-actions {
-  display: flex;
-  gap: 6px;
-  flex: none;
-}
 /* The last run, as a quiet word in a status color. */
-.run-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  min-width: 96px;
-  justify-content: flex-end;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.run-chip.ok {
-  color: var(--success);
-}
-.run-chip.failed {
-  color: var(--danger);
-}
-.run-chip.working {
-  color: var(--info);
-}
-.run-chip.working svg {
-  animation: routine-spin 1.1s linear infinite;
-}
 @keyframes routine-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .run-chip.working svg {
-    animation: none;
   }
 }
 
@@ -167,34 +81,6 @@
 .switch:has(input:disabled) {
   cursor: default;
 }
-
-.routine-state {
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-}
-.routine-state .paused {
-  color: var(--muted);
-}
-.routine-next {
-  margin-top: 6px;
-  font-weight: 600;
-  font-size: calc(14px * var(--text-scale));
-}
-.routine-copy {
-  display: flex;
-  align-items: end;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 0 0 14px;
-}
-.routine-copy label {
-  display: grid;
-  gap: 6px;
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-}
-.routine-copy select,
 .routine-form select {
   height: 38px;
   background: var(--surface);
@@ -204,15 +90,6 @@
   padding: 4px 9px;
   font: inherit;
   max-width: 100%;
-}
-.routine-instructions {
-  margin-top: 8px;
-}
-.routine-instructions p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin-top: 8px;
-  font-size: calc(14px * var(--text-scale));
 }
 /* Editor */
 .routine-editor {
@@ -567,9 +444,6 @@
   border-radius: inherit;
   background: var(--accent);
 }
-.usage-page h1 + .usage {
-  margin-top: 6px;
-}
 /* Inside the Settings dialog the page is narrow. */
 .settings-body .usage-totals {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -582,10 +456,6 @@
 }
 
 @media (max-width: 900px) {
-  .routine-open .run-chip {
-    display: none;
-  }
-  .routine-hero h1,
   .routine-editor h1 {
     font-size: calc(28px * var(--text-scale));
   }
@@ -602,7 +472,6 @@
 .routine-form input,
 .routine-form textarea,
 .routine-form select,
-.routine-copy select,
 .cadence-fields input,
 .notify-settings input {
   font-weight: 400;
@@ -727,23 +596,13 @@
   display: block;
   margin-top: 8px;
 }
-.routine-form textarea.routine-script,
-.routine-script-text {
+.routine-form textarea.routine-script {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: calc(12.5px * var(--text-scale));
   line-height: 1.55;
 }
 .routine-form textarea.routine-script {
   background: var(--surface);
-}
-.routine-script-text {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .routine-followup {
   display: grid;
@@ -759,18 +618,8 @@
 .routine-model .model-picker {
   margin: 0;
 }
-.routine-model-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 
 /* ---- A routine's Runs tab (RoutineRuns.tsx, "routine-runs-v1") ---------------------------------- */
-.routine-tabs {
-  display: flex;
-  margin: -6px 0 -4px;
-}
 .routine-runs {
   display: flex;
   flex-direction: column;
@@ -891,8 +740,6 @@
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .routine-run-output,
 .routine-run-reply {

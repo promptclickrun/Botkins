@@ -59,9 +59,9 @@ dialog.frost-sheet .frost-close {
   display: grid;
   place-items: center;
 }
-.frost-sheet :is(.ask-head, .decision-context, .wallet-merchant, .inbox-title, .wf-action-card-head),
+.frost-sheet :is(.ask-head, .decision-context, .wallet-merchant, .wf-action-card-head),
 .frost-sheet > :is(.chat-card, .a2ui-surface:not(:has(.decision-sheet))) { padding-right: 42px; }
-.frost-sheet :is(.ask-head, .decision-context, .wallet-merchant small, .wf-action-badge, .inbox-byline > span[data-group="needs"]) {
+.frost-sheet :is(.ask-head, .decision-context, .wallet-merchant small, .wf-action-badge) {
   color: var(--accent-text);
   min-height: 36px;
 }
@@ -103,7 +103,7 @@ dialog.frost-sheet .frost-close {
 button.response-line:is(:hover, :focus-visible) span { text-decoration: underline; text-underline-offset: 3px; }
 button.response-line:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
-:root .frost-sheet :is(.inbox-entry, .inbox-reader, .decision-sheet, .a2ui-surface, .a2ui-botkins-card, .wf-action-card, .chat-card) {
+:root .frost-sheet :is(.decision-sheet, .a2ui-surface, .a2ui-botkins-card, .wf-action-card, .chat-card) {
   border: 0;
   background: transparent;
   padding: 0;
@@ -116,22 +116,16 @@ button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
 :root dialog.frost-sheet :is(.ask-option, .a2ui-qc-option) { justify-content: flex-start; border-radius: 0; }
 :root dialog.frost-sheet :is(.ask-option, .a2ui-qc-option):hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 :root dialog.frost-sheet .decision-content dl > div { background: none; padding-inline: 0; }
-:root dialog.frost-sheet :is(.request-title, .a2ui-qc-title, .wallet-merchant strong, .inbox-subject),
+:root dialog.frost-sheet :is(.request-title, .a2ui-qc-title, .wallet-merchant strong),
 :root .task-message-card h3 { font-family: var(--font-body); }
-:root dialog.frost-sheet .inbox-title h2 { font-size: 1em; font-weight: 560; color: var(--accent-text); }
-:root dialog.frost-sheet .inbox-context { font-size: .9em; color: var(--muted); margin: 0; }
-:root dialog.frost-sheet .inbox-foot { margin-top: 14px; }
 :root dialog.frost-sheet .inbox-actions button, :root dialog.studio-review .inbox-actions button { border-radius: 99px; min-height: 44px; }
-:root dialog.frost-sheet .inbox-entry { border: none; }
 :root dialog.frost-sheet > :is(.chat-card, .a2ui-surface:not(:has(.decision-sheet))) { padding-top: 38px; }
-.frost-sheet > .inbox-subject { padding-right: 42px; }
+/* The sheet is the card's frame. Cards also carry a drawn outline from desk/surfaces.css. */
+:root dialog.frost-sheet > .connect-card { border: 0; box-shadow: none; }
 /* These forms portal outside the drawer, so they cannot inherit its label layout. */
 .frost-sheet :is(.task-gate-box, .task-review-summary, .wf-approval-card) > .a2ui-surface:first-child { padding-top: 38px; }
 .frost-sheet .task-change-box label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .frost-sheet .task-change-box textarea { width: 100%; min-width: 0; }
-:is(.group-row.need-row, .work-needs-row):has(> .frost-launcher) { flex-wrap: wrap; }
-:is(.group-row.need-row, .work-needs-row) > .frost-launcher { min-width: min(100%, 175px); }
-.frost-sheet .inbox-reader { outline: none; }
 :root .frost-sheet :is(.task-review-summary, .task-gate-box, .wf-approval-card) {
   background: none; border: 0; padding: 0; gap: 16px; min-width: 0;
 }
@@ -152,14 +146,12 @@ button.response-line:dir(rtl) svg:last-child { transform: scaleX(-1); }
 .frost-sheet > .a2ui-fallback, .frost-sheet .a2ui-modal-body { padding-top: 38px; }
 .frost-sheet .a2ui-option-rows { overflow: auto; max-height: 55dvh; }
 .task-message-meta strong { display: inline-flex; align-items: center; gap: 6px; }
-.frost-sheet .inbox-output { max-height: 44dvh; overflow: auto; }
 .frost-sheet :is(.inbox-actions,.wf-action-card-buttons,.mcp-app-ask,.actionrow) { display: flex; flex-wrap: wrap; gap: 8px; }
 .frost-sheet :is(.inbox-actions,.wf-action-card-buttons,.mcp-app-ask,.actionrow) button,
 .frost-sheet .a2ui-btn,.frost-sheet .connect-card button { border-radius: 99px; min-height: 44px; white-space: normal; }
 .frost-sheet :is(.inbox-actions,.wf-action-card-buttons,.mcp-app-ask,.actionrow) button { flex: 1 1 110px; }
 .frost-sheet .mcp-app-ask > span { flex-basis: 100%; padding-right: 42px; }
 .frost-sheet .decision-sheet .decision-pages { max-height: min(60dvh, calc(100dvh - 240px)); min-height: 70px; }
-.frost-sheet .inbox-reader .decision-pages { max-height: max(80px, calc(100dvh - 360px)); }
 .frost-sheet .wallet-review {
   display: flex;
   flex-direction: column;

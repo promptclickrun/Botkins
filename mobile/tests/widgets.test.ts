@@ -280,7 +280,7 @@ test("the panels a widget can show: pinned spaces first, a space not read again 
   const spaces = [space("more", false), space("today", true), space("launch", true)];
   const first = panelParts(spaces, { today: [panel("a"), panel("b", { hidden: true })], more: [panel("c", { botId: "gone" })] }, bots, look, title);
   // Pinned first, hidden left out, the bot's Botkin (a made-up one when the bot is not known), times in seconds.
-  assert.deepEqual(first.map((one) => [one.id, one.spaceId, one.space, one.title, one.value, one.head]), [["a", "today", "Space today", "Panel a", "A", "tinker"], ["c", "more", "Space more", "Panel c", "C", "beacon"]]);
+  assert.deepEqual(first.map((one) => [one.id, one.spaceId, one.space, one.title, one.value, one.head]), [["a", "today", "Space today", "Panel a", "A", "tinker"], ["c", "more", "Space more", "Panel c", "C", "ripple"]]);
   assert.equal(first[0].at, Math.floor((NOW - 60_000) / 1000));
   // After a restart the phone has read only Launch: Today and More keep the panels the widgets had.
   const next = panelParts(spaces, { launch: [panel("d")] }, bots, look, title, first);

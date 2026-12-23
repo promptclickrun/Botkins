@@ -39,16 +39,6 @@ export function SplitRow({ leading, title, titleLines = 1, subtitle, onPress, ac
 /** A one-time routine that already ran. */
 export const isFinished = (routine: RoutineEntry) => !!routine.entry.finishedAt || (routine.entry.cadence?.kind === "once" && routine.entry.nextAt == null);
 
-/** "Weekdays at 8:30 AM · Tomorrow 8:30 AM", "… · Paused", "… · Done", plus non-default alert target summary. */
-export function routineSubtitle(routine: RoutineEntry, view?: NotifyTargetView | null) {
-  const when = routine.entry.cadence ? cadenceLabel(routine.entry.cadence) : routine.entry.cron ? "Custom schedule" : "Scheduled";
-  const state = isFinished(routine) ? "Done" : routine.entry.enabled === false ? "Paused" : upcoming(routine.entry.nextAt);
-  const autoDelete = routine.entry.deleteAfterRun ? "Deletes after running" : null;
-  const light = routine.entry.lightContext ? "Light context" : null;
-  const alerts = routineNotifyBadge(routine.entry, view);
-  return [when, state, autoDelete, light, alerts].filter(Boolean).join(" · ");
-}
-
 export const routineName = (routine: RoutineEntry) => routine.entry.name || routine.chat.title.replace(/^Routine · /, "") || "Routine";
 
 // Tasks

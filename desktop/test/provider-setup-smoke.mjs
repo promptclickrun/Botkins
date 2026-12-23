@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { seedApp } from "./starter.mjs";
-import { home, copilotStatus } from "./welcome-helper.mjs";
+import { home, copilotStatus, openPlace } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-provider-setup-"));
 seedApp(dir);
 const file = join(dir, "data", "workspace.json");
 const state = JSON.parse(readFileSync(file));
-state.settings = { ...state.settings, onboarded: true };
+state.settings = { ...state.settings, onboarded: true, aiSharing: "allow" };
 writeFileSync(file, JSON.stringify(state));
 const env = { ...process.env, HOME: dir, BOTKINS_DATA_DIR: dir, BOTKINS_PROVIDERS: "codex", BOTKINS_CODEX_BINARY: join(dir, "missing") };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -66,7 +66,7 @@ try {
     }
   }, copilotStatus(true));
   await page.reload();
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await openPlace(page, "Settings");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await search.fill("Model providers");

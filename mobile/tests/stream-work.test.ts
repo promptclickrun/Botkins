@@ -37,7 +37,7 @@ const { LiveTurn } = phoneModule("../src/features/chat/LiveTurn", {
   "./AnswerText": { AnswerText: Markdown },
   "@/state/store": countedStore, "react-native": native, "@/ui": { Markdown, T: "T", space: { sm: 8 }, useTheme: () => ({ colors: { surface: "#ffffff", ink: "#111111", line: "#e5e5e5" } }) }, "@/state/chatPrefs": prefs,
   "@/state/prefs": { usePrefs: (sel: (p: { agentMessages: string; agentBubbleColor: string }) => unknown) => sel({ agentMessages: "canvas", agentBubbleColor: "theme" }) },
-  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "./Aside": { Aside: "Aside" }, "./LiveThought": { LiveThought: "LiveThought" },
+  "@/state/hooks": { useChatActivity: () => "talking", activityLabel: () => "Replying" }, "@/features/artifacts/ArtifactBits": {}, "@/features/artifacts/data": { useMessageLinks: () => ({}) },
 });
 
 for (const [on, otherWork, relay] of [[true, false, false], [true, true, false], [true, false, true], [true, true, true], [false, false, false], [false, false, true]]) {
@@ -153,7 +153,7 @@ test("Ripple runs without JS step timers and leaves no pending pass after the re
   t.diagnostic(JSON.stringify({ shimmerTicksAfter: fired["ui/shimmerSteps.ts"] ?? 0, clockTicksAfter: fired["features/chat/useElapsedClock.ts"] ?? 0 }));
   assert.equal(fired["ui/shimmerSteps.ts"] ?? 0, 0);
   assert.equal(fired["features/chat/useElapsedClock.ts"] ?? 0, 0);
-  assert.deepEqual(active, ["link/client.ts", "ui/avatarRest.ts"]);
+  assert.deepEqual(active, ["link/client.ts", "shared/avatarRest.ts"]);
 });
 
 test("a phone with an older computer streams supported direct appends or asks for the whole reply", () => {

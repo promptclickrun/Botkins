@@ -42,8 +42,10 @@ import {
   verifyGitHubUnbindRequest,
 } from "./github.ts";
 import { handlePush } from "./push.ts";
-import { spaceFrame, spacePage } from "./space.ts";
+import { guestPage } from "./guest.ts";
+import { spaceFrame, spacePage, keptPicture } from "./space.ts";
 import spaceFrameScript from "./space-frame.js.txt";
+import guestPageScript from "./guest-page.js.txt";
 import spacePageScript from "./space-page.js.txt";
 import {
   BASE64URL_22,
@@ -216,9 +218,13 @@ export default {
       if (url.pathname === "/join") return joinPage();
       if (url.pathname === "/mcp-auth") return mcpAuthRedirect(url);
       // A shared space's page is the same for every id: the relay never learns what a link opens.
+      if (url.pathname === "/g") return guestPage(guestPageScript);
       if (url.pathname === "/s/frame") return spaceFrame(spaceFrameScript);
       const page = SPACE_PAGE_ROUTE.exec(url.pathname);
       if (page) return BASE64URL_22.test(page[1]!) ? spacePage(spacePageScript) : plain("Not found", 404);
+      // Pictures are served without the Worker; only a file that isn't there reaches this.
+      const picture = url.pathname.startsWith("/s/botkin/") && keptPicture(url.pathname.slice("/s/botkin/".length));
+      if (picture) return Response.redirect(new URL("/s/botkin/" + picture, url).href, 302);
       if (!route || !ROOM_NAME.test(room)) return plain("Not found", 404);
       return plain("Expected a WebSocket", 426);
     }

@@ -777,6 +777,39 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
       );
       return view(chat(id));
     },
+    /**
+     * A channel's shared work ("channel-work-v1"). `ref` is a topic channel or a project, by name or id. `action`: goals, goal,
+     * goal-remove, lead, brief, history, restore, repo, repo-attach, repo-detach, repo-sync or repo-resolve.
+     */
+    async "chats.channel.work"([ref, action, input = {}]) {
+      const wanted = String(ref ?? "").trim();
+      const projects = workspace.projects.all;
+      const found = projects.find((p) => p.id === wanted) ?? projects.find((p) => p.name.toLowerCase() === wanted.toLowerCase());
+      const id = found?.id ?? chat(wanted).id;
+      const work = workspace.channelWork;
+      const { project } = work.find(id);
+      const goalId = () => {
+        const goal = project?.goals?.find((g) => g.id === input.goal || g.text.toLowerCase() === String(input.goal ?? "").toLowerCase());
+        if (!goal) throw new ControlError("There is no goal like that in this channel.", "NOT_FOUND");
+        return goal.id;
+      };
+      switch (action) {
+        case "goals": return project?.goals ?? [];
+        case "goal": return handlers["channelWork.saveGoal"](id, { ...(input.goal !== undefined && { id: goalId() }), text: input.text, done: input.done });
+        case "goal-remove": return handlers["channelWork.removeGoal"](id, goalId());
+        case "lead": return handlers["channelWork.update"](id, { leadId: bot(input.bot).id });
+        case "brief": return handlers["channelWork.saveBrief"](id, input.text);
+        case "history": return handlers["channelWork.history"](id);
+        case "restore": return handlers["channelWork.restore"](id, input.version);
+        case "repo": return project ? workspace.channelRepos.view(project) : null;
+        case "repositories": return handlers["channelWork.repositories"](id);
+        case "repo-attach": return handlers["channelWork.attachRepo"](id, { repository: input.repository, ...(input.base !== undefined && { base: input.base }) });
+        case "repo-detach": return handlers["channelWork.detachRepo"](id);
+        case "repo-sync": return handlers["channelWork.syncRepo"](id, input.accept === true);
+        case "repo-resolve": return { chat: await handlers["channelWork.resolveConflict"](id, input.thread) };
+        default: throw new ControlError("Choose goals, goal, goal-remove, lead, brief, history, restore, repo, repo-attach, repo-detach, repo-sync, repo-resolve or repositories.", "BAD_ARGUMENT");
+      }
+    },
     /** A group chat of 2 to 6 bots, each named once. */
     async "chats.group"([bots, title]) {
       refuseFocused("Starting a group chat");

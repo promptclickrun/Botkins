@@ -8,7 +8,7 @@ export const CATALOG_CAPABILITY = "mcp-catalog-v1";
 // ---- Top-level categories ----
 
 /** Internal ids of Marketplace top-level destinations (kept stable for deep links). */
-export type MarketCategoryId = "agents" | "personalities" | "apps" | "plugins" | "hooks" | "recipes";
+export type MarketCategoryId = "added" | "flows" | "agents" | "personalities" | "apps" | "plugins" | "hooks" | "recipes";
 
 export type MarketCategoryItem = {
   id: MarketCategoryId;
@@ -18,15 +18,14 @@ export type MarketCategoryItem = {
 };
 
 export type MarketCategories = {
-  /** Primary top-level categories: Bots, Personalities, Apps. */
+  /** What was added, then the things to add: bots, apps, plugins and flows. */
   primary: MarketCategoryItem[];
-  /** Secondary developer-focused categories grouped under "More": Plugins, Hooks, Recipes, Pi packages. */
+  /** Under "More": Personalities, Hooks and Recipes. */
   more: MarketCategoryItem[];
 };
 
 /**
- * Top-level Marketplace categories for the phone: leads with Bots, Personalities and Apps, and groups
- * developer shelves (Plugins, Hooks, Recipes, Pi packages) under a secondary "More" chip/disclosure.
+ * The Marketplace's categories, in the desktop app's order (marketLogic.ts there), with the rest under "More".
  * Hooks is the owner's, on a computer that lists Market hooks ("hooks-market-v1"), as on the computer.
  */
 export function marketCategories({
@@ -35,20 +34,25 @@ export function marketCategories({
   canPlugins,
   showRecipes,
   showHooks = false,
+  showFlows = false,
 }: {
   showBots: boolean;
   showPersonalities?: boolean;
   canPlugins: boolean;
   showRecipes: boolean;
   showHooks?: boolean;
+  /** May make flows, on a computer that runs them. */
+  showFlows?: boolean;
 }): MarketCategories {
   const primary: MarketCategoryItem[] = [
+    { id: "added", label: "Added", route: "/market/added" },
     ...(showBots ? [{ id: "agents" as const, label: "Bots", route: "/market/agents" }] : []),
-    ...(showPersonalities ? [{ id: "personalities" as const, label: "Personalities", route: "/market/personalities" }] : []),
     { id: "apps", label: "Apps", route: "/market/apps" },
+    ...(canPlugins ? [{ id: "plugins" as const, label: "Plugins", route: "/market/plugins" }] : []),
+    ...(showFlows ? [{ id: "flows" as const, label: "Flows", route: "/market/flows" }] : []),
   ];
   const more: MarketCategoryItem[] = [
-    ...(canPlugins ? [{ id: "plugins" as const, label: "Plugins", route: "/market/plugins", subtitle: "Skills, tools, hooks and commands" }] : []),
+    ...(showPersonalities ? [{ id: "personalities" as const, label: "Personalities", route: "/market/personalities", subtitle: "How a bot speaks" }] : []),
     ...(showHooks ? [{ id: "hooks" as const, label: "Hooks", route: "/market/hooks", subtitle: "Commands that run at chat events" }] : []),
     ...(showRecipes ? [{ id: "recipes" as const, label: "Recipes", route: "/market/recipes", subtitle: "Card layouts your bots can send" }] : []),
   ];
@@ -57,7 +61,7 @@ export function marketCategories({
 
 /** Whether a category id belongs inside the secondary "More" group. */
 export function isMoreMarketCategory(id: MarketCategoryId): boolean {
-  return id === "plugins" || id === "hooks" || id === "recipes";
+  return id === "personalities" || id === "hooks" || id === "recipes";
 }
 
 // ---- An app of the direct catalog ----

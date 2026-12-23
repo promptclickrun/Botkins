@@ -1,7 +1,5 @@
 import "react-native-reanimated";
 import { useFollowingSync } from "@/features/today/followingOutbox";
-import { ChevronLeft } from "lucide-react-native";
-import { IconButton } from "@/ui/Button";
 import "@/device/geofences";
 // Learning changes made offline or cut off mid-send go to the computer when it is back (src/state/learning.ts).
 import "@/state/learning";
@@ -9,8 +7,8 @@ import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationCon
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Appearance, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Appearance, AppState, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
@@ -19,6 +17,9 @@ import { screenNavigation } from "@/state/screenNavigation";
 import { useForwardHistoryTracker } from "@/state/forwardHistory";
 import { startSettingsSync } from "@/state/settingsSync";
 import { boot, noteDemoActivity } from "@/state/link";
+import { closeLaunch, openLaunch } from "@/state/launchGate";
+import { loadAIChoice, useAIChoice } from "@/state/aiChoice";
+import { LaunchConsent } from "@/features/consent/LaunchConsent";
 import { loadEnergySwitch } from "@/state/energy";
 import { watchForCrashes } from "@/state/lastCrash";
 import { startTelemetry } from "@/state/telemetry";
@@ -30,28 +31,33 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { loadProfile, useProfile } from "@/state/profile";
 import { loadFirstRun, useFirstRun } from "@/state/firstRun";
+import { FaceFlightLayer, useFlying } from "@/features/face/FaceFlight";
 import { openStage, resumesOver } from "@/features/firstRun/logic";
 import { JOIN_ATTEMPT_KEY, resumeDecision } from "@/features/pair/joinLogic";
 import { DemoBanner } from "@/features/pair/DemoBanner";
 import { chatRouteId } from "@/features/chat/chatNavigation";
-import { backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, railEdges, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { FaceStackHeader, backdropBaseColor, DecisionBackdrop, EdgeSwipeHost, railEdges, screenSwipeOptions, ToastHost, useRootBackHandler, useShape, useTheme } from "@/ui";
+import { rootLeft } from "@/state/lastPlace";
 import { SwipeAway } from "@/ui/SwipeAway";
+import { chatPage, faceLayout, place, sheetPlace } from "@/features/face/layout/geometry";
+import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { WindowRegion } from "@/ui/windowRegion";
-import { DrawerMotion } from "@/ui/drawerOffset";
-import { isSheet } from "@/ui/onShow";
+import { BelowStatusBar } from "@/ui/BelowStatusBar";
+import { inSheet, isSheet } from "@/ui/onShow";
+import { sheetHeights } from "@/ui/sheetHeights";
 import { LaunchCover } from "@/ui/LaunchCover";
 import { ScreenShareBar } from "@/ui/ScreenShareBar";
 import { PerfProbe } from "@/dev/PerfProbe";
-import { homeBots } from "@/features/home/homeBot";
-import { StartPrompt } from "@/features/home/StartScreen";
+import { useKeepPrimary } from "@/features/bots/primary";
 import { settingsLayout } from "@/features/settings/SettingsGate";
 import { LAUNCH_SLOW_MS, LAUNCH_STATUS_DELAY_MS, LAUNCH_TIMEOUT_MS, launchCovered, launchHolds, launchStatus } from "@/state/launch";
-import { useElapsedMarks, useHomeBotWait } from "@/state/useLaunchTiming";
+import { useElapsedMarks } from "@/state/useLaunchTiming";
 
 const LAUNCH_MARKS = [LAUNCH_STATUS_DELAY_MS, LAUNCH_SLOW_MS, LAUNCH_TIMEOUT_MS];
-const NO_BOTS: never[] = [];
 
 void SplashScreen.preventAutoHideAsync();
+// Links and notifications wait until the pages are open (src/state/launchGate.ts).
+closeLaunch();
 
 // An error that would close the app is written down first (Settings › About shows it at the next launch).
 watchForCrashes();
@@ -63,9 +69,15 @@ sweepAbandonedMemoryImportCache();
 /** A screen that throws while it draws shows what went wrong and a way back, where the app used to close. */
 export { Failed as ErrorBoundary };
 
+/** A link or a notification opens over Home, so Back always leads there. */
+export const unstable_settings = { anchor: "face" };
+const stackHeader = (props: Parameters<typeof FaceStackHeader>[0]) => <FaceStackHeader {...props} />;
+
 export default function RootLayout() {
   // Goals > Following up: changes queued on this phone go to their own computer once it is back.
   useFollowingSync();
+  // Remembers who the primary bot is, so one that goes missing is asked about.
+  useKeepPrimary();
   const [tagFontReady, tagFontError] = useFonts({ BotkinsTags: require("../../../desktop/src/shared/BotkinsTags.ttf") });
   useEffect(() => {
     if (tagFontError) console.warn("Could not load inline command icons", tagFontError);
@@ -89,26 +101,38 @@ export default function RootLayout() {
   const host = useApp((state) => state.pairing?.serverId);
   const setupOpen = !!openStage(firstRun, host) && !demo;
   const quietPrompts = setupOpen || firstRun.finishedNow || !firstRun.loaded;
+  // The first launch asks about AI sharing before any other page. A launch asks once: the app that is
+  // open never closes again for it, and an unreadable keychain opens it with nothing sent.
+  const sharing = useAIChoice((state) => state.status);
+  const [opened, setOpened] = useState(false);
+  const ready = booted && (opened || (sharing !== "unset" && sharing !== "reading"));
+  const asking = booted && !ready && sharing === "unset";
+  useEffect(() => {
+    if (!ready) return;
+    setOpened(true);
+    openLaunch();
+    return closeLaunch;
+  }, [ready]);
   const pendingProfile = useProfile((state) => !!state.attempt);
   const pathname = usePathname();
   const resumeChecked = useRef(false);
+  const inFront = useRef(pathname);
+  inFront.current = pathname;
+  useEffect(() => () => { if (Platform.OS === "android") rootLeft(inFront.current); }, []);
 
-  // Keep the same cabin mounted across boot. Only an uncached pairing waits for the link.
+  // Keep the same cover mounted across boot. Only an uncached pairing waits for the link.
   const hydrated = useApp((state) => state.hydrated);
   const synced = useApp((state) => state.synced);
   const link = useApp((state) => state.link);
   const unified = useApp((state) => state.unified);
   const name = useApp((state) => state.pairing?.name);
-  const bots = useApp((state) => state.parts.bots) ?? NO_BOTS;
   const [cover, setCover] = useState<"unknown" | "on" | "off">("unknown");
   useEffect(() => {
     if (booted && cover === "unknown") setCover(launchCovered({ paired, hydrated, synced }) ? "on" : "off");
   }, [booted, cover, paired, hydrated, synced]);
   const covering = cover === "on";
-  const startsInChat = usePrefs(prefs => prefs.mainChat === "carousel");
-  const waitingHome = useHomeBotWait(useMemo(() => homeBots(bots), [bots]), covering && startsInChat && (pathname === "/" || pathname === "/conversation"));
   const elapsedMs = useElapsedMarks(covering, LAUNCH_MARKS);
-  const holding = covering && launchHolds({ paired, hydrated, synced, link, waitingHome, elapsedMs });
+  const holding = covering && launchHolds({ paired, hydrated, synced, link, elapsedMs });
   const coverGone = useCallback(() => setCover("off"), []);
   const coverShown = useCallback(() => void SplashScreen.hideAsync(), []);
 
@@ -120,9 +144,13 @@ export default function RootLayout() {
     try { loadFaces(); } catch (error) { console.warn("Could not read downloaded faces", error); }
     startSettingsSync();
     void loadEnergySwitch();
+    void loadAIChoice();
     void boot();
+    // Started in the background with the keychain still locked: read when the person is here.
+    const front = AppState.addEventListener("change", (state) => { if (state === "active") void loadAIChoice(); });
+    return () => front.remove();
   }, []);
-  // The phone's own parts (tab bar, menus, keyboard, alerts) follow the chosen mode too.
+  // The phone's own parts (menus, keyboard, alerts) follow the chosen mode too.
   useEffect(() => {
     Appearance.setColorScheme(mode === "system" ? "auto" : mode);
   }, [mode]);
@@ -139,19 +167,19 @@ export default function RootLayout() {
     where.current = pathname;
   }, [pathname]);
   useEffect(() => {
-    if (!booted || resumeChecked.current) return;
+    if (!ready || resumeChecked.current) return;
     resumeChecked.current = true;
     void readKept(JOIN_ATTEMPT_KEY).then((saved) => {
       const next = resumeDecision(saved, Date.now());
       if (next.kind === "drop") void forget(JOIN_ATTEMPT_KEY).catch(() => {});
       if (next.kind === "resume" && where.current !== "/join" && where.current !== "/demo" && !useApp.getState().hostedDemo) router.push({ pathname: "/join", params: { resume: "1" } });
     }, () => {});
-  }, [booted]);
+  }, [ready]);
   useEffect(() => {
     // A voice request targets its own computer. Never hold it under the cover
     // while a different computer's Home bot is still connecting.
-    if (booted) return listenForShortcuts(true, coverGone);
-  }, [booted, coverGone]);
+    if (ready) return listenForShortcuts(true, coverGone);
+  }, [ready, coverGone]);
   useEffect(() => {
     if (booted) void loadProfile(pairings.length);
   }, [booted, pairings.length]);
@@ -159,44 +187,40 @@ export default function RootLayout() {
   useEffect(() => {
     if (booted) void loadFirstRun(useApp.getState().pairings.length);
   }, [booted]);
-  // Setup that was open when the app closed comes back over the plain start screens only.
+  // Setup that was open when the app closed comes back over the plain start screen only.
   useEffect(() => {
-    if (setupOpen && resumesOver(pathname)) router.replace("/first-run");
-  }, [setupOpen, pathname]);
+    if (ready && setupOpen && resumesOver(pathname)) router.replace("/first-run");
+  }, [ready, setupOpen, pathname]);
+  // The profile offer comes over Home only: a link or a notification opens its own page, with nothing on top.
   useEffect(() => {
     const inSetupFlow = pathname === "/profile" || pathname.startsWith("/profile/") || pathname.startsWith("/pair") || pathname === "/join" || pathname === "/setup" || pathname === "/demo";
-    if (!booted || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && quietPrompts)) return;
+    if (!ready || !profileLoaded || !profilePrompt || inSetupFlow || demo || (!paired && !pendingProfile) || (paired && (quietPrompts || !resumesOver(pathname)))) return;
     const timer = setTimeout(() => router.push({ pathname: "/profile", params: { prompt: profilePrompt } }), 0);
     return () => clearTimeout(timer);
-  }, [booted, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
+  }, [ready, profileLoaded, profilePrompt, pathname, demo, paired, pendingProfile, quietPrompts]);
 
   const base = theme.dark ? DarkTheme : DefaultTheme;
   const screenBg = backdropBaseColor(backdrop, theme.dark, colors.canvas);
-  const glassHeader = hasBackdrop && Platform.OS === "ios";
   // Every pushed page and sheet keeps out of the side rail (iPhone Duo puts the bars on one edge).
-  // The tabs lay themselves out: their tab bar is that rail.
   const sides = { paddingLeft: shape.left, paddingRight: shape.right };
   // These screens position both panes in window coordinates, including their own Back controls.
   const destination = { headerShown: false, contentStyle: { backgroundColor: screenBg } };
   const browser = shape.duo ? destination : undefined;
   const navigation = { ...base, colors: { ...base.colors, background: screenBg, card: screenBg, text: colors.ink, border: colors.line, primary: colors.accent } };
-  // A direct link can be the first screen. Keep the native Back item whenever there is history.
+  // Face's own header: Back leads to the page before, or Home (src/ui/FaceHeader.tsx).
   const pageBase = {
     ...(shape.duo ? { orientation: "all" as const } : {}),
     headerShown: true,
     title: "",
-    headerLeft: ({ canGoBack }: { canGoBack?: boolean }) => canGoBack ? null : (
-      <IconButton icon={ChevronLeft} label="Back to start" size={44} onPress={() => router.replace("/")} />
-    ),
-    headerShadowVisible: false,
-    headerBackButtonDisplayMode: "minimal",
-    headerTintColor: colors.ink,
-    headerTransparent: glassHeader,
-    headerStyle: { backgroundColor: glassHeader ? "transparent" : screenBg },
+    header: stackHeader,
+    // Over a backdrop the page draws behind its header, and starts under it (Page in src/ui/Screen.tsx).
+    headerTransparent: hasBackdrop,
     contentStyle: { backgroundColor: screenBg, ...sides, ...shape.margins },
     statusBarStyle: theme.dark ? "light" : "dark",
   } as const;
   const isIOS = Platform.OS === "ios";
+  // A band flying into its chat, or back, is the whole change (src/features/face/FaceFlight.tsx).
+  const flying = useFlying();
   const leadingRail = railEdges(shape, I18nManager.isRTL).leading;
   const page = ({ route }: { route: { name: string } }) => ({
     ...pageBase,
@@ -214,24 +238,29 @@ export default function RootLayout() {
     sheetCornerRadius: 28,
     contentStyle: shape.duo ? { backgroundColor: "transparent" } : { backgroundColor: screenBg, ...(shape.wide ? {} : sides), ...shape.margins },
   } as const;
-  const tall = { ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: [1] };
-  const half = { ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.6, 1] };
+  const { insets, height } = shape.viewport;
+  const heights = (shares: number[]) => (isIOS ? { sheetAllowedDetents: shares } : sheetHeights(shares, insets.top, height));
+  const tall = { ...sheet, sheetGrabberVisible: false, ...heights([1]) };
+  const half = { ...sheet, ...heights(shape.duo ? [1] : [0.6, 1]) };
   // Outside taps and swipes both go through navigation so unsaved changes keep their guards.
   const duoSheets = shape.duo;
-  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void } }) => {
-    const screen = settingsLayout(props);
+  const faceWindow = useFaceWindow();
+  const facePages = faceLayout(faceWindow, undefined, I18nManager.isRTL);
+  const duoSheet = sheetPlace(faceWindow, facePages);
+  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
+    const gated = settingsLayout(props);
+    const screen = isIOS && !duoSheets && !isSheet(props.route.name) ? <BelowStatusBar on={inSheet(props.navigation.getState().routes, props.route.key)}>{gated}</BelowStatusBar> : gated;
     if (!duoSheets || !isSheet(props.route.name)) return screen;
     const { navigation } = props;
     const close = () => {
       if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
     };
     return (
-      <View accessibilityViewIsModal style={{ flex: 1, paddingTop: shape.top + 8, paddingLeft: shape.left,
-        paddingRight: shape.right + (shape.margins.marginRight ?? 0), paddingBottom: shape.margins.marginBottom }}>
+      <View accessibilityViewIsModal style={{ flex: 1 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss sheet" onPress={close}
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <SwipeAway close={close} style={{ flex: 1, width: "100%", maxWidth: 640, alignSelf: "center",
-          borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
+        <SwipeAway close={close} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
+          borderRadius: duoSheet.floats ? 28 : 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
           {screen}
         </SwipeAway>
       </View>
@@ -240,14 +269,15 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
-      {booted && <KeyboardProvider>
+      {asking && <LaunchConsent onLayout={coverShown} />}
+      {ready && <KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <TagFontReady.Provider value={tagFontReady}>
         <ThemeProvider value={navigation}>
           {demo && <DemoBanner />}
           <WindowRegion.Provider value={shape.region}>
-          <DrawerMotion><EdgeSwipeHost>
+          <EdgeSwipeHost>
           <DecisionBackdrop>
           <Stack screenOptions={page} screenLayout={screenLayout} UNSTABLE_router={screenNavigation}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
@@ -258,12 +288,17 @@ export default function RootLayout() {
             <Stack.Protected guard={paired} redirectTo="/welcome">
               <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
               <Stack.Screen name="first-run" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
-              <Stack.Screen name="(tabs)" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, contentStyle: { backgroundColor: screenBg } }} />
-              {/* An unpinned destination opened from the drawer (src/features/all/PlacePage.tsx). */}
-              <Stack.Screen name="place/[id]" options={destination} />
+              {["chats", "channels", "bots", "spaces", "market/index", "work/index"].map(name => <Stack.Screen key={name} name={name} options={destination} />)}
+              {/* Addresses from before Face: each hands over to the page that has its place now. */}
+              {["brief", "conversation", "studio", "all", "place/[id]"].map(name => <Stack.Screen key={name} name={name} options={{ headerShown: false, animation: "none" }} />)}
               <Stack.Screen name="inbox-update" options={half} />
-              {/* The row of bots draws its own top, under the clock, as it does in its tab. */}
-              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
+              {/* Face Home, the roster of bots (src/features/face). A chat opens over it as /main. */}
+              <Stack.Screen name="face" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: screenBg } }} />
+              {/* One bot's profile, over Face Home or its chat: ?bot=<id>&from=home|chat (src/features/face/FaceProfile.tsx). */}
+              <Stack.Screen name="face-profile" options={half} />
+              {/* The person's to-dos and alarms, from the primary bot's profile or Search (src/features/face/FaceTodos.tsx). */}
+              <Stack.Screen name="face-todos" options={destination} />
+              <Stack.Screen name="main" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, ...(flying ? { animation: "none" as const } : {}) }} />
               <Stack.Screen name="chat/[id]" dangerouslySingular={chatRouteId} options={({ route }) =>
                 (route.params as { sheet?: string } | undefined)?.sheet === "1" ? {
                   presentation: "transparentModal", headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false,
@@ -279,6 +314,7 @@ export default function RootLayout() {
               <Stack.Protected guard={!demo} redirectTo="/">
                 <Stack.Screen name="open/share" options={tall} />
                 <Stack.Screen name="tools/device" />
+                <Stack.Screen name="ai-sharing" options={tall} />
                 <Stack.Screen name="settings/location" />
                 <Stack.Screen name="settings/location-place" />
                 <Stack.Screen name="settings/location-timezone" />
@@ -288,10 +324,10 @@ export default function RootLayout() {
               </Stack.Protected>
               <Stack.Screen name="chat/new" options={tall} />
               <Stack.Screen name="topic-channel" options={tall} />
+              {/* A channel's guest links (src/features/face/guests). */}
+              <Stack.Screen name="channel-guests" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               {/* Search, and "@bot" to start a thread (src/features/home/Search.tsx). */}
               <Stack.Screen name="search" options={tall} />
-              {/* The first tab's drawer: places, Needs you, threads, New, Search, Settings and the computer (src/features/home/Drawer.tsx). */}
-              <Stack.Screen name="drawer" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false, presentation: "transparentModal", animation: "none", contentStyle: { backgroundColor: "transparent" } }} />
               <Stack.Screen name="chat/section" options={tall} />
               <Stack.Screen name="chat/sections" options={half} />
               <Stack.Screen name="chat/model" options={tall} />
@@ -313,12 +349,14 @@ export default function RootLayout() {
               <Stack.Screen name="frame" />
               <Stack.Screen name="chat/model-info" options={tall} />
               {/* A held message's drawer (src/features/chat/MessageSheet.tsx): reactions and the message's choices. */}
-              <Stack.Screen name="chat/message" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
+              <Stack.Screen name="chat/message" options={{ ...sheet, ...heights([0.62, 1]) }} />
               {/* A chat's todos (src/features/chat/TodoSheet.tsx): half height, drags up to see the whole list. */}
               <Stack.Screen name="chat/todos" options={half} />
               <Stack.Screen name="bot/new" options={tall} />
+              <Stack.Screen name="bots" options={destination} />
               <Stack.Screen name="bot/agents" options={tall} />
-              <Stack.Screen name="bot/[id]/index" />
+              <Stack.Screen name="bot/takeover" options={tall} />
+              <Stack.Screen name="bot/[id]/index" options={destination} />
               <Stack.Screen name="bot/[id]/edit" options={tall} />
               <Stack.Screen name="bot/[id]/look" options={tall} />
               <Stack.Screen name="bot/[id]/bubble" options={tall} />
@@ -333,22 +371,25 @@ export default function RootLayout() {
               <Stack.Screen name="bot/[id]/proactive" />
               <Stack.Screen name="bot/[id]/proactive-setup" options={tall} />
               <Stack.Screen name="bot/access" />
-              <Stack.Screen name="today" />
-              <Stack.Screen name="today/goal" />
+              <Stack.Screen name="today" options={destination} />
+              <Stack.Screen name="today/goal" options={destination} />
               <Stack.Screen name="today/new" options={half} />
               <Stack.Screen name="today/routine" options={tall} />
-              <Stack.Screen name="space/[id]" />
+              <Stack.Screen name="space/[id]" options={destination} />
               <Stack.Screen name="space/panel" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="space/share" options={tall} />
               <Stack.Screen name="space/new-panel" options={tall} />
               <Stack.Screen name="space/ask" options={half} />
               <Stack.Screen name="space/notes" options={half} />
               <Stack.Screen name="space/versions" options={half} />
-              <Stack.Screen name="routine/[id]" options={tall} />
-              <Stack.Screen name="routine/run" />
+              {/* Flows (Face): each page draws its own frame. */}
+              <Stack.Screen name="routine/[id]" options={destination} />
+              <Stack.Screen name="routine/edit" options={destination} />
+              <Stack.Screen name="routine/run" options={destination} />
               {/* A full page, not a sheet: the canvas fills a tablet or a phone on its side. */}
-              <Stack.Screen name="workflow/[id]" />
-              <Stack.Screen name="task/[id]" options={tall} />
+              <Stack.Screen name="workflow/edit" options={destination} />
+              <Stack.Screen name="workflow/[id]" options={destination} />
+              <Stack.Screen name="task/[id]" options={destination} />
               <Stack.Screen name="tools/index" />
               <Stack.Screen name="tools/[id]" options={tall} />
               <Stack.Screen name="skills/index" />
@@ -364,21 +405,21 @@ export default function RootLayout() {
               <Stack.Screen name="models/orchestration" />
               <Stack.Screen name="models/orchestration-rule" />
               <Stack.Screen name="models/[id]" />
-              <Stack.Screen name="models/signin" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
+              <Stack.Screen name="models/signin" options={{ ...sheet, ...heights([0.75, 1]) }} />
               <Stack.Screen name="projects/index" options={destination} />
               <Stack.Screen name="work/activity" options={destination} />
               <Stack.Screen name="work/tasks" options={destination} />
               <Stack.Screen name="work/routines" options={destination} />
-              <Stack.Screen name="projects/[id]/index" />
-              <Stack.Screen name="projects/[id]/chats" />
-              <Stack.Screen name="projects/[id]/todos" />
-              <Stack.Screen name="projects/[id]/jobs" />
-              <Stack.Screen name="projects/[id]/coordinator" />
-              <Stack.Screen name="projects/[id]/brief" />
-              <Stack.Screen name="projects/[id]/artifacts" />
-              <Stack.Screen name="projects/[id]/spaces" />
-              <Stack.Screen name="projects/[id]/access" />
-              <Stack.Screen name="projects/[id]/folders" />
+              <Stack.Screen name="projects/[id]/index" options={destination} />
+              <Stack.Screen name="projects/[id]/chats" options={destination} />
+              <Stack.Screen name="projects/[id]/todos" options={destination} />
+              <Stack.Screen name="projects/[id]/jobs" options={destination} />
+              <Stack.Screen name="projects/[id]/coordinator" options={destination} />
+              <Stack.Screen name="projects/[id]/brief" options={destination} />
+              <Stack.Screen name="projects/[id]/artifacts" options={destination} />
+              <Stack.Screen name="projects/[id]/spaces" options={destination} />
+              <Stack.Screen name="projects/[id]/access" options={destination} />
+              <Stack.Screen name="projects/[id]/folders" options={destination} />
               <Stack.Screen name="projects/add-chats" options={tall} />
               <Stack.Screen name="projects/attach" options={tall} />
               <Stack.Screen name="projects/job" options={tall} />
@@ -412,8 +453,6 @@ export default function RootLayout() {
               <Stack.Screen name="settings/defaults" />
               <Stack.Screen name="settings/desktop" />
               <Stack.Screen name="settings/gadget/[id]" />
-              <Stack.Screen name="settings/tabs" />
-              <Stack.Screen name="settings/destinations" options={destination} />
               <Stack.Screen name="settings/appearance" />
               <Stack.Screen name="settings/approvals" />
               <Stack.Screen name="settings/harness" />
@@ -471,7 +510,7 @@ export default function RootLayout() {
               <Stack.Screen name="people/index" />
               <Stack.Screen name="people/[slug]" />
               <Stack.Screen name="artifacts/index" options={destination} />
-              <Stack.Screen name="artifacts/view" />
+              <Stack.Screen name="artifacts/view" options={destination} />
               <Stack.Screen
                 name="artifacts/gallery"
                 options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: "#000" }, statusBarStyle: "light" }}
@@ -481,17 +520,17 @@ export default function RootLayout() {
               <Stack.Screen name="profile/index" />
               <Stack.Screen name="profile/computers" />
               <Stack.Screen name="profile/devices" />
-              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, sheetAllowedDetents: shape.duo ? [1] : [0.5] }} />
+              <Stack.Screen name="pair/index" options={{ ...sheet, sheetGrabberVisible: false, ...heights(shape.duo ? [1] : [0.5]) }} />
               <Stack.Screen name="pair/scan" options={{ presentation: "fullScreenModal", contentStyle: { backgroundColor: "#000" }, headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }} />
-              <Stack.Screen name="pair/manual" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.62, 1] }} />
-              <Stack.Screen name="pair/name" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.5, 1] }} />
-              <Stack.Screen name="join" options={{ ...sheet, sheetAllowedDetents: shape.duo ? [1] : [0.72, 1] }} />
+              <Stack.Screen name="pair/manual" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.62, 1]) }} />
+              <Stack.Screen name="pair/name" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.5, 1]) }} />
+              <Stack.Screen name="join" options={{ ...sheet, ...heights(shape.duo ? [1] : [0.72, 1]) }} />
               <Stack.Screen name="setup" options={tall} />
             </Stack.Protected>
           </Stack>
           </DecisionBackdrop>
-          </EdgeSwipeHost></DrawerMotion>
-          {cover === "off" && (pathname === "/brief" || pathname === "/conversation") && paired && !demo && profileLoaded && !profilePrompt && !pendingProfile && !quietPrompts && <StartPrompt />}
+          </EdgeSwipeHost>
+          <FaceFlightLayer top={shape.viewport.insets.top} page={chatPage(faceWindow, facePages)} safe={facePages.chat} fold={facePages.fold} />
           <ScreenShareBar />
           <ToastHost />
           </WindowRegion.Provider>
@@ -499,7 +538,7 @@ export default function RootLayout() {
         </TagFontReady.Provider>
         </PerfProbe>
       </KeyboardProvider>}
-      {cover !== "off" && <LaunchCover holding={cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
+      {!asking && cover !== "off" && <LaunchCover holding={!ready || cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );
 }

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { home } from "./welcome-helper.mjs";
+import { home, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-tasks-"));
@@ -35,9 +35,8 @@ try {
     }
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
   }
-  const tasks = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Tasks", exact: true });
-  await tasks.click();
-  await expect(tasks).toHaveAttribute("aria-current", "page");
+  await search(page, "Tasks");
+  await expect(page.getByRole("region", { name: "Work", exact: true }).first()).toBeVisible();
 
   // Add a task to Later through the lane's Add button; it waits there.
   await lane("Later").getByRole("button", { name: "Add" }).click();

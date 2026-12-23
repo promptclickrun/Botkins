@@ -537,12 +537,16 @@ A phone can see which Botkins its computer runs, check for a newer release, and 
 type AppUpdate = {
   status: "idle" | "checking" | "current" | "available" | "downloading" | "restarting" | "error";
   current: string;        // the installed version
-  latest?: string;        // the newest stable release, once checked
+  latest?: string;        // the newest release on offer, once checked: stable, or a preview when `preview` is true
   canInstall: boolean;    // this copy can install `latest` by itself
   installer?: string;     // for information only
   message?: string;       // one sentence from the computer: why it can't, or what failed. Shown as it comes.
   auto?: boolean;         // present only on a host that can install by itself; false until switched on
   last?: { at: string; from: string; to: string; ok: boolean; message?: string }; // how the last install ended, kept across the restart; `message` with `ok: true` is a note about an install that worked
+  preview?: boolean;      // the "Preview builds" switch; absent on a computer that can't take one
+  previewNote?: string;   // one quiet sentence: why no preview is offered
+  backup?: string;        // the folder on the computer that holds the copy made before the first preview
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string }; // a preview is installed and the switch is off
 };
 ```
 
@@ -552,11 +556,15 @@ type AppUpdate = {
 | `checkAppUpdate()` | `AppUpdate` after asking for the newest release |
 | `installAppUpdate()` | `AppUpdate` (`downloading`, then `restarting`) |
 | `setAppUpdateAuto(on: boolean)` | `AppUpdate`; refused where `auto` is absent |
+| `setAppUpdatePreview(on: boolean)` | `AppUpdate` (`checking`); refused where `preview` is absent |
+| `goBackAppUpdate()` | `AppUpdate` (`downloading`, then `restarting`); refused where `back` is absent |
 
-- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` takes exactly one boolean; the link refuses anything else (`link-host/methods.mjs`).
+- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` and `setAppUpdatePreview` take exactly one boolean; the link refuses anything else (`link-host/methods.mjs`). `goBackAppUpdate` takes nothing.
 - **The owner's devices only.** A team member's device may not make these calls (`link-host/team.mjs`), and no part a member gets says more about updates than the app's version in `meta`.
 - **Directly and through the relay.** Unlike the screen grant, these calls are allowed over the relay too, for the owner's devices of either kind (a phone, or another computer's Botkins app): a server is usually reached through the relay, and starting its update from a phone is the point.
 - **Installing restarts the computer's Botkins.** The link drops and comes back, and it can drop before `installAppUpdate` answers: a client then asks `appUpdateStatus()` before it calls the install a failure. Afterwards `appUpdateStatus().last` says how it ended, a rollback too (`ok: false`, and `message` says what happened). `message` can also come with `ok: true`: the install worked, and the computer has one more thing to say about it (for example, that it kept its older system files). A client shows that sentence after the result, as it comes, where the person can read it, not only in a passing notice. To tell this install's `last` from an older one, compare it with the `last` the computer showed before the install, never the client's clock with `last.at`.
+- **Preview builds** are off until switched on. A preview is a GitHub prerelease versioned `X.Y.Z-preview.N`, never the latest release, with the same asset names, checksums and signature as a stable one. Its notes name its platforms on a line such as `Platforms: mac-app, terminal-linux-x64`. With the switch on, the newest preview with this computer's files is offered when it is newer than the latest stable release; signatures and checksums are checked as for stable. Before the first preview the computer copies its databases and settings to `before-preview/<version>-<time>/` in its data folder.
+- **Going back.** Switching off keeps the installed preview and sets `back` to the latest stable release. `goBackAppUpdate` installs it over the preview and opens the data as it is; the copy is never restored by itself. `back.warning` is there unless that release is known to open the preview's data, and a client shows it before the person confirms.
 - **When `canInstall` is false**, `message` says what to do instead (pull a new image, `git pull`); a client shows it as it comes.
 - **A notification.** When a computer learns of a newer release it calls `link.push.updateAvailable(version)` (`link-host/push.mjs`). Each owner device whose notifications are on and whose `updates` choice is on (the default) gets one sealed alert for that version, titled with the computer's name: "Botkins 0.16.5 is available." A member device never gets it. A device counts as told only once the relay took its alert, so one that missed it is told at a later check. The alert's kind is `"update"`, and its unsealed line is "An update is available"; a tap opens the computer's page.
 
@@ -645,7 +653,7 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
   - Only the person the alert was for has it: anyone else is told "This alert is no longer available." An alert is acted on once (`chosen`).
 - **More signals**, with no model: a routine or task run that failed in the last 24 hours, and a turn that stopped with steps of its plan left (`run.stoppedOpen === true` and `run.plan.open`, both optional), while it is the last thing that happened in its chat.
 - **Notifications.** An alert's notification is titled with the bot's name alone, and its text is the alert's first line. The managed routine's name is never a title. A sealed alert that offers something also carries `a: { b: botId, r: runId }`, and the phone shows one button, "Take care of it"; a tap opens the alert. A check that failed sends nothing.
-- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
+- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. A reminder about an open request also carries its id as `r`, like the request's own alert, so a tap opens that request. A to-do's reminder has neither `c` nor `r`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
 
 ### Per-connector Background Sync (`background-sync-v1`) and Proactive Run Traces (`proactive-traces-v1`)
 
@@ -756,6 +764,17 @@ A member with Tools → Use may add, change or remove their own accounts and man
 Personal accounts take precedence in private chats. Shared chats use only permitted shared accounts. Himalaya Mail requires Send permission and follows the chat’s approval policy. When review is required, the owner sees the sending account, recipients and message. A saved recipient approval is scoped to the bot and account and must cover every recipient, including Cc and Bcc.
 
 Search and preview need the team's Skills read permission. Upload and install need create permission, and confirming replacement also needs manage permission. Phones use the link for every file and catalog operation.
+
+## Dismissing a Connect card (`connect-dismiss-v1`)
+
+A bot's request to connect a Composio app is a card on its run (`run.connects`). Before it is connected, the owner can dismiss it and the bot that made it can take it back.
+
+- `composio.cardDismiss(chatId, cardId)` is owner-only and returns `ConnectCardState`. It is idempotent. A connected card stays connected. It never starts a turn or removes an account.
+- A closed card is sent as `status: "unavailable"` with `closed: "dismissed" | "withdrawn"` and a `note`, in a run, in a page of messages and in the answer to every `composio.card*` call. An app without this capability draws the note and no button. The host saves the real state and never sends it as `status`.
+- `composio.cardOpen` on a dismissed card connects after all. On a withdrawn card it changes nothing and gives no `url`.
+- `composio.cardCheck` never changes a closed card.
+- Closing a card ends the app's sign-in attempt only when no other card uses it. A sign-in that finishes later leaves the card closed and does not continue its chat.
+- A closed card has no `inboxActions` entry.
 
 ## My to-dos (`inbox-todos-v1`)
 

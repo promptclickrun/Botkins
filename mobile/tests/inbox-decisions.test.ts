@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el } from "react";
-import { inboxCount, inboxRows, inboxAvailability } from "../../desktop/src/inboxQueue";
+import { inboxDecisions, inboxRows } from "../../desktop/src/inboxQueue";
 import { canAnswer, decisionAccess } from "../../desktop/src/shared/inboxDecisions";
 import { composeUnifiedDesktopState, routeUnifiedCall } from "../../desktop/desktop/unified-hosts.mjs";
 import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
@@ -11,12 +11,12 @@ import { A2UI_BOTKINS_CATALOG_ID, applyA2uiMessages } from "../link-host/a2ui.mj
 import { baseParts } from "../link-host/parts.mjs";
 import { filterParts, ownerParts } from "../link-host/team.mjs";
 import { waitingItems, workAccess } from "../src/features/home/briefActivity";
-import { needsYou } from "../src/state/sessionActivity";
 import { partsForCache } from "../src/state/bootCacheLogic";
 import { buildUnifiedHostsStatus, routeMobileCall, scopeId, scopePartsForHost } from "../src/state/unified";
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 
+const inboxCount = state => [...inboxDecisions(state).values()].filter(row => row.group === "needs").length;
 const owner = { kind: "person", id: "owner" };
 const reviewer = { kind: "person", id: "m_1" };
 const bot = { kind: "bot", id: "b" };
@@ -39,7 +39,7 @@ test("only the target selects a computer; an answer, form value or review note s
   const phone = { primaryId: "one", poolIds: ["one", "two"], settingsHostId: "two" };
   const desktop = { availableHostIds: phone.poolIds, settingsHost: "two" };
   const text = scopeId("two", "word");
-  for (const method of ["respond", "chat.a2uiAction", "chat.a2uiPatchData", "chat.cardAction", "composio.cardOpen", "composio.cardCheck", "workflowRespondApproval", "taskStageGate", "reviewTask", "moveTask"]) {
+  for (const method of ["respond", "chat.a2uiAction", "chat.a2uiPatchData", "chat.cardAction", "composio.cardOpen", "composio.cardCheck", "composio.cardDismiss", "workflowRespondApproval", "taskStageGate", "reviewTask", "moveTask"]) {
     const args = ["item", { value: text }];
     assert.deepEqual(routeUnifiedCall(method, args, desktop), { kind: "local", args });
     assert.deepEqual(routeMobileCall(method, args, phone), { kind: "single", hostId: "one", args });
@@ -57,7 +57,7 @@ function check(state, expected: number) {
   const data = baseParts(state, {});
   const rows = inboxRows(state).filter(row => row.group === "needs");
   const phone = waitingItems(data);
-  assert.deepEqual([rows.length, inboxCount(state), phone.length, needsYou(data)], Array(4).fill(expected));
+  assert.deepEqual([rows.length, inboxCount(state), phone.length, waitingItems(data).length], Array(4).fill(expected));
   assert.deepEqual(rows.map(row => row.key), phone.map(item => item.key));
   return rows;
 }
@@ -149,12 +149,12 @@ test("Unified availability stays unknown or partial until an online member's vie
   const member = { pairing: { serverId: "h", member: true }, synced: true, link: "online",
     parts: { meta: { serverId: "h" }, team: { team: { name: "Team" } } } };
   const pool = [member];
-  const { useWorkAccess, useWaitingAvailability, useWaitingCount } = phoneModule("../src/features/home/useWorkAccess", {
+  const { useWorkViewers } = phoneModule("../src/features/home/useWorkAccess", {
     "@/state/link": { pooledEntries: () => pool },
   });
   function Probe() {
-    const access = useWorkAccess();
-    return el("Probe", { viewer: access("q")?.personId, availability: useWaitingAvailability(), count: useWaitingCount() });
+    const { access, status } = useWorkViewers();
+    return el("Probe", { viewer: access("q")?.personId, availability: status, count: waitingItems(useApp.getState().parts, access).length });
   }
   function publish() {
     const hosts = buildUnifiedHostsStatus(pool.map(e => e.pairing), "h", [], new Map(pool.map(e => [e.pairing.serverId, e])));
@@ -229,11 +229,11 @@ test("unwatched chat references and old waiting workflows reach the phone withou
   const perms = { agents: ["view", "chat"] };
   const team = { members: [{ id: reviewer.id, groupId: "g" }], groups: [{ id: "g", roleId: "r" }], roles: [{ id: "r", bots: "all", perms }], chats: { c: [reviewer.id] } };
   const mine = ownerParts(base, team);
-  assert.equal(needsYou(mine), 3);
+  assert.equal(waitingItems(mine).length, 3);
   assert.equal(partsForCache(mine).chats?.[0].inboxActions, undefined);
   const theirs = filterParts(base, { kind: "member", memberId: reviewer.id }, team);
   assert.deepEqual(theirs.chats.map(c => c.inboxActions), [[inboxActions[0]]]);
-  assert.equal(needsYou({ ...theirs, team: { me: { memberId: reviewer.id, role: { perms } } } }), 1);
+  assert.equal(waitingItems({ ...theirs, team: { me: { memberId: reviewer.id, role: { perms } } } }).length, 1);
   const limited = ownerParts({ ...base, live: { requests: [{ ...question, chatId: "private", kind: "secure" }] } }, team);
   assert.equal(limited.chats.find(c => c.id === "private").inboxActions, undefined);
 });
@@ -253,14 +253,10 @@ test("Unified uses each computer's grants, keeps duplicate local IDs distinct an
   assert.deepEqual(rows.map(r => r.key), waitingItems(parts, access).map(item => item.key));
   assert.equal(inboxCount(state), 5);
   assert.ok(rows.some(r => r.task?.id === scopeId(host.id, "review")));
-  assert.equal(inboxAvailability(state), "live");
   host.state = "offline";
   viewer.live = false;
-  assert.equal(inboxAvailability(state), "partial");
   assert.equal(inboxCount(state), 3);
-  assert.equal(needsYou(parts, access), 3);
+  assert.equal(waitingItems(parts, access).length, 3);
   const offline = { ...snapshot, remote: { using: host } };
   assert.equal(inboxCount(offline), 0);
-  assert.equal(inboxAvailability(offline), "offline");
-  assert.equal(inboxAvailability({ ...offline, remote: { using: { ...host, state: "connecting" } } }), "unknown");
 });

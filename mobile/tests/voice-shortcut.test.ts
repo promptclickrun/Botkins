@@ -60,6 +60,7 @@ stub("../src/state/chatPrefs", { useChatPrefs: { subscribe() {}, getState: () =>
 stub("../src/state/keep", {
   keep: async () => {}, forget: async () => {},
   readKept: async (key: string) => {
+    if (key === "phone.aiDisclosures.v1") return JSON.stringify({ v: 2, app: "allow" });
     const ids = ["home", "work"];
     if (key === "botkins.computers.v1") return JSON.stringify({ current: ids[0], ids });
     const serverId = ids.find(id => key.endsWith(id));

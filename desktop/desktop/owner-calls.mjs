@@ -172,13 +172,12 @@ export const LIVE_CALLS = { beginDictation: "(binds the recording here)", endDic
  * window keeps for itself. The reasons are the PR's justification, one line each.
  */
 export const LOCAL_ONLY = {
-  inboxWeatherPermission: "only the viewing computer can consent to its own location for Inbox weather",
-  inboxWeatherArea: "only the viewing desktop can use its own location portal for Inbox weather",
   // The window's own wiring: events and pushes from this computer's main process to this page.
   subscribe: "the window's own state stream from this computer's main process",
   subscribeHot: "the window's own streaming updates from this computer's main process",
   onOpenChat: "a notification click on this computer",
   onOpenSettings: "a menu item on this computer",
+  onOpenItem: "a notification click on this computer",
   onOpenSpace: "a deep link opened on this computer",
   onTeamJoin: "a team invite link opened on this computer",
   onPrefill: "a view's answer placed in this window's message box",

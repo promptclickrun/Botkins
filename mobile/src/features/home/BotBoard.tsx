@@ -12,20 +12,22 @@ import { router } from "expo-router";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react-native";
 import { MenuView } from "@react-native-menu/menu";
 import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, type LayoutChangeEvent, StyleSheet, View } from "react-native";
+import { type LayoutChangeEvent, StyleSheet, View } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { type AnimatedRef, type FrameCallback, scrollTo, type SharedValue, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { plainPreview } from "@/features/chat/bits";
 import { markBotRead, newBotChat, openBotChat } from "@/features/chat/open";
 import { botUnreadChats } from "@/features/chat/unread";
+import { savePrimary } from "@/features/bots/primary";
+import { removeBot } from "@/features/bots/removeBot";
 import { hideAction, moveToSection, runSectionAction, runSectionChoice, sectionActions, toggleHidden } from "@/features/bots/menus";
 import type { Bot, ChatSummary, Section } from "@/link/types";
 import { activityLabel, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useMember } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useHeadingFace, useTextPrompt, useTheme } from "@/ui";
 import { edgeSafeHitSlop } from "@/ui/edgeSwipe";
 import { arrangeBots } from "./arrange";
 import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, shiftOf, stepSlot, type Zone, zoneOfSection } from "./drag";
@@ -69,14 +71,10 @@ export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
         else if (event === "page") router.push({ pathname: "/bot/[id]", params: { id: bot.id } });
         else if (event === "read") void markBotRead(bot.id);
         else if (event === "pin") void attempt(api.setBotFlags(bot.id, { pinned: !bot.pinned }));
-        else if (event === "primary") void attempt(api.makePrimary(bot.id), bot.name + " is first now");
+        else if (event === "primary") void attempt(api.makePrimary(bot.id).then(() => savePrimary(bot)), bot.name + " is first now");
         else if (event === "duplicate") void attempt(api.duplicateBot(bot.id), "Bot duplicated");
         else if (event === "hide") toggleHidden(bot);
-        else if (event === "delete")
-          Alert.alert("Delete " + bot.name + "?", "Its chats and history are deleted too.", [
-            { text: "Cancel", style: "cancel" },
-            { text: "Delete", style: "destructive", onPress: () => void attempt(api.deleteBot(bot.id)) },
-          ]);
+        else if (event === "delete") removeBot(bot, bots, canManage);
       }}
     >
       {children}
@@ -154,6 +152,7 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
   const canManage = useCan("agents", "manage");
   const prompt = useTextPrompt();
   const Fold = open ? ChevronDown : ChevronRight;
+  const face = useHeadingFace();
   return (
     <View>
       <View style={{ flexDirection: "row", alignItems: "center", marginBottom: note ? 0 : -space.sm }}>
@@ -164,7 +163,7 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
           accessibilityState={{ expanded: open }}
           style={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs }}
         >
-          <T variant="label" color="muted" numberOfLines={1} style={{ textTransform: "uppercase", flexShrink: 1 }} accessibilityRole="header">
+          <T variant="title3" numberOfLines={1} style={[{ flexShrink: 1 }, face]} accessibilityRole="header">
             {section.name}
           </T>
           <T variant="label" color="faint">
@@ -192,9 +191,10 @@ function SectionHead({ section, sections, count, open, onToggle, note }: { secti
 
 /** A plain heading in the list ("Pinned", "Other bots"). */
 export function ListHead({ title }: { title: string }) {
+  const face = useHeadingFace();
   return (
     <View style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: -space.sm }}>
-      <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
+      <T variant="title3" style={face} accessibilityRole="header">
         {title}
       </T>
     </View>

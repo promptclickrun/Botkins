@@ -11,6 +11,7 @@
 // Uses the SQLite FTS5 trigram index (`messages_fts`) when synced so searches stay millisecond-fast
 // even on multi-GB workspaces, falling back to an in-memory WeakMap scan for unsaved/active chats,
 // short (<3-code-point) terms, title-only matches, or non-SQLite stores with identical ranking.
+import { isChannelChat } from "./groups.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { canUseProject } from "./access.mjs";
 import { conversations } from "./link/main-chat.mjs";
@@ -88,8 +89,10 @@ export class SessionSearch {
   }
 
   /** O(1) authorization check for a single chat, avoiding full-workspace scans on `read()` / single-chat `search()`. */
-  canSearchChat(chat, { bot, people, delegated } = {}) {
+  canSearchChat(chat, { bot, people, delegated, channel } = {}) {
     if (!chat || chat.temporary || chat.hostDispatch || chat.helper) return false;
+    // From a channel only the channel's own chats: a bot's private chats never follow it in (desktop/channel-work.mjs).
+    if (channel && chat.id !== channel.id && !(channel.projectId && chat.projectId === channel.projectId)) return false;
     if (bot) {
       const del = delegated ?? this.delegatedChatIds(bot);
       if (!this.botsOf(chat).includes(bot.id) && !del.has(chat.id)) return false;
@@ -104,9 +107,9 @@ export class SessionSearch {
    * use, plus the chats of tasks it handed out (it reviews that work, so it may read it); `people`
    * keeps the chats every one of them is in ("owner" or a member's id).
    */
-  searchable({ bot, people } = {}) {
+  searchable({ bot, people, channel } = {}) {
     const delegated = this.delegatedChatIds(bot);
-    return this.ws.state.chats.filter((chat) => this.canSearchChat(chat, { bot, people, delegated }));
+    return this.ws.state.chats.filter((chat) => this.canSearchChat(chat, { bot, people, delegated, channel }));
   }
 
   /**
@@ -114,7 +117,7 @@ export class SessionSearch {
    * chat's title counts as a match for each of its messages. At most a few hits from each chat, so one
    * long chat can't fill the list.
    */
-  search(query, { bot, people, limit = LIMIT, since, before, chatId, skipChatId, role } = {}) {
+  search(query, { bot, people, channel, limit = LIMIT, since, before, chatId, skipChatId, role } = {}) {
     const words = terms(query);
     const from = timeOf(since, "since");
     const until = timeOf(before, "before");
@@ -168,9 +171,9 @@ export class SessionSearch {
     const candidateChats = chatId
       ? (() => {
           const single = this.ws.state.chats.find((c) => c.id === chatId);
-          return single && this.canSearchChat(single, { bot, people }) ? [single] : [];
+          return single && this.canSearchChat(single, { bot, people, channel }) ? [single] : [];
         })()
-      : this.searchable({ bot, people });
+      : this.searchable({ bot, people, channel });
 
     const sqlite = this.ws.sqlite;
     const useFts = Boolean(!this.ws.fullSavePending && sqlite && typeof sqlite.hasMessagesFts === "function" && sqlite.hasMessagesFts());
@@ -249,9 +252,9 @@ export class SessionSearch {
   }
 
   /** Some messages of one chat around a message index (from session_search), or its newest ones. */
-  read(chatId, { bot, people, around, count = READ_COUNT } = {}) {
+  read(chatId, { bot, people, channel, around, count = READ_COUNT } = {}) {
     const candidate = chatId ? this.ws.state.chats.find((c) => c.id === chatId) : null;
-    const chat = candidate && this.canSearchChat(candidate, { bot, people }) ? candidate : null;
+    const chat = candidate && this.canSearchChat(candidate, { bot, people, channel }) ? candidate : null;
     if (!chat) throw new Error("There is no chat " + JSON.stringify(String(chatId ?? "").slice(0, 80)) + " you can read. Use the chatId from session_search.");
     const list = chat.messages ?? [];
     const n = Math.max(1, Math.min(READ_MAX, Number.isInteger(count) ? count : READ_COUNT));
@@ -283,7 +286,7 @@ export class SessionSearch {
   /** session_search and session_read for one turn. Read-only, so every kind of turn has them. */
   tools(bot, chat, run, task) {
     const people = () => this.ws.turnPeople(chat, task).people;
-    const scope = () => ({ bot, people: people() });
+    const scope = () => ({ bot, people: people(), ...(isChannelChat(chat) && { channel: { id: chat.id, projectId: chat.projectId } }) });
     const tool = (name, description, properties, required, handler) =>
       defineTool(name, {
         family: "sessions",

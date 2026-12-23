@@ -5,7 +5,9 @@ import { avatarMotion } from "../src/ui/avatarRest";
 
 test("mobile avatarEngine playback modes stay aligned with avatarRest", () => {
   for (const state of AVATAR_STATES) {
-    assert.equal(STATE_META[state].mode, avatarMotion[state], `${state} playback mode matches avatarRest`);
+    // The engine still has a sleeping pose to sample; the phone just never plays it.
+    const mode = avatarMotion[state] === "still" ? "rest" : avatarMotion[state];
+    assert.equal(STATE_META[state].mode, mode, `${state} playback mode matches avatarRest`);
     assert.equal(isWorkingState(state), avatarMotion[state] === "loop", `${state} working dot state matches loop mode`);
   }
   assert.equal(typingDotSize(16), null);

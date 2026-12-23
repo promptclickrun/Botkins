@@ -678,6 +678,38 @@ A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact id
 
 The link cuts each call to a project id (200 characters) and an artifact id or path (4,096). Only the owner can attach and detach files. A member with `projects.files` may list and read files attached to a selected project. The computer's sentences: "This artifact no longer exists.", "A project holds up to 200 artifacts. Remove one first.", "Unknown project". An artifact that is gone drops out of the list by itself.
 
+## The shared work of a channel (`channel-work-v1`)
+
+A project and a topic channel are two forms of one channel. The phone lists each once (`channelList` in `desktop/src/shared/channel.ts`) and opens either by any of its ids: the project’s, the topic channel’s chat or the project’s own chat. The computer names the capability.
+
+**What a project adds**, each left out while there is nothing: `channel: { chatId?, botIds? }` (the topic channel it grew from, and the bots chosen for it), `goals` and `repo`. The Lead is the project’s `coordinator.botId`, or a topic channel’s first bot.
+
+- A goal is `{ id, text, done, author, createdAt, updatedAt, updatedBy? }`. An author is `{ kind: "person" | "bot" | "guest", id, name }`.
+- `repo` is `{ repository, base, state, pause?, tip?, syncedAt?, checkedAt?, attachedAt?, branches? }`. `state` is `synced`, `syncing`, `waiting` or `paused`. A pause is `{ reason, message, fix, at, files? }`: show `message` and `fix` as they come. A branch is `{ chatId, title, botId?, branch, state, pause?, syncedAt?, note?, recheck? }`. Show Synced only when `state` says so.
+
+The first argument of every call is the channel, by any of its ids. For `repositories` it is any id of the computer the channel will be on.
+
+| Call | Answer |
+| --- | --- |
+| `channelWork.repositories(ref)` | The names (`owner/repo`) this computer’s GitHub sign-in can open, latest first. Empty without a sign-in. |
+| `channelWork.grow(ref)` | The channel’s project id. A topic channel gets its project the first time. |
+| `channelWork.update(ref, patch, base?)` | `{ title, purpose, botIds, leadId }`, or a conflict. `patch` holds only what changed. |
+| `channelWork.saveGoal(ref, { id?, text?, done?, base? })` | The goal, or a conflict. No `id` adds one. `base` is the `updatedAt` the edit started from. |
+| `channelWork.removeGoal(ref, goalId, base?)` | `null`, or a conflict. |
+| `channelWork.saveBrief(ref, text, base)` | `{ text, updatedAt?, updatedBy? }`, or a conflict. `base` is the `updatedAt` that was read, or `null` for none. |
+| `channelWork.history(ref)` | Changes, newest first: `{ id, at, what: "details" \| "goal" \| "brief", author, before, after }`. |
+| `channelWork.restore(ref, entryId)` | Puts back what that change replaced. It is a change of its own. |
+| `channelWork.attachRepo(ref, { repository, base? })` | The `repo`, or `{ needsBase: true, branches }` when it has no `main`. Then nothing is attached and the owner chooses a branch. |
+| `channelWork.detachRepo(ref)` | `null`. The folder, the branches and all work stay. |
+| `channelWork.syncRepo(ref, accept?)` | The `repo` at once, `syncing`. How it ends arrives with the projects. `accept` takes a rewritten history, after the person confirms it. |
+| `channelWork.resolveConflict(ref, chatId)` | The id of the chat where the Lead works on that branch’s conflict. |
+
+- **A conflict** is `{ conflict: { current } }`: someone changed the same thing meanwhile and nothing was written. `current` is what is there now, or `null` when it was removed. Show both versions and let the person choose.
+- **The Lead is replaced by choice.** Taking the Lead out of `botIds` without naming another `leadId` is refused.
+- **The owner** makes every call. A member whose role may contribute to the project may also save and remove its goals.
+- With several computers the channel’s id picks the computer, and bots and chats in answers come scoped. The words of a goal or a Brief are never read as ids.
+- **Every field here is additive** and left out while there is nothing. A phone without the capability ignores them, and a computer without it sends none. The Rust host has to match this section: the same names, answers, conflicts and refusals.
+
 ## A project's notebook (`project-notebook-v1`)
 
 A project's working notes in one view: what bots left each other on its tasks and in it (a finding, a decision, a blocker or a handoff), and the owner's own. The computer's app names the capability. The shapes are shared: `desktop/src/shared/projectNotebook.ts` (`NotebookQuery`, `NotebookPage`, `NotebookNote`, `NotebookInput`).
@@ -692,6 +724,37 @@ A project's working notes in one view: what bots left each other on its tasks an
 - `input` is `{ kind, text, topic?, branch?, pr?, commit?, artifact?, suggestWiki?, replaces? }`. `text` is up to 600 characters and `topic` up to 120. A note never says who wrote it: the computer marks the owner's note `author: "person"`. The link drops any other key. Wiki pages are written with the wiki's own calls (`createWikiPageFor`, `saveWikiPage`).
 - A note's `id` is its own on its computer, named with its project. With several computers, a note's `botId` and `task.id` come scoped like any other id; the project id picks the computer, never a note's words.
 - **Only the owner** reads and writes the notebook: notes can come from work nobody watched. A member's call is refused with "Only the owner can do that." The link cuts each call to a project id (200 characters), a note id (80) and a reason (200). The computer's sentences include "Unknown project" and "There is no note with that id.".
+
+## A channel's guests (`channel-guests-v1`)
+
+Someone without Botkins opens a private link and reads, or reads and writes, one channel in a browser. The computer's app names the capability. The shapes are shared: `desktop/src/shared/guests.ts`. A channel is named by its project's id or its topic channel's chat id.
+
+| Call (the owner's own devices only, never a gadget) | Answer |
+| --- | --- |
+| `guestLinks(channel)` | `{ links: GuestLink[], ready }`; `ready` is false while the relay is off |
+| `createGuestLink(channel, { name?, access?, expiresAt? })` | `{ link, url }`. Default: `write`, 7 days, at most 90. `url` is in this answer alone |
+| `updateGuestLink(channel, id, patch)` | the link |
+| `renewGuestLink(channel, id)` | `{ link, url }`: a new secret for the same guests, also for a link that still works; the old address and its open pages end |
+| `turnOffGuestLink(channel, id)` | the link, off. Open pages end at once, waiting messages and a running answer are dropped |
+| `previewGuests(channel)` | the view a guest gets |
+
+A link a bot made for the owner has `waiting: true` and no address yet. `renewGuestLink` gives the owner one, so the secret is in no model request, tool result or chat history.
+
+**The address** is `<relay>/g#<link id>.<secret>.<computer's link key>.<relay room>`. The part after `#` reaches no server. The computer keeps SHA-256 of `"botkins-guest-v1\0" + secret`, never the secret.
+
+**A guest's message** is `role: "user"` with `from: { kind: "guest", id, linkId, name }`. The link adds `author: { memberId: "guest:<id>", name: "<name> (guest)" }`, so an older app shows another person and never the owner. `from.at` is when the guest sent it; a message that waits for its turn keeps that time in each view. A bot's answer to a guest carries `toGuest: true`. `chatPeople(chat).invited` holds `guest:<link id>` while a link is on.
+
+**The browser's side of the wire** needs no change to the relay. A request is a `profile` request with this JSON body, taken only over the relay (404 on any other path):
+
+- Open: `{ guest: 1, l, e, box }`. `e` is a one-time X25519 key. `box` is sealed with `HKDF(agree(e, computer), salt e, "botkins/guest/open/v1")`, AAD `guest-open:<l>`, and holds `{ s: secret, name?, visitor? }`. The answer is `{ guest: 1, e, box }`; `box` uses `HKDF(agree(e, computer) + agree(e, e'), salt e + e', "botkins/guest/answer/v1")` and holds `{ ok: { ask, channel, access, suggested } }`, `{ ok: { session, visitor? } }` or `{ refused, message? }`.
+- Call: `{ guest: 1, s: session, n, box }`, sealed with the key for `botkins/guest/c2s/v1` (answers: `botkins/guest/s2c/v1`), the nonce of `n`, AAD `guest:<session>`. `n` only grows. `box` holds `{ op, args }`; `op` is `view`, `page`, `file`, `send` or `upload`.
+- `{ guest: 1, lost: true }` asks for a new opening and `{ guest: 1, slow: true }` for a pause. `refused` is `off`, `expired`, `archived`, `gone`, `files` (upload them again), `full`, `name`, `read`, `slow`, `busy` or `bad`.
+
+**For another host (the Rust port).** The workspace checks each request itself, in this order: the link exists and its channel does, it is not off, it has not expired, the channel is not archived, the session's `epoch` is the link's, the guest is in the link. Ids in a view are `SHA-256(link id, kind, id)` handles, looked up among the channel's own things only. A guest's turn opens no harness session: it is one model request with no tools, holding only that guest's view. Kept in `guest-links.json` (0600) and `guests/<link id>/`. `off`, `expired`, `archived` and `gone` end the session; an archived channel's links work again when it is back.
+
+- **Uploads.** A file nobody sent is deleted after 30 minutes without a request that names it, when its link is turned off, and at the next start (`pending` in `guest-links.json` lists their folders, written before the file is). A refused `send` keeps its uploads. Room counts the files sent (`bytes`) plus those still waiting, and a guest has at most 10 waiting.
+- **Memory.** A chat a guest wrote in keeps `hadGuest`, also in each member bot's view of it. It is never a private chat again, so nothing learns from it.
+- **Approvals are the chat's own.** A guest changes nothing about them: Approve all, YOLO and saved approvals hold in the owner's turns. Only work that carries a guest's `agentOrigin` asks each time, as an outside agent's does. The bot tools that make or change a link use the same permission request as other tools.
 
 ## Image generation (`image-gen-v1`)
 
@@ -754,12 +817,16 @@ A phone can see which Botkins its computer runs, check for a newer release, and 
 type AppUpdate = {
   status: "idle" | "checking" | "current" | "available" | "downloading" | "restarting" | "error";
   current: string;        // the installed version
-  latest?: string;        // the newest stable release, once checked
+  latest?: string;        // the newest release on offer, once checked: stable, or a preview when `preview` is true
   canInstall: boolean;    // this copy can install `latest` by itself
   installer?: string;     // for information only
   message?: string;       // one sentence from the computer: why it can't, or what failed. Shown as it comes.
   auto?: boolean;         // present only on a host that can install by itself; false until switched on
   last?: { at: string; from: string; to: string; ok: boolean; message?: string }; // how the last install ended, kept across the restart; `message` with `ok: true` is a note about an install that worked
+  preview?: boolean;      // the "Preview builds" switch; absent on a computer that can't take one
+  previewNote?: string;   // one quiet sentence: why no preview is offered
+  backup?: string;        // the folder on the computer that holds the copy made before the first preview
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string }; // a preview is installed and the switch is off
 };
 ```
 
@@ -769,11 +836,15 @@ type AppUpdate = {
 | `checkAppUpdate()` | `AppUpdate` after asking for the newest release |
 | `installAppUpdate()` | `AppUpdate` (`downloading`, then `restarting`) |
 | `setAppUpdateAuto(on: boolean)` | `AppUpdate`; refused where `auto` is absent |
+| `setAppUpdatePreview(on: boolean)` | `AppUpdate` (`checking`); refused where `preview` is absent |
+| `goBackAppUpdate()` | `AppUpdate` (`downloading`, then `restarting`); refused where `back` is absent |
 
-- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` takes exactly one boolean; the link refuses anything else (`link-host/methods.mjs`).
+- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` and `setAppUpdatePreview` take exactly one boolean; the link refuses anything else (`link-host/methods.mjs`). `goBackAppUpdate` takes nothing.
 - **The owner's devices only.** A team member's device may not make these calls (`link-host/team.mjs`), and no part a member gets says more about updates than the app's version in `meta`.
 - **Directly and through the relay.** Unlike the screen grant, these calls are allowed over the relay too, for the owner's devices of either kind (a phone, or another computer's Botkins app): a server is usually reached through the relay, and starting its update from a phone is the point.
 - **Installing restarts the computer's Botkins.** The link drops and comes back, and it can drop before `installAppUpdate` answers: a client then asks `appUpdateStatus()` before it calls the install a failure. Afterwards `appUpdateStatus().last` says how it ended, a rollback too (`ok: false`, and `message` says what happened). `message` can also come with `ok: true`: the install worked, and the computer has one more thing to say about it (for example, that it kept its older system files). A client shows that sentence after the result, as it comes, where the person can read it, not only in a passing notice. To tell this install's `last` from an older one, compare it with the `last` the computer showed before the install, never the client's clock with `last.at`.
+- **Preview builds** are off until switched on. A preview is a GitHub prerelease versioned `X.Y.Z-preview.N`, never the latest release, with the same asset names, checksums and signature as a stable one. Its notes name its platforms on a line such as `Platforms: mac-app, terminal-linux-x64`. With the switch on, the newest preview with this computer's files is offered when it is newer than the latest stable release; signatures and checksums are checked as for stable. Before the first preview the computer copies its databases and settings to `before-preview/<version>-<time>/` in its data folder.
+- **Going back.** Switching off keeps the installed preview and sets `back` to the latest stable release. `goBackAppUpdate` installs it over the preview and opens the data as it is; the copy is never restored by itself. `back.warning` is there unless that release is known to open the preview's data, and a client shows it before the person confirms.
 - **When `canInstall` is false**, `message` says what to do instead (pull a new image, `git pull`); a client shows it as it comes.
 - **A notification.** When a computer learns of a newer release it calls `link.push.updateAvailable(version)` (`link-host/push.mjs`). Each owner device whose notifications are on and whose `updates` choice is on (the default) gets one sealed alert for that version, titled with the computer's name: "Botkins 0.16.5 is available." A member device never gets it. A device counts as told only once the relay took its alert, so one that missed it is told at a later check. The alert's kind is `"update"`, and its unsealed line is "An update is available"; a tap opens the computer's page.
 
@@ -838,7 +909,7 @@ A bot looks out for several people. What they share is the bot's: `enabled`, `ev
   - Only the person the alert was for has it: anyone else is told "This alert is no longer available." An alert is acted on once (`chosen`).
 - **More signals**, with no model: a routine or task run that failed in the last 24 hours, and a turn that stopped with steps of its plan left (`run.stoppedOpen === true` and `run.plan.open`, both optional), while it is the last thing that happened in its chat.
 - **Notifications.** An alert's notification is titled with the bot's name alone, and its text is the alert's first line. The managed routine's name is never a title. A sealed alert that offers something also carries `a: { b: botId, r: runId }`, and the phone shows one button, "Take care of it"; a tap opens the alert. A check that failed sends nothing.
-- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
+- **Reminders** need no Proactive agent and no model. When a question or approval stays open for 15 minutes, a routine or task run ends needing the person, or a turn stops with steps left, the person it waits on gets one plain notification: "Patch is waiting on your answer", "Patch stopped with 2 steps left". Once for each thing, held during quiet hours, at most six a day for each person, and never for a thing one of their own bots already alerted them about (a bot that watches for it gets its turn first). The app lists what it sent in the last few minutes in its snapshot (`reminders`, never a part), and the link sends each to that person's own phones that have "A bot needs me" on, sealed, with `k: "reminder"`. A reminder about an open request also carries its id as `r`, like the request's own alert, so a tap opens that request. A to-do's reminder has neither `c` nor `r`. One switch: `settings.notifications.reminders` (on by default), shown under Notifications in both apps.
 
 ## Phone alarms (`phone-alarms-v1`)
 
@@ -986,6 +1057,17 @@ Only an owner's phone or computer can use these calls. Keep the review on the se
 The owner's draft preview can also return `workflowChoices: { events: [{ source, event }], workflows: [{ id, name }] }`. The host lists visible buttons and enabled local manual workflows that need no inputs. Only the native review can add `workflow: { source, event, workflowId }` to the install options. Replacing a recipe clears the link unless the owner chooses it again. The link stays on that host and applies to that installation and digest only.
 
 For a linked button, `chat.a2uiAction` returns `route: "recipeWorkflow"` and `request: { token, name, id }` to the owner. It never starts a run. Show the actual workflow name and ID in a native confirmation. Call `chat.confirmRecipeWorkflow(chatId, token, approved)` on the same host with the owner's decision. The token expires after two minutes and works once. The host rechecks the card, bot access and workflow revision before a manual run. It passes no event data. Older clients cannot start a run.
+
+## Dismissing a Connect card (`connect-dismiss-v1`)
+
+A bot's request to connect a Composio app is a card on its run (`run.connects`). Before it is connected, the owner can dismiss it and the bot that made it can take it back.
+
+- `composio.cardDismiss(chatId, cardId)` is owner-only and returns `ConnectCardState`. It is idempotent. A connected card stays connected. It never starts a turn or removes an account.
+- A closed card is sent as `status: "unavailable"` with `closed: "dismissed" | "withdrawn"` and a `note`, in a run, in a page of messages and in the answer to every `composio.card*` call. An app without this capability draws the note and no button. The host saves the real state and never sends it as `status`.
+- `composio.cardOpen` on a dismissed card connects after all. On a withdrawn card it changes nothing and gives no `url`.
+- `composio.cardCheck` never changes a closed card.
+- Closing a card ends the app's sign-in attempt only when no other card uses it. A sign-in that finishes later leaves the card closed and does not continue its chat.
+- A closed card has no `inboxActions` entry.
 
 ## My to-dos (`inbox-todos-v1`)
 

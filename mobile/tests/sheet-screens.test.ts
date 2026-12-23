@@ -32,5 +32,5 @@ test("every screen opened as a sheet draws a Sheet, not a Page", () => {
 
 test("the workflow designer is a full page, so its canvas can fill a tablet or a phone on its side", () => {
   assert.ok(!sheetRoutes().includes("workflow/[id]"));
-  assert.match(layout, /name="workflow\/\[id\]" \/>/);
+  assert.match(layout, /name="workflow\/edit" options=\{destination\} \/>/);
 });

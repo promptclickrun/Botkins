@@ -1,9 +1,0 @@
-[
-  {
-    "source": "mobile/src/features/chat/PullRequestCard.tsx",
-    "route": "Chat PR pill on iOS and Android",
-    "test": "mobile/tests/pull-request-view.test.ts",
-    "action": "Open a single PR, then several PRs, then start a turn with no PR links.",
-    "outcome": "One link opens the detail sheet. Several open the list. The next turn has no stale action."
-  }
-]

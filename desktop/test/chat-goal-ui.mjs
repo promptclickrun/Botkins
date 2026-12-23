@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { build } from "vite";
 import { defaultSettings } from "../desktop/preferences.mjs";
+import { openBot } from "./welcome-helper.mjs";
 
 const { output } = await build({ configLoader: "runner", logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium" });
@@ -24,7 +25,7 @@ try {
   await page.addInitScript(settings => {
     const chat = { id: "own-main", botId: "one", main: true, title: "Main chat", time: 1, messages: [], canGoal: true };
     const state = {
-      settings: { ...settings, onboarded: true },
+      settings: { ...settings, onboarded: true, aiSharing: "allow" },
       bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }], chats: [chat],
       requests: [], sections: [], runs: [], streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [],
       remote: { using: null, hosts: [], selection: 1 },
@@ -39,9 +40,8 @@ try {
     window.botkins = new Proxy({
       snapshot: async () => structuredClone(state),
       subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); },
-      inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }),
       providers: async () => [{ id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" }],
-      models: async () => [], installedFaces: async () => [], importableAgents: async () => [], mainChat: async () => chat.id,
+      models: async () => [], installedFaces: async () => [], importableAgents: async () => [],
       catalog: async () => ({ choices: [], servers: [], plugins: [] }),
       changeChatGoal: async (id, change) => { window.calls.push([id, change]); },
       openLink: async url => { window.calls.push(["open", url]); },
@@ -57,7 +57,7 @@ try {
     status, revision, title: "Keep my place in chat", description: "Save the last message read.", id: "first", links: [link], ...extra,
   });
   await page.goto("http://localhost/index.html");
-  await button("Scout, Main chat").click();
+  await openBot(page, "Scout");
   await input.fill("/go");
   await page.getByRole("option", { name: /\/goal/ }).click();
   await expect(sheet.getByLabel("Title")).toBeFocused();

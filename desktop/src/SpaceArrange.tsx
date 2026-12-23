@@ -1,74 +1,12 @@
-// Arranging in Spaces, with no edit mode: dragging pinned spaces in the side menu, dragging a panel
-// to another slot on a space's page, and pulling a panel's corner to Small, Wide or Tall. The order
-// and the sizes are kept on the computer. The pure parts (where things land, what a pull snaps to)
-// are in spaces.ts. Dragging follows useBotDrag.tsx and SidebarSettings.tsx: the browser's own drag
-// and drop, with a line or a slot where it lands.
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { arrangeMove, panelDrop, PANEL_SIZES, snapSize, stepSize, type PanelSize, type SpaceSummary } from "./spaces";
+// Arranging in Spaces, with no edit mode: dragging a panel to another slot on a space's page, and
+// pulling a panel's corner to Small, Wide or Tall. The order and the sizes are kept on the computer.
+// The pure parts (where things land, what a pull snaps to) are in spaces.ts. Dragging is the browser's
+// own, with a line or a slot where it lands.
+import { useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { panelDrop, PANEL_SIZES, snapSize, stepSize, type PanelSize } from "./spaces";
 
 const api = window.botkins;
-const spaceType = "application/x-botkins-space";
 const panelType = "application/x-botkins-panel";
-
-/**
- * Dragging pinned spaces up or down the side menu. A line shows where one lands; dropping sends the
- * person's new order. Until the computer answers, the menu shows the new order.
- */
-export function useSpaceDrag(spaces: SpaceSummary[], fail: (e: unknown) => void) {
-  const [dragging, setDragging] = useState("");
-  const [over, setOver] = useState<{ id: string; after: boolean }>();
-  const [moved, setMoved] = useState<string[]>();
-  // The computer's answer replaces the order shown.
-  useEffect(() => setMoved(undefined), [spaces]);
-  const pinned = spaces.filter((s) => s.pinned);
-  const shown = moved ? (moved.map((id) => pinned.find((s) => s.id === id)).filter(Boolean) as SpaceSummary[]) : pinned;
-  function end() {
-    setDragging("");
-    setOver(undefined);
-  }
-  /** Sends an order, and shows it until the computer's answer comes. */
-  function send(next: { order: string[]; pinned: string[] } | null) {
-    if (!next) return;
-    setMoved(next.pinned);
-    api["link.spaces.arrange"](next).catch((e) => {
-      setMoved(undefined);
-      fail(e);
-    });
-  }
-  return {
-    shown,
-    send,
-    row(id: string) {
-      return {
-        draggable: true,
-        "data-drop": over?.id === id && dragging !== id ? (over.after ? "after" : "before") : undefined,
-        "data-dragging": dragging === id || undefined,
-        onDragStart(e: DragEvent<HTMLElement>) {
-          e.dataTransfer.setData(spaceType, id);
-          e.dataTransfer.effectAllowed = "move";
-          setDragging(id);
-        },
-        onDragEnd: end,
-        onDragOver(e: DragEvent<HTMLElement>) {
-          if (!dragging || !e.dataTransfer.types.includes(spaceType)) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          const box = e.currentTarget.getBoundingClientRect();
-          const after = e.clientY > box.top + box.height / 2;
-          if (over?.id !== id || over.after !== after) setOver({ id, after });
-        },
-        onDrop(e: DragEvent<HTMLElement>) {
-          if (!dragging || !e.dataTransfer.types.includes(spaceType)) return;
-          e.preventDefault();
-          const from = dragging;
-          const to = over;
-          end();
-          if (to) send(arrangeMove(spaces, from, to.id, to.after));
-        },
-      };
-    },
-  };
-}
 
 /**
  * Dragging a panel by its header to another slot. While it is dragged, the panel itself is the

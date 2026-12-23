@@ -2,12 +2,13 @@
 // of it running. A tap opens the panel; a hold pins it to Home or takes it off. Shown in a space
 // set to Cards, and on Home for a pinned panel.
 import { Pin } from "lucide-react-native";
+import { useContext } from "react";
 import { StyleSheet, View } from "react-native";
 import type { Bot, PanelView } from "@/link/types";
 import { usePrefs } from "@/state/prefs";
 import { ago } from "@/state/time";
 import { panelHeadline } from "@/state/widgetData";
-import { Badge, BotAvatar, Dot, HoldMenu, lift, prefetchFrame, radius, space as gap, T, Tap, tint, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, HoldMenu, lift, PlainRows, prefetchFrame, radius, space as gap, T, Tap, tint, useTheme } from "@/ui";
 import { markItemSeen, openPanel, setPanelPinned, usePanelPinned } from "./data";
 import { isApp } from "./logic";
 
@@ -30,6 +31,8 @@ export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, 
   const theme = useTheme();
   const { colors, dark } = theme;
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
+  // On a Face page a card is a plain part of the page, with a hairline under it.
+  const plain = useContext(PlainRows);
   const pinned = usePanelPinned(spaceId, panel.id);
   const { value, note } = panelHeadline(panel);
   const open = () => {
@@ -110,7 +113,10 @@ export function PanelTile({ panel, spaceId, bot, changed = false, wide = false, 
         accessibilityHint="Long press for more"
         accessibilityActions={[{ name: "pin", label: pinWord }]}
         onAccessibilityAction={pin}
-        style={[
+        style={plain ? {
+          flex: 1, minHeight: wide ? 72 : 108, paddingVertical: gap.lg, gap: gap.xs,
+          borderBottomWidth: highlighted ? 2 : StyleSheet.hairlineWidth, borderBottomColor: highlighted ? colors.accent : colors.line,
+        } : [
           {
             flex: 1,
             minHeight: wide ? undefined : 124,

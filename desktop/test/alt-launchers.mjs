@@ -5,6 +5,8 @@ import { Interactions } from "../desktop/interactions.mjs";
 import { withInboxActions } from "../desktop/inbox-actions.mjs";
 import { EventEmitter, once } from "node:events";
 import assert from "node:assert/strict";
+import { goHome, openBot, openPlace, search } from "./welcome-helper.mjs";
+import { openWork } from "./work-pane-helper.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -173,8 +175,6 @@ function makeWorkflowFixture(now) {
 async function createFullAppSession({
   id,
   hostName,
-  startScreen = "inbox",
-  mainChatReject = false,
   initialState = {},
   viewport = { width: 1230, height: 820 },
   handlers = {},
@@ -205,7 +205,7 @@ async function createFullAppSession({
   });
 
   const state = {
-    settings: { ...defaultSettings, onboarded: true, ...(initialState.settings ?? {}) },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow", ...(initialState.settings ?? {}) },
     bots: initialState.bots ?? [makeBot()],
     chats,
     requests: initialState.requests ?? [],
@@ -223,7 +223,7 @@ async function createFullAppSession({
     remote: { using: null, hosts: [], selection: 1 },
     ...initialState,
     chats,
-    settings: { ...defaultSettings, onboarded: true, ...(initialState.settings ?? {}) },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow", ...(initialState.settings ?? {}) },
   };
 
   const syncRequests = () => {
@@ -260,9 +260,8 @@ async function createFullAppSession({
   });
 
   await p.addInitScript(
-    ({ initial, startScreen, mainChatReject }) => {
+    ({ initial }) => {
       if (window !== window.top) return;
-      if (startScreen) localStorage.setItem("botkins.startScreen.v1", startScreen);
       const s = (window.fixture = structuredClone(initial));
       const subs = new Set();
       window.update = (data) => {
@@ -282,7 +281,6 @@ async function createFullAppSession({
             subs.add(cb);
             return () => subs.delete(cb);
           },
-          inboxTodos: async () => ({ bots: [], items: [], assignment: "ready", reminders: true }),
           providers: async () => [
             { id: "codex", default: true, enabled: true, connected: true, installed: true, name: "ChatGPT" },
           ],
@@ -290,10 +288,6 @@ async function createFullAppSession({
           installedFaces: async () => [],
           importableAgents: async () => [],
           externalAgentsOverview: async () => ({ principals: [] }),
-          mainChat: async (botId) => {
-            if (mainChatReject) throw Error("stay-on-home");
-            return s.chats.find((c) => c.botId === botId && c.main)?.id ?? s.chats[0]?.id;
-          },
           respond: (id, a) => invoke("respond", id, a),
           reviewTask: (id, decision, note) => invoke("reviewTask", id, decision, note),
           taskStageGate: (id, decision, note) => invoke("taskStageGate", id, decision, note),
@@ -304,6 +298,7 @@ async function createFullAppSession({
           taskNotes: async () => [],
           "composio.cardOpen": (chatId, cardId) => invoke("composio.cardOpen", chatId, cardId),
           "composio.cardCheck": (chatId, cardId) => invoke("composio.cardCheck", chatId, cardId),
+          "composio.cardDismiss": (chatId, cardId) => invoke("composio.cardDismiss", chatId, cardId),
           "chat.cardAction": (chatId, cardId, action) => invoke("chat.cardAction", chatId, cardId, action),
           openLink: (url) => invoke("openLink", url),
         },
@@ -313,7 +308,7 @@ async function createFullAppSession({
         },
       );
     },
-    { initial: state, startScreen, mainChatReject },
+    { initial: state },
   );
 
   const shot = async (suffix) => {
@@ -418,6 +413,39 @@ async function createFullAppSession({
   };
 }
 
+/** Opens a place or a thread from search, once the window is up. */
+const goTo = async (p, name) => {
+  await goHome(p);
+  await search(p, name);
+};
+
+/** A worker's own chat, from Activity's Workers view. */
+const openWorker = async (p, label) => {
+  await goTo(p, "Activity");
+  await p.getByRole("tab", { name: /^Workers/ }).click();
+  await p.locator("tr.cw-row", { hasText: label }).getByRole("button", { name: "Open", exact: true }).click();
+};
+
+/** A channel with a thread of its own, so what the thread asks is in Main's list and on the channel's page. */
+const ATLAS = { id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" };
+const atlasChats = () => [makeBaseChat(), makeBaseChat("thread-1", { title: "Layout check", projectId: ATLAS.id })];
+/** Atlas has no conversation yet, so its row opens its page. */
+const openAtlas = async (p) => {
+  await openPlace(p, "Channels");
+  await p.locator(".channel-row", { hasText: "Atlas" }).click();
+  await p.getByRole("tab", { name: "About", exact: true }).waitFor();
+};
+const channelNeeds = (p) => p.locator('section[aria-labelledby="channel-needs"]');
+/** Main's list of what waits, and one of its rows, opened. */
+const waiting = (p) => p.locator(".messages-wrap > .face-attention");
+const openWait = async (p, title) => {
+  const row = waiting(p).locator(".face-wait", { has: p.locator(".face-wait-head strong", { hasText: title }) });
+  const head = row.locator(".face-wait-head");
+  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  return row;
+};
+
 const runCase = async (sessionFactory, body) => {
   const s = await sessionFactory();
   try {
@@ -435,152 +463,148 @@ const runCase = async (sessionFactory, body) => {
 };
 
 try {
-  // 1. WorkBar (WorkNeeds on Projects page) - Question: launcher, Escape focus, draft retention, offline retry, receipt
+  // 1. "Needs you" for a bot's question: Home, its Main and its channel's page. Draft kept, offline retry, one receipt.
   await runCase(
     () =>
       createFullAppSession({
-        id: "workbar-projects-question",
-        hostName: "WorkBar.tsx (WorkNeeds on Projects)",
-        initialState: {
-          projects: [{ id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" }],
-        },
+        id: "needs-you-question",
+        hostName: "FaceAttention.tsx + ChannelPage.tsx (question)",
+        initialState: { chats: atlasChats(), projects: [ATLAS] },
       }),
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion }) => {
-      await askQuestion(chats[0]);
+      await askQuestion(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Projects", exact: true }).click();
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      r.launcher = await measure(launcher);
+      await goHome(p);
+      const band = p.locator(".face-band");
+      await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
+
+      // The channel's page lists the same question, and Open leads to the thread that asked.
+      await openAtlas(p);
+      const needs = channelNeeds(p);
+      const asked = needs.locator("li", { hasText: "Keep this layout?" });
+      const go = asked.getByRole("button", { name: "Open", exact: true });
+      r.channelOpen = await measure(go);
+      assert.ok(r.channelOpen.hit && r.channelOpen.inView);
+      await shot("channel");
+      await go.click();
+      await expect(p.locator(".face-head-name")).toHaveText("Layout check");
+
+      // Put aside here for today: gone from the channel, Main and Home, and nobody is told. Its row is named after the thread.
+      await openAtlas(p);
+      await asked.getByRole("button", { name: "Dismiss Layout check for today" }).click();
+      await expect(asked).toHaveCount(0);
+      await goHome(p);
+      // The bot itself still waits, and its band says so without asking for the person.
+      await expect(band).toHaveAccessibleName("Scout, Planner, Waiting on something");
+      await openAtlas(p);
+      await needs.getByRole("button", { name: /^(Undo|Restore dismissed \(1\))$/ }).click();
+      await expect(asked).toHaveCount(1);
+      assert.equal(interactions.snapshot().length, 1);
+      assert.deepEqual(r.calls.filter((c) => c.method === "respond"), []);
+
+      await openBot(p, "Scout");
+      const row = await openWait(p, "Keep this layout?");
+      r.launcher = await measure(row.locator(".face-wait-head"));
       assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
-      await shot("launcher");
-
-      const trigger = launcher.locator("button.frost-trigger");
-      r.trigger = await measure(trigger);
-      assert.ok(r.trigger.hit && r.trigger.h >= 44);
-      await trigger.click();
-
-      const dInfo = await checkDialog(p, r);
-      r.dialog = dInfo.dialog;
-      assert.ok(r.dialog.inView && r.dialog.overflow <= 1 && dInfo.closeBtn.hit);
       await shot("open");
-
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      const choices = dialog.locator(".ask-option");
+      const choices = row.locator(".ask-option");
       await choices.first().click();
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await expect(trigger).toBeFocused({ timeout: 1500 });
-      r.escapeFocusReturned = true;
-
-      await trigger.click();
-      await dialog.waitFor();
+      await row.locator(".face-wait-head").click();
+      await expect(choices.first()).toBeHidden();
+      await openWait(p, "Keep this layout?");
       r.retained = await choices.first().getAttribute("aria-checked");
       assert.equal(r.retained, "true");
       await choices.first().press("ArrowDown");
 
-      const send = dialog.getByRole("button", { name: /^Send/ });
+      const send = row.getByRole("button", { name: /^Send/ });
+      await send.scrollIntoViewIfNeeded();
       r.action = await measure(send);
-      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44);
+      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44, JSON.stringify(r.action));
       setFailNextRespond(true);
       await send.click();
       await p.getByText("Fixture offline", { exact: true }).waitFor();
       assert.equal(r.wakes, 0);
-      r.retryFailedWakes = r.wakes;
       await shot("retry");
-
       await send.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
-      r.hostReceipts = chats[0].messages.filter((m) => m.receipt).length;
-      r.pending = interactions.snapshot().length;
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 1);
       assert.equal(r.answer.answer, "No");
-      assert.equal(r.hostReceipts, 1);
-      assert.equal(r.pending, 0);
+      assert.equal(chats[1].messages.filter((m) => m.receipt).length, 1);
+      assert.equal(interactions.snapshot().length, 0);
+      await openAtlas(p);
+      await expect(needs).toHaveCount(0);
       r.cleared = true;
       await shot("done");
     },
   );
 
-  // 2. WorkBar (WorkNeeds on Projects) - Group request + Scroll-gated Review approval
+  // 2. "Needs you" for a group of requests, then for an approval that has to be read to its end
   await runCase(
     () =>
       createFullAppSession({
-        id: "workbar-group-review",
-        hostName: "WorkBar.tsx (WorkNeeds group + scroll-gated review)",
-        initialState: {
-          projects: [{ id: "p1", name: "Atlas", description: "Core app", todos: [], color: "blue" }],
-        },
+        id: "needs-you-group-review",
+        hostName: "FaceAttention.tsx (group + scroll-gated review)",
+        initialState: { chats: atlasChats(), projects: [ATLAS] },
       }),
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askGroup, askReview }) => {
-      await askGroup(chats[0]);
+      const { view } = await askGroup(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Projects", exact: true }).click();
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      await launcher.locator("button.frost-trigger").click();
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      await dialog.waitFor();
+      await openBot(p, "Scout");
+      const row = await openWait(p, view.title);
       await shot("group-open");
-
-      const choices = dialog.locator(".ask-option");
+      const choices = row.locator(".ask-option");
       await choices.first().click();
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await launcher.locator("button.frost-trigger").click();
-      await dialog.waitFor();
+      await row.locator(".face-wait-head").click();
+      await expect(choices.first()).toBeHidden();
+      await openWait(p, view.title);
       r.groupRetained = await choices.first().getAttribute("aria-pressed");
       assert.equal(r.groupRetained, "true");
       await choices.nth(1).click();
       await choices.nth(3).click();
-      const send = dialog.getByRole("button", { name: "Send", exact: true });
+      const send = row.getByRole("button", { name: "Send", exact: true });
       setFailNextRespond(true);
       await send.click();
       await p.getByText("Fixture offline", { exact: true }).waitFor();
       await send.click();
-      await dialog.waitFor({ state: "hidden" });
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 1);
       assert.deepEqual(r.answer, [{ answer: "No", wasFreeform: false }, { allow: false }]);
 
-      // Now stage a scroll-gated protected approval in WorkNeeds
-      await askReview(chats[0]);
+      // Now a protected approval: Allow stays off until its last line was in view.
+      await askReview(chats[1]);
       await pushState();
-      await launcher.waitFor();
-      await launcher.locator("button.frost-trigger").click();
-      await dialog.waitFor();
-      const allow = dialog.getByRole("button", { name: "Allow once", exact: true });
+      const script = await openWait(p, "Review full script");
+      const allow = script.getByRole("button", { name: "Allow once", exact: true });
       await expect(allow).toBeDisabled();
       r.reviewGated = true;
       await shot("review-gated");
-
-      await dialog.locator(".decision-pages").press("End");
+      await script.locator(".decision-pages").press("End");
       await expect(allow).toBeEnabled();
+      await allow.scrollIntoViewIfNeeded();
       r.reviewAllowHit = await measure(allow);
       assert.ok(r.reviewAllowHit.hit && r.reviewAllowHit.inView);
       await shot("review-unlocked");
-
       await allow.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
+      await expect(waiting(p)).toHaveCount(0);
       assert.equal(r.wakes, 2);
       assert.equal(interactions.snapshot().length, 0);
       r.cleared = true;
     },
   );
 
-  // 3. WorkBar (WorkNeeds on Routines page) - TaskReviewCard (keepDraft + Request changes + fail/retry)
+  // 3. "Needs you" for a task to review: the channel opens the exact task, Main answers it, and a failed send keeps the note
   await runCase(
     () => {
       const now = Date.now();
       let failReview = true;
       return createFullAppSession({
-        id: "workbar-routines-review",
-        hostName: "WorkBar.tsx + TaskReview.tsx (WorkNeeds on Routines)",
+        id: "needs-you-task-review",
+        hostName: "FaceAttention.tsx + ChannelPage.tsx + TaskReview.tsx",
         initialState: {
+          chats: atlasChats(),
+          projects: [ATLAS],
           tasks: [
             {
               id: "t-rev-1",
@@ -589,6 +613,7 @@ try {
               status: "review",
               priority: "normal",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -616,111 +641,49 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Work", exact: true }).click();
-      const launcher = p.locator(".work-needs-row > .frost-launcher").first();
-      await launcher.waitFor();
-      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      r.launcher = await measure(launcher);
-      assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
-      await shot("launcher");
+      await openAtlas(p);
+      const needs = channelNeeds(p);
+      await expect(needs.locator("li")).toHaveCount(1);
+      await shot("channel");
+      await needs.locator("li", { hasText: "Ship telemetry cleanup" }).getByRole("button", { name: "Open", exact: true }).click();
+      await expect(p.locator("aside.task-drawer")).toContainText("Ship telemetry cleanup");
+      await p.keyboard.press("Escape");
+      await expect(p.locator("aside.task-drawer")).toHaveCount(0);
 
-      const trigger = launcher.locator("button.frost-trigger");
-      await trigger.click();
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      r.dialog = (await checkDialog(p, r)).dialog;
-      await dialog.getByRole("button", { name: "Request changes", exact: true }).click();
-      const sendBack = dialog.getByRole("button", { name: "Send back", exact: true });
+      await openBot(p, "Scout");
+      const row = await openWait(p, "Ship telemetry cleanup");
+      r.launcher = await measure(row.locator(".face-wait-head"));
+      assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
+      await row.getByRole("button", { name: "Request changes", exact: true }).click();
+      const sendBack = row.getByRole("button", { name: "Send back", exact: true });
       await expect(sendBack).toBeDisabled();
-      const ta = dialog.locator("textarea");
+      const ta = row.locator("textarea");
       await ta.fill("Keep the latency histogram metric.");
       await shot("open");
 
-      // Escape closes sheet; TaskReviewCard uses keepDraft so textarea draft must survive!
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await trigger.click();
-      await dialog.waitFor();
+      // The note outlives closing the row.
+      await row.locator(".face-wait-head").click();
+      await expect(ta).toBeHidden();
+      await openWait(p, "Ship telemetry cleanup");
       await expect(ta).toHaveValue("Keep the latency histogram metric.");
       r.retained = "true";
 
+      await sendBack.scrollIntoViewIfNeeded();
       r.action = await measure(sendBack);
-      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44);
+      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44, JSON.stringify(r.action));
       await sendBack.click();
-      // First call fails and surfaces via app error banner; button recovers so retry works
+      // The first call fails and is said in the window's own bar; the button recovers, so a retry works.
       await p.getByText(/Fixture offline/).waitFor();
       await expect(sendBack).toBeEnabled();
+      await expect(ta).toHaveValue("Keep the latency histogram metric.");
       await sendBack.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(launcher).toHaveCount(0);
+      await expect(waiting(p)).toHaveCount(0);
       const reviewCalls = r.calls.filter((c) => c.method === "reviewTask");
       assert.equal(reviewCalls.length, 2);
       assert.deepEqual(reviewCalls[1].args, ["t-rev-1", "changes_requested", "Keep the latency histogram metric."]);
+      await openAtlas(p);
+      await expect(needs).toHaveCount(0);
       r.cleared = true;
-      await shot("done");
-    },
-  );
-
-  // 4. Pages.tsx (HomePage "Needs you" RequestPanel + Open chat)
-  await runCase(
-    () =>
-      createFullAppSession({
-        id: "pages-home",
-        hostName: "Pages.tsx (HomePage Needs you)",
-        startScreen: "carousel",
-        mainChatReject: true,
-      }),
-    async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion, askPermission }) => {
-      await askQuestion(chats[0]);
-      await askPermission(chats[0], makePermissionSpec("Allow local cache check?"));
-      await p.goto("http://localhost/index.html");
-      await pushState();
-      const home = p.locator(".home-page");
-      await home.waitFor();
-      const rowsLoc = home.locator(".need-row");
-      await expect(rowsLoc).toHaveCount(2);
-      const launcher = rowsLoc.first().locator("> .frost-launcher");
-      r.launcher = await measure(launcher);
-      assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
-      assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
-      await shot("launcher");
-
-      // Answer the question row
-      const qRow = rowsLoc.filter({ hasText: "Keep this layout?" });
-      const trigger = qRow.locator("button.frost-trigger");
-      await trigger.click();
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      r.dialog = (await checkDialog(p, r)).dialog;
-      await shot("open");
-
-      const choices = dialog.locator(".ask-option");
-      await choices.first().click();
-      await p.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
-      await expect(trigger).toBeFocused({ timeout: 1500 });
-      r.escapeFocusReturned = true;
-
-      await trigger.click();
-      await dialog.waitFor();
-      r.retained = await choices.first().getAttribute("aria-checked");
-      assert.equal(r.retained, "true");
-      const send = dialog.getByRole("button", { name: /^Send/ });
-      r.action = await measure(send);
-      assert.ok(r.action.hit && r.action.inView && r.action.h >= 44);
-
-      setFailNextRespond(true);
-      await send.click();
-      await p.getByText("Fixture offline", { exact: true }).waitFor();
-      assert.equal(r.wakes, 0);
-      await send.click();
-      await dialog.waitFor({ state: "hidden" });
-      await expect(rowsLoc).toHaveCount(1);
-      assert.equal(r.wakes, 1);
-
-      // Verify Open chat on remaining request navigates into chat
-      await rowsLoc.first().getByRole("button", { name: "Open chat", exact: true }).click();
-      await p.locator(".chat-main").first().waitFor();
-      r.openedChat = true;
-      assert.equal(interactions.snapshot().length, 1);
       await shot("done");
     },
   );
@@ -783,10 +746,7 @@ try {
       ];
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Threads", exact: true }).click();
-      const kid = p.locator("button.cw-kid").first();
-      await kid.waitFor();
-      await kid.click();
+      await openWorker(p, "Audit subagent");
 
       const thread = p.locator(".worker-chat");
       await thread.waitFor();
@@ -872,8 +832,7 @@ try {
       state.childWork = [worker];
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Threads", exact: true }).click();
-      await p.locator("button.cw-kid").first().click();
+      await openWorker(p, "Audit subagent");
       const thread = p.locator(".worker-chat");
       await thread.locator(".composer-glass").waitFor();
       await thread.locator("article.user", { hasText: "Message 14" }).waitFor();
@@ -938,19 +897,20 @@ try {
       ];
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Threads", exact: true }).click();
-      await p.getByRole("button", { name: /Inspector host/ }).first().click();
+      await goTo(p, "Inspector host");
       await p.locator(".chat-main").first().waitFor();
       // Request was already known when switching to this chat, so no auto-open!
       assert.equal(await p.locator("dialog.frost-sheet[open]").count(), 0);
       await p.locator('.chathead-tools').getByRole("button", {name: "Chat options"}).click();
       await p.getByRole("menuitem", {name: "Agents", exact: true}).click();
-      const workerBtn = p.locator(".side-pane button").filter({ hasText: "Diagnostic worker" }).first();
+      const workerBtn = p.locator(".work-pane button").filter({ hasText: "Diagnostic worker" }).first();
       await workerBtn.waitFor();
       await workerBtn.click();
 
       const compact = p.locator("section.cw-thread.compact");
       await compact.waitFor();
+      // The worker's own record arrives a moment after its page and moves the request down.
+      await compact.locator("li.cw-ev.task").waitFor();
       const launcher = compact.locator("li.cw-ev.request .frost-launcher").first();
       await launcher.waitFor();
       r.launcher = await measure(launcher);
@@ -1048,7 +1008,7 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Tasks", exact: true }).click();
+      await goTo(p, "Tasks");
       await p.getByRole("button", { name: /Add offline launcher proofs/ }).first().click();
 
       const drawer = p.locator("aside.task-drawer");
@@ -1194,7 +1154,7 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Tasks", exact: true }).click();
+      await goTo(p, "Tasks");
       await p.getByRole("button", { name: /Polish keyboard traps/ }).first().click();
 
       const drawer = p.locator("aside.task-drawer");
@@ -1278,6 +1238,8 @@ try {
         id: "tasks-board-and-inbox",
         hostName: "Tasks.tsx (Board TaskReviewCard + Inbox RequestPanel & TaskReviewCard)",
         initialState: {
+          chats: atlasChats(),
+          projects: [ATLAS],
           tasks: [
             {
               id: "t-board-1",
@@ -1286,6 +1248,7 @@ try {
               status: "review",
               priority: "normal",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -1300,6 +1263,7 @@ try {
               status: "review",
               priority: "high",
               botId: "one",
+              projectId: "p1",
               assignee: { kind: "bot", id: "one" },
               reviewers: [{ kind: "person", id: "owner" }],
               reviewRule: "all",
@@ -1322,10 +1286,13 @@ try {
       });
     },
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion }) => {
-      await askQuestion(chats[0]);
+      await askQuestion(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      await p.getByRole("button", { name: "Tasks", exact: true }).click();
+      // A bot's own tasks have no Inbox: what waits is on the bot. A channel's tasks do.
+      await openAtlas(p);
+      await p.getByRole("tab", { name: "Work", exact: true }).click();
+      await p.getByRole("button", { name: "Open in Tasks board", exact: true }).click();
 
       // Board tab: TaskReviewCard on t-board-1
       const boardCard = p.locator("article.task-tile").filter({ hasText: "Board review item" });
@@ -1380,7 +1347,11 @@ try {
   );
 
   await runCase(
-    () => createFullAppSession({ id: "inbox-notice", hostName: "Inbox.tsx (notice and approval)" }),
+    () => createFullAppSession({
+      id: "attention-notice",
+      hostName: "FaceAttention.tsx (notice and approval)",
+      initialState: { chats: [makeBaseChat(), makeBaseChat("thread-1")] },
+    }),
     async ({ p, r, state, chats, shot, pushState }) => {
       const notice = { surfaceId: "report", createdAt: Date.now(), dataModel: {}, components: [
         { id: "root", component: "ActionRow", title: "Report ready", actions: [
@@ -1392,49 +1363,53 @@ try {
         { id: "root", component: "ApprovalCard", title: "Publish?", approveAction: { event: { name: "publish" } } },
       ] };
       const deliver = async (...surfaces) => {
-        state.chats = withInboxActions(chats, [{ id: "run", chatId: chats[0].id, status: "Working", a2uiSurfaces: surfaces }]);
+        state.chats = withInboxActions(chats, [{ id: "run", chatId: chats[1].id, status: "Working", a2uiSurfaces: surfaces }]);
         await pushState();
       };
+      const list = p.locator(".messages-wrap > .face-attention");
+      const band = p.locator(".face-band");
       await p.goto("http://localhost/index.html");
-      const inbox = p.getByRole("region", { name: "Inbox", exact: true });
-      await inbox.waitFor();
-      const queue = inbox.locator('section[aria-label="Needs you"]');
-      const respond = inbox.getByRole("button", { name: "Respond", exact: true });
+      await goHome(p);
       await deliver(notice);
-      await expect(queue).toHaveCount(0);
-      await expect(respond).toHaveCount(0);
+      await expect(band).toHaveAccessibleName("Scout, Planner, Free");
+      await openBot(p, "Scout");
+      await expect(list).toHaveCount(0);
+      await goHome(p);
       await deliver(notice, approval);
-      await expect(respond).toBeVisible();
-      await expect(queue).toContainText("Approvals");
-      await expect(queue.locator(".brief-act")).toHaveText("Review");
-      await expect(queue).not.toContainText("Chat cards");
+      await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
+      await openBot(p, "Scout");
+      await expect(list.locator(".face-wait")).toHaveCount(1);
+      await expect(list.locator('.face-wait[data-group="decision"] .face-wait-head')).toBeVisible();
+      await expect(list).toContainText("Review a decision");
+      await expect(list).not.toContainText("Report ready");
       await shot("approval");
       await deliver(notice, { ...approval, acted: { "review:root:approve:publish:0": {} } });
-      await expect(queue).toHaveCount(0);
-      await expect(respond).toHaveCount(0);
+      await expect(list).toHaveCount(0);
       await shot("notice-only");
+      await goHome(p);
+      await expect(band).toHaveAccessibleName("Scout, Planner, Free");
       assert.equal(r.wakes, 0);
       r.cleared = true;
     },
   );
 
-  // 10. Inbox.tsx (Needs you FrostSheet multi-item queue: question + scroll-gated review + task review + workflow approval)
+  // 10. FaceAttention.tsx (Main's list: question + scroll-gated review + task review + workflow approval)
   await runCase(
     () => {
       const now = Date.now();
       const { wf, run } = makeWorkflowFixture(now);
       return createFullAppSession({
-        id: "inbox-queue",
-        hostName: "Inbox.tsx (FrostSheet Needs you queue)",
+        id: "attention-queue",
+        hostName: "FaceAttention.tsx (Main's list of what waits)",
         initialState: {
-          settings: { sidebar: { hidden: ["Tasks"] } },
+          chats: [makeBaseChat(), makeBaseChat("thread-1")],
           workflows: [wf],
           workflowRuns: [{ ...run, hostName: "Studio" }],
           tasks: [
             {
-              id: "t-inb-1",
-              title: "Inbox queued review",
-              body: "Review from Inbox queue.",
+              id: "t-att-1",
+              title: "Queued review",
+              body: "Review from Main.",
               status: "review",
               priority: "normal",
               botId: "one",
@@ -1469,81 +1444,72 @@ try {
       });
     },
     async ({ p, r, chats, interactions, shot, pushState, askQuestion, askReview }) => {
-      await askQuestion(chats[0]);
-      await askReview(chats[0]);
+      await askQuestion(chats[1]);
+      await askReview(chats[1]);
       await p.goto("http://localhost/index.html");
       await pushState();
-      const queue = p.locator('section.inbox-queue[aria-label="Needs you"]');
-      await queue.waitFor();
+      await goHome(p);
+      const band = p.locator(".face-band");
+      await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
+      await openBot(p, "Scout");
+      const list = p.locator(".messages-wrap > .face-attention");
+      await expect(list.locator(".face-wait")).toHaveCount(3);
+      await list.getByRole("button", { name: "Show 1 more", exact: true }).click();
+      await expect(list.locator(".face-wait")).toHaveCount(4);
+      r.launcher = await measure(list.locator(".face-wait-head").first());
+      assert.ok(r.launcher.hit && r.launcher.inView);
       await shot("start");
-
-      // Only the Inbox count changes. The same pending decisions still belong to Work.
-      const inboxButton = p.locator("button.team-inbox");
-      await expect(inboxButton.locator(".count-badge")).toHaveText("4");
-      await expect(queue.locator(".brief-decision").filter({ hasText: "Approve release push" })).toContainText("Release Gate · Studio");
-      await queue.getByRole("button", { name: "Select", exact: true }).click();
-      await p.getByRole("button", { name: "Select all", exact: true }).click();
-      await p.getByRole("button", { name: "Dismiss 4", exact: true }).click();
-      await expect(inboxButton.locator(".count-badge")).toHaveCount(0);
-      await p.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "All", exact: true }).click();
-      await expect(p.getByText("4 need you", { exact: true })).toBeVisible();
-      await p.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Work", exact: true }).click();
-      await expect(p.locator('.side-list[aria-label="Work"] .count-badge.waiting, .work-tabs .count-badge.waiting')).toHaveText("1");
-      await expect(inboxButton.locator(".count-badge")).toHaveCount(0);
+      // Listing them answers nothing.
       assert.equal(interactions.snapshot().length, 2);
       assert.equal(r.wakes, 0);
-      await inboxButton.click();
-      await p.getByRole("button", { name: "Restore dismissed (4)", exact: true }).click();
-      await expect(inboxButton.locator(".count-badge")).toHaveText("4");
 
-      const startBtn = queue.getByRole("button", { name: "Respond", exact: true }).first();
-      r.launcher = await measure(startBtn);
-      assert.ok(r.launcher.hit && r.launcher.inView);
-      await startBtn.click();
+      const openRow = async (title) => {
+        const row = list.locator(".face-wait", { has: p.locator(".face-wait-head strong", { hasText: title }) });
+        const head = row.locator(".face-wait-head");
+        if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await shot(`step-${4 - (await list.locator(".face-wait").count()) + 1}`);
+        return row;
+      };
 
-      const dialog = p.locator("dialog.frost-sheet[open]");
-      r.dialog = (await checkDialog(p, r)).dialog;
-      r.stepsCompleted = [];
+      const flow = await openRow("Approve release push");
+      await expect(flow).toContainText("Release Gate · Studio");
+      await flow.getByLabel("Decision note").fill("Ship it.");
+      await flow.getByRole("button", { name: "Approve", exact: true }).click();
+      await expect(flow).toHaveCount(0);
+      assert.deepEqual(r.calls.at(-1), { method: "workflowRespondApproval", args: ["wfrun-1", "n2", "approved", "Ship it."] });
 
-      for (let step = 0; step < 4; step++) {
-        await dialog.waitFor();
-        const text = await dialog.innerText();
-        await shot(`step-${step + 1}`);
-        if (text.includes("Keep this layout?")) {
-          await dialog.locator(".ask-option").first().click();
-          await dialog.getByRole("button", { name: /^Send/ }).click();
-          r.stepsCompleted.push("question");
-        } else if (text.includes("Review full script")) {
-          const allow = dialog.getByRole("button", { name: "Allow once", exact: true });
-          await expect(allow).toBeDisabled();
-          await dialog.locator(".decision-pages").press("End");
-          await expect(allow).toBeEnabled();
-          await allow.click();
-          r.stepsCompleted.push("review-approval");
-        } else if (text.includes("Inbox queued review")) {
-          await dialog.getByRole("button", { name: "Approve", exact: true }).click();
-          r.stepsCompleted.push("task-review");
-        } else if (text.includes("Approve release push")) {
-          await expect(dialog).toContainText("Release Gate · Studio");
-          await dialog.locator("textarea").fill("Ship it.");
-          await dialog.getByRole("button", { name: "Approve", exact: true }).click();
-          r.stepsCompleted.push("workflow-approval");
-        } else {
-          throw Error("Unexpected inbox step: " + text.slice(0, 120));
-        }
-        await p.waitForTimeout(120);
-      }
+      const review = await openRow("Queued review");
+      await review.getByRole("button", { name: "Approve", exact: true }).click();
+      await expect(review).toHaveCount(0);
+      assert.deepEqual(r.calls.at(-1), { method: "reviewTask", args: ["t-att-1", "approved", undefined] });
+      assert.equal(r.wakes, 0);
 
-      await dialog.waitFor({ state: "hidden" });
-      await expect(queue).toHaveCount(0);
-      assert.equal(r.stepsCompleted.length, 4);
+      const question = await openRow("Keep this layout?");
+      await question.locator(".ask-option").first().click();
+      await question.getByRole("button", { name: /^Send/ }).click();
+      await expect(question).toHaveCount(0);
+      assert.equal(r.wakes, 1);
+      assert.equal(r.answer.answer, "Yes");
+
+      const script = await openRow("Review full script");
+      const allow = script.getByRole("button", { name: "Allow once", exact: true });
+      await expect(allow).toBeDisabled();
+      await script.locator(".decision-pages").press("End");
+      await expect(allow).toBeEnabled();
+      await allow.click();
+      await expect(list).toHaveCount(0);
+      assert.equal(r.answer.action, "approve");
+
+      await goHome(p);
+      await expect(band).toHaveAccessibleName("Scout, Planner, Free");
       assert.equal(r.wakes, 2);
       assert.equal(interactions.snapshot().length, 0);
       r.cleared = true;
     },
   );
 
-  // 11. WorkflowInspector.tsx (Pending approval FrostCard in Workflows Runs tab)
+  // 11. WorkflowInspector.tsx (Pending approval FrostCard in a flow's Runs)
   await runCase(
     () => {
       const now = Date.now();
@@ -1575,9 +1541,8 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Work", exact: true }).click();
-      await p.getByRole("button", { name: /^Workflows/ }).first().click();
-      await p.getByRole("tab", { name: /^Runs/ }).click();
+      await openPlace(p, "Flows");
+      await p.locator(".flow-open", { hasText: "Release Gate" }).click();
 
       const launcher = p.locator(".wf-inspector .frost-launcher").first();
       await launcher.waitFor();
@@ -1632,6 +1597,8 @@ try {
         id: "app-host-request",
         hostName: "app.tsx (NodeHost / hostRequests top banner)",
         initialState: {
+          // With a bot on Home, the request is listed in that bot's Main instead of the bar.
+          bots: [{ ...makeBot(), hidden: true }],
           projects: [{ id: "p1", name: "Atlas", description: "Core", todos: [] }],
           _extraRequests: [
             {
@@ -1677,13 +1644,20 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Projects", exact: true }).click();
-      // First launcher in main (outside .work-needs-row) is app.tsx's hostRequests banner
-      const bannerLauncher = p.locator("main > div > .frost-launcher").first();
+      await openPlace(p, "Channels");
+      // app.tsx's hostRequests bar, above the page
+      const bannerLauncher = p.locator("main > .shell-request .frost-launcher").first();
       await bannerLauncher.waitFor();
       r.launcher = await measure(bannerLauncher);
       assert.ok(r.launcher.hit && r.launcher.inView && r.launcher.overflow <= 1);
       await shot("launcher");
+
+      // No bot carries it, so it is put aside from the bar itself, and Undo brings it back unanswered.
+      const bar = p.locator("main > .shell-request");
+      await bar.getByRole("button", { name: "Dismiss this request for today" }).click();
+      await expect(bannerLauncher).toHaveCount(0);
+      await bar.getByRole("button", { name: "Undo", exact: true }).click();
+      await bannerLauncher.waitFor();
 
       await bannerLauncher.locator("button.frost-trigger").click();
       const dialog = p.locator("dialog.frost-sheet[open]");
@@ -1704,7 +1678,7 @@ try {
     },
   );
 
-  // 13. desk/StudioReview.tsx (Review task button + FrostSheet in ChatView studio titlebar)
+  // 13. desk/StudioReview.tsx (Review task button + FrostSheet in ChatView header)
   await runCase(
     () => {
       const now = Date.now();
@@ -1730,7 +1704,7 @@ try {
       });
       return createFullAppSession({
         id: "studio-review",
-        hostName: "desk/StudioReview.tsx (ChatView studio titlebar FrostSheet)",
+        hostName: "desk/StudioReview.tsx (ChatView header FrostSheet)",
         initialState: {
           chats: [chat],
           tasks: [
@@ -1765,9 +1739,9 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Threads", exact: true }).click();
-      await p.getByRole("button", { name: /Studio draft/ }).first().click();
-      await p.locator(".chathead button").filter({ hasText: "Studio" }).click();
+      await goTo(p, "Studio draft");
+      // With work open beside it, the chat is at its narrowest and the button must still be free.
+      await openWork(p, "Artifacts");
 
       const reviewBtn = p.locator("button.studio-review-button");
       await reviewBtn.waitFor();
@@ -1857,6 +1831,11 @@ try {
             if (card) card.status = "connected";
             return { state, result: { card: cardId, app: "GitHub", status: "connected", url: "https://example.invalid/oauth" } };
           },
+          "composio.cardDismiss": async ([chatId, cardId], state) => {
+            const card = state.runs.find((x) => x.chatId === chatId).connects.find((c) => c.id === cardId);
+            Object.assign(card, { status: "dismissed", note: "Dismissed" });
+            return { state, result: { card: cardId, app: "github", status: "unavailable", closed: "dismissed" } };
+          },
           openLink: async ([url]) => ({ result: { opened: url } }),
           "chat.cardAction": async ([chatId, cardId, action], state) => {
             const c = state.chats.find((x) => x.id === chatId);
@@ -1872,11 +1851,10 @@ try {
     },
     async ({ p, r, shot }) => {
       await p.goto("http://localhost/index.html");
-      await p.getByRole("button", { name: "Threads", exact: true }).click();
-      await p.getByRole("button", { name: /Card hosts/ }).first().click();
+      await goTo(p, "Card hosts");
       await p.locator(".chat-main").first().waitFor();
 
-      // 14a: ConnectCard FrostCard launcher + fail/retry + openLink + transitions to inline Connected card
+      // 14a: ConnectCard FrostCard launcher + failure + Not now + connect after all + transitions to inline Connected card
       const connLauncher = p.locator(".frost-launcher").filter({ hasText: "Connect GitHub" });
       await expect(p.getByText('Fixture count',{exact:true})).toHaveCount(1);
       await expect(p.getByText('Legacy projection only',{exact:true})).toHaveCount(0);
@@ -1886,12 +1864,22 @@ try {
       const dialog = p.locator("dialog.frost-sheet[open]");
       r.connectDialog = (await checkDialog(p, r)).dialog;
       await shot("connect-open");
+      await expect(dialog.locator(".connect-card")).toHaveCSS("border-top-width", "0px");
+      await expect(dialog.locator(".connect-card")).toHaveCSS("box-shadow", "none");
       const connBtn = dialog.getByRole("button", { name: "Connect", exact: true });
       await connBtn.click();
       await dialog.getByText(/Fixture offline/).waitFor();
-      await connBtn.click();
+      await dialog.getByRole("button", { name: "Not now", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await expect(connLauncher).toHaveCount(0);
+      const closed = p.locator(".connect-closed");
+      await expect(closed.getByRole("status")).toHaveText("GitHub Dismissed");
+      await expect(closed.getByRole("button")).toHaveCount(1);
+      await shot("connect-dismissed");
+      assert.deepEqual(r.calls.find((c) => c.method === "composio.cardDismiss")?.args, ["cards-chat", "conn-1"]);
+      r.connectDismissed = true;
+      await closed.getByRole("button", { name: "Connect after all", exact: true }).click();
+      await expect(closed).toHaveCount(0);
       await p.locator(".connect-card .a2ui-badge").getByText("Connected", { exact: true }).waitFor();
       r.connectResolved = true;
 
@@ -2036,7 +2024,7 @@ try {
   const { wf: compactWf, run: compactWfRun } = makeWorkflowFixture(now);
 
   const makeCompactState = (extra = {}) => ({
-    settings: { ...defaultSettings, onboarded: true },
+    settings: { ...defaultSettings, onboarded: true, aiSharing: "allow" },
     bots: [makeBot()],
     chats: [baseChat],
     requests: [baseReq],
@@ -2056,22 +2044,6 @@ try {
   });
 
   const compactSpecs = [
-    {
-      id: "compact-workbar",
-      host: "workbar",
-      hostName: "WorkBar.tsx (360x640 dark 1.35x)",
-      spec: { host: "workbar", state: makeCompactState({ tasks: [baseReviewTask] }) },
-      triggerSel: ".work-needs-row > .frost-launcher button.frost-trigger",
-      actionSel: "dialog.frost-sheet[open] .ask-option",
-    },
-    {
-      id: "compact-pages-home",
-      host: "pages-home",
-      hostName: "Pages.tsx HomePage (360x640 dark 1.35x)",
-      spec: { host: "pages-home", now, state: makeCompactState() },
-      triggerSel: ".need-row > .frost-launcher button.frost-trigger",
-      actionSel: "dialog.frost-sheet[open] .ask-option",
-    },
     {
       id: "compact-childwork",
       host: "childwork",
@@ -2126,6 +2098,68 @@ try {
       actionSel: 'dialog.frost-sheet[open] button:has-text("Connect")',
     },
   ];
+
+  // Main's list answers in its row, with no dialog, so it has a case of its own.
+  {
+    const r = { id: "compact-face-attention", host: "FaceAttention.tsx (360x640 dark 1.35x)", mode: "compact-dark-135", errors: [], screenshots: [] };
+    rows.push(r);
+    const errBefore = compactErrors.length;
+    const answers = () => compactCalls.filter((c) => c.method === "respond");
+    const fits = async (loc, what) => {
+      await loc.scrollIntoViewIfNeeded();
+      const m = await measure(loc);
+      assert.ok(m.hit && m.inView && m.h >= 44 && m.overflow <= 1, `${what}: ${JSON.stringify(m)}`);
+      return m;
+    };
+    try {
+      await compactPage.evaluate((s) => window.mountAlt(s), { host: "face-attention", state: makeCompactState({ tasks: [baseReviewTask] }) });
+      const list = compactPage.locator(".face-attention");
+      const row = list.locator(".face-wait", { hasText: baseReq.title });
+      const head = row.locator(".face-wait-head");
+      await head.waitFor();
+      r.trigger = await fits(head, "row");
+      if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+      await expect(head).toHaveAttribute("aria-expanded", "true");
+      await compactPage.screenshot({ path: `${out}/${r.id}-open.png` });
+      r.screenshots.push(`${r.id}-open.png`);
+
+      // Put aside and brought back: nothing is answered.
+      const dismiss = row.getByRole("button", { name: `Dismiss ${baseReq.title} for today` });
+      r.dismiss = await fits(dismiss, "Dismiss");
+      await dismiss.click();
+      await expect(row).toHaveCount(0);
+      const undo = list.getByRole("button", { name: "Undo", exact: true });
+      r.undo = await fits(undo, "Undo");
+      await compactPage.screenshot({ path: `${out}/${r.id}-dismissed.png` });
+      r.screenshots.push(`${r.id}-dismissed.png`);
+      await undo.click();
+      await expect(row).toHaveCount(1);
+      assert.equal(answers().length, 0);
+
+      if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+      const option = row.locator(".ask-option").first();
+      await fits(option, "option");
+      await option.click();
+      const send = row.getByRole("button", { name: /^Send/ });
+      r.action = await fits(send, "Send");
+      r.listOverflow = await list.evaluate((el) => el.scrollWidth - el.clientWidth);
+      r.pageOverflow = await compactPage.evaluate(() => Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth));
+      assert.ok(r.listOverflow <= 1 && r.pageOverflow <= 1, `overflow: list ${r.listOverflow}, page ${r.pageOverflow}`);
+      await send.click();
+      await expect.poll(() => answers().length).toBe(1);
+      assert.equal(answers()[0].args[0], baseReq.id);
+      r.errors = compactErrors.slice(errBefore);
+    } catch (e) {
+      r.errors = compactErrors.slice(errBefore);
+      r.failure = (e instanceof Error ? e.message : String(e)).slice(0, 420);
+      console.error("FAIL", r.id, r.failure, r.errors);
+      try {
+        await compactPage.screenshot({ path: `${out}/${r.id}-error.png` });
+      } catch {}
+    } finally {
+      saveResults();
+    }
+  }
 
   for (const item of compactSpecs) {
     const r = { id: item.id, host: item.hostName, mode: "compact-dark-135", errors: [], screenshots: [] };

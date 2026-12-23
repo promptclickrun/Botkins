@@ -9,7 +9,7 @@ import { homeAccess, homeV2Available } from "@/device/home";
 import { remindersAvailable } from "@/device/reminders";
 import { APPLE_ACCESS, HOME_V2, isAppleSource, levelsOf, SOURCES } from "@/device/tools";
 import type { DeviceLevel, DeviceSource } from "@/link/types";
-import { appChoice, onAIChoiceChange } from "@/state/aiChoice";
+import { useAIChoice } from "@/state/aiChoice";
 import { setSourceLevel } from "@/state/devicePrefs";
 import { useHostCapability, useHostMember, usePart } from "@/state/hooks";
 import { ALARM_CAPABILITY } from "../../../link-host/phone-alarms.mjs";
@@ -48,21 +48,9 @@ export async function grantSource(source: DeviceSource, level: On, options?: { h
   return { access, saved: true };
 }
 
-/** Whether AI sharing is allowed on this phone. Reminders and Apple Home reach bots only with it. Undefined while unknown. */
+/** Whether AI sharing is allowed on this phone: no source reaches a bot without it. Undefined while unknown. */
 export function useAIAllowed(): boolean | undefined {
-  const [allowed, setAllowed] = useState<boolean | undefined>(Platform.OS === "ios" ? undefined : true);
-  useEffect(() => {
-    if (Platform.OS !== "ios") return;
-    let live = true;
-    const read = () => void appChoice().then((value) => live && setAllowed(value === "allow"), () => live && setAllowed(false));
-    read();
-    const off = onAIChoiceChange(read);
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  return allowed;
+  return useAIChoice(({ status }) => (status === "reading" ? undefined : status === "allow"));
 }
 
 /**

@@ -1,40 +1,30 @@
-// Project subpages for the Coordinator ("project-coordinator-v1", the computer's src/ProjectCoordinator.tsx):
+// Channel subpages for the Lead, a project's Coordinator ("project-coordinator-v1", the computer's src/ProjectCoordinator.tsx):
 // the bot that wears the role, with its model and thinking (`/projects/[id]/coordinator`), and the project's Brief,
 // read and edited (`/projects/[id]/brief`). Both are the owner's, as on the computer.
 import { MenuView } from "@react-native-menu/menu";
-import { router, Stack, useLocalSearchParams, usePreventRemove } from "expo-router";
-import { Check, FileText, Sparkles } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { Alert, View } from "react-native";
+import { router } from "expo-router";
+import { Check, Sparkles } from "lucide-react-native";
+import { useState } from "react";
+import { View } from "react-native";
 import { canUseProject } from "@/features/bots/projectAccess";
+import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
+import { ChannelBrief } from "@/features/channels/ChannelGoals";
+import { useChannelHost } from "@/features/channels/data";
 import type { Project } from "@/link/types";
 import { useBots, useCapability, useMember, useModelsFor, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { useApp } from "@/state/store";
-import { BotAvatar, EmptyState, Field, Group, Label, Loading, Markdown, Page, Row, space, T, useTheme } from "@/ui";
-import { BarButton } from "./ProjectPage";
+import { BotAvatar, EmptyState, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { CoordinatorRoutingSection } from "./DecisionRouting";
 import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
 import { findPipeline, SOFTWARE_AUTONOMOUS_PIPELINE_ID, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
 import { PipelineChips } from "@/features/work/TaskPipeline";
 import { useWorkflows } from "@/state/hooks";
 
-function useProject() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const project = useApp((state) => state.parts.projects?.find((item) => item.id === id));
-  const synced = useApp((state) => state.synced);
-  return { project, synced };
-}
-
-function Gone({ synced }: { synced: boolean }) {
-  return <Page>{synced ? <EmptyState title="This project is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
-}
-
-function Unavailable({ title }: { title: string }) {
+function Unavailable({ project, title }: { project: Project; title: string }) {
   return (
-    <Page title={title}>
-      <EmptyState icon={Sparkles} title="Not available here" text="The project coordinator is the owner's, on a computer that has it." action="Go back" onAction={() => router.back()} />
-    </Page>
+    <ChannelFrame project={project} title={title}>
+      <EmptyState icon={Sparkles} title="Not available here" text="This is the owner's, on a computer that has it." action="Go back" onAction={() => router.back()} />
+    </ChannelFrame>
   );
 }
 
@@ -56,12 +46,12 @@ export function CoordinatorContent({ project }: { project: Project }) {
   const available = models.filter((m) => m.available);
   const check = <Check size={18} color={colors.accentText} strokeWidth={2.6} />;
   return (
-    <Page title="Coordinator" caption={coordinatorSummary(current, (id) => bots.find((b) => b.id === id)?.name, (id) => models.find((m) => m.id === id)?.name ?? id)}>
+    <ChannelFrame project={project} title="Lead" caption={coordinatorSummary(current, (id) => bots.find((b) => b.id === id)?.name, (id) => models.find((m) => m.id === id)?.name ?? id)}>
       <View style={{ gap: space.lg }}>
         <View>
-          <Label>Who coordinates</Label>
+          <Label>Who leads</Label>
           <Group inset={space.lg + 32 + space.md}>
-            <Row title="None" subtitle="You pick the agent for each message" trailing={!current ? check : undefined} disabled={busy} onPress={() => void save(null)} />
+            <Row title="None" subtitle="You pick the bot for each message" trailing={!current ? check : undefined} disabled={busy} onPress={() => void save(null)} />
             {bots.map((bot) => (
               <Row
                 key={bot.id}
@@ -107,10 +97,10 @@ export function CoordinatorContent({ project }: { project: Project }) {
         {current && <CoordinatorRoutingSection project={project} current={current} save={save} busy={busy} />}
         <ProjectPipelineSection project={project} />
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          The coordinator answers in the project chat when you pick no other agent. It starts threads, files tasks, keeps the Brief, and reports back. It asks you before anything that can't be undone, such as a merge or a push.
+          The Lead answers in the channel when you pick no other bot. It starts threads, files tasks, keeps the Brief and reports back. It asks you before anything that can't be undone, such as a merge or a push.
         </T>
       </View>
-    </Page>
+    </ChannelFrame>
   );
 }
 
@@ -163,83 +153,25 @@ function ProjectPipelineSection({ project }: { project: Project }) {
   );
 }
 
-export function BriefContent({ project }: { project: Project }) {
-  const bots = useBots();
-  const brief = project.brief;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(brief?.text ?? "");
-  const [busy, setBusy] = useState(false);
-  // A coordinator's brief_update shows at once, unless the person is editing.
-  useEffect(() => {
-    if (!editing) setDraft(brief?.text ?? "");
-  }, [brief?.text, brief?.updatedAt, editing]);
-  const dirty = editing && draft !== (brief?.text ?? "");
-  usePreventRemove(dirty, ({ repeat }) =>
-    Alert.alert("Discard your changes?", undefined, [
-      { text: "Keep editing", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: repeat },
-    ]),
-  );
-  const save = async () => {
-    setBusy(true);
-    const saved = await attempt(api.setProjectBrief(project.id, draft), "Saved the Brief");
-    setBusy(false);
-    if (saved) setEditing(false);
-  };
-  const coordinator = project.coordinator && bots.find((b) => b.id === project.coordinator!.botId);
-  const byline = briefByline(brief, (id) => bots.find((b) => b.id === id)?.name);
-  return (
-    <Page title="Brief" caption={editing ? undefined : byline || undefined} keyboard={editing}>
-      <Stack.Screen
-        options={{
-          headerRight: () =>
-            editing ? (
-              <BarButton title={busy ? "Saving…" : "Save"} onPress={() => void save()} />
-            ) : (
-              <BarButton title="Edit" onPress={() => setEditing(true)} />
-            ),
-          headerLeft: editing
-            ? () => (
-                <BarButton
-                  title="Cancel"
-                  onPress={() => {
-                    setEditing(false);
-                    setDraft(brief?.text ?? "");
-                  }}
-                />
-              )
-            : undefined,
-        }}
-      />
-      {editing ? (
-        <Field area mono autoFocus accessibilityLabel="Brief" placeholder={"# Goals\n\n# Decisions\n\n# Conventions"} value={draft} onChangeText={setDraft} maxLength={20000} containerStyle={{ minHeight: 320 }} />
-      ) : brief?.text ? (
-        <Markdown text={brief.text} />
-      ) : (
-        <EmptyState
-          icon={FileText}
-          title="No Brief yet"
-          text={coordinator ? coordinator.name + " keeps the goals, decisions and conventions here as the work goes." : "Write down the goals, decisions and conventions every agent should know."}
-          action="Write the Brief"
-          onAction={() => setEditing(true)}
-        />
-      )}
-    </Page>
-  );
-}
-
 export function ProjectCoordinatorPage() {
-  const { project, synced } = useProject();
-  const on = useCapability("project-coordinator-v1") && !useMember();
-  if (!project) return <Gone synced={synced} />;
-  if (!on) return <Unavailable title="Coordinator" />;
-  return <CoordinatorContent project={project} />;
+  const on = useCapability("project-coordinator-v1");
+  const member = useMember();
+  return <ChannelRoute title="Lead">{(project) => on && !member ? <CoordinatorContent project={project} /> : <Unavailable project={project} title="Lead" />}</ChannelRoute>;
 }
 
 export function ProjectBriefPage() {
-  const { project, synced } = useProject();
-  const on = useCapability("project-coordinator-v1") && !useMember();
-  if (!project) return <Gone synced={synced} />;
-  if (!on) return <Unavailable title="Brief" />;
-  return <BriefContent project={project} />;
+  const member = useMember();
+  return <ChannelRoute title="Brief">{(project) => member ? <Unavailable project={project} title="Brief" /> : <BriefContent project={project} />}</ChannelRoute>;
+}
+
+function BriefContent({ project }: { project: Project }) {
+  const bots = useBots();
+  const { shared } = useChannelHost(project.id);
+  const kept = useCapability("project-coordinator-v1");
+  if (!shared && !kept) return <Unavailable project={project} title="Brief" />;
+  return (
+    <ChannelFrame project={project} title="Brief">
+      <ChannelBrief project={project} shared={shared} line={briefByline(project.brief, (id) => bots.find((bot) => bot.id === id)?.name)} />
+    </ChannelFrame>
+  );
 }

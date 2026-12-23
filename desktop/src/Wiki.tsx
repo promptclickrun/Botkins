@@ -645,7 +645,7 @@ export default function Wiki({
   if (query.trim())
     main = <SearchResults query={query.trim()} results={results} open={(p) => void go({ kind: "page", path: p })} tree={tree} />;
   else if (!tree)
-    main = treeError ? <Problem text={treeError} retry={loadTree} /> : <div className="page"><p className="group-foot">Loading the wiki…</p></div>;
+    main = treeError ? <Problem text={treeError} retry={loadTree} /> : <div className="page face-parts"><p className="group-foot">Loading the wiki…</p></div>;
   else if (view.kind === "home")
     main = (
       <Home
@@ -672,7 +672,7 @@ export default function Wiki({
       />
     );
   else if (pageError) main = <Problem text={pageError} retry={() => void go(view)} home={() => void go({ kind: "home" })} />;
-  else if (!page) main = <div className="page narrow"><p className="group-foot">Opening the page…</p></div>;
+  else if (!page) main = <div className="page face-parts narrow"><p className="group-foot">Opening the page…</p></div>;
   else {
     // The page's own first heading reads as the page title, with a quiet line under it saying when it
     // changed and where it lives. The heading stays inside the article so it is still the page's h1.
@@ -1109,8 +1109,10 @@ function Home({
   const missing = projects.length;
   const names = projects.map((r) => r.name);
   const bot = state.bots[0]?.name ?? "your bot";
+  const all = sections(tree);
+  const filled = all.filter((folder) => pagesIn(tree, folder).length);
   return (
-    <div className="page wiki-home">
+    <div className="page face-parts wiki-home">
       <div className="page-head wiki-home-head">
         <div className="page-heading">
           <h1 className="page-title">Wiki</h1>
@@ -1135,7 +1137,7 @@ function Home({
             </span>
             <span className="row-main">
               <strong className="row-title">
-                {plural(projects.length, "project")} {missing === 1 ? "has" : "have"} no page yet
+                {plural(projects.length, "channel")} {missing === 1 ? "has" : "have"} no page yet
               </strong>
               <small className="row-sub">
                 {names.length > 3 ? names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more" : names.join(", ")}
@@ -1171,14 +1173,14 @@ function Home({
           <p className="group-foot">No pages yet. Create one, or ask {bot} to write down what it learns.</p>
         )}
       </section>
-      {/* Each section is a label over a card of its newest pages; the label opens the whole section. */}
-      <section className="page-section" aria-labelledby="wiki-sections-title">
+      {/* Each section with pages is a label over its newest ones; the label opens the whole section. The menu beside the page has the empty ones. */}
+      {(filled.length > 0 || !all.length) && <section className="page-section" aria-labelledby="wiki-sections-title">
         <h2 className="sr-only" id="wiki-sections-title">
           Sections
         </h2>
-        {sections(tree).length ? (
+        {filled.length ? (
           <ul className="wiki-section-grid">
-            {sections(tree).map((folder) => {
+            {filled.map((folder) => {
               const all = pagesIn(tree, folder);
               const n = all.length;
               const shown = [...all].sort(newest).slice(0, 4);
@@ -1187,7 +1189,7 @@ function Home({
                   <div className="group-label">
                     <button type="button" className="wiki-section-card" onClick={() => openSection(folder)}>
                       <span className="wiki-section-name">{humanize(folder)}</span>
-                      <small className="wiki-section-count">{n ? plural(n, "page") : "No pages yet"}</small>
+                      <small className="wiki-section-count">{plural(n, "page")}</small>
                     </button>
                   </div>
                   <div className="group">
@@ -1202,15 +1204,6 @@ function Home({
                         <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
                       </button>
                     )}
-                    {!n && (
-                      <button type="button" className="group-row wiki-more-row" onClick={() => newPage(folder)}>
-                        <SectionIcon folder={folder} />
-                        <span className="row-main">
-                          <span className="row-sub">Nothing here yet. Add the first page.</span>
-                        </span>
-                        <Plus size={15} className="row-chevron" aria-hidden="true" />
-                      </button>
-                    )}
                   </div>
                 </li>
               );
@@ -1219,7 +1212,7 @@ function Home({
         ) : (
           <p className="group-foot">No sections yet. Add one with New section.</p>
         )}
-      </section>
+      </section>}
       {state.bots[0] && (
         <section className="page-section" aria-labelledby="wiki-bots-title">
           <h2 className="group-label" id="wiki-bots-title">
@@ -1338,7 +1331,7 @@ function SectionView({
   const children = tree.folders.filter((f) => folderOf(f) === folder);
   const template = templateOf(tree, sectionOf(folder + "/x"));
   return (
-    <div className="page wiki-section-view">
+    <div className="page face-parts wiki-section-view">
       <div className="wiki-section-top">
         <nav className="wiki-crumbs" aria-label="Breadcrumb">
           <ol>
@@ -1448,7 +1441,7 @@ function SearchResults({
   tree?: WikiTree;
 }) {
   return (
-    <div className="page wiki-search-view" role="region" aria-label="Search results">
+    <div className="page face-parts wiki-search-view" role="region" aria-label="Search results">
       <div className="page-head">
         <div className="page-heading">
           <h2 className="page-title wiki-view-title">Results for “{query}”</h2>
@@ -1584,7 +1577,7 @@ function Related({
 
 function Problem({ text, retry, home }: { text: string; retry?: () => void; home?: () => void }) {
   return (
-    <div className="page narrow">
+    <div className="page face-parts narrow">
       <div className="group wiki-empty" role="alert">
         <p>{text}</p>
         <span className="wiki-banner-actions">

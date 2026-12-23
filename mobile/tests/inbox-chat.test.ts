@@ -7,45 +7,6 @@ import { rowTop } from "../src/features/home/strip";
 import { EDGE_SWIPE } from "../src/ui/edgeSwipe";
 import { mount, phoneModule } from "./render-phone";
 
-for (const inboxPinView of ["half", "full"]) test(`Inbox ${inboxPinView} chat resolves only this viewer’s Main and does not create offline`, async t => {
-  const previous = useApp.getState();
-  t.after(() => useApp.setState(previous));
-  const events = [];
-  const botId = scopeId("b", "bot");
-  const viewer = { live: true, chat: true, view: true, main: true, personId: "m_1", createChat: true, viewChats: true };
-  const meta = { you: { kind: "member", memberId: "m_1" }, capabilities: ["main-chat-v1"] };
-  const team = { me: { role: { perms: { agents: ["view", "chat"] } } } };
-  const held = { botId, id: scopeId("b", "mine"), main: true, createdBy: "m_1", time: 2 };
-  const others = [{ ...held, id: "latest", main: false, time: 99 }, { ...held, id: "owner", createdBy: undefined, time: 8 }];
-  useApp.setState({ unified: true, pairing: { serverId: "a" }, parts: { bots: [{ id: botId, hostId: "b" }], chats: [held, ...others] } });
-  let current = true;
-  const api = { mainChat: async id => { events.push(id); return scopeId("b", "created"); } };
-  const { openInboxMain } = phoneModule("../src/features/chat/open", {
-    "expo-router": {}, "./navigate": { openChat: (...args) => events.push(args) },
-    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ inboxPinView, botTap: "new" }) } },
-    "@/state/link": { boundApi: () => ({ api, isCurrent: () => current }), attempt: async p => p, hostView: () => ({ link: "online", parts: { meta, team } }) },
-    "@/state/timezones": {}, "./compose": {},
-  });
-  const open = (overrides = {}, visible = true) => openInboxMain(botId, { ...viewer, ...overrides }, "b", () => visible);
-  await open({ live: false, createChat: false });
-  await open({ viewChats: false });
-  await open({ chat: false });
-  const presentation = inboxPinView === "full" ? { sheet: "1", expanded: "1" } : { sheet: "1" };
-  assert.deepEqual(events, [[held.id, presentation]]);
-  useApp.setState({ parts: { ...useApp.getState().parts, chats: others } });
-  await open({ live: false });
-  await open({ main: false });
-  await open({ createChat: false });
-  assert.equal(events.length, 1);
-  await open();
-  assert.deepEqual(events.slice(1), [botId, [scopeId("b", "created"), presentation]]);
-  const pending = open();
-  current = false;
-  await pending;
-  assert.equal(events.at(-1), botId);
-  assert.equal(events.filter(Array.isArray).length, 2);
-});
-
 test("an open Inbox sheet never follows a raw chat ID into another computer or viewer", async t => {
   const previous = useApp.getState();
   const { default: Route } = phoneModule("../src/app/chat/[id]", {

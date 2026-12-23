@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { closeWork, workTitle } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-timeline-ui-"));
 const env = { ...process.env, BOTKINS_DATA_DIR: dir };
@@ -20,6 +21,7 @@ const runId = randomUUID();
 const now = Date.now();
 workspace.settings = { steps: "folded", thinking: "hidden" };
 workspace.settings.onboarded = true;
+workspace.settings.aiSharing = "allow";
 workspace.chats.unshift({ id: chatId, botId: bot.id, title: "Ordered turn", time: now, established: true, messages: [
   { role: "user", text: "Start the work", runId, time: now },
   { role: "assistant", text: "I checked the first file.", interim: true, runId, time: now + 10 },
@@ -102,7 +104,7 @@ try {
   await display("lines");
   // A finished turn is one quiet line above its reply: no chip, no card.
   const doneLine = page.locator(".work-story-line").first();
-  await expect(doneLine).toContainText("Worked");
+  await expect(doneLine).toContainText("Completed");
   await expect(doneLine).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".island-chip, .island-card, .timeline-fold-line")).toHaveCount(0);
   await expect(page.locator("article.user").filter({ hasText: "Continue with the second file" })).toBeVisible();
@@ -180,7 +182,7 @@ try {
   // Log opens the side pane's Activity tab: the whole story, the thinking and updates included.
   await page.locator(".work-story-log").first().click();
   const activity = page.locator(".activity-inspector");
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await expect(activity).toContainText("I checked the first file.");
   await expect(activity).toContainText("Read the workspace before writing");
   const inOrder = (text, words) => words.map((word) => text.indexOf(word)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
@@ -193,7 +195,7 @@ try {
   assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
   // Completed jobs stay in the open history without adding permanent counts to the summary.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
-  await expect(doneLine).toHaveText(/^Worked for \d+s$/);
+  await expect(doneLine).toHaveText(/^Completed · .*\d+s$/);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'Build in background' })).toContainText(/Done|Finished/i);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'File reader' })).toContainText(/Done|Finished/i);
   await doneLine.click();
@@ -215,17 +217,17 @@ try {
   // The toggle reveals foreground groups and the two inspector routes above Ripple.
   await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
   await expect(page.locator(".turn-status-line, .island-chip")).toHaveCount(0);
-  const liveSegment = page.locator(".live-work .work-story-line");
+  const liveSegment = page.locator(".live-bubble > button");
   await expect(liveSegment).toBeVisible();
   await expect(page.locator('.cw-rail-seg.live, .cw-rail-seg[data-key="agents"]')).toHaveCount(0);
   await expect(page.locator('.live-work .ripple')).toBeVisible();
   await liveSegment.click();
   await page.locator('.live-work .work-jobs button').filter({hasText:'Build in background'}).click();
-  await expect(page.getByRole("tabpanel", { name: "Crew" })).toContainText("Build in background");
+  await expect(page.getByRole("group", { name: "Crew", exact: true })).toContainText("Build in background");
   await page.locator('.live-work .work-jobs button').filter({hasText:'File reader'}).click();
-  await expect(page.locator(".side-pane")).toContainText("File reader");
+  await expect(page.locator(".work-pane")).toContainText("File reader");
   await page.locator('.live-work .work-story-log').click();
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await expect(activity.locator(".insp-row").first()).toContainText("Inspect result");
   for (let i = 0; i < 50; i++) activeRun.steps.push({ id: `read-${i}`, name: "view", label: `File ${i}`, status: "Done", started: now + 30 });
   activeRun.steps.push({ id: "live", name: "bash", label: "Check result", status: "Running", started: now + 31 });
@@ -319,25 +321,22 @@ try {
   run.status = "Working";
   delete run.finished;
   // A fresh turn under way, with Work in chat Lines: no step rows and no thought rows in the chat,
-  // only the newest thought as it streams, and the bot's updates where they came.
+  // only the bot's updates where they came.
   run.id = randomUUID();
   for (const message of chat.messages) if (message.runId === runId) message.runId = run.id;
   await display("lines");
   await publish();
   const column = page.locator(".chat-column");
-  const closeRail = async () => {
-    const close = page.getByRole("button", { name: "Close Studio" });
-    if (await close.isVisible()) await close.click();
-  };
-  // One headline of the newest thought: its sentence, without the full stop. Activity has the thought.
-  await expect(liveSegment.locator(".work-story-words")).toHaveText(secondThought.replace(/\.$/, ""));
+  const closeRail = () => closeWork(page);
+  // The bubble is the one live indicator: a thought is only in its log.
+  await expect(liveSegment).toHaveAttribute("aria-expanded", "false");
+  await expect(column).not.toContainText(secondThought);
   await expect(column).not.toContainText(titles[0]);
   await expect(column).not.toContainText(firstThought);
   await expect(column).toContainText(interim);
   await expect(column.locator(".work-step-label, .island-card, .island-chip")).toHaveCount(0);
   // Off: nothing of the work in the chat while it runs; Ripple remains.
   await display("off");
-  await expect(liveSegment.locator(".work-story-words")).toHaveCount(0);
   await expect(liveSegment).toHaveCount(0);
   await expect(page.locator('.ripple')).toBeVisible();
   // Full opens while working and collapses on completion. Check the thoughts, a line for each stretch of work, and
@@ -351,11 +350,11 @@ try {
   await expect(column).toContainText("All done.");
   await expect(page.locator(".live-work")).toHaveCount(0);
   const line = column.locator(".work-story-line").last();
-  await expect(line).toHaveAccessibleName(/5 steps/);
+  await expect(line).toHaveAccessibleName(/5 actions/);
   await expect(line.locator(".work-story-failed")).toHaveText(/1 failed/);
   await expect(line).toHaveAttribute("aria-expanded", "false");
   await line.click();
-  assert.ok(inOrder(await column.innerText(), ["Worked for", "All done."]), "the line is above the answer");
+  assert.ok(inOrder(await column.innerText(), ["Completed", "All done."]), "the line is above the answer");
   const fullList = column.locator(".work-story-list").last();
   await expect(fullList.locator(".work-story-row.thought")).toHaveCount(2);
   await expect(fullList.locator(".work-story-row.failed")).toContainText("Failed check");
@@ -364,7 +363,7 @@ try {
   await fullList.locator(".work-story-row.work:not(.failed) .work-story-work").first().click();
   await fullList.locator('.work-call .work-story-work').first().click();
   await fullList.getByRole('button', {name:/Open in Activity/}).click();
-  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(workTitle(page)).toHaveText("Activity");
   await closeRail();
   await line.click();
   await display("off");
@@ -393,7 +392,7 @@ try {
   await page.locator('.chathead-tools').getByRole('button', {name:'Chat options'}).click();
   await page.getByRole('menuitem', {name:'Activity', exact:true}).click();
   await expect(page.locator(".activity-inspector")).toContainText("Pip is checking");
-  await page.getByRole("button", { name: "Close Studio" }).click();
+  await closeWork(page);
   groupRun.status = "Completed";
   groupRun.finished = groupNow + 50;
   await publish();

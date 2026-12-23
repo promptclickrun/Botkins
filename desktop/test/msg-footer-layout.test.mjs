@@ -18,7 +18,7 @@ const outFile = join(new URL(".", import.meta.url).pathname, `.msg-footer-bundle
 const srcDir = new URL("../src/", import.meta.url).pathname;
 
 await build({
-  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtHeadline } from "./activityStory";`, resolveDir: srcDir, loader: "ts" },
+  stdin: { contents: `export { MessageFooter } from "./ChatActivity"; export { WorkStory, setLineOpen } from "./WorkStory"; export * from "./WorkJobs"; export { ChatDisplaySettings } from "./Preferences"; export { activeThoughtHeadline } from "./activityStory";`, resolveDir: srcDir, loader: "ts" },
   outfile: outFile,
   bundle: true,
   format: "esm",
@@ -51,20 +51,23 @@ try {
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
-const { MessageFooter, WorkStory, ChatDisplaySettings, activeThoughtHeadline } = mod;
+const { MessageFooter, WorkStory, ChatDisplaySettings, setLineOpen, activeThoughtHeadline } = mod;
 
 const actions = React.createElement("div", { className: "msg-actions", role: "toolbar" }, React.createElement("button", null, "Copy"));
 const run = { id: "r1", chatId: "c1", time: 0, finished: 42_000, status: "Completed", steps: [{ id: "s1", name: "bash", label: "npm test", status: "Done", started: 1000, finished: 2000 }] };
-const line = (props) => renderToStaticMarkup(React.createElement(WorkStory, { chatId: "c1", run, updates: [], persons: [], open() {}, ...props }));
+const line = ({ opened = false, ...props } = {}) => {
+  setLineOpen("c1:r1", opened);
+  return renderToStaticMarkup(React.createElement(WorkStory, { chatId: "c1", run, updates: [], persons: [], open() {}, ...props }));
+};
 
-test("the standalone disclosure keeps duration, leaves step count to assistive text and actions to the reply", () => {
+test("the standalone disclosure says how the turn ended and what it did, and leaves actions to the reply", () => {
   const html = line({});
-  assert.match(html, />Worked for 42s</);
-  assert.match(html, /aria-label="Worked for 42 seconds, 1 step"/);
+  assert.match(html, />Completed · 1 action · 42s</);
+  assert.match(html, /aria-label="Completed, 1 action, 42 seconds"/);
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /msg-footer|msg-actions/);
   assert.doesNotMatch(html, /work-story-list/, "folded: no list");
-  assert.match(line({run: {...run, status: 'Stopped'}}), /Stopped after 42s/);
+  assert.match(line({run: {...run, status: 'Stopped'}}), />Stopped · 1 action · 42s</);
 });
 
 test("background counts follow the originating run, prefer worker state, and never count waiting or finished jobs", () => {
@@ -84,23 +87,33 @@ test("background counts follow the originating run, prefer worker state, and nev
 
 test("expanded work counts only the unrelated command in a mixed reaction turn", () => {
   const mixed = visibleActivity({ ...run, steps: [...run.steps, { id: "s2", name: "react", label: "React", status: "Done", output: "Reaction saved." }] });
-  const html = line({ run: mixed, byDefault: true });
-  assert.match(html, /1 step/);
+  const html = line({ run: mixed, opened: true });
+  assert.match(html, /· 1 action ·/);
   assert.match(html, /Ran a command/);
   assert.doesNotMatch(html, /Reaction saved|>React</);
 });
 
+test("a call the turn stopped on, and work that waits, stay outside the closed line", () => {
+  const failed = { ...run, status: "Failed", ending: "failed", steps: [...run.steps, { id: "s2", name: "bash", label: "npm run deploy", status: "Failed", started: 3000, finished: 4000, output: "error: denied" }] };
+  const html = line({ run: failed });
+  assert.match(html, /Needs attention · 2 actions · 42s/);
+  assert.match(html, /class="work-notice" data-status="failed">.*npm run deploy failed/);
+  assert.doesNotMatch(line({ run: failed, opened: true }), /class="work-notice"/, "the open log has it already");
+  assert.doesNotMatch(line({ run: { ...failed, status: "Completed", ending: undefined } }), /class="work-notice"/);
+  assert.match(line({ jobs: [{ id: "a", label: "Glory", status: "waiting", started: 1 }] }), /Needs attention · 1 action/);
+});
+
 test("Opening finished work reveals the list and Log", () => {
-  const html = line({ byDefault: true });
+  const html = line({ opened: true });
   assert.match(html, /aria-expanded="true"/);
   assert.match(html, /<ol class="work-story-list">/);
   assert.match(html, /aria-label="Log"/);
 });
 
 test("a line sits in the left group of a plain footer, and the actions are the row's own right child", () => {
-  const inner = React.createElement("div", { className: "work-story-line" }, "Worked 42s · 9 steps");
+  const inner = React.createElement("div", { className: "work-story-line" }, "Completed · 9 actions · 42s");
   const html = renderToStaticMarkup(React.createElement(MessageFooter, { actions }, inner));
-  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"><div class="work-story-line">Worked 42s · 9 steps</div></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
+  assert.equal(html, '<div class="msg-footer"><div class="msg-footer-main"><div class="work-story-line">Completed · 9 actions · 42s</div></div><div class="msg-actions" role="toolbar"><button>Copy</button></div></div>');
 });
 
 test("a reply with no receipt keeps the same row: an empty left group, then the actions", () => {
@@ -138,10 +151,7 @@ test("hover and focus-within both mask the row's end, and Reduce Motion drops th
   assert.equal(decls(canvas, ".msg-actions", "prefers-reduced-motion").transition, "none");
 });
 
-test("the desktop headline is bounded above the dots", () => {
-  const chatCss = rules("chat.css");
-  assert.equal(decls(chatCss, ".live-work .work-story-words")["-webkit-line-clamp"], "2");
-  assert.equal(decls(chatCss, ".live-work")["flex-direction"], "column");
+test("a thought's headline is its title, or one sentence of its newest paragraph", () => {
   const show = activeThoughtHeadline;
 
   // A model that titles its thoughts: the title is the line, and it holds while its paragraphs stream.
@@ -164,16 +174,16 @@ test("WorkStory hides only thoughts or tool calls when their switch is off, and 
   };
   const updates = [{ key: "u1", at: 1500, text: "Running verification now." }];
 
-  const noThinking = line({ run: richRun, updates, byDefault: true, showThinking: false, showTools: true });
+  const noThinking = line({ run: richRun, updates, opened: true, showThinking: false, showTools: true });
   assert.doesNotMatch(noThinking, /Comparing two implementation approaches/);
   assert.match(noThinking, /Ran a command/);
   assert.match(noThinking, /Running verification now/);
 
-  const noTools = line({ run: richRun, updates: [], byDefault: true, showThinking: true, showTools: false });
-  assert.match(noTools, /Thought for 42s/);
+  const noTools = line({ run: richRun, updates: [], opened: true, showThinking: true, showTools: false });
+  assert.match(noTools, />Completed · 42s</);
   assert.match(noTools, /Comparing two implementation approaches/);
   assert.doesNotMatch(noTools, /Ran a command/);
-  assert.doesNotMatch(noTools, /1 step/);
+  assert.doesNotMatch(noTools, /action/);
 
   const settingsHtml = renderToStaticMarkup(
     React.createElement(ChatDisplaySettings, {

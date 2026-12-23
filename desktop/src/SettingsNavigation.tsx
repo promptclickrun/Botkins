@@ -6,16 +6,18 @@ import {
   ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, Webhook, X, type LucideIcon,
 } from "lucide-react";
 import { GROUPS, parentOf, searchPages, SECTION_TEXT, type SectionId } from "./settingsLayout";
+import { controlFor } from "./settingsControls";
+import { settingsComputer } from "./SettingsComputer";
 import { memberTeam } from "./teamAccess";
 import type { State } from "./types";
 
 const icons: Record<SectionId, LucideIcon> = {
   overview: LayoutGrid, history: Clock3, general: BrainCircuit, defaults: Settings2, account: Blocks, router: Route, usage: ChartNoAxesColumn,
   limits: ChartNoAxesColumn, decision: Route, pool: Blocks,
-  appearance: Palette, sliders: Waves, sidebar: PanelLeft, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
+  appearance: Palette, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
-  permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
+  permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
   advanced: SlidersHorizontal, harness: Cpu, running: Monitor, storage: HardDrive, node: Cpu, images: ImagePlus,
   experimental: FlaskConical, feedback: Bug, about: Info,
 };
@@ -30,6 +32,12 @@ export function SettingsLink({ page, open, value, detail, tile }: {
     {value != null && <span className="set-value">{value}</span>}
     <ChevronRight className="set-chevron" size={16} aria-hidden="true" />
   </button>;
+}
+
+/** The page a result is under, and the setting on it that matched. */
+function ResultDetail({ id, find }: { id: SectionId; find: string }) {
+  const words = [parentOf(id) !== id && SECTION_TEXT[parentOf(id)].label, controlFor(id, find)].filter((word) => word && word !== SECTION_TEXT[id].label);
+  return words.length ? <small>{words.join(" · ")}</small> : null;
 }
 
 export function SettingsNavigation({ state, section, allowed, open, close, fail, children }: {
@@ -112,6 +120,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
   const local = ["profile", "feedback", "about", "computers"].includes(section);
   const computer = (!local && remote?.using?.name) || remote?.localName || "This computer";
   const hostId = remote?.settingsHost ?? "local";
+  const link = local ? undefined : settingsComputer(state);
   return <div className={"settings-page settings-study" + (drawer ? " show-menu" : "")} onKeyDown={(event) => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (find) { clear(); search.current?.focus(); }
@@ -145,7 +154,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
                 return <button key={id} type="button" role="tab" id={"set-tab-" + id} aria-controls="set-pane" aria-selected={selected === id}
                   tabIndex={selected === id ? 0 : -1} onClick={() => go(id)}>
                   <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-                  <span className="set-tab-label">{SECTION_TEXT[id].label}{searching && parentOf(id) !== id && <small>{SECTION_TEXT[parentOf(id)].label}</small>}</span>
+                  <span className="set-tab-label">{SECTION_TEXT[id].label}{searching && <ResultDetail id={id} find={find} />}</span>
                   {!!count && <span className="count-badge set-tab-badge" aria-hidden="true">{count}</span>}
                 </button>;
               })}
@@ -165,7 +174,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
           setDrawer(true);
           requestAnimationFrame(() => menu.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus());
         }}><PanelLeft size={18} /></button>
-        {close && <button type="button" className="set-return" aria-label="Close dialog" title="Back to chat (Esc)" onClick={close}><ChevronLeft size={16} /><span>Back to chat</span></button>}
+        {close && <button type="button" className="set-return" aria-label="Close dialog" title="Back (Esc)" onClick={close}><ChevronLeft size={16} /><span>Back</span></button>}
         {entry !== section && allowed.includes(entry) && <button type="button" className="set-parent" onClick={() => go(entry)}><ChevronRight size={14} />{SECTION_TEXT[entry].label}</button>}
         <span className="set-current"><ChevronRight size={14} />{SECTION_TEXT[section].label}</span>
         {remote?.unified && !local && (remote.unifiedHosts?.length ?? 0) > 1 ? (
@@ -175,7 +184,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
               <option key={h.id} value={h.id} disabled={!h.local && h.state !== "online"}>{h.name}{h.local ? " (this computer)" : ""}</option>
             ))}
           </select>
-        ) : <button type="button" className="set-device" onClick={() => go(section === "this" ? "computers" : "this")} title={computer}>{computer}</button>}
+        ) : <button type="button" className="set-device" data-link={link?.state ?? "online"} onClick={() => go(section === "this" ? "computers" : "this")} title={computer + (link ? ". " + link.words : "")}>{computer}{link && link.state !== "online" && <small> {link.words}</small>}</button>}
       </div>
       <div className="set-scroll" key={section}>
         <div className={"set-page" + (section === "marketplace" || section === "usage" ? " wide" : "")}>

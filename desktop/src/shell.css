@@ -1,0 +1,75 @@
+/* The window: one page at a time, edge to edge. There is no side menu; the Face menu, search and each
+   page's own way back lead everywhere (src/app.tsx, src/face). */
+.shell {
+  height: 100vh;
+  display: flex;
+}
+:root .shell > main,
+:root[data-backdrop]:not([data-backdrop="clean"]) .shell > main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--canvas);
+}
+/* The open page takes the room the lines above it leave. */
+.shell > main > :is(.face-page, .face-home, .chat-with-list) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.chat-with-list {
+  display: flex;
+}
+.chat-with-list > :last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ---- Lines above the page: the computer in use can't be reached, an error, a request -------------- */
+.shell > main > .host-banner {
+  margin: 10px 16px;
+  padding: 8px 10px 8px 14px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.shell > main > .host-banner[data-state="revoked"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.shell-request {
+  flex: none;
+  max-height: 60vh;
+  margin: 10px 16px;
+  overflow: auto;
+}
+.shell-request:empty { display: none; }
+.shell-ask { display: flex; align-items: flex-start; gap: 6px; }
+.shell-ask > :first-child { flex: 1; min-width: 0; }
+
+/* ---- Full screen: a space (or anything else that asks) takes the whole window ------------------ */
+:root[data-fullscreen] .shell > main > :is(.host-banner, .shell-request),
+:root[data-fullscreen] .face-page-bar {
+  display: none;
+}
+:root[data-fullscreen] .face-page-fill {
+  padding-top: 0;
+}
+
+/* ---- Settings: a page over the whole window --------------------------------------------------- */
+.settings-host {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  min-width: 0;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.settings-host > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}

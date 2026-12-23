@@ -77,6 +77,8 @@ const POLICY = {
   checkAppUpdate: "owner",
   installAppUpdate: "owner",
   setAppUpdateAuto: "owner",
+  setAppUpdatePreview: "owner",
+  goBackAppUpdate: "owner",
   hostResources: "owner",
   telemetryStatus: "owner",
   setTelemetry: "owner",
@@ -448,7 +450,27 @@ const POLICY = {
   // A project's notebook ("project-notebook-v1") reads bots' notes from work nobody watched, and writes as the owner: the owner's alone.
   projectNotebook: "owner",
   saveProjectNote: "owner",
+  // A channel's shared work ("channel-work-v1"): its goals like a project's to-dos, the rest the owner's.
+  "channelWork.saveGoal": ["projects", "contribute"],
+  "channelWork.removeGoal": ["projects", "contribute"],
+  "channelWork.repositories": "owner",
+  "channelWork.grow": "owner",
+  "channelWork.update": "owner",
+  "channelWork.saveBrief": "owner",
+  "channelWork.history": "owner",
+  "channelWork.restore": "owner",
+  "channelWork.attachRepo": "owner",
+  "channelWork.detachRepo": "owner",
+  "channelWork.syncRepo": "owner",
+  "channelWork.resolveConflict": "owner",
   resolveProjectNote: "owner",
+  // Who from outside may read a channel ("channel-guests-v1"): the owner decides.
+  guestLinks: "owner",
+  createGuestLink: "owner",
+  updateGuestLink: "owner",
+  renewGuestLink: "owner",
+  turnOffGuestLink: "owner",
+  previewGuests: "owner",
   updateTodo: ["projects", "contribute"],
   deleteTodo: ["projects", "deleteTodo"],
   moveTodo: ["projects", "contribute"],
@@ -529,9 +551,10 @@ const POLICY = {
   "composio.accounts": "owner",
   "composio.connect": "owner",
   "composio.removeAccount": "owner",
-  // A chat's Connect card uses the computer's own Composio account: its owner presses Connect.
+  // A chat's Connect card uses the computer's own Composio account: its owner presses Connect or Not now.
   "composio.cardOpen": "owner",
   "composio.cardCheck": "owner",
+  "composio.cardDismiss": "owner",
   // An MCP App's view in a chat: seeing it is the chat's; its calls use the computer's tool servers.
   "mcpApps.view": ["agents", "chat"],
   "mcpApps.callTool": ["mcp", "use"],
@@ -872,7 +895,7 @@ const ISOLATED_CALLS = new Set([
   "link.chat.typing", "link.messages", "link.step", "link.team.removeFromChat", "link.chats.setSection", "link.chats.setMessagePin",
   "createChat", "mainChat", "send", "stop", "unqueue", "setChatFlags", "markChatsRead", "exportChatText", "mentionables",
   "wikiTree", "wikiPage", "saveWikiPage", "workflowsList", "projectArtifacts", "artifacts.read", "artifacts.thumbnail",
-  "addTodo", "updateTodo", "moveTodo", "deleteTodo", "saveTask", "moveTask",
+  "addTodo", "updateTodo", "moveTodo", "deleteTodo", "channelWork.saveGoal", "channelWork.removeGoal", "saveTask", "moveTask",
 ]);
 /** The calls on one tool server (its id first) that a member may make only on an account of their own. */
 const MEMBER_SERVER_CALLS = new Set(["setMcpServerEnabled", "removeMcpServer", "testMcpServer", "signInMcpServer", "cancelMcpSignIn", "signOutMcpServer", "link.startMcpSignIn", "link.finishMcpSignIn"]);
@@ -1721,6 +1744,8 @@ export const OWNER_DEVICE_ONLY = new Set([
   "chat.saveWidget",
   "link.screen.tab",
   "inboxTodos",
+  // A guest link is an open door to a channel, and its address is only ever shown once.
+  "guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests",
   // A hook is a command that runs on this computer: made, changed, tried and installed from the owner's phone or computer, never a gadget.
   "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.test", "hooks.remove", "market.hookInstall",
   // Saved credentials, password managers, Proton Pass, standing credential grants and their audit, and the tool
@@ -2227,9 +2252,12 @@ export function filterParts(parts, principal, team, extra = {}) {
   const waiting = ownerApprovalChats(parts.live);
   const projectIds = new Set();
   if (can("projects")) {
-    out.projects = (parts.projects ?? []).filter((p) => projectAllowed(role, p.id)).map(({ id, name, description, color, todos, createdAt, lastUsed, artifacts }) => {
+    out.projects = (parts.projects ?? []).filter((p) => projectAllowed(role, p.id)).map(({ id, name, description, color, todos, createdAt, lastUsed, artifacts, goals, channel, repo }) => {
       projectIds.add(id);
-      return { id, name, description, color, todos: todos ?? [], createdAt, lastUsed, ...(can("projects", "files") && artifacts && { artifacts }) };
+      return { id, name, description, color, todos: todos ?? [], createdAt, lastUsed, ...(can("projects", "files") && artifacts && { artifacts }),
+        // A channel's shared work: its goals, which conversation it is, and how its repository stands. Never where that is on the computer.
+        ...(goals && { goals }), ...(channel?.chatId && { channel: { chatId: channel.chatId } }),
+        ...(repo && { repo: { repository: repo.repository, base: repo.base, state: repo.state, ...(repo.syncedAt && { syncedAt: repo.syncedAt }) } }) };
     });
     const names = new Map((team?.members ?? []).map((m) => [m.id, m.name]));
     if (can("tasks")) out.tasks = (parts.tasks ?? []).filter((task) => projectIds.has(task.projectId) && taskAllowed(role, task)).map(

@@ -92,3 +92,6 @@ export function deletedTag(before: string, after: string, parts: readonly Prompt
   if (before.slice(i + 1) !== after.slice(i)) return null;
   return tagDeletion(before, parts, i + 1, i + 1, "Backspace");
 }
+
+/** A new draft that is about a record. The message box keeps a mention only while its tag is in the text. */
+export const draftWith = (mention: { label: string }, text = "") => "#" + mention.label + " " + text;

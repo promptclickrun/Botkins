@@ -37,7 +37,7 @@ function market() {
       useRecipes: () => ({ supported: true, allowed: useViewer().allowed, recipes: [{ id: "email", title: "Email report", author: {}, tags: [] }] }),
     },
     "./Recipes": { RecipeCard: "RecipeCard" },
-    "./parts": {},
+    "./parts": {}, "./addons": { useAdded: () => [{ key: "app:notes", name: "Notes", state: "Sign-in isn't finished", tone: "warn" }], itemHref: item => "/market/item?key=" + item.key },
     "./art": { BotArt: "BotArt", useBotCover: () => ({ panel: ["one", "two"] }) },
   };
   const Market = phoneModule("../src/features/market/Market", {
@@ -51,6 +51,8 @@ test("Market keeps categories and search in reach, with separate details and set
   const screen = await mount(el(Market));
   t.after(screen.unmount);
   const root = screen.root.root;
+  const stuck = root.findAllByType("Row")[0].props;
+  assert.deepEqual([stuck.title, stuck.value], ["Notes", "Needs you"], "what needs the person leads");
   const categories = root.findByType("Menu").props;
   assert.ok(categories.actions.some(action => action.id === "personalities"));
   assert.equal(categories.actions.some(action => action.id === "skills"), false);
@@ -71,7 +73,7 @@ test("Market keeps categories and search in reach, with separate details and set
   // The feeds remain cached while the person loses access.
   await act(async () => useViewer.setState({ member: true, allowed: false }));
   const restricted = root.findByType("Menu").props;
-  assert.deepEqual(restricted.actions.map(item => item.id), ["apps"]);
+  assert.deepEqual(restricted.actions.map(item => item.id), ["added", "apps"]);
   restricted.onPressAction({ nativeEvent: { event: "hooks" } });
   assert.equal(opened.length, 3);
   await search("email");

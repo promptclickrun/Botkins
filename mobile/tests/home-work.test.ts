@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import type { ReactTestInstance } from "react-test-renderer";
 import { act, createElement as el, Profiler, useRef } from "react";
 import * as activity from "../src/state/sessionActivity";
+import { hostOfId, scopeId } from "../src/state/unified";
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 import { setup } from "./smooth-link";
@@ -16,7 +18,7 @@ const places = phoneModule("../src/features/all/usePlaces", {
   "@/state/hooks": hooks, "@/features/spaces/data": { useSpacesOn: () => true },
 });
 const size = { height: 800, width: 390 };
-const insets = { top: 0, bottom: 0, right: 0, left: 0, tabRoom: 0 };
+const insets = { top: 0, bottom: 0, right: 0, left: 0 };
 const theme = { colors: {} };
 // Any other part of the kit a screen draws stands in as its own name, so every state of Home can be mounted.
 const ui = new Proxy({ useTheme: () => theme, useShape: () => ({ ...insets, viewport: { ...size, insets } }), space: {}, badgeColors: () => ({}), slopFor: () => 0,
@@ -37,13 +39,19 @@ const openedChats: string[] = [];
 // A drop's held order (useHeldOrder), with the same link the test gives Home.
 const heldOrder = phoneModule("../src/features/home/useHeldOrder", { "@/state/link": {} });
 const pool = [];
+const link = { pooledEntries: () => pool };
+const workAccess = phoneModule("../src/features/home/useWorkAccess", { "@/state/link": link });
+const router = { push: (target: unknown) => pushed.push(target) };
+const attention = phoneModule("../src/features/face/FaceAttention", {
+  "expo-router": { router }, "lucide-react-native": icons, "react-native": native, "@/ui": ui, "@/state/hooks": hooks, "@/state/link": {},
+  "@/features/chat/navigate": { openChat: (id: string) => openedChats.push(id) }, "@/features/chat/RequestPanel": { RequestPanel: "RequestPanel" },
+  "./useFaceAttention": phoneModule("../src/features/face/useFaceAttention", { "@/state/link": link }),
+});
 const Home = phoneModule("../src/features/home/Home", {
-  "./NeedsYou": phoneModule("../src/features/home/NeedsYou", {
-    "@/ui": ui, "react-native": native, "@/features/chat/A2uiSurface": { A2uiSurface: "A2uiSurface" },
-    "expo-router": { router: { push: (target: unknown) => pushed.push(target) } },
-  }),
+  "@/features/face/FaceAttention": attention,
+  "@/features/face/FaceMenu": { FaceMenu: "FaceMenu" },
   "@/features/all/usePlaces": places, "@/features/all/open": { openPlace: (id: string) => pushed.push(id) },
-  "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", { "@/state/link": { pooledEntries: () => pool } }),
+  "@/features/home/useWorkAccess": workAccess,
   "./useHeldOrder": heldOrder,
   "expo-router": { useScrollToTop() {}, router: { push: (target: unknown) => pushed.push(target) } },
   "lucide-react-native": {}, "react-native": native, "react-native-reanimated": animated,
@@ -57,7 +65,7 @@ const Home = phoneModule("../src/features/home/Home", {
   "./BotBoard": { BotBoard: "Board", BotMenu: "Menu" }, "./computers": {}, "./ServerLinkStatus": { ServerLinkStatus },
 }).default;
 
-test("the empty first tab keeps setup on a computer where creation is allowed", async t => {
+test("an empty Home keeps setup on a computer where creation is allowed", async t => {
   const previous = useApp.getState();
   const meta = { serverId: "a", capabilities: [], you: { kind: "member", memberId: "m" } };
   pool.push({ pairing: { serverId: "a", member: true }, synced: true, link: "online", parts: { meta } },
@@ -129,34 +137,91 @@ test("a bot's attention indicator clears at midnight even if no snapshot arrives
   assert.deepEqual(states(), { first: "idle", second: "idle" });
 });
 
-test("Home opens the exact request sheet and routes node jobs to node approval", async (t) => {
+const nodeAsk = { id: "node", chatId: "node-job-1", botId: "", kind: "permission", title: "Run\u202e backup", nodeJob: true, time: Date.now(), sourceBotName: "Alfie", sourceHostName: "Studio" };
+const chatAsk = { id: "ask", chatId: "c", botId: "pip", kind: "question", title: "Which day?", time: Date.now() };
+const pip = { id: "pip", name: "Pip" };
+const owned = { serverId: "one", capabilities: [], you: { kind: "owner" } };
+const asMember = (perms: object) => ({ meta: { ...owned, you: { kind: "member", memberId: "m" } }, team: { me: { memberId: "m", role: { perms } } } });
+const waiting = (tree: ReactTestInstance) => tree.findAll(node => (node.type as unknown) === "Row" && /Needs approval|Has a question/.test(node.props.subtitle)).map(row => row.props);
+
+async function homeWith(t: TestContext, parts: object, state: object = {}) {
   const previous = useApp.getState();
-  useApp.setState({
-    link: "online",
-    synced: false,
-    parts: {
-      live: { requests: [
-        { id: "chat-request", chatId: "chat-1", botId: "bot", kind: "permission", title: "Chat approval" },
-        { id: "node-request", chatId: "node-job-1", botId: "bot", kind: "permission", title: "Node approval", nodeJob: true,
-          sourceBotName: "Alfie", sourceHostName: "Studio" },
-      ] },
-    },
-  });
+  useApp.setState({ link: "online", synced: true, unified: false, unifiedHosts: [], pairing: { serverId: "one" }, parts: { meta: owned, bots: [], chats: [], ...parts }, ...state } as never);
   const screen = await mount(el(Home));
-  t.after(async () => {
-    await screen.unmount();
-    useApp.setState(previous);
-  });
-  const [chat, node] = screen.root.root.findAllByProps({ title: "Respond" });
-  const panels = screen.root.root.findAllByType("A2uiSurface");
-  assert.ok(panels[1].props.surface.components.some(c => c.text === "Alfie on Studio needs approval"));
-  chat.props.onPress();
-  node.props.onPress();
-  assert.deepEqual(openedChats, []);
-  assert.deepEqual(pushed, [
-    { pathname: "/chat/request", params: { id: "chat-request", chatId: "chat-1" } },
-    { pathname: "/node-approval", params: { request: "node-request", chat: "node-job-1" } },
-  ]);
+  t.after(async () => { await screen.unmount(); pool.length = 0; pushed.length = 0; useApp.setState(previous); });
+  return { tree: screen.root.root, set: (patch: object) => act(async () => useApp.setState(patch as never)) };
+}
+const live = (...requests: object[]) => ({ live: { requests, streams: {} } });
+
+test("a computer with no bots shows its waiting request on Home, and the row opens that very request", async t => {
+  const { tree, set } = await homeWith(t, live(nodeAsk));
+  const [row, ...others] = waiting(tree);
+  assert.equal(others.length, 0);
+  assert.equal(row.title, "Run\\u{202e} backup");
+  assert.equal(row.subtitle, "Needs approval · Alfie on Studio");
+  row.onPress();
+  assert.deepEqual(pushed, [{ pathname: "/node-approval", params: { request: "node", chat: "node-job-1" } }]);
+  assert.ok(tree.findAllByProps({ title: "Make your own" }).length, "the first steps stay under it");
+  await set({ parts: { meta: owned, bots: [], chats: [], ...live() } });
+  assert.deepEqual(waiting(tree), [], "answered anywhere, it leaves Home");
+});
+
+test("with every bot hidden Home lists their requests too, and with one on Home the band has them", async t => {
+  const chats = [{ id: "c", botId: "pip", title: "Trip", time: 1 }];
+  const { tree, set } = await homeWith(t, { bots: [{ ...pip, hidden: true }], chats, ...live(nodeAsk, chatAsk) });
+  assert.deepEqual(waiting(tree).map(row => row.title).sort(), ["Run\\u{202e} backup", "Which day?"]);
+  waiting(tree).find(row => row.title === "Which day?").onPress();
+  assert.deepEqual(pushed, [{ pathname: "/chat/request", params: { id: "ask", chatId: "c" } }]);
+  await set({ parts: { meta: owned, bots: [pip], chats, ...live(nodeAsk, chatAsk) } });
+  assert.deepEqual(waiting(tree), [], "never listed twice");
+});
+
+test("a member sees only what their role may answer on a Home with no bots", async t => {
+  const { tree, set } = await homeWith(t, { ...asMember({ agents: ["view", "chat"] }), ...live(nodeAsk, chatAsk) });
+  assert.deepEqual(waiting(tree).map(row => row.title), ["Which day?"], "a node approval is the owner's");
+  await set({ parts: { ...asMember({ agents: ["view"] }), bots: [], chats: [], ...live(nodeAsk, chatAsk) } });
+  assert.deepEqual(waiting(tree), []);
+  await set({ pairing: { serverId: "one", member: true }, parts: { meta: owned, bots: [], chats: [], ...live(nodeAsk) } });
+  assert.deepEqual(waiting(tree), [], "nor before the member's identity is known");
+});
+
+test("a request on an offline computer stays on Home, marked, beside one that can be answered", async t => {
+  const ids = ["one", "two"];
+  pool.push(...ids.map(id => ({ pairing: { serverId: id }, synced: true, link: "online", parts: { meta: { ...owned, serverId: id } } })));
+  const hosts = (state: string) => ids.map((id, i) => ({ id, included: true, primary: !i, state: i ? state : "online" }));
+  const away = { ...nodeAsk, id: scopeId("two", "node"), chatId: scopeId("two", "node-job-1"), title: "Restart", hostId: "two", hostName: "Mini" };
+  const { tree, set } = await homeWith(t, live(nodeAsk, away), { unified: true, unifiedHosts: hosts("offline") });
+  assert.equal(hostOfId(away.id, "one"), "two");
+  assert.deepEqual(waiting(tree).map(row => / · Offline$/.test(row.subtitle)).sort(), [false, true]);
+  await set({ unifiedHosts: hosts("online") });
+  assert.ok(waiting(tree).every(row => !/Offline/.test(row.subtitle)));
+});
+
+test("a node approval can be answered only by the owner and only while its computer is there", async t => {
+  const previous = useApp.getState();
+  const answers: unknown[] = [];
+  const Sheet = phoneModule("../src/features/node/NodeApprovalSheet", {
+    "expo-router": { useLocalSearchParams: () => ({ request: "node" }), router: { canGoBack: () => true, back: () => pushed.push("back") } },
+    "lucide-react-native": icons, "react-native": { ...native, Alert: {} }, "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
+    "@/features/chat/request/logic": { looksDangerous: () => false, wordsFor: () => ({ main: "Allow", quiet: "Deny" }) },
+    "@/features/chat/request/parts": { Frame: ({ children, actions }) => el("Frame", {}, children, actions), Pair: ({ quiet, main }) => el("Pair", {}, quiet.render({}), main.render({})), Code: "Code", Disclosure: "Disclosure" },
+    "@/features/open/opening": { whenSynced: async () => true }, "@/features/home/useWorkAccess": workAccess,
+    "@/state/link": { api: { respond: async (...args) => { answers.push(args); } }, attempt: work => work },
+    "@/ui": new Proxy({ useTheme: () => theme, space: {}, radius: {} }, { get: (kit, name) => (name in kit ? kit[name] : String(name)) }),
+  }).default;
+  const state = (parts: object, more: object = {}) => ({ link: "online", synced: true, unified: false, pairing: { serverId: "one" }, parts: { bots: [], ...live(nodeAsk), ...parts }, ...more });
+  useApp.setState(state({ meta: owned }, { link: "offline" }) as never);
+  const screen = await mount(el(Sheet));
+  t.after(async () => { await screen.unmount(); pushed.length = 0; useApp.setState(previous); });
+  const tree = screen.root.root;
+  const says = (text: string) => tree.findAll(node => (node.type as unknown) === "T" && node.props.children === text).length > 0;
+  const allow = () => tree.findAllByProps({ title: "Allow" });
+  assert.ok(says("Waiting for your computer") && !allow().length);
+  await act(async () => useApp.setState(state(asMember({ agents: ["view", "chat"] })) as never));
+  assert.ok(says("Only the owner can answer this") && !allow().length);
+  await act(async () => useApp.setState(state({ meta: owned }) as never));
+  await act(async () => allow()[0]!.props.onPress());
+  assert.deepEqual([answers, pushed], [[["node", { action: "approve" }]], ["back"]]);
 });
 
 // The app closed when "Operate all bots in one view" was switched while Home was mounted: Home read
@@ -221,51 +286,3 @@ for (const busy of [false, true]) {
     assert.deepEqual(stats.fired, {});
   });
 }
-
-test("one hundred unrelated store changes leave the tab badges' chat and task counts alone", async (t) => {
-  let chatChecks = 0;
-  let taskCounts = 0;
-  const tabs = Object.assign((props) => el("Tabs", props), { Screen: "Screen" });
-  const { default: Layout } = phoneModule("../src/app/(tabs)/_layout", {
-    "@/features/all/usePlaces": places,
-    "expo-router": { Tabs: tabs, router: { navigate() {} }, useSegments: () => ["(tabs)"] },
-    "@/features/all/PhoneDock": { PhoneDock: "PhoneDock" },
-    "react-native": { ...native, Platform: { OS: "ios", isPad: false }, StyleSheet: { absoluteFill: {} } },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => insets },
-    "expo-symbols": { SymbolView: "Symbol" },
-    "expo-router/native-tabs": {}, "@/state/hooks": hooks, "@/ui": { ...ui, useBackLayer() {}, tint: () => "", useShape: () => ({ phoneDock: true }) },
-    "@/state/prefs": { startPath: () => "/conversation", usePrefs: (select) => select({ bar: ["chats", "work"], homeBot: null, backdrop: "clean" }) },
-    "@/features/spaces/data": { useSpacesOn: () => true, useAppShortcuts: () => new Map() },
-    "@/features/home/useWorkAccess": phoneModule("../src/features/home/useWorkAccess", {
-      "@/state/link": { pooledEntries: () => [] },
-      "@/state/sessionActivity": { ...activity, needsYou: (parts, access) => { taskCounts++; return activity.needsYou(parts, access); } },
-    }),
-    "@/features/chat/unread": { isChatsPageUnread: (chat) => { chatChecks++; return !chat.archived && chat.unread; } },
-  });
-  const chats = Array.from({ length: 300 }, (_, i) => ({ id: String(i), unread: i === 0 }));
-  useApp.setState({ synced: true, link: "online", parts: { chats, tasks: [{ id: "task", status: "review" }] } });
-  const screen = await mount(el(Layout));
-  t.after(screen.unmount);
-  chatChecks = taskCounts = 0;
-  for (let i = 0; i < 100; i++) await act(async () => useApp.setState({ texts: { c: { stream: String(i) } } }));
-  t.diagnostic(JSON.stringify({ chatChecks, taskCounts }));
-  assert.deepEqual([chatChecks, taskCounts], [0, 0]);
-  const badges = () => screen.root.root.findAllByType("Screen").filter(node => !node.props.options.hidden && node.props.options.tabBarBadge).map(node => String(node.props.options.tabBarBadge));
-  assert.deepEqual(badges(), ["1", "1"]);
-  const requests = ["a", "b"].map(id => ({ id, chatId: "0", kind: "question" }));
-  await act(async () => useApp.setState({ parts: { chats: [], tasks: [], live: { requests } } }));
-  assert.deepEqual(badges(), ["2"]);
-  const chat = { id: "0", inboxActions: [{ key: "one", kind: "approval", time: Date.now() }] };
-  await act(async () => useApp.setState({ parts: { chats: [chat] } }));
-  assert.deepEqual(badges(), ["1"]);
-  await act(async () => useApp.setState({ parts: { chats: [{ id: "0" }] } }));
-  assert.deepEqual(badges(), []);
-  // The primary bot's Main chat is counted on Chat; everything else unread is counted on Threads.
-  const tab = name => screen.root.root.findAllByType("Screen").find(node => node.props.name === name).props.options.tabBarBadge;
-  const bots = [{ id: "pip" }, { id: "kit" }];
-  const mains = [["pip-main", "pip"], ["kit-main", "kit"], ["sam-main", "pip", "sam"]].map(([id, botId, createdBy]) => ({ id, botId, createdBy, main: true, unread: true }));
-  await act(async () => useApp.setState({ parts: { bots, chats: [...mains, { id: "thread", botId: "pip", unread: true }] } }));
-  assert.deepEqual([tab("conversation"), tab("chats")], [1, 3]);
-  await act(async () => useApp.setState({ parts: { bots, meta: { you: { kind: "member", memberId: "sam" } }, chats: mains } }));
-  assert.deepEqual([tab("conversation"), tab("chats")], [1, 2]);
-});

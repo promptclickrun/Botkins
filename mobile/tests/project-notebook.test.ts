@@ -145,13 +145,13 @@ test("Journal groups by day and topic; Wiki offers to create a missing project p
   await act(async () => root.findByType("Segmented").props.onChange("wiki"));
   assert.ok(root.findByProps({ label: "Suggested for the wiki" }));
   assert.ok(!calls.some(([method]) => method !== "read"));
-  await act(async () => root.findByProps({ title: "No wiki page for this project yet" }).props.trailing.props.onPress());
+  await act(async () => root.findByProps({ title: "No wiki page for this channel yet" }).props.trailing.props.onPress());
   assert.deepEqual(calls.filter(([method]) => method !== "read"), [["wiki", { kind: "project", id: "p" }]]);
   assert.deepEqual(opened, [["page", "projects/fieldnotes.md"]]);
 
   const remote = await mount(el(ProjectNotebook, { project: { id: scopeId("office", "p"), name: "Fieldnotes" }, bots: [], active: true }));
   t.after(remote.unmount);
   await act(async () => remote.root.root.findByType("Segmented").props.onChange("wiki"));
-  assert.ok(remote.root.root.findByProps({ title: "This project's wiki is on another computer" }));
-  assert.equal(remote.root.root.findAllByProps({ title: "No wiki page for this project yet" }).length, 0);
+  assert.ok(remote.root.root.findByProps({ title: "This channel’s wiki is on another computer" }));
+  assert.equal(remote.root.root.findAllByProps({ title: "No wiki page for this channel yet" }).length, 0);
 });

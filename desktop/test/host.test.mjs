@@ -61,6 +61,24 @@ test("the Mac's automatic update choice survives a workspace restart", async t =
   } finally { await reopened.stop(); }
 });
 
+test("the preview builds switch survives a workspace restart, off until someone turns it on", async t => {
+  const host = fakeHost();
+  const stable = async () => ({ version: host.version, assets: [] });
+  host.updates = options => desktopUpdates({ ...options, mac: true, platform: "darwin", app: { isPackaged: true, getVersion: () => host.version }, native: new EventEmitter(), latest: stable, previews: async () => ({}) });
+  const options = { host, dataDir: tempDir(t), trial: true, link: { port: 0, announce: false } };
+  const first = await createRuntime(options);
+  try {
+    assert.equal(first.handlers.appUpdateStatus().preview, false);
+    assert.equal(first.handlers.setAppUpdatePreview(true).preview, true);
+    await assert.rejects(first.handlers.goBackAppUpdate(), /no stable release to go back to/);
+  } finally { await first.stop(); }
+  const reopened = await createRuntime(options);
+  try {
+    assert.equal(reopened.handlers.appUpdateStatus().preview, true);
+    assert.equal(reopened.handlers.setAppUpdatePreview(false).preview, false);
+  } finally { await reopened.stop(); }
+});
+
 test("what a host can't do is one sentence, and one of the link's own failures", () => {
   const error = unavailable("Choosing a file");
   assert.ok(error instanceof HostUnavailable);

@@ -10,7 +10,6 @@ import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { Button, Slider } from "glisse";
 import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
-import { readStartScreen, saveStartScreen, START_SCREENS } from "./startScreen";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
@@ -550,7 +549,6 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
 
 /** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
 export function AppearanceSettings({ settings, change, fail, bot, open, manageConversations }: Props & { bot?: Bot; open: (id: SectionId) => void; manageConversations: boolean }) {
-  const [startScreen, setStartScreen] = useState(readStartScreen);
   const a = settings.appearance;
   const update = (p: Partial<Appearance>) => change({ appearance: p }).catch(fail);
   const toggle = (p: Patch) => void change(p).catch(fail);
@@ -607,13 +605,6 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
     <>
       <AppearanceStudio appearance={a} bot={bot} />
       <section className="set-group">
-        <h3>Start screen</h3>
-        <Choices label="Start screen" value={startScreen} options={START_SCREENS} onChange={next => {
-          try { saveStartScreen(next); setStartScreen(next); }
-          catch { fail(new Error("Couldn’t save the start screen on this device.")); }
-        }} />
-      </section>
-      <section className="set-group">
         <h3>Mode</h3>
         <div role="radiogroup" className="set-mode" aria-label="Light or dark" onKeyDown={rove}>
           {MODES.map(({ id, name }) => {
@@ -669,23 +660,11 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
           })}
         </div>
       </section>
-      <Group title="Display">
+      <Group title="Accessibility and motion" footer="Botkins also follows your computer's settings for less motion, more contrast and less transparency.">
         <Row label="Text size">{(id) => <select id={id} value={a.textSize} onChange={(e) => {
           const size = TEXT_SIZES.find((item) => item.id === e.target.value);
           if (size) void update({ textSize: size.id });
         }}>{TEXT_SIZES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}</Row>
-        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
-        <SwitchRow label="Avatar animations" help="Motion in avatars and thinking scenes." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
-        <SettingsLink page="sidebar" open={open} />
-        <SwitchRow
-          label="Use a different theme in dark mode"
-          help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
-          checked={separate}
-          onChange={(on) => {
-            setTarget(on ? "dark" : mode);
-            void update({ darkColorTheme: on ? a.colorTheme : null });
-          }}
-        />
         <Row label="Contrast" help="Stronger lines and clearer quiet text across the app." stacked>
           {(id, describedBy) => (
             <Slider
@@ -699,6 +678,19 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
             />
           )}
         </Row>
+        <SwitchRow label="Avatar animations" help="Off keeps faces and thinking scenes still." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
+      </Group>
+      <Group title="Theme details">
+        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
+        <SwitchRow
+          label="Use a different theme in dark mode"
+          help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
+          checked={separate}
+          onChange={(on) => {
+            setTarget(on ? "dark" : mode);
+            void update({ darkColorTheme: on ? a.colorTheme : null });
+          }}
+        />
         <Row label="Font">
           {(id) => (
             // A face this computer lacks isn't listed, and a saved one shows as the system's face, which is what is drawn.
@@ -852,8 +844,8 @@ const approvalHelp: Record<Values["approval"], string> = {
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
 const WORK_HELP: Record<WorkInChat, string> = {
   off: "Show only typing dots while the bot works.",
-  lines: "Show the latest update. Click to see the work.",
-  full: "Show work as it happens. Fold it when the reply starts.",
+  lines: "Show what the bot says. Click the typing bubble to see its work.",
+  full: "Show the work as it happens. Fold it when the turn ends.",
 };
 
 export function ChatDisplaySettings({
@@ -1005,29 +997,11 @@ export function ChatDisplaySettings({
           <option value="beginning">Show beginning of completed response</option>
         </select>}
       </Row>
-      <Row label="When you select a bot">
-        {(id) => <select className="bot-tap" id={id} value={settings.botTap === "main" && !mainChats ? "latest" : settings.botTap ?? (mainChats ? "main" : "latest")} onChange={e => {
-          const botTap = e.target.value as NonNullable<Values["botTap"]>;
-          syncDisplay({ botTap }, { botTap });
-        }}>
-          {mainChats && <option value="main">Open Main chat</option>}
-          <option value="latest">Open the latest chat</option>
-          <option value="new">Start a new chat</option>
-        </select>}
-      </Row>
       <Row label="Default project">
         {id => <select id={id} value={savedProject ?? ""} onChange={e => saveChatDisplay({ defaultProjectRef: e.target.value || undefined })}>
           <option value="">No project</option>
           {savedProject && !projects.some(p => projectRef(windowState, p) === savedProject) && <option disabled value={savedProject}>Unavailable</option>}
           {projects.map(p => <option key={p.id} value={projectRef(windowState, p)}>{p.name}{p.hostName && ` · ${p.hostName}`}</option>)}
-        </select>}
-      </Row>
-      <Row label="Chats in Inbox">
-        {id => <select id={id} value={settings.inboxPinView ?? "half"} onChange={e => {
-          saveChatDisplay({ inboxPinView: e.target.value === "full" ? "full" : "half" });
-        }}>
-          <option value="half">Half chat</option>
-          <option value="full">Full chat</option>
         </select>}
       </Row>
       {chatMode && <Row label="Proactive signals" help="Where your bots send alerts delivered to chat.">

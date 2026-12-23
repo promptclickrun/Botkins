@@ -64,7 +64,8 @@
   background: currentColor;
   opacity: 0.36;
   animation: botkin-dot-wave 1.15s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
 }
 .botkin-typing-dot:nth-child(2) { animation-delay: 0.16s; }
 .botkin-typing-dot:nth-child(3) { animation-delay: 0.32s; }
@@ -85,32 +86,9 @@
 
 /* -------------------------------------------------------------- bot list */
 /* Home's bot rows and the chat lists are styled in home.css. These marks are shared with the bot page. */
-.botstatus {
-  display: flex !important;
-  align-items: center;
-  gap: 5px;
-  margin-top: 2px;
-  font-weight: 600;
-  color: var(--ink) !important;
-}
-.botstatus i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: agent-pulse 1.4s ease-in-out infinite;
-}
-.botstatus.waiting i {
-  background: var(--warning);
-}
 @keyframes agent-pulse {
   50% {
     opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .botstatus i {
-    animation: none;
   }
 }
 .botflags {
@@ -122,16 +100,6 @@
   pointer-events: none;
 }
 /* "Primary" is a quiet word, not a pill. */
-.botbadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-}
-.botbadge.plain {
-  color: var(--muted);
-}
 .menu-button {
   width: 30px;
   height: 30px;
@@ -141,128 +109,7 @@
 }
 
 /* --------------------------------------------------------------- sidebar */
-/* A flat list: the bare avatar, the name in the serif with the time beside it, and one quiet line. */
-.botnav-item {
-  position: relative;
-  display: grid;
-}
-.botnav .botnav-item > button:first-child {
-  min-width: 0;
-  padding: 7px 8px;
-  gap: 10px;
-  justify-content: start;
-  text-align: left;
-  border-radius: var(--radius);
-}
-.botnav-text {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-}
-.botnav-top,
-.botnav-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.botnav-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: calc(14px * var(--text-scale));
-  color: var(--ink);
-}
-.botnav-line time {
-  flex: none;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
-}
 /* A narrow side menu keeps the name and drops the time. */
-@media (max-width: 900px) {
-  .botnav-line time {
-    display: none;
-  }
-}
-.botnav-line {
-  align-items: center;
-  font-size: calc(13px * var(--text-scale));
-  color: var(--muted);
-}
-.botnav-line > span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.botnav-line.busy {
-  color: var(--ink-2);
-}
-.botnav-line.waiting {
-  color: var(--warning);
-  font-weight: 600;
-}
-.botnav-line .unread-dot {
-  margin: 0;
-  flex: none;
-}
-/* The "needs you" dot shows on the rail; the open menu says it in words. */
-.botnav-alert {
-  display: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warning);
-  flex: none;
-}
-.shell.collapsed .botnav-alert {
-  display: block;
-}
-/* The ⋯ button takes the time's place while the row is hovered or focused. */
-.botnav .botnav-item > .menu-button {
-  position: absolute;
-  right: 4px;
-  top: 5px;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  justify-content: center;
-  opacity: 0;
-}
-.botnav-item:hover > .menu-button,
-.botnav-item:focus-within > .menu-button,
-.botnav .botnav-item > .menu-button[aria-expanded="true"] {
-  opacity: 1;
-}
-/* The ⋯ button sits over the end of the name's line; the name makes room for it. */
-.botnav-item:hover .botnav-top,
-.botnav-item:focus-within .botnav-top {
-  padding-right: 24px;
-}
-.botnav-line time {
-  flex: none;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--faint);
-}
-.botnav-group {
-  display: grid;
-  gap: 1px;
-}
-.botnav-label {
-  display: block;
-  padding: 10px 10px 2px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* ----------------------------------------------------------------- menus */
 @keyframes agent-menu-enter {
@@ -425,131 +272,9 @@
 .group-avatars.side > * + * {
   margin-left: 0;
 }
-
-.bot-drop-zones { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; }
-.bot-drop-zones > div { padding: 6px 10px; border: 1px dashed currentColor; border-radius: 6px; font-size: .85em; }
 [data-drag-over="true"] { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
 
 /* ------------------------------------------------- Threads view picker and sections */
-/* One glass pill over a chat list opens the views (src/ThreadsFilter.tsx). */
-.threads-filter {
-  display: flex;
-  min-width: 0;
-}
-.threads-filter-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  height: 30px;
-  padding: 0 10px 0 13px;
-  border: 1px solid var(--glass-edge);
-  border-radius: 999px;
-  background: var(--glass-fill-card);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-highlight), 0 1px 4px #10142010;
-  color: var(--ink);
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-  transition: background-color 120ms ease;
-}
-.threads-filter-pill:hover,
-.threads-filter-pill[aria-expanded="true"] {
-  background: var(--glass-fill-solid);
-}
-.threads-filter-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.threads-filter-count {
-  flex: none;
-  color: var(--muted);
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.threads-filter-chevron {
-  flex: none;
-  color: var(--muted);
-  transition: transform 160ms ease;
-}
-.threads-filter-pill[aria-expanded="true"] .threads-filter-chevron {
-  transform: rotate(180deg);
-}
-.threads-filter-said {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-/* The menu keeps Show routine chats and the moves in view; the views scroll above them. */
-.agent-menu.threads-filter-menu {
-  display: flex;
-  flex-direction: column;
-  min-width: 220px;
-  max-width: 300px;
-  overflow: hidden;
-}
-.threads-filter-views {
-  display: grid;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.threads-filter-menu button {
-  flex: none;
-}
-.threads-filter-menu button[aria-disabled="true"] {
-  opacity: 0.45;
-}
-.threads-filter-row .threads-filter-check {
-  visibility: hidden;
-}
-.threads-filter-row[aria-checked="true"] .threads-filter-check {
-  visibility: visible;
-  color: var(--ink);
-}
-.threads-filter-row[aria-checked="true"] {
-  font-weight: 600;
-}
-.threads-filter-row .threads-filter-count {
-  margin-left: auto;
-  padding-left: 8px;
-}
-.threads-filter-default {
-  flex: none;
-  margin-left: -4px;
-}
-.threads-filter-menu .threads-filter-on {
-  margin-left: auto;
-  color: var(--ink);
-}
-.threads-filter-row.dragging {
-  opacity: 0.45;
-}
-.threads-filter-row.drop-target {
-  box-shadow: inset 0 2px 0 0 var(--accent);
-}
-@media (prefers-reduced-motion: reduce) {
-  .threads-filter-pill,
-  .threads-filter-chevron {
-    transition: none;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .threads-filter-pill {
-    background: var(--raised);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
 /* The section form: name, keywords and agents (desktop/src/ChatSectionEditor.tsx). */
 .section-dialog {
   width: min(440px, 92vw);

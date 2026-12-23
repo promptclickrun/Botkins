@@ -156,12 +156,11 @@ input.switch:focus-visible {
 }
 .set-group > h3 {
   margin: 0 4px;
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(15px * var(--text-scale));
   line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .set-card {
   background: var(--card);
@@ -624,12 +623,11 @@ dialog.settings-window::backdrop {
 }
 .set-group-label {
   margin: 14px 8px 4px;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(15px * var(--text-scale));
   line-height: 1.4;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .set-rule {
   height: 1px;
@@ -1687,87 +1685,6 @@ dialog.bot-studio:not([open]) {
   .welcome-action {
     margin-top: 20px;
   }
-}
-
-/* ------------------------------------------------------------ Settings › Side menu */
-.place-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.set-row.place-row {
-  position: relative;
-  justify-content: flex-start;
-  gap: 10px;
-  min-height: 42px;
-  padding-top: 4px;
-  padding-bottom: 4px;
-  cursor: grab;
-  user-select: none;
-}
-.set-row.place-row.dragging {
-  opacity: 0.45;
-}
-.set-row.place-row.drop-before::before,
-.set-row.place-row.drop-after::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  z-index: 1;
-}
-.set-row.place-row.drop-before::before {
-  top: -1px;
-}
-.set-row.place-row.drop-after::after {
-  bottom: -1px;
-}
-/* A place kept off the menu has no order: it is not dragged, and reads quieter. */
-.set-row.place-row.off {
-  cursor: default;
-}
-.set-row.place-row.off .place-name,
-.set-row.place-row.off .place-icon {
-  color: var(--muted);
-}
-.place-grip {
-  display: grid;
-  place-items: center;
-  width: 14px;
-  flex: none;
-  color: var(--faint);
-}
-.place-icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  color: var(--muted);
-  flex: none;
-}
-.place-name {
-  flex: 1;
-  min-width: 0;
-}
-.place-moves {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.place-moves > :first-child {
-  margin-right: 8px;
-}
-.place-moves .int-icon:disabled {
-  opacity: 0.3;
-}
-.sidebar-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------ Settings › Phone: the pairing code */

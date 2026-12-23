@@ -332,7 +332,7 @@ Use `--sse` only for servers that use the older MCP SSE transport. Pi connects t
 - **Per-bot tool policy & tool loading.** Globally, `botkins preferences set toolLoading auto|always|deferred` controls how allowed tools load. `auto` is the default for new installs and for installs that never saved a value: turns on the Botkins harness load on demand (as `deferred` below) and every other harness loads all allowed tools up front (as `always`). An install that saved `always` or `deferred` keeps it. `always` sends every allowed tool (including enabled MCP servers) up front on every harness, treating per-family and per-tool `deferred` (**On demand**) settings as eager while still enforcing `off`. `deferred` loads on demand on every harness: `always` families and tools load eagerly while `deferred` families and MCP servers stay behind `tool_search` until needed. `botkins bots tools list <bot> [--json]` lists each tool family (including configured MCP servers and the umbrella `mcp` family), its tools, effective setting (`always`, `deferred`, or `off`), override source, and usage count. `botkins bots tools set <bot> <family|tool> <always|deferred|off>` changes a bot's family default (built-in families, `mcp`, or an MCP server name/family like `HiveAttic` or `mcp:hiveattic`) or individual tool override (`deferred` is shown as **On demand** in the app). Settings are saved in Botkins workspace state, never in `AGENTS.md`, and turn-kind, channel, and member-role restrictions still apply on top of a bot's setting. The `payments` family ships `off` by default; connecting a Stripe Link wallet automatically sets the host-level `payments` default to `deferred` (**On demand**) for bots still on the shipped default (without overriding explicit manual host or per-bot settings), and disconnecting Link reverts that automatic change back to `off`. Every `tool_call` re-checks `policyFor` and turn guards before running, and activity views (including `botkins chats messages <chat> --json`) record the real inner tool names rather than `tool_call` wrappers. Wherever tools load on demand, routine and task runs pin tools used in recent runs as `always`. `botkins bots tools <bot> --on|--off <mcp-server>` continues to toggle MCP servers per bot.
 - `botkins bots access <bot> --all`, `--project <project>` or `--none` sets which projects a bot can use. `botkins bots menu <bot>` lists what the bot's chat offers; like each turn of the bot, it starts the bot's tools that are programs and are on.
 - **Pi runtime inventory.** On the Pi harness, the `/` menu and **Settings › Inspect capabilities** query the running harness instead of assuming every configured server is `"not started"`. Each MCP server reports its observed runtime state (`connected`, `pending`, `failed`, `needs-auth`, `disconnected`, `disabled`, `configured`, `unavailable` for unsupported transports such as SSE on Pi, or `unobservable` when a server cannot be probed safely during an active turn). Only currently allowed and connected servers list their callable tools, tagged as `direct` or `indirect` (`indirect` when exposed via Pi codemode/deferred rather than direct model schemas). Inspecting an active turn never restarts the harness process; a server added to a warm Pi process reports `configured` (with no tools exposed yet) until the next turn registers it. Built-in Botkins slash commands, Botkins skills, and enabled Marketplace Pi package commands are preserved, while harness-internal TUI commands (such as Pi's `builtin:mcp`) remain native-only.
-- `botkins chats list` shows incoming Teamwork chats. Computers linked to your owner profile accept each other's messages directly. The receiving bot uses its own tools and approval settings. Check your Inbox on that computer for questions or tool approval requests.
+- `botkins chats list` shows incoming Teamwork chats. Computers linked to your owner profile accept each other's messages directly. The receiving bot uses its own tools and approval settings. Check that bot on that computer for questions or tool approval requests.
 - `botkins tools forget-approvals` clears saved tool approvals. Use `--chat <id>` to clear those associated with one chat.
 
 ## Plugins
@@ -400,14 +400,16 @@ botkins apps list gmail
 botkins apps connected
 botkins apps connect gmail --wait
 botkins apps accounts gmail
+botkins apps dismiss gmail --chat <chat>
 botkins apps remove gmail <account> --yes
 ```
 
 - **`apps list [<search>]`** is Composio's public list, kept on this computer and checked again at most once an hour. `--category <id>` narrows it, `--categories` lists the categories, `--limit <n>` shows more. It needs no sign-in.
 - **`apps connect <app>`** prints the page to sign in to the app on. Open it in any browser. With `--wait` the command ends when the new account is connected (ten minutes at most; Ctrl-C stops), and an account that was never finished is taken away again.
 - **`apps connect <app> --chat <chat>`** presses Connect on the card a bot showed in that chat when it needed the app (`botkins chat list` gives the chat's id). The window, a phone and this command share one page for the app; with `--wait` the command follows the card until it is connected, and the chat goes on by itself.
+- **`apps dismiss <app> --chat <chat>`** is Not now on that card, for the window and every phone. It stops the sign-in unless another chat's card uses it, and never disconnects an app. `apps connect <app> --chat <chat>` connects it after all.
 - `apps accounts <app>…` shows each account with its id and whether it is connected. `apps remove <app> <account>` removes one from your Composio account, after a yes (`--yes` with no terminal).
-- The log has `apps.connect` and `apps.remove` with the app's slug (and the chat's id for a card), never the page, an account or its email. Without the tool's sign-in, each command but `apps list` says "Sign in with Composio first."
+- The log has `apps.connect`, `apps.dismiss` and `apps.remove` with the app's slug (and the chat's id for a card), never the page, an account or its email. Without the tool's sign-in, each command but `apps list` says "Sign in with Composio first."
 
 ## The rest of the workspace
 
@@ -1176,6 +1178,7 @@ botkins config edit
 | `secrets.keyFile` | none | The key file for the source `file`. |
 | `updates.check` | `true` | Look for a new release at intervals, and tell the paired phones about it. |
 | `updates.auto` | `false` | Install a new signed release without a request, when no bot is in a turn. |
+| `updates.preview` | `false` | Take preview builds. They are not finished, so they can have bugs. |
 | `logs.level` | `info` | `error`, `info` or `debug`. |
 | `logs.lines` | `5000` | The number of log lines that the service keeps in memory. |
 
@@ -1295,7 +1298,7 @@ On macOS, launchd reads a job file only when it loads the job. A changed job fil
 
 The service looks for a new release at intervals. When it finds one, it tells the paired phones of the owner, one time for each version. Team members get no such message.
 
-The owner can check for an update and start it from a paired phone. A bot can do the same if you ask it to. No call names a version or an address. The service installs only the latest signed release.
+The owner can check for an update and start it from a paired phone. A bot can do the same if you ask it to. No call names a version or an address. The service installs only the latest signed release, or a signed preview if you switched preview builds on.
 
 The service has no permission to replace its own program, so it only makes a request. A root job (`botkins-update.service`) sees the request and does the same signed update. The link to the phone drops while the service restarts. When the link is back, the phone shows the result: the new version, or the reason that the update failed and the old version came back. `botkins status --json` shows the same result as `update.last`. The result stays there while it describes the version that runs.
 
@@ -1317,6 +1320,27 @@ This setting is off by default. You can also change it from a paired phone. When
 - If an install fails before the new version starts, the service tries again at its next check. Examples are a download that stops and a signature check that has no GnuPG. Such a failure tells nothing about the release. The service reports the same cause for the same release only one time.
 
 The setting applies only to an installation from a release that runs as a service. A checkout and a Docker container do not update themselves.
+
+### Preview builds
+
+```sh
+botkins config set updates.preview true
+botkins update --check
+sudo botkins update
+```
+
+This setting is off by default. You can also change it from a paired phone. A preview build is a new version that is not finished. Its version is like `0.18.1-preview.1`, and it has the same signature checks as a stable release.
+
+Before the first preview, the service copies its databases and settings to `data/before-preview/` in its data folder, and says where.
+
+To go back, switch the setting off. The preview stays installed until you ask:
+
+```sh
+botkins config set updates.preview false
+sudo botkins update --back
+```
+
+`--back` installs the latest stable release. It opens your data as it is now and does not restore the copy. If that release is not known to open the data, the command says so before you confirm. Without a terminal, add `--yes`.
 
 ## Docker
 

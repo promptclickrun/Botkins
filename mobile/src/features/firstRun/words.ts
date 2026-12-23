@@ -21,8 +21,8 @@ export const ROW_WORDS: Record<DeviceSource, { off: string; read?: string; inter
 
 export const ACCESS_TITLE = "What can your bots use?";
 export const ACCESS_SUBTITLE = "Choose what to share on this phone. Everything is optional.";
-export const ACCESS_FOOT = "Change access later in Tools › Device access.";
-export const ACCESS_FOOT_IOS = " AI sharing is a separate choice. Sharing your screen always requires a new request.";
+export const ACCESS_FOOT = "Change access later in Settings › Device access.";
+export const ACCESS_FOOT_IOS = " Sharing your screen always requires a new request.";
 
 /** The words for a level, as offered in the chooser and shown once saved. */
 export function levelWords(source: DeviceSource, level: "read" | "interact", homeV2 = true): string {

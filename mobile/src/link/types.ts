@@ -40,6 +40,7 @@ export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 import type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
 import type { TaskMessageFields } from "../../../desktop/src/shared/taskChatCard";
 export type { PipelineStage, StageHistoryEntry, TaskGate, TaskPipeline } from "../../../desktop/src/shared/taskPipelines";
+import type { ChannelWorkCalls, ProjectChannel } from "../../../desktop/src/shared/channel";
 import type { NotebookInput, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 export type { NotebookInput, NotebookKind, NotebookNote, NotebookPage, NotebookQuery } from "../../../desktop/src/shared/projectNotebook";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
@@ -462,7 +463,11 @@ export type AgentMessageFrom = {
   via: "external";
 };
 /** Who sent a message nobody typed: another bot, or an agent outside Botkins. */
-export type MessageFrom = BotMessageFrom | AgentMessageFrom;
+/** Someone who opened a channel's guest link ("channel-guests-v1"). `id` is theirs in that link alone. */
+export type GuestMessageFrom = { kind: "guest"; id: string; linkId: string; name: string };
+/** What nobody typed: a bot's or an outside agent's message. */
+export type DeliveredFrom = BotMessageFrom | AgentMessageFrom;
+export type MessageFrom = DeliveredFrom | GuestMessageFrom;
 /** A project's thread and task states, as the coordinator's thread_status reads them. */
 export type ProjectThreadStatus = {
   project: { id: string; name: string };
@@ -489,7 +494,7 @@ export type Message = TaskMessageFields & {
   /** The text only repeats this message's A2UI cards (for notifications and search): show just the cards. */
   textFromCards?: boolean;
   /** A "<previous> → <selected>" model-switch divider (a "command" line, never sent to a model). */
-  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router" };
+  modelSwitch?: { from: ModelSwitchSide; to: ModelSwitchSide; cause?: "picker" | "command" | "bot-default" | "router"; scope?: "chat" | "bot" | "lead" | "global" | "routines" | "kept"; next?: true };
   role: "assistant" | "user" | "command";
   text: string;
   /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
@@ -983,6 +988,8 @@ export type ChatSummary = {
   main?: boolean;
   activeFork?: string;
   canvasClear?: { before: number; at: number } | null;
+  /** `model` is what this chat kept when its bot's default changed, not a choice made for it. An older computer leaves it out. */
+  modelKept?: true;
   forks?: { id: string; name: string }[];
   fastMode?: FastMode;
   id: string;
@@ -1189,8 +1196,10 @@ export type Card = { id: string; title: string; blocks: PanelBlock[]; replies: s
  * Composio. unavailable: the chat's bot can no longer use Composio.
  */
 export type ConnectStatus = "needed" | "waiting" | "connected" | "failed" | "expired" | "sign_in" | "unavailable";
-export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; note?: string; updatedAt: number; resumed?: boolean };
-export type ConnectCardState = { card: string; app: string; status: ConnectStatus; note?: string };
+/** The person pressed Not now, or the bot took its card back ("connect-dismiss-v1"). `status` is then "unavailable", which older apps draw without a button. */
+export type ConnectClosed = "dismissed" | "withdrawn";
+export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; closed?: ConnectClosed; note?: string; updatedAt: number; resumed?: boolean };
+export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 /** The card of a tool with an MCP App view (the computer's desktop/mcp-apps.mjs): what anyone in the chat may see. */
 export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
 /** A tool's result as MCP gives it: `content` is what the model read; the view also gets the rest. */
@@ -2137,7 +2146,7 @@ export type TaskInput = {
 };
 export type ProjectTodo = { id: string; text: string; done: boolean; createdAt: number; doneAt?: number };
 export type ProjectColor = "coral" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | "gray";
-export type Project = {
+export type Project = ProjectChannel & {
   /** The bot wearing the project's Coordinator role, and its model and thinking ("project-coordinator-v1"). */
   coordinator?: CoordinatorSetting;
   /** The project's living Brief: goals, decisions and conventions ("project-coordinator-v1"). */
@@ -3539,6 +3548,14 @@ export type AppUpdate = {
   message?: string;
   auto?: boolean;
   last?: { at: string; from: string; to: string; ok: boolean; message?: string };
+  /** The "Preview builds" switch. Left out by a computer that can't take one, or from before them. */
+  preview?: boolean;
+  /** Why no preview is offered, said quietly. */
+  previewNote?: string;
+  /** Where on the computer the copy of the data made before the first preview is. */
+  backup?: string;
+  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 /** Where Apple delivers for this phone. `start` is the token that can start a Live Activity (iOS 17.2 or later). */
 /**
@@ -3895,7 +3912,7 @@ export type MarketRecipeUninstallResult = {
 export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_NOT_TRACK" | "BOTKINS_TELEMETRY" | "config" | null; objectId: string; deviceId: string; source: "desktop" | "host"; trial?: boolean };
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
-export type Calls = {
+export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
@@ -3910,6 +3927,10 @@ export type Calls = {
   installAppUpdate(): AppUpdate;
   /** Installing by itself, on a host that can (`auto` present). Refused elsewhere. */
   setAppUpdateAuto(on: boolean): AppUpdate;
+  /** Preview builds, on or off; on checks right away. Refused where `preview` is absent. */
+  setAppUpdatePreview(on: boolean): AppUpdate;
+  /** Installs `back.version` over an installed preview. The data is opened as it is. */
+  goBackAppUpdate(): AppUpdate;
   addBot(bot: BotInput): string;
   updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null; bubbleColor?: string | null }): void;
   setBotFlags(id: string, flags: Partial<Pick<Bot, "pinned" | "hidden" | "sectionId" | "teamwork">>): void;
@@ -4315,6 +4336,19 @@ export type Calls = {
   projectNotebook(projectId: string, query?: NotebookQuery): NotebookPage;
   /** Writes a note as the owner. The computer says who wrote it; `input` has no author. */
   saveProjectNote(projectId: string, input: NotebookInput): NotebookNote;
+  // A channel's shared work ("channel-work-v1"). The first argument is a project's id or a topic channel's.
+  "channelWork.repositories": ChannelWorkCalls["channelWork.repositories"];
+  "channelWork.grow": ChannelWorkCalls["channelWork.grow"];
+  "channelWork.update": ChannelWorkCalls["channelWork.update"];
+  "channelWork.saveGoal": ChannelWorkCalls["channelWork.saveGoal"];
+  "channelWork.removeGoal": ChannelWorkCalls["channelWork.removeGoal"];
+  "channelWork.saveBrief": ChannelWorkCalls["channelWork.saveBrief"];
+  "channelWork.history": ChannelWorkCalls["channelWork.history"];
+  "channelWork.restore": ChannelWorkCalls["channelWork.restore"];
+  "channelWork.attachRepo": ChannelWorkCalls["channelWork.attachRepo"];
+  "channelWork.detachRepo": ChannelWorkCalls["channelWork.detachRepo"];
+  "channelWork.syncRepo": ChannelWorkCalls["channelWork.syncRepo"];
+  "channelWork.resolveConflict": ChannelWorkCalls["channelWork.resolveConflict"];
   resolveProjectNote(projectId: string, noteId: string, reason?: string): NotebookNote;
   addTodo(projectId: string, text: string): string;
   updateTodo(projectId: string, todoId: string, patch: { text?: string; done?: boolean }): void;
@@ -4453,6 +4487,8 @@ export type Calls = {
   "composio.cardOpen"(chatId: string, cardId: string): ConnectCardState & { url?: string };
   /** Looks at the card again (back from the browser); the computer goes on with the chat once the app is connected. */
   "composio.cardCheck"(chatId: string, cardId: string): ConnectCardState;
+  /** Not now ("connect-dismiss-v1"): closes the card on every device, and stops its sign-in unless another card uses it. Never starts a turn. */
+  "composio.cardDismiss"(chatId: string, cardId: string): ConnectCardState;
   // ---- The view of an MCP App in a chat ("mcp-apps-v1", the computer's desktop/mcp-apps.mjs)
   /** What the view is shown with; `html` asks for the page too. Showing it never runs the tool again. */
   "mcpApps.view"(chatId: string, cardId: string, options?: { html?: boolean }): McpAppView;

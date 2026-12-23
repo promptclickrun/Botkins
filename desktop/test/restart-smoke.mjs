@@ -5,14 +5,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspace, seedApp } from "./starter.mjs";
+import { atHome, openChat, skipWelcome } from "./welcome-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-restart-"));
 const cli = join(dir, "codex");
 const file = join(dir, "data", "workspace.json");
 seedApp(dir);
 const state = JSON.parse(readFileSync(file));
-state.settings = { onboarded: true, harness: "provider", model: { provider: "codex", model: "test" } };
+state.settings = { onboarded: true, aiSharing: "allow", harness: "provider", model: { provider: "codex", model: "test" } };
 writeFileSync(file, JSON.stringify(state));
 writeFileSync(cli, `#!/usr/bin/env node
 const { createInterface } = require("node:readline");
@@ -57,14 +58,14 @@ let app;
 try {
   app = await launch();
   let page = await app.firstWindow();
-  await page.waitForFunction(() => !!window.botkins);
+  await skipWelcome(page);
+  await atHome(page);
   const chatId = await page.evaluate(() => window.botkins.createChat("pip"));
   await page.evaluate((id) => window.botkins.send(id, "Finish the restart check"), chatId);
-  const disk = () => JSON.parse(readFileSync(file)).runs[0];
+  const disk = () => readPersistedWorkspace(join(dir, "data")).runs[0];
   await expect.poll(() => disk()?.eventId).toBe("original-turn");
   const runId = disk().id;
-  await page.getByRole("button", { name: "Threads", exact: true }).click();
-  await page.getByRole("button", { name: /Finish the restart check/ }).click();
+  await openChat(app, chatId);
   const entry = page.getByRole("combobox", { name: "Message", exact: true });
   await entry.fill("Use the small example");
   await entry.press("Enter");
@@ -90,8 +91,8 @@ try {
   assert.deepEqual(requests.slice(0, 3), ["Finish the restart check", "Use the small example", "Use green"]);
   assert.equal(requests.length, 4);
   assert.match(requests[3], /Use the small example[\s\S]*Use green/);
-  await page.getByRole("button", { name: "Threads", exact: true }).click();
-  await page.getByRole("button", { name: /Finish the restart check/ }).click();
+  await atHome(page);
+  await openChat(app, chatId);
   await expect(page.locator("article.assistant")).toHaveText(/Finished after restart/);
   console.log("Killed Electron during a turn. The relaunched app completed the same run and chat.");
 } finally {

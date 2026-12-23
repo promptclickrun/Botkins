@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Checks that a release is whole, before it becomes the latest one.
 //
-//   node scripts/check-release.mjs [version] [--dir <folder>]… [--json]
+//   node scripts/check-release.mjs [version] [--dir <folder>]… [--platforms <list>] [--json]
 //
 // Every copy of Botkins looks for its update in the latest release: the desktop app, a Linux
 // tarball under systemd, and the terminal host (`botkins update`, and the one-line installer at
 // releases/latest/download/install.sh). A release that is missing one file leaves one of them
 // with "no build for this system". So a release is made as a draft, this check is run on the
 // draft, and the draft is published only when it passes.
+//
+// A preview build is a prerelease versioned 1.2.3-preview.1, taken only by a copy with "Preview
+// builds" switched on. It may be for some platforms only, which its notes name on one line:
+//   Platforms: mac-app, windows-app, linux-app-x64, terminal-linux-x64, docker
+// It is checked against those (--platforms a,b for folders, which have no notes).
 //
 // Without --dir it reads the GitHub release v<version> (a draft too) with the GitHub CLI and
 // compares the checksums GitHub reports, so nothing large is downloaded. With --dir it reads the
@@ -33,30 +38,51 @@ export const REPO = "promptclickrun/Botkins";
 /** The release key. desktop/linux-service/botkins-update-helper.mjs and install/install.sh trust the same one. */
 export const FINGERPRINT = "366DD24D230E9F6BAE3EDE0AEB0AB1B21A7BAA7E";
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+// The same form desktop/desktop/updates.mjs takes. Written out here: the release check installs no packages.
+const PREVIEW = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-preview\.[1-9]\d*$/;
 const TERMINAL = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"];
+export const PLATFORMS = ["mac-app", "windows-app", "linux-app-x64", "linux-app-arm64", ...TERMINAL.map((target) => "terminal-" + target), "docker"];
+export const isPreview = (version) => PREVIEW.test(version);
+/** The platforms a release's notes name, or [] when they name none. */
+export const notedPlatforms = (notes) => (/^Platforms:[ \t]*(.+?)[ \t]*$/im.exec(notes ?? "")?.[1] ?? "").split(",").map((one) => one.trim()).filter(Boolean);
+
+/** Every file there can be, each with the platform it is for (none: every release has it). */
+function releaseFiles(version) {
+  const file = (platform, name, use, signed = false) => ({ platform, name, signed, use });
+  return [
+    file("mac-app", "Botkins-" + version + "-arm64-mac.zip", "the desktop app on a Mac"),
+    file("mac-app", "Botkins-" + version + "-arm64-mac.zip.blockmap", "the desktop app's update on a Mac"),
+    file("mac-app", "latest-mac.yml", "the desktop app's update on a Mac"),
+    file("windows-app", "Botkins-" + version + "-win.zip", "the desktop app on Windows"),
+    file("linux-app-x64", "Botkins-" + version + ".AppImage", "the desktop app on Linux", true),
+    file("linux-app-arm64", "Botkins-" + version + "-arm64.AppImage", "the desktop app on Linux", true),
+    file("linux-app-x64", "botkins-desktop-" + version + ".tar.gz", "the desktop app's update on Linux", true),
+    file("linux-app-arm64", "botkins-desktop-" + version + "-arm64.tar.gz", "the desktop app's update on Linux", true),
+    ...TERMINAL.map((target) => file("terminal-" + target, "botkins-terminal-" + version + "-" + target + ".tar.gz", "`botkins update` and the installer on " + target.replace("-", "/"), true)),
+    // The one-line installer takes the latest release, which a preview never is.
+    file("installer", "install.sh", "the one-line installer"),
+    file(undefined, "SHA256SUMS", "every updater's check"),
+    file(undefined, "SHA256SUMS.asc", "every updater's check"),
+    file(undefined, "botkins-release.asc", "a person who checks a download by hand"),
+  ];
+}
 
 /**
- * Every file a release of `version` must have.
+ * Every file a release of `version` must have. A stable release has every platform; a preview
+ * has the ones it names.
  * @returns [{ name, signed, use }]: `signed` files must be in SHA256SUMS; `use` says who needs the file.
  */
-export function expectedFiles(version) {
-  if (!STABLE.test(version)) throw new Error("A release has a version like 1.2.3, not " + version + ".");
-  const file = (name, use, signed = false) => ({ name, signed, use });
-  return [
-    file("Botkins-" + version + "-arm64-mac.zip", "the desktop app on a Mac"),
-    file("Botkins-" + version + "-arm64-mac.zip.blockmap", "the desktop app's update on a Mac"),
-    file("latest-mac.yml", "the desktop app's update on a Mac"),
-    file("Botkins-" + version + "-win.zip", "the desktop app on Windows"),
-    file("Botkins-" + version + ".AppImage", "the desktop app on Linux", true),
-    file("Botkins-" + version + "-arm64.AppImage", "the desktop app on Linux", true),
-    file("botkins-desktop-" + version + ".tar.gz", "the desktop app's update on Linux", true),
-    file("botkins-desktop-" + version + "-arm64.tar.gz", "the desktop app's update on Linux", true),
-    ...TERMINAL.map((target) => file("botkins-terminal-" + version + "-" + target + ".tar.gz", "`botkins update` and the installer on " + target.replace("-", "/"), true)),
-    file("install.sh", "the one-line installer"),
-    file("SHA256SUMS", "every updater's check"),
-    file("SHA256SUMS.asc", "every updater's check"),
-    file("botkins-release.asc", "a person who checks a download by hand"),
-  ];
+export function expectedFiles(version, platforms) {
+  const preview = PREVIEW.test(version);
+  if (!preview && !STABLE.test(version)) throw new Error("A release has a version like 1.2.3 or 1.2.3-preview.1, not " + version + ".");
+  if (preview) {
+    if (!platforms?.length) throw new Error("A preview names its platforms on a \"Platforms:\" line in its notes: " + PLATFORMS.join(", ") + ".");
+    const unknown = platforms.filter((one) => !PLATFORMS.includes(one));
+    if (unknown.length) throw new Error("The \"Platforms:\" line names " + unknown.join(", ") + ". The names are: " + PLATFORMS.join(", ") + ".");
+  }
+  return releaseFiles(version)
+    .filter(({ platform }) => !preview || !platform || platforms.includes(platform))
+    .map(({ name, signed, use }) => ({ name, signed, use }));
 }
 
 /** SHA256SUMS as { sums: Map(name → hex), problems }. */
@@ -79,9 +105,19 @@ export function parseSums(text) {
  * @param options.sums   The text of SHA256SUMS, or undefined when the release has none.
  * @returns the problems, one sentence each. None means the files are right.
  */
-export function checkFiles({ version, files, sums }) {
-  const expected = expectedFiles(version);
+export function checkFiles({ version, files, sums, platforms }) {
+  let expected;
+  try {
+    expected = expectedFiles(version, platforms);
+  } catch (error) {
+    return [error.message];
+  }
   const problems = expected.filter(({ name }) => !files.has(name)).map(({ name, use }) => name + " is missing. It is needed for " + use + ".");
+  // A preview's build for a platform it doesn't name would still be offered to that platform.
+  if (PREVIEW.test(version)) {
+    const named = new Set(expected.map(({ name }) => name));
+    problems.push(...releaseFiles(version).filter(({ name }) => files.has(name) && !named.has(name) && name !== "install.sh").map(({ name, platform }) => name + " is for " + platform + ", which the \"Platforms:\" line does not name."));
+  }
   if (sums === undefined) return problems;
   const parsed = parseSums(sums);
   problems.push(...parsed.problems);
@@ -139,9 +175,9 @@ export function checkSignature(paths, fingerprint = FINGERPRINT) {
 }
 
 /** The whole check, on files that are already listed and within reach. */
-export function checkRelease({ version, files, paths, fingerprint = FINGERPRINT }) {
+export function checkRelease({ version, files, paths, platforms, fingerprint = FINGERPRINT }) {
   const read = (name) => (paths.has(name) ? readFileSync(paths.get(name), "utf8") : undefined);
-  const problems = checkFiles({ version, files, sums: read("SHA256SUMS") });
+  const problems = checkFiles({ version, files, platforms, sums: read("SHA256SUMS") });
   if (["SHA256SUMS", "SHA256SUMS.asc", "botkins-release.asc"].every((name) => paths.has(name))) {
     problems.push(...checkSignature({ sums: paths.get("SHA256SUMS"), signature: paths.get("SHA256SUMS.asc"), key: paths.get("botkins-release.asc") }, fingerprint));
   }
@@ -160,7 +196,7 @@ export function readGitHub(version, dir, gh = (args) => execFileSync("gh", args,
   const files = new Map(release.assets.map((asset) => [asset.name, /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? "") ? asset.digest.slice(7) : undefined]));
   const small = SMALL.filter((name) => files.has(name));
   if (small.length) gh(["release", "download", "v" + version, "--repo", REPO, "--dir", dir, "--clobber", ...small.flatMap((name) => ["--pattern", name])]);
-  return { files, paths: new Map(small.map((name) => [name, join(dir, name)])), where: release.draft ? "a draft on GitHub" : release.prerelease ? "a prerelease on GitHub" : "published on GitHub", prerelease: release.prerelease === true };
+  return { files, paths: new Map(small.map((name) => [name, join(dir, name)])), where: release.draft ? "a draft on GitHub" : release.prerelease ? "a prerelease on GitHub" : "published on GitHub", prerelease: release.prerelease === true, notes: release.body ?? "" };
 }
 
 /** The files in `dirs`, each hashed. */
@@ -181,16 +217,19 @@ export async function readFolders(dirs) {
 }
 
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { dir: { type: "string", multiple: true }, json: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { dir: { type: "string", multiple: true }, platforms: { type: "string" }, json: { type: "boolean" } } });
   const version = (positionals[0] ?? JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version).replace(/^v/, "");
   const temp = mkdtempSync(join(tmpdir(), "botkins-release-files-"));
   try {
     const found = values.dir ? await readFolders(values.dir) : readGitHub(version, temp);
-    const problems = checkRelease({ version, files: found.files, paths: found.paths });
-    if (found.prerelease) problems.push("The release is marked as a prerelease. No copy of Botkins updates to a prerelease.");
-    if (values.json) console.log(JSON.stringify({ version, where: found.where, ok: problems.length === 0, problems }));
-    else if (problems.length) console.log("Botkins " + version + " (" + found.where + ") is not whole:\n\n" + problems.map((problem) => "  - " + problem).join("\n") + "\n\nDo not publish it as the latest release.");
-    else console.log("Botkins " + version + " (" + found.where + ") is whole: " + expectedFiles(version).length + " files, signed checksums that match, and an installer and a Mac manifest for this version.");
+    const preview = isPreview(version);
+    const platforms = preview ? (values.platforms ? notedPlatforms("Platforms: " + values.platforms) : notedPlatforms(found.notes)) : undefined;
+    const problems = checkRelease({ version, files: found.files, paths: found.paths, platforms });
+    if (preview && found.prerelease === false) problems.push("The release is not marked as a prerelease. A preview must be, or it becomes the latest release and no copy can read it.");
+    if (!preview && found.prerelease) problems.push("The release is marked as a prerelease. No copy of Botkins updates to a stable version marked as one.");
+    if (values.json) console.log(JSON.stringify({ version, where: found.where, ok: problems.length === 0, problems, ...(preview && { platforms }) }));
+    else if (problems.length) console.log("Botkins " + version + " (" + found.where + ") is not whole:\n\n" + problems.map((problem) => "  - " + problem).join("\n") + (preview ? "\n\nDo not publish it." : "\n\nDo not publish it as the latest release."));
+    else console.log("Botkins " + version + " (" + found.where + ") is whole: " + expectedFiles(version, platforms).length + " files and signed checksums that match" + (preview ? ", for " + platforms.join(", ") + "." : ", and an installer and a Mac manifest for this version."));
     process.exitCode = problems.length ? 1 : 0;
   } finally {
     rmSync(temp, { recursive: true, force: true });

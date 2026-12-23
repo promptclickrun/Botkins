@@ -1,3 +1,4 @@
+import { waitingItems } from "../src/features/home/briefActivity";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { reasoningPreview } from "../link-host/reasoning-preview.mjs";
 import { compactWorkingRun, reasoningDelta } from "../link-host/parts.mjs";
 import { checkJoin, LinkClient, type LinkOptions, pair, startJoin } from "../src/link/client";
 import { applyParts, useApp } from "../src/state/store";
-import { activityLabel, botActivity, chatActivity, needsYou, panelRefreshing } from "../src/state/sessionActivity";
+import { activityLabel, botActivity, chatActivity, panelRefreshing } from "../src/state/sessionActivity";
 
 async function until(check: () => boolean) {
   const end = Date.now() + 4000;
@@ -109,7 +110,7 @@ for (const [phone, host] of [[true, true], [true, false], [false, true]]) {
       state.runs = [{ id: "run", chatId: id, status: "Working" }];
     });
     assert.equal(label(), "Needs you");
-    assert.equal(needsYou(parts()), 2);
+    assert.equal(waitingItems(parts()).length, 2);
     assert.equal(parts().live!.requests[0].id, "ask");
     assert.equal(parts().live!.speakers[id], chat.botId);
     assert.equal(parts().live!.queued[id][0].id, "q");

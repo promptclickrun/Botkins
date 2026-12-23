@@ -1,0 +1,626 @@
+/* Flows (Flows.tsx) in Face's type and color, inside FacePage. Rows sit on the page between
+   hairlines; nothing here is a card. The schedule editor and the step editor keep their own
+   structure from routines.css and workflows.css and take Face's shapes below. */
+.flows {
+  --flow-solid: var(--accent);
+  --flow-on: var(--on-accent);
+  --flow-fill: color-mix(in srgb, var(--ink) 7%, transparent);
+  --flow-line: color-mix(in srgb, var(--ink) 13%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  font-size: calc(15px * var(--text-scale));
+  line-height: 1.45;
+}
+.face-page[data-accent] .flows {
+  --flow-solid: var(--band);
+  --flow-on: var(--band-ink);
+  --flow-fill: color-mix(in srgb, var(--band) 24%, transparent);
+}
+.flows h2 {
+  margin: 0;
+  font: 740 calc(21px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.02em;
+  text-wrap: balance;
+}
+.flows button:focus-visible,
+.flows :is(textarea, input, select):focus-visible {
+  outline: 3px solid var(--flow-solid);
+  outline-offset: 2px;
+}
+.flows section {
+  margin: 0;
+}
+.flow-list,
+.flow-step-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- The list ------------------------------------------------------------------------------- */
+.flow-group h2 {
+  margin-bottom: 6px;
+}
+.flow-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--flow-line);
+}
+.flow-row:last-child {
+  border-bottom: 1px solid var(--flow-line);
+}
+.flow-open {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 84px;
+  padding: 14px 6px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.flow-open:hover {
+  background: var(--flow-fill);
+}
+.flow-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+}
+.flow-row.paused .flow-face {
+  opacity: .5;
+}
+.flow-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.flow-what strong {
+  font: 700 calc(18px * var(--text-scale)) / 1.25 var(--face-display);
+  letter-spacing: -.01em;
+}
+.flow-what > * {
+  overflow-wrap: anywhere;
+}
+/* A chat schedule is named by its prompt, which can be long. */
+.flow-row .flow-what strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.flow-what small,
+.flow-when small {
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.flow-when {
+  display: flex;
+  flex: 0 1 280px;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.flow-next {
+  font-weight: 650;
+}
+.flow-next.needs-you,
+.flow-next.attention {
+  padding: 2px 10px;
+  border-radius: 99px;
+  color: var(--canvas);
+  background: var(--ink);
+}
+.flow-next:is(.paused, .finished) {
+  color: var(--muted);
+}
+.flow-chevron {
+  flex: none;
+  color: var(--muted);
+}
+.flow-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.flow-dot.ok { background: var(--success); }
+.flow-dot.failed { background: var(--danger); }
+.flow-dot.warning { background: var(--warning); }
+.flow-dot.working { background: var(--info); }
+.flow-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.flow-empty strong {
+  font: 740 calc(24px * var(--text-scale)) / 1.15 var(--face-display);
+}
+.flow-empty p,
+.flow-note {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+/* ---- Bots to choose from -------------------------------------------------------------------- */
+.flow-bots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.flow-bots button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 99px;
+  font: 620 calc(14px * var(--text-scale)) / 1.1 var(--face-display);
+  background: var(--flow-fill);
+  cursor: pointer;
+}
+.flow-bots button:has(.bot-avatar) {
+  padding-left: 10px;
+}
+.flow-bots button[aria-pressed="true"] {
+  color: var(--canvas);
+  background: var(--ink);
+}
+
+/* ---- One flow ------------------------------------------------------------------------------- */
+.flow-who {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.flow-who > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.flow-who strong {
+  font: 700 calc(20px * var(--text-scale)) / 1.25 var(--face-display);
+  text-wrap: pretty;
+}
+.flow-who span {
+  color: var(--muted);
+}
+.flow-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 18px;
+  color: var(--canvas);
+  background: var(--ink);
+}
+.flow-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0 24px;
+  margin: 0;
+}
+.flow-facts > div {
+  padding: 12px 0;
+  border-top: 1px solid var(--flow-line);
+}
+.flow-facts dt {
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.flow-facts dd {
+  margin: 2px 0 0;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.flow-facts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.flow-text {
+  max-width: 68ch;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flow-code {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border-radius: 18px;
+  background: var(--flow-fill);
+  font: calc(12.5px * var(--text-scale)) / 1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.flow-step-list {
+  counter-reset: step;
+}
+.flow-step-list li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  padding: 10px 0;
+  border-top: 1px solid var(--flow-line);
+  counter-increment: step;
+}
+.flow-step-list li::before {
+  content: counter(step);
+  grid-row: span 2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.flow-step-list span {
+  color: var(--muted);
+  font-size: calc(13.5px * var(--text-scale));
+}
+.flow-more > button,
+.flow-more > form {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 6px;
+  border-top: 1px solid var(--flow-line);
+  font-weight: 620;
+  cursor: pointer;
+}
+.flow-more > form {
+  flex-wrap: wrap;
+  cursor: default;
+}
+.flow-more > button:hover {
+  background: var(--flow-fill);
+}
+.flow-more > button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.flow-more > .danger {
+  color: var(--danger);
+}
+
+/* ---- New flow ------------------------------------------------------------------------------- */
+.flow-new {
+  gap: 40px;
+}
+.flow-section.first h2 {
+  font-size: calc(26px * var(--text-scale));
+}
+.flow-ask-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 28px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--flow-line), 0 10px 28px rgb(0 0 0 / .06);
+}
+.flow-ask-box:focus-within {
+  box-shadow: inset 0 0 0 2px var(--flow-solid), 0 10px 28px rgb(0 0 0 / .06);
+}
+.flows .flow-ask-box textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 220px;
+  padding: 10px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  font-size: calc(17px * var(--text-scale));
+}
+.flow-send {
+  all: unset;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--canvas);
+  background: var(--ink);
+  cursor: pointer;
+}
+.flow-send:disabled {
+  opacity: .35;
+  cursor: default;
+}
+.flow-ideas {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.flow-ideas button {
+  all: unset;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.flow-ideas button:hover {
+  color: var(--ink);
+  background: var(--flow-fill);
+}
+.flow-ways,
+.flow-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0 24px;
+}
+.flow-ways > button,
+.flow-examples > * {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 6px;
+  border-top: 1px solid var(--flow-line);
+  cursor: pointer;
+}
+.flow-examples > div {
+  cursor: default;
+}
+.flow-ways > button:hover,
+.flow-examples > button:hover {
+  background: var(--flow-fill);
+}
+.flow-ways svg {
+  margin-bottom: 6px;
+}
+.flow-ways strong,
+.flow-examples strong {
+  font: 700 calc(17px * var(--text-scale)) / 1.25 var(--face-display);
+}
+.flow-ways span,
+.flow-examples :is(span, small) {
+  color: var(--muted);
+}
+.flow-examples small {
+  font-size: calc(13px * var(--text-scale));
+}
+.flow-examples .face-pill {
+  align-self: flex-start;
+  color: var(--ink);
+}
+
+/* ---- The schedule editor and the run history, in Face ---------------------------------------- */
+.flows .routine-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  max-width: 680px;
+}
+.flows .group {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.flows .routine-editor .page-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+.flows .routine-editor .group.padded {
+  padding: 0;
+}
+.flows .group-label {
+  margin: 0;
+  color: var(--ink);
+  text-transform: none;
+}
+.flows :is(.routine-form, .flow-examples, .cadence-fields) :is(input:not([type="checkbox"]), textarea, select),
+.flows .routine-followup {
+  border: 0;
+  border-radius: 16px;
+  background: var(--flow-fill);
+  box-shadow: none;
+}
+.flows :is(.routine-form, .flow-examples) :is(input:not([type="checkbox"]), select) {
+  min-height: 46px;
+  padding: 8px 14px;
+  color: var(--ink);
+}
+.flows .routine-form textarea {
+  padding: 12px 14px;
+}
+.flows .routine-preview {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--flow-fill);
+}
+.flows .daypicker button {
+  height: 44px;
+  border-radius: 99px;
+  background: var(--flow-fill);
+}
+.flows .daypicker button[aria-pressed="true"] {
+  color: var(--canvas);
+  background: var(--ink);
+}
+.flows .routine-save {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.flows .btn {
+  min-height: 44px;
+  padding-inline: 18px;
+  border-radius: 99px;
+  font-family: var(--face-display);
+}
+.flows .btn.small {
+  min-height: 36px;
+  padding-inline: 14px;
+}
+.flows .btn.primary {
+  color: var(--flow-on);
+  background: var(--flow-solid);
+}
+.flows .routine-runs-split {
+  gap: 24px;
+}
+.flows .routine-runs-row {
+  border-radius: 14px;
+}
+.flows .routine-runs-row.active {
+  background: var(--flow-fill);
+}
+.flows .routine-run-detail.padded {
+  padding: 0;
+}
+.flows .routine-run-tiles div {
+  padding: 8px 0;
+  border-radius: 0;
+  background: none;
+}
+.flows .routine-run-label {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.flows :is(.routine-run-output, .routine-run-reply) {
+  border: 0;
+  border-radius: 18px;
+  background: var(--flow-fill);
+}
+
+/* ---- The step editor, in Face ---------------------------------------------------------------- */
+.flow-steps .wf-workspace {
+  height: calc(100dvh - 214px);
+  min-height: 460px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--flow-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.flow-steps .wf-topbar,
+.flow-steps .wf-inspector,
+.flow-steps .wf-palette {
+  background: transparent;
+}
+.flow-steps .wf-name-input {
+  font: 700 calc(18px * var(--text-scale)) / 1.2 var(--face-display);
+}
+.flow-steps .wf-node {
+  border-radius: 20px;
+}
+.flow-steps .wf-node-title,
+.flow-steps .wf-inspector :is(h3, h4) {
+  font-family: var(--face-display);
+}
+.flow-steps .wf-palette-btn {
+  min-height: 34px;
+  border-radius: 99px;
+}
+.flow-steps .wf-state-pill.active {
+  color: var(--ink);
+  background: var(--flow-fill);
+}
+.flow-steps .wf-canvas-shell,
+.flow-steps .wf-steps-shell {
+  background-color: var(--flow-fill);
+}
+.flow-steps .wf-inspector :is(input:not([type="checkbox"]), textarea, select) {
+  border: 0;
+  border-radius: 14px;
+  background-color: var(--flow-fill);
+}
+.flows .wf-run-row {
+  border: 0;
+  border-radius: 14px;
+  background: none;
+}
+.flows .wf-run-row:hover,
+.flows .wf-run-row.active {
+  background: var(--flow-fill);
+}
+.flows .wf-inspector.runs-only {
+  border: 0;
+  background: none;
+}
+.flows .runs-only .wf-inspector-body {
+  padding: 0;
+  overflow: visible;
+}
+.flows .runs-only .wf-run-row {
+  min-height: 52px;
+  font-size: calc(14px * var(--text-scale));
+}
+.flows .runs-only .wf-inspector-empty {
+  padding: 0;
+  text-align: left;
+}
+
+@media (max-width: 760px) {
+  .flow-open {
+    flex-wrap: wrap;
+  }
+  .flow-what {
+    flex-basis: calc(100% - 90px);
+  }
+  .flow-when {
+    flex: 1 1 100%;
+    flex-flow: row wrap;
+    gap: 2px 12px;
+    align-items: center;
+    padding-left: 62px;
+    text-align: left;
+  }
+  .flow-chevron {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .flow-steps .wf-workspace {
+    height: auto;
+  }
+  .flow-steps .wf-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-steps .wf-canvas-shell {
+    height: 460px;
+  }
+  .flow-steps .wf-inspector {
+    border-top: 1px solid var(--flow-line);
+    border-left: 0;
+  }
+}

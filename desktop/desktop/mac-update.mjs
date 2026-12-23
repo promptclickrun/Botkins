@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { AppUpdates, latestRelease } from "./updates.mjs";
+import { AppUpdates, isPreview, latestRelease } from "./updates.mjs";
 import { linuxUpdates } from "./linux-update.mjs";
 
 function macAppBundlePath(execPath) {
@@ -87,8 +87,9 @@ export function macInstallFailure(error, diagnose) {
 // electron-updater checks the artifact hash and hands the ZIP to Squirrel.Mac for
 // native signature validation, atomic replacement and relaunch.
 export function desktopUpdates({ app, native, notify, auto, idle, autoPollMs, log = () => {}, mac = app.isPackaged && process.platform === "darwin",
-  latest = () => latestRelease({ token: "", mac }), getDriver = async () => (await import("electron-updater")).default.autoUpdater, diagnose }) {
-  if (app.isPackaged && process.platform === "linux") {
+  latest = () => latestRelease({ token: "", mac }), getDriver = async () => (await import("electron-updater")).default.autoUpdater, diagnose,
+  preview, previews, backup, backupPath, platform = process.platform }) {
+  if (app.isPackaged && platform === "linux") {
     return linuxUpdates({
       app,
       notify,
@@ -96,6 +97,10 @@ export function desktopUpdates({ app, native, notify, auto, idle, autoPollMs, lo
       idle,
       autoPollMs,
       log,
+      preview,
+      previews,
+      backup,
+      backupPath,
       latest: async () => latestRelease({ token: "" }),
     });
   }
@@ -109,6 +114,9 @@ export function desktopUpdates({ app, native, notify, auto, idle, autoPollMs, lo
   let driver;
   const service = new AppUpdates({
     current: app.getVersion(), mac, arch: process.arch, notify, latest, log,
+    // Only an installed copy takes a preview. Windows installs by hand, from the release's page.
+    ...(app.isPackaged && { preview, previews, backup, backupPath }),
+    ...(platform === "win32" && { files: (version) => [["Botkins-" + version + "-win.zip"]] }),
     ...(mac && {
       auto,
       idle,
@@ -120,16 +128,18 @@ export function desktopUpdates({ app, native, notify, auto, idle, autoPollMs, lo
         return reason;
       },
     }),
-    stage: async version => {
+    stage: async (version, { back = false } = {}) => {
       if (!driver) {
         driver = await getDriver();
         driver.logger = null;
         driver.autoDownload = false;
         driver.autoInstallOnAppQuit = false;
-        driver.allowPrerelease = false;
-        driver.allowDowngrade = false;
         driver.on("error", error => service.failedInstall(error));
       }
+      // A preview is a prerelease to the updater, and only going back may take a lower version.
+      // Squirrel.Mac still checks the signature and Team ID of either.
+      driver.allowPrerelease = isPreview(version);
+      driver.allowDowngrade = back;
       // Use the manifest of the public release discovery actually selected.
       driver.setFeedURL({ provider: "generic", url: "https://github.com/promptclickrun/Botkins/releases/download/v" + version + "/" });
       const result = await driver.checkForUpdates();

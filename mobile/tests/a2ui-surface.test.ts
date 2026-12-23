@@ -465,6 +465,55 @@ test("chat status rows give wrapped text the full gap between the icon and cente
   assert.deepEqual(calls.actions, []);
 });
 
+test("a Connect card can be dismissed in every state before connected, then settles to one quiet line", async t => {
+  const calls = makeCalls();
+  const host: unknown[][] = [];
+  let member = false;
+  const ConnectCard = phoneModule("../src/features/chat/ConnectCard", {
+    "./A2uiSurface": loadSurface(calls), "expo-web-browser": { openBrowserAsync: async (url: string) => { calls.openedLinks.push(url); } },
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 }, AppState: { addEventListener: () => ({ remove() {} }) } },
+    "@/ui": { ...decisionKit(), Button: "Button", AppLogo: "AppLogo", T: "T", Tap: "Tap", space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }) },
+    "@/state/hooks": { useHostMember: () => member, useOnline: () => true }, "@/state/unified": { parseScopedId: () => null },
+    "@/state/link": { attempt: (call: Promise<unknown>) => call, api: new Proxy({}, { get: (_t, name) => async (...args: unknown[]) => {
+      host.push([name, ...args]);
+      return name === "composio.cardOpen" ? { card: "c", app: "gmail", status: "waiting", url: "https://example.org/sign-in" } : { card: "c", app: "gmail", status: "unavailable", closed: "dismissed" };
+    } }) },
+  }).ConnectCard;
+  const card = { id: "c", toolkit: "gmail", name: "Gmail", status: "needed", updatedAt: 1 };
+  const show = async (next: object, props = {}) => {
+    const screen = await mount(el(ConnectCard, { chatId: "main", card: { ...card, ...next }, ...props }));
+    t.after(screen.unmount);
+    return screen.root.root;
+  };
+  const buttons = (root: Awaited<ReturnType<typeof show>>) => root.findAll(node => String(node.type) === "Button" || (String(node.type) === "Tap" && !!node.props.accessibilityLabel)).map(node => node.props.accessibilityLabel);
+
+  // The live decision sheet and the transcript offer the same two choices.
+  for (const status of ["needed", "sign_in", "waiting", "failed", "expired"]) {
+    let closed = 0;
+    const root = await show({ status }, { close: () => { closed++; } });
+    const notNow = root.findByProps({ accessibilityLabel: "Not now, Gmail" });
+    host.length = 0;
+    await act(async () => { await notNow.props.onPress(); });
+    assert.deepEqual(host, [["composio.cardDismiss", "main", "c"]], status);
+    assert.equal(closed, 1);
+  }
+  const lost = await show({ status: "unavailable", note: "This bot can't use Composio in this chat any more." });
+  assert.deepEqual(buttons(lost), ["Not now, Gmail"]);
+
+  // As this computer sends a closed card: "unavailable", with the real state beside it.
+  const dismissed = await show({ status: "unavailable", closed: "dismissed", note: "Dismissed" });
+  assert.deepEqual(buttons(dismissed), ["Connect after all, Gmail"]);
+  await act(async () => { await dismissed.findByProps({ accessibilityLabel: "Connect after all, Gmail" }).props.onPress(); });
+  assert.deepEqual(calls.openedLinks, ["https://example.org/sign-in"]);
+  assert.deepEqual(buttons(await show({ status: "unavailable", closed: "withdrawn", note: "No longer needed: You meant Calendar." })), []);
+  assert.deepEqual(buttons(await show({ status: "connected" })), []);
+  assert.ok(!buttons(await show({ status: "something-newer" })).some(label => label.startsWith("Connect")), "an unknown state never offers Connect");
+
+  // The account is the owner's: a member can neither connect nor dismiss.
+  member = true;
+  for (const next of [{}, { status: "waiting" }, { status: "unavailable", closed: "dismissed", note: "Dismissed" }]) assert.deepEqual(buttons(await show(next)), []);
+});
+
 test("an expanded MCP App survives the final reply and shows one safe fallback when offline", async t => {
   const calls = makeCalls();
   const card = { id: "map", server: "atlas", tool: "map", title: "Local transit map", summary: "Assistant: ask the reader for a selection." };
@@ -575,6 +624,7 @@ test("proactive chat and Feed keep the entire action row outside the scroller an
   const { ItemCard } = phoneModule("../src/features/today/Today", {
     ...imports, "@/features/bots/AlertActions": alertModule, "@/state/sessionActivity": {}, "@react-native-menu/menu": { MenuView: "MenuView" },
     "@/features/chat/open": { discussBoardItem: async (item: { id: string }) => drafts.push(item.id) },
+    "@/ui": { ...imports["@/ui"], PlainRows: createContext(false) },
     "@/state/prefs": { usePrefs: () => false }, "@/state/time": { ago: () => "now" }, "@/features/work/cron": {}, "./GoalWorkspace": {}, "./FollowingUp": {},
   });
   const props = { botId: "agent", title: "Flight change", body: "Check the new times.", alert: { runId: "r1", offer: "Find flights", alternative: "Check gates" } };

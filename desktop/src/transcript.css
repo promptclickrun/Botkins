@@ -4,9 +4,13 @@
    the browser skips the layout and paint of the rest and keeps the size each one last had, so a
    long chat costs about what the screen shows. Only the text is skipped, never the article around
    it, so its name, actions (which sit just outside the box) and footer are never clipped. */
+.chat-column > article > :is(.assistant-bubble, .md) {
+  /* On every message, not only a settled one: the browser remembers a size only while this is set, so a
+     message without it would jump to 320px, and the view with it, as it settles. */
+  contain-intrinsic-size: auto none auto 320px;
+}
 .chat-column > article[data-settled] > :is(.assistant-bubble, .md) {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 320px;
   /* Room for focus rings and shadows of what is inside. */
   overflow-clip-margin: 6px;
 }

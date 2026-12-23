@@ -63,8 +63,8 @@ function next(earlier, version, changes) {
 execFileSync("tar", ["-xzf", values.tarball, "-C", work]);
 const a = { folder: join(work, "botkins-terminal-" + from + "-" + system), version: from };
 edit(a.folder, "desktop/updates.mjs", [
+  // The download addresses are built from this one, so they follow it.
   ['export const releasePage = "https://github.com/promptclickrun/Botkins/releases/latest";', 'export const releasePage = "' + values.mirror + '/releases/latest";'],
-  ['const base = "https://github.com/promptclickrun/Botkins/releases/download/" + tag + "/";', 'const base = "' + values.mirror + '/releases/download/" + tag + "/";'],
   // The second try, GitHub's API, leads nowhere here: the release is found from the release page, as it is first on a real computer.
   ["https://api.github.com/repos/promptclickrun/Botkins/releases/latest", values.mirror + "/no-api-here"],
 ]);

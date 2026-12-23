@@ -5,7 +5,7 @@
 // Plain functions with no Node imports. The computer uses them for its pushes (push.mjs), and the
 // phone uses the same file for the cards it draws while the app is open (src/state/cards.ts), so the
 // two never show different things. Tests: tests/cards.test.ts.
-import { originalHeadIds } from "./botkin-heads.mjs";
+import { defaultLook } from "./botkin-heads.mjs";
 import { isSilent } from "./silent-reply.mjs";
 
 /** A chat stays on its Botkin's card this long after its turn ends. (push.mjs: ACTIVITY_LINGER_MS.) */
@@ -270,11 +270,8 @@ export function taskTitleOf(state, chat, run) {
   return typeof task?.title === "string" ? task.title : "";
 }
 
-/** The Botkin a bot with no saved look shows: the same character the apps give it (src/data/botLook.ts, defaultLook). */
-export function defaultLook(botId) {
-  const hash = [...String(botId ?? "")].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
-  return { head: originalHeadIds[hash % originalHeadIds.length], palette: "original" };
-}
+/** The Botkin a bot with no saved look shows: the same character the apps give it. */
+export { defaultLook };
 
 const HIDDEN_STEP = /^(tool_search|tool_get|toolsearch|tool_call)$/i;
 const cardSteps = (run) => (run?.steps ?? []).filter((step) => !HIDDEN_STEP.test(String(step?.name ?? "").trim()));

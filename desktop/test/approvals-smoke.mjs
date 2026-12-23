@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
 import { createSources } from "./fixtures/sources.mjs";
 import { seedApp } from "./starter.mjs";
 
@@ -26,7 +26,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 560));
   const imported = await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"));
   assert.deepEqual(imported.added, ["botkins-sample"]);
-  await button("New chat").click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: /Pip/ }).click();
   await page
     .locator(".chathead")
@@ -124,7 +124,7 @@ try {
   // nothing about approvals, so receipts are counted as "more than before", never as an exact number.
   const receipts = () => readFileSync(data.receipt, "utf8").trim().split("\n").length;
   assert.ok(receipts() >= 2, "the tool ran again in the second turn");
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await button("Clear remembered approvals").click();
   await page.getByLabel("Approval level").selectOption("all");
@@ -141,7 +141,7 @@ try {
     .toBe(3);
   const allowed = receipts();
   assert.ok(allowed >= 3, "the tool ran in each of the three turns");
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByLabel("Approval level").selectOption("ask");
   await button("Close dialog").click();

@@ -1,10 +1,11 @@
 // Small pieces: chips, segmented control, badges, empty states, the connection pill.
 import type { LucideIcon } from "lucide-react-native";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useContext, useEffect } from "react";
 import { type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { usePrefs } from "@/state/prefs";
 import { Button } from "./Button";
+import { PlainRows } from "./List";
 import { Tap, type TapProps } from "./Tap";
 import { T } from "./Text";
 import { type Colors, radius, slopFor, space, tint, useTheme } from "./theme";
@@ -64,8 +65,32 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
   );
 }
 
-/** Two to four choices side by side; the thumb slides with a spring lens lift to the chosen one. */
-export function Segmented<V extends string>({ options, value, onChange, style, wrapLabels = false }: { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle>; wrapLabels?: boolean }) {
+type SegmentedProps<V extends string> = { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle>; wrapLabels?: boolean };
+
+/** Two to four choices side by side: words with a line under the chosen one on a Face page, a sliding thumb elsewhere. */
+export function Segmented<V extends string>(props: SegmentedProps<V>) {
+  return useContext(PlainRows) ? <Tabs {...props} /> : <Slider {...props} />;
+}
+
+function Tabs<V extends string>({ options, value, onChange, style }: SegmentedProps<V>) {
+  const { colors } = useTheme();
+  return (
+    <View accessibilityRole="tablist" style={[{ flexDirection: "row", flexWrap: "wrap", columnGap: space.xl }, style]}>
+      {options.map((option) => {
+        const on = option.value === value;
+        return (
+          <Tap key={option.value} onPress={() => onChange(option.value)} feel="select" sink={1} hitSlop={0} accessibilityRole="tab" accessibilityState={{ selected: on }}
+            style={{ minHeight: 48, minWidth: 44, justifyContent: "center", borderBottomWidth: 2, borderBottomColor: on ? colors.ink : "transparent" }}>
+            <T variant="callout" weight="600" color={on ? "ink" : "muted"}>{option.label}</T>
+          </Tap>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The thumb slides with a spring lens lift to the chosen one. */
+function Slider<V extends string>({ options, value, onChange, style, wrapLabels = false }: SegmentedProps<V>) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const slop = slopFor(control.segmented);

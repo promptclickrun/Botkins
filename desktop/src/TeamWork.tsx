@@ -5,44 +5,59 @@ import { useAsk } from "./Pages";
 import { ProjectArtifacts } from "./ProjectExtras";
 import { Group, Row, errorText } from "./SettingsRows";
 import { WorkBar, type WorkNav } from "./WorkBar";
+import { taskOwner } from "./shared/botSpace";
 import { teamCan } from "./teamAccess";
-import type { Project, State, WikiPage, WikiTree } from "./types";
+import type { Bot, Project, State, WikiPage, WikiTree } from "./types";
 
 const api = window.botkins;
-type Props = { state: State; work: WorkNav; tab: "Projects" | "Tasks"; openChat: (id: string) => void };
+type Props = {
+  state: State;
+  /** Work's bar, where the page has no Face bar of its own. */
+  work?: WorkNav;
+  tab: "Projects" | "Tasks";
+  openChat: (id: string) => void;
+  /** A channel's own work: this one, without the picker. */
+  projectId?: string;
+  /** On a bot's page: its tasks, and on the first bot those with none. */
+  bot?: Bot;
+};
 
-export function TeamWork({ state, work, tab, openChat }: Props) {
+export function TeamWork({ state, work, tab, openChat, projectId, bot }: Props) {
   const [picked, pick] = useState("");
   const projects = teamCan(state, "projects") ? state.projects ?? [] : [];
   const project = projects.find((item) => item.id === picked) ?? projects[0];
+  if (projectId) {
+    const own = projects.find((item) => item.id === projectId);
+    return own ? <SharedProject state={state} project={own} tab={tab} openChat={openChat} /> : <p className="muted">This channel’s work isn’t shared with your role.</p>;
+  }
   const allowed = tab === "Projects" || teamCan(state, "tasks");
   return (
     <div className="page work-page team-settings">
-      <WorkBar work={work} tab={tab} lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Projects shared with your role."} />
+      <WorkBar lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Channels shared with your role."} />
       {allowed && project ? (
         <>
-          <Group title="Shared projects">
-            <Row label="Project">{(id) => (
+          <Group title="Shared channels">
+            <Row label="Channel">{(id) => (
               <select id={id} value={project.id} onChange={(event) => pick(event.target.value)}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             )}</Row>
             {project.description && <div className="set-row">{project.description}</div>}
           </Group>
-          <SharedProject key={project.id} state={state} project={project} tab={tab} openChat={openChat} />
+          <SharedProject key={project.id} state={state} project={project} tab={tab} openChat={openChat} bot={bot} />
         </>
       ) : <p className="muted">No {tab.toLowerCase()} shared with your role.</p>}
     </div>
   );
 }
 
-function SharedProject({ state, project, tab, openChat }: Omit<Props, "work"> & { project: Project }) {
+function SharedProject({ state, project, tab, openChat, bot }: Omit<Props, "work" | "projectId"> & { project: Project }) {
   const dialogs = useAsk();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [botId, setBot] = useState("");
+  const [botId, setBot] = useState(bot?.id ?? "");
   const [title, setTitle] = useState("");
-  const tasks = state.tasks?.filter((task) => task.projectId === project.id && task.status !== "archived") ?? [];
+  const tasks = state.tasks?.filter((task) => task.projectId === project.id && task.status !== "archived" && (!bot || (taskOwner(task, state.bots) ?? state.bots[0]?.id) === bot.id)) ?? [];
   const chats = state.chats.filter((chat) => chat.projectId === project.id);
   const edit = teamCan(state, "projects", "contribute");
   const run = async (call: () => Promise<unknown>) => {

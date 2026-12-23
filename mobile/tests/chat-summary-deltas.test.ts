@@ -1,3 +1,4 @@
+import { waitingItems } from "../src/features/home/briefActivity";
 // The chat list as changed rows ("chat-summary-deltas-v1"): a real LinkClient against a real LinkHost.
 // The phone holds the whole list, applies patches against the version it acknowledged, asks again
 // from nothing when a base doesn't match, and reads a watched chat's context apart from its row.
@@ -16,8 +17,7 @@ import { applyParts, chatContext, useApp } from "../src/state/store";
 import { mergeUnifiedParts, scopeId, scopePartsForHost } from "../src/state/unified";
 import { computerPart } from "../src/state/widgetData";
 import { withInboxActions } from "../../desktop/desktop/inbox-actions.mjs";
-import { inboxCount } from "../../desktop/src/inboxQueue";
-import { needsYou } from "../src/state/sessionActivity";
+import { inboxDecisions } from "../../desktop/src/inboxQueue";
 
 const load = createRequire(__filename);
 load.extensions[".webp"] = (module, file) => { module.exports = file; };
@@ -121,8 +121,8 @@ test("resolving a card in an unwatched thread clears the phone on a summary-only
   backend.changed();
   const client = await phone({ chatSummaryDeltas: true });
   client.start();
-  const count = () => needsYou({ chats: chats().filter(c => c.id === chat.id) });
-  const desktop = () => inboxCount({ chats: backend.snapshot().chats.filter(c => c.id === chat.id) });
+  const count = () => waitingItems({ chats: chats().filter(c => c.id === chat.id) }).length;
+  const desktop = () => inboxDecisions({ chats: backend.snapshot().chats.filter(c => c.id === chat.id) }).size;
   await until(() => count() === 1);
   assert.equal(desktop(), 1);
   assert.doesNotMatch(JSON.stringify(wire), /must not travel/);

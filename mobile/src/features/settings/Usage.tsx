@@ -841,16 +841,16 @@ function SummaryMeterRow({ meter, first }: { meter: SummaryMeter; first: boolean
  * the context window and the warmest cache where the computer measures them; then Plans & limits on
  * its own page and the full report (`/settings/usage-report`) with its filters, views and export.
  */
-export default function Usage({ dock = false }: { dock?: boolean } = {}) {
+export default function Usage() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const host = useApp((s) => s.unified ? s.settingsHostId ?? s.pairing?.serverId : null);
   const primary = useApp((s) => s.pairing?.serverId);
   const member = useHostMember(host);
-  if (member) return <Page destination tab={dock} title="Usage"><EmptyState title="Only the owner can see usage" /></Page>;
-  return !dock && tab === "limits" ? <PlansPage /> : <UsageSummary key={host ?? primary} host={host} dock={dock} />;
+  if (member) return <Page destination title="Usage"><EmptyState title="Only the owner can see usage" /></Page>;
+  return tab === "limits" ? <PlansPage /> : <UsageSummary key={host ?? primary} host={host} />;
 }
 
-function UsageSummary({ host, dock }: { host?: string | null; dock: boolean }) {
+function UsageSummary({ host }: { host?: string | null }) {
   const online = useOnline();
   const costReports = useHostCapability("usage-cost-v2", host);
   const { set: setCustom } = useUsageRange();
@@ -905,7 +905,7 @@ function UsageSummary({ host, dock }: { host?: string | null; dock: boolean }) {
   const plan = limits.items?.find((item) => limitLine(item));
   const plansLine = limits.supported === false ? "Update the app on your computer" : limits.error ? "Couldn't refresh limits" : plan ? `${plan.name || plan.provider} · ${limitLine(plan)}` : undefined;
   return (
-    <Page destination tab={dock} title="Usage" viewKey={period} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
+    <Page destination title="Usage" viewKey={period} onRefresh={online ? pull : undefined} refreshing={pulling} pinned={
       <Segmented options={periods.map((p) => ({ value: String(p.days) as Range, label: p.label }))} value={period} onChange={pick} />
     }>
       {!summary ? (

@@ -83,6 +83,11 @@ export function workspaceActions(backend, inject) {
       if (!["ensure", "release", "snapshot"].includes(name) || typeof backend.spaces?.[name] !== "function") throw new Error("Unknown workspace action.");
       return backend.spaces[name](...args);
     },
+    // A guest of one channel (desktop/guests.mjs), which checks each of these itself.
+    guests(action, ...args) {
+      if (!["address", "enter", "call"].includes(action) || typeof backend.guests !== "function") throw new Error("Unknown workspace action.");
+      return backend.guests(action, ...args);
+    },
     stepDetail: (chatId, runId, stepId) => backend.stepDetail?.(String(chatId), String(runId), String(stepId)) ?? null,
     setLook: (...args) => backend.setLook(...args),
     framePage: (id) => backend.frames.page(id),

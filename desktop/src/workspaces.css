@@ -46,9 +46,6 @@
 .page-lede {
   margin-top: 6px;
 }
-.projects-empty {
-  margin-top: 28px;
-}
 .project-group {
   margin-top: 24px;
 }
@@ -178,15 +175,6 @@
   max-width: 260px;
   padding: 6px 8px;
   font-size: calc(13px * var(--text-scale));
-}
-.savebar.inline {
-  position: static;
-  background: none;
-  padding: 14px 0 0;
-  margin: 14px 0 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
 }
 .swatches {
   display: flex;

@@ -15,8 +15,8 @@ test("QR pairing helper lists three numbered plain-English steps", () => {
     QR_HELP_STEPS.map((s) => [s.step, s.text]),
     [
       [1, "Open Botkins on your computer."],
-      [2, "Go to Settings, then Phone."],
-      [3, "Turn on phone access: the code shows there."],
+      [2, "Open Settings, then Devices › Phone."],
+      [3, "Choose Pair a phone: the code shows there."],
     ],
   );
   for (const step of QR_HELP_STEPS) {
@@ -67,9 +67,9 @@ test("open setup belongs to its computer: a host change ends it, a round trip re
   assert.equal(openStage({ stage: "done" }, "mac-1"), null);
 });
 
-test("resumed setup replaces only the plain start screens, never a link or notification route", () => {
-  for (const path of ["/", "/brief", "/conversation", "/welcome"]) assert.equal(resumesOver(path), true, path);
-  for (const path of ["/chat/abc", "/join", "/settings/device", "/bot/new", "/first-run"]) assert.equal(resumesOver(path), false, path);
+test("resumed setup replaces only the plain start screen, never a link or notification route", () => {
+  for (const path of ["/", "/face", "/welcome"]) assert.equal(resumesOver(path), true, path);
+  for (const path of ["/chat/abc", "/brief", "/join", "/settings/device", "/bot/new", "/first-run"]) assert.equal(resumesOver(path), false, path);
 });
 
 test("every device source has design B's words", () => {

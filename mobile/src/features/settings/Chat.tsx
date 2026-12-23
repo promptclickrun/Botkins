@@ -6,10 +6,8 @@ import { useCan, useOnline, usePart, useSettings, useThreadProjects } from "@/st
 import { sortedProjects } from "@/features/bots/projectAccess";
 import { COMPLETION_POSITIONS } from "@/features/chat/completion";
 import { api, attempt } from "@/state/link";
-import { BOT_TAPS } from "@/features/chat/habits";
 import { type ChatPrefs, useChatPrefs } from "@/state/chatPrefs";
-import { type Prefs, usePrefs } from "@/state/prefs";
-import { changeAppearance as setPrefs, changeChat as setChatPrefs } from "./changes";
+import { changeChat as setChatPrefs } from "./changes";
 import { type Href, router } from "expo-router";
 import { ShieldCheck } from "lucide-react-native";
 import { brand, Group, IconTile, Label, Page, Row, space, T, useTheme } from "@/ui";
@@ -29,14 +27,9 @@ const BUSY_DELIVERY: { value: ChatPrefs["busyDelivery"]; label: string; subtitle
 // Work in chat (src/features/chat/fold.ts; the words are the desktop app's too). Controls live work and the summary above a reply.
 const WORK: { value: ChatPrefs["work"]; label: string; subtitle: string }[] = [
   { value: "off", label: "Off", subtitle: "Show only typing dots while the bot works" },
-  { value: "lines", label: "Lines", subtitle: "Show the latest update. Tap to see the work." },
-  { value: "full", label: "Full", subtitle: "Show work as it happens. Fold it when the reply starts." },
+  { value: "lines", label: "Lines", subtitle: "Show what the bot says. Tap the typing bubble to see its work." },
+  { value: "full", label: "Full", subtitle: "Show the work as it happens. Fold it when the turn ends." },
 ];
-const THREADS_MENU_MODES: { value: Prefs["threadsMenuMode"]; label: string; subtitle: string }[] = [
-  { value: "auto-close", label: "Auto-close", subtitle: "Closes when you pick a chat" },
-  { value: "sticky", label: "Sticky", subtitle: "Stays open until you collapse it" },
-];
-
 /** Under the row's title: what the choice made does. */
 const choiceLine = (options: { value: string; label: string; subtitle: string }[], value: string, fallback: string) => options.find((entry) => entry.value === value)?.subtitle ?? fallback;
 
@@ -69,12 +62,9 @@ export default function Chat() {
   const prefs = useChatPrefs();
   const projects = sortedProjects(useThreadProjects());
   const defaultProject = projects.find(p => p.ref === prefs.defaultProject);
-  const threadsMenuMode = usePrefs((state) => state.threadsMenuMode);
   const settings = useSettings();
   const owner = usePart("meta")?.you?.kind !== "member";
   const chatMode = usePart("proactive")?.chatMode;
-  // Every bot has a Main chat on a computer that keeps them; the Proactive setting doesn't decide that.
-  const mainChats = !!usePart("meta")?.capabilities.includes("main-chat-v1");
   const online = useOnline();
   const canManage = useCan("settings", "manage");
   const canViewAgents = useCan("agents", "view");
@@ -108,25 +98,14 @@ export default function Chat() {
       <View>
         <Label>Opening</Label>
         <Group>
-          <ChoiceMenu title="When you select a bot" value={!mainChats && prefs.botTap === "main" ? "latest" : prefs.botTap} options={mainChats ? BOT_TAPS : BOT_TAPS.filter(t => t.value !== "main")} onChange={(botTap) => setChatPrefs({ botTap })} stacked />
           <ChoiceMenu title="Default project" value={defaultProject?.ref ?? "none"} stacked
             options={[{ value: "none", label: "No project" }, ...projects.map(p => ({ value: p.ref, label: p.hostName ? p.name + " · " + p.hostName : p.name }))]}
             onChange={value => {
               if (value === "none" || projects.some(p => p.ref === value)) setChatPrefs({ defaultProject: value === "none" ? null : value });
             }} />
-          <ChoiceMenu title="Chats in Inbox" value={prefs.inboxPinView} stacked
-            options={[{ value: "half", label: "Half chat" }, { value: "full", label: "Full chat" }]}
-            onChange={inboxPinView => setChatPrefs({ inboxPinView })} />
           {chatMode && <ChoiceMenu title="Proactive signals" subtitle="Where your bots send alerts delivered to chat." value={chatMode}
             options={[{ value: "main", label: "Main chat" }, { value: "new", label: "New chat every time" }]}
             onChange={mode => void attempt(api.setProactiveChatMode(mode))} />}
-          <ChoiceMenu
-            title="Threads side menu"
-            subtitle={threadsMenuMode === "sticky" ? "Stays open until you collapse it" : "Closes when you pick a chat"}
-            value={threadsMenuMode}
-            options={THREADS_MENU_MODES}
-            onChange={(next) => setPrefs({ threadsMenuMode: next })}
-          />
           <Row
             title="Show routine chats"
             subtitle="List chats that routines start"

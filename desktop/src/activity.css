@@ -29,25 +29,6 @@
 .insp-muted {
   color: var(--muted);
 }
-
-/* ── The pane's tabs ─────────────────────────────────────────────────────────────────────────── */
-.side-pane.wide.inspector {
-  width: clamp(400px, 46vw, 780px);
-}
-.side-pane.drawer.wide.inspector {
-  width: min(720px, calc(100% - 48px));
-}
-.pane-count {
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--sunken);
-  color: var(--muted);
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 600;
-  line-height: 16px;
-  text-align: center;
-}
 .pane-body.inspect {
   padding: 0;
   overflow: hidden;

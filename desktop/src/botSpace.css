@@ -1,0 +1,237 @@
+/* A bot's own space (BotProfile.tsx) and Edit bot (BotEdit.tsx): plain rows with hairlines on the bot's
+   wash. The pages reused inside it lose their own title and card chrome here. */
+.face-row {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  color: var(--ink);
+  font-family: var(--face-display);
+  cursor: pointer;
+}
+.face-row:last-child {
+  border-bottom: 0;
+}
+.face-row:hover:enabled {
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--band, var(--accent)) 14%, transparent);
+}
+.face-row:focus-visible,
+.bot-space-group > h2 > button:focus-visible,
+.bot-look:focus-visible {
+  border-radius: 18px;
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.face-row:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.face-row.danger,
+.face-row.danger .face-row-icon {
+  color: var(--danger);
+}
+label.face-row {
+  cursor: default;
+}
+.face-row-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  color: var(--ink);
+}
+.face-row-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.face-row-main strong {
+  overflow: hidden;
+  font: 620 calc(17px * var(--text-scale)) / 1.25 var(--face-display);
+  letter-spacing: -.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.face-row-main small {
+  overflow: hidden;
+  color: var(--muted);
+  font: 480 calc(14px * var(--text-scale)) / 1.3 var(--face-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.face-row-value {
+  overflow: hidden;
+  max-width: 45%;
+  color: var(--muted);
+  font: 480 calc(14px * var(--text-scale)) / 1.3 var(--face-display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.face-row > time {
+  flex: none;
+  color: var(--muted);
+  font: 480 calc(13px * var(--text-scale)) / 1.3 var(--face-display);
+  font-variant-numeric: tabular-nums;
+}
+.face-row-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.face-row-chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+.bot-space-hero {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin: 0 0 28px;
+}
+.bot-space-hero > .bot-avatar {
+  flex: none;
+}
+.bot-space-hero p {
+  margin: 0;
+}
+.bot-space-role {
+  font: 620 calc(20px * var(--text-scale)) / 1.2 var(--face-display);
+}
+.bot-space-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  color: var(--muted);
+  font: 520 calc(15px * var(--text-scale)) / 1.3 var(--face-display);
+}
+.bot-space-about {
+  max-width: 60ch;
+  padding-top: 10px;
+}
+.bot-space-offline {
+  margin: 0 0 20px;
+  padding: 12px 18px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.bot-space-quiet {
+  margin: 12px 0;
+  color: var(--muted);
+}
+.bot-space-group + .bot-space-group {
+  margin-top: 28px;
+}
+.bot-space-group > h2 {
+  margin: 0 0 4px;
+  font: 760 calc(22px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.03em;
+}
+.bot-space-group > h2 > button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  margin-left: -12px;
+  cursor: pointer;
+}
+.bot-edit .bot-space-group > h2 {
+  padding: 8px 0;
+}
+.bot-space-group > h2 small {
+  color: var(--muted);
+  font: 520 calc(16px * var(--text-scale)) / 1 var(--face-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.bot-space-group > h2 svg {
+  color: var(--muted);
+}
+/* The rows reach a little past the column, so their words line up with the titles. */
+.bot-space-group > .face-row,
+.bot-view > .face-row {
+  width: calc(100% + 24px);
+  margin-inline: -12px;
+}
+
+.bot-view-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.bot-view-tools .bots-search {
+  flex: 1 1 260px;
+  margin: 0;
+}
+.bot-view .face-pill[aria-pressed="true"],
+.face-page-actions .face-pill[aria-pressed="true"] {
+  color: var(--band-ink, var(--on-accent));
+  background: var(--band, var(--accent));
+}
+.bot-view .all-spaces > .page-head,
+.bot-view .today-page > .page-head {
+  justify-content: flex-end;
+}
+.bot-view .activity-split {
+  min-height: 0;
+}
+
+.bot-look {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 20px;
+  cursor: pointer;
+}
+.bot-look span:last-child {
+  font: 620 calc(17px * var(--text-scale)) / 1.3 var(--face-display);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.bot-edit-detail .profile-save {
+  margin-top: 20px;
+}
+.bot-edit-detail {
+  display: grid;
+  gap: 20px;
+}
+/* A space's page: its bar is the frame's, and full screen has neither. */
+.space-shell > .face-page .space-head {
+  margin: -12px 0 20px;
+}
+.space-shell.fullscreen .face-page-bar,
+.space-shell.fullscreen .face-page-column > h1 {
+  display: none;
+}
+.space-shell.fullscreen .face-page-scroll {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.space-shell.fullscreen .face-page-column {
+  padding: 16px 20px 32px;
+}
+@media (max-width: 640px) {
+  .bot-space-hero {
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .face-row-value {
+    max-width: 34%;
+  }
+}

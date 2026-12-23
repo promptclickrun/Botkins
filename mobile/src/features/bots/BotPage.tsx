@@ -1,534 +1,340 @@
+// A bot's own space (/bot/[id]): who it is, its chats, and what it has for the person, in the order
+// and under the rules of desktop/src/shared/botSpace.ts. `view` opens one group in full, or Edit bot;
+// `item` is the exact thing a link names in it.
 import { MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
-import {
-  Activity,
-  AlertCircle,
-  AudioLines,
-  Bell,
-  BellOff,
-  BookmarkPlus,
-  Brain,
-  CalendarClock,
-  CheckCircle2,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  Folder,
-  FolderKanban,
-  KeyRound,
-  LayoutGrid,
-  LibraryBig,
-  type LucideIcon,
-  MessageCircle,
-  Palette,
-  Pin,
-  Plus,
-  Repeat,
-  ScreenShare,
-  ScrollText,
-  SlidersHorizontal,
-  Sparkles,
-  SquarePen,
-  Star,
-  Trash2,
-  TrendingUp,
-  Users,
-  Wrench,
-  FileText,
-} from "lucide-react-native";
-import { Children, isValidElement, type ReactNode, useMemo, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
-import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
+import { router, useLocalSearchParams } from "expo-router";
+import { Archive, MessageCircle, Pencil, Plus, Settings2, SquarePen } from "lucide-react-native";
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, StyleSheet, View } from "react-native";
+import { colorOf, lookOf } from "@/data/botLook";
+import { ArtifactRow } from "@/features/artifacts/ArtifactBits";
+import { BotFiles } from "@/features/artifacts/ArtifactList";
+import { useArtifactList } from "@/features/artifacts/data";
 import { openChat } from "@/features/chat/navigate";
 import { newBotChat, openBotChat } from "@/features/chat/open";
-import { defaultProviderOf, describeChoice } from "@/features/models/shared";
-import type { Bot } from "@/link/types";
-import { shareFrom } from "@/state/files";
-import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useHostCapability, useHostMember, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
-import { api, attempt, hostView } from "@/state/link";
-import { setBotNotificationsMuted, usePush, usePushPrefs } from "@/state/push";
-import { isBotMuted } from "@/state/pushPrefs";
+import { isUnreadChat } from "@/features/chat/unread";
+import { FaceAttention, openAttention } from "@/features/face/FaceAttention";
+import { useFaceType } from "@/features/face/tokens";
+import { FacePage } from "@/features/face/FacePage";
+import { useAttentionCount, useFaceAttention } from "@/features/face/useFaceAttention";
+import { openPanel, openSpace, useBotSpaces } from "@/features/spaces/data";
+import { spaceIcon } from "@/features/spaces/icons";
+import { rowLine as spaceLine, spaceTitle } from "@/features/spaces/logic";
+import { BotSpaces } from "@/features/spaces/Spaces";
+import { openGoal } from "@/features/today/GoalWorkspace";
+import { BotCards, makeSeenSignal } from "@/features/today/Today";
+import { BotActivity } from "@/features/work/Activity";
+import { TaskBoard } from "@/features/work/TasksPage";
+import { TaskRow, useOwnTasks } from "@/features/work/Work";
+import type { BoardItem, Bot, ChatSummary } from "@/link/types";
+import { useBot, useBotActivity, useBots, useCan, useCapability, useChats, useMember, usePart, useReady, useRoutines } from "@/state/hooks";
+import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { cadenceLabel } from "@/state/time";
-import { AvatarMotion, BotAvatar, brand, Button, EmptyState, Group, IconTile, Label, Loading, Page, ProviderIcon, Row, Segmented, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
-import { BotArtifacts } from "@/features/artifacts/ArtifactBits";
-import { sectionOf } from "@/features/home/arrange";
-import { usePhoneVoice } from "@/features/voice/prefs";
-import { botVoiceSummary } from "@/features/voice/settings/summary";
-import { useBotVoiceSupported, useVoiceSettings } from "@/features/voice/state";
-import { grantSummary } from "./projectAccess";
-import { useSupported as useCredentialVault } from "@/features/credentials/shared";
-import { botSkills } from "@/features/skills/shared";
-import { myself } from "@/features/chat/people";
-import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
-import { learningHost, SELF_IMPROVEMENT } from "./upkeep";
-import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
-import { TOOL_POLICY_CAPABILITY } from "./BotTools";
-import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
-import { BOT_PAGE_TABS, botPanelCount, type BotActivityRow, type BotActivityTopic, type BotPageTab, buildBotActivity } from "./botSettingsGroups";
+import { ago } from "@/state/time";
+import { AvatarMotion, BotAvatar, Button, Dot, EmptyState, FaceViewport, Field, HoldMenu, IconButton, IconTile, LinkBanner, Loading, Row, space, T, Tap, useFaceMotion, useTheme } from "@/ui";
+import { galleryApps } from "../../../../desktop/src/shared/spaceApps";
+import { type FaceActivity, faceColors } from "../../../../desktop/src/shared/face";
+import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
+import { BotActivityItem } from "./BotActivityItem";
+import { BotEdit } from "./BotEdit";
+import { botCards, botPageGroups, botTasks, botThreads, type BotView, isBotView, offlineNote, VIEW_TITLES } from "./botSpace";
+import { buildBotActivity } from "./botSettingsGroups";
+import { FaceScroll, FaceSection, useFaceInsets } from "./FaceScroll";
+import { botHref } from "./links";
 
-function BotPageScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+/** How many of a group's newest things the bot's page shows. */
+const PEEK = 3;
+
+export default function BotPage() {
+  const { id, view, item } = useLocalSearchParams<{ id: string; view?: string; item?: string }>();
   const bot = useBot(id);
   const synced = useApp((state) => state.synced);
   if (!bot)
-    return <Page>{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
-  return <BotDetail bot={bot} />;
+    return <FacePage title="Bot">{synced ? <EmptyState title="This bot isn’t here" text="It was deleted, or it isn’t shared with you." action="Open Bots" onAction={() => router.replace("/bots")} /> : <Loading />}</FacePage>;
+  return isBotView(view) ? <Group key={JSON.stringify([bot.id, view, item])} bot={bot} view={view} item={item} /> : <Space key={bot.id} bot={bot} />;
 }
 
-/** A labeled group of rows. Nothing shows when the person's role leaves it no rows. */
-function Section({ label, header, children }: { label?: string; header?: ReactNode; children: ReactNode }) {
-  if (!Children.toArray(children).some(isValidElement)) return null;
-  return (
-    <View>
-      {header ?? (label ? <Label>{label}</Label> : null)}
-      <Group>{children}</Group>
-    </View>
-  );
-}
+const accentOf = (bot: Bot) => faceColors(lookOf(bot), colorOf(bot)).fill;
 
-/** Scannable activity row with title, one-line subtitle, timestamp, and right-side squircle topic icon tile. */
-function BotActivityItem({ item, onPress }: { item: BotActivityRow; onPress?: () => void }) {
-  const { colors, control } = useTheme();
-  const topicMeta: Record<BotActivityTopic, { icon: LucideIcon; color: string }> = {
-    active: { icon: Activity, color: colors.accent },
-    work: { icon: CheckCircle2, color: colors.success },
-    error: { icon: AlertCircle, color: colors.warning },
-    schedule: { icon: CalendarClock, color: colors.info },
-    chat: { icon: MessageCircle, color: colors.ink2 },
-  };
-  const { icon, color } = topicMeta[item.topic];
-  const content = (
-    <View
-      style={{
-        minHeight: control.row,
-        paddingHorizontal: space.lg,
-        paddingVertical: control.size === "compact" ? 8 : control.size === "large" ? 13 : 11,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.md,
-      }}
-    >
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.sm }}>
-          <T variant="callout" weight="600" color="ink" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
-            {item.title}
-          </T>
-          {!!item.timestamp && (
-            <T variant="footnote" color="muted" numberOfLines={1}>
-              {item.timestamp}
-            </T>
-          )}
-        </View>
-        <T variant="footnote" color="muted" numberOfLines={1}>
-          {item.subtitle}
-        </T>
-      </View>
-      <IconTile icon={icon} color={color} size={36} />
-    </View>
-  );
-  if (!onPress) return content;
-  return (
-    <Tap
-      onPress={onPress}
-      sink={1}
-      feel="select"
-      hitSlop={0}
-      accessibilityLabel={[item.title, item.subtitle, item.timestamp].filter(Boolean).join(", ")}
-    >
-      {content}
-    </Tap>
-  );
-}
-
-function EditButton({ id }: { id: string }) {
-  return (
-    <Tap onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id } })} feel="select" accessibilityLabel="Edit name and role" style={{ minWidth: 44, height: 44, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" }}>
-      <T variant="headline" color="accentText">
-        Edit
-      </T>
-    </Tap>
-  );
-}
-
-function BotDetail({ bot }: { bot: Bot }) {
-  const { colors } = useTheme();
-  const prompt = useTextPrompt();
-  const [segment, setSegment] = useState<BotPageTab>("activity");
-  const canFiles = useCapability("files-v1");
-  const state = useBotActivity(bot.id);
-  const bots = useBots();
-  const chats = useChats();
-  const runs = usePart("runs");
-  const live = usePart("live");
-  const panels = usePart("panels");
-  const settings = useSettings();
-  // The bot's own computer's models (the unified view shows several computers).
-  const { value: models } = useModelsFor(bot.hostId);
-  const defaultProvider = defaultProviderOf(useProvidersFor(bot.hostId).value);
-  const skills = useSkills();
-  const skillsOffForAll = usePart("skills")?.disabled;
-  const servers = usePart("mcp");
-  const routines = useRoutines();
-  const sections = usePart("sections");
-  const projects = usePart("projects");
-  const section = sectionOf(bot, sections);
-  const canChat = useCan("agents", "chat");
-  const canCreate = useCan("agents", "create");
-  const canManage = useCan("agents", "manage");
-  const canArrange = useCanArrange();
-  const canDelete = useCan("agents", "delete");
-  const canSeeToday = useCan("today", "view");
-  const botVoice = useBotVoiceSupported();
-  const sharedVoice = useVoiceSettings();
-  const phoneVoice = usePhoneVoice((prefs) => prefs.bots?.[bot.id]);
-  const canCreateToday = useCan("today", "create");
+/** What this person's role and this computer let the page show. */
+function useSees() {
   const member = useMember();
-  const unified = useApp((state) => state.unified);
-  const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
-  const botHostId = learningHost(bot, primaryHostId);
-  const botHostMember = useHostMember(botHostId);
+  const board = useCan("today", "view");
+  const chats = useCan("chats", "view");
+  const files = useCapability("artifacts-v1");
+  // A member is sent tasks only when some are theirs or shared with their role.
+  const tasks = usePart("tasks") !== undefined;
+  return { board, threads: chats, work: !member || tasks, activity: chats, files: files && !member, spaces: board };
+}
+
+/* ------------------------------------------------------------------ the bot's space */
+
+function Space({ bot }: { bot: Bot }) {
+  const { fontFamily, fontWeight } = useFaceType().display;
+  const canManage = useCan("agents", "manage");
+  const canChat = useCan("agents", "chat");
   const mainChats = useCapability("main-chat-v1");
-  const proactiveSupported = useCapability(PROACTIVE_CAPABILITY);
-  const learningSupported = useHostCapability(SELF_IMPROVEMENT, botHostId);
-  const canOpenLearning = !botHostMember && learningSupported;
-  const botHostSettings = unified && botHostId ? hostView(botHostId).parts.settings : settings;
-  const profileFilesSupported = useHostCapability(PROFILE_FILES_CAPABILITY, botHostId) && !botHostMember;
-  const toolPolicySupported = useCapability(TOOL_POLICY_CAPABILITY);
-  const credentialVault = useCredentialVault();
-  const proactivePart = usePart("proactive");
-  const me = myself(usePart("meta"));
-  const online = useOnline();
-  const push = usePush();
-  const pushPrefs = usePushPrefs();
-  const [pendingMuted, setPendingMuted] = useState<boolean | null>(null);
-  const pushActive = push.wanted && push.status === "on" && pushPrefs != null;
-  const muted = pendingMuted ?? isBotMuted(pushPrefs, bot.id);
-  const toggleNotifications = async (enabled: boolean) => {
-    setPendingMuted(!enabled);
-    await attempt(setBotNotificationsMuted(bot.id, !enabled));
-    setPendingMuted(null);
-  };
-  // Where the bot's agent stands for the person looking, in a word and one line (the same words as on its own page).
-  const standing = proactiveStanding(proactivePart, proactivePart?.bots?.[bot.id], me);
-  const looksOutForMe = !!peopleOf(proactivePart?.bots?.[bot.id])[me];
-
-  const model = describeChoice(bot.model ?? settings?.model, models, defaultProvider);
-  // A backup of the bot's own, before the one in Models ("model-failover-v1").
-  const failoverSupported = useCapability("model-failover-v1");
-  const backup = describeChoice(bot.backupModel ?? settings?.backupModel, models, defaultProvider);
-  const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
-  const mine = useMemo(() => routines.filter((routine) => routine.chat.botId === bot.id), [routines, bot.id]);
-  const panelCount = useMemo(() => botPanelCount(panels, bot.id), [panels, bot.id]);
-  const activity = useMemo(
-    () => buildBotActivity({ botId: bot.id, runs, live, chats, routines: mine }),
-    [bot.id, runs, live, chats, mine],
-  );
-
-  const skillsOn = skills && botSkills(skills, bot, skillsOffForAll).filter((skill) => skill.enabled && !bot.skillsOff?.includes(skill.name)).length;
-  const toolsOn = servers?.filter((server) => server.enabled && !bot.mcpOff?.includes(server.id)).length ?? 0;
-  const capabilities = skillsOn === undefined ? undefined : skillsOn + toolsOn + " on";
-  const primary = bots[0]?.id === bot.id;
-
-  const openActivityRow = (item: BotActivityRow) => {
-    if (item.routineId) {
-      router.push({ pathname: "/routine/[id]", params: { id: item.routineId } });
-      return;
-    }
-    if (item.chatId) openChat(item.chatId);
-  };
-
-  const remove = () =>
-    Alert.alert("Delete " + bot.name + "?", "Its chats and history are deleted too.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          router.back();
-          void attempt(api.deleteBot(bot.id), bot.name + " deleted");
-        },
-      },
-    ]);
-  const duplicate = async () => {
-    const copy = await attempt(api.duplicateBot(bot.id), "Bot duplicated");
-    if (copy) router.push({ pathname: "/bot/[id]", params: { id: copy } });
-  };
-
-  const brainHeader = (
-    <View
-      accessible
-      accessibilityRole="header"
-      accessibilityLabel="Brain"
-      style={{ paddingHorizontal: space.xs, marginBottom: space.sm, flexDirection: "row", alignItems: "center" }}
-    >
-      <Brain size={16} color={colors.muted} strokeWidth={2.2} />
-    </View>
-  );
-
+  const activity = useBotActivity(bot.id) as FaceActivity;
+  const chats = useChats();
+  const offline = useApp((state) => {
+    const host = state.unified ? state.unifiedHosts.find((one) => one.id === bot.hostId) : undefined;
+    return offlineNote(host?.name ?? state.pairing?.name, host?.state ?? state.link);
+  });
+  const last = chats.reduce((time, chat) => (chat.botId === bot.id && chat.time > time ? chat.time : time), 0) || undefined;
+  // The words its band on Home uses.
+  const { status } = attentionStatus(activity, useAttentionCount(bot.id), last, Date.now());
   return (
-    <Page viewKey={segment} pinned={<Segmented options={BOT_PAGE_TABS} value={segment} onChange={setSegment} />}>
-      <Stack.Screen options={{ title: "Bot", headerRight: canManage ? () => <EditButton id={bot.id} /> : undefined }} />
-      {prompt.node}
-
-      <View style={{ alignItems: "center", gap: space.lg }}>
-        <BotAvatar bot={bot} state={state} size={136} />
-        <View style={{ alignItems: "center", gap: 2, paddingHorizontal: space.md }}>
-          <T variant="title1" center accessibilityRole="header" numberOfLines={2}>
-            {bot.name}
-          </T>
-          {!!bot.role && (
-            <T variant="callout" color="muted" center numberOfLines={2}>
-              {bot.role}
-            </T>
-          )}
-          {!!bot.summary && (
-            <T variant="footnote" color="ink2" center numberOfLines={3} style={{ marginTop: space.xs }}>
-              {bot.summary}
-            </T>
-          )}
-        </View>
-        {canChat && (
-          <View style={{ flexDirection: "row", gap: space.md, alignSelf: "stretch" }}>
-            <Button title={mainChats ? "Main chat" : "Chat"} icon={MessageCircle} onPress={() => void openBotChat(bot.id, mainChats ? "main" : undefined)} style={{ flex: 1 }} accessibilityLabel={"Chat with " + bot.name} />
-            <Button title="New chat" icon={SquarePen} variant="secondary" onPress={() => void newBotChat(bot.id)} style={{ flex: 1 }} />
+    <FacePage title={bot.name} accent={accentOf(bot)} scroll={false}
+      actions={<IconButton icon={canManage ? Pencil : Settings2} label={canManage ? "Edit bot" : "Bot settings"} variant="soft" size={48} onPress={() => router.push(botHref(bot.id, "edit"))} />}>
+      <FaceViewport style={{ flex: 1 }}>{({ onScroll }) => <FaceScroll onViewportChange={onScroll}>
+        <View style={{ alignItems: "center", gap: space.lg }}>
+          <Portrait bot={bot} state={activity} />
+          <View style={{ alignItems: "center", gap: space.xs }}>
+            {!!bot.role && <T variant="title3" center style={{ fontFamily, fontWeight }}>{bot.role}</T>}
+            {!!bot.summary && <T variant="callout" color="ink2" center>{bot.summary}</T>}
+            <T variant="subhead" color={status.tone === "needs" ? "warning" : "muted"} center>{status.label}</T>
           </View>
-        )}
-        {!member && <Button title="Computer control" icon={ScreenShare} variant="secondary" wide onPress={() => router.push("/remote")} style={{ alignSelf: "stretch" }} accessibilityLabel={"Computer control. Watch " + bot.name + " work on your computer"} />}
-      </View>
-
-      {segment === "activity" ? (
-        activity.all.length === 0 ? (
-          <T variant="callout" color="muted" center style={{ paddingVertical: space.huge }}>
-            No recent activity yet.
-          </T>
-        ) : (
-          <View style={{ gap: space.xxl }}>
-            {activity.active.length > 0 && (
-              <View>
-                <Label>Active</Label>
-                <Group>
-                  {activity.active.map((item) => (
-                    <BotActivityItem key={item.id} item={item} onPress={() => openActivityRow(item)} />
-                  ))}
-                </Group>
-              </View>
-            )}
-            {activity.recent.length > 0 && (
-              <View>
-                <Label>Recent</Label>
-                <Group>
-                  {activity.recent.map((item) => (
-                    <BotActivityItem key={item.id} item={item} onPress={() => openActivityRow(item)} />
-                  ))}
-                </Group>
-              </View>
-            )}
-            {activity.upcoming.length > 0 && (
-              <View>
-                <Label>Upcoming</Label>
-                <Group>
-                  {activity.upcoming.map((item) => (
-                    <BotActivityItem key={item.id} item={item} onPress={() => openActivityRow(item)} />
-                  ))}
-                </Group>
-              </View>
-            )}
-          </View>
-        )
-      ) : (
-        <View style={{ gap: space.xxl }}>
-          <Section header={brainHeader}>
-            <Row
-              leading={<ProviderIcon provider={model.provider} name={model.providerLabel} size={32} tile />}
-              title="Model"
-              subtitle={bot.model ? undefined : "Default"}
-              value={models ? model.label : undefined}
-              chevron
-              onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined}
-            />
-            {failoverSupported && (
-              <Row
-                leading={<ProviderIcon provider={backup.provider} name={backup.providerLabel} size={32} tile />}
-                title="Backup model"
-                subtitle={bot.backupModel ? undefined : settings?.backupModel ? "From Models" : "Not set"}
-                value={models && (bot.backupModel || settings?.backupModel) ? backup.label : undefined}
-                chevron={canManage}
-                onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "botBackup", id: bot.id } }) : undefined}
-              />
-            )}
-            {/* A role that manages bots sets a bot's voice. The shared settings are sent to it without keys or addresses; an older computer sends a member none, and then there is nothing to choose from. */}
-            {canManage && (!member || !!sharedVoice) && (
-              <Row
-                leading={<IconTile icon={AudioLines} color={colors.ink2} />}
-                title="Voice"
-                subtitle={botVoice ? botVoiceSummary(bot.voice, sharedVoice, phoneVoice) : "Update the app on your computer"}
-                chevron={botVoice}
-                disabled={!botVoice}
-                onPress={botVoice ? () => router.push({ pathname: "/bot/[id]/voice", params: { id: bot.id } }) : undefined}
-              />
-            )}
-            {canManage && <Row leading={<IconTile icon={Palette} color={colors.accent} />} title="Look" chevron onPress={() => router.push({ pathname: "/bot/[id]/look", params: { id: bot.id } })} />}
-            {canManage && (
-              <Row
-                leading={
-                  isValidHexColor(bot.bubbleColor) ? (
-                    <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: bot.bubbleColor, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />
-                  ) : (
-                    <IconTile icon={MessageCircle} color={colors.muted} />
-                  )
-                }
-                title="Message bubble"
-                value={bubbleLabelFor(bot.bubbleColor)}
-                chevron
-                onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/bubble") as Href)}
-              />
-            )}
-            {/* The vault is the owner's. The route is new: typed routes learn it the next time Metro starts. */}
-            {!member && credentialVault && <Row leading={<IconTile icon={KeyRound} color={brand.clay} />} title="Credential Vault" subtitle="Grants and recent use" chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/credentials") as Href)} />}
-          </Section>
-
-          <Section label="Knowledge">
-            {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title="Instructions" subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
-            {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
-            {/* The bot's profile files are the owner's, as its memory is (desktop/src/BotProfileFiles.tsx). The route is new: typed routes learn it the next time Metro starts. */}
-            {!member && profileFilesSupported && <Row leading={<IconTile icon={FileText} color={colors.warning} />} title="Profile files" chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/profile") as Href)} />}
-            {!member && <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={() => router.push("/wiki")} />}
-          </Section>
-
-          {!member && <BotArtifacts botId={bot.id} />}
-
-          <Section label="Actions">
-            {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title="Apps & Skills" value={capabilities} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}
-            {canSeeToday && (
-              <Row
-                leading={<IconTile icon={Repeat} color={colors.accent} />}
-                title="Routines"
-                value={String(mine.length)}
-                chevron
-                onPress={() => router.push(("/work/routines") as Href)}
-              />
-            )}
-            {/* The route is new: typed routes learn it the next time Metro starts. A role that manages bots sets a bot's Proactive agent up; anyone it looks out for has their own alerts there. */}
-            {proactiveSupported && (canManage || looksOutForMe) && (
-              <Row
-                leading={<IconTile icon={Sparkles} color={colors.accent} />}
-                title="Proactive"
-                subtitle={standing === "paused" ? "Paused on this computer" : standing === "mine-off" ? "Your alerts are off" : standing === "out" ? "Doesn't look out for you" : undefined}
-                value={standing === "setup" ? "Set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
-                chevron
-                onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
-              />
-            )}
-            {canSeeToday && panels !== undefined && (
-              <Row
-                leading={<IconTile icon={LayoutGrid} color={colors.info} />}
-                title="Today panels"
-                value={String(panelCount)}
-                chevron
-                onPress={() => router.push("/today")}
-              />
-            )}
-            {canManage && settings?.teamwork !== false && (
-              <Row leading={<IconTile icon={Users} color={colors.ink2} />} title="Teamwork" subtitle="Other bots can ask it for help" toggled={bot.teamwork !== false} onToggle={(teamwork) => void attempt(api.setBotFlags(bot.id, { teamwork }))} />
-            )}
-          </Section>
-
-          {canSeeToday && (mine.length > 0 || canCreateToday) && (
-            <View>
-              <Label>Routines</Label>
-              <Group>
-                {mine.slice(0, 3).map((routine) => (
-                  <Row
-                    key={routine.id}
-                    leading={<IconTile icon={Repeat} color={routine.entry.enabled === false ? colors.muted : colors.accent} />}
-                    title={routine.entry.name ?? routine.chat.title}
-                    subtitle={routine.entry.enabled === false ? "Paused" : cadenceLabel(routine.entry.cadence)}
-                    chevron
-                    onPress={() => router.push({ pathname: "/routine/[id]", params: { id: routine.id } })}
-                  />
-                ))}
-                {canCreateToday && <Row leading={<IconTile icon={Plus} />} title="New routine" tone="accent" onPress={() => router.push({ pathname: "/routine/[id]", params: { id: "new", botId: bot.id } })} />}
-              </Group>
+          {canChat && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md, alignSelf: "stretch" }}>
+              <Button title={mainChats ? "Main chat" : "Chat"} icon={MessageCircle} onPress={() => void openBotChat(bot.id, mainChats ? "main" : undefined)} style={{ flexGrow: 1 }} accessibilityLabel={"Chat with " + bot.name} />
+              <StartNew bot={bot} />
             </View>
           )}
-
-          <Section label="Safety">
-            {/* The route is new: typed routes learn it the next time Metro starts. */}
-            {!member && <Row leading={<IconTile icon={FolderKanban} color={colors.info} />} title="Access" value={projects ? grantSummary(settings, bot, projects) : undefined} chevron onPress={() => router.push(("/bot/access?id=" + encodeURIComponent(bot.id)) as Href)} />}
-            {pushActive && (
-              <Row
-                leading={<IconTile icon={muted ? BellOff : Bell} color={muted ? colors.muted : colors.ink2} />}
-                title="Notifications"
-                subtitle={muted ? "Replies, routines, and spaces muted" : "Approvals and @mentions always come through"}
-                toggled={!muted}
-                disabled={!online}
-                onToggle={(enabled) => void toggleNotifications(enabled)}
-              />
-            )}
-          </Section>
-
-          <Section label="Advanced">
-            {!member && (
-              <Row
-                leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
-                title="Tool loading"
-                subtitle={toolPolicySupported ? "Always, on demand or off" : "Update the app on your computer"}
-                chevron={toolPolicySupported}
-                disabled={!toolPolicySupported}
-                onPress={toolPolicySupported ? () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href) : undefined}
-              />
-            )}
-            {/* What the bot learned is the owner's, as its memory is (desktop/src/BotLearning.tsx). The route is new: typed routes learn it the next time Metro starts. */}
-            {canOpenLearning && <Row leading={<IconTile icon={TrendingUp} color={colors.success} />} title="Self-improvement" value={botHostSettings?.selfImprovement === false ? "Off on computer" : bot.learning?.on === false ? "Off" : "On"} chevron onPress={() => router.push({ pathname: "/bot/[id]/learning", params: { id: bot.id } })} />}
-          </Section>
-
-          {(canCreate || canManage || canArrange || canDelete || !member) && (
-            <Section label="Manage">
-              {canArrange && <Row leading={<IconTile icon={Pin} color={colors.ink2} />} title="Pinned" toggled={!!bot.pinned} onToggle={(pinned) => void attempt(api.setBotFlags(bot.id, { pinned }))} />}
-              {canManage && !member && sections && (
-                <MenuView title="Move to section" actions={moveToSection(bot, sections).subactions ?? []} onPressAction={({ nativeEvent }) => runSectionChoice(bot, nativeEvent.event, prompt.ask)}>
-                  <View accessible accessibilityRole="button" accessibilityLabel={"Section, " + (section?.name ?? "None")} accessibilityHint="Moves the bot to a section">
-                    <Row leading={<IconTile icon={Folder} color={colors.ink2} />} title="Section" value={section?.name ?? "None"} chevron />
-                  </View>
-                </MenuView>
-              )}
-              {canCreate && <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Duplicate" onPress={() => void duplicate()} />}
-              {!member && <Row leading={<IconTile icon={BookmarkPlus} color={colors.ink2} />} title="Save as template" onPress={() => void attempt(api.saveTemplate(bot.id), "Saved as a template")} />}
-              {!member && (
-                <Row
-                  leading={<IconTile icon={Download} color={colors.ink2} />}
-                  title="Export template…"
-                  subtitle={canFiles ? undefined : "Update the app on your computer"}
-                  disabled={!canFiles}
-                  onPress={() => void shareFrom(api.exportTemplateText({ botId: bot.id }), "Template exported. Anyone with Botkins can import it.")}
-                />
-              )}
-              {canManage && !primary && <Row leading={<IconTile icon={Star} color={colors.ink2} />} title="Make primary" subtitle="Shown first on Home" onPress={() => void attempt(api.makePrimary(bot.id), bot.name + " is first now")} />}
-              {canArrange && (
-                <Row
-                  leading={<IconTile icon={bot.hidden ? Eye : EyeOff} color={colors.ink2} />}
-                  title={bot.hidden ? "Show" : "Hide"}
-                  subtitle={primary && !bot.hidden ? "The primary bot can't be hidden" : bot.hidden ? "Hidden from the bot list" : undefined}
-                  disabled={primary && !bot.hidden}
-                  onPress={() => toggleHidden(bot)}
-                />
-              )}
-              {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete bot" tone="danger" onPress={remove} />}
-            </Section>
-          )}
+          {!!offline && <T variant="footnote" color="muted" center>{offline}</T>}
         </View>
-      )}
-    </Page>
+        <Groups bot={bot} />
+      </FaceScroll>}</FaceViewport>
+    </FacePage>
   );
 }
 
-/** Avatars move on this screen (see `AvatarMotion`). */
-export default function BotPage() {
+/** New chat, and the first task, goal or space of a group that isn't on the page while it is empty. */
+function StartNew({ bot }: { bot: Bot }) {
+  const sees = useSees();
+  const member = useMember();
+  const canCreate = useCan("today", "create");
+  const goals = useCapability("goal-workspaces-v1");
+  const spaces = useCapability("spaces-v1");
+  const actions = [
+    { id: "chat", title: "New chat", image: "square.and.pencil" },
+    ...(sees.work && !member ? [{ id: "work", title: "New task", image: "checklist" }] : []),
+    ...(sees.board && canCreate && goals ? [{ id: "goal", title: "New goal", image: "target" }] : []),
+    ...(sees.spaces && canCreate && spaces ? [{ id: "spaces", title: "New space", image: "square.grid.2x2" }] : []),
+  ];
+  const run = (id: string) => {
+    if (id === "chat") void newBotChat(bot.id);
+    else if (id === "work") router.push({ pathname: "/task/[id]", params: { id: "new", kind: "task", botId: bot.id } });
+    else router.push(botHref(bot.id, id as BotView));
+  };
+  if (actions.length === 1) return <Button title="New chat" icon={SquarePen} variant="secondary" onPress={() => run("chat")} style={{ flexGrow: 1 }} />;
   return (
-    <AvatarMotion>
-      <BotPageScreen />
-    </AvatarMotion>
+    <MenuView title={"New with " + bot.name} actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)} shouldOpenOnLongPress={false} style={{ flexGrow: 1 }}>
+      <Button title="New" icon={Plus} variant="secondary" />
+    </MenuView>
+  );
+}
+
+/** The one face here that moves: the bot the person is with. It rests once it is scrolled away. */
+function Portrait({ bot, state }: { bot: Bot; state: FaceActivity }) {
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const moves = useFaceMotion(ref);
+  return <View ref={ref} collapsable={false}><AvatarMotion on={moves}><BotAvatar bot={bot} state={state} size={148} /></AvatarMotion></View>;
+}
+
+/** A number, or nothing when it isn't known, or when only finished or archived things are left to find. */
+const count = (open: number, rest: boolean, known: boolean) => (!known || (!open && rest) ? undefined : open);
+
+function Groups({ bot }: { bot: Bot }) {
+  const { colors } = useTheme();
+  const synced = useReady();
+  const sees = useSees();
+  const bots = useBots();
+  const primary = bots[0]?.id === bot.id;
+  const board = usePart("board");
+  const chats = usePart("chats");
+  const runs = usePart("runs");
+  const live = usePart("live");
+  const routines = useRoutines();
+  const following = usePart("improvement");
+  const attention = useFaceAttention();
+  const waiting = attention.attentionFor(bot.id);
+  const aside = attention.dismissedFor(bot.id).length > 0;
+  const every = useOwnTasks();
+  const files = useArtifactList({ botId: bot.id, enabled: sees.files });
+  const spaces = useBotSpaces(bot.id);
+  const panels = usePart("panels");
+  const workspaces = useCapability("goal-workspaces-v1");
+
+  const cards = (kind: BoardItem["kind"]) => botCards(board, bot.id, kind).filter((card) => !card.parentGoalId).sort((a, b) => Number(!!a.read) - Number(!!b.read) || b.updatedAt - a.updatedAt);
+  const shown = { feed: cards("feed"), idea: cards("idea"), goal: cards("goal") };
+  const finished = (kind: BoardItem["kind"]) => botCards(board, bot.id, kind, undefined, true).length > 0;
+  const threads = botThreads(chats, bot.id, { isRoutine: isRoutineChat });
+  const tasks = botTasks(every, bot.id, bots);
+  const open = tasks.filter((task) => task.status !== "done");
+  const work = useMemo(() => buildBotActivity({ botId: bot.id, runs, live, chats, routines }), [bot.id, runs, live, chats, routines]);
+  const activity = [...work.active, ...work.recent.filter((row) => row.kind !== "chat"), ...work.upcoming];
+
+  const groups = botPageGroups({
+    updates: count(waiting.length, aside, synced),
+    aside,
+    // The person's topics are on the primary's Feed, and the follow-ups of every bot on its Goals.
+    feed: count(shown.feed.length, primary || finished("feed"), !!board),
+    idea: count(shown.idea.length, finished("idea"), !!board),
+    goal: count(shown.goal.length, finished("goal") || (primary && !!following), !!board),
+    threads: count(threads.length, !!chats && botThreads(chats, bot.id, { archived: true, isRoutine: isRoutineChat }).length > 0, !!chats),
+    work: count(open.length, tasks.length > 0, !!every),
+    // The computer sends only the latest runs, so how many there are isn't known.
+    activity: activity.length || !runs ? undefined : 0,
+    files: files.loaded && !files.error && files.end ? files.items.length : undefined,
+    // An app that is hidden is only found again in the full list.
+    spaces: count(spaces.count ?? 0, spaces.spaces.some((one) => !!one.apps?.length), spaces.count !== undefined),
+  }, sees);
+
+  const card = (kind: "feed" | "idea" | "goal") => shown[kind].slice(0, PEEK).map((one) => (
+    <Row key={one.id} title={one.title} titleLines={2} subtitle={ago(one.createdAt)} trailing={one.read ? undefined : <Dot size={8} />} chevron
+      onPress={() => (kind === "goal" && workspaces ? openGoal(one.id) : router.push(botHref(bot.id, kind, one.id)))} />
+  ));
+  const peek: Record<Exclude<BotView, "edit">, () => ReactNode> = {
+    updates: () => <FaceAttention bot={bot} />,
+    feed: () => card("feed"),
+    idea: () => card("idea"),
+    goal: () => card("goal"),
+    threads: () => threads.slice(0, PEEK).map((chat) => <ThreadLine key={chat.id} chat={chat} />),
+    work: () => open.slice(0, PEEK).map((task) => <TaskRow key={task.id} task={task} bot={bot} />),
+    activity: () => activity.slice(0, PEEK).map((row) => <BotActivityItem key={row.id} item={row} />),
+    files: () => files.items.slice(0, PEEK).map((file) => <ArtifactRow key={file.id} artifact={file} />),
+    spaces: () => {
+      if (!spaces.on) return panels?.filter((panel) => panel.botId === bot.id).slice(0, PEEK).map((panel) => <Row key={panel.id} title={panel.title} chevron onPress={() => router.push(botHref(bot.id, "spaces"))} />);
+      const apps = galleryApps(spaces.spaces).filter(({ app }) => !app.hidden);
+      return [
+        ...apps.map(({ app, space: one }) => <Row key={app.id} title={app.title} trailing={app.changed ? <Dot size={8} /> : undefined} chevron onPress={() => openPanel(one.id, app.id)} />),
+        ...spaces.spaces.filter((one) => !one.apps).map((one) => <Row key={one.id} leading={<IconTile icon={spaceIcon(one)} color={colors.ink} />} title={spaceTitle(one)} subtitle={spaceLine(one)} trailing={one.changed > 0 ? <Dot size={8} /> : undefined} chevron onPress={() => openSpace(one.id)} />),
+      ].slice(0, PEEK);
+    },
+  };
+  if (!synced && !board && !chats) return <Loading />;
+  return groups.map((group) => (
+    <FaceSection key={group.view} title={group.title} count={group.count} onOpen={() => router.push(botHref(bot.id, group.view))}>{peek[group.view]()}</FaceSection>
+  ));
+}
+
+/* ------------------------------------------------------------------ one group in full */
+
+function Group({ bot, view, item }: { bot: Bot; view: BotView; item?: string }) {
+  const sees = useSees();
+  const primary = useBots()[0]?.id === bot.id;
+  const [seen] = useState(makeSeenSignal);
+  const title = VIEW_TITLES[view];
+  const accent = accentOf(bot);
+  if (view === "edit") return <BotEdit bot={bot} accent={accent} />;
+  if (view !== "updates" && !sees[view === "feed" || view === "idea" || view === "goal" ? "board" : view])
+    return <FacePage title={title} accent={accent}><NotShared view={view} /></FacePage>;
+  if (view === "files") return <BotFiles botId={bot.id} title={title} accent={accent} item={item} />;
+  if (view === "work") return <TaskBoard title={title} accent={accent} botId={bot.id} item={item} />;
+  if (view === "threads") return <Threads bot={bot} title={title} accent={accent} item={item} />;
+  return (
+    <FacePage title={title} accent={accent} scroll={false}>
+      <FaceScroll onViewportChange={seen.scrolled}>
+        <T variant="subhead" color="muted">{bot.name}</T>
+        {view === "updates" ? <Updates bot={bot} item={item} />
+          : view === "activity" ? <BotActivity bot={bot} item={item} />
+          : view === "spaces" ? <BotSpaces bot={bot} />
+          : <BotCards bot={bot} kind={view} item={item} primary={primary} seen={seen} />}
+      </FaceScroll>
+    </FacePage>
+  );
+}
+
+/** A role is one reason, and an older computer is another. */
+function NotShared({ view }: { view: BotView }) {
+  const member = useMember();
+  const synced = useReady();
+  if (!synced) return <Loading />;
+  return view === "files" && !member ? <EmptyState title="Update the app on your computer" /> : <EmptyState title="This isn’t shared with you" text="Your team role can’t view it." />;
+}
+
+function Updates({ bot, item }: { bot: Bot; item?: string }) {
+  const synced = useReady();
+  const { attentionFor, dismissedFor } = useFaceAttention();
+  const waiting = attentionFor(bot.id);
+  const aside = dismissedFor(bot.id);
+  const named = item ? [...waiting, ...aside].find((one) => one.requestId === item || one.itemId === item) : undefined;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!named || opened.current) return;
+    opened.current = true;
+    openAttention(named);
+  }, [named]);
+  if (!synced) return <Loading />;
+  return (
+    <>
+      {!!item && !named && !opened.current && <T variant="callout" color="muted">This was already answered, or it isn’t here any more.</T>}
+      {waiting.length || aside.length ? <FaceAttention bot={bot} /> : <EmptyState title={bot.name + " needs nothing from you"} />}
+    </>
+  );
+}
+
+function ThreadLine({ chat }: { chat: ChatSummary }) {
+  return <Row title={chat.title} titleLines={2} subtitle={ago(chat.time)} trailing={isUnreadChat(chat) ? <Dot size={8} /> : undefined} chevron onPress={() => openChat(chat.id)} />;
+}
+
+function Threads({ bot, title, accent, item }: { bot: Bot; title: string; accent: string; item?: string }) {
+  const { colors } = useTheme();
+  const synced = useReady();
+  const chats = usePart("chats");
+  const canChat = useCan("agents", "chat");
+  const [query, setQuery] = useState("");
+  const [archived, setArchived] = useState(false);
+  const insets = useFaceInsets();
+  const list = useMemo(() => botThreads(chats, bot.id, { archived, query, isRoutine: isRoutineChat }), [chats, bot.id, archived, query]);
+  const named = item ? chats?.find((chat) => chat.id === item) : undefined;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!named || opened.current) return;
+    opened.current = true;
+    openChat(named.id);
+  }, [named]);
+  return (
+    <FacePage title={title} accent={accent} scroll={false} actions={canChat ? <IconButton icon={SquarePen} label="New chat" variant="soft" size={48} onPress={() => void newBotChat(bot.id)} /> : undefined}>
+      <FlatList data={list} keyExtractor={(chat) => chat.id} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="never" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false} contentContainerStyle={{ ...insets, paddingTop: space.sm }}
+        ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.line }} />}
+        ListHeaderComponent={
+          <View style={{ gap: space.md, paddingBottom: space.md }}>
+            <LinkBanner />
+            <T variant="subhead" color="muted">{bot.name}</T>
+            {synced && !!item && !named && <T variant="callout" color="muted">This thread isn’t here any more. It was deleted, or it isn’t shared with you.</T>}
+            <Field value={query} onChangeText={setQuery} placeholder="Search threads" accessibilityLabel="Search threads" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />
+            <View style={{ marginHorizontal: -space.lg }}><Row leading={<Archive size={24} color={colors.ink} strokeWidth={1.9} />} title="Archived" toggled={archived} onToggle={setArchived} /></View>
+          </View>
+        }
+        ListEmptyComponent={!chats || !synced ? <Loading /> : <EmptyState title={query.trim() ? "No thread matches" : archived ? "Nothing archived" : "No threads yet"} />}
+        renderItem={({ item: chat }) => <ThreadItem chat={chat} canChat={canChat} />} />
+    </FacePage>
+  );
+}
+
+/** A tap opens the thread; a hold files it. */
+function ThreadItem({ chat, canChat }: { chat: ChatSummary; canChat: boolean }) {
+  const line = (
+    <Tap onPress={() => openChat(chat.id)} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={[chat.title, isUnreadChat(chat) && "unread", ago(chat.time)].filter(Boolean).join(", ")}
+      style={{ minHeight: 64, justifyContent: "center", paddingVertical: space.sm }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+        <T variant="callout" weight="500" numberOfLines={2} style={{ flex: 1 }}>{chat.title}</T>
+        {isUnreadChat(chat) && <Dot size={8} />}
+      </View>
+      <T variant="footnote" color="muted">{[chat.pinned && "Pinned", ago(chat.time)].filter(Boolean).join(" · ")}</T>
+    </Tap>
+  );
+  if (!canChat) return line;
+  const actions = chat.archived ? [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }] : [
+    { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
+    { id: "archive", title: "Archive", image: "archivebox" },
+  ];
+  return (
+    <HoldMenu title={chat.title} actions={actions} onPressAction={({ nativeEvent: { event } }) => void attempt(api.setChatFlags(chat.id, event === "pin" ? { pinned: !chat.pinned } : { archived: event === "archive" }), event === "pin" ? undefined : event === "archive" ? "Archived" : "Restored")}>
+      {line}
+    </HoldMenu>
   );
 }

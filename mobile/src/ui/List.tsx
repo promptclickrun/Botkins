@@ -2,6 +2,7 @@
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { Children, createContext, Fragment, isValidElement, type ReactNode, useContext } from "react";
 import { type StyleProp, StyleSheet, Switch, View, type ViewStyle } from "react-native";
+import { useFaceType } from "@/features/face/tokens";
 import { usePrefs } from "@/state/prefs";
 import { haptic } from "./haptics";
 import { HOLD_MS, Tap } from "./Tap";
@@ -9,16 +10,29 @@ import { T } from "./Text";
 import { radius, space, tint, useTheme } from "./theme";
 import { type Colors, contrast } from "./themes";
 
-/** A small caption above a group. */
+/** A heading's type inside a page or sheet: Face's, at the size `variant` has in the text size in use. */
+export function useHeadingFace() {
+  const { fontFamily, fontWeight } = useFaceType().title;
+  return { fontFamily, fontWeight, letterSpacing: -0.2 };
+}
+
+/** The heading above a group. */
 export function Label({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+  const face = useHeadingFace();
   return (
     <View style={[{ paddingHorizontal: space.xs, marginBottom: space.sm }, style]}>
-      <T variant="label" color="muted" style={{ textTransform: "uppercase" }} accessibilityRole="header">
+      <T variant="title3" style={face} accessibilityRole="header">
         {children}
       </T>
     </View>
   );
 }
+
+/**
+ * On a Face page every group's rows sit on the page with hairlines between them, and icons are line
+ * drawings with no tile, whoever drew the rows (features/bots/FaceScroll.tsx sets it).
+ */
+export const PlainRows = createContext(false);
 
 export type GroupProps = {
   children: ReactNode;
@@ -35,7 +49,9 @@ export type GroupProps = {
 };
 
 /** Rows that belong together: on a quiet card (or frosted glass over a backdrop), or flat on the page. */
-export function Group({ children, style, flush, flat, inset = space.lg }: GroupProps) {
+export function Group({ children, style, flush, flat: asked, inset = space.lg }: GroupProps) {
+  const plainRows = useContext(PlainRows);
+  const flat = asked || plainRows;
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const items = Children.toArray(children).filter(isValidElement);
@@ -82,6 +98,10 @@ export function IconTile({ icon: Icon, color, size = 32 }: { icon: LucideIcon; c
   const { success, warning, danger, info } = theme.colors;
   const plain = theme.mono && !(color && [success, warning, danger, info].includes(color));
   const main = plain ? theme.colors.ink : (color ?? theme.colors.accent);
+  if (useContext(PlainRows)) {
+    const status = !!color && [success, warning, danger, info].includes(color);
+    return <View style={{ width: size, alignItems: "center" }}><Icon size={24} color={status ? main : theme.colors.ink} strokeWidth={1.9} /></View>;
+  }
   return (
     <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: plain ? theme.colors.sunken : tint(main, theme.dark ? 0.24 : 0.14), alignItems: "center", justifyContent: "center" }}>
       <Icon size={Math.round(size * 0.56)} color={main} strokeWidth={2.2} />
@@ -110,11 +130,11 @@ export type RowProps = {
   tone?: "accent" | "danger";
   disabled?: boolean;
   subtitleLines?: number;
-  /** A title that can't be shortened without losing its meaning may take two lines. */
+  /** Two lines each unless the page says otherwise, so what a row is about isn't cut. */
   titleLines?: number;
 };
 
-export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 1, titleLines = 1 }: RowProps) {
+export function Row({ title, subtitle, leading, value, trailing, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 2, titleLines = 2 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
   const wrap = useContext(WrapRows);

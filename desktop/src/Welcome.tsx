@@ -546,7 +546,7 @@ export default function Welcome({
     </>
   );
 
-  // The first run: this is the first of its three steps.
+  // The first run: this is the first of its four steps.
   if (!onboarded)
     return (
       <FirstRunFrame step={1} label="welcome-title" titleRef={title} other={other} extra={extra}>

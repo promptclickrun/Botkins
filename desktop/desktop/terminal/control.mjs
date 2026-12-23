@@ -1258,6 +1258,12 @@ export function controlApi(service) {
       await runtime.updates.install();
       return runtime.updates.status();
     },
+    // From a preview build to the latest stable release (`botkins update --back`).
+    "update.back": async () => {
+      if (!runtime.updates) throw new ControlError("This copy of Botkins doesn't update itself. Install the new release the way this one was installed.", "UNSUPPORTED");
+      await runtime.updates.goBack();
+      return runtime.updates.status();
+    },
 
     // ── Feedback ─────────────────────────────────────────────────────────────────────────────
     // A bug report or feature request becomes a public issue on the Botkins repo (the window's sendFeedback).

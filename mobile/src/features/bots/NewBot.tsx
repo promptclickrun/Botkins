@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, View, useWindowDimensions } from "react-native";
 import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { type BotkinLook, cleanLook, lookForHost, lookOf, randomLook, sameLook } from "@/data/botLook";
+import { type BotkinLook, cleanLook, keptLook, lookForHost, lookOf, randomLook, sameLook } from "@/data/botLook";
 import { getFaces } from "@/data/downloadedFaces";
 import { MarketTemplates } from "./MarketTemplates";
 import { TemplateBundle } from "./TemplateBundle";
@@ -171,7 +171,8 @@ export default function NewBot() {
 
   const replacementLook = (next?: Start) => {
     if (!next?.look) return;
-    const candidate = lookForHost(next.look, next.key, options);
+    // The editor shows kept characters; an older computer is sent its own id at save.
+    const candidate = keptLook(lookForHost(next.look, next.key, options));
     return sameLook(look, candidate) ? undefined : candidate;
   };
   const apply = (next?: Start, dismiss = true, nextLook = replacementLook(next)) => {

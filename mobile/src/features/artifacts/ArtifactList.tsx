@@ -1,74 +1,64 @@
-// A bot's artifacts, newest first: what it made or was given. All · Files · Media at the top (not
+// A bot's files, newest first: what it made or was given. All · Files · Media at the top (not
 // inside a folder), more pages as the person reaches the end, pull to refresh. A folder opens the
 // same page for what is in it.
-import { useLocalSearchParams } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { FolderOpen, Package } from "lucide-react-native";
-import { useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Artifact } from "@/link/types";
 import { DuoBrowser } from "@/features/files/DuoBrowser";
 import { FileDetail } from "./ArtifactView";
-import { useBot, useBots, useCapability, useOnline } from "@/state/hooks";
-import { usePrefs } from "@/state/prefs";
+import { useBot, useCapability, useOnline } from "@/state/hooks";
 import { useApp } from "@/state/store";
-import { homeSelection, useHomeId } from "@/state/homeTarget";
-import { BackdropLayer, BotAvatar, Chip, CompactHeader, EmptyState, Group, LinkBanner, Loading, space, T, useShape, useTheme } from "@/ui";
+import { OldLink } from "@/features/bots/OldLink";
+import { FacePage } from "@/features/face/FacePage";
+import { Chip, EmptyState, Group, LinkBanner, Loading, space, useShape, useTheme } from "@/ui";
 import { ArtifactRow } from "./ArtifactBits";
 import { useArtifactList } from "./data";
-import { artifactsBot, type Filter, FILTERS } from "./logic";
+import { type Filter, FILTERS } from "./logic";
 
 // The rows' text starts after the 40-point picture and the gap beside it.
 const LINE_INSET = 40 + space.md;
 
-export default function ArtifactList({ dock = false }: { dock?: boolean } = {}) {
-  const server = useApp(state => state.pairing?.serverId);
-  return <Library key={server} dock={dock} />;
+/** `/artifacts`: a folder of a bot's files. The files themselves are on the bot's page (view=files). */
+export default function ArtifactList() {
+  const { botId, folder, title } = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
+  const known = !!useBot(botId);
+  if (!botId) return <OldLink title="Files" link={{ kind: "files" }} />;
+  return <BotFiles key={botId + (folder ?? "")} botId={botId} folder={folder} title={folder ? title || "Folder" : "Files"} gone={!known} />;
 }
 
-function Library({ dock }: { dock: boolean }) {
-  const route = useLocalSearchParams<{ botId?: string; folder?: string; title?: string }>();
-  const params = dock ? {} : route;
+/** One bot's files, newest first. `item`: a file a link names opens over them. */
+export function BotFiles({ botId, folder, title, accent, item, gone = false }: { botId: string; folder?: string; title: string; accent?: string; item?: string; gone?: boolean }) {
+  // Another computer's files share nothing with these.
+  const server = useApp(state => state.pairing?.serverId);
+  return <Library key={server} {...{ botId, folder, title, accent, item, gone }} />;
+}
+
+function Library({ botId, folder, title, accent, item, gone }: ComponentProps<typeof BotFiles>) {
   const shape = useShape();
   const [selected, select] = useState<string>();
   const left = space.xl + (!shape.duo ? shape.left : 0);
   const right = space.xl + (!shape.duo ? shape.right : 0);
-  // All › Files opens without a bot: it shows the first tab's bot, and a row of bots to pick another.
-  const bots = useBots();
-  const homeBot = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
-  const [picked, setPicked] = useState<string>();
-  const botId = artifactsBot({ given: params.botId, picked, home: homeBot, bots });
-  const choosing = !params.botId && !params.folder && bots.filter((each) => !each.hidden).length > 1;
-  const folder = params.folder || undefined;
+  const synced = useApp((state) => state.synced);
   const { colors } = useTheme();
-  const backdrop = usePrefs((prefs) => prefs.backdrop);
-  const hasBackdrop = backdrop !== "clean";
   const insets = useSafeAreaInsets();
   const can = useCapability("artifacts-v1");
   const online = useOnline();
-  const bot = useBot(botId);
   const [filter, setFilter] = useState<Filter>("all");
   const shownFilter: Filter = folder ? "all" : filter;
   const list = useArtifactList({ botId, folder, filter: shownFilter, enabled: can });
 
-  const title = folder ? params.title || "Folder" : "Artifacts";
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!item || !can || opened.current) return;
+    opened.current = true;
+    router.push(("/artifacts/view?id=" + encodeURIComponent(item)) as unknown as Href);
+  }, [item, can]);
   const header = (
     <View style={{ gap: space.lg, paddingBottom: space.md }}>
-      <View style={{ gap: 2 }}>
-        {!folder && !!bot && (
-          <T variant="subhead" color="muted" numberOfLines={1}>
-            {bot.name}
-          </T>
-        )}
-      </View>
       <LinkBanner />
-      {choosing && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="tablist" accessibilityLabel="Bots">
-          {bots.filter((each) => !each.hidden).map((each) => (
-            <Chip key={each.id} label={each.name} leading={<BotAvatar bot={each} size={18} badge={false} />} selected={each.id === botId} onPress={() => { select(undefined); setPicked(each.id); }} />
-          ))}
-        </View>
-      )}
       {can && !folder && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }} accessibilityRole="tablist">
           {FILTERS.map((each) => (
@@ -81,20 +71,18 @@ function Library({ dock }: { dock: boolean }) {
 
   const empty = !can ? (
     <EmptyState icon={Package} title="Update the app on your computer" />
-  ) : !botId ? (
-    <EmptyState icon={Package} title="No bots yet" />
+  ) : gone && synced ? (
+    <EmptyState icon={Package} title="This bot isn’t here" text="It was deleted, or it isn’t shared with you." />
   ) : !list.loaded ? (
     online ? <Loading /> : <EmptyState icon={Package} title="Can't reach your computer" />
   ) : list.error && list.items.length === 0 ? (
-    <EmptyState icon={Package} title="Couldn't load artifacts" text={list.error} action="Try again" onAction={list.retry} />
+    <EmptyState icon={Package} title="Couldn't load the files" text={list.error} action="Try again" onAction={list.retry} />
   ) : (
-    <EmptyState icon={folder ? FolderOpen : Package} title={folder ? "Nothing in this folder" : filter === "media" ? "No media yet" : filter === "files" ? "No files yet" : "No artifacts yet"} />
+    <EmptyState icon={folder ? FolderOpen : Package} title={folder ? "Nothing in this folder" : filter === "media" ? "No media yet" : "No files yet"} />
   );
 
   const content = (
-    <View style={{ flex: 1, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
-      {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      {!shape.duo && <CompactHeader back={!dock} title={folder ? title : "Files"} top={insets.top} left={left} right={right} />}
+    <View style={{ flex: 1 }}>
       <FlatList<Artifact>
         style={{ backgroundColor: "transparent" }}
         data={can ? list.items : []}
@@ -112,17 +100,17 @@ function Library({ dock }: { dock: boolean }) {
         onEndReachedThreshold={0.5}
         refreshControl={can ? <RefreshControl refreshing={list.refreshing} onRefresh={() => void list.refresh()} tintColor={colors.muted} /> : undefined}
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl + (dock ? shape.tabRoom : 0) }}
+        contentContainerStyle={{ paddingLeft: left, paddingRight: right, paddingTop: space.sm, paddingBottom: shape.duo ? space.xxl : insets.bottom + space.xxl }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}
         windowSize={9}
       />
     </View>
   );
-  if (!shape.duo) return content;
+  if (!shape.duo) return <FacePage title={title} accent={accent} scroll={false}>{content}</FacePage>;
   const file = can && selected && list.items.some(item => item.id === selected && item.kind !== "folder");
   return (
-    <DuoBrowser file title={folder ? title : "Files"} tab={dock} close={() => select(undefined)} detail={file ? <FileDetail id={selected} /> : null}>
+    <DuoBrowser file title={title} close={() => select(undefined)} detail={file ? <FileDetail id={selected} /> : null}>
       {content}
     </DuoBrowser>
   );

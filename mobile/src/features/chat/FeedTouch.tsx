@@ -20,10 +20,10 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { haptic, T, useTheme } from "@/ui";
 import { EDGE_SWIPE, edgeSafeHitSlop, leadingDirection } from "@/ui/edgeSwipe";
 import { HOLD_MS } from "@/ui/Tap";
-import { type TouchClaim, TouchTargets, type TouchTargetsApi } from "@/ui/touchTargets";
+import { BotTurn, type TouchClaim, TouchTargets, type TouchTargetsApi } from "@/ui/touchTargets";
 import { EdgeRail } from "@/ui/windowRegion";
-import { MESSAGE_SWIPE, peekOpacity, swipeDrawn, swipeRelease, swipeStartsAt } from "./messageSwipe";
-import { DOUBLE_TAP_MS } from "./selecting";
+import { MESSAGE_SWIPE, peekOpacity, swipeDrawn, swipeRelease, swipeStartsAt, turnRelease } from "./messageSwipe";
+import { DOUBLE_TAP_MS, useSelecting } from "./selecting";
 
 const SPRING = { damping: 20, stiffness: 260 };
 
@@ -51,12 +51,12 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   const leadingGuard = Platform.OS === "ios" ? EDGE_SWIPE.CHAT_ZONE : MESSAGE_SWIPE.EDGE_GUARD;
   const replyDir = leadingDirection(rtl);
   // What the touch under way would do, said by the row's parts as it began.
-  const [touch] = useState(() => ({ event: null as unknown, hold: undefined as TouchClaim["hold"], twice: undefined as TouchClaim["twice"], swipe: undefined as TouchClaim["swipe"], lastTwice: undefined as string | undefined }));
+  const [touch] = useState(() => ({ event: null as unknown, hold: undefined as TouchClaim["hold"], twice: undefined as TouchClaim["twice"], swipe: undefined as TouchClaim["swipe"], turn: undefined as TouchClaim["turn"], own: undefined as TouchClaim["own"], lastTwice: undefined as string | undefined }));
   const [row] = useState(() => createStore<string | null>(() => null));
   const x = useSharedValue(0);
   const armed = useSharedValue(false);
   /**
-   * What a swipe may do in this touch: 0 nothing, 1 show the time, 2 reply as well; -1 while it is
+   * What a swipe may do in this touch: 0 nothing, 1 show the time, 2 reply as well, 3 move between bots; -1 while it is
    * not known yet. The touch begins on the UI thread, and what is under the finger is said from JS a
    * moment later (`onTouchStart` below): until then nothing is decided, so a busy JS thread makes a
    * swipe start a little late rather than fail, and the last touch's answer is never used for this one.
@@ -73,6 +73,10 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     if (touch.twice && touch.twice.id === touch.lastTwice) touch.twice.run();
   };
   const fireReply = () => touch.swipe?.reply?.();
+  // In a bot's Main chat a swipe on its words goes to the next bot (Face spec page 18).
+  const turn = useContext(BotTurn);
+  const turnX = turn?.x;
+  const fireTurn = (step: 1 | -1) => turn?.step(step);
 
   const holdEnabled = useSharedValue(true);
   const twiceEnabled = useSharedValue(true);
@@ -125,6 +129,13 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     },
     onUpdate: (event) => {
       "worklet";
+      if (may.value === 3) {
+        if (turnX) turnX.value = event.translationX;
+        const far = turnRelease(event.translationX * replyDir, 0) !== 0;
+        if (far && !armed.value) scheduleOnRN(haptic.select);
+        armed.value = far;
+        return;
+      }
       const canReply = may.value > 1;
       const logicalDx = event.translationX * replyDir;
       x.value = swipeDrawn(canReply ? logicalDx : Math.min(0, logicalDx)) * replyDir;
@@ -135,6 +146,13 @@ export function FeedTouch({ children }: { children: ReactNode }) {
     onDeactivate: (event) => {
       "worklet";
       const logicalDx = event.translationX * replyDir;
+      if (may.value === 3) {
+        const step = event.canceled ? 0 : turnRelease(logicalDx, event.velocityX * replyDir);
+        armed.value = false;
+        if (turnX) turnX.value = withSpring(0, SPRING);
+        if (step) scheduleOnRN(fireTurn, step);
+        return;
+      }
       if (!event.canceled && swipeRelease(logicalDx, may.value > 1) === "reply") scheduleOnRN(fireReply);
       armed.value = false;
       x.value = withSpring(0, SPRING);
@@ -153,10 +171,12 @@ export function FeedTouch({ children }: { children: ReactNode }) {
   const targets = useMemo<TouchTargetsApi>(() => ({
     claim(event, claim) {
       // A part can hear of a touch the list didn't (it is drawn outside the list's own view): it starts the touch then.
-      if (touch.event !== event.nativeEvent) Object.assign(touch, { event: event.nativeEvent, hold: undefined, twice: undefined, swipe: undefined });
+      if (touch.event !== event.nativeEvent) Object.assign(touch, { event: event.nativeEvent, hold: undefined, twice: undefined, swipe: undefined, turn: undefined, own: undefined });
       if (claim.hold && !touch.hold) touch.hold = claim.hold;
       if (claim.twice && !touch.twice) touch.twice = claim.twice;
       if (claim.swipe && !touch.swipe) touch.swipe = claim.swipe;
+      touch.turn ||= claim.turn;
+      touch.own ||= claim.own;
     },
   }), [touch]);
 
@@ -170,14 +190,15 @@ export function FeedTouch({ children }: { children: ReactNode }) {
             // Before the row's parts hear of the touch: what the last touch would have done is forgotten.
             onTouchStartCapture={(event) => {
               touch.lastTwice = touch.twice?.id;
-              Object.assign(touch, { event: event.nativeEvent, hold: undefined, twice: undefined, swipe: undefined });
+              Object.assign(touch, { event: event.nativeEvent, hold: undefined, twice: undefined, swipe: undefined, turn: undefined, own: undefined });
             }}
             // After they did: what nobody spoke for gives up, and the swipe knows what it may do.
             onTouchStart={() => {
               if (!touch.hold) yieldTouch(holdEnabled);
               if (!touch.twice) yieldTouch(twiceEnabled);
-              may.value = touch.swipe ? (touch.swipe.reply ? 2 : 1) : 0;
-              const id = touch.swipe?.id ?? null;
+              const turns = !!turn && !!touch.turn;
+              may.value = turns ? (touch.own || useSelecting.getState().id ? 0 : 3) : touch.swipe ? (touch.swipe.reply ? 2 : 1) : 0;
+              const id = turns ? null : touch.swipe?.id ?? null;
               if (row.getState() !== id) row.setState(id, true);
             }}
           >
@@ -203,22 +224,22 @@ export function TwiceTarget({ id, onTwice, children }: { id: string; onTwice: ()
  * A bubble that swipes: right replies (the same as Reply in its drawer), left shows its time. It is
  * a still view until a touch begins on it; then it wears the list's one swipe style and its marks.
  */
-export function SwipeTarget({ id, onReply, time, format, children }: { id: string; /** Left out where the chat takes no messages: then only the time peek. */ onReply?: () => void; time?: number; format: (time: number) => string; children: ReactNode }) {
+export function SwipeTarget({ id, onReply, time, format, turn, children }: { /** A bot's own words: see TouchClaim.turn. */ turn?: boolean; id: string; /** Left out where the chat takes no messages: then only the time peek. */ onReply?: () => void; time?: number; format: (time: number) => string; children: ReactNode }) {
   const targets = useContext(TouchTargets);
   const look = useContext(FeedSwipe);
   if (!targets || !look) return <>{children}</>;
   return (
-    <SwipeBody id={id} onReply={onReply} time={time} format={format} targets={targets} look={look}>
+    <SwipeBody id={id} onReply={onReply} time={time} format={format} turn={turn} targets={targets} look={look}>
       {children}
     </SwipeBody>
   );
 }
 
-function SwipeBody({ id, onReply, time, format, targets, look, children }: { id: string; onReply?: () => void; time?: number; format: (time: number) => string; targets: TouchTargetsApi; look: SwipeLook; children: ReactNode }) {
+function SwipeBody({ id, onReply, time, format, turn, targets, look, children }: { turn?: boolean; id: string; onReply?: () => void; time?: number; format: (time: number) => string; targets: TouchTargetsApi; look: SwipeLook; children: ReactNode }) {
   const { colors } = useTheme();
   const touched = useStore(look.row, (row) => row === id);
   return (
-    <View onTouchStart={(event) => targets.claim(event, { swipe: { id, reply: onReply } })}>
+    <View onTouchStart={(event) => targets.claim(event, { swipe: onReply || time ? { id, reply: onReply } : undefined, turn })}>
       {touched && !!onReply && (
         <Animated.View key="reply" pointerEvents="none" style={[{ position: "absolute", left: 4, top: 0, bottom: 0, justifyContent: "center" }, look.replyMark]}>
           <CornerUpLeft size={18} color={colors.muted} strokeWidth={2.2} />

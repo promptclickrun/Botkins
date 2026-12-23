@@ -1,8 +1,10 @@
 import { useFaces } from "./downloadedFaces";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, lookKey, lookOf } from "./botkins";
+import { type AvatarState, botkinArt, botkinFace, clipDuration, colorOf, keptLook, lookKey, lookOf } from "./botkins";
 import { type FxPrimitive, isWorkingState, NEUTRAL_POSE, sampleAvatarFrame, STATE_META, typingDotSize } from "./avatarEngine";
 import { IDLE_SLEEP_MS } from "../desktop/link/avatar-activity.mjs";
+import { schedulePasses, scheduleRestPasses } from "./shared/avatarRest";
+import { faceBlinks, faceMove, firstMove } from "./shared/faceMoves";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import type { BotLook } from "./types";
 import "./agents.css";
@@ -10,9 +12,12 @@ import "./agents.css";
 export { activityLabel, botActivity, chatActivity, type AvatarState } from "./botkins";
 
 const AvatarAnimationSetting = createContext(true);
-const blink = [[0, 1], [0.92, 1], [0.94, 0.09], [0.946, 0.09], [0.97, 1], [1, 1]].map(([offset, scale]) => ({
+/** One blink. It is started by a timer, so nothing animates between blinks. */
+const blink = [[0, 1], [0.4, 0.09], [0.52, 0.09], [1, 1]].map(([offset, scale]) => ({
   offset, transform: `scaleY(${scale})`, easing: "ease-in-out",
 }));
+/** A blink's share of the time from one to the next. */
+const BLINK_SHARE = 0.05;
 
 function escapeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -48,6 +53,9 @@ export function AvatarAnimations({ enabled, children }: { enabled: boolean; chil
   return <AvatarAnimationSetting.Provider value={enabled}>{children}</AvatarAnimationSetting.Provider>;
 }
 
+/** Whether the person left animations on (Settings › Appearance). */
+export const useAvatarAnimations = () => useContext(AvatarAnimationSetting);
+
 export type BotAvatarProps = {
   /** A bot (its saved look, or its default character), or a look by itself. */
   bot?: { id?: string; look?: BotLook };
@@ -63,6 +71,12 @@ export type BotAvatarProps = {
    * bar, Chats, routines, tasks, pickers, message rows) holds its state's pose.
    */
   animated?: boolean;
+  /**
+   * Face Home's quiet way to move (shared/faceMoves.ts): a blink, and one small movement for what the
+   * bot is doing. True while the face may move, which the caller knows from `useFaceMotion`. It draws
+   * no effects and no dots.
+   */
+  calm?: boolean;
   /** Kept so older callers compile; corner badges have been removed. */
   badge?: boolean;
   /** Set to expose the avatar to assistive tech; otherwise it is decorative. */
@@ -70,13 +84,14 @@ export type BotAvatarProps = {
 };
 
 /** The kit's still shell and expression move together around its pivot with depth-sorted 3D FX. */
-export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, label }: BotAvatarProps) {
+export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "idle", size = 52, animated, calm, label }: BotAvatarProps) {
   const installed = useFaces();
-  const look = given ?? lookOf(bot ?? {});
+  const look = given ? keptLook(given) : lookOf(bot ?? {});
   const animationsOn = useContext(AvatarAnimationSetting);
-  const moving = useContext(AvatarAnimationSetting) && animated === true;
+  // A sleeping face is still wherever it is drawn.
+  const moving = useContext(AvatarAnimationSetting) && animated === true && state !== "sleeping";
   const working = isWorkingState(state);
-  const dots = working ? typingDotSize(size) : null;
+  const dots = working && calm === undefined ? typingDotSize(size) : null;
   const meta = STATE_META[state] ?? STATE_META.idle;
   const drawing = lookKey(look) + (installed.has(look.head) ? "|installed" : "");
   const art = useMemo(() => botkinArt(look), [drawing]);
@@ -104,11 +119,16 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       return;
     }
 
+    const { mode, durationMs } = STATE_META[state];
     let rafId = 0;
-    let blinkTracks: Animation[] = [];
+    let stopBreaths: (() => void) | undefined;
+    let stopBlinks: (() => void) | undefined;
+    let blinks: Animation[] = [];
     let running = false;
     let elapsed = 0;
     let lastNow = 0;
+    /** An outcome that finished, or that nobody could see: it holds its last pose and never replays. */
+    let over = false;
 
     const applyFrame = (ms: number, reduced = false) => {
       const frame = sampleAvatarFrame(state, ms, { accent, seed: face.seed, reducedMotion: reduced });
@@ -153,28 +173,20 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       running = false;
     };
 
-    const stopBlinks = () => {
-      for (const track of blinkTracks) track.cancel();
-      blinkTracks = [];
-    };
-
-    const startBlinks = () => {
-      if (blinkTracks.length) {
-        for (const track of blinkTracks) if (track.playState === "paused") track.play();
-        return;
-      }
-      for (const eye of body.querySelectorAll('[data-layer="eyes"] ellipse')) {
-        blinkTracks.push(eye.animate(blink, { duration: face.blinkDuration, delay: face.blinkDelay, iterations: Infinity }));
-      }
-    };
-
     const tick = (now: number) => {
       if (!running) return;
       if (lastNow > 0) elapsed += Math.min(64, Math.max(0, now - lastNow));
       lastNow = now;
+      if (mode === "rest" && elapsed >= durationMs) {
+        // One breath, then rest until the next beat.
+        stopRaf();
+        clearVisuals();
+        return;
+      }
       const frame = applyFrame(elapsed);
       if (frame.settled) {
         // One-shot outcome/reaction completed its choreography; hold settled pose at 0% CPU.
+        over = true;
         stopRaf();
         return;
       }
@@ -183,34 +195,76 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
 
     const startRaf = () => {
       if (running) return;
-      const initial = applyFrame(elapsed);
-      if (initial.settled) return;
       running = true;
       lastNow = performance.now();
       rafId = requestAnimationFrame(tick);
     };
 
-    const unobserve = observeVisibleAnimation(body.parentElement, (playback) => {
-      if (playback === "reduced") {
-        stopRaf();
-        stopBlinks();
+    const suspend = () => {
+      stopRaf();
+      stopBreaths?.();
+      stopBlinks?.();
+      stopBreaths = stopBlinks = undefined;
+      for (const track of blinks) track.cancel();
+      blinks = [];
+    };
+
+    const resume = () => {
+      if (stopBlinks) return;
+      stopBlinks = schedulePasses(face.blinkDuration * 0.92 + face.blinkDelay, face.blinkDuration, () => {
+        blinks = [...body.querySelectorAll('[data-layer="eyes"] ellipse')].map((eye) => eye.animate(blink, { duration: face.blinkDuration * BLINK_SHARE }));
+      });
+      if (mode === "rest") {
         clearVisuals();
-      } else if (playback === "paused") {
-        stopRaf();
-        for (const track of blinkTracks) if (track.playState === "running") track.pause();
-      } else {
-        startBlinks();
-        startRaf();
-      }
+        stopBreaths = scheduleRestPasses(look.head, () => {
+          elapsed = 0;
+          startRaf();
+        });
+      } else if (over) applyFrame(durationMs);
+      else startRaf();
+    };
+
+    const unobserve = observeVisibleAnimation(body.parentElement, (playback, _visible, known) => {
+      if (playback === "running") return resume();
+      suspend();
+      // Whatever it was showing has been missed: come back to the state as it is.
+      if (known && mode === "once") over = true;
+      if (playback === "reduced") clearVisuals();
     });
 
     return () => {
       unobserve?.();
-      stopRaf();
-      stopBlinks();
+      suspend();
       clearVisuals();
     };
-  }, [moving, state, face, accent]);
+  }, [moving, state, face, accent, look.head]);
+
+  useLayoutEffect(() => {
+    const body = head.current;
+    if (!calm || !body || !faceBlinks(state)) return;
+    const eyes = faceRef.current?.querySelector<SVGGElement>('[data-layer="eyes"]');
+    let playing: Animation[] = [];
+    const play = (element: Element | null | undefined, frames: Keyframe[], duration: number) => {
+      if (!element) return;
+      const animation = element.animate(frames, { duration, easing: "ease-in-out" });
+      playing.push(animation);
+      animation.onfinish = () => { playing = playing.filter((other) => other !== animation); };
+    };
+    const stops = [schedulePasses(face.blinkDuration * 0.92 + face.blinkDelay, face.blinkDuration, () => {
+      for (const eye of eyes?.querySelectorAll("ellipse") ?? []) play(eye, blink, face.blinkDuration * BLINK_SHARE);
+    })];
+    const move = faceMove(state);
+    if (move) stops.push(schedulePasses(firstMove(move, face.seed), move.every, () => {
+      const { left, right, y } = face.eyeAnchors;
+      const x = (left + right) / 2;
+      play(eyes, move.eyes.map(([offset, dx, dy, open]) => ({ offset, transformOrigin: `${x}px ${y}px`, transform: `translate(${dx}px, ${dy}px) scaleY(${open})` })), move.duration);
+      play(body, move.head.map(([offset, dy, turn]) => ({ offset, transform: `translateY(${(dy / 256) * 100}%) rotate(${turn}deg)` })), move.duration);
+    }));
+    return () => {
+      for (const stop of stops) stop();
+      for (const animation of playing) animation.cancel();
+    };
+  }, [calm, state, face]);
 
   const { left, right, y } = face.eyeAnchors;
   const idleTransform = `translate(${NEUTRAL_POSE.tx}%, ${NEUTRAL_POSE.ty}%)`;
@@ -242,6 +296,7 @@ export const BotAvatar = memo(function BotAvatar({ bot, look: given, state = "id
       {dots && (
         <span
           className={`botkin-typing${!animationsOn ? " static" : ""}`}
+          ref={animationsOn ? observeVisibleAnimation : undefined}
           style={{
             "--dot-size": `${dots.dot}px`,
             "--dot-gap": `${dots.gap}px`,

@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace, search } from "./welcome-helper.mjs";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { seedApp } from "./starter.mjs";
+import { closeWork, openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-controls-ui-"));
 // GitHub Copilot and Claude only, so the picker shows two providers whatever else this computer has.
@@ -41,14 +42,15 @@ const snap = () => page.evaluate(() => window.botkins.snapshot());
 const dialog = () => page.getByRole("dialog");
 const wait = (fn) =>
   expect.poll(fn, { timeout: 120000, intervals: [100, 250, 500] });
-// The model picker (src/ModelPicker.tsx): a listbox grouped by provider and a slider of real effort levels.
+// The model picker (src/ModelPicker.tsx): a listbox grouped by provider and the model's real reasoning levels.
 const listbox = () => dialog().getByRole("listbox", { name: "Model", exact: true });
 const choice = (m) =>
   listbox().getByRole("group", { name: m.providerName, exact: true }).getByRole("option", { name: m.name, exact: true });
-const inherit = (name) => listbox().getByRole("option", { name, exact: true });
-const levels = () => dialog().getByRole("slider", { name: "Thinking level" }).first();
+const inherit = (name) => dialog().getByRole("button", { name: new RegExp("^" + name) });
+const levels = () => dialog().getByRole("radiogroup", { name: "Reasoning" });
+const apply = () => dialog().getByRole("button", { name: /^Apply/ });
 async function level(...keys) {
-  await levels().focus();
+  await levels().locator("[tabindex=\"0\"]").focus();
   for (const key of keys) await page.keyboard.press(key);
 }
 const EFFORTS = { xhigh: "Extra high", max: "Max", none: "None", minimal: "Minimal" };
@@ -102,7 +104,7 @@ try {
   );
   const model = candidates.find((m) => m.id.includes("sol")) ?? candidates[0];
   assert.ok(model);
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.locator(".set-default").click();
   // Models are grouped under their provider, each heading with the provider's mark.
   await choice(model).waitFor();
@@ -126,8 +128,8 @@ try {
   await choice(model).click();
   await expect(choice(model)).toHaveAttribute("aria-selected", "true");
   await level("End", "Home");
-  await expect(levels()).toHaveAttribute("aria-valuetext", effortLabel(model.efforts[0]));
-  await button("Apply").click();
+  await expect(levels().getByRole("radio", { checked: true })).toHaveText(effortLabel(model.efforts[0]));
+  await apply().click();
   await wait(async () => (await snap()).settings.model.reasoningEffort).toBe(
     model.efforts[0],
   );
@@ -186,19 +188,22 @@ try {
     .fill("When I request a team brief, ask which audience should read it.");
   await button("Save instructions").click();
   await button("Close dialog").click();
-  await button("New chat").click();
+  await search(page, "New chat");
   await dialog().getByRole("button", { name: /Pip/ }).click();
+  // The bot's default is its own sheet, opened from Settings > Models & thinking > the bot.
   const openBotDefault = async () => {
-    await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
-    await dialog().getByRole("button", { name: "Bot default", exact: true }).click();
+    await openPlace(page, "Settings");
+    await page.getByRole("tab", { name: "Models & thinking", exact: true }).click();
+    await page.locator(".set-row-link", { hasText: "Pip" }).first().click();
   };
   await openBotDefault();
   await choice(model).click();
   await level("End");
-  await button("Apply").click();
+  await apply().click();
   await wait(async () => (await snap()).bots[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
+  await button("Close dialog").click();
   await expect(dialog()).toBeHidden();
   assert.equal((await snap()).settings.model.reasoningEffort, model.efforts[0]);
   await entry().fill("/models");
@@ -206,29 +211,29 @@ try {
     page.getByRole("option", { selected: true }).first(),
   ).toContainText("/model", { timeout: 45000 });
   await entry().press("Enter");
-  await expect(inherit("Use the bot's default")).toHaveAttribute("aria-selected", "true");
-  // Arrow keys move the choice through the list; the first model follows the default.
+  await expect(inherit("Use bot default")).toHaveAttribute("aria-pressed", "true");
+  // Arrow keys move the choice through the list, and clearing it goes back to the bot's default.
   const first = models.find((m) => m.available);
   await listbox().focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
   await expect(choice(first)).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("ArrowUp");
-  await expect(inherit("Use the bot's default")).toHaveAttribute("aria-selected", "true");
+  await inherit("Use bot default").click();
+  await expect(inherit("Use bot default")).toHaveAttribute("aria-pressed", "true");
   await choice(model).click();
   await level("End", "Home");
   await record("chat-model");
-  await button("Apply").click();
+  await apply().click();
   await wait(async () => (await snap()).chats[0].model?.reasoningEffort).toBe(
     model.efforts[0],
   );
   await expect(dialog()).toBeHidden();
-  // The side pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
-  await button("Open Studio").click();
-  const header = page.getByRole("button", { name: /^Model: / });
+  // The work pane's Details names the model with its provider's mark and thinking level (it moved there from the header).
+  await openWork(page, "Details and model");
+  const header = page.getByRole("button", { name: /^Model: .*Change model and thinking$/ });
   await expect(header).toContainText(model.name);
   await expect(header).toContainText(effortLabel(model.efforts[0]));
   await expect(header.locator(".provider-icon[data-provider=copilot]")).toHaveCount(1);
-  await button("Close Studio").click();
+  await closeWork(page);
   await entry().click();
   await entry().fill("/btw");
   await expect(
@@ -305,24 +310,27 @@ try {
       "Actual SDK model/effort, native side question with context, ask_user choice and rich-card/tool trail passed.",
     );
   }
-  // The composer's model button names the model it shows the provider's mark of.
-  await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
-  await inherit("Use the bot's default").click();
-  await button("Apply").click();
+  // The header's model button names the model it shows the maker's mark of.
+  await page.locator(".face-head").getByRole("button", { name: /^Model: / }).click();
+  // The chat's own model shows beside the chat, not in a dialog.
+  const beside = page.locator(".work-pane");
+  await beside.getByRole("button", { name: /^Use bot default/ }).click();
+  await beside.getByRole("button", { name: /^Apply/ }).click();
+  await expect(beside).toHaveCount(0);
   const botCheck = "/usage ";
   await send(botCheck);
   await wait(async () => (await snap()).runs[0].model?.reasoningEffort).toBe(
     model.efforts.at(-1),
   );
   await openBotDefault();
-  await inherit("Use the global default").click();
-  await button("Apply").click();
+  await inherit("Use global default").click();
+  await apply().click();
+  await button("Close dialog").click();
   await expect(dialog()).toBeHidden();
-  await button("Settings").click();
+  await openPlace(page, "Settings");
   await page.locator(".set-default").click();
-  await dialog().getByRole("button", { name: "Reset thinking to default" }).first().click();
-  await expect(dialog().locator(".mp-controls-val").first()).toContainText("Default");
-  await button("Apply").click();
+  await dialog().getByRole("button", { name: "Use the model's default" }).click();
+  await apply().click();
   await button("Close dialog").click();
   const count = (await snap()).runs.length;
   await send("/usage");

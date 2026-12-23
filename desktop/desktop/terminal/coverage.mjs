@@ -142,6 +142,18 @@ export const WORKSPACE = {
   setChatProject: cmd("chats project"),
   createTopicChannel: cmd("chats channel create"),
   updateTopicChannel: cmd("chats channel edit"),
+  "channelWork.repositories": cmd("chats channel work"),
+  "channelWork.grow": cmd("chats channel work"),
+  "channelWork.update": cmd("chats channel work"),
+  "channelWork.saveGoal": cmd("chats channel work"),
+  "channelWork.removeGoal": cmd("chats channel work"),
+  "channelWork.saveBrief": cmd("chats channel work"),
+  "channelWork.history": cmd("chats channel work"),
+  "channelWork.restore": cmd("chats channel work"),
+  "channelWork.attachRepo": cmd("chats channel work"),
+  "channelWork.detachRepo": cmd("chats channel work"),
+  "channelWork.syncRepo": cmd("chats channel work"),
+  "channelWork.resolveConflict": cmd("chats channel work"),
   createGroupChat: cmd("chats group"),
   retry: cmd("chats retry"),
   unqueue: cmd("chats unqueue"),
@@ -278,6 +290,7 @@ export const WORKSPACE = {
   "composio.removeAccount": cmd("apps remove"),
   // A chat's Connect card: `apps connect <app> --chat <chat>` presses Connect on that chat's card and waits for it.
   ...each("composio.cardOpen composio.cardCheck", cmd("apps connect")),
+  "composio.cardDismiss": cmd("apps dismiss"),
   // An MCP App's view in a chat: what it shows and what it asks of its own server, while the window or a phone shows it.
   ...each("mcpApps.view mcpApps.callTool mcpApps.readResource", no("window's own")),
   // ── Tools (MCP servers) and skills ──
@@ -361,6 +374,12 @@ export const WORKSPACE = {
   deleteNote: cmd("notes remove"),
   projectNotebook: cmd("notes notebook"),
   saveProjectNote: cmd("notes add"),
+  guestLinks: no("window"),
+  createGuestLink: no("window"), // its address is shown once, to the person
+  updateGuestLink: no("window"),
+  renewGuestLink: no("window"),
+  turnOffGuestLink: no("window"),
+  previewGuests: no("window"),
   resolveProjectNote: cmd("notes resolve"),
   wikiTree: cmd("wiki tree"),
   wikiPage: cmd("wiki show"),
@@ -543,8 +562,8 @@ export const WORKSPACE = {
   inviteToChat: cmd("team chat invite"),
   removeFromChat: cmd("team chat remove"),
   // ── This computer: updates, phones, the relay ──
-  ...each("appUpdateStatus checkAppUpdate installAppUpdate", cmd("update")),
-  setAppUpdateAuto: cmd("config set"),
+  ...each("appUpdateStatus checkAppUpdate installAppUpdate goBackAppUpdate", cmd("update")),
+  ...each("setAppUpdateAuto setAppUpdatePreview", cmd("config set")),
   ...each("snapshot appInfo phoneLink", cmd("status")),
   sendFeedback: cmd("feedback"),
   hostResources: cmd("resources"),
@@ -777,6 +796,7 @@ export const CHANGES = {
   "relay.set": null,
   "relay.reset": null,
   "update.install": null,
+  "update.back": null,
   "tools.add": (args) => args?.[0]?.name,
   // (By the tool's name, which the answer has, whether the caller gave its name or its id.)
   "tools.edit": (args, value) => value?.name ?? args?.[0],
@@ -857,6 +877,7 @@ export const CHANGES = {
   "chats.project": (args, value) => (value?.id ? value.id + " (" + (value.mode ?? "default") + ")" : null),
   "chats.channel.create": (args, value) => value?.id,
   "chats.channel.edit": (args, value) => value?.id,
+  "chats.channel.work": (args) => [args[0], args[1]].join(" "),
   "chats.group": (args, value) => value?.id,
   "chats.retry": (args, value) => value?.id,
   "chats.unqueue": (args, value) => value?.id,
@@ -1091,6 +1112,7 @@ export const CHANGES = {
   // ── Marketplace › Apps (control-apps.mjs) ──
   // By the app's slug: never the page to sign in on, an account's id or its email.
   "apps.connect": (args, value) => (value?.chat ? value.slug + " (chat " + value.chat + ")" : (value?.slug ?? args?.[0])),
+  "apps.dismiss": (args, value) => (value?.slug ?? args?.[0]) + " (chat " + (value?.chat ?? args?.[1]) + ")",
   "apps.remove": (args, value) => value?.slug ?? args?.[0],
   // Profile state never includes the bearer token or browser verifier. These calls still log as
   // account changes because finishing/binding can update the hosted computer directory.

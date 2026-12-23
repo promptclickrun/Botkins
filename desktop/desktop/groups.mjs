@@ -74,6 +74,13 @@ export function topicChannelFields(ws, botIds, title, purpose = "", { current, c
 
 /** Topics keep per-member sessions even with one agent. A project's own chat can start with none. */
 export const isGroup = (chat) => chat?.projectChat === true || (Array.isArray(chat?.botIds) && chat.botIds.length >= groupMinimum(chat));
+/**
+ * A channel's own conversation: a topic channel's, or a project's. What a bot knows from its private chats, its
+ * memory and what it learned about the person among it, stays out of it, whoever is in it.
+ * `inTopicChannel` marks one member's view of a topic channel. It isn't `topicChannel` itself, because that also says
+ * whose default model the chat runs on, and a member's view names the member as its bot.
+ */
+export const isChannelChat = (chat) => !!(chat?.topicChannel || chat?.inTopicChannel || chat?.projectChat);
 /** The Copilot session id for one member of a group chat. */
 export const memberSessionId = (chat, botId) => (chat.topicChannel && chat.members?.[botId]?.sessionId) || chat.id + "-" + botId;
 
@@ -157,11 +164,12 @@ export function catchUp(chat, bot, bots, speakerOf = () => "", since) {
   const member = chat.members?.[bot.id];
   const lines = [];
   for (const m of typeof since === "number" ? chat.messages.slice(since) : unseenMessages(chat, member?.seen ?? 0, member?.cardSeen)) {
-    if (m.role === "assistant" && m.botId === bot.id && since === undefined) continue;
+    // What a bot told a guest (desktop/guests.mjs) was said outside its session, so it reads that too.
+    if (m.role === "assistant" && m.botId === bot.id && since === undefined && !m.toGuest) continue;
     if (m.role === "command" || (!m.text && !m.attachments?.length)) continue;
     // A project's result card (desktop/coordinator.mjs) is Botkins' notice about other bots' work: data, not a speaker.
     // An outside agent is named as the agent, whoever was asked to name the people.
-    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot");
+    const who = m.projectCard ? "Botkins (result card)" : m.role === "user" ? agentSpeaker(m.from) || speakerOf(m) || "Person" : (bots.find((b) => b.id === m.botId)?.name ?? "A bot") + (m.toGuest ? " (to a guest)" : "");
     const quote = m.quote ? "(replying to: " + m.quote.trim().slice(0, 400) + ")\n" : "";
     const attached = m.role === "user" && m.attachments?.length
       ? "\n[Attached: " + m.attachments.map((a) => (a.name ? a.name + " (" + a.path + ")" : a.path)).join(", ") + "]"

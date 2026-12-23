@@ -7,7 +7,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, goHome, home, search } from "./welcome-helper.mjs";
+import { openBotPart } from "./spaces-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-groups-ui-"));
@@ -57,6 +58,11 @@ async function finished(id, title, { cancelQuestions = false } = {}) {
   assert.ok(!asked, "unexpected approval request: " + asked?.title);
   return s.runs.find((r) => r.chatId === id && r.title === title.slice(0, 100));
 }
+/** Opens the New chat dialog. From Home, because the message box keeps Ctrl+K for links. */
+async function newChat() {
+  await goHome(page);
+  await search(page, "New chat");
+}
 async function say(text) {
   await entry().fill(text);
   await entry().press("Escape");
@@ -90,8 +96,8 @@ try {
   await page.evaluate(() => window.botkins.setPreferences({ approval: "all" }));
 
   // 1. A 2-bot group chat from the New chat dialog.
-  await button("New chat").click();
-  const dialog = page.getByRole("dialog");
+  await newChat();
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New chat", exact: true }) });
   await dialog.getByRole("checkbox", { name: "Pick Pip" }).check();
   await expect(dialog.getByLabel("Project")).toBeVisible();
   await dialog.getByRole("checkbox", { name: "Pick Scout" }).check();
@@ -105,13 +111,14 @@ try {
   const group = await chatOf(groupId);
   assert.deepEqual(group.botIds, ["pip", "scout"]);
   await expect(page.locator(".chathead h2")).toHaveText("Pip, Scout");
-  await expect(page.locator(".chathead .group-avatars .bot-avatar")).toHaveCount(2);
+  await expect(page.locator(".chathead-title small")).toHaveText("Group chat · 2 bots");
+  await expect(page.locator(".emptychat .group-avatars .bot-avatar")).toHaveCount(2);
   await expect(page.getByRole("heading", { name: "Start the group chat" })).toBeVisible();
   await expect(button("Attach files")).toHaveCount(0);
   // Typing @ offers the members and everyone.
   await entry().fill("@");
-  const mentions = page.getByRole("listbox", { name: "Mention a bot" });
-  await expect(mentions.getByRole("option")).toHaveText([/@Pip/, /@Scout/, /@everyone/]);
+  const mentions = page.getByRole("listbox", { name: "Mention a person, bot, project, epic, task, page or file" });
+  await expect(mentions.getByRole("group", { name: "Bots" }).getByRole("option")).toHaveText([/^Pip/, /^Scout/, /^everyone/]);
   await entry().press("ArrowDown");
   await entry().press("Enter");
   await expect(entry()).toHaveValue("@Scout ");
@@ -158,7 +165,7 @@ try {
 
     // 4. A coding chat in a project, made in the New chat dialog with Add folder… and YOLO.
     await page.evaluate(() => window.botkins.setPreferences({ approval: "ask" }));
-    await button("New chat").click();
+    await newChat();
     await dialog.getByRole("checkbox", { name: "Pick Patch" }).check();
     await dialog.getByRole("button", { name: "Add folder…" }).click();
     await expect(dialog.getByLabel("Project")).toHaveValue(/.+/);
@@ -194,7 +201,7 @@ try {
 
     // 6. Plan mode doesn't change files, even with approvals set to allow everything.
     await page.evaluate(() => window.botkins.setPreferences({ approval: "all" }));
-    await button("New chat").click();
+    await newChat();
     await dialog.getByRole("checkbox", { name: "Pick Patch" }).check();
     await dialog.getByLabel("Project").selectOption({ label: "repo" });
     await dialog.getByRole("radio", { name: "Plan" }).click();
@@ -211,10 +218,11 @@ try {
       "Plan mode left the project unchanged (run " + run4.status + ": " + (run4.detail || "no detail") + "). " +
         "Questions cancelled: " + JSON.stringify(cancelled.map((t) => String(t).slice(0, 80))),
     );
-    // The chats list shows group members and the coding chat's folder.
-    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Chats" }).click();
-    await expect(page.locator(".row-folder").first()).toContainText("repo");
-    await expect(page.locator(".row .group-avatars")).toHaveCount(1);
+    // A bot's page lists its chats, with the coding chat's folder and a group's members.
+    await openBotPart(page, "Patch", "Threads");
+    await expect(page.locator(".bot-view-threads .row-folder").first()).toContainText("repo");
+    await openBotPart(page, "Pip", "Threads");
+    await expect(page.locator(".bot-view-threads .group-avatars")).toHaveCount(1);
     await shot("chats-list");
   }
   assert.equal(errors.length, 0, errors.join("\n"));

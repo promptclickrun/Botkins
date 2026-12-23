@@ -43,9 +43,9 @@ await build({
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
         b.onLoad({ filter: /\.(wav|mp3|png|svg)$/ }, () => ({ contents: 'export default "";', loader: "js" }));
-        b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "avatar", namespace: "avatar-stub" }));
+        b.onResolve({ filter: /^\.\.?\/Avatar$/ }, () => ({ path: "avatar", namespace: "avatar-stub" }));
         b.onLoad({ filter: /.*/, namespace: "avatar-stub" }, () => ({
-          contents: `export const BotAvatar = () => null; export const activityLabel = () => ""; export const botActivity = () => "idle"; export const chatActivity = () => "idle"; export const useOutcome = () => "idle"; export const Mascot = () => null;`,
+          contents: `export const BotAvatar = () => null; export const activityLabel = () => ""; export const botActivity = () => "idle"; export const chatActivity = () => "idle"; export const useOutcome = () => "idle"; export const Mascot = () => null; export const useAvatarAnimations = () => false;`,
           loader: "js",
         }));
         b.onResolve({ filter: /^glisse$/ }, () => ({ path: "glisse", namespace: "glisse-stub" }));
@@ -206,11 +206,11 @@ test("desktop in-chat ChatOptions offers Archive/Restore and never Delete for Ma
 
 test("grouped menu keeps Main actions gated and Reset last", () => {
   const run = () => {};
-  const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run,
+  const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run, files: run, artifacts: run,
     controls: { clearCanvas: run, compact: run, reset: run } };
   const labels = main => renderChatOptions({ ...props, chat: makeChat({main}) }).menu.items.map(i => i.label ?? i);
-  assert.deepEqual(labels(true), ["Find in chat", "Threads", "Clear chat", "Archive", "separator", "Details and model", "Compact context", "More", "separator", "Reset context"]);
-  assert.deepEqual(labels(false), ["Find in chat", "Threads", "Archive", "separator", "Details and model", "Compact context", "More"]);
+  assert.deepEqual(labels(true), ["Find in chat", "All threads", "Clear chat", "Archive", "separator", "Details and model", "Files", "Artifacts", "Compact context", "More", "separator", "Reset context"]);
+  assert.deepEqual(labels(false), ["Find in chat", "All threads", "Archive", "separator", "Details and model", "Files", "Artifacts", "Compact context", "More"]);
 });
 
 test("Clear, Archive and Reset wait for approval; only Reset is destructive", async () => {

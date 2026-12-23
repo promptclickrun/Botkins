@@ -20,6 +20,7 @@ import { basename, dirname, join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { openWork } from "./work-pane-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-files-panel-"));
 const box = join(dir, "box");
@@ -105,24 +106,22 @@ try {
   await expect(reader.locator("article")).toContainText("Latest edit.");
   await closeFile.click();
 
-  // The side pane, on its Files tab.
-  const pane = page.getByRole("complementary", { name: "Studio" });
-  if (!(await pane.count())) await page.getByRole("button", { name: "Open Studio", exact: true }).click();
-  await pane.waitFor();
+  // The side pane, on its Files.
+  const pane = page.locator(".work-pane");
   const trip = page.getByRole("dialog", { name: "trip.markdown" });
-  await pane.getByRole("tab", { name: /^Artifacts/ }).click();
+  await openWork(page, "Artifacts");
   const tripRow = pane.locator(".artifact-row").filter({ hasText: "trip.markdown" }).first();
   await tripRow.click({ timeout: 10000 });
   await expect(trip.getByRole("navigation")).toContainText("Arrival");
   await trip.getByRole("button", { name: "Close file" }).click();
   await tripRow.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Preview in Artifacts" }).click();
+  await page.getByRole("menuitem", { name: "Preview here" }).click();
   await expect(trip.locator("h1")).toHaveText("Travel");
   await trip.getByRole("button", { name: "Close file" }).click();
   await page.locator(".chat-media-chip").filter({ hasText: "trip.markdown" }).click({ timeout: 10000 });
   await expect(trip.locator("article")).toContainText("Monday");
   await trip.getByRole("button", { name: "Close file" }).click();
-  await pane.getByRole("tab", { name: "Files", exact: true }).click();
+  await openWork(page, "Files");
   const files = pane.getByRole("region", { name: "Files" });
   await files.waitFor();
   const here = basename(work);

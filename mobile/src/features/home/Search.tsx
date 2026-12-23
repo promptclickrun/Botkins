@@ -1,7 +1,7 @@
 // Search on the phone (route /search, a sheet): one field over bots, threads, messages, projects,
 // routines and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
 // desktop app's command palette (shared/commandPalette.ts, re-exported as ./searchModel.ts).
-import { type Href, router, useLocalSearchParams } from "expo-router";
+import { type Href, router } from "expo-router";
 import { CircleX, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon } from "lucide-react-native";
 import { type ComponentRef, useMemo, useRef, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
@@ -9,14 +9,13 @@ import { PLACE_ICONS } from "@/features/all/placeIcons";
 import { type PlaceId, PLACES } from "@/features/all/places";
 import { openPlace } from "@/features/all/open";
 import { openChat } from "@/features/chat/navigate";
-import { openBotChat, openInboxChat } from "@/features/chat/open";
 import { useWorkAccess } from "./useWorkAccess";
 import { canUseChat } from "./homeBot";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useBots, useCan, useChats, usePart } from "@/state/hooks";
+import { requireAI } from "@/state/aiPermit";
 import { api, attempt, startBotThread } from "@/state/link";
-import { setPrefs, usePrefs } from "@/state/prefs";
-import { browseHome, homeSelection } from "@/state/homeTarget";
+import { setPrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
@@ -28,7 +27,6 @@ const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesS
 const SETTINGS: PaletteSource["settings"] = [
   { tab: "/settings", title: "Settings", words: "preferences options" },
   { tab: "/settings/appearance", title: "Appearance", words: "theme dark light color backdrop font text size" },
-  { tab: "/settings/tabs", title: "Tabs", words: "bar arrange order pin inbox threads" },
   { tab: "/settings/chat", title: "Chat", words: "steps thinking markdown code timestamps typing" },
   { tab: "/settings/notifications", title: "Notifications", words: "alerts replies routines live activities" },
   { tab: "/settings/voice", title: "Voice", words: "dictation reading aloud live voice speech" },
@@ -39,13 +37,10 @@ const SETTINGS: PaletteSource["settings"] = [
 ];
 
 export default function Search() {
-  const { inbox } = useLocalSearchParams<{ inbox?: string }>();
-  const openThread = inbox === "1" ? openInboxChat : openChat;
   const { colors, dark, type, control } = useTheme();
   const results = useRef<ComponentRef<typeof ScrollView>>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const access = useWorkAccess();
-  const carousel = usePrefs(prefs => prefs.mainChat === "carousel");
   const bots = useBots();
   const chats = useChats();
   const projects = usePart("projects");
@@ -85,7 +80,7 @@ export default function Search() {
 
   const start = async () => {
     if (!quick) return;
-    const id = await attempt(startBotThread(quick.botId));
+    const id = await attempt(requireAI().then(() => startBotThread(quick.botId)));
     if (!id) return;
     api.send(id, quick.prompt);
     router.back();
@@ -95,14 +90,13 @@ export default function Search() {
     if (item.kind === "bot" && query.trimStart().startsWith("@") && startable.some(bot => bot.id === item.target)) return change("@" + (bots.find((b) => b.id === item.target)?.name.replace(/\s+/g, "") ?? "") + " ");
     router.back();
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
-      openThread(item.target, inbox === "1" && item.messageIndex !== undefined ? { at: String(item.messageIndex) } : undefined);
+      openChat(item.target);
     } else if (item.kind === "bot") {
-      const viewer = access(item.target);
-      if (!viewer?.chat || (carousel && inbox !== "1" && !canUseChat(viewer))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
-      else if (carousel && inbox !== "1") {
-        browseHome(item.target, homeSelection(usePrefs.getState()), setPrefs);
-        router.navigate("/conversation");
-      } else void openBotChat(item.target, undefined, viewer, openThread);
+      if (!canUseChat(access(item.target))) router.push({ pathname: "/bot/[id]", params: { id: item.target } });
+      else {
+        setPrefs({ homeBot: item.target });
+        router.navigate("/main" as Href);
+      }
     } else if (item.kind === "project") router.push({ pathname: "/projects/[id]", params: { id: item.target } } as unknown as Href);
     else if (item.kind === "place") openPlace(item.target as Parameters<typeof openPlace>[0]);
     else if (item.kind === "setting") router.push(item.target as Href);
@@ -134,7 +128,7 @@ export default function Search() {
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType={quick ? "send" : "search"}
-          accessibilityLabel="Search bots, threads, projects and places"
+          accessibilityLabel="Search bots, threads, channels and places"
           style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: space.sm, minHeight: control.field }]}
         />
         {!!query && <IconButton icon={CircleX} label="Clear search" color={colors.muted} size={40} onPress={() => { change(""); field.current?.focus(); }} />}
@@ -183,7 +177,3 @@ export default function Search() {
     </Sheet>
   );
 }
-
-/** Opens search, from the drawer or Home's search capsule. */
-export const openSearch = () => router.push("/search" as Href);
-export const openInboxSearch = () => router.push({ pathname: "/search", params: { inbox: "1" } });

@@ -1,0 +1,176 @@
+/* The AI sharing choice (src/AIConsent.tsx) and this computer's access rows (src/DeviceAccess.tsx). */
+.consent {
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* Safe: with large text it starts at the top and scrolls. */
+  place-items: safe center;
+  padding: 32px 24px;
+  background: var(--face-base);
+  color: var(--face-ink);
+}
+.consent-card {
+  width: min(520px, 100%);
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+}
+.consent h1 {
+  margin: 0;
+  font: var(--face-type-title);
+  font-size: calc(32px * var(--text-scale));
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+.consent h1:focus {
+  outline: none;
+}
+:is(.consent-card, .consent-settings) :is(p, ul) {
+  margin: 0;
+}
+.consent-lead,
+.consent-items li {
+  font-size: calc(16px * var(--text-scale));
+  line-height: 1.4;
+}
+.consent-items {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 18px;
+  list-style: none;
+  border-radius: var(--face-radius-card);
+  background: var(--face-surface, var(--surface));
+  box-shadow: 0 0 0 1px var(--face-hairline, var(--line));
+}
+.consent-items li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 54px;
+  padding: 8px 0;
+}
+.consent-items li + li,
+.access-rows li + li {
+  border-top: 1px solid var(--face-hairline, var(--line));
+}
+.consent-items svg,
+.access-rows svg {
+  flex: none;
+}
+.consent-items svg {
+  color: var(--face-accent-text, var(--ink-2));
+}
+.consent-scope {
+  font-size: calc(14px * var(--text-scale));
+  line-height: 1.5;
+  color: var(--face-muted, var(--muted));
+}
+.consent-link {
+  padding: 0;
+  font: inherit;
+  color: var(--face-accent-text, var(--ink));
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.consent-failed {
+  margin: 0;
+  font-size: calc(14px * var(--text-scale));
+  color: var(--danger);
+}
+/* Both answers have the same size and stack together when the text needs the room. */
+.consent-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.consent-button {
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--face-boundary, var(--muted));
+  background: var(--face-surface, var(--canvas));
+  color: var(--face-ink, var(--ink));
+  font-family: var(--face-display);
+  font-size: calc(17px * var(--text-scale));
+  font-weight: 600;
+}
+.consent-button.filled {
+  border-color: var(--face-solid, var(--ink));
+  background: var(--face-solid, var(--ink));
+  color: var(--face-inverse, var(--canvas));
+}
+:is(.consent-button, .consent-link, .ai-off button, .access-rows button):focus-visible {
+  outline: 2px solid var(--face-focus, var(--accent));
+  outline-offset: 2px;
+}
+.consent-settings {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.access-rows {
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+  border-radius: var(--face-radius-card);
+  background: var(--surface);
+}
+.access-rows li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 8px 0;
+}
+.access-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.access-text strong {
+  font-size: calc(15px * var(--text-scale));
+}
+.access-text small {
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+  color: var(--muted);
+}
+.access-rows button,
+.ai-off button {
+  flex: none;
+  min-height: 34px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--muted);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.access-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  color: var(--success);
+}
+
+.ai-off {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 8px;
+  padding: 0 8px;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
+}
+.ai-off span {
+  flex: 1;
+}

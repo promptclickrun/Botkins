@@ -87,7 +87,8 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
   if (event.type === "reminder") {
     // One plain nudge for something left waiting (desktop/reminders.mjs). It is sent once, so the window being in front doesn't hold it back.
     if (!mine || prefs.reminders === false) return null;
-    return { title: event.reminder.title, body: event.reminder.body, chatId: event.reminder.chatId };
+    return { title: event.reminder.title, body: event.reminder.body, chatId: event.reminder.chatId,
+      ...(event.reminder.requestId && { requestId: event.reminder.requestId }), ...(event.reminder.item && { item: event.reminder.item }) };
   }
   if (event.type === "mention") {
     if (!mine || !prefs.replies || focused || !event.mention?.chatId) return null;
@@ -101,7 +102,8 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
     if (!prefs.requests) return null;
     return {
       title: `Workflow approval · ${event.workflow?.name ?? "Workflow"}`,
-      body: firstLine(event.message) || "Open Routines › Workflows to approve or reject.",
+      body: firstLine(event.message) || "Open Botkins to approve or reject.",
+      ...(event.run?.id && { item: { kind: "workflow", id: event.run.id } }),
     };
   }
   if (event.type === "workflow.notify") {
@@ -117,7 +119,8 @@ export function decide(event, { settings, focused, now = new Date(), timeZone, m
     if (botId && !allowsBot(prefs, botId)) return null;
     return {
       title: (event.title || "Goal briefing") + (event.date ? " · " + event.date : ""),
-      body: firstLine(event.preview || event.headline) || "A new Goal Briefing Letter is ready in Today › Goals.",
+      body: firstLine(event.preview || event.headline) || "A new Goal Briefing Letter is ready.",
+      ...(event.goalId && { item: { kind: "goal", id: event.goalId } }),
     };
   }
   if (event.type !== "turn") return null;
@@ -175,15 +178,17 @@ export class Notifier {
    * @param options.focused () => boolean, whether the window is focused
    * @param options.open (chatId, requestId?) => void, shows the window on that chat
    * @param options.openSettings (tab) => void, opens one Settings section
+   * @param options.openItem ({ kind: "workflow" | "goal" | "todos", id? }) => void, opens what an alert without a chat is about
    * @param options.act ({ botId, runId }, "take" | "later") => { chatId? }, what a proactive alert's button does
    */
-  constructor(workspace, { Notification, focused, open, openSettings, act }) {
+  constructor(workspace, { Notification, focused, open, openSettings, openItem, act }) {
     this.act = act;
     this.ws = workspace;
     this.Notification = Notification;
     this.focused = focused;
     this.open = open;
     this.openSettings = openSettings;
+    this.openItem = openItem;
     // Electron drops click handlers on notifications that are garbage-collected.
     this.live = new Set();
     // Runs that already notified the owner via an explicit @mention skip the duplicate generic reply alert.
@@ -252,7 +257,7 @@ export class Notifier {
       console.error("Notification:", error.message);
     }
   }
-  show({ title, body, chatId, requestId, settings, alert }) {
+  show({ title, body, chatId, requestId, settings, item, alert }) {
     if (!this.Notification?.isSupported?.()) return false;
     // Where the system shows buttons on a notification (macOS), an alert with an offer has them. Elsewhere a click opens the alert.
     const actions = alert?.offer && this.act ? ALERT_ACTIONS : [];
@@ -274,6 +279,7 @@ export class Notifier {
       drop();
       if (chatId) this.open(chatId, requestId);
       else if (settings) this.openSettings?.(settings);
+      else if (item) this.openItem?.(item);
     });
     n.on("close", drop);
     n.on("failed", drop);

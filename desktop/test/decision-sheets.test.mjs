@@ -42,7 +42,7 @@ test("desktop decision sheets", async (t) => {
       window.palettes = THEMES.flatMap(theme => ['light', 'dark'].map(mode => ({ id: theme.id, mode, vars: themeVars(theme[mode]) })));
       import {groupReceipt} from './shared/interactionGroup';
       import {panelSurface, panelText} from './shared/legacyCard';
-      import './sidepane.css';
+      import './sidepane.css'; import './desk/workpane.css';
       window.panels = rows => root.render(<div style={{width:340}}>
         <button type="button"><A2uiSurface readOnly chatId="" panel="label" surface={panelText("Prints", "h3")} /></button>
         <A2uiSurface readOnly chatId="" panel="markdown" surface={panelSurface({ type: "markdown", text: "**Lake** and trees" })} />
@@ -400,14 +400,23 @@ test("desktop decision sheets", async (t) => {
     await page.getByText("Answers sent").waitFor();
     assert.equal(await page.locator(".frost-trigger, dialog[open]").count(), 0);
   });
-  await t.test("task feedback stays inline with the previous result available on demand", async () => {
+  await t.test("task feedback stays inline with the previous result available on demand", async t => {
+    // GitHub's Mac runners turn on Reduce transparency, so set it here instead of taking the system's.
+    const media = await page.context().newCDPSession(page);
+    const transparency = value => media.send("Emulation.setEmulatedMedia", { features: value ? [{ name: "prefers-reduced-transparency", value }] : [] });
+    t.after(async () => { await transparency(); await media.detach(); });
+    await transparency("no-preference");
     await page.evaluate(() => window.notice());
     await page.getByText("Add the cover photo.").waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0);
     const card = page.locator(".task-message-card");
     await card.locator(".a2ui-botkins-card").getByText("Sent back").waitFor();
     await card.getByText("Scout → Alfie").waitFor();
-    assert.match(await card.evaluate(el => getComputedStyle(el).backgroundColor), /[ /]0\.52\)/);
+    const background = () => card.evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.match(await background(), /[ /]0\.52\)/);
+    await transparency("reduce");
+    assert.match(await background(), /^rgb\(/, "Reduce transparency makes the card opaque");
+    await transparency("no-preference");
     await card.locator("summary").click();
     await card.getByText("Album with 12 photos").waitFor();
     if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: `${process.env.BOTKINS_QA_DIR}/task-return.png` });

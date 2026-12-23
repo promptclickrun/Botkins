@@ -1,4 +1,5 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
+import { defaultLook } from "./botkin-heads.mjs";
 import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
 import { responders, validateTopicChannel } from "./topic-channels.mjs";
@@ -19,8 +20,8 @@ import { STARTERS, starterById } from "./starters.mjs";
 import { DemoSignIns } from "./mock-signin.mjs";
 import { DemoUpdates } from "./mock-update.mjs";
 import { MockHooks } from "./mock-hooks.mjs";
+import { channelHandlers, demoChannel } from "./mock-channels.mjs";
 import { demoCatalogAdd, demoCatalogList } from "./mock-catalog.mjs";
-import { uploadSkill } from "./skill-import.mjs";
 import { applyInstallDefaults, assignInstall, changePrivateSkill, forgetBotSwitches, forgetInstall, installBots, renameSharedSkill } from "./install-bots.mjs";
 import { botSkillRows } from "./bot-skills.mjs";
 import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
@@ -523,7 +524,7 @@ export function seed() {
       { id: "t4", title: "Collect launch metrics", body: "", botId: "bot-tally", priority: "low", status: "done", createdBy: "bot-mira", createdAt: t - 50 * HOUR, updatedAt: t - 20 * HOUR },
     ],
     projects: [
-      { id: "p1", name: "Website", description: "Marketing site and pricing page", color: "coral", folder: REPO, folders: [REPO, "/Users/demo/Code/website"], todos: [{ id: "td1", text: "Final pass on pricing copy", done: false, createdAt: t - 6 * HOUR }, { id: "td2", text: "Compress hero images", done: true, createdAt: t - 30 * HOUR, doneAt: t - 20 * HOUR }], lastUsed: t - 2 * HOUR, createdAt: t - 30 * 24 * HOUR },
+      { id: "p1", name: "Website", description: "Marketing site and pricing page", color: "coral", folder: REPO, folders: [REPO, "/Users/demo/Code/website"], todos: [{ id: "td1", text: "Final pass on pricing copy", done: false, createdAt: t - 6 * HOUR }, { id: "td2", text: "Compress hero images", done: true, createdAt: t - 30 * HOUR, doneAt: t - 20 * HOUR }], lastUsed: t - 2 * HOUR, createdAt: t - 30 * 24 * HOUR, ...(process.env.BOTKINS_DEV_CHANNEL_WORK !== "off" && demoChannel(t)) },
       { id: "p2", name: "Mobile app", color: "blue", folder: REPO, todos: [], lastUsed: t - 3 * 24 * HOUR, createdAt: t - 12 * 24 * HOUR },
       // A project with no folder: no modes, nothing to unlink.
       { id: "p3", name: "Garden plans", description: "Beds, seeds and the watering rota", color: "green", todos: [{ id: "td3", text: "Order seed potatoes", done: false, createdAt: t - 26 * HOUR }, { id: "td4", text: "Fix the rain barrel", done: false, createdAt: t - 20 * HOUR }, { id: "td5", text: "Sketch the new bed", done: false, createdAt: t - 4 * HOUR }], lastUsed: t - 6 * 24 * HOUR, createdAt: t - 40 * 24 * HOUR },
@@ -1238,7 +1239,7 @@ function demoArtifacts(state) {
     items.push({ item, data, parent: more.parent });
     return item;
   };
-  for (const [botId, head] of [["bot-mira", "beacon"], ["bot-patch", "patch"], ["bot-scout", "scout"]]) {
+  for (const [botId, head] of [["bot-mira", "ripple"], ["bot-patch", "patch"], ["bot-scout", "scout"]]) {
     if (!state.bots.some((bot) => bot.id === botId)) continue;
     const picture = ["original", "honey", "fern"].map((palette) => "assets/botkins/" + head + "-" + palette + ".webp").filter((path) => existsSync(REPO + "/" + path));
     picture.forEach((path, index) => add(botId, "/Users/demo/Pictures/botkins/" + posix.basename(path), "image", "image/webp", repoFile(path), "media", 12 + index * 30, { messageIndex: 1 }));
@@ -1707,6 +1708,8 @@ export class MockBackend {
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     this.capabilities.push("host-resources-v1", "telemetry-v1", PROACTIVE_HOURS);
     if (process.env.BOTKINS_DEV_TOPIC_CHANNELS !== "off") this.capabilities.push("topic-channel-v1");
+    // "channel-work-v1": goals, history and a repository in any channel (mock-channels.mjs). BOTKINS_DEV_CHANNEL_WORK=off is an older computer.
+    if (process.env.BOTKINS_DEV_CHANNEL_WORK !== "off") this.capabilities.push("channel-work-v1");
     // "project-chat-v1": a project's own chat, the agent and model picked per message. BOTKINS_DEV_PROJECT_CHAT=off is an older computer.
     if (process.env.BOTKINS_DEV_PROJECT_CHAT !== "off") this.capabilities.push("project-chat-v1");
     // "project-coordinator-v1": a project's Coordinator, Brief, threads and result cards. BOTKINS_DEV_COORDINATOR=off is an older computer.
@@ -2539,7 +2542,7 @@ export class MockBackend {
     if (!space) return null;
     const botOf = (botId) => {
       const bot = this.state.bots.find((item) => item.id === botId);
-      return { name: bot?.name ?? "Bot", look: bot?.look ?? { head: "beacon", palette: "original" } };
+      return { name: bot?.name ?? "Bot", look: bot?.look ?? defaultLook(bot?.id) };
     };
     const blockOf = (block) => {
       if (block.type !== "html") return block;
@@ -3178,6 +3181,7 @@ export class MockBackend {
   }
 
   handlers = {
+    ...channelHandlers,
     /**
      * The caller's own picture ("people-avatars-v1"): a JPEG or PNG data URL of at most 96 KB of
      * base64, or null to clear it. It takes no person: the caller is the person. It is kept as
@@ -4605,6 +4609,9 @@ export class MockBackend {
       if (this.turns.has(id) || this.state.queued?.[id]?.length || this.state.requests?.some((r) => r.chatId === id))
         throw new Error("Finish the reply, waiting messages and questions before editing this channel.");
       Object.assign(chat, topicFields(this, botIds, title, purpose));
+      // The project a channel grew into keeps the same name and description.
+      const grown = this.state.projects.find((p) => p.channel?.chatId === id);
+      if (grown) Object.assign(grown, { name: chat.title, description: chat.topicChannel.purpose });
       return id;
     },
     setChatFlags(id, flags) {
@@ -5414,6 +5421,12 @@ export class MockBackend {
     },
     setAppUpdateAuto(on) {
       return this.updates.setAuto(on);
+    },
+    setAppUpdatePreview(on) {
+      return this.updates.setPreview(on);
+    },
+    goBackAppUpdate() {
+      return this.updates.goBack();
     },
     signIn() {},
     cancelSignIn() {},
@@ -6715,6 +6728,11 @@ export class MockBackend {
         // A project's own chat stays, as an ordinary chat ("project-chat-v1").
         delete chat.projectChat;
         delete chat.lastAgent;
+        // A topic channel outlives the project it grew into.
+        if (chat.topicChannel) {
+          delete chat.projectId;
+          continue;
+        }
         this.handlers.setChatProject.call(this, chat.id, null);
       }
       this.state.projects = this.state.projects.filter((p) => p.id !== id);
@@ -7146,8 +7164,11 @@ export class MockBackend {
       this.plugins.installed = this.plugins.installed.filter((item) => item !== record);
     },
     // The demo uses the same upload reader and keeps the resulting skills in memory.
-    "skills.upload"(file) {
+    // Loaded when a skill is uploaded: its zip reader is one of mobile's own packages, which a desktop
+    // test that only needs the stand-in workspace (test/guest-page.test.mjs) doesn't install.
+    async "skills.upload"(file) {
       const bots = installBots(this.state, file.bots);
+      const { uploadSkill } = await import("./skill-import.mjs");
       return uploadSkill({
         importSkillFolders: (folders, replace) => {
           const skills = folders.map(folder => parseSkill(readFileSync(join(folder, "SKILL.md"), "utf8"), basename(folder)));

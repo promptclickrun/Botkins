@@ -4,10 +4,12 @@ import { type StoreApi, useStore } from "zustand";
 import { useLoopLedger, useMotion } from "./useMotion";
 
 // A live feed has two native clocks. ChatPhase is a pass and then a rest, for every live label's
-// sweep. ChatLoop never pauses, for the typing dots and the interim arc.
+// sweep. ChatLoop never pauses, for the typing dots and the marks beside them.
 // undefined is outside a feed (e.g. Activity). null is an explicitly still chat.
 export const ChatPhase = createContext<Animated.Value | null | undefined>(undefined);
 export const ChatLoop = createContext<Animated.Value | null>(null);
+/** The dots can be seen, whether or not they may move (Reduce Motion). */
+export const ChatSeen = createContext(false);
 export const PASS_MS = 1_350;
 export const REST_MS = 1_050;
 export const LOOP_MS = 1_200;
@@ -60,5 +62,5 @@ export function ChatMotion({ active, inView, children }: { active: boolean; inVi
   const visible = useStore(inView);
   const phase = useNativePass(active && visible, "ChatMotion");
   const loop = useNativeLoop(phase !== null, "ChatMotion");
-  return <ChatLoop value={loop}><ChatPhase value={phase}>{children}</ChatPhase></ChatLoop>;
+  return <ChatSeen value={active && visible}><ChatLoop value={loop}><ChatPhase value={phase}>{children}</ChatPhase></ChatLoop></ChatSeen>;
 }

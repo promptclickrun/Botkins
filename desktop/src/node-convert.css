@@ -308,8 +308,6 @@
   font-weight: 700;
   color: var(--muted);
   font-size: calc(11.5px * var(--text-scale));
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .ncw-mono {

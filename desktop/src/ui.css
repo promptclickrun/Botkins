@@ -56,7 +56,7 @@ header.page-head {
 }
 .page-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--face-display);
   font-size: calc(28px * var(--text-scale));
   line-height: 1.22;
   font-weight: 700;
@@ -91,9 +91,6 @@ header.page-head {
   flex: 1 1 320px;
   min-width: 0;
 }
-.page-columns > .main-column {
-  flex: 1.45 1 440px;
-}
 
 /* ---- Groups: a label over a card of rows ----------------------------------------------------- */
 .group-label {
@@ -102,12 +99,11 @@ header.page-head {
   gap: 6px;
   min-height: 20px;
   margin: 0 4px;
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(15px * var(--text-scale));
   line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-weight: 680;
+  color: var(--ink);
+  font-family: var(--face-display);
 }
 .group-label > .spacer {
   flex: 1 1 auto;
@@ -358,17 +354,6 @@ a.group-row:hover {
 }
 
 /* ---- Small marks -------------------------------------------------------------------------- */
-.status-dot {
-  flex: none;
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent-text);
-}
-.status-dot.working { background: var(--success); }
-.status-dot.waiting { background: var(--warning); }
-.status-dot.failed { background: var(--danger); }
 .count-badge {
   display: inline-flex;
   align-items: center;

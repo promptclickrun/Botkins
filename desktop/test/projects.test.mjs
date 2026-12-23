@@ -8,7 +8,7 @@ import { Workspace, readPersistedWorkspace } from "./starter.mjs";
 import { MAX_PROJECT_ARTIFACTS, PROJECT_ARTIFACTS, Projects, parseStatus } from "../desktop/projects.mjs";
 import { CAPABILITIES, INBOX_TODOS, MODELS_REFRESH, PROVIDER_CLI_UPDATE, PANEL_SQLITE, PANEL_SQLITE_CALLS, linkCapabilities } from "../desktop/runtime.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "../desktop/jobs.mjs";
-import { CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MEMORY_IMPORT_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
+import { CHANNEL_WORK_METHODS, CONTINUITY_MEMORY_METHODS, GOAL_METHODS, MEMORY_IMPORT_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PI_PACKAGE_METHODS, UPKEEP_METHODS, WORKFLOW_METHODS } from "../desktop/link/methods.mjs";
 import { decide } from "../desktop/providers/copilot/permissions.mjs";
 
 function setup(t) {
@@ -265,6 +265,12 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
   assert.ok(linkCapabilities(new Set(["chat.saveWidget"])).includes("home-widgets-v1"));
   assert.ok(linkCapabilities(new Set(["chat.saveWidget"])).includes("widget-icons-v1"));
   gated.add("a2ui-recipe-drafts-v1");
+  // Guest links ("channel-guests-v1"): only a link that carries their calls.
+  gated.add("channel-guests-v1");
+  assert.ok(linkCapabilities(new Set(["guestLinks", "createGuestLink", "updateGuestLink", "renewGuestLink", "turnOffGuestLink", "previewGuests"])).includes("channel-guests-v1"));
+  // Not now on a Connect card ("connect-dismiss-v1"): only a link that carries composio.cardDismiss.
+  gated.add("connect-dismiss-v1");
+  assert.ok(linkCapabilities(new Set(["composio.cardDismiss"])).includes("connect-dismiss-v1"));
   gated.add("a2ui-recipe-workflows-v1");
   assert.equal(linkCapabilities(new Set()).includes("chatgpt-banked-resets-v1"), false);
   assert.ok(linkCapabilities(new Set(["consumeProviderResetCredit"])).includes("chatgpt-banked-resets-v1"));
@@ -327,6 +333,7 @@ test("artifacts on a project: attach, move to the front, take off, and one that 
     ["hooks-v1", ["hooks.list", "hooks.create", "hooks.update", "hooks.setEnabled", "hooks.remove", "hooks.test", "hooks.runs"]],
     ["hooks-market-v1", ["market.hookPreview", "market.hookInstall"]],
     ["project-notebook-v1", ["projectNotebook", "saveProjectNote", "resolveProjectNote"]],
+    ["channel-work-v1", CHANNEL_WORK_METHODS],
     ["provider-cli-setup-v1", ["providerCliSetup"]],
   ]) {
     gated.add(capability);

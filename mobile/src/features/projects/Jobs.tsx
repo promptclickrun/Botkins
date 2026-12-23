@@ -120,9 +120,9 @@ export function Jobs({ project, standalone = false, composer = true }: { project
             />
           )}
           {!composer ? (
-            <Row title="Ask in the project chat" subtitle="The coordinator starts a thread on its own branch. Your checkout isn't touched until you bring one in." />
+            <Row title="Ask in the channel" subtitle="The Lead starts a thread on its own branch. Your checkout isn't touched until you bring one in." />
           ) : bots.length === 0 ? (
-            <Row title="No bot can open this project yet" subtitle="Give one access under Access" />
+            <Row title="No bot can open this channel yet" subtitle="Give one access under Access" />
           ) : (
             drafts.map((draft, index) => (
               <View key={draft.id} style={{ padding: space.lg, gap: space.sm }}>
@@ -170,7 +170,7 @@ export function Jobs({ project, standalone = false, composer = true }: { project
           <FolderChoice project={project} value={folder} change={setFolder} />
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
             {!project.folder
-              ? "Each prompt starts its own chat in this project."
+              ? "Each prompt starts its own chat in this channel."
               : inCheckout
                 ? "Works right in your checkout, one job at a time."
                 : "Each bot gets its own chat, on its own branch from " + fromLine + "."}

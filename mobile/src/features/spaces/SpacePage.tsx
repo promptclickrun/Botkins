@@ -2,22 +2,29 @@
 // only) and has its menu. Add panel belongs to the Duo rail or the header, never over content.
 import { requireNativeView } from "expo";
 import { MenuView } from "@react-native-menu/menu";
-import { type Href, router, Stack, useLocalSearchParams } from "expo-router";
+import { type Href, router, useLocalSearchParams } from "expo-router";
 import { Ellipsis, Pin, PinOff, Plus, Share } from "lucide-react-native";
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, View, type ViewProps } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
+import { Alert, View, type ViewProps } from "react-native";
 import { Fold } from "../../../modules/botkins-fold";
 import type { SpaceSummary } from "@/link/types";
-import { useCan, usePart } from "@/state/hooks";
+import { useBots, useCan, usePart } from "@/state/hooks";
 import { trackResource } from "@/state/ledger";
 import { api, attempt } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { useAppActive } from "@/state/useAppActive";
-import { EmptyState, IconButton, Loading, Page, space as gap, type TextPromptOptions, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
+import { EmptyState, IconButton, Loading, space as gap, T, type TextPromptOptions, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
 import { resolveAccessibleSpace } from "../../../link-host/a2ui.mjs";
 import { lookingAt, openNewPanel, openShare, setPinned, useSpaces, useSpacesOn } from "./data";
 import { holds, NOTIFY, spaceRoute, spaceTitle, whoCanOpen } from "./logic";
 import { SpaceView } from "./SpaceView";
+import { placeForOldLink } from "@/features/bots/botSpace";
+import { FaceScroll } from "@/features/bots/FaceScroll";
+import { placeHref } from "@/features/bots/links";
+import { colorOf, lookOf } from "@/data/botLook";
+import { FacePage } from "@/features/face/FacePage";
+import { faceColors } from "../../../../desktop/src/shared/face";
 
 function rename(space: SpaceSummary, ask: (options: TextPromptOptions) => void) {
   ask({
@@ -98,6 +105,16 @@ export default function SpacePage() {
     if (target && space && synced) router.replace(spaceRoute(space.id, target.id) as Href);
   }, [synced, space?.id, target?.id]);
   const projects = usePart("projects");
+  const panels = usePart("panels");
+  const bots = useBots();
+  // The person's own Feed, Ideas and Goals are on a bot's page now. Any other space stays here, in its bot's color.
+  const place = useMemo(() => (space ? placeForOldLink({ kind: "space", id: space.id }, { bots, spaces, panels }) : null), [space, bots, spaces, panels]);
+  const moved = synced && !target && place?.to === "bot" ? place : undefined;
+  const board = moved?.to === "bot" ? moved.view + ":" + moved.botId : undefined;
+  useEffect(() => {
+    if (moved && board) router.replace(placeHref(moved));
+  }, [board]);
+  const keeper = place?.to === "space" ? bots.find((bot) => bot.id === place.botId) : undefined;
   const shown = useOnShow();
   const shape = useShape();
   const mayAdd = useCan("today", "create") && !space?.apps && (space?.can === "own" || space?.can === "edit");
@@ -105,7 +122,7 @@ export default function SpacePage() {
   const [ready, setReady] = useState(false);
   useEffect(() => { if (!rail) setReady(false); }, [rail]);
   const active = useAppActive(shown);
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollRef = useRef<KeyboardAwareScrollViewRef>(null);
   const deniedToastForRef = useRef("");
   const scrollToPanelY = useCallback((y: number) => {
     scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
@@ -136,19 +153,22 @@ export default function SpacePage() {
 
   if (!on)
     return (
-      <Page title="Spaces">
+      <FacePage title="Spaces">
         <EmptyState title="Update the app on your computer" />
-      </Page>
+      </FacePage>
     );
-  if (!space) return <Page title="Space">{synced ? <EmptyState title="Space unavailable" text="This space doesn't exist or you don't have access to it." /> : <Loading />}</Page>;
-  if (target) return <Loading />;
+  if (!space) return <FacePage title="Space">{synced ? <EmptyState title="Space unavailable" text="This space doesn't exist or you don't have access to it." /> : <Loading />}</FacePage>;
+  if (target || moved) return <Loading />;
   const project = space.projectId ? projects?.find((one) => one.id === space.projectId)?.name : undefined;
   return (
     <View style={{ flex: 1 }}>
-      <Page scrollRef={scrollRef} title={spaceTitle(space)} caption={[whoCanOpen(space), project].filter(Boolean).join(" · ")}>
-        <Stack.Screen options={{ headerRight: () => <BarButtons space={space} spaces={spaces} mayAdd={mayAdd} onRail={!!rail && ready} /> }} />
-        <SpaceView space={space} focusPanelKey={panel} onFocusPanelY={scrollToPanelY} />
-      </Page>
+      <FacePage title={spaceTitle(space)} scroll={false} accent={keeper && faceColors(lookOf(keeper), colorOf(keeper)).fill}
+        actions={<BarButtons space={space} spaces={spaces} mayAdd={mayAdd} onRail={!!rail && ready} />}>
+        <FaceScroll scrollRef={scrollRef}>
+          <T variant="subhead" color="muted">{[whoCanOpen(space), project].filter(Boolean).join(" · ")}</T>
+          <SpaceView space={space} focusPanelKey={panel} onFocusPanelY={scrollToPanelY} />
+        </FaceScroll>
+      </FacePage>
       {rail && Rail && <Rail collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
         items={panelAction} onWorkReady={e => setReady(e.nativeEvent.ready)}
         onWorkPress={e => { if (e.nativeEvent.key === "add-panel") openNewPanel(space.id); }} />}

@@ -1,0 +1,118 @@
+/* What waits on the person (FaceAttention.tsx): rows on the chat's own glass, first in Main and in the profile. */
+.face-attention {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  box-sizing: border-box;
+  width: min(100% - 32px, 760px);
+  margin: 0 auto;
+  color: var(--face-ink);
+}
+.messages-wrap > .face-attention {
+  max-height: min(58%, 540px);
+  margin-top: 84px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+/* The messages start under it, so they fade at its edge rather than under the header. */
+.face-chat .messages-wrap:has(> .face-attention) .messages {
+  padding-top: 20px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
+}
+/* On a bot's page it is one of the groups, at their edges. */
+.bot-space-group > .face-attention,
+.face-page .face-attention { width: 100%; margin: 0; }
+.face-profile-body > .face-attention { width: 100%; margin: 12px 0; padding: 0; border: 0; }
+.face-attention ul {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border-radius: var(--face-radius-card);
+  background: var(--face-hairline);
+  box-shadow: inset 0 0 0 1px var(--face-hairline);
+}
+.face-wait { background: var(--face-surface); }
+.face-wait-top { display: flex; align-items: center; }
+.face-wait-top > :last-child:not(.face-wait-head) { margin-right: 6px; }
+.face-wait-head {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  cursor: pointer;
+}
+.face-wait-head > svg { flex: none; }
+.face-wait-head > svg:first-child { color: var(--face-accent-text); }
+.face-wait-head > span:not(.bot-avatar) { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.face-wait-head strong { font: 640 calc(15px * var(--text-scale, 1))/1.3 var(--face-display); overflow-wrap: anywhere; }
+.face-wait-head small { color: var(--face-muted); font-size: calc(13px * var(--text-scale, 1)); line-height: 1.35; overflow-wrap: anywhere; }
+.face-wait-head[aria-expanded="true"] .face-wait-turn { rotate: 180deg; }
+.face-wait-go {
+  all: unset;
+  display: grid;
+  flex: none;
+  width: var(--face-target);
+  height: var(--face-target);
+  place-items: center;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.face-wait-head:hover, .face-wait-go:hover { background: color-mix(in srgb, var(--face-ink) 5%, transparent); }
+.face-wait-head:focus-visible, .face-wait-go:focus-visible, .face-wait-more:focus-visible {
+  outline: 3px solid var(--face-focus);
+  outline-offset: -3px;
+}
+.face-wait-body { padding: 0 14px 12px; }
+.face-wait-body[hidden] { display: none; }
+.face-wait-body > p[role="status"] { margin: 0 0 10px; color: var(--face-muted); }
+.face-wait-body [inert] { opacity: .55; }
+/* The row is the card and names who asks and what for, so the request is laid flat in it.
+   Important: the surface's own frame changes with the mode and backdrop (a2uiSurface.css). */
+.face-wait-body :is(.request-panel, .a2ui-surface, .a2ui-surface > .decision-sheet) {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.face-wait-body :is(.ask-head, .ask-topic),
+.face-wait-body[data-told]:not(:has(.ask-topic)) .request-title { display: none; }
+.face-wait-body .request-controls { margin-top: 12px; }
+:root .face-wait-body :is(.ask-option, .a2ui-qc-option) { justify-content: flex-start; padding-inline: 12px; border-radius: 0; text-align: start; }
+.face-wait-body .inbox-actions { margin: 12px 0 0; }
+.face-wait-body .inbox-actions .btn { min-height: var(--face-target); }
+.face-wait-text {
+  max-height: 12lh;
+  margin: 0;
+  overflow-y: auto;
+  font: 450 calc(15px * var(--text-scale, 1))/1.5 var(--font-body, system-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.face-wait-more {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  min-height: var(--face-target);
+  margin: 0 auto;
+  padding: 12px 16px;
+  color: var(--face-accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.face-todo-sheet { display: grid; gap: 14px; min-width: min(420px, 80vw); padding: 8px 4px; }
+.face-todo-sheet .btn { justify-self: end; }
+.face-todo-sheet:has(.my-todos) .face-todo-none { display: none; }

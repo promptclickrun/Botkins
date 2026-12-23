@@ -20,20 +20,20 @@ export function appsApi({ workspace, handlers }) {
     throw new ControlError("No app is called " + ref.trim() + ". See `botkins apps list`.", "NOT_FOUND");
   };
   const named = (toolkits, slug) => toolkits.find((kit) => kit.slug === slug)?.name ?? slug;
-  /** The newest Connect card for this app in a chat (desktop/connects.mjs). */
+  /** The newest Connect card for this app in a chat (desktop/connects.mjs). One its bot took back is no longer the chat's. */
   const cardIn = (kit, chatRef) => {
     if (typeof chatRef !== "string" || !chatRef.trim()) throw new ControlError("Give the chat's id (`botkins chat list` lists them).", "BAD_ARGUMENT");
     const chat = workspace.state.chats.find((item) => item.id === chatRef.trim());
     if (!chat) throw new ControlError("There is no chat " + chatRef.trim() + ". See `botkins chat list`.", "NOT_FOUND");
     for (const run of workspace.state.runs) {
       if (run.chatId !== chat.id) continue;
-      const card = run.connects?.find((item) => item.toolkit === kit.slug);
+      const card = run.connects?.findLast((item) => item.toolkit === kit.slug && item.status !== "withdrawn");
       if (card) return { chat, card };
     }
     throw new ControlError("That chat shows no card to connect " + kit.name + ".", "NOT_FOUND");
   };
   /** A card's state for the command line: never its page unless `page` is given. */
-  const cardView = (kit, chat, state, page) => ({ slug: kit.slug, name: kit.name, chat: chat.id, card: state.card, status: state.status, ...(state.note && { note: state.note }), ...(page && { page }) });
+  const cardView = (kit, chat, state, page) => ({ slug: kit.slug, name: kit.name, chat: chat.id, card: state.card, status: state.closed ?? state.status, ...(state.note && { note: state.note }), ...(page && { page }) });
 
   return {
     /** The apps Composio connects, most used first: { categories, apps, total }. A search matches the name, the slug, then the description. */
@@ -97,6 +97,12 @@ export function appsApi({ workspace, handlers }) {
       const kit = await app(ref);
       const { chat, card } = cardIn(kit, chatRef);
       return cardView(kit, chat, await handlers["composio.cardCheck"](chat.id, card.id));
+    },
+    /** Presses Not now on a chat's Connect card for an app: { slug, name, chat, card, status, note? }. */
+    "apps.dismiss": async ([ref, chatRef]) => {
+      const kit = await app(ref);
+      const { chat, card } = cardIn(kit, chatRef);
+      return cardView(kit, chat, await handlers["composio.cardDismiss"](chat.id, card.id));
     },
     /** Removes one account of an app from the person's Composio account. */
     "apps.remove": async ([ref, accountId]) => {

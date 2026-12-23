@@ -1,5 +1,5 @@
-// The bot page's plain logic: its Activity rows (work under way, upcoming routines, recent finished
-// work) and its Settings groups, in the owner's words (Brain, Knowledge, Actions, Safety, Advanced).
+// The bot page's plain logic: its Activity rows (work under way, upcoming flows, recent finished
+// work) and the parts of Edit bot. Everything both apps share is in shared/botSpace.ts.
 // No React or DOM, so test/bot-page-model.test.mjs reads it as it is. src/BotProfile.tsx draws it.
 
 export type ActivityKind = "working" | "upcoming" | "done" | "failed";
@@ -43,6 +43,18 @@ export function activityRows(botId: string, chats: ChatLike[], runs: RunLike[], 
   return [...working, ...upcoming.slice(0, limit), ...done];
 }
 
+/** A bot's own part of the workspace, by the same rule as its rows above: chats it leads and chats it is in. */
+export function botPart<C extends { id: string; botId: string; botIds?: string[] }, R extends { chatId: string }, W extends { chatId: string; workerBotId?: string }, P extends { botId: string }>(
+  state: { chats: C[]; runs: R[]; childWork?: W[]; panels: P[] }, botId: string,
+) {
+  const chats = state.chats.filter((c) => c.botId === botId || c.botIds?.includes(botId));
+  const ids = new Set(chats.map((c) => c.id));
+  return { chats, runs: state.runs.filter((r) => ids.has(r.chatId)), childWork: state.childWork?.filter((w) => ids.has(w.chatId) || w.workerBotId === botId), panels: state.panels.filter((p) => p.botId === botId) };
+}
+
+/** What is open on the bot's page. Each ask from outside (`n`) is a new spot, so a second link to the same part opens its own item. */
+export const pageSpot = (at: { view?: string; n?: number }, detail?: string) => [at.view ?? "", detail ?? "", at.n ?? ""].join(":");
+
 /** A row's time: "now", "5m ago" for what happened, "in 3h" or a date for what comes. */
 export function activityWhen(time: number, now = Date.now()): string {
   const past = time <= now;
@@ -53,27 +65,12 @@ export function activityWhen(time: number, now = Date.now()): string {
   return new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** The bot page's Settings groups, in order. The first is drawn with a Brain icon, not a word. */
-export const BOT_GROUPS = ["Brain", "Knowledge", "Actions", "Safety", "Advanced"] as const;
-export type BotGroup = (typeof BOT_GROUPS)[number];
-
-/** Each detail one click deeper, and the group its row sits in. */
-export const BOT_DETAILS = {
-  model: "Brain",
-  voice: "Brain",
-  look: "Brain",
-  vault: "Brain",
-  instructions: "Knowledge",
-  memory: "Knowledge",
-  files: "Knowledge",
-  apps: "Actions",
-  routines: "Actions",
-  proactive: "Actions",
-  access: "Safety",
-  tools: "Advanced",
-  learning: "Advanced",
-} as const satisfies Record<string, BotGroup>;
-export type BotDetail = keyof typeof BOT_DETAILS;
+/** What Edit bot can have open, one row deep (src/BotEdit.tsx). */
+export type BotDetail =
+  | "look" | "identity" | "personality" | "voice" | "instructions"
+  | "model" | "memory" | "files" | "learning"
+  | "apps" | "routines" | "proactive" | "tools"
+  | "access" | "vault";
 
 /** The detail an older Settings view name opens ("capabilities", "tools", "memory", "profile", "model"). */
 export function detailForView(view: string | undefined): BotDetail | undefined {

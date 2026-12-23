@@ -297,7 +297,7 @@ export const tabLabel = (tab: UsageTab) => USAGE_TABS.find((item) => item.id ===
 // (Codex, OpenCode, Pi, Grok, Cursor), a chart can't tell them apart by that, so it gets a quiet
 // color of its own, the same in every chart, beside its real mark.
 const BRAND: Record<string, string> = {
-  botkins: "#A83519",
+  botkins: "#E8638F",
   claude: "#D97757",
   codex: "#10A37F",
   copilot: "#8534F3",

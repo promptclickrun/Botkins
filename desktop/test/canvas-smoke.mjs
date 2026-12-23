@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron, expect } from "@playwright/test";
-import { atHome, home } from "./welcome-helper.mjs";
+import { atHome, home, search } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-canvas-ui-"));
@@ -49,7 +49,7 @@ async function done(id, title) {
   return r;
 }
 async function openChat(name = "Pip") {
-  await button("New chat").click();
+  await search(page, "New chat");
   await page.getByRole("dialog").getByRole("button", { name: new RegExp(name) }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   const s = await snap();
@@ -107,7 +107,7 @@ try {
     // Wait for visible work so the live screenshot shows it.
     await wait(async () => ((await runOf(id, main))?.steps?.length ?? 0) > 0, 180000).toBe(true);
     await expect(page.locator(".live-work .ripple")).toBeVisible();
-    await expect(page.locator(".live-work .work-story-line")).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".live-bubble > button")).toHaveAttribute("aria-expanded", "false");
     await shot("live-turn");
     const run = await done(id, main);
     assert.ok(run.steps.length >= 1, "steps recorded");
@@ -135,7 +135,7 @@ try {
     // Finished turn UI: one quiet line above the reply.
     const trail = page.getByRole("region", { name: "Turn activity" }).first();
     const summary = trail.locator(".work-story-line");
-    await expect(summary).toHaveAccessibleName(/\d+ steps?/);
+    await expect(summary).toHaveAccessibleName(/\d+ actions?/);
     await summary.click();
     // The line opens to its story lines; Log opens the whole story in the side pane.
     await expect(trail.locator(".work-story-list li").first()).toBeVisible();
@@ -148,7 +148,7 @@ try {
       await rail.click();
       await expect(page.locator("#task-drawer")).toBeVisible();
     } else await expect(rail).toHaveCount(0);
-    if (ctx) await expect(page.locator(".context-meter")).toContainText("% of context");
+    if (ctx) await expect(page.locator(".context-meter").getByRole("button")).toHaveAccessibleName(/^Context window: \d+% used/);
     const scrollable = await page
       .locator(".messages")
       .evaluate((el) => ((el.scrollTop = 0), el.scrollHeight - el.clientHeight > 60));

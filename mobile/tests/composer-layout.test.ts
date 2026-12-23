@@ -59,8 +59,8 @@ test("compact insets keep the floating editor over its slot, and the expanded in
 });
 
 test("chrome: a 27pt pill with 2pt padding, or 31pt and 9pt with large controls", () => {
-  assert.deepEqual(composerChrome(false), { large: false, radius: 27, paddingVertical: 2, slot: 44, circle: 30, icon: 16, plusIcon: 20, modelIcon: 16, chevron: 10 });
-  assert.deepEqual(composerChrome(true), { large: true, radius: 31, paddingVertical: 9, slot: 62, circle: 44, icon: 20, plusIcon: 26, modelIcon: 20, chevron: 12 });
+  assert.deepEqual(composerChrome(false), { large: false, radius: 27, paddingVertical: 2, slot: 44, circle: 30, icon: 16, plusIcon: 20 });
+  assert.deepEqual(composerChrome(true), { large: true, radius: 31, paddingVertical: 9, slot: 62, circle: 44, icon: 20, plusIcon: 26 });
 });
 
 test("the send hit box is at least 44pt, overhangs the slot without moving it, and keeps the circle centred", () => {

@@ -96,7 +96,7 @@ test("ProjectPill shows only the selected project name and keeps mode/folder in 
     assert.equal(mode.subtitle, "Auto-approve");
     assert.equal(mode.subactions.find(item => item.state === "on").subtitle, "Runs commands without asking.");
     const folders = menu.props.actions[2].subactions;
-    assert.equal(folders.find(item => item.state === "on").subtitle, "Project default");
+    assert.equal(folders.find(item => item.state === "on").subtitle, "Channel default");
   } finally {
     await unmount();
   }

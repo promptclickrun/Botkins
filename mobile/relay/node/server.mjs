@@ -23,7 +23,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { HOST_GROUP_LENGTH, HOST_PROTOCOL, HOST_PROTOCOL_V3, PHONE_PROTOCOL, hex, hostProof, hostProofV3, networkOf, sha256, unhex } from "../src/pure.ts";
 import { PendingRequests } from "../src/pending.ts";
-import { spaceFrame, spacePage } from "../src/space.ts";
+import { guestPage } from "../src/guest.ts";
+import { keptPicture, spaceFrame, spacePage } from "../src/space.ts";
 import {
   GITHUB_AGENT_SLUG_DEFAULT,
   GITHUB_CLAIM_MAX,
@@ -824,6 +825,7 @@ export function createRelay({
     githubInstall: new Limiter(LIMITS.githubInstall),
   };
   const spacePageScript = readFileSync(new URL("../src/space-page.js.txt", import.meta.url), "utf8");
+  const guestPageScript = readFileSync(new URL("../src/guest-page.js.txt", import.meta.url), "utf8");
   const spaceFrameScript = readFileSync(new URL("../src/space-frame.js.txt", import.meta.url), "utf8");
   const pictures = botkinsDir ?? fileURLToPath(new URL("../../assets/botkins", import.meta.url));
   const allowed = (kind, network) => !limits || limiters[kind].allow(network);
@@ -1459,7 +1461,8 @@ export function createRelay({
   }
 
   /** A Botkin picture for a shared space's page. Only a plain name: nothing else in the folder is reachable. */
-  function picture(name) {
+  function picture(asked) {
+    const name = keptPicture(asked) ?? asked;
     if (!/^[a-z0-9]+-[a-z]+\.webp$/.test(name)) return plain("Not found", 404);
     try {
       return new Response(readFileSync(join(pictures, name)), { headers: { "content-type": "image/webp", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
@@ -1645,6 +1648,7 @@ export function createRelay({
     if (url.pathname === "/join") return joinPage();
     if (url.pathname === "/mcp-auth") return mcpAuthRedirect(url);
     if (url.pathname === "/pair") return pairPage(qrSource);
+    if (url.pathname === "/g") return guestPage(guestPageScript);
     if (url.pathname === "/s/frame") return spaceFrame(spaceFrameScript);
     if (url.pathname.startsWith("/s/botkin/")) return picture(url.pathname.slice("/s/botkin/".length));
     const page = SPACE_PAGE_ROUTE.exec(url.pathname);

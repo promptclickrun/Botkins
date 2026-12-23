@@ -1,6 +1,5 @@
 import { Asset } from "expo-asset";
 import { Directory, File, FileMode, Paths, type FileHandle } from "expo-file-system";
-import { Stack } from "expo-router";
 import { CircleAlert, Share } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Alert, Platform, View } from "react-native";
@@ -11,7 +10,8 @@ import { unb64u } from "@/link/crypto";
 import { shareLocalFile } from "@/state/files";
 import { cleanFileName } from "@/state/fileText";
 import { showToast, useApp } from "@/state/store";
-import { Button, EmptyState, IconButton, Loading, Page, T, space, useTheme } from "@/ui";
+import { Button, EmptyState, IconButton, Loading, T, space, useTheme } from "@/ui";
+import { FacePage } from "@/features/face/FacePage";
 import { useDraftExit } from "@/ui/useDraftExit";
 import { editorMessage, PDF_LIMIT } from "../../../../desktop/src/shared/pdfEditor";
 import { savePdfCopy, shareAndroidPdf } from "../../../modules/botkins-export";
@@ -203,20 +203,16 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
     ]);
   }
   if (computer !== connection) return (
-    <Page title="PDF">
-      <Stack.Screen options={{ headerTitle: "PDF", headerRight: () => null }} />
+    <FacePage title="PDF">
       <EmptyState title="Computer changed" text="Reopen the PDF on its original computer." />
-    </Page>
+    </FacePage>
   );
   return (
-    <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom + space.sm, backgroundColor: colors.canvas }}>
-      <Stack.Screen options={{
-        headerTitle: artifact.name, headerTransparent: false, headerShadowVisible: false,
-        headerRight: () => <View style={{ flexDirection: "row", alignItems: "center" }}>
-          {actions}
-          <IconButton icon={Share} size={44} disabled={working || (!loaded && !issue)} label={readOnly || issue ? "Share original" : "Share a copy"} onPress={chooseShare} />
-        </View>,
-      }} />
+    <FacePage title={artifact.name} scroll={false} actions={<>
+      {actions}
+      <IconButton icon={Share} size={44} disabled={working || (!loaded && !issue)} label={readOnly || issue ? "Share original" : "Share a copy"} onPress={chooseShare} />
+    </>}>
+    <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom + space.sm }}>
       {!issue && (dirty || changed || readOnly) && <T variant="subhead" color="muted" style={{ textAlign: "center", paddingBottom: space.xs }}>
         {changed ? "File changed. Your edits are kept here." : dirty ? "Unsaved changes" : "Read only"}
       </T>}
@@ -233,5 +229,6 @@ export function PdfEditor({ artifact, uri, changed, onDirty, actions }: Props) {
         <Button title="Save a copy" wide disabled={!loaded || working} loading={working} onPress={() => request("save")} />
       </View>}
     </View>
+    </FacePage>
   );
 }

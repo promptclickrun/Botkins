@@ -1,25 +1,22 @@
-// Timers for the launch cover, the first tab's wait for its bot and the link banner's grace period.
+// Timers for the launch cover, the last bot's chat waiting for that bot and the link banner's grace period.
 // Each returns the time passed as the last mark reached, so a render reads a stable number and the
 // screen is drawn again only at a mark, never on every frame.
 import { useEffect, useState } from "react";
 import { HOME_BOT_WAIT_MS, waitingForHomeBot } from "@/features/home/homeBot";
 import { usePrefs } from "./prefs";
-import { fixedStart, homeSelection, useHomeId } from "./homeTarget";
 import { useApp } from "./store";
 
 const WAIT_MARKS = [HOME_BOT_WAIT_MS];
 
 /**
- * Whether the first tab still waits for its saved bot (waitingForHomeBot): unified view, the bot
+ * Whether /main still waits for its saved bot (waitingForHomeBot): unified view, the bot
  * isn't among `shown` yet and a computer is still connecting. HOME_BOT_WAIT_MS at most.
  */
 export function useHomeBotWait(shown: readonly { id: string }[], enabled = true): boolean {
-  const fixed = usePrefs(fixedStart);
-  const saved = useHomeId(usePrefs(homeSelection), usePrefs(prefs => prefs.homeBot));
-  const targetHost = useApp(state => state.browsingHome ? undefined : fixed?.host);
+  const saved = usePrefs(prefs => prefs.homeBot);
   const unified = useApp((state) => state.unified);
   const unifiedHosts = useApp((state) => state.unifiedHosts);
-  const facts = { saved, shown, unified, unifiedHosts, targetHost };
+  const facts = { saved, shown, unified, unifiedHosts };
   const could = enabled && waitingForHomeBot({ ...facts, elapsedMs: 0 });
   const elapsedMs = useElapsedMarks(could, WAIT_MARKS);
   return could && waitingForHomeBot({ ...facts, elapsedMs });

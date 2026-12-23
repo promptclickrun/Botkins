@@ -269,6 +269,10 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["wiki_write", "wiki"],
   ["wiki_edit", "wiki"],
   ["wiki_organize", "wiki"],
+  // A channel's guests (desktop/guests.mjs)
+  ["guest_links", "projects"],
+  ["guest_invite", "projects"],
+  ["guest_change", "projects"],
   // notes
   ["note_list", "notes"],
   ["note_add", "notes"],
@@ -291,6 +295,8 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["shared_todos", "board"],
   ["todo_add", "projects"],
   ["todo_update", "projects"],
+  ["channel_goals", "projects"],
+  ["channel_goal", "projects"],
   ["update_plan", "projects"],
   // tasks
   ["task_create", "tasks"],
@@ -403,6 +409,7 @@ export const KNOWN_TOOL_FAMILIES = new Map([
   ["simulator_close", "simulators"],
   // composio
   ["request_app_connection", "composio"],
+  ["withdraw_app_connection", "composio"],
   // secureInputs
   ["request_secure_input", "secureInputs"],
   ["use_secure_input", "secureInputs"],

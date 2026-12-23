@@ -12,29 +12,35 @@
 import { LegendList, type LegendListRef, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { type ComponentRef, memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, type NativeScrollEvent, type NativeSyntheticEvent, Platform, View } from "react-native";
-import { ScrollViewMarker } from "react-native-screens/experimental";
 import { createStore } from "zustand/vanilla";
 import { space, T, Tap, useTheme } from "@/ui";
+import { EdgeFree } from "@/ui/EdgeFree";
 import { useScrollGate } from "@/ui/useScrollGate";
+import { MEASURE } from "@/features/face/layout/geometry";
 import { FeedWidth } from "./feedLook";
 import { ChatMotion } from "@/ui/chatMotion";
-import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, wantsEarlierPage } from "./feedModel";
+import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, placeAfterFold, wantsEarlierPage } from "./feedModel";
 import { FeedTouch } from "./FeedTouch";
 import { Ripple } from "./Ripple";
 import { type ChatPosition, type createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, shouldResumeLatest } from "./scroll";
 
 /** Extra clearance above the bottom dock so the latest message rests clear of the progressive frost feather. */
 export const FADE_EDGE = 14;
+/** Rows are measured again well within this after the width last changed. */
+const REFLOW_MS = 180;
 const HOLD_BOTH = { data: true, size: true } as const;
 const VIEWABILITY = { viewAreaCoveragePercentThreshold: 0 } as const;
-const NO_EDGES = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
 const ROW = { paddingBottom: FEED.GAP } as const;
 const FOOTER = { paddingBottom: FEED.GAP } as const;
 const keyOf = (row: FeedRow) => row.key;
 const NONE_TOUCHED: ReadonlySet<string> = new Set();
+const NONE_IN_VIEW: readonly string[] = [];
 
 /** A fold that opened or closed: where its line was and is, and where its end is, in the window. */
 export type FeedFoldHold = (place: { was: number; top: number; bottom: number }) => void;
+
+/** A reading place that survives lines wrapping again: a row, and how far into it (0 to 1). */
+export type FeedPlace = { key: string; into: number };
 
 export type ChatFeedHandle = {
   /** Go to the newest message and follow it from there. */
@@ -44,14 +50,16 @@ export type ChatFeedHandle = {
   holdFold: FeedFoldHold;
   /** How far the list is from its end, and where its frame is in the window. */
   where: () => { fromEnd: number; top: number; height: number };
+  /** The row at the top of what shows and how far into it, or nothing while the list follows its end. */
+  place: () => FeedPlace | undefined;
 };
 
 export type ChatFeedProps = {
   ref?: Ref<ChatFeedHandle>;
   rows: readonly FeedRow[];
   /** Present for the turn, independent of which rows the timeline currently has. */
-  ripple?: "active" | "still";
-  /** What goes with Ripple at the end of the list: the turn's expandable status above it (LiveSegment.tsx). Ripple stays last. */
+  ripple?: "active" | "still" | "offline";
+  /** What goes with Ripple at the end of the list: its log above it, or the words shown while offline (LiveSegment.tsx). */
   work?: (ripple: ReactNode) => ReactNode;
   /** Draws a row. It must be the same function from one render to the next unless what rows are handed changed: then every mounted row is asked again. */
   renderRow: (row: FeedRow, continues: boolean) => ReactNode;
@@ -69,6 +77,8 @@ export type ChatFeedProps = {
   onEarlier: () => void;
   /** The chat was opened on one message: the list lands there, and going there loads its own pages. */
   jumping: boolean;
+  /** The reading place of a screen that was made again. The list lands there. */
+  resume?: FeedPlace;
   /** The tallest one line of a turn's activity row can be (its type's line height at the phone's text size). */
   activityLine: number;
 };
@@ -86,11 +96,14 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, resume, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
-  const [width, setWidth] = useState(0);
+  // The list's own width. Lines stop at a comfortable measure, and the rest is its side padding.
+  const [outer, setOuter] = useState(0);
+  const side = Math.max(space.xl, Math.floor((outer - MEASURE) / 2));
+  const width = Math.max(0, Math.floor(outer - 2 * side));
   // A fold is being opened or closed while the list was following its end: it stops following until that settled.
   const [holding, setHolding] = useState(false);
   // Where the list is, from its own scroll events: nothing here draws, so nothing is asked of the list while it scrolls.
@@ -185,6 +198,17 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
     measureNewest();
   }, [now, trackNewest, measureNewest]);
 
+  // A turn that closes folds its updates. If they were all the reader could see, go to their line.
+  const drawn = useRef({ rows, inView: NONE_IN_VIEW });
+  useLayoutEffect(() => {
+    const { rows: before, inView } = drawn.current;
+    drawn.current.rows = rows;
+    if (before === rows || held.current.position === "latest" || !now.shown) return;
+    const key = placeAfterFold(before, rows, inView);
+    const index = key ? rows.findIndex((row) => row.key === key) : -1;
+    if (index >= 0) void list.current?.scrollToIndex({ index, viewPosition: 0, viewOffset: held.current.room.top, animated: false });
+  }, [rows, now]);
+
   // Earlier messages: asked for once the list has landed, as the reader nears the top, and again a
   // moment after a page arrived if they are still near it.
   useEffect(() => {
@@ -218,6 +242,41 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
     }, 240);
   }, [now]);
 
+  // A fold or a turn wraps every line again. The reader's place is the row at the top of what shows and
+  // how far into it they are: the first change remembers it, and it is put back once the rows have settled.
+  const place = useRef<{ key: string; into: number; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  const dropPlace = useCallback(() => {
+    clearTimeout(place.current?.timer);
+    place.current = null;
+  }, []);
+  useEffect(() => dropPlace, [dropPlace]);
+  const readPlace = (): FeedPlace | undefined => {
+    const state = list.current?.getState();
+    if (!state || held.current.position === "latest") return undefined;
+    const line = state.scroll + held.current.room.top;
+    const key = held.current.rows.find((row) => (state.positionByKey(row.key) ?? 0) + (state.sizes.get(row.key) ?? 0) > line)?.key;
+    if (key === undefined) return undefined;
+    return { key, into: Math.max(0, line - (state.positionByKey(key) ?? 0)) / Math.max(1, state.sizes.get(key) ?? 1) };
+  };
+  const goToPlace = ({ key, into }: FeedPlace) => {
+    const state = list.current?.getState();
+    const top = state?.positionByKey(key);
+    if (!state || top === undefined) return;
+    void list.current?.scrollToOffset({ offset: Math.max(0, top + into * (state.sizes.get(key) ?? 0) - held.current.room.top), animated: false });
+  };
+  const keepPlace = () => {
+    const state = list.current?.getState();
+    if (!state || !now.shown) return;
+    if (!place.current) place.current = readPlace() ?? { key: "", into: 0 };
+    const mine = place.current;
+    clearTimeout(mine.timer);
+    mine.timer = setTimeout(() => {
+      place.current = null;
+      if (mine.key) goToPlace(mine);
+      else void list.current?.scrollToEnd({ animated: false });
+    }, REFLOW_MS);
+  };
+
   useImperativeHandle(ref, () => ({
     toEnd: (animated = false) => void list.current?.scrollToEnd({ animated }),
     toRow(key, place, options) {
@@ -228,6 +287,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
       return true;
     },
     holdFold,
+    place: readPlace,
     where: () => ({ fromEnd: far(), top: now.top, height: now.height }),
   }));
 
@@ -246,12 +306,12 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
   );
   const fixed = useCallback((row: FeedRow) => feedFixedSize(row, activityLine), [activityLine]);
   const padding = useMemo(() => ({
-    paddingHorizontal: space.xl,
+    paddingHorizontal: side,
     // The room for the bar and the message box is the content's own padding. A row's own space
     // under it (FEED.GAP) is part of the clearance over the message box.
     paddingTop: space.lg + room.top,
     paddingBottom: bottomPadding,
-  }), [room.top, bottomPadding]);
+  }), [room.top, bottomPadding, side]);
 
   return (
     <View
@@ -261,8 +321,11 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
       onLayout={(event) => {
         now.viewport = event.nativeEvent.layout.height;
         if (ripple) checkRipple(far());
-        const inner = Math.max(0, Math.floor(event.nativeEvent.layout.width - 2 * space.xl));
-        if (inner !== width) setWidth(inner);
+        const across = Math.floor(event.nativeEvent.layout.width);
+        if (across !== outer) {
+          if (outer) keepPlace();
+          setOuter(across);
+        }
         box.current?.measureInWindow((_x, top, _width, height) => Object.assign(now, { top, height }));
       }}
     >
@@ -294,6 +357,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
               viewabilityConfig={VIEWABILITY}
               onViewableItemsChanged={(info) => {
                 measureNewest();
+                drawn.current.inView = info.viewableItems.map(({ key }) => key);
                 viewport.onViewableItemsChanged(info);
               }}
               onItemSizeChanged={({ itemKey, size }) => latest.measure(itemKey, Math.max(0, size - FEED.GAP))}
@@ -309,6 +373,17 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
                 if (ripple) checkRipple(far());
                 landing.current?.ready(state ? far() : undefined);
                 if (held.current.jumping) landing.current?.elsewhere();
+                else if (resume) {
+                  // Its row is drawn first, then measured, then put where it was.
+                  const index = held.current.rows.findIndex((row) => row.key === resume.key);
+                  if (index < 0) return;
+                  landing.current?.elsewhere();
+                  void list.current?.scrollToIndex({ index, animated: false });
+                  place.current = { ...resume, timer: setTimeout(() => {
+                    place.current = null;
+                    goToPlace(resume);
+                  }, REFLOW_MS) };
+                }
               }}
               onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
                 measureNewest();
@@ -321,6 +396,7 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
               scrollEventThrottle={16}
               onScrollBeginDrag={({ nativeEvent }) => {
                 scrollGate.onScrollBeginDrag();
+                dropPlace();
                 latest.beginDrag(read(nativeEvent));
                 viewport.timeline.beginDrag();
                 held.current.onPosition("history");
@@ -406,23 +482,5 @@ function EarlierMessages({ loading, onPress }: { loading: boolean; onPress: () =
         </Tap>
       )}
     </View>
-  );
-}
-
-/**
- * Turns iOS 26's scroll edge effect off for the list inside. The list rests under two things the
- * screen draws itself: a see-through bar with its own soft edge at the top, and the message box on
- * glass at the bottom (`Frost` in ChatScreen.tsx). The system's effect knows neither: it would add
- * its own blur at the bar on top of the screen's, and none at the message box, which is no bar of
- * the system's. (It was first turned off because the list was inverted and the blur covered the
- * whole chat; the list no longer is, and the reason above is what remains.) The marker holds
- * exactly one child, and it must be the list itself.
- */
-function EdgeFree({ children }: { children: ReactNode & {} }) {
-  if (Platform.OS !== "ios") return children;
-  return (
-    <ScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={NO_EDGES}>
-      {children}
-    </ScrollViewMarker>
   );
 }

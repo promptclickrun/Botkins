@@ -6,11 +6,11 @@ import { activeEmoteState, busyStateFromIntent, requestAvatarState } from "../de
 import { isFaceId } from "../desktop/link/face-market.mjs";
 import { getFaces } from "./downloadedFaces";
 import { Botkins, BotkinsMotion, BotkinsMotionCatalog } from "virtual:botkins-kit";
-import { makeHeadPicker, originalHeadIds } from "../desktop/link/botkin-heads.mjs";
+import { defaultLook, hostLook, keptLook, RETIRED_HEADS } from "../desktop/link/botkin-heads.mjs";
 import { CUSTOM, type FourColors, isCustom, isFourColors, kitOptions } from "./lookRender";
 import type { BotLook, LookEyes, State } from "./types";
 
-export { CUSTOM, isFourColors, type FourColors };
+export { CUSTOM, defaultLook, isFourColors, keptLook, type FourColors };
 
 const sources = import.meta.glob<string>("../design/botkins-kit/avatars/*.svg", { eager: true, query: "?raw", import: "default" });
 
@@ -25,10 +25,10 @@ export const HEADS: Head[] = Object.entries(sources)
   }))
   .sort((a, b) => a.id.localeCompare(b.id));
 const heads = new Map(HEADS.map((head) => [head.id, head]));
-const headFor = (id: string) => heads.get(id) ?? getFaces().get(id);
+const headFor = (id: string) => heads.get(RETIRED_HEADS[id]?.[0] ?? id) ?? getFaces().get(id);
 export const hasHead = (id: string) => !!headFor(id);
-const remoteHeads = makeHeadPicker(HEADS);
-export const availableHeads = (remote?: State["remote"]) => remote?.using ? remoteHeads(remote.using.capabilities) : HEADS;
+/** A look as the computer it is sent to can save it. Without `capabilities`, that is this computer. */
+export const lookFor = (capabilities: readonly string[] | undefined, look: BotLook): BotLook => (capabilities ? hostLook(look, capabilities) : look);
 
 export type Palette = { id: string; name: string; swatch: string | null; colors: FourColors | null };
 /** The palettes. Original keeps each character's own colors, so it has no swatch. */
@@ -56,35 +56,15 @@ export const TEMPLATES: { id: string; name: string; colors: FourColors }[] = [
  * color slots in the same place.
  */
 const OWN: Record<string, FourColors> = {
-  beacon: ["#6e926c", "#a68447", "#ffeba8", "#593515"],
   brim: ["#ac4d52", "#b58045", "#f9e5be", "#593515"],
   clover: ["#659579", "#c49a35", "#f7e9c0", "#593515"],
-  crumb: ["#e78c13", "#788449", "#ffebab", "#593515"],
   drip: ["#c15b39", "#d37c27", "#fde5b9", "#593515"],
   dune: ["#c08d3a", "#ad6f4d", "#fde6ba", "#593515"],
-  fathom: ["#7b8d68", "#c09235", "#ffeda4", "#593515"],
   gloop: ["#9e5c76", "#c66935", "#f5dcc1", "#593515"],
-  goggle: ["#da5f21", "#c78733", "#ffeba9", "#593515"],
-  luna: ["#6a9173", "#d2a126", "#ffeaa7", "#593515"],
   mallow: ["#b05a4a", "#a9515c", "#f6dec1", "#593515"],
-  morel: ["#db5920", "#dd8c1d", "#ffeaa8", "#593515"],
-  muse: ["#72926b", "#b96c3a", "#ffeba8", "#593515"],
-  oakley: ["#ba9a3f", "#d07b29", "#ffeca5", "#593515"],
   orbit: ["#5f809c", "#c17f39", "#f4e1c2", "#593515"],
-  pearl: ["#de5e1c", "#ef7d0b", "#ffeca3", "#593515"],
   pebble: ["#8b9c5e", "#c08a3a", "#f8ebbf", "#593515"],
-  pip: ["#d75623", "#e88d13", "#ffe9ac", "#593515"],
-  posy: ["#70926a", "#cea528", "#ffeba8", "#593515"],
-  pounce: ["#e88012", "#9a9a67", "#ffeea3", "#593515"],
-  ramble: ["#6b936d", "#b1a243", "#ffeba6", "#593515"],
   ripple: ["#5f999b", "#b39347", "#f2e4c5", "#593515"],
-  skiff: ["#be9c3c", "#788449", "#ffeaa9", "#593515"],
-  spool: ["#b69744", "#c98331", "#ffeca5", "#593515"],
-  sprig: ["#d55d25", "#d5b925", "#ffeba5", "#593515"],
-  tinker: ["#ec910e", "#788449", "#ffefa1", "#593515"],
-  toast: ["#e88f12", "#d96d21", "#ffeda3", "#593515"],
-  wick: ["#ec8b0f", "#788449", "#ffeda3", "#593515"],
-  wicket: ["#c19a39", "#788449", "#ffeda5", "#593515"],
   wisp: ["#7a6a91", "#ae844c", "#f3dec4", "#593515"],
 };
 
@@ -92,9 +72,6 @@ const OWN: Record<string, FourColors> = {
 export const EYES: { id: LookEyes; name: string }[] = Botkins.eyeStyles.map((name) => ({ id: name.toLowerCase() as LookEyes, name }));
 const eyeNames = new Map(EYES.map((eyes) => [eyes.id as string, eyes.name]));
 
-const hash = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
-/** A bot without a saved look keeps its original character when new heads join the kit. */
-export const defaultLook = (botId: string): BotLook => ({ head: originalHeadIds[hash(botId) % originalHeadIds.length], palette: "original" });
 /**
  * A look at random, the way the phone picks one: Original comes up most (most characters look best
  * in their own colors), then a kit palette, then one of the templates; half the time with eyes.
@@ -121,7 +98,8 @@ export function freshLook(others: (BotLook | undefined)[] = [], choices: Head[] 
 type Looked = { id?: string; look?: BotLook };
 /** A bot's look: the one saved for it, else its stable default. Custom without its four colors is Original. */
 export function lookOf(bot: Looked): BotLook {
-  const look = bot.look;
+  // An older computer or a cached chat may still name a retired character.
+  const look = keptLook(bot.look);
   if (!look || (!headFor(look.head) && !isFaceId(look.head))) return defaultLook(bot.id ?? "");
   if (palettes.has(look.palette) || isCustom(look)) return look;
   if (look.palette === CUSTOM) return { head: look.head, palette: "original", ...(look.eyes && { eyes: look.eyes }) };

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { EVERYDAY_STARTERS, STARTERS, starterById } from "../link-host/starters.mjs";
-import { headIds, originalHeadIds } from "../link-host/botkin-heads.mjs";
+import { headIds } from "../link-host/botkin-heads.mjs";
 
 test("the phone offers the six everyday starters in order and keeps Money manager as the seventh", () => {
   assert.deepEqual(
@@ -19,8 +19,7 @@ test("the phone offers the six everyday starters in order and keeps Money manage
   assert.equal(starterById("chief-of-staff")?.look.head, "drip");
   assert.equal(starterById("coding-partner")?.look.head, "mallow");
   assert.equal(starterById("money-manager")?.look.head, "pebble");
-  const newer = headIds.filter((id) => !originalHeadIds.includes(id));
-  for (const s of STARTERS) assert.ok(newer.includes(s.look.head), s.look.head + " is one of the ten newer characters");
+  for (const s of STARTERS) assert.ok(headIds.includes(s.look.head), s.look.head + " is one of the ten characters");
   assert.equal(new Set(STARTERS.map((s) => s.look.head)).size, STARTERS.length);
   assert.deepEqual(
     STARTERS.filter((s) => s.suggestProactive).map((s) => s.id),

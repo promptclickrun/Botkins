@@ -61,7 +61,7 @@ export const DECISION_CALLS = ["decisionModels", "testProjectRouting"];
 import { PIPELINE_CALLS, TASK_PIPELINES_CAPABILITY } from "./pipelines.mjs";
 import { TASK_FACTORY_CAPABILITY } from "./link/task-factory.mjs";
 import { JOB_CALLS, PROJECT_JOBS } from "./jobs.mjs";
-import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PERSONALITY_METHODS, PI_PACKAGE_METHODS, PROJECT_NOTEBOOK, NOTEBOOK_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
+import { AGENT_SENDER_CAPABILITY, checkedAgentFrom, projectPromptOptions, CHANNEL_METHODS, CONTINUITY_MEMORY_METHODS, EXTERNAL_AGENT_METHODS, GOAL_METHODS, MCP_APP_METHODS, MEMORY_IMPORT_METHODS, OWNER_REMOTE_METHODS, PAYMENT_METHODS, PERMISSIONS_METHODS, PEOPLE_GRAPH_METHODS, PERSONALITY_METHODS, PI_PACKAGE_METHODS, PROJECT_NOTEBOOK, NOTEBOOK_METHODS, CHANNEL_WORK, CHANNEL_WORK_METHODS, RECIPE_DRAFT_METHODS, RECIPE_MARKET_METHODS, REMOTE_METHODS, SHOP_WALLET_METHODS, SIMULATOR_METHODS, UPKEEP_METHODS, WALLET_PROFILE_METHODS, WORKFLOW_METHODS } from "./link/methods.mjs";
 import { walletProfile, walletSaveProfile } from "./wallet-profile.mjs";
 import { sanitizeSpendRequestForModel } from "./link-wallet.mjs";
 import { chunk, fileDetails, openChatPath, publicFile, thumbnail } from "./artifact-files.mjs";
@@ -85,6 +85,7 @@ import { CredentialGrants } from "./credential-grants.mjs";
 import { RecipientGrants } from "./recipient-grants.mjs";
 import { PERMISSIONS_CAPABILITY } from "./tool-policy.mjs";
 import { releasePage, scheduleUpdateChecks } from "./updates.mjs";
+import { previewBackupPath, saveBeforePreview } from "./preview-backup.mjs";
 import { Compute, key as computeKey } from "./compute/host.mjs";
 import { gateway } from "./compute/system.mjs";
 import { TELEMETRY_CAPABILITY, Telemetry } from "./telemetry.mjs";
@@ -148,6 +149,7 @@ import { UPKEEP_CAPABILITY } from "./upkeep.mjs";
 import { BOT_PROFILE_FILES, botProfileView, setBotProfileFile } from "./bot-profile-files.mjs";
 import { personalities, setPersonality } from "./personalities.mjs";
 import { BOT_VOICE_CONTEXT } from "./voice-context.mjs";
+import { GUEST_METHODS, GUESTS } from "./link/guests.mjs";
 import { SPACES } from "./spaces.mjs";
 import { HeldCut, teamFromCut } from "./headless/team-cut.mjs";
 import { LoginLookups } from "./headless/login-lookups.mjs";
@@ -284,6 +286,9 @@ const TOPIC_CHANNEL = "topic-channel-v1";
 const CHAT_GOAL = "chat-goal-v1";
 const CHAT_PLAN = "chat-plan-v1";
 const MARKDOWN_FILES = "markdown-files-v1";
+/** A chat's Connect card can be dismissed, and its bot can take it back (desktop/connects.mjs). */
+const CONNECT_DISMISS = "connect-dismiss-v1";
+CAPABILITIES.push(CONNECT_DISMISS);
 const ORCHESTRATION_RULES = 'orchestration-rules-v1';
 CAPABILITIES.push(ORCHESTRATION_RULES);
 CAPABILITIES.push(TOPIC_CHANNEL);
@@ -292,7 +297,9 @@ if (followingEnabled()) CAPABILITIES.push(IMPROVEMENT.capability);
 // Told to devices only once the learning policy is in force (BOTKINS_ENABLE_LEARNING_POLICY=1).
 if (learningPolicyEnabled()) CAPABILITIES.push(LEARNING_POLICY_CAP);
 // A project's notebook: its working notes in one view, and the owner's own note and resolve (desktop/notes.mjs).
-CAPABILITIES.push(PROJECT_NOTEBOOK);
+CAPABILITIES.push(PROJECT_NOTEBOOK, CHANNEL_WORK);
+// People without Botkins in one channel, by a link (desktop/guests.mjs).
+CAPABILITIES.push(GUESTS);
 CAPABILITIES.push(INBOX_TODOS, EXTERNAL_AGENTS_CAPABILITY, SIMULATOR_TOUCH, CHAT_GOAL, CHAT_PLAN, MARKDOWN_FILES, RECIPE_DRAFT_CAPABILITY, RECIPE_WORKFLOW_CAPABILITY, WALLET_PROFILE_CAPABILITY, SHOP_WALLET_CAPABILITY, HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS, "install-bots-v1", COMPUTER_USE_MODEL_CAP);
 /**
  * What a paired device is told this app supports. A feature whose calls the link does not carry
@@ -317,8 +324,11 @@ export const linkCapabilities = (methods = REMOTE_METHODS) =>
     (name !== RECIPE_DRAFT_CAPABILITY || RECIPE_DRAFT_METHODS.every(call => methods.has(call))) &&
     (name !== RECIPE_WORKFLOW_CAPABILITY || [...RECIPE_DRAFT_METHODS, "chat.a2uiAction", "chat.confirmRecipeWorkflow"].every(call => methods.has(call))) &&
     (name !== INBOX_TODOS || methods.has("inboxTodos")) &&
+    (name !== CONNECT_DISMISS || methods.has("composio.cardDismiss")) &&
     (name !== IMPROVEMENT.capability || FOLLOWING_METHODS.every(call => methods.has(call))) &&
     (name !== LEARNING_POLICY_CAP || ["learningPolicy", "setLearningPolicy"].every(call => methods.has(call))) &&
+    (name !== CHANNEL_WORK || CHANNEL_WORK_METHODS.every(call => methods.has(call))) &&
+    (name !== GUESTS || GUEST_METHODS.every(call => methods.has(call))) &&
     (name !== PROJECT_NOTEBOOK || NOTEBOOK_METHODS.every(call => methods.has(call))) &&
     (![HOME_WIDGETS, WIDGET_ICONS, WIDGET_LAYOUTS].includes(name) || methods.has("chat.saveWidget")) &&
     (name !== EXTERNAL_AGENTS_CAPABILITY || EXTERNAL_AGENT_METHODS.every(call => methods.has(call))) &&
@@ -522,6 +532,15 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       get: () => workspace?.state.settings.autoInstallUpdates === true,
       set: (on) => { workspace.state.settings.autoInstallUpdates = on; workspace.save(); },
     },
+    // Preview builds (Settings › Updates). The setting is only there while on. A terminal host
+    // keeps its own in config.json (desktop/terminal/updates.mjs).
+    preview: {
+      get: () => workspace?.state.settings.previewBuilds === true,
+      set: (on) => { if (on) workspace.state.settings.previewBuilds = true; else delete workspace.state.settings.previewBuilds; workspace.save(); },
+    },
+    // Saved first, so the copy holds what is on screen now.
+    backup: (from, to) => { workspace.save(); return saveBeforePreview({ dataDir, from, to }); },
+    backupPath: () => previewBackupPath(dataDir),
     idle: () => !!workspace && !workspace.closing && workspace.active.size === 0,
   });
   /** The update service, for a call that needs one. A copy that can't look for updates says so. */
@@ -682,6 +701,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     focused: () => host.window.focused(),
     open: (chatId, requestId) => host.window.openChat(chatId, requestId),
     openSettings: (tab) => host.window.openSettings(tab),
+    openItem: (item) => host.window.openItem(item),
     // A proactive alert's buttons on the computer's own notification: the computer's notifications are the owner's.
     act: ({ botId, runId }, action) => {
       const { turn, ...result } = workspace.proactive.act(botId, runId, action, "owner");
@@ -1603,11 +1623,31 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     addProjectArtifact: (projectId, artifactId) => workspace.projects.addArtifact(projectId, artifactId),
     removeProjectArtifact: (projectId, artifactId) => workspace.projects.removeArtifact(projectId, artifactId),
     projectArtifacts: (projectId) => workspace.projects.artifacts(projectId),
+    // A channel's shared work ("channel-work-v1", desktop/channel-work.mjs). `person` is who a paired device calls for.
+    "channelWork.repositories": () => workspace.channelRepos.available(),
+    "channelWork.grow": (ref) => workspace.channelWork.grow(ref),
+    "channelWork.update": (ref, patch, base, person = "owner") => workspace.channelWork.update(ref, patch, base, person),
+    "channelWork.saveGoal": (ref, input, person = "owner") => workspace.channelWork.saveGoal(ref, input, person),
+    "channelWork.removeGoal": (ref, id, base, person = "owner") => workspace.channelWork.removeGoal(ref, id, base, person),
+    "channelWork.saveBrief": (ref, text, base) => workspace.channelWork.saveBrief(ref, text, base),
+    "channelWork.history": (ref) => workspace.channelWork.history(ref),
+    "channelWork.restore": (ref, entryId) => workspace.channelWork.restore(ref, entryId),
+    "channelWork.attachRepo": (ref, input) => workspace.channelWork.attachRepo(ref, input),
+    "channelWork.detachRepo": (ref) => workspace.channelWork.detachRepo(ref),
+    "channelWork.syncRepo": (ref, accept) => workspace.channelWork.syncRepo(ref, accept),
+    "channelWork.resolveConflict": (ref, chatId) => workspace.channelWork.resolveConflict(ref, chatId),
     // A project's notebook ("project-notebook-v1", desktop/notes.mjs), the owner's alone (link/team.mjs). The owner writes and
     // resolves as themselves: the notes say who wrote them, never the caller.
     projectNotebook: (projectId, query) => workspace.notes.notebook(projectId, query),
     saveProjectNote: (projectId, input) => workspace.notes.saveForOwner(projectId, input),
     resolveProjectNote: (projectId, noteId, reason) => workspace.notes.resolveForOwner(projectId, noteId, reason),
+    // A channel's guest links ("channel-guests-v1", desktop/guests.mjs), the owner's alone (link/team.mjs).
+    guestLinks: (channel) => workspace.guests.list(channel),
+    createGuestLink: (channel, input) => workspace.guests.create(channel, input),
+    updateGuestLink: (channel, id, patch) => workspace.guests.update(channel, id, patch),
+    renewGuestLink: (channel, id) => workspace.guests.renew(channel, id),
+    turnOffGuestLink: (channel, id) => workspace.guests.turnOff(channel, id),
+    previewGuests: (channel) => workspace.guests.preview(channel),
     addTodo: (projectId, text) => workspace.projects.addTodo(projectId, text).id,
     updateTodo: (projectId, todoId, patch) => void workspace.projects.updateTodo(projectId, todoId, patch),
     deleteTodo: (projectId, todoId) => workspace.projects.deleteTodo(projectId, todoId),
@@ -1926,7 +1966,13 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     // Installing by itself, on a host that has the choice. Refused where it has none.
     setAppUpdateAuto: (on) => updating().setAuto(on),
-    openAppRelease: () => host.shell.openExternal(releasePage),
+    // Preview builds, on or off (checks right away), and from a preview back to the latest stable release.
+    setAppUpdatePreview: (on) => updating().setPreview(on),
+    goBackAppUpdate: async () => {
+      await updating().goBack(new Promise((resolve) => setTimeout(resolve, REPLY_MS)));
+      return updates.status();
+    },
+    openAppRelease: () => (updates ? updates.openRelease((url) => host.shell.openExternal(url)) : host.shell.openExternal(releasePage)),
     appInfo: () => host.info(),
     // Usage and diagnostics ("telemetry-v1"): the switch, and the Object and Device IDs About shows.
     hostResources: async () => {
@@ -2294,6 +2340,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     ...(heldTeam && { teamCut: heldTeam, loginLookups }),
     // What people did in a space since the link's last look (the two-container host only).
     ...(spaceEvents && { takeSpaceEvents: spaceEvents.take }),
+    // What a guest's browser asked through the link (link/guests.mjs). Never a device's call.
+    guests: (action, ...args) => workspace.guests.door(action, ...args),
     spaces: {
       ensure: (person) => Object.fromEntries(Object.entries(workspace.spaces.ensure(person)).map(([builtin, space]) => [builtin, space.id])),
       // A space that is gone has no copy: null, and the link takes its copy back.
@@ -2319,6 +2367,7 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
     },
     // The app's own speech helpers for voice.mjs (desktop/link/VOICE.md): local models run by the
     // bundled ptts and sherpa-onnx (`local`), their install and preview (`localModels`), and Codex live voice.
+    aiSharing: () => workspace.state.settings.aiSharing,
     voice: {
       local: localSpeech,
       onGeminiConnectionChanged: () => {

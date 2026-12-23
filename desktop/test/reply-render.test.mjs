@@ -23,26 +23,22 @@ await build({
       b.onLoad({ filter: /\/ChatActivity\.tsx$/ }, () => ({
         contents: "export const StepDetailBody = () => null, KindIcon = () => null;",
       }));
+      b.onLoad({ filter: /\/src\/Avatar\.tsx$/ }, () => ({ contents: "export const BotAvatar = () => null, Avatar = BotAvatar, useAvatarAnimations = () => true;" }));
     },
   }],
 });
 const { AnswerText, LiveSegment, WorkStory } = await import(bundle.href).finally(() => unlinkSync(bundle));
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
 
-test("the desktop shows one-line work, then a duration that still identifies the steps", () => {
+test("the desktop bubble says the call under way, then one line says what the turn did", () => {
   const step = { id: "s", name: "web_search", input: '{"domains":["notion.so","linear.app"]}', started: 10, status: "Running" };
   const run = { chatId: "chat", id: "r", status: "Working", time: 0, steps: [step] };
-  const work = render(LiveSegment, { run, jobs: [], showTools: true, showThinking: true });
-  assert.match(work, /Searching 2 websites/);
-  assert.match(work, /live-sources/);
+  const work = render(LiveSegment, { lineKey: "chat:r", run, bots: [], jobs: [], showTools: true, showThinking: true });
+  assert.match(work, /aria-label="Searching 2 websites"/);
   assert.doesNotMatch(work, /<img|domains/);
   Object.assign(step, { status: "Done", finished: 15000 });
-  const writing = render(WorkStory, { run, updates: [], persons: [] });
-  assert.match(writing, /Worked for 15s/);
-  assert.doesNotMatch(writing, /live-sources/);
   const saved = render(WorkStory, { run: { ...run, status: "Completed", finished: 15000 }, updates: [], persons: [] });
-  assert.match(saved, /Worked for 15s/);
-  assert.match(saved, /1 step/);
+  assert.match(saved, />Completed · 1 action · 15s</);
 });
 
 test("live Markdown and the saved answer share gallery and list structure without loading remote markup", () => {

@@ -1,5 +1,5 @@
-// Marketplace › Plugins › Installed: the Pi packages someone installed before the Marketplace stopped
-// offering them, to switch off or remove. Nothing shows on a computer that has none.
+// Installed Pi packages, in Marketplace › Plugins › Installed and in Settings: the ones someone installed
+// before the Marketplace stopped offering them, to switch off or remove. Nothing shows on a computer that has none.
 import { useEffect, useRef, useState } from "react";
 import { Switch } from "glisse";
 import { Trash2 } from "lucide-react";
