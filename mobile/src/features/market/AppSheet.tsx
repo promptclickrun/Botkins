@@ -210,7 +210,7 @@ export default function AppSheet() {
             </Group>
             {composioDenied && (
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                Background sync is off for the Composio server, so bots can't read any Composio app on their own. Turn it on in MCP servers.
+                Off for all of Composio. Turn it on in MCP servers.
               </T>
             )}
           </View>

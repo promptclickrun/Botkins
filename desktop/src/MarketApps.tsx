@@ -997,11 +997,10 @@ function AppPage({
       {body}
       {canBgSync && (signedIn || app.noAuth) && (
         <Group
-          title="Background sync"
           footer={composioDenied ? "Off for all of Composio. Turn it on in Settings › MCP servers." : undefined}
         >
           <SwitchRow
-            label={"Allow " + app.name + " in background"}
+            label="Background sync"
             help={BACKGROUND_SYNC_HELP}
             checked={bgAllowed}
             onChange={(on) => {

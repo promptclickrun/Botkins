@@ -14,6 +14,7 @@ import { useHostView } from "./useFleet";
 import { api, attempt } from "@/state/link";
 import { Badge, BotAvatar, brand, EmptyState, Group, IconTile, Label, Page, Row, Skeleton, space, switchColors, T, Tap, useTheme } from "@/ui";
 import {
+  auditOutcomeLabel,
   connectorShortLabel,
   formatOtpRemaining,
   hostOfOrigin,
@@ -185,8 +186,8 @@ function SectionBody({ section }: { section: SectionKey }) {
               {simEnabled && (
                 <Row
                   title="Allow bots to control simulators"
-                  subtitle="Off: bots can open and screenshot them. Only you tap, swipe or type."
-                  subtitleLines={3}
+                  subtitle="Bots can list, open, screenshot, tap, swipe, type and close, only in your own chats. Never in flows, background tasks or for team members."
+                  subtitleLines={5}
                   trailing={
                     <Switch
                       value={simAgent}
@@ -296,7 +297,7 @@ function SectionBody({ section }: { section: SectionKey }) {
         {spaces === null ? (
           <Skeleton rows={4} />
         ) : !spaces.length ? (
-          <Group><Row title="No Spaces yet" /></Group>
+          <Group><Row title="No spaces yet" /></Group>
         ) : (
           <Group>
             {spaces.map((s) => (
@@ -361,7 +362,7 @@ function SectionBody({ section }: { section: SectionKey }) {
                   leading={<IconTile icon={a.outcome === "denied" || a.outcome === "revoked" ? ShieldOff : ShieldCheck} color={colors.ink2} size={36} />}
                   title={`${a.botName || a.botId} · ${a.recipient}`}
                   subtitle={connectorShortLabel(a.connector)}
-                  trailing={<Badge label={a.outcome} tone={a.outcome === "denied" || a.outcome === "revoked" ? "warning" : "success"} />}
+                  trailing={<Badge label={auditOutcomeLabel(a.outcome)} tone={a.outcome === "denied" || a.outcome === "revoked" ? "warning" : "success"} />}
                 />
               ))}
             </Group>

@@ -784,7 +784,11 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
               <ValueRow
                 label="Who can DM"
-                value={conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "No one yet"}
+                value={
+                  conn.policy.dm === "off" ? "No one"
+                  : conn.policy.dm === "open" ? "Anyone"
+                  : conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "No one yet"
+                }
               />
 
               <Row
@@ -913,7 +917,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
                 <SwitchRow
                   label="Interim messages"
-                  help="Send the bot's short progress lines while it works. Off: only the final reply."
+                  help="Short progress lines while the bot works. Off: only the final reply."
                   checked={conn.policy.interimMessages === true}
                   disabled={busy}
                   onChange={(checked) =>

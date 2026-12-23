@@ -134,6 +134,23 @@ export default function GithubSettings({ state }: { state: State }) {
   const installations = status?.installations ?? [];
   const hasInstallations = installations.length > 0;
   const appSlug = status?.appSlug || "botkins-agent";
+  const offline = !loading && !status?.relayConnected;
+  const refresh = (label: string) => (
+    <button type="button" className="set-button" disabled={busy} onClick={() => void handleRefresh()}>
+      {label}
+    </button>
+  );
+  const fallbackOn = Boolean(status?.relayUserTokenFallback);
+  // On, it sends a token off the computer: it stays in sight. Off, it waits under More.
+  const fallback = (
+    <SwitchRow
+      label="Send your gh token to the relay"
+      help="Only for a self-hosted relay without the app. Your GitHub token goes to the relay."
+      checked={fallbackOn}
+      disabled={busy}
+      onChange={(checked) => void handleRelayTokenFallback(checked)}
+    />
+  );
 
   return (
     <div className="set-stack">
@@ -145,6 +162,7 @@ export default function GithubSettings({ state }: { state: State }) {
               <span id={id} className="set-value" role="status">
                 {loading && !status ? "Checking…" : !status?.relayConnected ? "Offline" : hasInstallations ? "Connected" : "Not installed"}
               </span>
+              {offline && refresh("Check again")}
               {hasInstallations ? (
                 <>
                   <button type="button" className="set-button" disabled={busy} onClick={() => void handleInstall()}>
@@ -169,6 +187,7 @@ export default function GithubSettings({ state }: { state: State }) {
             </>
           )}
         </Row>
+        {fallbackOn && fallback}
       </Group>
 
       {(hasInstallations || !!status?.repos?.length) && (
@@ -241,7 +260,7 @@ export default function GithubSettings({ state }: { state: State }) {
       )}
 
       {hasInstallations && (
-        <Group title="Installations">
+        <Group title="Installations" footer="After you add repositories on GitHub, choose Add installation again.">
           {installations.map((inst) => (
             <Row
               key={inst.installationId}
@@ -274,13 +293,7 @@ export default function GithubSettings({ state }: { state: State }) {
       )}
 
       <More>
-        <Group
-          actions={
-            <button type="button" className="set-button" disabled={busy} onClick={() => void handleRefresh()}>
-              Refresh
-            </button>
-          }
-        >
+        <Group actions={!offline && refresh("Refresh")}>
           <ValueRow label="Events" value={status?.eventsOn ? "On" : "Off"} />
           <ValueRow
             label="Last delivery"
@@ -290,13 +303,7 @@ export default function GithubSettings({ state }: { state: State }) {
                 : "None yet"
             }
           />
-          <SwitchRow
-            label="Send your gh token to the relay"
-            help="Only for a self-hosted relay without the app. Your GitHub token goes to the relay."
-            checked={Boolean(status?.relayUserTokenFallback)}
-            disabled={busy}
-            onChange={(checked) => void handleRelayTokenFallback(checked)}
-          />
+          {!fallbackOn && fallback}
         </Group>
       </More>
       {dialogs.node}

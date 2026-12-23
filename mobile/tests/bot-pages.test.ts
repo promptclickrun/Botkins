@@ -56,11 +56,11 @@ test("a bot's Credential Vault says it asks, lists only grants it has, and asks 
   };
   const labels = (page: Awaited<ReturnType<typeof open>>) => page.all("Label").map((node) => node.props.children);
   const none = await open([]);
-  assert.ok(!labels(none).includes("Standing grants"));
+  assert.ok(!labels(none).includes("Remembered approvals"));
   assert.ok(none.texts().some((text) => text.startsWith("Pip asks before it uses a saved credential.")));
-  assert.ok(labels(await open(undefined)).includes("Standing grants"), "a list that didn't load is never read as none");
+  assert.ok(labels(await open(undefined)).includes("Remembered approvals"), "a list that didn't load is never read as none");
   const held = await open([grant]);
-  assert.ok(labels(held).includes("Standing grants"));
+  assert.ok(labels(held).includes("Remembered approvals"));
   assert.ok(held.texts().some((text) => text.includes("except as you chose below")));
   calls.length = 0;
   const revoke = held.row("Shop").props.trailing.props.children[1];

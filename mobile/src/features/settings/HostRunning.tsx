@@ -116,13 +116,13 @@ export function HostRunning({ serverId, name }: { serverId: string; name: string
         <Row title="Start when the computer starts" titleLines={2} subtitle="Opens quietly when you sign in to it" subtitleLines={2} toggled={background.runAtStartup} disabled={!online} onToggle={(runAtStartup) => void set({ runAtStartup })} />
         <Row title="Computer use on this computer" titleLines={2} subtitle="Let bots see and click apps. Grant access on the computer." subtitleLines={3} toggled={computerUseOn} disabled={!online || computerUse !== null} onToggle={(next) => void change(setComputerUseBusy, next, { computerUse: next })} />
         {hasNativeBrowser && (
-          <Row title="Built-in browser" titleLines={2} subtitle="Bots in your chats browse public pages in a separate browser" subtitleLines={3} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void change(setNativeBrowserBusy, next, { nativeBrowser: next })} />
+          <Row title="Built-in browser" titleLines={2} subtitle="Bots in your chats browse public pages in a separate browser. A paired browser comes first." subtitleLines={4} toggled={nativeBrowserOn} disabled={!online || nativeBrowser !== null} onToggle={(next) => void change(setNativeBrowserBusy, next, { nativeBrowser: next })} />
         )}
         {hasNativeBrowser && nativeBrowserOn && (
           <Row
             title="Keep cookies and logins"
             titleLines={2}
-            subtitle="Kept in Botkins only, apart from your own browser"
+            subtitle="Kept inside Botkins. Your own browser is never touched."
             subtitleLines={2}
             toggled={nativePersistOn}
             disabled={!online || nativePersist !== null}

@@ -350,7 +350,7 @@ function HookEditor({
       <div className="plugin-detail-head">
         <div>
           <h3>{hook ? hook.name : "New hook"}</h3>
-          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from Market, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
+          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from the Marketplace, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
         </div>
       </div>
       <form
@@ -372,6 +372,7 @@ function HookEditor({
           <Row label="When it runs" help={HOOK_EVENT_INFO.find((info) => info.id === draft.event)?.about}>
             {(control, describedBy) => (
               <select id={control} aria-describedby={describedBy} className="set-select" value={draft.event} onChange={(e) => set("event", e.target.value as HookEvent)}>
+                {!shown.some((info) => info.id === draft.event) && <option value={draft.event}>{hookEventLabel(draft.event)}</option>}
                 {shown.map((info) => (
                   <option key={info.id} value={info.id}>{info.label}</option>
                 ))}

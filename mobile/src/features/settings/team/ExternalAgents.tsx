@@ -1,7 +1,7 @@
 // Settings › Team › External agents (Design A · 02 Directory, Templates, Revoked agents).
 // Owner-device-only; gated on "external-agents-v1" for older hosts.
 import { router } from "expo-router";
-import { Bot, Check, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react-native";
+import { Bot, Check, Pencil, Plus, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
@@ -58,7 +58,6 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
   const overview = useExternalAgentsStore((s) => s.overview);
   const loading = useExternalAgentsStore((s) => s.loading);
   const error = useExternalAgentsStore((s) => s.error);
-  const [showRevoked, setShowRevoked] = useState(false);
 
   const visible = useOnShow();
 
@@ -220,28 +219,6 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
         </View>
       )}
 
-      {revoked.length > 0 && (
-        <Group>
-          <Row
-            title="Revoked agents"
-            value={String(revoked.length)}
-            expanded={showRevoked}
-            trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={showRevoked ? { transform: [{ rotate: "180deg" }] } : undefined} />}
-            onPress={() => setShowRevoked((v) => !v)}
-          />
-          {showRevoked &&
-            revoked.map((agent) => (
-              <Row
-                key={agent.id}
-                title={agent.profile.name}
-                subtitle={`Revoked ${ago(agent.revokedAt ?? agent.updatedAt)}`}
-                chevron
-                onPress={() => router.push({ pathname: "/settings/team/external-agent", params: { id: agent.id, tab: "history" } })}
-              />
-            ))}
-        </Group>
-      )}
-
       <More>
         <View>
           <Label>Templates</Label>
@@ -290,6 +267,22 @@ function DirectoryBody({ online, serverId }: { online: boolean; serverId: string
             />
           </Group>
         </View>
+        {revoked.length > 0 && (
+          <View>
+            <Label>Revoked agents</Label>
+            <Group>
+              {revoked.map((agent) => (
+                <Row
+                  key={agent.id}
+                  title={agent.profile.name}
+                  subtitle={`Revoked ${ago(agent.revokedAt ?? agent.updatedAt)}`}
+                  chevron
+                  onPress={() => router.push({ pathname: "/settings/team/external-agent", params: { id: agent.id, tab: "history" } })}
+                />
+              ))}
+            </Group>
+          </View>
+        )}
       </More>
     </Page>
   );

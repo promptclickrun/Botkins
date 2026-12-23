@@ -499,7 +499,7 @@ export default function SavedCredentials({ remote, owner, lockSaid, more }: { re
                     <span className={"set-pill " + (OUTCOME_TONE[entry.outcome] ?? "")}>{entry.outcome}</span>
                   </span>
                   <small className="int-line">
-                    {entry.destination ? <code className="int-mono">{entry.destination}</code> : "—"} · <code className="int-mono">{entry.operation}</code> · {formatWhen(entry.at)}
+                    {entry.destination ? <code className="int-mono">{entry.destination}</code> : "No site"} · <code className="int-mono">{entry.operation}</code> · {formatWhen(entry.at)}
                     {entry.reason ? ` · ${entry.reason}` : ""}
                   </small>
                 </div>

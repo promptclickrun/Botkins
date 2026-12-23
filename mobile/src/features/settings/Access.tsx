@@ -80,7 +80,7 @@ export default function Access() {
               leading={<IconTile icon={ICONS[row.id]} color={brand.honey} />}
               title={TITLES[row.id]}
               subtitle={row.subtitle}
-              value={/^No /.test(row.subtitle ?? "") || row.subtitle?.startsWith(row.count + " ") ? undefined : String(row.count)}
+              value={String(row.count)}
               chevron
               onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: row.id } })}
             />
@@ -92,7 +92,7 @@ export default function Access() {
           <Row
             leading={<IconTile icon={Smartphone} color={brand.honey} />}
             title="Device simulators"
-            subtitle={simEnabled ? (simAgent ? "Bots can control them" : "Bots can only look") : undefined}
+            subtitle={simEnabled ? (simAgent ? "Bots can control them" : "Only you can use them") : undefined}
             value={simEnabled ? "On" : "Off"}
             chevron
             onPress={() => router.push({ pathname: "/settings/permissions/[section]", params: { section: "computer" } })}

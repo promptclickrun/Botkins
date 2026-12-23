@@ -40,7 +40,7 @@ export default function Tools() {
           headerRight: canCreate ? () => (
             <View style={{ flexDirection: "row" }}>
               {!member && <IconButton icon={Import} label="Import MCP servers" size={44} onPress={() => router.push("/tools/import" as Href)} />}
-              <IconButton icon={Plus} label="Add a server" size={44} onPress={add} />
+              <IconButton icon={Plus} label="Add server" size={44} onPress={add} />
             </View>
           ) : undefined,
         }}
@@ -50,7 +50,7 @@ export default function Tools() {
       ) : !servers ? (
         <Loading />
       ) : servers.length === 0 ? (
-        <EmptyState title="No MCP servers yet" action={canCreate ? "Add a server" : undefined} onAction={canCreate ? add : undefined} />
+        <EmptyState title="No MCP servers yet" action={canCreate ? "Add server" : undefined} onAction={canCreate ? add : undefined} />
       ) : (
         <Group>
           {servers.map((server) => {

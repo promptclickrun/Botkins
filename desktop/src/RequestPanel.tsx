@@ -416,9 +416,9 @@ function ProtectedRequest({
           {req.remember && !req.dispatch && !req.otpGrant && (
             <small>
               {req.recipientGrant
-                ? `Always allow lets ${req.botName || "this bot"} send to ${req.recipientLabel || req.recipient} without asking again. Manage it in Settings › Permissions.`
+                ? `Always allow lets ${req.botName || "this bot"} send to ${req.recipientLabel || req.recipient} without asking again. Manage it in Settings › Bot access.`
                 : req.artifactGrant
-                  ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › Runtime › Claude artifacts.`
+                  ? `Always allow lets ${req.botName || "this bot"} do this again, flows included. Manage it in Settings › Runtime › Claude artifacts.`
                   : `Remembering this approval allows ${req.remember} for this conversation.`}
             </small>
           )}

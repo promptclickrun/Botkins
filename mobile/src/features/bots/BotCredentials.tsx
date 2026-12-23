@@ -86,7 +86,7 @@ function Body() {
 
       {grants === undefined ? <Loading /> : (grants === null || grants.length > 0) && (
         <View>
-          <Label>Standing grants</Label>
+          <Label>Remembered approvals</Label>
           <Group>
             {grants === null && <Row title="Grants didn't load" value="Retry" tone="accent" onPress={() => void load()} />}
             {grants?.map((grant) => {
