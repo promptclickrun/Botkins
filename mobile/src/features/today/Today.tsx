@@ -22,7 +22,6 @@ import { formatDeadlineLabel, rankBoardItems } from "./feedRanking";
 import { botCards } from "@/features/bots/botSpace";
 import { FollowingUp } from "./FollowingUp";
 import { GoalsList, openGoal } from "./GoalWorkspace";
-import { confirmRemoveFlow } from "./PanelRoutine";
 
 type Segment = "feed" | "idea" | "goal" | "panels";
 const SEGMENTS: { value: Segment; label: string }[] = [
@@ -45,6 +44,12 @@ const SIZES: { value: Panel["size"]; label: string }[] = [
   { value: "wide", label: "Wide" },
   { value: "tall", label: "Tall" },
 ];
+/** Asks before a panel loses the flow that refreshes it. */
+export const confirmRemoveFlow = (panel: Pick<Panel, "title">, remove: () => void) =>
+  Alert.alert("Remove the flow?", panel.title + " stays, and stops refreshing by itself.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Remove flow", style: "destructive", onPress: remove },
+  ]);
 // These routes are new; their types are generated the next time Metro starts.
 const openNewPanel = () => router.push("/today/new" as Href);
 const openPanelRoutine = (id: string) => router.push({ pathname: "/today/routine", params: { id } } as unknown as Href);

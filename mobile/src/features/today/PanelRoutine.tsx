@@ -3,7 +3,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { Pause, Play, Trash2 } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, View } from "react-native";
+import { View } from "react-native";
 import type { Panel } from "@/link/types";
 import { useCan, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -11,6 +11,7 @@ import { useApp } from "@/state/store";
 import { EmptyState, Field, Group, IconTile, Loading, Row, Sheet, space, T, useTheme } from "@/ui";
 import { type CadenceDraft, CadenceFields, cadenceOf, draftOfCadence, phoneZone, scheduleOk, usePreview } from "@/features/work/Cadence";
 import { cadenceFromCron, cronFromCadence } from "@/features/work/cron";
+import { confirmRemoveFlow } from "./Today";
 
 const DEFAULT_CRON = "0 9 * * 1-5";
 const DEFAULT_PROMPT = "Refresh this panel from its original sources.";
@@ -24,13 +25,6 @@ function knownZone(zone: string) {
     return false;
   }
 }
-
-/** Asks before a panel loses the flow that refreshes it. */
-export const confirmRemoveFlow = (panel: Pick<Panel, "title">, remove: () => void) =>
-  Alert.alert("Remove the flow?", panel.title + " stays, and stops refreshing by itself.", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Remove flow", style: "destructive", onPress: remove },
-  ]);
 
 export default function PanelRoutine() {
   const { id } = useLocalSearchParams<{ id: string }>();

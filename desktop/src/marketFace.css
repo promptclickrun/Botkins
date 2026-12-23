@@ -52,6 +52,10 @@
 .market-page.market-face .plugin-top-bar { padding: 4px; margin: -4px; }
 .market-page.market-face .plugin-top-nav { flex-wrap: nowrap; flex: none; }
 .market-page.market-face .plugin-top-nav > * { flex: none; max-width: none; }
+@media (max-width: 760px) {
+  /* Narrower tabs, so More is in view in a narrow window. */
+  .market-page.market-face .plugin-top-tabs-glass { --lg-tab-width: calc(82px * var(--text-scale, 1)) !important; }
+}
 .market-added { display: grid; gap: 26px; }
 .market-added > * { margin: 0; min-width: 0; }
 /* What was added is a list on the page, as on Bots and Flows: hairlines between rows, no panel behind them. */
