@@ -29,16 +29,16 @@
   background: var(--danger);
 }
 .fleet-back {
+  justify-self: start;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 14px;
 }
 .fleet-host-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
 }
 .fleet-host-head h3 {
   margin: 0;

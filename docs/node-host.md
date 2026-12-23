@@ -49,7 +49,7 @@ Approval decisions always stay on the node host, and pending node-job requests a
 
 ## Controls
 
-- **Desktop Settings › This computer › Node host** (`desktop/src/NodeHostSettings.tsx`): online/paused toggle (kill switch), exec policy mode selector, per-bot allowlist editor, whole-computer opt-in toggle, shared project folder toggles, saved grants with **Revoke**, recent audit log, one-step conversion wizard, and snapshot undo.
+- **Desktop Settings › Advanced › Node host** (`desktop/src/NodeHostSettings.tsx`): status with **Pause** (the kill switch), what your other computers may do (**Commands** policy, per-bot allowlist, whole-computer opt-in, shared project folders), saved grants with **Revoke**, and under **More** the recent audit log, the conversion backup with **Undo conversion**, and **Disconnect**. Removing a rule, revoking, undoing and disconnecting each ask first.
 - **CLI** (`desktop/cli/commands/node.mjs`): `botkins node status|approvals|approve|policy|allowlist|whole-computer|audit|setup|rename|pause|resume|share|unshare|revoke|disconnect|convert|remote` (all supporting `--json`, covered by `desktop/desktop/terminal/coverage.mjs` and audited in the control log).
 
 ### Convert an existing full host to a Node Host
@@ -57,15 +57,13 @@ Approval decisions always stay on the node host, and pending node-job requests a
 People who previously configured a second Mac or Linux computer as a full Botkins host can convert it in one guided flow without losing data or duplicating scheduled routines:
 
 - **Entry points**:
-  - **Settings › This computer › Node host** shows **Convert this computer to a Node host** whenever local bots or chats exist, **Resume conversion** if a previous run was interrupted, and **Undo conversion** while a local backup snapshot is available.
+  - **Settings › Advanced › Node host** shows **Convert…** beside the local workspace whenever local bots or chats exist, **Resume conversion** if a previous run was interrupted, and **Undo conversion** (under **More**) while a local backup snapshot is available.
   - CLI: `botkins node convert` (interactive by default, plus non-interactive flags `--name`, `--all move|keep|delete`, `--target <host>`, `--bot <id=move[:host]|keep|delete>`, `--share <project>`, `--confirm-delete DELETE`, `--dry-run`, `--resume`, `--undo`, `--yes`, and `--json`).
-- **Six-step wizard** (`desktop/src/ConvertToNodeWizard.tsx`):
-  1. **Overview**: explains what changes, what stays untouched (phone link & pairings, encrypted vault), and how the automatic local backup snapshot works.
-  2. **Inventory**: groups everything local — each bot with its chats, routines, memory/profile files (`AGENTS.md`, `USER.md`, `IDENTITY.md`, `PERSONALITY.md`, `TOOLS.md`, `PROACTIVE_PREFERENCES.md`), skills, plugin enablement, Today panels, and project references, plus shared workspace items (wiki, vault metadata, projects). A bot brings its active personality, not the computer's library.
-  3. **Choose bots**: for each bot, choose **Move** (to any online same-owner host), **Keep locally** (stays on this node as a shared bot reachable via cross-host Teamwork), or **Delete**, with a **Same for all** shortcut.
-  4. **Review**: shows exact counts, where each bot will live, what stays local (vault, wiki, phone pairings), optional shared project folders, and requires typing `DELETE` whenever any bot is being deleted.
-  5. **Run with progress**: creates a local snapshot first, moves/keeps/deletes each bot with live stage indicators, and pauses cleanly if a destination host goes offline mid-move (leaving unmoved items untouched on the source).
-  6. **Finish**: shows the node as **Online**, where every bot now lives, the backup snapshot folder path, and a one-click **Undo conversion** option.
+- **Four-step wizard** (`desktop/src/ConvertToNodeWizard.tsx`):
+  1. **Choose**: says what happens and what stays (phone link & pairings, encrypted vault), names the node, and for each bot offers **Move** (to any online same-owner host), **Keep here** (stays on this node as a shared bot reachable via cross-host Teamwork), or **Delete**, with a **Same for all** shortcut. **What's on this computer** opens the full inventory: each bot with its chats, routines, memory/profile files (`AGENTS.md`, `USER.md`, `IDENTITY.md`, `PERSONALITY.md`, `TOOLS.md`, `PROACTIVE_PREFERENCES.md`), skills, plugin enablement, Today panels, and project references, plus shared workspace items (wiki, vault metadata, projects). A bot brings its active personality, not the computer's library.
+  2. **Review**: shows exact counts, where each bot will live, what stays local (vault, wiki, phone pairings), optional shared project folders, and requires typing `DELETE` whenever any bot is being deleted.
+  3. **Convert**: creates a local snapshot first, moves/keeps/deletes each bot with live stage indicators, and pauses cleanly if a destination host goes offline mid-move (leaving unmoved items untouched on the source).
+  4. **Done**: shows the node as **Online**, where every bot now lives, the backup snapshot folder path, and an **Undo conversion** option that asks first.
 - **Safe transfer & routine de-duplication** (`desktop/desktop/node-convert.mjs`):
   - **Snapshot first**: before moving or deleting anything, Botkins saves a local snapshot under `<data-dir>/node-convert-snapshots/<id>/` (preserving `link/` and `vault.json` outside the snapshot restore path).
   - **Verify before delete**: each moved bot bundle is sent over same-owner encrypted Teamwork in chunked packets (`migrate.begin`/`chunk`/`commit`/`verify`) under the 160 KiB transport cap with per-chunk and whole-bundle SHA-256 verification and item-count read-back. Nothing is removed from the source unless target verification succeeds.
