@@ -1308,7 +1308,7 @@ try {
       // A bot's own tasks have no Inbox: what waits is on the bot. A channel's tasks do.
       await openAtlas(p);
       await p.getByRole("tab", { name: "Work", exact: true }).click();
-      await p.getByRole("button", { name: "Open in Tasks board", exact: true }).click();
+      await p.getByRole("button", { name: "Open board", exact: true }).click();
 
       // Board tab: TaskReviewCard on t-board-1
       const boardCard = p.locator("article.task-tile").filter({ hasText: "Board review item" });

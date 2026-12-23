@@ -241,12 +241,12 @@ try {
   await expect(page.getByRole("dialog", { name: /Glory/ })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // The menu: five places; Bots goes to the bots page, which leads back Home.
+  // The menu: five places here, and Home first anywhere else. Bots goes to the bots page, which leads back Home.
   await page.getByRole("button", { name: "Menu", exact: true }).click();
   const menu = page.getByRole("dialog", { name: "Botkins" });
   await expect(menu).toBeVisible();
   assert.deepEqual(await menu.locator(".face-menu-row span").allTextContents(), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
-  await expect(menu.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "Home", exact: true })).toHaveCount(0);
   await shot("04-menu", 520);
   await menu.getByRole("button", { name: "Bots" }).click();
   // Bots wears the page frame: the window to itself, the menu, a way back, and Escape.
@@ -306,7 +306,7 @@ try {
   await channels.getByRole("button", { name: "Back to Home" }).click();
   await page.locator(".face-home").waitFor();
 
-  // The chat's avatar opens the profile; the menu there offers Back to Home.
+  // The chat's avatar opens the profile; the menu there starts with Home.
   await band("Gordie").click();
   await page.locator(".face-head-avatar").click();
   // In a wide window it is beside the chat, not over it.
@@ -316,7 +316,8 @@ try {
   await expect(beside).toHaveCount(0);
   await expect(page.locator(".face-head-avatar")).toBeFocused();
   await page.locator(".chathead.face-head [aria-label='Menu']").click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  await expect(page.getByRole("dialog", { name: "Botkins" }).locator(".face-menu-row span").first()).toHaveText("Home");
+  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Home", exact: true }).click();
   await page.locator(".face-home").waitFor();
 
   // Narrow and short windows keep the order; dark mode uses the dark wash.

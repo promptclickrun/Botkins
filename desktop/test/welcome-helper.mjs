@@ -112,7 +112,7 @@ export async function goHome(page) {
   await menuButton(page).waitFor({ timeout: 30000 });
   if (!(await homeView(page).count())) {
     await openMenu(page);
-    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Home", exact: true }).click();
   }
   await atHome(page);
   return page;
@@ -150,7 +150,7 @@ export async function openBot(page, name) {
 export async function openBotPage(page, name) {
   await goHome(page);
   await band(page, name).click({ button: "right" });
-  await page.locator(".face-profile").getByRole("button", { name: name + "’s space" }).click();
+  await page.locator(".face-profile").getByRole("button", { name: "Bot page", exact: true }).click();
   await page.getByRole("region", { name, exact: true }).waitFor();
 }
 

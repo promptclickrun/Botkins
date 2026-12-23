@@ -537,6 +537,25 @@
 .channel-panel .textbutton {
   margin-left: -10px;
 }
+.channel-panel .task-pipeline-picker {
+  gap: 8px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.channel-panel .task-pipeline-picker select {
+  font-weight: 600;
+}
+.channel-panel .pipeline-settings > .actionrow > button.textbutton {
+  margin-left: 0;
+  padding-left: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.channel-panel .actionrow > button.face-pill {
+  border: 0;
+  border-radius: 999px;
+}
 .channel-panel .edit-list > li,
 .channel-panel .set-row {
   padding-inline: 0;
