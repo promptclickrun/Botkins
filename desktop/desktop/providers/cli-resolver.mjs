@@ -114,7 +114,11 @@ export class ProviderCli {
     }
   }
 
-  async discover(choice, fresh) {
+  /**
+   * The copies on this computer and the one Botkins uses. With `first`, only as many are checked as it
+   * takes to know that one: a turn waits for this, and a stale copy elsewhere can take seconds to not answer.
+   */
+  async discover(choice, fresh, first = false) {
     const { command, platform } = this.options;
     const search = await providerSearch(command, this.options, fresh);
     const bundled = this.bundled?.();
@@ -149,6 +153,18 @@ export class ProviderCli {
     // batch of broken installs hide the first usable command farther down the search path.
     const found = [...unique.values()];
     const candidates = [];
+    if (first && (choice || !this.options.prefer)) {
+      const wanted = choice ? found.filter(item => item.path === choice) : found;
+      const checks = [];
+      for (let at = 0; at < wanted.length; at++) {
+        // Three at a time, and answered in order, so the copy is the one a whole scan would choose.
+        for (let ahead = at; ahead < Math.min(at + 3, wanted.length); ahead++) checks[ahead] ??= this.inspect(wanted[ahead], search);
+        candidates.push(await checks[at]);
+        if (candidates[at].state === "ready") break;
+      }
+      const selected = candidates.find(item => item.state === "ready") ?? null;
+      return { command, selected, explicit: !!choice, candidates, state: selected ? "ready" : candidates[0]?.state ?? "missing", loginPath: search.loginPath, alias: search.alias };
+    }
     let next = 0;
     const worker = async () => {
       while (next < candidates.length) {
@@ -171,8 +187,8 @@ export class ProviderCli {
 
   async scan({ fresh = true } = {}) {
     const choice = this.choice();
-    const previous = this.last;
-    if (!fresh && previous?.choice === choice && previous.result.selected && previous.until > Date.now() && this.stamp(previous.result) === previous.stamp) return previous.result;
+    const known = !fresh && this.known(choice);
+    if (known) return known;
     if (!fresh && this.pending?.choice === choice) return this.pending.promise;
     const pending = this.pending = { choice, promise: this.discover(choice, fresh) };
     try {
@@ -180,6 +196,12 @@ export class ProviderCli {
       if (this.pending === pending) this.remember(choice, result);
       return result;
     } finally { if (this.pending === pending) this.pending = null; }
+  }
+
+  /** The last answer, while it is recent and the copy it names is unchanged. */
+  known(choice) {
+    const previous = this.last;
+    return previous?.choice === choice && previous.result.selected && previous.until > Date.now() && this.stamp(previous.result) === previous.stamp ? previous.result : null;
   }
 
   stamp({ selected }) {
@@ -190,8 +212,18 @@ export class ProviderCli {
     this.last = { choice, result, stamp: this.stamp(result), until: Date.now() + 30_000 };
   }
 
+  /** The copy to run. It never waits for a whole scan, not even one under way. */
   async locate() {
-    const result = await this.scan({ fresh: false });
+    const choice = this.choice();
+    let result = this.known(choice);
+    if (!result) {
+      if (this.locating?.choice !== choice) {
+        const locating = this.locating = { choice, promise: this.discover(choice, false, true) };
+        locating.promise.then(found => { if (this.locating === locating) this.remember(choice, found); }, () => {})
+          .finally(() => { if (this.locating === locating) this.locating = null; });
+      }
+      result = await this.locating.promise;
+    }
     if (!result.selected && result.state !== "missing") throw new Error(result.candidates[0].message);
     return result.selected?.path ?? null;
   }
@@ -212,7 +244,7 @@ export class ProviderCli {
     await beforeSave();
     mkdirSync(dirname(this.preference), { recursive: true, mode: 0o700 });
     writeAtomic(this.preference, JSON.stringify({ path }));
-    this.pending = null;
+    this.pending = this.locating = null;
     this.remember(path, result);
     return result;
   }

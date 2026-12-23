@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
+import { AI_CONSENT_TITLE } from "../src/shared/aiConsent.ts";
 import { seedApp } from "./starter.mjs";
 import { setUpHere } from "./welcome-helper.mjs";
 
@@ -29,8 +30,10 @@ try {
     shell.openExternal = async (url) => void globalThis.__opened.push(url);
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await page.getByRole("heading", { name: /^Welcome/ }).waitFor();
   await page.waitForFunction(() => !!window.botkins);
+  // A first launch asks about AI sharing before it offers any provider, and nothing opens until it is answered.
+  await page.getByRole("heading", { name: AI_CONSENT_TITLE }).waitFor({ timeout: 30000 });
+  await expect(button("Sign in with GitHub")).toHaveCount(0);
   await setUpHere(page);
   const auth = await page.evaluate(() => window.botkins.auth());
   if (auth.connected) {
