@@ -1,6 +1,7 @@
 import { openChat } from "./navigate";
 import type { BoardItem } from "@/link/types";
 import { byId } from "@/state/byId";
+import { requireAI } from "@/state/aiPermit";
 import { api, attempt, boundApi, defaultThreadProject, hostView, startBotThread } from "@/state/link";
 import { parseScopedId } from "@/state/unified";
 import { detectClientTimeZone } from "@/state/timezones";
@@ -81,7 +82,7 @@ export async function discussBoardItem(item: BoardItem) {
  * "Let's do it! **title**" and the body are sent there, and then the idea is marked as said yes.
  */
 export async function actOnIdea(item: BoardItem) {
-  const id = await attempt(startBotThread(item.botId));
+  const id = await attempt(requireAI().then(() => startBotThread(item.botId)));
   if (!id) return;
   openChat(id);
   const destHostId = parseScopedId(id)?.hostId ?? useApp.getState().pairing?.serverId;

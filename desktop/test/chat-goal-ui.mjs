@@ -25,7 +25,7 @@ try {
   await page.addInitScript(settings => {
     const chat = { id: "own-main", botId: "one", main: true, title: "Main chat", time: 1, messages: [], canGoal: true };
     const state = {
-      settings: { ...settings, onboarded: true },
+      settings: { ...settings, onboarded: true, aiSharing: "allow" },
       bots: [{ id: "one", name: "Scout", role: "Planner", instructions: "Plan", pinned: true }], chats: [chat],
       requests: [], sections: [], runs: [], streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [],
       remote: { using: null, hosts: [], selection: 1 },

@@ -226,6 +226,9 @@ impl Gateway for ComputerModels {
     }
 
     fn send(&self, target: &Target, body: Value, signal: Signal) -> BoxFuture<Result<Streamed>> {
+        if let Some(Err(off)) = self.ws.upgrade().map(|ws| ws.require_ai_sharing()) {
+            return Box::pin(async move { Err(off) });
+        }
         let id = target.choice.text("provider").unwrap_or_default().to_owned();
         if !KEYED_IDS.contains(&id.as_str()) {
             return self.ask_plan(id, &target.api, body, signal);

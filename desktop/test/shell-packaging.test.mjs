@@ -60,19 +60,22 @@ test("a host that is already built is staged as it is, and nothing is built", ()
   const dir = mkdtempSync(join(tmpdir(), "bk-pack-"));
   try {
     const source = join(dir, "built");
-    writeFileSync(source, "#!host");
-    for (const beside of ["bk-exec", "botkins"]) writeFileSync(join(dir, beside), "#!" + beside);
+    writeFileSync(source, "#!host 1.2.3");
+    for (const beside of ["bk-exec", "botkins"]) writeFileSync(join(dir, beside), "#!" + beside + " 1.2.3");
     let built = false;
-    const target = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "host"), env: { BOTKINS_HOST_BIN: source }, build: () => (built = true), log() {} });
+    const target = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "host"), env: { BOTKINS_HOST_BIN: source }, build: () => (built = true), version: "1.2.3", log() {} });
     // One name for several targets, as a release packages them.
     const several = join(dir, "x86_64-unknown-linux-gnu");
     mkdirSync(several, { recursive: true });
-    for (const name of ["botkins-host", "bk-exec", "botkins"]) writeFileSync(join(several, name), "for x64: " + name);
-    const chosen = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "x64"), env: { BOTKINS_HOST_BIN: join(dir, "{triple}", "botkins-host") }, build: () => (built = true), log() {} });
-    assert.equal(readFileSync(chosen, "utf8"), "for x64: botkins-host");
+    for (const name of ["botkins-host", "bk-exec", "botkins"]) writeFileSync(join(several, name), "1.2.3 for x64: " + name);
+    const chosen = stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "x64"), env: { BOTKINS_HOST_BIN: join(dir, "{triple}", "botkins-host") }, build: () => (built = true), version: "1.2.3", log() {} });
+    assert.equal(readFileSync(chosen, "utf8"), "1.2.3 for x64: botkins-host");
+    // They say their version themselves: programs of another one are never packaged.
+    assert.throws(() => stageHost({ platform: "linux", arch: "x64", destDir: join(dir, "out", "new"), env: { BOTKINS_HOST_BIN: source }, version: "1.2.4", log() {} }), /not built as version 1\.2\.4/);
+    assert.equal(existsSync(join(dir, "out", "new")), false);
     assert.equal(built, false);
     assert.equal(target, join(dir, "out", "host", "botkins-host"));
-    assert.equal(readFileSync(target, "utf8"), "#!host");
+    assert.equal(readFileSync(target, "utf8"), "#!host 1.2.3");
     for (const path of [target, join(dir, "out", "host", "bk-exec"), join(dir, "out", "host", "botkins")]) assert.equal(statSync(path).mode & 0o111, 0o111, "it can be run");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -83,7 +86,7 @@ test("Windows gets no command line: it has no control socket to talk to", () => 
   const dir = mkdtempSync(join(tmpdir(), "bk-pack-"));
   try {
     for (const program of ["botkins-host.exe", "bk-exec.exe"]) writeFileSync(join(dir, program), "MZ");
-    const target = stageHost({ platform: "win32", arch: "x64", destDir: join(dir, "out"), env: { BOTKINS_HOST_BIN: join(dir, "botkins-host.exe") }, log() {} });
+    const target = stageHost({ platform: "win32", arch: "x64", destDir: join(dir, "out"), env: { BOTKINS_HOST_BIN: join(dir, "botkins-host.exe") }, version: "MZ", log() {} });
     assert.equal(target, join(dir, "out", "botkins-host.exe"));
     assert.deepEqual([existsSync(join(dir, "out", "bk-exec.exe")), existsSync(join(dir, "out", "botkins.exe"))], [true, false]);
   } finally {

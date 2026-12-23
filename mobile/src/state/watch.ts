@@ -23,6 +23,7 @@ import {
   watchPrimaryOf,
   watchVoiceState,
 } from "@/features/watch/voice";
+import { requireAI } from "./aiPermit";
 import { api, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "./link";
 import { mergeChat, type ChatView, type PhoneParts, useApp } from "./store";
 
@@ -293,6 +294,7 @@ async function sendFromWatch(command: WatchSend) {
       if (watchPrimaryOf(state)?.id !== command.botId || !state.parts.chats || chatForTap(state.parts.chats, command.botId, "latest")) {
         throw new Error("The chat changed. Open it again on your Watch.");
       }
+      await requireAI();
       chatId = await api.createChat(command.botId);
       if (!chatId || useApp.getState().pairing?.serverId !== command.computerId) throw new Error("Couldn’t start a chat.");
     }

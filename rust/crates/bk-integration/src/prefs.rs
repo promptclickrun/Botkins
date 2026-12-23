@@ -26,7 +26,7 @@ use std::sync::{Arc, Weak};
 
 use bk_base::{Error, Json, Result, Value, json, now_ms};
 use bk_cards::artifacts::{Artifacts, Ctx, Record};
-use bk_core::{BoxFuture, Feature, Workspace};
+use bk_core::{BoxFuture, Engine, Feature, Workspace};
 use bk_engine::Harness;
 use bk_plans::registry::Providers;
 use bk_prefs::{
@@ -367,6 +367,14 @@ impl Neighbours for PrefsNeighbours {
             Some(learning) => learning.legacy_preferences(&ws.read(), patch),
             None => Ok(patch.clone()),
         }
+    }
+
+    fn ai_sharing_denied(&self, ws: &Arc<Workspace>) {
+        let Some(engine) = self.engine.upgrade() else { return };
+        for turn in ws.active.all() {
+            tokio::spawn(Engine::stop(&*engine, ws, &turn.chat_id, bk_base::Map::new()));
+        }
+        engine.release_servers(ws);
     }
 
     fn computer_use_changed(&self, _ws: &Arc<Workspace>) {

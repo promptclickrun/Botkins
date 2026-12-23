@@ -24,7 +24,7 @@ const bot = workspace.bots[0];
 const chatId = randomUUID();
 const runId = randomUUID();
 const now = Date.now() - 60_000;
-workspace.settings = { ...workspace.settings, onboarded: true, steps: "folded", thinking: "hidden" };
+workspace.settings = { ...workspace.settings, onboarded: true, aiSharing: "allow", steps: "folded", thinking: "hidden" };
 workspace.chats.unshift({ id: chatId, botId: bot.id, title: "Routed turn", time: now, established: true, mode: "plan", messages: [
   { role: "user", text: "The checkout test is flaky on CI only. Find out why.", runId, time: now },
   { role: "assistant", text: "The test waits on a fixed timer. I swapped it for a wait on the status role.", runId, time: now + 40_000 },

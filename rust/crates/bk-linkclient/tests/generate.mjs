@@ -1,9 +1,16 @@
 // Runs the phone's own TypeScript (mobile/src/link) on many inputs and writes what it answers, so the
 // Rust port can be held to it. Run from the repository root:
-//   node --experimental-transform-types --no-warnings --import ./rust/crates/bk-linkclient/tests/register.mjs rust/crates/bk-linkclient/tests/generate.mjs
+//   node rust/crates/bk-linkclient/tests/generate.mjs
+import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { register } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// TypeScript as the phone has it takes an option of Node.js, and imports that leave the file's ending out (hooks.mjs).
+const OPTION = "--experimental-transform-types";
+if (!process.execArgv.includes(OPTION)) process.exit(spawnSync(process.execPath, [OPTION, "--no-warnings", fileURLToPath(import.meta.url)], { stdio: "inherit" }).status ?? 1);
+register(new URL("./hooks.mjs", import.meta.url));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const link = (name) => import("../../../../mobile/src/link/" + name + ".ts");

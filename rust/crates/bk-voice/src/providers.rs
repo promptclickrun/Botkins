@@ -330,6 +330,7 @@ impl Voice {
 
     /// Writes a recording out as text. A WAV with no speech in it is "" without asking the provider.
     pub async fn transcribe(&self, recording: Recording) -> Result<String> {
+        self.adapter.permit()?;
         let Recording { audio, format, language, fallback_local, expect } = recording;
         // A recording bound to a destination goes only there: what is chosen now is compared with it before any adapter is picked.
         if let Some(expect) = &expect {
@@ -490,6 +491,7 @@ impl Voice {
 
     /// Reads text aloud. Callers split long replies by sentence.
     pub async fn speak(&self, reading: Reading) -> Result<Spoken> {
+        self.adapter.permit()?;
         let Reading { text, voice, speed, over, samples } = reading;
         // `over` is a bot's own reading voice: the shared settings fill in what it leaves out.
         let choice = effective_tts(&self.data().tts, over.as_ref());

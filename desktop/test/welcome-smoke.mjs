@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, goHome, openPlace, setUpHere } from "./welcome-helper.mjs";
+import { allowSharing, atHome, goHome, openPlace, setUpHere, passAccess } from "./welcome-helper.mjs";
 import { freePort } from "./free-port.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
@@ -305,8 +305,9 @@ try {
   await expect(button("Continue")).toBeFocused();
   await shootBoth("welcome-signed-in");
   // The last step is Home itself (Face spec: onboarding creates one primary, then reveals Home).
-  await expect(page.locator(".firstrun-step-name")).toContainText(["Provider", "First bot", "Home"]);
+  await expect(page.locator(".firstrun-step-name")).toContainText(["Provider", "Access", "First bot", "Home"]);
   await button("Continue").click();
+  await passAccess(page);
   await page.getByRole("heading", { name: "Create your first bot" }).waitFor();
   // A starter that needs nothing set up (Chief of Staff asks who to look out for first, then its page).
   await page.getByRole("group", { name: "Starters" }).getByRole("button", { name: /Writing Partner/ }).click();

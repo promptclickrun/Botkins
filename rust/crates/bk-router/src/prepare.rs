@@ -192,6 +192,7 @@ impl RouterHost {
             let model = state.settings().at("decisionModel").clone();
             let messages = state.chat(chat).map(|chat| chat.messages.clone());
             let provider = self.seams(ws).decision_connection(model.text("provider").unwrap_or_default(), Some(state.settings()));
+            let provider = provider.filter(|_| !bk_core::ai_sharing::denied(state.settings()));
             (model, provider, messages)
         };
         // A page of a long history may have to be read: not with the state held.

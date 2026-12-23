@@ -82,6 +82,7 @@ impl TurnEngine {
     }
 
     async fn ask_now(self: &Arc<Self>, ws: &Arc<Workspace>, ask: Ask) -> Result<Reply> {
+        ws.require_ai_sharing()?;
         let Ask { purpose, model, instructions, context, prompt, attachments, folder, tools, turn, cancel, session: more, heard, .. } = ask;
         let Some(mut model) = model.as_object().cloned().filter(|model| model.filled("model").is_some()) else { refuse!("Choose a model first.") };
         if picks_for_me(&model) {
@@ -286,6 +287,7 @@ impl TurnEngine {
     /// Answers a question about a chat without adding to its conversation, also while a reply is
     /// being written.
     pub async fn side_question(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, question: &Value) -> Result<String> {
+        ws.require_ai_sharing()?;
         let question = rules::text_field(question, options::MESSAGE_CHARS, "side question")?;
         if let Some(turn) = ws.active.get(id).filter(|turn| !turn.state().finishing) {
             let open = self.session_of(&turn).await?;

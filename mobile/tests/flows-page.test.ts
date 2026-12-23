@@ -24,6 +24,7 @@ function load({ perms, params = {}, member, chats: own = chats }: { perms?: Perm
   const common: Record<string, unknown> = {
     "expo-router": { router, useLocalSearchParams: () => params }, "lucide-react-native": icons,
     "react-native": { View: "View", Switch: "Switch", TextInput: "TextInput", StyleSheet: { hairlineWidth: 1 }, Alert: { alert: (_t: string, _b: string, buttons: { text: string; onPress?: () => void }[]) => buttons.at(-1)!.onPress!() } },
+    "@/state/aiPermit": { requireAI: async () => {} },
     "@/ui": ui, "@/state/link": { api, attempt: (work: Promise<unknown>) => work, startBotThread: async () => "thread" }, "@/state/store": { useApp }, "@/state/team": { can }, "@/state/unified": { hostOfId: () => null },
     "@/state/hooks": { useBots: () => [bot, other], useChats: () => own, usePart: (k: string) => (k === "chats" ? own : k === "panels" || k === "runs" ? [] : undefined), useWorkflows: () => [workflow], useWorkflowRuns: () => [], useCan: (s: string, a: string) => can(null, s, a), useReady: () => true, useSettings: () => ({}) },
     "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#ff8800" },

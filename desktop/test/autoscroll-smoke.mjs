@@ -28,6 +28,7 @@ let app;
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const bot = ws.bots[0];
 const chatId = randomUUID(), now = Date.now();
 const messages = [], runs = [];

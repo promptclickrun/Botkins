@@ -104,6 +104,9 @@ pub trait Adapter: Send + Sync {
     fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
         None
     }
+    /// Refuses while nothing that is said here may reach a provider. It has no usual answer, so that an adapter around
+    /// another one can't forget to ask it.
+    fn permit(&self) -> Result<()>;
     /// The Gemini key changed, so what depends on a connection to Gemini may be asked again.
     fn gemini_connection_changed(&self) {}
 }
@@ -111,7 +114,11 @@ pub trait Adapter: Send + Sync {
 /// An adapter with nothing in it.
 pub struct NoHelpers;
 
-impl Adapter for NoHelpers {}
+impl Adapter for NoHelpers {
+    fn permit(&self) -> Result<()> {
+        Ok(())
+    }
+}
 
 /// What `new` is given.
 pub struct Options {

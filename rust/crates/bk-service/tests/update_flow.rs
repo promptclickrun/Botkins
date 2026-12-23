@@ -372,8 +372,17 @@ fn a_program_starts_through_current_while_it_is_switched() {
         }
     });
     let mut said = std::collections::BTreeSet::new();
+    // macOS 15 can answer "invalid argument" for a path through a link in the very moment another link takes its name. Nothing
+    // was started then, and the next try starts: launchd tries again too. (An update restarts its service after the rename.)
+    let start = || {
+        let run = || std::process::Command::new(current.join("bin/botkins")).output();
+        match run() {
+            Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EINVAL) => run(),
+            started => started,
+        }
+    };
     for _ in 0..150 {
-        let out = std::process::Command::new(current.join("bin/botkins")).output().expect("it starts");
+        let out = start().expect("it starts");
         assert!(out.status.success(), "{out:?}");
         said.insert(String::from_utf8_lossy(&out.stdout).trim().to_owned());
     }

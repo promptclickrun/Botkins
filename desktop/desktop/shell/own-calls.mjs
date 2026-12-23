@@ -5,6 +5,7 @@
 // (`window.file`, `window.filePart`) and an app's page as `window.app`.
 //
 // Nothing of Electron is imported: the app passes in the parts a call uses (`ports`).
+import { createComputerAccess } from "../computer-access.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -105,6 +106,7 @@ export function appCache(host) {
  *                            showHud(), hideHud(delay), emoji() }.
  * @param ports.quick       the Quick Chat manager (desktop/quick-chat.mjs), and `quickField`.
  * @param ports.hold        the hold-to-dictate manager (desktop/hold-dictate.mjs), `systemSettings`: URL by kind.
+ * @param ports.systemPreferences  Electron's, and `notifies()`: whether the system shows notifications.
  * @param ports.broadcast   { quick(), hold() }: tell the pages the status.
  * @param ports.platform
  */
@@ -136,6 +138,19 @@ export function createOwnCalls(ports) {
     return { saved: true, path: filePath };
   }
 
+  // This computer's own permissions, whichever computer the window shows: the host answers what it
+  // needs for computer use and the Mac's tools, and the shell what only it can see.
+  const here = (op, id) => ports.callHost("computerAccess", [{ op, ...(id && { id }) }]);
+  const access = createComputerAccess({
+    platform,
+    computerUse: { status: () => here("status"), requestPermission: (id) => here("request", id) },
+    dictation: () => ({ status: () => ports.hold.status(), requestPermission: (kind) => ports.hold.requestPermission(kind), openPermissionSettings: (kind) => calls.holdDictateOpenPermissionSettings(kind) }),
+    mac: { available: async () => (await here("status")).mac === true, detect: { fullDisk: async () => (await here("status")).fullDisk === true }, grant: (id) => here("request", id) },
+    systemPreferences: ports.systemPreferences,
+    notifications: { supported: () => ports.notifies?.() === true, test: () => here("request", "notifications") },
+    openExternal: (url) => ports.shell.openExternal(url),
+  });
+
   const calls = {
     snapshot: () => windows.snapshot(),
     takeTeamJoin: () => links.takeTeamJoin(),
@@ -157,6 +172,8 @@ export function createOwnCalls(ports) {
     quickChatOpenInBotkins: (chatId) => {
       windows.openChatInMain(chatId);
     },
+    computerAccess: () => access.status(),
+    requestComputerAccess: (id) => access.request(id),
     holdDictateStatus: () => ports.hold.status(),
     holdDictateRequestPermission: async (kind) => {
       const result = await ports.hold.requestPermission(kind);

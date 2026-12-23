@@ -31,6 +31,7 @@ import { buildPushKeyDiagnostics, buildPushKeyEntries, collectPushPairings, hasP
 import { hostPushRecords, mergePushPrefs, planBotMuteUpdate, planPushPrefsUpdate, PUSH_DEFAULTS } from "./pushPrefs";
 import { routeForNotification } from "./pushRouting";
 import { hostOfId, idForHost, unscopeId } from "./unified";
+import { whenLaunchOpen } from "./launchGate";
 import { useApp } from "./store";
 import { useMemo } from "react";
 import { createRegistrar, widgetOnlyWake } from "./pushRegistrar";
@@ -624,12 +625,13 @@ function openFrom(response: import("expo-notifications").NotificationResponse | 
     if (typeof route === "object" && route.pathname === "/chat/[id]") openChat(route.params.id);
     else router.push(route as unknown as Href);
   };
-  if (useApp.getState().booted && useApp.getState().pairing) go();
+  const ready = () => void whenLaunchOpen().then(() => useApp.getState().pairing && go());
+  if (useApp.getState().booted) ready();
   else {
     const stop = useApp.subscribe((state) => {
       if (!state.booted) return;
       stop();
-      if (state.pairing) go();
+      ready();
     });
   }
 }

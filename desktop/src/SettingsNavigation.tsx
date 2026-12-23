@@ -17,7 +17,7 @@ const icons: Record<SectionId, LucideIcon> = {
   appearance: Palette, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
-  permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
+  permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
   advanced: SlidersHorizontal, harness: Cpu, running: Monitor, storage: HardDrive, node: Cpu, images: ImagePlus,
   experimental: FlaskConical, feedback: Bug, about: Info,
 };

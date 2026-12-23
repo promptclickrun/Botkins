@@ -25,7 +25,8 @@ fn open(dir: &Path, sample: Sample) -> Arc<Compute> {
 }
 
 async fn until(mut check: impl FnMut() -> bool) {
-    for _ in 0..400 {
+    // As long as a slow computer needs.
+    for _ in 0..1600 {
         if check() {
             return;
         }

@@ -9,7 +9,7 @@ use bk_core::{Args, Call, Caller};
 use common::world;
 
 const SIP_ON: &str = r#"{"version":"0.21.1","sip":"enabled","basic_features":true,"advanced_features":false}"#;
-const CALLS: [&str; 3] = ["macToolsStatus", "setMacTool", "grantMacTool"];
+const CALLS: [&str; 4] = ["computerAccess", "macToolsStatus", "setMacTool", "grantMacTool"];
 
 async fn call(world: &common::World, method: &str, args: Vec<Value>) -> Result<Value, String> {
     let call =

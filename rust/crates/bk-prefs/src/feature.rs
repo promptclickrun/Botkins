@@ -14,7 +14,7 @@ use std::{
 };
 
 use bk_base::{Json, JsonMut, Result, Value, js, json, now_ms, refuse, uuid};
-use bk_core::{Call, Event, Feature, Registry, Workspace, rules};
+use bk_core::{Call, Event, Feature, Registry, Workspace, ai_sharing, rules};
 use bk_state::State;
 use regex::Regex;
 
@@ -101,6 +101,9 @@ impl PrefsFeature {
             let migrate = patch.text("harness") == Some("omp") && self.choose_engine(state.settings_mut());
             (before, state.settings().clone(), migrate)
         };
+        if ai_sharing::denied(&after) && !ai_sharing::denied(&before) {
+            nb.ai_sharing_denied(ws);
+        }
         let changed = |key: &str| is(before.at(key), true) != is(after.at(key), true);
         if changed("computerUse") || changed("realtimeComputerUse") {
             nb.computer_use_changed(ws);

@@ -45,8 +45,8 @@ async function opened(start, root, scenario, pairing) {
   let back;
   try {
     back = await phone(host, undefined, pairing);
-    // What a start makes anew comes a moment later.
-    await new Promise((done) => setTimeout(done, 1500));
+    // What a start makes anew comes a moment later, on a busy computer a longer one.
+    await new Promise((done) => setTimeout(done, Number(process.env.SETTLE ?? 1500)));
     // What the phone reads when it opens each chat, and what the scenario asks for besides. With light
     // steps, as the apps ask: after a start the JavaScript host has a finished run's long tool texts
     // on disk only and says `more`, where the Rust host, which reads them back, sends them along.

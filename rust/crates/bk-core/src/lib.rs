@@ -8,6 +8,7 @@
 //! The state is held only for moments, and never across an `await`: functions that work on it take
 //! `&State` or `&mut State`, and whoever calls them from outside asks the workspace for it once.
 
+pub mod ai_sharing;
 mod asks;
 pub mod assets;
 mod caller;

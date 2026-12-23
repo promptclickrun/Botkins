@@ -7,8 +7,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use bk_base::{Json, Value, json};
-use bk_core::{Registry, Workspace};
+use bk_base::{Json, Value, json, refuse};
+use bk_core::{Call, Caller, Registry, Workspace};
 
 use crate::{
     device::DeviceLink,
@@ -103,6 +103,31 @@ pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) 
         move |call| {
             let (mac, released) = (mac.clone(), released.clone());
             async move { mac.set(&call.ws, call.args.at(0), call.args.at(1), move || released()).await }
+        }
+    });
+    // What this computer's own system lets the app do, for the shell (desktop/desktop/shell/own-calls.mjs), which adds what
+    // only it knows and answers the page's `computerAccess`. Looking asks the system for nothing.
+    registry.call("computerAccess", {
+        let mac = mac.clone();
+        move |call| {
+            let mac = mac.clone();
+            async move {
+                let own = |method: &str, args: Vec<Value>| {
+                    let call = Call { ws: call.ws.clone(), method: method.into(), args: args.into(), caller: Caller::local(), cancel: call.cancel.clone() };
+                    async move { call.ws.clone().call(call).await }
+                };
+                match (call.args.options(0).text("op"), call.args.options(0).text("id")) {
+                    (Some("status"), _) => {
+                        let computer_use = own("computerUseStatus", Vec::new()).await.map_or(Value::Null, |status| status.at("permissions").clone());
+                        let available = mac.available();
+                        Ok(json!({"permissions": computer_use, "mac": available, "fullDisk": available && mac.full_disk()}))
+                    }
+                    (Some("request"), Some(id @ ("accessibility" | "screenRecording"))) => own("requestComputerUsePermission", vec![json!(id)]).await,
+                    (Some("request"), Some("fullDisk")) => mac.grant(&call.ws, &json!("fullDisk")).await,
+                    (Some("request"), Some("notifications")) => own("testNotification", Vec::new()).await,
+                    _ => refuse!("This computer doesn't use that permission."),
+                }
+            }
         }
     });
     registry.call("grantMacTool", {

@@ -399,6 +399,8 @@ else {
       },
       quick: { status: () => quickChatManager.status(), apply: applyQuickChat },
       quickField: quickChatField,
+      systemPreferences,
+      notifies: () => Notification.isSupported(),
       hold: { status: () => holdDictateManager.status(), apply: applyHoldDictate, requestPermission: (kind) => holdDictateManager.requestPermission(kind), deliverTranscript: (text) => holdDictateManager.deliverTranscript(text), systemSettings: SYSTEM_SETTINGS_URLS },
       broadcast,
     });

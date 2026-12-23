@@ -29,6 +29,7 @@ const long = { timeout: 120000 };
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 const now = Date.now();
 const chatOf = (botId, title, extra = {}) => {
   const id = randomUUID();

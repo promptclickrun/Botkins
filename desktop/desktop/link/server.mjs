@@ -1,3 +1,4 @@
+import { AI_OFF_HERE } from "./ai-sharing.mjs";
 import { appendEvent, operation, policyState, recordChanges } from "./team-events.mjs";
 import { memberCanAccessTask } from "./task-roles.mjs";
 // The Botkins link: lets a paired phone use the desktop app over the local network or a tailnet.
@@ -375,7 +376,7 @@ export class LinkHost extends LinkHttp {
       },
     });
     // Speech through this computer's providers, for the app itself and for phones (voice.mjs).
-    this.voice = new Voice({ dir, protect, reveal, adapter: () => this.backend.voice, onChange: () => this.changed(), log: (line) => this.log(line), ...(fetch && { fetch }) });
+    this.voice = new Voice({ dir, protect, reveal, permit: () => { if (this.backend.aiSharing?.() === "deny") throw new Failure(AI_OFF_HERE); }, adapter: () => this.backend.voice, onChange: () => this.changed(), log: (line) => this.log(line), ...(fetch && { fetch }) });
     // Notifications for phones, and the tools bots can run on one (push.mjs, device.mjs).
     this.push = new Push({
       store: this.store,
@@ -2891,6 +2892,8 @@ export class LinkHost extends LinkHttp {
       if (args.length !== 1 || typeof args[0] !== "string") throw new Failure("That profile id is invalid.");
       return this.unbindProfile(principal, args[0]);
     }
+    // Each device asks its own person. What this computer was told is changed on it.
+    if (method === "setPreferences" && args[0] && typeof args[0] === "object" && Object.hasOwn(args[0], "aiSharing")) throw new Failure("Change AI sharing on that computer.");
     let forApp = args;
     // Only the phone running this voice session can caption its bot in this chat.
     if (method === "recordVoiceLine" && args[4] != null) {

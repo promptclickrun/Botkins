@@ -97,7 +97,7 @@ impl<F: DecisionFetch + Send + Sync + 'static> ModelDecisions<F> {
     /// Whether that provider has an endpoint a live computer task may use.
     pub(crate) fn has_endpoint(&self, provider: &str) -> bool {
         DECISION_PROVIDERS.contains(&provider)
-            && (self.inner.connection)(provider).is_some_and(|connection| decision_endpoint(provider, &connection).ok().flatten().is_some())
+            && self.inner.connection_of(provider).is_some_and(|connection| decision_endpoint(provider, &connection).ok().flatten().is_some())
     }
 
     /// Asks about something that is no routing (a step of computer use) and keeps the call as usage.
@@ -142,11 +142,16 @@ struct About {
 }
 
 impl<F: DecisionFetch + Send + Sync + 'static> Inner<F> {
+    /// How the provider is reached, unless this computer's person said that AI providers get nothing.
+    fn connection_of(&self, provider: &str) -> Option<Value> {
+        if self.ws.upgrade().is_some_and(|ws| ws.require_ai_sharing().is_err()) { None } else { (self.connection)(provider) }
+    }
+
     /// Asks the decision model and keeps the call as usage. Fails when the provider is not switched
     /// on, has no safe address, or on any failure of the call itself, with the key scrubbed.
     async fn ask(&self, chosen: &Chosen, state: &Value, questions: &Value, about: &About) -> Result<(Decided, Option<String>)> {
         let endpoint = {
-            let connection = (self.connection)(&chosen.provider).ok_or_else(unavailable)?;
+            let connection = self.connection_of(&chosen.provider).ok_or_else(unavailable)?;
             decision_endpoint(&chosen.provider, &connection)?.ok_or_else(unavailable)?
         };
         let ask = Ask { endpoint: &endpoint, model: &chosen.model, state, questions, timeout: self.timeout };

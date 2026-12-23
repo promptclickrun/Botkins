@@ -23,6 +23,9 @@ export const SHELL_CALLS = Object.freeze([
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  // This computer's own system permissions (desktop/computer-access.mjs).
+  "computerAccess",
+  "requestComputerAccess",
   "holdDictateStatus",
   "holdDictateRequestPermission",
   "holdDictateOpenPermissionSettings",

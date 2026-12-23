@@ -59,6 +59,7 @@ for (let i = 1; i <= 14; i++) {
 }
 editWorkspace(ws => {
   ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
   ws.chats.unshift({ id: chatId, botId: ws.bots[0].id, title: "Garden plan", time: now, established: false, messages });
   ws.runs.unshift(...runs);
 });

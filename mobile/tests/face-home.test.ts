@@ -57,7 +57,7 @@ function load(options: Options = {}) {
     "@/ui": { FaceViewport: ({ style, children }: { style: unknown; children: (handlers: object) => never }) => el("Viewport", { style }, children({ onScroll() {}, onContentSizeChange() {} })) },
     "./FaceFlight": { away: { value: 0 }, useFlight: () => null, useFlightReveal: (run: (id: string) => boolean) => useEffect(() => { reveals.add(run); return () => void reveals.delete(run); }, [run]) },
   });
-  const { default: FaceHome, fitName } = phoneModule("../src/features/face/FaceHome", {
+  const { default: FaceHome, fitName, nameUnder } = phoneModule("../src/features/face/FaceHome", {
     "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1,
     "expo-font": { useFonts: () => [options.font ?? true] },
     "expo-router": {
@@ -94,7 +94,7 @@ function load(options: Options = {}) {
     },
     "./tokens": { useMoreContrast: () => options.more ?? false },
   });
-  return { now, FaceHome, calls, focus, fitName, scrolled, fold: (next: WindowBox) => act(async () => useWindow.setState({ box: next })) };
+  return { now, FaceHome, calls, focus, fitName, nameUnder, scrolled, fold: (next: WindowBox) => act(async () => useWindow.setState({ box: next })) };
 }
 
 test("Face Home shows the team in order, in each bot's band, with one face and one state each", async (t) => {
@@ -384,4 +384,14 @@ test("names wait for Gabarito without keeping the system font, and the status ba
   // The kit's inks are dark, so dark clock and battery over the bands, in light and dark mode alike.
   // As the screen's own option: the navigator sets one on every screen, which wins over any other call.
   assert.deepEqual(after.root.root.findAllByType("Stack.Screen" as never).map((node) => node.props.options), [{ statusBarStyle: "dark" }]);
+});
+
+test("the first bot's name stays below the Menu button in the largest text", () => {
+  const { nameUnder } = load();
+  for (const [height, scale] of [[133, 2.35], [170, 1], [240, 3.1]] as const) {
+    const size = nameUnder(height, scale);
+    // From the foot: the state's line, then the name. The button takes the first 48 of the band.
+    assert.ok(size * 1.08 + 20 * Math.min(2, scale) <= height - 48, height + " at " + scale);
+  }
+  assert.equal(nameUnder(60, 3), 18, "a very short band keeps a name that can be read");
 });

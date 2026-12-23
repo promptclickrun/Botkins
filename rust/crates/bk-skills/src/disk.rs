@@ -246,7 +246,8 @@ fn two_paths(operation: &str, from: &Path, to: &Path, error: &io::Error) -> Erro
     Error::coded(first.code().unwrap_or("EIO").to_owned(), format!("{} -> '{}'", first.message(), to.display()))
 }
 
-/// What a failed removal says, as Node's `rmSync` words it: `EACCES, Permission denied: <path> '<path>'`.
+/// What a failed removal says, as Node's `rmSync` words it: `EACCES, Permission denied: '<path>'`. (Until Node.js 24.21 a
+/// Mac's had the path in it twice.)
 fn removal_error(path: &Path, error: &io::Error) -> Error {
     let (code, words) = match os::errno(error) {
         Some(1) => ("EPERM", "Operation not permitted"),
@@ -256,7 +257,7 @@ fn removal_error(path: &Path, error: &io::Error) -> Error {
         Some(39 | 66) => ("ENOTEMPTY", "Directory not empty"),
         _ => ("EIO", "Input/output error"),
     };
-    Error::coded(code, format!("{code}, {words}: {} '{}'", path.display(), path.display()))
+    Error::coded(code, format!("{code}, {words}: '{}'", path.display()))
 }
 
 /// `rmSync(path, { recursive: true, force: true })`: what is there goes; a link goes without what it points to.

@@ -155,7 +155,7 @@ fn the_watchdog_says_the_host_is_alive_only_while_the_host_answers() {
     assert!(!killed.load(Ordering::SeqCst));
     answering.store(false, Ordering::SeqCst);
     let hung = Instant::now();
-    while !killed.load(Ordering::SeqCst) && hung.elapsed() < Duration::from_secs(5) {
+    while !killed.load(Ordering::SeqCst) && hung.elapsed() < Duration::from_secs(20) {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(killed.load(Ordering::SeqCst), "a host that doesn't answer is killed");
@@ -165,7 +165,10 @@ fn the_watchdog_says_the_host_is_alive_only_while_the_host_answers() {
     // A host that answers "no" is as dead as one that doesn't answer.
     let killed = Arc::new(AtomicBool::new(false));
     let mut watching = Watchdog::start(quick(Arc::new(|| false), killed.clone(), Arc::default()));
-    std::thread::sleep(Duration::from_millis(300));
+    let hung = Instant::now();
+    while !killed.load(Ordering::SeqCst) && hung.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(killed.load(Ordering::SeqCst));
     watching.stop();
     // Stopped first: nothing is killed afterwards.

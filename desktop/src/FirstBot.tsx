@@ -63,7 +63,7 @@ export default function FirstBot({
 
   if (!agents)
     return (
-      <FirstRunFrame step={2} label="firstrun-title" busy other={other}>
+      <FirstRunFrame step={3} label="firstrun-title" busy other={other}>
         <p className="welcome-signed" role="status">
           <LoaderCircle size={15} className="spin" />
           Looking for your agents…
@@ -73,7 +73,7 @@ export default function FirstBot({
 
   if (form)
     return (
-      <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
+      <FirstRunFrame step={3} label="firstrun-title" stepRef={heading} other={other}>
         <div className="firstbot firstbot-card">
           {problem && (
             <div className="welcome-problem" role="alert">
@@ -151,7 +151,7 @@ export default function FirstBot({
     }
   }
   return (
-    <FirstRunFrame step={2} label="firstrun-title" stepRef={heading} other={other}>
+    <FirstRunFrame step={3} label="firstrun-title" stepRef={heading} other={other}>
       <div className="firstbot firstbot-card">
         {learning.node}
         <h3 className="firstbot-bring">Bring in your agents</h3>

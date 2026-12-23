@@ -24,6 +24,7 @@ const ws = JSON.parse(readFileSync(file, "utf8"));
 const now = Date.now();
 const team = [["gordie", "Gordie", "mallow", "Chief of staff"], ["glory", "Glory", "orbit", "Research"], ["alfie", "Alfie", "clover", "Reviewer"], ["warren", "Warren", "dune", "Finance"]];
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 ws.bots = team.map(([id, name, head, role]) => ({ id, name, role, instructions: "Help " + role.toLowerCase() + ".", face: "idle", look: { head, palette: "original" } }));
 const chat = (id, botId, title, messages, extra = {}) => ({ id, botId, title, time: now - 60_000, established: true, messages: messages.map(([role, text]) => ({ role, text, runId: "run-" + id })), ...extra });
 ws.chats = [

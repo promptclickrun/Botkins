@@ -79,6 +79,7 @@ fn bad_offer(sdp: &str) -> bool {
 impl Voice {
     /// Sets up one live voice session and returns what the caller needs to connect (see VOICE.md).
     pub async fn live(&self, request: LiveRequest) -> Result<Value> {
+        self.adapter.permit()?;
         let LiveRequest { provider, sdp, instructions, voice, tools, first_message, about, over } = request;
         // `over` is a bot's own live voice; a provider named by the caller comes first.
         let resolved = effective_live(&self.data().live, over.as_ref(), provider.as_ref());
@@ -220,6 +221,9 @@ impl Voice {
     ///   offer, then speaks the sample once connected via `say` and tears down via `stop`.
     pub async fn preview_live(&self, request: PreviewRequest) -> Result<Preview> {
         let PreviewRequest { provider, voice, text, sdp, id, say, stop, over } = request;
+        if !stop {
+            self.adapter.permit()?;
+        }
         let known_preview = |id: &Option<Value>| id.as_ref().and_then(Value::as_str).filter(|id| self.inner.lock().previews.contains(*id)).map(str::to_owned);
         if stop {
             if let Some(id) = known_preview(&id) {

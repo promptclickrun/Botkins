@@ -23,6 +23,7 @@ const ws = JSON.parse(readFileSync(file, "utf8"));
 const now = Date.now();
 const MIN = 60_000;
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 ws.bots = [["glory", "Glory", "orbit", "Research"], ["alfie", "Alfie", "clover", "Reviewer"], ["proof", "Proof", "wisp", "Editor"], ["chirp", "Chirp", "ripple", "Social"]]
   .map(([id, name, head, role]) => ({ id, name, role, instructions: "Help.", face: "idle", look: { head, palette: "original" } }));
 const bot = (id) => ({ kind: "bot", id, name: ws.bots.find((b) => b.id === id).name });

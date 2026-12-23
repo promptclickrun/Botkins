@@ -53,9 +53,11 @@ fn best(mut found: Vec<(String, Ipv4Addr)>) -> Vec<Value> {
     found.into_iter().map(|(interface, address)| json!({"address": address.to_string(), "kind": kind(address), "interface": interface})).collect()
 }
 
-/// The addresses to offer a phone, best first: `[{ address, kind, interface }]`.
+/// The addresses to offer a phone, best first: `[{ address, kind, interface }]`. An interface that
+/// carries nothing leads nowhere (a cable that is out, Docker's bridge with no container on it).
 pub fn reachable() -> Vec<Value> {
-    let found = get_if_addrs().unwrap_or_default().into_iter().filter_map(|interface| match interface.addr {
+    let running = get_if_addrs().unwrap_or_default().into_iter().filter(|interface| interface.is_oper_up());
+    let found = running.filter_map(|interface| match interface.addr {
         IfAddr::V4(address) => Some((interface.name, address.ip)),
         IfAddr::V6(_) => None,
     });

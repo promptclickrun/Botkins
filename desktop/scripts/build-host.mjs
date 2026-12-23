@@ -14,12 +14,14 @@
 // staged as they are, and nothing is built. "{triple}" in it stands for Rust's name of the target, for
 // a release that packages several: BOTKINS_HOST_BIN=/built/{triple}/release/botkins-host
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RUST = join(here, "..", "..", "rust");
+/** The version that the packages are made for. */
+const { version: VERSION } = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"));
 /** Where the built program waits for the package. */
 export const STAGED = join(here, "..", "build", "host");
 
@@ -87,10 +89,13 @@ export function buildHost({ platform = process.platform, arch = process.arch, ru
  * Puts the host and the programs beside it in a folder. Takes BOTKINS_HOST_BIN, else builds them.
  * @returns the path of the staged host program.
  */
-export function stageHost({ platform = process.platform, arch = process.arch, destDir = STAGED, env = process.env, build = buildHost, log = console.log } = {}) {
+export function stageHost({ platform = process.platform, arch = process.arch, destDir = STAGED, env = process.env, build = buildHost, version = VERSION, log = console.log } = {}) {
   const source = env.BOTKINS_HOST_BIN?.replaceAll("{triple}", tripleFor(platform, arch)) || build({ platform, arch, log });
   const programs = [[source, programName(platform)], ...Object.keys(beside(platform)).map((name) => [join(dirname(source), named(name, platform)), named(name, platform)])];
   for (const [from] of programs) if (!existsSync(from)) throw new Error(`A program of the Botkins host is missing: ${from}`);
+  // The host and its command line have the version of desktop/package.json built in. Programs that
+  // were built before the version was changed would call themselves the old one, and be updated for ever.
+  for (const [from, name] of programs) if (!name.startsWith("bk-exec") && !readFileSync(from).includes(version)) throw new Error(`${from} was not built as version ${version}. Build it again.`);
   mkdirSync(destDir, { recursive: true });
   for (const [from, name] of programs) {
     copyFileSync(from, join(destDir, name));

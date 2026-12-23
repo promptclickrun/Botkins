@@ -86,6 +86,9 @@ export const HERE = new Set([
   "quickChatStatus",
   "quickChatHide",
   "quickChatOpenInBotkins",
+  // This computer's own system permissions (desktop/computer-access.mjs).
+  "computerAccess",
+  "requestComputerAccess",
   "holdDictateStatus",
   "holdDictateRequestPermission",
   "holdDictateOpenPermissionSettings",
@@ -190,7 +193,7 @@ const LINK_NAMES = {
 /** The desktop calls above, for a test that checks each maps to a call the host's link answers. */
 export const REMOTE_LINK_NAMES = LINK_NAMES;
 /** Settings that belong only to this local computer, never synced to or from another host. */
-const OWN_SETTINGS = ["background", "onboarded", "quickChat", "holdDictate"];
+const OWN_SETTINGS = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate"];
 /** Settings synced across devices: written to both the active host and local workspace when connected remotely. */
 export const SYNCED_SETTINGS = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 
@@ -220,6 +223,8 @@ export function windowPreferences(parts, own) {
   const local = own ?? {};
   const settings = { ...parts?.settings };
   for (const key of OWN_SETTINGS) if (local[key] !== undefined) settings[key] = local[key];
+  // The person's own choice in this window: another computer's never stands in for a missing one.
+  if (local.aiSharing === undefined) delete settings.aiSharing;
   for (const key of SYNCED_SETTINGS) {
     if (local[key] === undefined) continue;
     if (settings[key] === undefined) settings[key] = local[key];

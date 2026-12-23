@@ -84,7 +84,7 @@ jobs:
       - name: Record the JavaScript host's answers on this system
         if: runner.os != 'Windows'
         run: |
-          ls crates/*/tests/generate.mjs | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node tests/generate.mjs) > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
+          ls crates/*/tests/generate*.mjs | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
           git status --short | wc -l
       - name: Build
         run: cargo build --workspace --locked ${{ matrix.without }}

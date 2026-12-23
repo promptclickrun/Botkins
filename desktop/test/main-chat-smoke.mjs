@@ -30,7 +30,7 @@ async function openApp(unified) {
     const main = { id: "own-main", botId: bot.id, main: true, title: "Main chat", time: 1,
       messages: [{ role: "assistant", text: "In Main", time: 1 }] };
     const state = window.fixture = {
-      settings: { ...settings, onboarded: true }, bots: [bot, { id: "two", name: "Fern", role: "Editor" }],
+      settings: { ...settings, onboarded: true, aiSharing: "allow" }, bots: [bot, { id: "two", name: "Fern", role: "Editor" }],
       chats: [{ ...main, main: false, id: "recent", time: 20, title: "Other chat", messages: [{ role: "assistant", text: "Not Main", time: 20 }] }, main],
       requests: [], sections: [], runs: [], streams: {}, intents: {}, panels: [], projects: [], tasks: [], skills: [],
       remote: { using: null, hosts: [], selection: 1 },

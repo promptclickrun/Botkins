@@ -340,6 +340,9 @@ impl Adapter for GeminiWatch {
     fn local_models(&self) -> Option<Arc<dyn LocalModels>> {
         self.inner.local_models()
     }
+    fn permit(&self) -> Result<()> {
+        self.inner.permit()
+    }
     fn gemini_connection_changed(&self) {
         self.inner.gemini_connection_changed();
         let Some((computer, plans)) = self.told.get() else { return };

@@ -8,7 +8,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse, uuid};
-use bk_core::{Event, Mentioned, OWNER, QUEUES, Sender, Sent, Workspace, queued, rules};
+use bk_core::{Event, Mentioned, OWNER, QUEUES, Sender, Sent, Workspace, ai_sharing, queued, rules};
 use bk_state::{Chat, Message, Run, State};
 use regex::Regex;
 
@@ -160,6 +160,7 @@ impl TurnEngine {
     /// Sends a message now, or refuses when the chat works.
     pub(crate) fn send_with(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, text: &str, options: Map, inside: Inside) -> Result<Sent> {
         ws.open_for_work()?;
+        ws.require_ai_sharing()?;
         let prompt = options::message_text(text, if options.truthy("taskId") { options::TASK_CHARS } else { options::MESSAGE_CHARS })?;
         let commanded = {
             let state = ws.read();
@@ -183,6 +184,7 @@ impl TurnEngine {
     /// Puts a message in its chat and begins the turn that answers it, all in the change the caller
     /// has under way. It refuses before anything of the turn is written.
     fn publish(&self, ws: &Arc<Workspace>, state: &mut State, id: &str, prompt: &str, options: &Map, inside: Inside) -> Result<Begun> {
+        ai_sharing::permit(state.settings())?;
         let sender = Sender::of(options);
         let agent_sent = sender.agent().cloned();
         let by_guest = from_a_guest(&sender);

@@ -659,7 +659,7 @@ mod tests {
             json!([])
         }
         fn settings(&self) -> Value {
-            json!({})
+            json!({"aiSharing": "allow"})
         }
         fn server_id(&self) -> Option<String> {
             None

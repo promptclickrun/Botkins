@@ -10,9 +10,11 @@ use common::world::{World, write_program};
 use serde_json::{Value, json};
 
 /// A runtime of this version: it answers `--version`, then speaks the framed protocol. It notes how it was started.
+/// (In bash: the plain shell of a Debian can't read a number of characters.)
 fn standin(version: &str, more: &str) -> String {
     format!(
-        r#"if [ "$1" = "--version" ]; then echo "GitHub Copilot CLI {version}."; exit 0; fi
+        r#"#!/bin/bash
+if [ "$1" = "--version" ]; then echo "GitHub Copilot CLI {version}."; exit 0; fi
 echo "$@" > "$0.args"
 echo "${{COPILOT_SDK_AUTH_TOKEN:-none}}" > "$0.token"
 reply() {{ local out="$1"; printf 'Content-Length: %s\r\n\r\n%s' "${{#out}}" "$out"; }}
@@ -39,6 +41,7 @@ done"#
     )
 }
 
+/// (The stand-ins say versions far ahead of the real ones: the computer that runs the tests may have GitHub's own.)
 fn target() -> String {
     let os = if cfg!(target_os = "macos") { "darwin" } else { "linux" };
     format!("{os}-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" })
@@ -83,10 +86,10 @@ fn noted(program: &Path, what: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fresh_install_needs_no_copilot_command() {
     let app = tempfile::tempdir().expect("a folder");
-    let world = world(packages(app.path(), "1.0.5"));
+    let world = world(packages(app.path(), "91.0.5"));
     let row = row(&world).await;
     assert_eq!(row["installed"], true, "{row}");
-    assert_eq!((row["connected"].as_bool(), row["version"].as_str(), row["signIn"].as_str()), (Some(false), Some("1.0.5"), Some("browser")));
+    assert_eq!((row["connected"].as_bool(), row["version"].as_str(), row["signIn"].as_str()), (Some(false), Some("91.0.5"), Some("browser")));
     assert_eq!(row["message"], "Sign in with a GitHub account that has Copilot access.");
     let update = &row["cliUpdate"];
     assert_eq!(
@@ -107,7 +110,7 @@ async fn a_fresh_install_needs_no_copilot_command() {
 async fn models_leave_auto_out_and_recommend_the_newest_sonnet() {
     let app = tempfile::tempdir().expect("a folder");
     let signed_in = "    *'\"method\":\"auth.getStatus\"'*) result '{\"isAuthenticated\":true,\"login\":\"octocat\",\"authType\":\"user\"}';;\n";
-    let world = world(packages_answering(app.path(), "1.0.5", signed_in));
+    let world = world(packages_answering(app.path(), "91.0.5", signed_in));
     assert_eq!(row(&world).await["connected"], true);
     let models = world.plans.models(true, None).await.expect("models");
     let ids: Vec<&str> = models.iter().filter(|model| model["provider"] == "copilot").filter_map(|model| model["id"].as_str()).collect();
@@ -119,19 +122,19 @@ async fn models_leave_auto_out_and_recommend_the_newest_sonnet() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_newer_copy_of_the_persons_own_is_used_and_an_older_one_is_not() {
     let app = tempfile::tempdir().expect("a folder");
-    let world = world(packages(app.path(), "1.0.5"));
-    world.program("copilot", &standin("1.0.4", ""));
-    assert_eq!(row(&world).await["version"], "1.0.5", "an old copy never replaces the shipped one");
+    let world = world(packages(app.path(), "91.0.5"));
+    world.program("copilot", &standin("91.0.4", ""));
+    assert_eq!(row(&world).await["version"], "91.0.5", "an old copy never replaces the shipped one");
 
     let app = tempfile::tempdir().expect("a folder");
-    let world = self::world(packages(app.path(), "1.0.5"));
-    let own = world.program("copilot", &standin("1.0.9", ""));
+    let world = self::world(packages(app.path(), "91.0.5"));
+    let own = world.program("copilot", &standin("91.0.9", ""));
     let row = row(&world).await;
-    assert_eq!(row["version"], "1.0.9", "{row}");
+    assert_eq!(row["version"], "91.0.9", "{row}");
     let runtime = &row["cliUpdate"]["runtime"];
     assert_eq!(
         (runtime["source"].as_str(), runtime["installedVersion"].as_str(), runtime["channel"].as_str()),
-        (Some("system"), Some("1.0.9"), Some("stable")),
+        (Some("system"), Some("91.0.9"), Some("stable")),
         "{row}"
     );
     assert!(!noted(&own, "args").is_empty());
@@ -143,11 +146,11 @@ async fn a_newer_copy_of_the_persons_own_is_used_and_an_older_one_is_not() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_that_does_not_start_as_it_said_gives_way_to_the_shipped_one() {
     let app = tempfile::tempdir().expect("a folder");
-    let world = world(packages(app.path(), "1.0.5"));
-    // It says 1.0.9 on the command line and 1.0.8 once it runs.
-    world.program("copilot", &standin("1.0.9", "    *'\"method\":\"status.get\"'*) result '{\"version\":\"1.0.8\"}';;\n"));
+    let world = world(packages(app.path(), "91.0.5"));
+    // It says 91.0.9 on the command line and 91.0.8 once it runs.
+    world.program("copilot", &standin("91.0.9", "    *'\"method\":\"status.get\"'*) result '{\"version\":\"91.0.8\"}';;\n"));
     let row = row(&world).await;
-    assert_eq!(row["version"], "1.0.5", "{row}");
+    assert_eq!(row["version"], "91.0.5", "{row}");
     let runtime = &row["cliUpdate"]["runtime"];
     assert_eq!(runtime["source"], "bundled", "{row}");
     assert_eq!(runtime["fallbackReason"], "Botkins couldn't start or verify the selected Copilot runtime.");
@@ -156,7 +159,7 @@ async fn a_copy_that_does_not_start_as_it_said_gives_way_to_the_shipped_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pasted_token_and_a_trial_change_how_it_signs_in() {
     let app = tempfile::tempdir().expect("a folder");
-    let world = world(packages(app.path(), "1.0.5"));
+    let world = world(packages(app.path(), "91.0.5"));
     world.safe.kept.lock().insert("terminal-provider-copilot".into(), "gho_standin".into());
     row(&world).await;
     let program = shipped_program(app.path());
@@ -164,7 +167,7 @@ async fn a_pasted_token_and_a_trial_change_how_it_signs_in() {
     assert_eq!(noted(&program, "token"), "gho_standin");
 
     let app = tempfile::tempdir().expect("a folder");
-    let shipped = packages(app.path(), "1.0.5");
+    let shipped = packages(app.path(), "91.0.5");
     let world = World::with(&["copilot"], |config| {
         config.copilot_shipped = Some(shipped);
         config.trial = true;
@@ -176,10 +179,10 @@ async fn a_pasted_token_and_a_trial_change_how_it_signs_in() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shipped_program_that_may_not_be_run_is_copied_into_botkins_own_folder() {
     let app = tempfile::tempdir().expect("a folder");
-    let shipped = packages(app.path(), "1.0.5");
+    let shipped = packages(app.path(), "91.0.5");
     std::fs::set_permissions(shipped_program(app.path()), std::fs::Permissions::from_mode(0o644)).expect("its permissions");
     let world = world(shipped);
-    assert_eq!(row(&world).await["version"], "1.0.5");
+    assert_eq!(row(&world).await["version"], "91.0.5");
     let target = target();
     let copy = world.dir.path().join(format!("data/copilot/runtime/2.0.11-{target}/prebuilds/{target}/copilot-runtime"));
     assert!(!noted(&copy, "args").is_empty(), "{}", copy.display());

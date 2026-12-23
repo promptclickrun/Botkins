@@ -346,6 +346,7 @@ impl ImageMaker {
 
     /// Runs the chosen provider: each picture checked to be one under the cap. Fails with plain words.
     pub async fn produce(&self, ws: &Workspace, making: Making) -> std::result::Result<Produced, ImageError> {
+        ws.require_ai_sharing().map_err(|off| ImageError::say(Kind::Setup, off.message()))?;
         let settings = self.settings(ws);
         let Some(id) = settings.provider.clone() else { return Err(ImageError::say(Kind::Setup, NOT_SET_UP)) };
         let Some(spec) = provider_of(&id) else { return Err(ImageError::say(Kind::Setup, NOT_SET_UP)) };

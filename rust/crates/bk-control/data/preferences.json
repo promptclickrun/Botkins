@@ -93,6 +93,14 @@
    "type": "boolean",
    "about": "Show the bot's thinking; off hides it in each window where nobody picked Thinking in Settings › Chat"
   },
+  "aiSharing": {
+   "type": "choice",
+   "values": [
+    "allow",
+    "deny"
+   ],
+   "about": "Whether AI providers may receive messages, files, tool results, voice and a shared screen from this computer. deny stops every bot here"
+  },
   "onboarded": {
    "type": "boolean",
    "about": "The welcome is done"

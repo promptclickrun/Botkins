@@ -40,6 +40,8 @@ import "./face/face.css";
 import { inboxSession } from "./inboxView";
 import type { PaletteItem, PaletteSource } from "./shared/commandPalette";
 import { PLACES, placeLabel, SEARCH_ACTIONS, type Place } from "./places";
+import AIConsent, { AIOffLine } from "./AIConsent";
+import { AccessStep } from "./DeviceAccess";
 import DraftComposer from "./DraftComposer";
 import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
@@ -415,6 +417,8 @@ function App() {
   // The model providers, shared with the pickers and Settings (src/providers.ts); asked again when they change.
   const { providers } = useProviders();
   const [error, setError] = useState("");
+  /** The first run's provider is connected: this computer's access is next (src/DeviceAccess.tsx). */
+  const [accessStep, setAccessStep] = useState(false);
   /** An onboarded person chose Not now on the signed-out welcome; lasts until the app restarts. */
   const [later, setLater] = useState(false);
   /**
@@ -974,6 +978,8 @@ function App() {
     }
     const prompt = rawPrompt || (fileCount === 1 ? "See the attached file." : fileCount > 1 ? "See the attached files." : draftMentions[key]?.length ? RECORDS_ONLY_TEXT : "");
     if (!prompt || prompt === "/" || sending) return;
+    // Off: the draft stays, with the line over it. The window's own commands still work.
+    if (state?.settings.aiSharing !== "allow" && !/^\/(?:config|settings|theme|login|agents?|resume|new|clear|copy)(?:\s|$)/i.test(prompt)) return;
     setSending(true);
     try {
       const parts = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(prompt);
@@ -1163,6 +1169,8 @@ function App() {
       : undefined;
     const chatTeammates = !isGroupChat && !projectChat ? teammatesForBot(state!.bots, target.id, state!.settings.teamwork) : undefined;
     return (
+      <>
+      {state!.settings.aiSharing !== "allow" && <AIOffLine review={() => settings("Device access")} />}
       <DraftComposer
         key={key}
         drafts={drafts}
@@ -1208,6 +1216,7 @@ function App() {
         people={chatPeople.length ? chatPeople : undefined}
         onTyping={canTyping ? (active) => void api["link.chat.typing"](key, active).catch(() => {}) : undefined}
       />
+      </>
     );
   }
   // The welcome shows on first launch and whenever no model provider that is on is connected. A workspace
@@ -1287,9 +1296,12 @@ function App() {
   const firstRunHere = useRef(false);
   if (firstRun) firstRunHere.current = true;
   if (!state) return <main>{error ? error : <LoadingGrid launch delay={0} label="Opening Botkins" caption="Opening Botkins…" />}</main>;
+  // Before anything else, once: may AI providers receive what this person shares? What the launch was for
+  // (a notification, a link) is already set behind it and shows as soon as it is answered.
+  if (!state.settings.aiSharing) return <AIConsent />;
   if (migrationPrompt.open && !firstRunHere.current) return <ProfileMigrationPrompt state={state} onDismiss={migrationPrompt.dismiss} />;
-  // The first run is three steps on one screen (src/FirstRun.tsx): a model provider, the first bot,
-  // then its chat. The other ways to use Botkins here are links at its foot, open until the
+  // The first run is four steps on one screen (src/FirstRun.tsx): a model provider, this computer's
+  // access, the first bot, then Home. The other ways to use Botkins here are links at its foot, open until the
   // workspace has a bot.
   const noBots = !state.bots.length && !isNodeHost && !state.remote?.using && !memberTeam(state);
   const setting = firstRun || noBots;
@@ -1307,11 +1319,12 @@ function App() {
         }}
       />
     );
+  if (firstRun && accessStep) return <AccessStep finish={() => api.setPreferences({ onboarded: true })} other={setSetupPath} />;
   if (welcome)
     return (
       <Welcome
         onboarded={onboarded}
-        finish={() => api.setPreferences({ onboarded: true })}
+        finish={async () => (firstRun ? setAccessStep(true) : void (await api.setPreferences({ onboarded: true })))}
         later={onboarded ? () => setLater(true) : undefined}
         other={firstRun ? setSetupPath : undefined}
         extra={firstRun ? <ProfileSetupInline state={state} /> : undefined}

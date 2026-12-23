@@ -74,7 +74,7 @@ export async function runCredentials(Credentials, sealer, scenario) {
   mkdirSync(tools);
   const ids = new Ids();
   const clock = { now: TIME };
-  const make = () => new Credentials({ dir, searchPath: [tools], now: () => clock.now, platform: scenario.platform, ...(scenario.wrap && { protect: (text) => sealer.wrap(text), reveal: (text) => sealer.unwrap(text) }) });
+  const make = () => new Credentials({ dir, searchPath: [tools], now: () => clock.now, platform: scenario.platform ?? "darwin", ...(scenario.wrap && { protect: (text) => sealer.wrap(text), reveal: (text) => sealer.unwrap(text) }) });
   let credentials = make();
   for (const [name, script] of Object.entries(scenario.tools ?? {})) writeFileSync(join(tools, name), script, { mode: 0o755 });
   const results = [];

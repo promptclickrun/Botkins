@@ -873,6 +873,9 @@ pub fn change_settings(settings: &Value, patch: &Value, author: Option<&RuleAuth
             }
             "appearance" => next.put("appearance", appearance_change(settings, value)?),
             "foldTools" => next.put(&key, boolean(value, "Choose a folding preference")?),
+            // It has no default: missing means nobody was asked in this computer's window.
+            "aiSharing" if matches!(value.as_str(), Some("allow" | "deny")) => next.put(&key, value.clone()),
+            "aiSharing" => refuse!("Choose allow or deny for AI sharing"),
             "showThinking" => next.put(&key, boolean(value, "Choose whether to show thinking")?),
             "foldThinking" => next.put(&key, boolean(value, "Choose a thinking display preference")?),
             "showUpdates" => next.put(&key, boolean(value, "Choose whether to show updates")?),

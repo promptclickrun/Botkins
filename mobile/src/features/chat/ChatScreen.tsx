@@ -55,7 +55,8 @@ import { StopExternalTask } from "@/features/work/StopExternalTask";
 import { parseScopedId } from "@/state/unified";
 import { ScreenHelp, useScreenAction } from './ScreenHelp';
 import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
-import { authorizeAI } from '@/state/aiChoice';
+import { aiAllowed, authorizeAI } from '@/state/aiChoice';
+import { AIOffLine } from '@/features/consent/AIOffLine';
 import { detectClientTimeZone } from "@/state/timezones";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
@@ -1128,9 +1129,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       }
       return visualTurn(screen,value.trim()).then(()=>{clearSentDraft(true);return true;},error=>{showToast(error?.message || 'The screen is unavailable.','error');return false;});
     }
-    if (planHost && choice && !useApp.getState().hostedDemo) {
-      return authorizeAI(planHost,[choice.provider??info?.provider,choice.model,choice.source].filter(Boolean).join(' / '),'chat')
-        .then(ok=>ok && sendNormal(value,options,fromComposer,mentions));
+    // Off: the draft stays, and the line over the composer has the way to the choice. Clearing the context sends nothing.
+    const clears = fromComposer && !!chat?.main && /^\/(?:new|clear)$/i.test(value.trim());
+    if (!aiAllowed() && !clears && !useApp.getState().hostedDemo) {
+      return authorizeAI().then(ok=>ok && sendNormal(value,options,fromComposer,mentions));
     }
     return sendNormal(value,options,fromComposer,mentions);
   };
@@ -1816,6 +1818,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
                 working && <View style={{ paddingHorizontal: space.md }}><Button title="Stop request" variant="secondary" onPress={() => void attempt(api.stop(chatId))} /></View>
               ) : canChat ? (
                 <View onTouchStartCapture={outsideTap.cancel} hitSlop={{ bottom: 12 }} style={{ paddingHorizontal: space.md, gap: space.sm, width: "100%", maxWidth: MEASURE + 2 * space.md, alignSelf: "center" }}>
+                  <AIOffLine />
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   {!docked && planHost && screenAction?.sharing && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
                   <VoiceDock chatId={chatId} hero={hero} active={focused} visible={chatVisible} screenAction={screenAction} />

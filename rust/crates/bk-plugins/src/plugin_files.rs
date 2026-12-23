@@ -281,6 +281,8 @@ pub fn read_local_files(root: &Path, refuse_git: bool) -> Result<LocalFiles> {
             .map_err(|error| fs_error("scandir", current, &error))?
             .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
             .collect();
+        // Node.js lists a folder by the names' bytes: two names that read alike keep that order below.
+        names.sort();
         names.sort_by(|a, b| locale_compare(&a.to_string_lossy(), &b.to_string_lossy()));
         for name in names {
             let name = name.to_string_lossy().into_owned();

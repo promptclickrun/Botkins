@@ -32,6 +32,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   github: ["Connection", "Events", "Last delivery", "Default bot", "Extra allowlist (optional)", "Send your gh token to the relay"],
   mcp: ["Background sync"],
   access: ["Built-in browser", "Computer use", "All bots can use every project"],
+  device: ["AI sharing", "Accessibility", "Screen Recording", "Microphone", "Full Disk Access"],
   computers: ["Version", "Last update", "Install updates automatically", "Updates", "Pair a new device"],
   this: ["Computer in use", "Switch computer", "All computers"],
   phone: ["Let a phone connect", "Use away from home", "Screen"],

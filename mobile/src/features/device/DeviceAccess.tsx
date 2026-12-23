@@ -1,8 +1,10 @@
-// Tools › Device access: what bots may use on this phone, source by source, and what they used.
+// Settings › Device access: what bots may use on this phone, source by source, and what they used.
+import { type Href, router } from "expo-router";
 import { ExternalLink, Laptop, Mail, MessageCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, Platform, View } from "react-native";
 import type { Access } from "@/device/access";
+import { useAIChoice } from "@/state/aiChoice";
 import { AgentLimits } from "./AgentLimits";
 import { APPLE_ACCESS, HOME_V2, isAppleSource, levelsOf, SOURCE_NAMES, SOURCES, toolLabel, toolOf } from "@/device/tools";
 import { homeAccess, homeV2Available } from "@/device/home";
@@ -267,6 +269,7 @@ export default function DeviceAccess() {
     void look();
   }, [sources, look]);
 
+  const sharing = useAIChoice((state) => state.status === "allow");
   const old = meta && !meta.capabilities?.includes("device-v1");
   const alarms = useHostCapability(ALARM_CAPABILITY);
   const messages = useHostCapability("device-messages-v1");
@@ -286,6 +289,9 @@ export default function DeviceAccess() {
         </T>
       )}
       {!member && meta && !old && !alarms && <T variant="footnote" color="muted">Update Botkins on your computer to use alarms.</T>}
+      <Group>
+        <Row title="AI sharing" subtitle="What AI providers can receive from this phone" value={sharing ? "Allowed" : "Off"} chevron onPress={() => router.push("/ai-sharing" as Href)} />
+      </Group>
       {PHONE_SOURCES.filter(source => {
         if (source === "homekit") return !member && policy && home && homeAvailable;
         if (source === "reminders") return !member && policy && reminders && remindersAvailable();

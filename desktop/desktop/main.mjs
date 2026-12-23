@@ -9,6 +9,7 @@ import {
   screen,
   ShareMenu,
   shell,
+  Notification,
   systemPreferences,
   Tray,
   nativeImage,
@@ -25,6 +26,8 @@ import { exportPdf } from "./pdf-export.mjs";
 import { ArtifactMedia } from "./artifact-media.mjs";
 import { downloadedFaces } from "./downloaded-faces.mjs";
 import { renderGeneratedFace } from "./avatar-studio.mjs";
+import { AI_OFF_ERROR, carriesToAI } from "./link/ai-sharing.mjs";
+import { createComputerAccess } from "./computer-access.mjs";
 import { HERE, RemoteHosts, SYNCED_SETTINGS, splitPreferences, syncRemotePreferences, windowPreferences } from "./remotehosts.mjs";
 import { remoteWindow } from "./remote-window.mjs";
 import { askable, eachHost, fleetHosts, LOCAL_FLEET_ID, updateTargets } from "./fleet.mjs";
@@ -93,6 +96,7 @@ let win,
   quickChatWin,
   dictationWin,
   quickChatManager,
+  computerAccess,
   holdDictateManager,
   dictationHideTimer = null,
   pendingHoldEvents = [],
@@ -1348,6 +1352,8 @@ else
       quickChatOpenInBotkins: (chatId) => {
         openChatInMainWindow(chatId);
       },
+      computerAccess: () => computerAccess.status(),
+      requestComputerAccess: (id) => computerAccess.request(id),
       holdDictateStatus: () => holdDictateManager.status(),
       holdDictateRequestPermission: async (kind) => {
         const res = await holdDictateManager.requestPermission(kind);
@@ -1653,6 +1659,15 @@ else
       platform: process.platform,
       onTrigger: toggleQuickChat,
     });
+    computerAccess = createComputerAccess({
+      platform: process.platform,
+      computerUse: workspace.computerUse,
+      dictation: () => holdDictateManager,
+      mac: workspace.mac,
+      systemPreferences,
+      notifications: { supported: () => Notification.isSupported(), test: () => runtime.handlers.testNotification() },
+      openExternal: (url) => shell.openExternal(url),
+    });
     holdDictateManager = createHoldDictateManager({
       platform: process.platform,
       systemPreferences,
@@ -1700,6 +1715,9 @@ else
         if (!isMainSender && !isQuickChatSender && !isDictationSender)
           throw new Error("Unknown window");
         if (!isMainSender && (WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name))) throw new Error("Open Wallet in the main window.");
+        // Nothing a person writes, says or shares here leaves for an AI provider, on this computer or
+        // another, before they allowed it in this window (src/AIConsent.tsx).
+        if (workspace.state.settings.aiSharing !== "allow" && carriesToAI(name, args)) throw new Error(AI_OFF_ERROR);
         // While another computer is in use, the window's calls go there. Calls about this window
         // itself stay here; synced settings update both local and remote hosts.
         const here = await remoteHere.call(name, args, settingsHost);

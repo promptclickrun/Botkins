@@ -117,8 +117,23 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
     await box.press("Enter");
   };
 
-  // ── the first start: a model, a bot, and a message typed in the window ──────────────────────
+  // ── the first start asks whether AI providers may receive anything, before anything else ─────
   let page = await launch();
+  await page.getByRole("heading", { name: "Allow AI sharing in Botkins?" }).waitFor({ timeout: 60000 });
+  await picture(page, "ai-sharing");
+  const refusal = (name, ...args) => page.evaluate(([name, args]) => window.botkins[name](...args).then(() => "done", (error) => error.message), [name, args]);
+  for (const call of [["send", "chat", "Hello."], ["transcribe", "AAAA", "wav"], ["runRoutine", "routine"]]) assert.match(await refusal(...call), /AI sharing is off\. Turn it on in Settings › Device access\./, call[0]);
+  assert.equal(model.asked.length, 0, "nothing left this computer");
+  // What the system lets the app do is looked at without asking it for anything.
+  const access = await page.evaluate(() => window.botkins.computerAccess());
+  const known = { darwin: ["accessibility", "screenRecording", "microphone", "notifications", "fullDisk"], win32: ["microphone", "notifications"], linux: ["notifications"] }[process.platform];
+  assert.ok(access.every((row) => known.includes(row.id) && ["granted", "ask", "denied", "unknown"].includes(row.state)), JSON.stringify(access));
+  if (process.platform === "darwin") assert.deepEqual(access.map((row) => row.id), known);
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByRole("heading", { name: "Allow AI sharing in Botkins?" }).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(async () => (await window.botkins.snapshot()).settings.aiSharing), "allow");
+
+  // ── a model, a bot, and a message typed in the window ───────────────────────────────────────
   await page.evaluate(async ([baseUrl, model]) => {
     const { botkins } = window;
     await botkins.providerConfigure("openai-api", { baseUrl, api: "completions", models: [{ id: model, contextWindow: 200000, maxOutput: 8192 }] });

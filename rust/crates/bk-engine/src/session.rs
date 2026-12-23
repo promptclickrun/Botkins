@@ -216,6 +216,8 @@ impl TurnEngine {
         if turn.sender.guest().is_some() {
             return Err(bk_base::Error::new(NO_SESSION_FOR_GUESTS).into());
         }
+        // Asked before any conversation opens with a provider, whatever wanted it.
+        ws.require_ai_sharing()?;
         let holder = opening.holder.clone();
         let bot_id = opening.bot.as_str();
         let run_id = opening.speaks.then_some(turn.run_id.as_str());

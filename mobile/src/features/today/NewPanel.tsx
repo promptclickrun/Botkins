@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { MessageEditor } from "@/features/chat/MessageEditor";
 import { openChat } from "@/features/chat/navigate";
 import { useBots, useCan } from "@/state/hooks";
+import { requireAI } from "@/state/aiPermit";
 import { api, attempt } from "@/state/link";
 import { EmptyState, Label, Sheet, space, T } from "@/ui";
 import { BotChips } from "@/features/work/bits";
@@ -31,7 +32,7 @@ function CreatePanel() {
   const ask = async () => {
     if (!ready || !bot) return;
     setAsking(true);
-    const id = await attempt(api.createChat(bot));
+    const id = await attempt(requireAI().then(() => api.createChat(bot)));
     // The chat opens even if the message failed, so the person sees what happened there.
     if (id) await attempt(api.send(id, "/today-panel " + text));
     setAsking(false);

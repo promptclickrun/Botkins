@@ -71,7 +71,7 @@ await seed.stop();
 const workspaceFile = join(dir, "data", "workspace.json");
 const workspace = JSON.parse(readFileSync(workspaceFile, "utf8"));
 const now = Date.now() - 60_000;
-workspace.settings = { ...workspace.settings, onboarded: true };
+workspace.settings = { ...workspace.settings, onboarded: true, aiSharing: "allow" };
 workspace.chats.unshift({
   id: chatId,
   botId: "pip",

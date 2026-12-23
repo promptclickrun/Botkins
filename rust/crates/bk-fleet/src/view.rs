@@ -21,7 +21,7 @@ pub const WATCHED: usize = 4;
 const UNAVAILABLE_MEMBER_CHAT: &str = "That chat belongs to the owner or another member.";
 
 /// Settings that belong only to this local computer, never synced to or from another host.
-pub const OWN_SETTINGS: [&str; 4] = ["background", "onboarded", "quickChat", "holdDictate"];
+pub const OWN_SETTINGS: [&str; 5] = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate"];
 /// Settings synced across devices: written to both the active host and local workspace when connected remotely.
 pub const SYNCED_SETTINGS: [&str; 7] = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 
@@ -69,6 +69,8 @@ pub const HERE: &[&str] = &[
     "quickChatStatus",
     "quickChatHide",
     "quickChatOpenInBotkins",
+    "computerAccess",
+    "requestComputerAccess",
     "holdDictateStatus",
     "holdDictateRequestPermission",
     "holdDictateOpenPermissionSettings",
@@ -273,6 +275,10 @@ pub fn window_preferences(parts: &Value, own: &Value) -> Value {
         if let Some(held) = local.get(key) {
             settings.insert(key.to_owned(), held.clone());
         }
+    }
+    // The person's own choice in this window: another computer's never stands in for a missing one.
+    if local.get("aiSharing").is_none() {
+        settings.shift_remove("aiSharing");
     }
     for key in SYNCED_SETTINGS {
         let Some(held) = local.get(key) else { continue };

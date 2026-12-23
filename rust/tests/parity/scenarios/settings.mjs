@@ -94,7 +94,7 @@ const COMMON = {
   "appInfo\\.ok\\.node$": "Botkins in Rust runs no Node, so it has no Node version to tell",
   "harnesses\\.ok\\[0\\]\\.(description|version)$": "JavaScript shows the legacy Pi's version and an empty description (a class field hides the getter); Rust has the one harness, with its own",
   "(workspaceStats|workspacePrune)\\.ok\\.(bytes|beforeBytes|afterBytes)$": "The size on disk is measured and differs by what each host writes",
-  "hostResources\\.ok\\.metrics\\.(load1|pressure)$": "The load of the computer is measured, and shared by its processors",
+  "hostResources\\.ok\\.metrics\\.(load1|pressure|runnable)$": "The load of the computer is measured",
   "bot [^.]*\\.look": "The look of a new bot is picked at random",
 };
 

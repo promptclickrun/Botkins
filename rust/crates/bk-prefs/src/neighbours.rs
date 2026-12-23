@@ -44,6 +44,8 @@ pub trait Neighbours: Send + Sync {
     fn legacy_preferences(&self, _ws: &Arc<Workspace>, patch: &Value) -> Result<Value> {
         Ok(patch.clone())
     }
+    /// AI sharing was turned off on this computer: running replies end now, and open conversations close.
+    fn ai_sharing_denied(&self, _ws: &Arc<Workspace>) {}
     /// Computer use or live computer use was turned on or off: sessions under way end.
     fn computer_use_changed(&self, _ws: &Arc<Workspace>) {}
     /// Live reactions were turned on or off: the reactions that waited go on for the owner.

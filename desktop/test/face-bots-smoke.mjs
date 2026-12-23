@@ -38,6 +38,7 @@ async function run(fill, body) {
   const ws = JSON.parse(readFileSync(file, "utf8"));
   Object.assign(ws, { chats: [], runs: [], tasks: [] });
   ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
   fill(ws);
   writeFileSync(file, JSON.stringify(ws));
   const app = await _electron.launch({ args: ["."], env });

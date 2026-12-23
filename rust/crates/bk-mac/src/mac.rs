@@ -462,7 +462,8 @@ impl MacTools {
         Ok(json!({"available": true, "levels": levels, "imsg": imsg_part, "permissions": permissions}))
     }
 
-    fn full_disk(&self) -> bool {
+    /// Whether macOS lets Botkins read what is protected. Nothing is asked for it.
+    pub fn full_disk(&self) -> bool {
         self.detect.as_ref().map_or_else(full_disk_access, |detect| detect.full_disk())
     }
 

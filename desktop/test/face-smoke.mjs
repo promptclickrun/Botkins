@@ -34,6 +34,7 @@ const team = [
   ["warren", "Warren", "dune", "Finance"],
 ];
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 ws.bots = team.map(([id, name, head, role]) => ({ id, name, role, instructions: "Help " + role.toLowerCase() + ".", face: "idle", look: { head, palette: "original" } }));
 ws.chats = [];
 ws.runs = [];

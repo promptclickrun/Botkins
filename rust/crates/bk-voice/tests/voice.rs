@@ -125,9 +125,14 @@ impl CodexHelper for Codex {
 struct Helpers {
     local: Option<Arc<Local>>,
     codex: Option<Arc<Codex>>,
+    /// The person said that no provider gets anything.
+    off: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Adapter for Helpers {
+    fn permit(&self) -> bk_base::Result<()> {
+        if self.off.load(std::sync::atomic::Ordering::SeqCst) { Err(bk_base::Error::new("off here")) } else { Ok(()) }
+    }
     fn local(&self) -> Option<Arc<dyn LocalHelper>> {
         self.local.clone().map(|local| local as Arc<dyn LocalHelper>)
     }
@@ -149,6 +154,24 @@ fn recording(audio: Vec<u8>, expect: Option<Value>, fallback_local: bool) -> Rec
 
 fn moved(error: &bk_base::Error) -> bool {
     error.message().starts_with("Speech to text changed in Settings")
+}
+
+#[tokio::test]
+async fn nothing_said_or_read_aloud_leaves_while_ai_sharing_is_off_and_a_preview_can_still_be_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let net = Arc::new(Net::default());
+    let helpers = Helpers { codex: Some(Arc::new(Codex::default())), ..Helpers::default() };
+    let off = helpers.off.clone();
+    let voice = voice(tmp.path(), &net, helpers);
+    voice.set(&json!({"stt": {"provider": "custom"}, "tts": {"provider": "custom"}, "live": {"provider": "codex"}, "providers": {"custom": {"baseUrl": "https://gateway.example.net/v1"}}})).unwrap();
+    off.store(true, Ordering::SeqCst);
+    let refused = |error: bk_base::Error| assert_eq!(error.message(), "off here");
+    refused(voice.transcribe(recording(tone(16000, 0.5), None, true)).await.unwrap_err());
+    refused(voice.speak(bk_voice::providers::Reading { text: json!("Hello."), ..Default::default() }).await.err().unwrap());
+    refused(voice.live(bk_voice::live::LiveRequest::default()).await.unwrap_err());
+    refused(voice.preview_live(bk_voice::live::PreviewRequest { sdp: Some(json!("v=0")), ..Default::default() }).await.err().unwrap());
+    assert!(voice.preview_live(bk_voice::live::PreviewRequest { stop: true, ..Default::default() }).await.is_ok());
+    assert!(net.uploads.lock().is_empty());
 }
 
 #[tokio::test]

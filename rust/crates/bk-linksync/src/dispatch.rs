@@ -9,7 +9,7 @@
 use std::{panic::AssertUnwindSafe, sync::Arc};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse};
-use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace};
+use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace, ai_sharing};
 use bk_engine::TurnEngine;
 use bk_methods::{
     context::{Context, Uploads},
@@ -243,6 +243,10 @@ impl Dispatch {
         }
         if news {
             return self.news(came, method, args).await;
+        }
+        // Each device asks its own person. What this computer was told is changed on it.
+        if method == "setPreferences" && args.first().and_then(Value::as_object).is_some_and(|patch| patch.contains_key(ai_sharing::SETTING)) {
+            refuse!("Change AI sharing on that computer.");
         }
         let mut args = args.to_vec();
         if method == "recordVoiceLine" && args.get(4).is_some_and(|said| !said.is_null()) {

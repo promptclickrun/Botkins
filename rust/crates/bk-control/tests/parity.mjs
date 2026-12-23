@@ -81,7 +81,7 @@ const MILLISECONDS = /\b1\d{12}\b/g;
 const TIME = /\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?\b/g;
 const TIME_KEY = /(?:At|Time|time|Ms|ms|Seconds|seconds|Ago|ago|since|Since|^at|uptime|started|updated|created|modified|expires)$/;
 
-/** Ids become `<id1>`, `<id2>`… in the order they are seen, so two answers that use the same ids the same way are the same. */
+/** Ids become `<id1>`, `<id2>`… in the order an answer has them, so two answers that use the same ids the same way are the same. */
 function normaliser() {
   const seen = new Map();
   const word = (text) =>
@@ -97,6 +97,8 @@ function normaliser() {
     return value;
   };
   return (result) => {
+    // Each answer is counted by itself: an id that only one side showed earlier, in a part that isn't compared, says nothing of this one.
+    seen.clear();
     let out = result.out;
     try {
       out = JSON.stringify(walk(JSON.parse(result.out)), null, 1);

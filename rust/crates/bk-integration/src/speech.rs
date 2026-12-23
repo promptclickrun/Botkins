@@ -17,6 +17,7 @@ use std::{
 };
 
 struct Speech {
+    ws: Weak<Workspace>,
     local: Arc<LocalSpeech>,
     codex: Option<Arc<dyn CodexHelper>>,
 }
@@ -30,6 +31,9 @@ impl Adapter for Speech {
     }
     fn codex(&self) -> Option<Arc<dyn CodexHelper>> {
         self.codex.clone()
+    }
+    fn permit(&self) -> Result<()> {
+        self.ws.upgrade().map_or(Ok(()), |ws| ws.require_ai_sharing())
     }
 }
 
@@ -73,7 +77,7 @@ pub fn config(ws: &Arc<Workspace>, keys: Option<Arc<dyn KeyStore>>, codex: Optio
             }
         }),
     });
-    Ok(Config { adapter: Arc::new(Speech { local: speech, codex }), shell: Some(Arc::new(Window(Arc::downgrade(ws)))), ..config })
+    Ok(Config { adapter: Arc::new(Speech { ws: Arc::downgrade(ws), local: speech, codex }), shell: Some(Arc::new(Window(Arc::downgrade(ws)))), ..config })
 }
 
 #[cfg(test)]

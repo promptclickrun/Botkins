@@ -139,11 +139,12 @@ pub fn address_key(interfaces: &[Interface]) -> String {
     addresses.join(",")
 }
 
-/// The network interfaces of this computer.
+/// The network interfaces of this computer that carry something, as Node.js names them.
 pub fn interfaces_here() -> Vec<Interface> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
+        .filter(|interface| interface.is_oper_up())
         .map(|interface| Interface { address: interface.ip().to_string(), ipv4: interface.ip().is_ipv4(), internal: interface.is_loopback() })
         .collect()
 }

@@ -11,7 +11,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Map, Result, Value, json};
-use bk_core::Host;
+use bk_core::{
+    Host,
+    ai_sharing::{self, AI_OFF_ERROR, carries_to_ai},
+};
 use bk_fleet::{
     HERE, LOCAL_HOST_ID, Route, RouteOptions, SYNCED_SETTINGS, check_learning_target, check_settings_target,
     host_call::Answer,
@@ -228,6 +231,11 @@ impl Router {
         }
         if from != "main" && (WALLET_PROFILE_METHODS.contains(&name) || SHOP_WALLET_METHODS.contains(&name)) {
             return Err(Error::new("Open Wallet in the main window."));
+        }
+        // Nothing a person writes, says or shares here leaves for an AI provider, on this computer or
+        // another, before they allowed it in this window.
+        if carries_to_ai(name, &args) && self.local.settings().text(ai_sharing::SETTING) != Some("allow") {
+            return Err(Error::new(AI_OFF_ERROR));
         }
         let settings_host = self.settings_host();
         // While another computer is in use, calls about this window itself stay here; a call that this
@@ -488,6 +496,8 @@ mod tests {
         online: Vec<String>,
         unified: bool,
         log: Mutex<Vec<Value>>,
+        /// This window's settings, when they aren't those of a person who allowed AI sharing.
+        settings: Mutex<Option<Value>>,
     }
 
     struct Fake(Arc<World>);
@@ -556,7 +566,7 @@ mod tests {
             json!([])
         }
         fn settings(&self) -> Value {
-            json!({})
+            self.0.settings.lock().clone().unwrap_or_else(|| json!({"aiSharing": "allow"}))
         }
         fn server_id(&self) -> Option<String> {
             None
@@ -580,6 +590,28 @@ mod tests {
 
     async fn call(router: &Router, from: &str, name: &str, args: Vec<Value>) -> Result<Answer> {
         router.call(from, name, args, &CancellationToken::new()).await
+    }
+
+    #[tokio::test]
+    async fn nothing_leaves_this_window_for_ai_before_its_person_allowed_it_whichever_computer_it_shows() {
+        for using in [None, Some(json!({"id": "studio", "name": "Studio", "state": "online"}))] {
+            for settings in [json!({}), json!({"aiSharing": null}), json!({"aiSharing": "deny"})] {
+                let world = Arc::new(World { using: Mutex::new(using.clone()), settings: Mutex::new(Some(settings)), ..World::default() });
+                let router = router(&world);
+                for from in ["main", "quick"] {
+                    for (name, args) in [("send", vec![json!("chat"), json!("Hello.")]), ("transcribe", vec![json!("AAAA")]), ("runRoutine", vec![json!("r")])]
+                    {
+                        assert_eq!(call(&router, from, name, args).await.map(drop).expect_err("held").message(), bk_core::ai_sharing::AI_OFF_ERROR, "{name}");
+                    }
+                }
+                assert!(world.log.lock().is_empty(), "no computer heard of it");
+                // Reading, stopping and a plain yes or no are never held.
+                for (name, args) in [("stop", vec![json!("chat")]), ("respond", vec![json!("card"), json!({"action": "approve"})])] {
+                    call(&router, "main", name, args).await.expect("not held");
+                }
+                assert_eq!(world.log.lock().len(), 2);
+            }
+        }
     }
 
     #[tokio::test]

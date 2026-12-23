@@ -552,8 +552,22 @@ fn strip_ids(text: &str) -> String {
     out
 }
 
+/// A removal that fails names its path twice in some versions of Node.js 24 and once in others: `EACCES, Permission denied: p 'p'`.
+fn one_path(text: &str) -> String {
+    let mut out = text.to_owned();
+    let mut from = 0;
+    while let Some(at) = out[from..].find("Permission denied: ").map(|at| from + at + "Permission denied: ".len()) {
+        let path = out[at..].split(['\'', '"', ' ']).next().unwrap_or("").to_owned();
+        if !path.is_empty() && out[at + path.len()..].starts_with(&format!(" '{path}'")) {
+            out.replace_range(at..=at + path.len(), "");
+        }
+        from = at;
+    }
+    out
+}
+
 fn same(what: &str, actual: &Value, expected: &Value) {
-    let (actual, expected) = (js::stringify(actual), js::stringify(expected));
+    let (actual, expected) = (js::stringify(actual), one_path(&js::stringify(expected)));
     if actual != expected {
         let at = actual.bytes().zip(expected.bytes()).position(|(a, b)| a != b).unwrap_or(actual.len().min(expected.len()));
         let from = at.saturating_sub(80);

@@ -11,7 +11,7 @@ const pages = (id) => CHILDREN[id] ?? [id];
 test("the sidebar groups permissions and keeps runtime under Advanced", () => {
   assert.deepEqual(GROUPS.map((g) => g.title).filter(Boolean), ["Intelligence", "You", "Bots and people", "This setup"]);
   assert.ok(!all.includes("bots"), "bots are set up on their own page");
-  assert.deepEqual(CHILDREN.permissions, ["access", "credentials"]);
+  assert.deepEqual(CHILDREN.permissions, ["access", "device", "credentials"]);
   for (const id of ["harness", "images", "node"]) assert.equal(parentOf(id), "advanced");
   assert.ok(!CHILDREN.this.includes("node"), "the node host moved to Advanced");
   assert.equal(SECTION_TEXT.permissions.label, "Permissions");

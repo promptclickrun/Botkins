@@ -1010,6 +1010,8 @@ export default [
       await h.call("setBotLearning", bot.id, { reset: true });
       await h.call("setBotLearning", bot.id, {});
       h.keep("view after", await h.call("botLearning", bot.id));
+      const passes = () => h.parts.bots.find((one) => one.id === bot.id)?.learning?.passes;
+      await h.until(() => passes()?.wiki === false && passes().memory === undefined, "the last change to reach the phone");
       h.keep("bot", h.parts.bots.find((one) => one.id === bot.id)?.learning ?? null);
       h.keep("files", files(h, "learning"));
       // Where a connection's records come from.
@@ -1063,6 +1065,7 @@ export default [
       await h.try("setBotLearning", bot.id, { on: true });
       await h.try("setBotLearning", bot.id, { on: false, maxChanges: 4 });
       await h.try("setBotLearning", bot.id, { report: true });
+      await h.until(() => h.parts.settings?.learningRevision === 5, "the policy's last revision to reach the phone");
       h.keep("bot", h.parts.bots.find((one) => one.id === bot.id)?.learning ?? null);
       h.keep("settings", [h.parts.settings?.selfImprovement, h.parts.settings?.learningRevision]);
       h.keep("files", files(h, "learning"));

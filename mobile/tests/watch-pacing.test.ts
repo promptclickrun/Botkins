@@ -37,6 +37,7 @@ test("Watch outside a voice session ignores stream ticks, paces other changes at
     endWatchVoice() {},
   });
   let reads = 0;
+  standIn("../src/state/aiPermit", { requireAI: async () => {} });
   standIn("../src/state/link", {
     api: { "link.messages": async () => { reads++; return null; } },
     holdBackgroundLink: () => () => {},
@@ -116,6 +117,7 @@ test("Watch startVoice and refresh commands bypass stale revision filtering and 
     startWatchVoice: async () => { voiceStarts++; },
     endWatchVoice() { voiceEnds++; },
   });
+  standIn("../src/state/aiPermit", { requireAI: async () => {} });
   standIn("../src/state/link", {
     api: { "link.messages": async () => null },
     holdBackgroundLink: () => { holds++; return () => { releases++; }; },
@@ -191,6 +193,7 @@ test("Watch coordinator never wipes or overwrites cached Watch data during unboo
     watchPrimaryOf: () => (load("../src/state/store").useApp.getState().parts.bots ?? []).find((bot: any) => !bot.hidden),
     endWatchVoice() {},
   });
+  standIn("../src/state/aiPermit", { requireAI: async () => {} });
   standIn("../src/state/link", {
     api: { "link.messages": async () => null },
     holdBackgroundLink: () => () => {},
@@ -278,6 +281,7 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
     watchPrimaryOf: () => bot,
     endWatchVoice() {},
   });
+  standIn("../src/state/aiPermit", { requireAI: async () => {} });
   standIn("../src/state/link", {
     api: {
       "link.messages": async () => null,

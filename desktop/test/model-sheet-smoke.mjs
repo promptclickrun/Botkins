@@ -24,6 +24,7 @@ const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 const now = Date.now();
 ws.settings.onboarded = true;
+ws.settings.aiSharing = "allow";
 ws.settings.model = { model: "gemini-3-pro", provider: "copilot", reasoningEffort: "high" };
 delete ws.settings.modelUnset;
 ws.bots = [["gordie", "Gordie", "mallow", "Chief of staff"], ["glory", "Glory", "orbit", "Research"]].map(([id, name, head, role]) => (

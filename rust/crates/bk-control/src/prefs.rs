@@ -88,6 +88,8 @@ fn settings(req: &Req) -> Value {
             "selfImprovementMaxChanges".into(),
             if saved.at("selfImprovementMaxChanges").is_null() { json!(3) } else { saved.at("selfImprovementMaxChanges").clone() },
         );
+        // Never asked in this computer's window: listed, with no value.
+        map.entry("aiSharing").or_insert(Value::Null);
         if let Some(proactive) = map.get_mut("proactive").and_then(Value::as_object_mut) {
             proactive.insert("chatMode".into(), json!(chat_mode));
         }
