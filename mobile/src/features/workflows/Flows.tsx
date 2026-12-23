@@ -37,13 +37,13 @@ export function FlowsPage() {
               <View>{group.flows.map((flow) => <FlowRow key={flow.key} flow={flow} bot={byId.get(flow.botIds[0] ?? "")} />)}</View>
             </View>
           ))}
-          {!groups.length && (
+          {!groups.length && (flows.length ? <T color="muted">{"No flows for " + (byId.get(bot ?? "")?.name ?? "this bot") + " yet."}</T> : (
             <View style={{ alignItems: "flex-start", gap: space.md }}>
-              <T style={[type.title, { fontSize: 24, lineHeight: 29, letterSpacing: -0.4 }]}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
+              <T style={[type.title, { fontSize: 24, lineHeight: 29, letterSpacing: -0.4 }]}>Nothing runs on its own yet</T>
               <T color="muted">A flow is something a bot does on a schedule, or when something happens.</T>
               {create && <Pill title="New flow" icon={Plus} onPress={create} />}
             </View>
-          )}
+          ))}
         </>
       )}
     </FacePage>

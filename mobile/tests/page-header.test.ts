@@ -174,7 +174,7 @@ test("New flow draws its own header in every state, on a route that adds no seco
       "@/state/hooks": { useBots: () => [{ id: "b", name: "Harper" }], useChats: () => [], useCan: () => can },
       "@/state/link": { api: { workflowCreate: () => new Promise(() => {}) }, attempt: (made: unknown) => made },
       "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },
-      "@/state/unified": {}, "@/ui": { Loading: "Loading", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
+      "@/state/unified": {}, "@/ui": { Loading: "Loading", More: "More", T: "Text", Tap: "Tap", space: {}, useTheme: () => ({ colors: {} }) },
       "./AskBot": { AskBot: "AskBot" }, "./flowKit": { BotPicker: "BotPicker", Heading: "Heading", useFlowColors: () => ({}), useHairline: () => ({}) },
     });
     const screen = await mount(el(NewFlow));
