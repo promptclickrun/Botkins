@@ -1179,7 +1179,7 @@ export class CopilotProvider extends ModelProvider {
   }
   async authorizeAccount({ open, device }, flow) {
     return this.withAccounts(async (accounts, client) => {
-      const { flowId, step } = await accounts.login.begin({ kind: "githubDotCom", method: device ? "device-code" : "web" });
+      const { flowId, step } = await accounts.login.begin({ kind: "gitHub", method: device ? "device-code" : "web" });
       flow.cancel = () => accounts.login.cancel({ flowId }).catch(() => {});
       const cancelled = () => flow.cancelled;
       try {

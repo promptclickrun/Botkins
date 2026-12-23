@@ -1,4 +1,4 @@
-// Electron renderer smoke for Marketplace › Apps (Composio). Signed out it reads the real public app
+// Electron renderer smoke for Marketplace › Apps › More apps through Composio. Signed out it reads the real public app
 // list (network); signed in, the computer's Composio answers are stood in for, so no account is used.
 // Run after `npm run build`:
 //   node test/market-apps-smoke.mjs        (BOTKINS_QA_DIR=<folder> keeps screenshots)
@@ -29,6 +29,8 @@ async function openApps() {
   await dialog.getByRole("button", { name: /^Marketplace/ }).click();
   await dialog.getByRole("tablist", { name: "Marketplace" }).waitFor();
   await dialog.getByRole("tab", { name: "Apps", exact: true }).click();
+  // The page opens on the apps Botkins connects itself; Composio's are one step in.
+  await dialog.getByRole("button", { name: /^More apps through Composio/ }).click();
   return dialog;
 }
 try {

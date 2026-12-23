@@ -56,6 +56,27 @@ test("discovery continues past a full batch of incompatible commands to a workin
   assert.equal(result.candidates.filter(item => item.state === "incompatible").length, 12);
 });
 
+test("a turn waits only for the copy it will use, not for a stale one or a scan under way", posix, async t => {
+  const { home, bin, options, file, cli } = fixture(t);
+  const good = cli(join(bin, "claude"));
+  const started = join(home, "stale-started");
+  file(join(home, "old/claude"), `#!/bin/sh\necho x >> '${started}'\nexec sleep 3\n`);
+  const env = { ...options.env, PATH: bin + ":" + join(home, "old") };
+  const timed = async promise => { const at = performance.now(); await promise; return performance.now() - at; };
+  // Found on the path, chosen by the person, and while Settings scans every copy.
+  const found = new ProviderCli({ ...options, env });
+  const scan = found.scan();
+  assert.ok(await timed(found.locate().then(path => assert.equal(path, good))) < 2500);
+  assert.equal((await found.environment()).PATH.split(":")[0], bin, "the copy is known as soon as it is located");
+  const chosen = new ProviderCli({ ...options, env, override: () => good });
+  rmSync(started, { force: true });
+  assert.ok(await timed(chosen.locate().then(path => assert.equal(path, good))) < 2500);
+  assert.equal(existsSync(started), false, "a chosen copy starts no other");
+  const all = await scan;
+  assert.equal(all.selected.path, good);
+  assert.equal(all.candidates.length, 2, "Settings still lists every copy");
+});
+
 test("bundled Pi works internally without Node but needs a verified external runtime for a shortcut", async t => {
   const { home, bin, options, file } = fixture(t);
   const bundle = file(join(home, "app/bundle/cli.js"), '#!/usr/bin/env node\nconsole.log(process.argv[2] === "--version" ? "1.2.3" : "--mode rpc")');
