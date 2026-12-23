@@ -124,11 +124,13 @@ impl Wiki {
     pub fn history(&self, path: &str) -> Vec<Version> {
         pattern!(NAME, r"^([0-9]{13})-(@.*)\.md$");
         let Ok(path) = self.page_at(Some(path)) else { return Vec::new() };
-        let Ok(names) = fs::read_dir(self.history_dir(&path)) else { return Vec::new() };
+        let Ok(read) = fs::read_dir(self.history_dir(&path)) else { return Vec::new() };
+        // Node gives a folder's names in byte order, and versions of one millisecond keep it. Linux has no order of its own.
+        let mut names: Vec<String> = read.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        names.sort_unstable();
         let mut versions: Vec<Version> = names
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
+            .into_iter()
+            .filter_map(|name| {
                 let found = NAME.captures(&name)?;
                 let by = found[2].replace('-', " ");
                 Some(Version { id: name[..name.len() - 3].to_owned(), time: found[1].parse().ok()?, by: if by.is_empty() { "You".into() } else { by } })

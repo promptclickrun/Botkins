@@ -10,7 +10,6 @@ mod common;
 use std::{
     collections::HashMap,
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -296,8 +295,14 @@ impl Folder {
 
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.at(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a process of its own. While this one had it open for writing, a program that another test starts would
+        // have it open too for a moment, and Linux starts no file that is ("Text file busy").
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status();
+        assert!(written.unwrap().success());
         path
     }
 

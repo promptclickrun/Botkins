@@ -157,7 +157,8 @@ if [ -z "$version" ]; then
   fi
   [ -n "$version" ] || fail "GitHub didn't name the latest Botkins release. Try again later, or name one: --version <version>."
 fi
-printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail "$version is not a release version (such as 0.17.0)."
+# A preview build is installed only when it is named: the latest release is never one.
+printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.[1-9][0-9]*)?$' || fail "$version is not a release version (such as 0.17.0)."
 base=${release_url:-https://github.com/$REPO/releases/download}/v$version
 name=botkins-terminal-$version-$system-$arch
 archive=$name.tar.gz

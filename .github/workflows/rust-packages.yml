@@ -6,7 +6,8 @@ name: Rust packages
 
 on:
   push:
-    branches: [rust-ci]
+    # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
+    branches: [rust-ci, "rust-ci-*"]
   workflow_dispatch:
 
 permissions:

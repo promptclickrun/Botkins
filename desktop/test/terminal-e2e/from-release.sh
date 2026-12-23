@@ -69,7 +69,7 @@ while [ $# -gt 0 ]; do
 done
 # newer_than <a> <b>: release a is newer than release b.
 newer_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]; }
-version_like() { printf '%s' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; }
+version_like() { printf '%s' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.[1-9][0-9]*)?$'; }
 [ -n "$to" ] || fail "Say which release must be running at the end: --to <version>."
 version_like "$to" || fail "$to is not a release version."
 [ -z "$from" ] || version_like "$from" || fail "$from is not a release version."

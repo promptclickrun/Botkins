@@ -348,14 +348,20 @@ fn leads_to(link: &std::path::Path) -> std::path::PathBuf {
 /// started just then runs one version or the other.
 #[test]
 fn a_program_starts_through_current_while_it_is_switched() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let root = tempfile::tempdir().expect("a folder");
     let current = root.path().join("current");
     for version in ["one", "two"] {
         let program = root.path().join(version).join("bin/botkins");
         std::fs::create_dir_all(program.parent().expect("a parent")).expect("a folder");
-        std::fs::write(&program, format!("#!/bin/sh\necho {version}\n")).expect("a program");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("its permissions");
+        // Written by a process of its own. While this one had it open for writing, a program that another test starts would
+        // have it open too for a moment, and Linux starts no file that is ("Text file busy").
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&program)
+            .arg(format!("#!/bin/sh\necho {version}\n"))
+            .status();
+        assert!(written.expect("a program").success());
     }
     symlink("one", &current).expect("a link");
     let going = Arc::new(std::sync::atomic::AtomicBool::new(true));
