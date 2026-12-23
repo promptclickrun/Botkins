@@ -918,3 +918,12 @@ Owner-device-only management for external principals (`workspace.inbox.principal
 
 - `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
 - On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.
+
+## Updates kept out of a chat (`chat-updates-v1`)
+
+Updates (what lands without the person asking at that moment: other bots' messages, task updates and results, project result cards, routine, flow and proactive messages) are counted in a pill under the face instead of filling the chat. The rules both apps follow are in `desktop/src/shared/chatUpdates.ts`.
+
+- A chat summary carries `updatesSeenAt` (ms): how far this person has seen the chat's updates. It is per person for team members.
+- `setChatFlags(chatId, { updatesSeenAt })` moves it forward, never back. It needs only the right to see the chat.
+- A routine's message posted into another chat carries `fromRoutine: { id, name }`.
+- Without the capability, apps leave updates in the conversation.

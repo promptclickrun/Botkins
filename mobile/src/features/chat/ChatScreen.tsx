@@ -37,7 +37,7 @@ import { ChatGoalSheet } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ArrowUpLeft, ChevronRight, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
-import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useId, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useId, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, I18nManager, Keyboard, Platform, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
@@ -45,7 +45,6 @@ import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCan
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useStore } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useBot, useBots, useCan, useCapability, useChat, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
@@ -75,7 +74,7 @@ import { contextPercent, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, isTablet } from "@/ui/shape";
 import { AvatarMotion, BotAvatar, Button, EmptyState, Group, Frost, Glass, LinkBanner, Loading, radius, space, T, Tap, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
-import { VeiledChat } from "@/ui/theme";
+import { ChatAccent, VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
 import { endTalk, TalkBar, useChatCall, useTalk } from "../voice/api";
@@ -88,7 +87,10 @@ import { type ChatPosition, createChatViewport, restingDockHeight } from "./scro
 import { ChatPullRequestsSheet, usePullRequestPill } from "./PullRequestCard";
 import { QueuedHandoff } from "./IncomingAgentMessage";
 import { ChatFeed, type ChatFeedHandle, type FeedPlace, type ChatFeedProps } from "./ChatFeed";
-import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
+import { FeedLookContext, useFeedLook } from "./feedLook";
+import { useChatLook } from "./useChatLook";
+import { updatesPanel, type UpdatesAnchor, useChatUpdates } from "./Updates";
+import { updatesLabel } from "../../../../desktop/src/shared/chatUpdates";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
@@ -619,21 +621,22 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
   const inspecting = marker && target !== undefined && target < marker.before;
   useEffect(() => { if (inspecting) reveal(marker.at); }, [inspecting, marker?.at]);
   const clear = findQuery || inspecting || revealed === marker?.at ? undefined : marker;
+  // An update a search or a link went to stays in the chat for as long as it is open.
+  const [landed, land] = useState<number>();
+  useEffect(() => {
+    if (target !== undefined) land(target);
+  }, [target]);
   const canvas = useMemo(() => {
     if (!clear || clear.before <= view.from) return view;
     const { messages, from } = canvasPage(view.messages, view.from, clear.before);
     return { ...view, messages, from };
   }, [view, clear?.before]);
-  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending, statusInFooter: !!ripple });
+  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending, statusInFooter: !!ripple, keep: target ?? landed, finding: !!findQuery });
   const data = rowsOf.items;
   const liveThinking = rowsOf.prefs.work !== "off" && rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine, showModelUsed: prefs.showModelUsed })));
-  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
-  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
-  const me = myself(usePart("meta"));
-  const look = useMemo<FeedLook>(() => ({ ...chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat }), [chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat]);
-  const { timestamps } = chatLook;
+  const look = useChatLook(chatBotId, projectChat);
+  const { timestamps, me } = look;
 
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
   const still = useReducedMotion();
@@ -839,7 +842,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const target = useChatSplit(state => paneId && !home && state.target?.id === paneId ? state.target : undefined);
   const { draft, board, at } = paneId ? target ?? {} : params;
   const requestedPin = paneId ? panePin : params.pin;
+  // Where the updates panel sent the chat: a message waiting on the person.
+  const [jumpAt, setJumpAt] = useState<string>();
   const finishJump = useCallback(() => {
+    setJumpAt(undefined);
     if (paneId) clearThreadTarget(paneId, "at");
     else router.setParams({ at: undefined, pin: undefined });
   }, [paneId]);
@@ -910,6 +916,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.topicChannel || (!!chat?.botIds && chat.botIds.length > 1);
+  // Updates kept out of the conversation: the pill under the face counts them, and its panel draws
+  // their cards with what the chat's own rows have around them.
+  const updates = useChatUpdates(chatId, view);
+  const look = useChatLook(chat?.botId, !!chat?.projectChat);
+  const accent = useContext(ChatAccent);
   const access = useWorkAccess();
   const canEditChannel = useCanEditTopicChannel(chat);
   // A reply from the computer may arrive after a swipe or a tab change.
@@ -1697,8 +1708,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
+  const updatesPill = updates.unseen.length ? {
+    ...updatesLabel(updates.unseen, updates.needsYou), needsYou: updates.needsYou,
+    panel: (at: UpdatesAnchor) => updatesPanel(at, {
+      chatId, since: updates.since, jump: (index) => setJumpAt(String(index)),
+      // The panel is drawn over the screen, outside the chat: what a card opens closes it first.
+      card: (one, close) => <MessageRow item={{ kind: "message", key: "m" + one.index, message: one.message, index: one.index, end: false, latest: false }} chatId={chatId} group={group} bots={bots}
+        onSend={(text) => close(() => sendText(text))} onDraft={(text) => close(() => draftText(text))} onOpenChat={(id) => close(() => openChat(id))} actions={messageActions} />,
+      wrap: (children, close) => (
+        <ChatAccent.Provider value={accent}>
+          <MessageLink.Provider value={(url) => close(() => (showPulls ? openMessageLink : openLink)(url))}>
+            <ChatPeopleLook chat={chat} bots={bots}>
+              <FeedLookContext.Provider value={look}>{children}</FeedLookContext.Provider>
+            </ChatPeopleLook>
+          </MessageLink.Provider>
+        </ChatAccent.Provider>
+      ),
+    }),
+  } : undefined;
   const faceHeader = (leading?: ReactNode) => (
-    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
+    <FaceChatHeader updates={updatesPill} bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
       call={call} inBar={placement.native} modelPanel={pulledModel}
@@ -1778,7 +1807,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost} stage={appStage}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
-              at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              at={jumpAt ?? at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined} stripOk={!sheet && canvasHeight === null}
               ripple={showingTurn ? (!online && !catchingUp ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (
@@ -1808,7 +1837,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
                 ? () => router.push({ pathname: "/projects/[id]", params: { id: project.id } })
                 : undefined}
               onFiles={chatFiles.actions.length ? () => chatFiles.run("files") : undefined}
-              onActivity={newest ? () => openActivity(chatId, newest.id) : undefined}
+              onActivity={newest || updates.all.length ? () => openActivity(chatId, newest?.id ?? "") : undefined}
             />
           )}
           <RoutineBanner chat={chat} />

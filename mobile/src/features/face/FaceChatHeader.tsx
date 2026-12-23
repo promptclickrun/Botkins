@@ -91,6 +91,30 @@ function TodoButton({ progress, onPress, expanded, size }: Todos & { size: TodoS
   );
 }
 
+type HeaderUpdates = { text: string; spoken: string; needsYou: boolean; panel: (at: { x: number; top: number }) => PullPanel };
+
+/** The count of updates, in the title pill's glass: a tap or a pull opens them under it. */
+function UpdatesPill({ text, spoken, needsYou, panel }: HeaderUpdates) {
+  const { colors } = useTheme();
+  const pill = useRef<ViewInstance>(null);
+  const at = useRef({ x: 0, top: 0 });
+  const measure = () => pill.current?.measureInWindow((x, y, width, height) => { at.current = { x: x + width / 2, top: y + height + space.xs }; });
+  return (
+    <Pull panel={() => panel(at.current)}>
+      {(press) => (
+        <Tap feel="select" sink={0.96} testID="face-updates" onPress={() => { measure(); press(); }} preserveOpacity hitSlop={{ top: PILL_GAP, bottom: 18, left: 8, right: 8 }}
+          accessibilityRole="button" accessibilityLabel={spoken}>
+          <View ref={pill} collapsable={false} onLayout={measure}>
+            <Glass interactive style={{ minHeight: PILL, borderRadius: radius.pill, justifyContent: "center", paddingHorizontal: space.md }}>
+              <T variant="footnote" weight="600" color={needsYou ? colors.warning : colors.ink} numberOfLines={1}>{text}</T>
+            </Glass>
+          </View>
+        </Tap>
+      )}
+    </Pull>
+  );
+}
+
 export type FaceChatHeaderProps = {
   bot?: Bot;
   /** The name of a channel, a group or a project's chat, beside its Lead. A chat with one bot has none: its face says who. */
@@ -99,6 +123,8 @@ export type FaceChatHeaderProps = {
   onTitle?: () => void;
   /** The title of a bot's chat that isn't its main one, shown under the face. Empty until it has one, which keeps its place. */
   about?: string;
+  /** Updates kept out of the conversation: a pill under the face counts them, and opens them. */
+  updates?: HeaderUpdates;
   state?: AvatarState;
   /** The chat is in front with nothing over it: only then does the face move. */
   active?: boolean;
@@ -124,7 +150,7 @@ export type FaceChatHeaderProps = {
   onHeight?: (height: number) => void;
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, updates, state, active = true, docked, model, onModel, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
@@ -138,6 +164,8 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
   // A reaction or an outcome is played in full, once. Whatever goes on is one small movement at a time.
   const reacting = !!state && avatarMotion[state] === "once";
   const thread = about !== undefined && !title;
+  // Something is under the face: the chat's title, its updates, or both.
+  const under = thread || !!updates;
   const flight = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
   const type = useFaceType();
   const dial = inBar ? undefined : call;
@@ -155,7 +183,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
     ];
     const act = (name: string) => name === "options" ? open?.() : turn?.step(name === "next" ? 1 : -1);
     return (
-      <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, thread && { alignItems: "center" }, follow]}>
+      <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, under && { alignItems: "center" }, follow]}>
         <BotSwipe style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
           <Tap feel="select" sink={0.94} testID="face-avatar" disabled={!bot} preserveOpacity
             onPress={() => { if (active && bot) openFaceProfile(bot.id); }}
@@ -180,14 +208,20 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
             </Tap>
           )}
         </BotSwipe>
-        {thread && (about ? (
-          <Tap feel="select" sink={0.96} testID="face-thread" onPress={open} disabled={!open} preserveOpacity hitSlop={{ top: PILL_GAP, bottom: 10, left: 8, right: 8 }}
-            accessibilityLabel={about} accessibilityHint={open ? "Opens the chat's options" : undefined}
-            style={{ marginTop: PILL_GAP, maxWidth: "100%" }}>
-            <Glass interactive={!!open} style={{ minHeight: PILL, borderRadius: radius.pill, justifyContent: "center", paddingHorizontal: space.md }}>
-              <T variant="footnote" weight="600" color={colors.ink} numberOfLines={1}>{about}</T>
-            </Glass>
-          </Tap>
+        {/* The title and the updates share a row where they fit, else the title is above. */}
+        {under && (about || updates ? (
+          <View testID="face-under" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", columnGap: space.xs, rowGap: PILL_GAP, marginTop: PILL_GAP, maxWidth: "100%" }}>
+            {thread && !!about && (
+              <Tap feel="select" sink={0.96} testID="face-thread" onPress={open} disabled={!open} preserveOpacity hitSlop={{ top: PILL_GAP, bottom: 10, left: 8, right: 8 }}
+                accessibilityLabel={about} accessibilityHint={open ? "Opens the chat's options" : undefined}
+                style={{ maxWidth: "100%" }}>
+                <Glass interactive={!!open} style={{ minHeight: PILL, borderRadius: radius.pill, justifyContent: "center", paddingHorizontal: space.md }}>
+                  <T variant="footnote" weight="600" color={colors.ink} numberOfLines={1}>{about}</T>
+                </Glass>
+              </Tap>
+            )}
+            {updates && <UpdatesPill {...updates} />}
+          </View>
         ) : <View testID="face-thread-space" style={{ height: PILL + PILL_GAP }} />)}
       </Animated.View>
     );
@@ -202,11 +236,11 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
   );
   // Both sides are as wide as the wider one, so what is in the middle is centered.
   // With a pill under the face, the buttons stay level with the face.
-  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs, height: thread ? Math.max(size, SIDE) : undefined } as const;
+  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs, height: under ? Math.max(size, SIDE) : undefined } as const;
   return (
     <View pointerEvents="box-none"
       onLayout={({ nativeEvent: { layout } }) => { setWidth(Math.floor(layout.width)); onHeight?.(Math.ceil(layout.height)); }}
-      style={{ flexDirection: "row", alignItems: thread ? "flex-start" : "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
+      style={{ flexDirection: "row", alignItems: under ? "flex-start" : "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
       <View pointerEvents="box-none" style={side}>
         {(!!leading || !inBar) && (
           <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>

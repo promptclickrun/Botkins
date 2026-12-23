@@ -186,7 +186,10 @@ export default function WorkPane({
   newThread,
   canTalk,
   watching,
+  chatUpdates,
 }: {
+  /** The chat's updates, the seen ones too (ChatUpdates.tsx), listed in Activity. */
+  chatUpdates?: ReactNode;
   state: State;
   chat: Chat;
   /** The chat's bot, for its details. In a channel, the Lead. */
@@ -380,7 +383,7 @@ export default function WorkPane({
   const about = ([
     ...(group ? [] : ["chat"]),
     ...(details?.todos.length || project?.todos.length ? ["plan"] : []),
-    ...(hasActivity ? ["activity"] : []),
+    ...(hasActivity || chatUpdates ? ["activity"] : []),
     ...(workerRow ? ["agents"] : []),
     ...(crew ? ["crew"] : []),
     ...(routeRun ? ["route"] : []),
@@ -566,7 +569,14 @@ export default function WorkPane({
     if (id === "agents") return workerRow
       ? <WorkerInspectorPanel state={state} rows={chatWorkers} selectedId={selectedWorkerId} select={setSelectedWorkerId} />
       : <p className="pane-empty">No agents are working in this chat.</p>;
-    if (id === "activity") return !hasActivity || !filteredActivityRun ? <p className="pane-empty">No activity to show for this turn.</p> : (
+    const updatesList = chatUpdates && (
+      <section className="pane-updates">
+        <h4>Updates</h4>
+        {chatUpdates}
+      </section>
+    );
+    if (id === "activity") return !hasActivity || !filteredActivityRun ? (updatesList || <p className="pane-empty">No activity to show for this turn.</p>) : (
+      <>
       <ActivityPanel
         key={filteredActivityRun.id}
         run={filteredActivityRun}
@@ -587,6 +597,8 @@ export default function WorkPane({
           enter("crew");
         } : undefined}
       />
+        {updatesList}
+      </>
     );
     if (id === "crew") return !filteredCrewRun || !crew ? <p className="pane-empty">Nobody else worked on this turn.</p> : (
       <CrewPanel

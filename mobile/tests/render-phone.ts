@@ -46,6 +46,8 @@ const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/ui/PullPanel": () => ({ Pull: ({ panel, onPress, children }: { panel?: () => unknown; onPress?: () => void; children: (press: () => void) => unknown }) => children(() => (panel ? panel() : onPress?.())), usePullOpen: () => undefined, railButton: () => ({ x: 0, y: 0 }) }),
   // The native fade shows its text as it is.
   "./Reveal": () => ({ Reveal: ({ children }: { children?: unknown }) => children }),
+  // A chat's updates in its Activity have their own test (tests/chat-updates.test.ts).
+  "./ActivityUpdates": () => ({ ActivityUpdates: () => null }),
   // Text as it comes. tests/reply-reveal.test.ts has the pace.
   "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}), partRelease() {} }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,

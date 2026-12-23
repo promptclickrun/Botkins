@@ -530,6 +530,8 @@ export type Message = TaskMessageFields & {
   receipt?: boolean;
   /** What the person answered to a request in a turn ("turn-timeline-v1"): `text` is the answer in words, never a secret. */
   answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string; grouped?: true };
+  /** A routine posted this into the chat ("chat-updates-v1"). */
+  fromRoutine?: { id: string; name: string };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -1001,6 +1003,8 @@ export type ChatSummary = {
   /** Set on a group chat: its 2 to 6 members, in answer order. */
   botIds?: string[];
   /** Persistent topic chat ("topic-channel-v1"). The first bot in botIds is the Lead and matches botId. */
+  /** How far this person has seen the chat's updates ("chat-updates-v1"). */
+  updatesSeenAt?: number;
   topicChannel?: { purpose: string };
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: true;
@@ -4053,7 +4057,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   createGroupChat(botIds: string[], title?: string): string;
   createTopicChannel(botIds: string[], title: string, purpose: string): string;
   updateTopicChannel(chatId: string, botIds: string[], title: string, purpose: string): string;
-  setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread">>): void;
+  setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread" | "updatesSeenAt">>): void;
   markChatsRead(ids: string[]): void;
   renameChat(id: string, title: string): void;
   /** Generates and saves a title from the chat's messages ("chat-title-regeneration-v1"). */

@@ -143,6 +143,8 @@ import { closeTop, dropDetail, enterDetail, frontPanel, NO_WORK, openDetail, ope
 import { openPdf, pdfHost, pdfStore } from "./pdfSession";
 import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { UpdateList, UpdatesPanel } from "./ChatUpdates";
+import { CHAT_UPDATES_CAP, chatUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
 import { foregroundRequests, workersOf } from "./shared/childWork";
 import { foregroundStep } from "./shared/contextRail";
@@ -901,15 +903,43 @@ function ChatViewBody({
   if (timelineBusy ? openTurn !== latest.id : openTurn && (openTurn !== latest?.id || !selectionActive)) setOpenTurn(timelineBusy ? latest.id : undefined);
   const heldTurn = !timelineBusy && selectionActive && openTurn === latest?.id ? openTurn : undefined;
   const oldTaskCards = useMemo(() => supersededTaskCards(chat.messages), [chat.messages]);
+  // Updates kept out of the conversation (shared/chatUpdates.ts): a pill under the face counts the
+  // unseen ones and opens them. An older computer can't keep what was seen, so there they stay.
+  const updatesHost = state.remote?.using ?? state.remote?.unifiedHosts?.find((host) => host.id === chat.hostId);
+  const tucks = !!faceHead && !searching && (!updatesHost || !!updatesHost.capabilities?.includes(CHAT_UPDATES_CAP)) && tucksUpdates(chat, chat.messages, loadedFrom);
+  const [seenHere, setSeenHere] = useState<{ id: string; at: number }>();
+  const here = seenHere?.id === chat.id ? seenHere.at : undefined;
+  const seenAt = chat.updatesSeenAt === undefined && here === undefined ? undefined : Math.max(chat.updatesSeenAt ?? 0, here ?? 0);
+  const found = useMemo(
+    () => (tucks ? chatUpdates(chat.messages, loadedFrom, seenAt, (id) => state.bots.find((b) => b.id === (id ?? chat.botId))?.name) : undefined),
+    [tucks, chat.messages, loadedFrom, seenAt, state.bots, chat.botId],
+  );
+  // The one a search or a link goes to stays in the chat, and so does a reply of a turn here.
+  const [landed, setLanded] = useState(messageTarget);
+  if (messageTarget && messageTarget !== landed) setLanded(messageTarget);
+  const tuckedKey = found?.all
+    .filter((one) => !(landed?.chatId === chat.id && landed.index === one.index) && !(one.message.role === "assistant" && one.message.runId && runs.has(one.message.runId)))
+    .map((one) => one.index - loadedFrom).join() ?? "";
+  const tucked = useMemo(() => new Set(tuckedKey ? tuckedKey.split(",").map(Number) : []), [tuckedKey]);
+  const [updatesOpen, setUpdatesOpen] = useState<{ chatId: string; since: number }>();
+  const updatesPanel = updatesOpen?.chatId === chat.id && found ? updatesOpen : undefined;
+  // Also one that arrives while the panel is open.
+  useEffect(() => {
+    if (!updatesPanel || !found || found.latest <= (seenAt ?? 0)) return;
+    setSeenHere({ id: chat.id, at: found.latest });
+    void window.botkins.setChatFlags(chat.id, { updatesSeenAt: found.latest }).catch(() => {});
+  }, [updatesPanel, found, seenAt, chat.id]);
+  const freshUpdates = !found ? [] : updatesPanel ? found.all.filter((one) => (one.message.time ?? 0) > updatesPanel.since) : found.unseen;
+  const updatesPill = freshUpdates.length && found ? updatesLabel(freshUpdates, found.needsYou) : undefined;
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
       const entries = chatDisplayEntries(page.messages, runs, timelineBusy ? latest : undefined);
       // Row actions and timeline events use indices into the full loaded page.
       if (page.skip) for (const entry of entries) if (entry.kind === "message") entry.index += page.skip;
-      return oldTaskCards.size ? entries.filter(entry => entry.kind !== "message" || !oldTaskCards.has(entry.index)) : entries;
+      return oldTaskCards.size || tucked.size ? entries.filter(entry => entry.kind !== "message" || (!oldTaskCards.has(entry.index) && !tucked.has(entry.index))) : entries;
     },
-    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards],
+    [chat.messages, runs, timelineBusy, latest, loadedFrom, before, oldTaskCards, tucked],
   );
   // Staged first-frame paint (newest 20 rows on thread open) + selection-safe windowing (120..240, up to 480 with selection).
   const isStagedFirstFrame = stagedChatId !== chat.id || stagedFirstFrame;
@@ -1911,10 +1941,13 @@ function ChatViewBody({
   );
   };
 
+  /** An update's card, drawn as the chat draws the message. */
+  const updateCard = (one: { index: number; message: Message }) => timelineMessage(one.message, one.index - loadedFrom);
+
   const renderTimeline = (run: NonNullable<typeof latest>, entryIndex?: number) => {
     const live = run.status === "Working";
     const owned = ownedByRun.get(run.id) ?? NONE;
-    const related = oldTaskCards.size ? owned.filter(({ index }) => !oldTaskCards.has(index)) : owned;
+    const related = oldTaskCards.size || tucked.size ? owned.filter(({ index }) => !oldTaskCards.has(index) && !tucked.has(index)) : owned;
     const reply = related.filter(({ message }) => message.role === "assistant" && !message.interim && !isSilentMessage(message));
     const allSteps = run.steps ?? [];
     type Event = { kind: RunTimelineEvent["kind"] | "crew" | "interim-canvas" | "handoff" | "call" | "image" /* Image generation mount */; at: number; order: number; key: string; body: ReactNode; fold: ReactNode; details: ReactNode; reply?: { message: Message; index: number } };
@@ -2143,7 +2176,7 @@ function ChatViewBody({
   // again when one of these changes (src/ChatView.tsx, Row); what is its own is in its deps.
   const rowShared = useMemo(
     () => ({}),
-    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, heldTurn, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId],
+    [state.bots, state.team, state.tasks, state.projects, state.spaces, state.settings, state.remote?.using, responseHost, state.inboxMembers, files, mentions, chatPeopleList, viewer, models, defaultProvider, group, bot, chat.id, chat.botId, chat.projectChat, loadedFrom, work, thinkingMode, stepsMode, showThinking, showUpdates, showTools, foldFinishedSteps, islandMode, usageLine, chatApiByRun, reading.key, busy, heldTurn, canManageAgents, canSend, openChat, openTask, openWiki, openToday, openProject, openSpace, prefill, pickModel, canShowApp, openMcpApp, inlineAppId, tucked],
   );
   // One message that is not part of a turn's row (a turn's first message, a voice line, a command).
   const renderMessage = (rawM: Message, i: number, entryIndex: number) => {
@@ -2349,6 +2382,12 @@ function ChatViewBody({
             </button>
           ) : head;
         })()}
+        {faceHead && found && (updatesPill || updatesPanel) && (
+          <button type="button" className="face-updates" data-needs={found.needsYou || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
+            onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found.since })}>
+            {updatesPill?.text ?? "Updates"}
+          </button>
+        )}
         <div className="chathead-title">
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
           <h2>{group || threadName ? chat.title : bot.name}</h2>
@@ -2457,6 +2496,10 @@ function ChatViewBody({
       </div>
       <div className="messages-wrap">
         {faceHead?.waiting}
+        {updatesPanel && found && (
+          <UpdatesPanel items={freshUpdates} waiting={found.waiting} bots={state.bots} card={updateCard} close={() => setUpdatesOpen(undefined)}
+            jump={(index) => document.getElementById(`message-${chat.id}-${index}`)?.scrollIntoView({ block: "center" })} />
+        )}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails
             chat={chat}
@@ -2940,6 +2983,7 @@ function ChatViewBody({
       {paneCovers && layout === "sheet" && <div className="work-scrim" aria-hidden="true" onClick={closeWork} />}
       {paneShown && (
         <WorkPane key={chat.id} layout={layout} work={beside} change={changeWork} close={closeWork} remove={removeWork} hosted={hosted}
+          chatUpdates={found?.all.length ? <UpdateList items={found.all} bots={state.bots} card={updateCard} /> : undefined}
           suggest={composer && !chat.hostDispatch ? suggestEdits : undefined} address={composer && !chat.hostDispatch ? addressAuthor : undefined}
           inspect={inspect?.chatId === chat.id ? inspect : undefined} inspectWorker={inspectWorker?.chatId === chat.id ? inspectWorker : undefined} latestRunId={latest?.id}
           pull={pull?.chatId === chat.id ? pull : undefined} preview={preview?.chatId === chat.id ? preview : undefined}

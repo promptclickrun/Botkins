@@ -376,3 +376,24 @@ test("which chats have a thread title: every one-bot chat but the main one, howe
   assert.equal(threadTitle({ title: "" }, true), "", "no title yet");
   assert.equal(threadTitle({ title: "Fieldnotes" }, false), undefined, "a channel");
 });
+
+test("updates get one pill under the face, in a row with a side chat's title", async t => {
+  const { FaceChatHeader } = load();
+  const asked: unknown[] = [];
+  const updates = { text: "3 updates · needs you", spoken: "3 updates from Alfie and Glory, needs you", needsYou: true, panel: (at: unknown) => { asked.push(at); return {}; } };
+  const screen = await mount(el(FaceChatHeader, { bot, updates }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const pill = () => tree.findByProps({ testID: "face-updates" });
+  assert.deepEqual([pill().props.accessibilityRole, pill().props.accessibilityLabel, pill().findByType("T").props.children], ["button", updates.spoken, updates.text]);
+  assert.equal(tree.findAllByProps({ testID: "face-thread" }).length, 0, "a main chat has no title pill");
+  await act(async () => pill().props.onPress());
+  assert.equal(asked.length, 1, "a tap asks for the panel, under the pill");
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, about: "Launch plan", updates })));
+  const under = tree.findByProps({ testID: "face-under" });
+  assert.deepEqual([under.props.style.flexWrap, under.findAllByProps({ testID: "face-thread" }).length, under.findAllByProps({ testID: "face-updates" }).length], ["wrap", 1, 1]);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, about: "Launch plan" })));
+  assert.deepEqual([tree.findAllByProps({ testID: "face-updates" }).length, tree.findAllByProps({ testID: "face-thread" }).length], [0, 1], "seen: the title stays");
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot })));
+  assert.equal(tree.findAllByProps({ testID: "face-under" }).length, 0);
+});
