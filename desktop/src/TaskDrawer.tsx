@@ -1,6 +1,6 @@
 // Slide-over Task Drawer for Desktop: full editable Actor roles (assignee, orchestrator, reviewers + rule),
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
@@ -255,8 +255,9 @@ export function TaskDrawer({
     };
   }, [current?.id, current?.updatedAt]);
 
-  // Escape key closes drawer.
-  useEffect(() => {
+  // Escape key closes drawer. It listens from the moment the drawer shows: an ordinary effect can run
+  // after that, and the page under an open drawer leaves the press to it, so a quick one was lost.
+  useLayoutEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("dialog:modal")) onClose();
