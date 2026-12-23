@@ -48,6 +48,8 @@ type Props = {
   /** Opens the setup steps of the bot's Proactive agent as the page appears (the shell's `actions.proactiveSetup`). */
   proactiveSetup?: boolean;
   place?: BotPlace;
+  /** Which part is open, so that Back from a chat returns to it. */
+  moved?: (at: Omit<BotPlace, "n" | "create">) => void;
   /** Opens Flows on one flow, a bot's flows or a new one. */
   routines?: (target: { id?: string; botId?: string; create?: boolean }) => void;
   /** What the bot is up to, as its face on Home says it. */
@@ -86,6 +88,8 @@ export default function BotProfile(props: Props) {
     handled.current = place.n;
     setAt(place.detail ? { view: "edit", detail: place.detail, n: place.n } : { ...place });
   }, [place]);
+  const { moved } = props;
+  useEffect(() => moved?.({ view: at.view, detail: at.detail, item: at.view === "activity" ? at.item : undefined }), [at]);
   const detail = at.view === "edit" && at.detail && canOpenDetail(state, bot, at.detail, !!props.routines) ? at.detail : undefined;
   const colors = faceColors(lookOf(bot), colorOf(bot));
   const home = { label: bot.name, go: () => setAt({}) };
@@ -288,6 +292,10 @@ function BotPart(props: Props & { at: Partial<BotPlace>; go: Go }) {
   const own = useMemo<State>(() => ({ ...state, ...botPart(state, bot.id) }), [state, bot.id]);
   const [filter, setFilter] = useState("All");
   const [run, setRun] = useState<string | undefined>(at.view === "activity" ? at.item : undefined);
+  // The run that is open is part of where the person is.
+  useEffect(() => {
+    if (at.view === "activity") props.moved?.({ view: "activity", item: run });
+  }, [run]);
   switch (at.view) {
     case "updates":
       return props.waiting.count || props.waiting.aside ? props.waiting.list : <Quiet>Nothing needs you from {bot.name}.</Quiet>;

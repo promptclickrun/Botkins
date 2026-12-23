@@ -8,8 +8,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { atHome, goHome, openChat, openPlace, search, signedInAs, skipWelcome } from "./welcome-helper.mjs";
-import { openToday } from "./spaces-helper.mjs";
+import { atHome, goHome, openBotPage, openChat, openPlace, search, signedInAs, skipWelcome } from "./welcome-helper.mjs";
+import { openSpaces } from "./spaces-helper.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-look-"));
 const shots = process.env.LOOK_SHOTS;
@@ -126,7 +126,9 @@ try {
   }));
   assert.ok(fonts.serif && fonts.sans, "the bundled fonts are available");
   // Until a font is picked, text is in the system's face; the kit's own faces are there for the Botkins pairing.
-  assert.match(fonts.body, process.platform === "win32" ? /^"Segoe UI"/ : /^-apple-system/);
+  const os = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "mac" : "linux";
+  const systemFace = (family) => assert.equal(family.replace(/BlinkMacSystemFont/i, "BlinkMacSystemFont"), fontList.find((f) => f.id === "system")[os]);
+  systemFace(fonts.body);
   assert.ok(fonts.loaded.includes("Open Sans"), "Open Sans is loaded from the app's own files");
   await page.locator('html[data-mode="light"][data-theme="' + lookTheme + '"]').waitFor();
   const theme = themes.find((t) => t.id === lookTheme);
@@ -148,11 +150,11 @@ try {
   if (wanted("home")) await shot("home");
 
   // ---- A tour of the places, for screenshots.
-  /** A place that search opens. From Home, because a message box keeps Ctrl+K for links. */
-  const place = async (name) => {
+  /** A place that search opens, under the title its page has. From Home, because a message box keeps Ctrl+K for links. */
+  const place = async (name, title = name) => {
     await goHome(page);
     await search(page, name);
-    await page.locator(`.shell[data-page="${name}"]`).waitFor();
+    await page.getByRole("region", { name: title, exact: true }).first().waitFor();
     await page.waitForTimeout(250);
   };
   const escape = async () => {
@@ -177,7 +179,7 @@ try {
     bots: async () => {
       await openPlace(page, "Bots");
       await page.getByRole("heading", { name: "Bots", exact: true, level: 1 }).waitFor();
-      await expect(page.locator(".botcard")).toHaveCount(bots.length);
+      await expect(page.locator(".bots-row")).toHaveCount(bots.length);
     },
     chat: async () => {
       await openChat(app, "chat-chief");
@@ -186,17 +188,18 @@ try {
     },
     "bot-page": async () => {
       await event("botkins-open-bot", "chief");
-      await page.locator(".bot-profile").waitFor();
+      await page.getByRole("region", { name: "Chief of Staff", exact: true }).waitFor();
     },
     "bot-studio": async () => {
-      await event("botkins-open-bot", "chief");
-      // Bot Studio is under the bot's Look.
-      await page.locator(".bot-profile").getByRole("button", { name: "Look", exact: true }).click();
-      await page.locator(".bot-profile").getByRole("button", { name: "Bot Studio", exact: true }).click();
+      // Bot Studio is under the bot's Character and palette.
+      await openBotPage(page, "Chief of Staff");
+      await page.getByRole("button", { name: "Edit bot", exact: true }).click();
+      await page.getByRole("region", { name: "Edit bot", exact: true }).getByRole("button", { name: /^Character and palette/ }).click();
+      await page.getByRole("button", { name: "Change character and palette", exact: true }).click();
       await page.getByRole("dialog", { name: "Bot Studio" }).waitFor();
       // The current characters, the seven palettes and eight color templates, and six kinds of eyes.
       const studio = page.getByRole("dialog", { name: "Bot Studio" });
-      assert.equal(await studio.getByRole("radiogroup", { name: "Character" }).getByRole("radio").count(), 30);
+      assert.equal(await studio.getByRole("radiogroup", { name: "Character" }).getByRole("radio").count(), 10);
       assert.equal(await studio.getByRole("radiogroup", { name: "Palette" }).getByRole("radio").count(), 15);
       assert.equal(await studio.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio").count(), 6);
     },
@@ -210,9 +213,9 @@ try {
       await page.getByRole("button", { name: "New bot", exact: true }).click();
       await page.getByRole("dialog", { name: "New bot" }).waitFor();
     },
-    today: async () => {
+    spaces: async () => {
       await goHome(page);
-      await openToday(page);
+      await openSpaces(page);
       await page.waitForTimeout(250);
     },
     activity: () => place("Activity"),
@@ -220,7 +223,7 @@ try {
       await openPlace(page, "Flows");
       await page.getByRole("heading", { name: "Flows", exact: true, level: 1 }).waitFor();
     },
-    tasks: () => place("Tasks"),
+    tasks: () => place("Tasks", "Work"),
     channels: async () => {
       await openPlace(page, "Channels");
       await page.getByRole("heading", { name: "Channels", exact: true, level: 1 }).waitFor();
@@ -284,7 +287,7 @@ try {
     await phone.getByRole("switch", { name: "Let a phone connect" }).waitFor();
   };
   const away = phone.getByRole("switch", { name: "Use away from home" });
-  const awayLine = "Your phone reaches this computer through the Botkins relay when it is not on your network. Messages stay sealed between the two.";
+  const awayLine = "End-to-end encrypted relay when your phone is off your local network.";
 
   // Phone access off: the switch is there, off, and can't be used.
   await openPhone({ enabled: false });
@@ -410,23 +413,30 @@ try {
 
   // ---- Fonts: the kit's pairing, the faces this computer has, and Lora, which ships with the app. The system's face is the usual one.
   const fontChoice = settings.getByLabel("Font", { exact: true });
-  const here = process.platform === "win32" ? fontList.filter((f) => f.id === "botkins" || f.windows).map((f) => f.windowsName ?? f.name) : fontList.filter((f) => f.id === "botkins" || f.mac).map((f) => f.name);
+  const here = fontList.filter((f) => f.id === "botkins" || f[os]).map((f) => f[os + "Name"] ?? f.name);
   assert.deepEqual(await fontChoice.locator("option").allTextContents(), here);
   assert.equal(await fontChoice.inputValue(), "system");
-  const families = () => page.evaluate(() => [getComputedStyle(document.body).fontFamily, getComputedStyle(document.querySelector(".settings-host h2")).fontFamily]);
-  for (const family of await families()) assert.match(family, process.platform === "win32" ? /^"Segoe UI"/ : /^-apple-system/);
+  // The font of the text, and the one it gives headlines. Page titles themselves are in Face's own type, Gabarito, whatever is picked.
+  const families = () => page.evaluate(() => [getComputedStyle(document.body).fontFamily, getComputedStyle(document.documentElement).getPropertyValue("--font-display").trim()]);
+  const title = () => page.evaluate(() => getComputedStyle(document.querySelector(".settings-host h2")).fontFamily);
+  for (const family of await families()) systemFace(family);
+  assert.match(await title(), /^"?Gabarito/);
   await fontChoice.selectOption("lora");
   await page.locator('html[data-font="lora"]').waitFor();
   // One face for everything, headlines too, drawn from the app's own files.
   for (const family of await families()) assert.match(family, /^"?Lora/);
+  assert.match(await title(), /^"?Gabarito"?, "?Lora/);
   await page.evaluate(() => Promise.all(['400 15px "Lora"', '600 15px "Lora"', '700 20px "Lora"'].map((font) => document.fonts.load(font))));
   assert.ok(await page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Lora" && f.status === "loaded")), "Lora is loaded from the app's own files");
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.appearance.font, "lora");
   if (wanted("appearance-lora")) await shot("appearance-lora");
-  await fontChoice.selectOption("georgia");
-  await page.locator('html[data-font="georgia"]').waitFor();
-  assert.match((await families())[0], /Georgia/);
-  if (wanted("appearance-georgia")) await shot("appearance-georgia");
+  // Georgia comes with macOS and Windows; Linux isn't offered it.
+  if (os !== "linux") {
+    await fontChoice.selectOption("georgia");
+    await page.locator('html[data-font="georgia"]').waitFor();
+    assert.match((await families())[0], /Georgia/);
+    if (wanted("appearance-georgia")) await shot("appearance-georgia");
+  }
   // The kit's pairing can still be picked: serif headlines, sans for the rest.
   await fontChoice.selectOption("botkins");
   await page.locator('html[data-font="botkins"]').waitFor();

@@ -6,6 +6,8 @@
  * .live-panel rules are in style.css; `.today-panel` restyles them here. Colors are the theme's.
  */
 .live-panel.today-panel {
+  /* Holds the corner that changes its size. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;

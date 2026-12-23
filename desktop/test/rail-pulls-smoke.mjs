@@ -111,7 +111,7 @@ try {
     await expect(page.locator("article.assistant").filter({ hasText: text }).first()).toBeVisible({ timeout: 30000 });
   };
   const rail = page.getByRole("toolbar", { name: "Attached to this chat" });
-  const pane = page.getByRole("complementary", { name: "Studio" });
+  const pane = page.locator(".work-pane");
   const pulls = (name) => page.getByRole("button", { name, exact: true });
   const card = page.getByRole("region", { name: "Pull requests in this chat" });
 
@@ -122,7 +122,7 @@ try {
   await expect(page.locator(".canvas-chips")).toHaveCSS("height", "0px");
   assert.equal(await rail.count(), 0, "nothing is attached to this chat, so there is no rail");
 
-  // One pull request opens directly in Studio.
+  // One pull request opens directly beside the chat.
   await openChat("one", "I opened");
   const one = pulls("Pull request");
   await one.waitFor();
@@ -261,7 +261,7 @@ try {
   await openChat("none", "The notes are at");
   assert.equal(await page.getByRole("button", { name: /^Pull request/ }).count(), 0, "still no pull request pill");
   assert.deepEqual(errors, []);
-  console.log("Left PR pill: one opens in Studio, several open a list. Verified the diff, row selection, Escape, toggle and outside click.");
+  console.log("Left PR pill: one opens beside the chat, several open a list. Verified the diff, row selection, Escape, toggle and outside click.");
 } finally {
   await app.close().catch(() => {});
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

@@ -55,6 +55,8 @@ export type ChannelPageProps = {
   actions: PageActions;
   work: WorkNav;
   back: () => void;
+  /** Where back leads: Channels, or the chat whose link opened this. */
+  backLabel: string;
   /** Opens a chat of the channel; its back button returns to Channels. */
   openChat: (id: string, messageIndex?: number) => void;
   /** Opens the channel's own conversation, which the computer makes the first time. */
@@ -70,9 +72,9 @@ export type ChannelPageProps = {
 };
 
 export default function ChannelPage(props: ChannelPageProps) {
-  const { state, channelId, back } = props;
+  const { state, channelId, back, backLabel } = props;
   const channel = findChannel(channelId, state.projects ?? [], state.chats, state.bots);
-  if (!channel) return <FacePage title="Channel" back={{ label: "Channels", go: back }}><p>This channel is no longer here.</p></FacePage>;
+  if (!channel) return <FacePage title="Channel" back={{ label: backLabel, go: back }}><p>This channel is no longer here.</p></FacePage>;
   // Guest links are the owner's: a teammate's page doesn't ask for them.
   const member = !!memberTeam(state) || state.remote?.using?.member === true;
   const Page = member ? Channel : OwnersChannel;
@@ -84,7 +86,7 @@ function OwnersChannel(props: ChannelPageProps & { channel: ChannelView }) {
   return <Channel {...props} guests={props.guests ?? guests} invite={props.invite ?? <GuestInvite channel={{ id, name: title }} />} />;
 }
 
-function Channel({ state, channel, tab: first, actions, work, back, openChat, openMain, openTask, openWiki, openSpace, openNew, guests, invite, fail }: ChannelPageProps & { channel: ChannelView }) {
+function Channel({ state, channel, tab: first, actions, work, back, backLabel, openChat, openMain, openTask, openWiki, openSpace, openNew, guests, invite, fail }: ChannelPageProps & { channel: ChannelView }) {
   const [tab, setTab] = useState<ChannelTab>(first ?? "about");
   const [editing, setEditing] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -115,7 +117,7 @@ function Channel({ state, channel, tab: first, actions, work, back, openChat, op
     document.getElementById("channel-tab-" + next)?.focus();
   };
   return (
-    <FacePage title={channel.title} back={{ label: "Channels", go: back }} accent={channelColors(state, channel)}
+    <FacePage title={channel.title} back={{ label: backLabel, go: back }} accent={channelColors(state, channel)}
       actions={<>
         {canEdit && <FaceAction onClick={() => setEditing(true)}><Pencil size={16} aria-hidden="true" />Edit</FaceAction>}
         {(chat || project && !member) && <FaceAction primary onClick={() => openMain(channel)}><MessageCircle size={17} aria-hidden="true" />Open chat</FaceAction>}

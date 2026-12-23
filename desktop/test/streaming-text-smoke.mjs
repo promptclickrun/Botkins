@@ -14,7 +14,8 @@ const { outputFiles } = await build({
       window.feed = (text, done = false) => flushSync(() => root.render(<StreamingText text={text} done={done}/>));
       window.frame = cb => flushSync(() => cb(performance.now()));`,
   },
-  bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  // The view's own imports bring a stylesheet and two sounds.
+  bundle: true, write: false, outdir: "out", loader: { ".wav": "dataurl" }, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "plain-body", setup(b) {
     // main-chat-smoke covers the actual Markdown renderer. Here we need exact visible lengths.
     b.onResolve({ filter: /^\.\/RichText$/ }, () => ({ path: "body", namespace: "plain" }));
@@ -26,7 +27,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 try {
   const page = await browser.newPage({ reducedMotion: "no-preference" });
   await page.setContent("<main></main>");
-  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.addScriptTag({ content: outputFiles.find((file) => file.path.endsWith(".js")).text });
   const result = await page.evaluate(() => {
     const pending = new Map();
     let id = 0;

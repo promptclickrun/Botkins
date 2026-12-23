@@ -451,6 +451,11 @@
   min-width: 0;
   clip-path: none;
 }
+/* The context window's popup starts under the floating header, not over its buttons. */
+.face-chat .context-details {
+  top: 92px;
+  max-height: calc(100% - var(--compose-room, 0px) - 104px);
+}
 /* The agents menu and Stop have words, so they are pills beside the round buttons. */
 :root .face-head.worker-head .chathead-tools :is(.worker-agents, button.secondary) {
   display: inline-flex;

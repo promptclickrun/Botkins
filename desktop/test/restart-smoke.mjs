@@ -13,7 +13,8 @@ const cli = join(dir, "codex");
 const file = join(dir, "data", "workspace.json");
 seedApp(dir);
 const state = JSON.parse(readFileSync(file));
-state.settings = { onboarded: true, aiSharing: "allow", harness: "provider", model: { provider: "codex", model: "test" } };
+// Auto-summarize stays off, as test/starter.mjs has it: its session would take the stand-in's one thread.
+state.settings = { ...state.settings, onboarded: true, aiSharing: "allow", harness: "provider", model: { provider: "codex", model: "test" } };
 writeFileSync(file, JSON.stringify(state));
 writeFileSync(cli, `#!/usr/bin/env node
 const { createInterface } = require("node:readline");
@@ -37,7 +38,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "turn/start") {
     const prompt = params.input[0].text;
     appendFileSync(process.env.BOTKINS_TEST_SENT, JSON.stringify(prompt) + "\\n");
-    const resumed = prompt.startsWith("Continue the unfinished reply");
+    const resumed = prompt.includes("Continue the unfinished reply");
     const turnId = resumed ? "continued-turn" : "original-turn";
     send({ id, result: { turn: { id: turnId } } });
     if (resumed) {
@@ -88,7 +89,8 @@ try {
   assert.deepEqual(snapshot.chats.find((c) => c.id === chatId).messages.map((m) => m.text),
     ["Finish the restart check", "Use the small example", "Use green", "Finished after restart"]);
   const requests = readFileSync(sent, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual(requests.slice(0, 3), ["Finish the restart check", "Use the small example", "Use green"]);
+  // Botkins puts who is talking and the time above each message; the last line is what the person wrote.
+  assert.deepEqual(requests.slice(0, 3).map((text) => text.split("\n").at(-1)), ["Finish the restart check", "Use the small example", "Use green"]);
   assert.equal(requests.length, 4);
   assert.match(requests[3], /Use the small example[\s\S]*Use green/);
   await atHome(page);
