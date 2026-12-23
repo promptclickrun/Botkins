@@ -722,7 +722,7 @@ async fn a_call_ends_when_ai_sharing_is_turned_off_on_the_other_computer_or_here
     world.changed();
     assert_eq!(*setup.ended.lock(), [(session.clone(), AI_OFF_THERE.to_owned())]);
     tick().await;
-    assert_eq!(world.ended_on("A"), [session.clone()], "that computer is told too");
+    assert_eq!(world.ended_on("A"), std::slice::from_ref(&session), "that computer is told too");
     assert!(setup.live.tool(&session, ASK_BOT, &json!({"request": "again"})).await.expect_err("it ended").message().contains("ended"));
     assert_eq!(world.listeners(), 0);
 

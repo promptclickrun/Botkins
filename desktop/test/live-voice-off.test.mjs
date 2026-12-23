@@ -87,7 +87,7 @@ test("a call that the computer ends closes the microphone and the connection, an
       await page.evaluate((provider) => window.startLive("chat", provider), kind);
       await until("the provider hears the microphone", async () => (await heard()) > 5);
       assert.equal(await page.evaluate(() => window.live.status), "live");
-      // Something about another call, and an end without a reason for the provider's own, leave this one alone.
+      // The end of another call leaves this one alone.
       await page.evaluate((reason) => window.tell({ sessionId: "another", type: "ended", reason }), AI_OFF_HERE);
       assert.equal(await page.evaluate(() => window.live.status), "live");
 
