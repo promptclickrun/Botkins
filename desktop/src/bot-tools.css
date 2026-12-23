@@ -67,8 +67,8 @@
   outline-offset: 2px;
 }
 
-.bot-tools-filter {
-  margin: 12px 0;
+.bot-edit-detail .bot-tools-filter {
+  margin: 12px 0 !important;
 }
 
 .bot-tools-name {

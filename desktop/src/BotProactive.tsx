@@ -139,14 +139,14 @@ export default function BotProactive({
   };
   if (!teams)
     return (
-      <section className="profile-card" aria-label="Proactive">
+      <section className="profile-card bot-proactive" aria-label="Proactive">
         {head}
         <p className="muted">Update the app on your computer.</p>
       </section>
     );
   if (standing === "setup")
     return (
-      <section className="profile-card" aria-label="Proactive">
+      <section className="profile-card bot-proactive" aria-label="Proactive">
         {head}
         <p className="muted">{shared ? WIZARD.waiting : "The owner hasn't set this up yet."}</p>
         <div className="profile-save">
@@ -171,7 +171,7 @@ export default function BotProactive({
       </section>
     );
   return (
-    <section className="profile-card" aria-label="Proactive">
+    <section className="profile-card bot-proactive" aria-label="Proactive">
       {head}
       {(routine || (mine && status)) && (
         <div className="proactive-status">
@@ -391,7 +391,7 @@ export default function BotProactive({
         <More>
           <div>
             {shared && (
-              <fieldset className="checklist">
+              <fieldset className="checklist proactive-hours">
                 <legend>What Botkins watches</legend>
                 {watches.map((w) => (
                   <label key={w.id}>
