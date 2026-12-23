@@ -41,7 +41,7 @@ test("a call that the computer ends closes the microphone and the connection, an
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => (server.closeAllConnections(), server.close()));
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ executablePath, headless: true, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
+  const browser = await chromium.launch({ executablePath, headless: true, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--allow-loopback-in-peer-connection", "--disable-features=WebRtcHideLocalIpsWithMdns"] });
   t.after(() => browser.close());
   const origin = "127.0.0.1:" + server.address().port;
 
@@ -72,7 +72,7 @@ test("a call that the computer ends closes the microphone and the connection, an
             return { id: "call", provider: "openai", kind: "webrtc", sdp: peer.localDescription.sdp };
           },
         };
-        window.received = async () => [...(await window.peer.getStats()).values()].filter((entry) => entry.type === "inbound-rtp").reduce((sum, entry) => sum + entry.bytesReceived, 0);
+        window.received = async () => !window.peer ? 0 : [...(await window.peer.getStats()).values()].filter((entry) => entry.type === "inbound-rtp").reduce((sum, entry) => sum + entry.bytesReceived, 0);
       }, origin);
       await page.addScriptTag({ url: "/page.js" });
       const heard = () => (kind === "openai" ? page.evaluate(() => window.received()) : provider.heard);

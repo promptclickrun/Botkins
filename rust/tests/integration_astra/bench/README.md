@@ -21,7 +21,9 @@ The turn measurement starts after selecting the fixture model, just before send.
 
 `plan.json` records the order and command. Each numbered trial has a log and a JSON file containing raw per-process snapshots, process start identities, load samples, builds and command. The runner rereads all trial files and verifies their hashes before writing `results.md` and `comparison.json`. Missing or changed trials, changed builds, unequal workloads or a five-second sample of one-minute load at or above 10 prevent a comparison.
 
-Differences are Rust minus JS within each pair, regardless of order. The report gives the median, minimum and maximum of those differences. A missing final counter leaves the affected total and its spread unknown. Short-lived processes between samples can be missed.
+Differences are Rust minus JS within each pair, regardless of order. The report gives the median, minimum and maximum of those differences. It measures CPU time, disk bytes read and written, package-idle wakeups and interrupt wakeups separately for the turn and the ten idle minutes. Each appears for the full application tree and for Next with its children. The tree already includes Next.
+
+Physical footprint uses decimal MB. The report shows memory during the stream, after the saved reply and at the end of idle. The highest sampled footprint is the largest simultaneous sum across the six snapshots from first screen to idle end. A process contributes to interval counters from zero only if it started during that interval. A vanished process or missing counter leaves the affected total and spread unknown. Processes that start and stop between samples can be missed.
 
 For a separate memory check, run these one at a time. They open the seeded chat, scroll to the first message, switch to the adjacent chat, and measure after 0, 10 and 30 seconds with no forced garbage collection. Use `--profile` instead of `--switch` to stop at chat open and request per-process VM reports.
 
