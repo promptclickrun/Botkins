@@ -117,6 +117,7 @@ import "./ui/liquid-glass/liquid-glass.css";
 import "./ui.css";
 import "./shell.css";
 import { settingsState } from "./settingsHost";
+import { useLiveConsent } from "./voice";
 import "./desk/desktop.css";
 
 // The remembered colors go on before anything is drawn.
@@ -380,6 +381,7 @@ function App() {
   useEffect(() => {
     if (modal !== "chat") setChatProject(undefined);
   }, [modal]);
+  useLiveConsent(state?.settings.aiSharing);
   /** An agent template from Marketplace › Agents that Create a bot opens filled in from. */
   const [botStart, setBotStart] = useState<MarketAgentTemplate>();
   useEffect(() => {
