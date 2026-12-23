@@ -2188,7 +2188,7 @@ try {
         await expect(drawer.locator(".frost-launcher")).toContainText(item.spec.task.title);
         const header = drawer.locator(".task-updates-card .task-drawer-card-head");
         const title = await header.locator("span").first().boundingBox();
-        const controls = await header.locator(".task-update-kind-group").boundingBox();
+        const controls = await header.locator(".segmented").boundingBox();
         assert.ok(title && controls && title.y + title.height <= controls.y + 1, "compact update controls need their own line");
       }
       const trigger = compactPage.locator(item.triggerSel).first();
