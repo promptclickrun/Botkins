@@ -72,8 +72,17 @@ that reply. There is no time limit. Stop ends the wait. A question to the person
 The last rule reads words on purpose. The engine knows only that a command is running, and a test
 suite and a dev server look the same to it. Holding every task with a running command would never
 end for a server the person wanted left on. So the reply must name work that ends, such as tests,
-a build or an install. A server, a helper or a person doesn't count. Neither does CI, unless one
-of the running commands watches it (`gh`, `glab`, `curl`, `ssh` or a `sleep` loop).
+a build or an install. A server, a helper or a person doesn't count. Three rules read the running
+commands too:
+
+- *Watchers.* Tests in watch mode don't count, and nothing counts while every running command
+  watches files (`--watch`, `test:watch`, `cargo watch`, `tsc -w`, `nodemon`). A suite that runs
+  beside a watcher still holds the turn until the suite is answered.
+- *Remote work.* CI, a pull request or a deployment counts only while a running command follows it:
+  `gh`, `glab`, `ssh`, or `curl` to an `https:` address. `gh pr checks --watch` ends by itself, so
+  it is not a watcher.
+- *Checks.* "The checks" are a pull request's, unless the reply calls them local or a running
+  command is a check, a lint or a typecheck. "The CI checks" are always remote.
 
 Every host must decide the same way. `awaitsCommand` in `keep-moving.mjs` holds the words, and
 `contracts/command-wait-v1.json` holds golden cases for it. The wait applies to the default engine.
