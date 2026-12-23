@@ -291,6 +291,32 @@ test("the screen a bot showed sits in the chat at the time it showed it", () => 
   assert.deepEqual(shape(shown), ["user:Earlier", "screen:s0", "user:Do the thing", "screen:s1", "user:Look here"]);
 });
 
+test("an MCP App shown before the person steers stays above what they said, while the turn runs and after", () => {
+  const app = (id: string, seconds: number, quiet?: true) => ({ id, server: "globe", tool: "show-map", title: id, summary: "Interactive result", at: at(seconds), ...(quiet && { quiet }) });
+  const update: Message = { role: "assistant", text: "Here is the map.", interim: true, runId: "r1", time: at(3) };
+  const steer: Message = { role: "user", text: "That map loaded", steeredRunId: "r1", time: at(4) };
+  const answer: Message = { role: "user", text: "Yes", answer: { runId: "r1", requestId: "q", kind: "question", title: "Go on?" }, time: at(6) };
+  const reply: Message = { role: "assistant", text: "Done.", runId: "r1", time: at(9) };
+  const order = (items: Item[]) => items.filter((item) => item.kind === "message" || item.kind === "mcp-app").map((item) => item.kind === "mcp-app" ? "app:" + item.card.id : item.kind === "message" && item.message.text);
+  const mcpApps = [app("lookup", 1, true), app("before", 2), app("between", 5), app("last", 7)];
+  const active = run({ mcpApps, steps: [step("a", 1)] });
+  const finished = { ...active, status: "Completed" as const, finished: at(10) };
+  for (const group of [false, true]) {
+    const base = { timeline: true, group };
+    const live = chatTimeline(input({ ...base, messages: [ask, update, steer, answer], running: active }));
+    assert.deepEqual(order(live), ["Do the thing", "app:lookup", "app:before", "That map loaded", "app:between", "Yes", "app:last"], "live, group " + group);
+    const done = chatTimeline(input({ ...base, messages: [ask, update, steer, answer, reply], runs: { r1: finished } }));
+    assert.deepEqual(order(done), ["Do the thing", "app:lookup", "app:before", "That map loaded", "app:between", "Yes", "Done.", "app:last"], "after, group " + group);
+    // The page keeps its row, and its hold menu still finds the reply.
+    const rows = (items: Item[]) => items.filter((item) => item.kind === "mcp-app").map((item) => item.key);
+    assert.deepEqual(rows(done), rows(live));
+    assert.ok(done.every((item) => item.kind !== "mcp-app" || item.reply?.message === reply));
+    // With tool calls hidden, a quiet line goes too. With nothing said in between, the apps stay under the reply.
+    assert.deepEqual(order(chatTimeline(input({ ...base, prefs: { tools: false }, messages: [ask, steer, reply], runs: { r1: finished } }))), ["Do the thing", "app:before", "That map loaded", "Done.", "app:between", "app:last"]);
+    assert.deepEqual(order(chatTimeline(input({ ...base, messages: [ask, reply], runs: { r1: finished } }))), ["Do the thing", "Done.", "app:lookup", "app:before", "app:between", "app:last"]);
+  }
+});
+
 test("the phone notes how long the text was when each thing first showed", () => {
   const live = run({ steps: [step("a", 1)] });
   const first = noteMarks(undefined, "Hello", markKeys(live, []));

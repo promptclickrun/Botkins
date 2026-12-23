@@ -1,7 +1,7 @@
 import { PendingSends } from "../desktop/link/pending-sends.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, orderedRunEvents } from "../src/chatTimeline.ts";
+import { appCardSlot, chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, orderedRunEvents } from "../src/chatTimeline.ts";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "../src/interimMedia.ts";
 
 const run = {
@@ -53,6 +53,20 @@ test("timeline renderer orders thinking, interim text, steer and steps", () => {
     { role: "assistant", text: "done", runId: "run-1", time: 160 },
   ];
   assert.deepEqual(orderedRunEvents(run, messages).map((event) => event.kind), ["reasoning", "interim", "person", "command", "step"]);
+});
+
+test("an MCP App goes above the first thing the person said after it, or stays at the turn's end", () => {
+  const messages = [
+    { role: "user", text: "Show me the map", runId: "run-1", time: 100 },
+    { role: "assistant", text: "Here it is", interim: true, runId: "run-1", time: 130 },
+    { role: "user", text: "That map loaded", steeredRunId: "run-1", time: 135 },
+    { role: "user", text: "Yes", answer: { runId: "run-1", requestId: "req", kind: "question", title: "Go on?" }, time: 150 },
+  ];
+  const events = orderedRunEvents(run, messages);
+  assert.equal(events[appCardSlot(events, 125)].value.text, "That map loaded");
+  assert.equal(events[appCardSlot(events, 136)].value.text, "Yes");
+  assert.equal(appCardSlot(events, 151), -1);
+  assert.equal(appCardSlot(orderedRunEvents(run, messages.slice(0, 2)), 125), -1, "nothing said since");
 });
 
 test("timeline ordering is deterministic for equal timestamps and excludes helper steps", () => {
