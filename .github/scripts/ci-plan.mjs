@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 export function plan(files, { full = false, manual = false, nightly = false, title = "" } = {}) {
-  if (nightly) return { ...plan([], { full: true }), terminal: false, update: false, docker: false, runtime: false, full: false };
+  if (nightly) return { ...plan([], { full: true }), terminal: false, update: false, docker: false, runtime: false, dock: false, full: false };
   const code = files.filter(path => !/^(?:docs\/|LICENSE$)|\.md$/i.test(path));
   const release = /^Release \d+\.\d+\.\d+/.test(title) && code.every(path => /^desktop\/package(-lock)?\.json$/.test(path));
   const touches = pattern => full || (!release && code.some(path => pattern.test(path)));
