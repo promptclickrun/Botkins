@@ -522,11 +522,22 @@ export function chatTimeline(input: TimelineInput): Item[] {
 
   // Keep the same keyed row when the final reply arrives. Moving a page inside that
   // message would discard its selection and restart its bridge. Only its hold menu changes.
-  const showApps = (run: Run, index?: number) => {
+  const shownApps = new Set<string>();
+  /**
+   * The turn's apps not drawn yet. They go at its end, but one that was there before the person
+   * steered or answered stays above what they said: `said` is that message, and the rest wait.
+   */
+  const showApps = (run: Run, index?: number, said?: Message, into = items) => {
     if (!run.mcpApps?.length) return;
     const reply = index === undefined ? undefined : { message: messages[index], index: from + index, run };
-    // A quiet card is a line of the bot's tool work, and goes where tool calls go.
-    for (const card of run.mcpApps) if (!card.quiet || showTools) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card, reply });
+    for (const card of run.mcpApps) {
+      const key = "app:" + run.id + ":" + card.id;
+      // A quiet card is a line of the bot's tool work, and goes where tool calls go.
+      if (shownApps.has(key) || (card.quiet && !showTools)) continue;
+      if (said && (personOf(said) === undefined || !(card.at < timeOf(said.time)))) continue;
+      shownApps.add(key);
+      into.push({ kind: "mcp-app", key, card, reply });
+    }
   };
   const block = (runId: string) => {
     done.add(runId);
@@ -631,6 +642,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
           continue;
         }
         textUpTo(personKey(message));
+        showApps(run, group ? replies.at(-1) : undefined, message);
       }
       thought = undefined;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
@@ -728,7 +740,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
           continue;
         }
         textUpTo(personKey(message));
-        if (!group) shown.push(messageItem(entry.index));
+        if (!group) {
+          showApps(run, replies.at(-1), message, shown);
+          shown.push(messageItem(entry.index));
+        }
         // Neither a command nor another bot's live update belongs under You.
         if (message.role === "command" || (message.from && message.from.kind !== "guest") || message.handoffFrom || message.taskUpdate || message.taskResult) continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
@@ -745,6 +760,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       let call = 0;
       for (const i of said) {
         while (call < groupCalls.length && groupCalls[call].at <= timeOf(messages[i].time)) items.push(groupCalls[call++].item);
+        showApps(run, replies.at(-1), messages[i]);
         const surfaced = groupSurfaced.get(i);
         if (surfaced) items.push(surfaced);
         else items.push(messageItem(i, { end: i === replies.at(-1) }));
