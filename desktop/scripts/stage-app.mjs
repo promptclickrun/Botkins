@@ -23,11 +23,11 @@ const COPILOT = "@microsoft/copilot-sdk";
 
 const slashes = (path) => path.split(sep).join("/");
 
-/** The files a module names beside itself: `new URL("./page.html", import.meta.url)` and the shell's `here("preload.cjs")`. */
+/** The files a module names beside itself: `new URL("./page.html", import.meta.url)` and the shell's `here("preload.cjs")`. A name with no extension is no file. */
 function namedBy(root, file) {
   const text = readFileSync(join(root, file), "utf8");
   const beside = [...text.matchAll(/new URL\(\s*["'](\.{1,2}\/[^"']+\.\w+)["']\s*,\s*import\.meta\.url\s*\)/g)].map(([, name]) => resolve(root, dirname(file), name));
-  const own = [...text.matchAll(/\bhere\(["']([^"']+)["']\)/g)].map(([, name]) => resolve(root, "desktop", name));
+  const own = [...text.matchAll(/\bhere\(["']([^"']+\.\w+)["']\)/g)].map(([, name]) => resolve(root, "desktop", name));
   return [...beside, ...own].map((path) => slashes(relative(root, path))).filter((path) => !path.startsWith("..") && !path.startsWith("dist/"));
 }
 

@@ -119,7 +119,7 @@ export default function Settings() {
       {!searching && <ComputerInUse />}
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>
-        <T variant="subhead" weight="500" color="muted" accessibilityRole="header" style={{ marginStart: space.lg, marginBottom: space.sm }}>{section.label}</T>
+        <Label>{section.label}</Label>
         <DirectoryRows rows={section.rows} summaries={searching ? undefined : summary} />
       </View>)}
       {!found.length && <View style={{ alignItems: "center", gap: space.sm, paddingTop: space.lg }}>

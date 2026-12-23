@@ -694,7 +694,9 @@ impl World {
             Ok(_) => {}
         }
         // What the step started in the background (a chat taken away, a first message) is done before the workspace is looked at.
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        // A note after another is a newer one, as in the recording.
+        let pause = if op.text("name") == Some("goalNoteSave") { 20 } else { 5 };
+        tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
         if op.text("op") == Some("look") || op.yes("look") {
             let look = self.look();
             let normal = self.names.norm(&look);

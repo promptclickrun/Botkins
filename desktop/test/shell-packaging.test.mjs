@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildCommand, buildHost, builtPath, programName, stageHost, tripleFor } from "../scripts/build-host.mjs";
 import { linuxBuild } from "../scripts/package-linux.mjs";
 import { macBuild } from "../scripts/package-mac.mjs";
@@ -194,4 +195,11 @@ test("the package takes the host from resources/host, where the shell looks firs
   const exe = process.platform === "win32" ? "botkins-host.exe" : "botkins-host";
   const found = hostBinary({ env: {}, resourcesPath: "/App/Contents/Resources", repo: "/nowhere/", exists: (path) => path === join("/App/Contents/Resources", "host", exe) });
   assert.equal(found, join("/App/Contents/Resources", "host", exe));
+});
+
+test("everything the app's own process names is a file that can be packaged", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const { files } = appModules();
+  assert.ok(files.length > 40);
+  assert.deepEqual(files.filter((file) => !statSync(join(root, file)).isFile()), [], "a call like here(\"name\") is read as a file beside the app");
 });

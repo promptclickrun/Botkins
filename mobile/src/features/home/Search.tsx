@@ -128,7 +128,7 @@ export default function Search() {
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType={quick ? "send" : "search"}
-          accessibilityLabel="Search bots, threads, projects and places"
+          accessibilityLabel="Search bots, threads, channels and places"
           style={[type.callout, { flex: 1, color: colors.ink, paddingVertical: space.sm, minHeight: control.field }]}
         />
         {!!query && <IconButton icon={CircleX} label="Clear search" color={colors.muted} size={40} onPress={() => { change(""); field.current?.focus(); }} />}

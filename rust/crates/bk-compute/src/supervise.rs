@@ -141,6 +141,8 @@ struct Running {
     scope: bool,
     pid: Option<i64>,
     prior: Vec<Proc>,
+    /// Why the last look at the processes could not be used. It is told once.
+    unseen: Option<String>,
     cpu_ms: f64,
     last_activity: i64,
     cancelled: bool,
@@ -157,12 +159,23 @@ struct Shared {
 }
 
 impl Running {
+    /// What the command uses is not known from this look: the counts stay as they were.
+    fn not_seen(&mut self, why: String) {
+        if self.unseen.as_ref() != Some(&why) {
+            tracing::debug!(lease = %self.lease.id, "{why}");
+            self.unseen = Some(why);
+        }
+    }
+
     /// One look at the group: what it has used, and whether it is quiet.
     fn apply_sample(&mut self, rows: &[Proc]) {
-        let Some(leader) = rows.iter().find(|row| row.pid == self.guard_pid) else { return };
-        if self.root.as_ref().is_some_and(|root| !same_process(Some(root), Some(&Identity::of(leader)))) {
-            return;
+        let Some(leader) = rows.iter().find(|row| row.pid == self.guard_pid) else {
+            return self.not_seen(format!("the guard {} is not among the {} processes", self.guard_pid, rows.len()));
+        };
+        if let Some(root) = self.root.as_ref().filter(|root| !same_process(Some(root), Some(&Identity::of(leader)))) {
+            return self.not_seen(format!("the guard {} began at {:?} and not at {:?}", self.guard_pid, leader.birth, root.birth));
         }
+        self.unseen = None;
         let root = Identity::of(leader);
         self.root = Some(root.clone());
         let mut members: Vec<&Proc> = system::tree(rows, &root, &self.prior);
@@ -286,6 +299,7 @@ async fn execute(host: &Arc<Compute>, mut options: Supervise) -> Result<Outcome>
         scope: false,
         pid: None,
         prior: Vec::new(),
+        unseen: None,
         cpu_ms: 0.0,
         last_activity: now_ms(),
         cancelled: false,
@@ -430,7 +444,10 @@ async fn execute(host: &Arc<Compute>, mut options: Supervise) -> Result<Outcome>
                     sampling = None;
                     match rows {
                         Ok(rows) => running.apply_sample(&rows),
-                        Err(_) => uncertain = true,
+                        Err(error) => {
+                            running.not_seen(format!("the processes could not be listed: {error}"));
+                            uncertain = true;
+                        }
                     }
                 },
                 () = abort.cancelled(), if watching => {

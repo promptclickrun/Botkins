@@ -301,7 +301,12 @@ fn step(dir: &Path, step: &Value, lead: &mut Option<String>) -> Result<Option<Va
         "markGoalLetterRead" => ok(goals::mark_goal_letter_read(dir, goal, text(&args, 1), json::truthy(&args[2]), int(&args, 3))?),
         "isGoalLetterRead" => ok(goals::is_goal_letter_read(dir, goal, text(&args, 1))?.into()),
         "getGoalLetterSummary" => ok(goals::get_goal_letter_summary(dir, goal, None)?.unwrap_or(Value::Null)),
-        "writeGoalNote" => ok(goals::write_goal_note(dir, goal, text(&args, 1), text(&args, 2), &secrets)?),
+        "writeGoalNote" => {
+            let written = goals::write_goal_note(dir, goal, text(&args, 1), text(&args, 2), &secrets)?;
+            // As the recording: the next note is a newer one, also where file times are kept in ticks.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            ok(written)
+        }
         "listGoalNotes" => {
             let given = &args[1];
             let options =
