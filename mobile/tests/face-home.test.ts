@@ -78,7 +78,7 @@ function load(options: Options = {}) {
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./useFaceAttention": { useAttentionCount: (id: string) => countAttention(id === "b" ? [{ group: "answer" }, { group: "answer" }] : []) },
-    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
+    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold" },
     "./BandFace": { BandFace: "BandFace" },
     "./FaceFlight": {
       openingChat: () => now.getState().opening,
@@ -333,11 +333,9 @@ test("the menu button opens the five places and closes again", async (t) => {
   // The button itself has its own test (tests/main-screen-menu.test.ts): Home holds the menu's state for its clock.
   const button = () => tree.findByType("FaceMenuButton" as never).props;
   assert.ok(button().size >= 44, "the menu button is a full touch target");
-  assert.equal(button().menu.open, false);
-  await act(async () => button().menu.show(true));
-  assert.equal(button().menu.open, true);
-  await act(async () => button().menu.show(false));
-  assert.equal(button().menu.open, false);
+  // Home hears when it opens, for its clock.
+  await act(async () => button().onMenu(true));
+  await act(async () => button().onMenu(false));
 });
 
 test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {
@@ -353,21 +351,21 @@ test("a start screen saved before Face is ignored, and the person's own choices 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
   const opened: string[] = [];
   const router = { push: (path: string) => opened.push(path), navigate: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
-  const load = (places: string[], bots = true, at = "/face", OS: "ios" | "android" = "ios") => phoneModule("../src/features/face/FaceMenu", {
+  const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
     "expo-router": { usePathname: () => at, router },
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
     "./tokens": { useFaceType: () => ({ display: {} }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "react-native": { I18nManager: { isRTL: false }, Modal: "Modal", Platform: { OS }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
+    "react-native": { I18nManager: { isRTL: false }, Keyboard: { dismiss() {} }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
     "./layout/useFaceWindow": { useFaceWindow: () => windowOf(390, 844) },
     "@/features/all/open": { openAllBots: () => opened.push("all bots"), openChannels: () => opened.push("channels"), openPlace: (id: string) => opened.push("place " + id), openSearch: () => opened.push("search") },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },
-    "@/ui": { FaceCover: ({ children }: { children: never }) => children, Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
-  }, OS).FaceMenu;
+    "@/ui": { Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useTheme: () => ({ colors: {} }) },
+  }).FaceMenuPanel;
   let closed = 0;
   const FaceMenu = load(["chats", "routines", "market", "projects"]);
-  const screen = await mount(el(FaceMenu, { visible: true, close: () => closed++ }));
+  const screen = await mount(el(FaceMenu, { close: () => closed++ }));
   t.after(screen.unmount);
   const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(rows().map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
@@ -376,31 +374,29 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   assert.equal(closed, 5, "choosing a place closes the menu");
 
   const Limited = load(["chats"], false);
-  const limited = await mount(el(Limited, { visible: true, close: () => {} }));
+  const limited = await mount(el(Limited, { close: () => {} }));
   t.after(limited.unmount);
   const labels = limited.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem").map((row) => row.props.accessibilityLabel);
   assert.deepEqual(labels, ["Channels", "Settings"], "a member without those places sees only what they can open; Settings is always there");
 
   const Elsewhere = load(["chats"], false, "/settings");
-  const elsewhere = await mount(el(Elsewhere, { visible: true, close: () => {} }));
+  const elsewhere = await mount(el(Elsewhere, { close: () => {} }));
   t.after(elsewhere.unmount);
   const away = elsewhere.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(away.map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "away from Home the menu leads back to it");
   await act(async () => away[0].props.onPress());
   assert.equal(opened.at(-1), "back to /face");
 
-  // Search is the way to the places the menu leaves out. On iOS its sheet waits for the menu to be gone.
-  for (const OS of ["ios", "android"] as const) {
-    opened.length = 0;
-    const Menu = load(["chats"], true, "/face", OS);
-    const menu = await mount(el(Menu, { visible: true, close: () => opened.push("closed") }));
-    t.after(menu.unmount);
-    const search = menu.root.root.findAll((node) => node.type === ("IconButton" as never) && node.props.label === "Search")[0];
-    await act(async () => search.props.onPress());
-    assert.deepEqual(opened, OS === "ios" ? ["closed"] : ["closed", "search"], OS);
-    await act(async () => menu.root.root.findByType("Modal" as never).props.onDismiss());
-    assert.deepEqual(opened, ["closed", "search"], OS);
-  }
+  // Search is the way to the places the menu leaves out: its sheet opens once the menu has gone back.
+  opened.length = 0;
+  let then: (() => void) | undefined;
+  const Menu = load(["chats"]);
+  const menu = await mount(el(Menu, { close: (next?: () => void) => { then = next; } }));
+  t.after(menu.unmount);
+  await act(async () => menu.root.root.findAll((node) => node.type === ("IconButton" as never) && node.props.label === "Search")[0]!.props.onPress());
+  assert.deepEqual(opened, []);
+  then!();
+  assert.deepEqual(opened, ["search"]);
 });
 
 test("setup ends on Face Home with the new bot, without opening its chat over it", async () => {

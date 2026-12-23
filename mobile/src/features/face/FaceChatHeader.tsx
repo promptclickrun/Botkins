@@ -7,7 +7,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { ListChecks, Menu, Phone, PhoneOff, Sparkles, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
-import { Keyboard, Pressable, View, type ViewInstance } from "react-native";
+import { Pressable, View, type ViewInstance } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 import { callLabel, fitHeaderWork, modelLabel, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
@@ -16,6 +16,7 @@ import type { Bot } from "@/link/types";
 import { type AvatarState, useBot, useCapability, useChat, usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
 import { BackdropLayer, BotAvatar, Glass, IconButton, ProviderIcon, radius, space, T, Tap, tint, useFaceMotion, useShape, useTheme } from "@/ui";
+import { Pull, type PullPanel } from "@/ui/PullPanel";
 import { avatarMotion } from "@/ui/avatarRest";
 import { ChatAccent } from "@/ui/theme";
 import { BotTurn } from "@/ui/touchTargets";
@@ -24,7 +25,7 @@ import type { todoProgress } from "../../../link-host/session-todos";
 import { BotSwipe } from "./BotSwipe";
 import { faceChatColors, GLOW } from "./faceChat";
 import { FlightTarget } from "./FaceFlight";
-import { FaceMenu } from "./FaceMenu";
+import { menuPanel } from "./FaceMenu";
 import { openFaceProfile } from "@/features/face/layout/beside";
 import { FACE_TOUCH as SIDE, useFaceType } from "./tokens";
 
@@ -111,8 +112,8 @@ export type FaceChatHeaderProps = {
   call?: { active: boolean; onPress: () => void };
   /** The Touch Bar has the menu, the call and the model picker: the header doesn't repeat them. */
   inBar?: boolean;
-  /** The menu, held by the chat so the Touch Bar can open it too. */
-  menu?: { open: boolean; show: (open: boolean) => void };
+  /** The model picker as a panel, where it isn't shown beside the chat: a tap or a pull on the mark opens it. */
+  modelPanel?: () => PullPanel;
   /** The chat's work, while there is some and no Touch Bar has it. What doesn't fit is in the options. */
   todos?: Todos;
   agents?: Agents;
@@ -123,13 +124,12 @@ export type FaceChatHeaderProps = {
   onHeight?: (height: number) => void;
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, call, inBar, menu, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
   const still = !!useReducedMotion();
-  const own = useState(false);
-  const open = menu?.open ?? own[0], show = menu?.show ?? own[1];
+  const [open, show] = useState(false);
   const [width, setWidth] = useState(0);
   // A name beside the face, or a phone on its side, leaves no height for the large one.
   const size = title || viewport.height < 500 ? SIDE : 60;
@@ -210,7 +210,11 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
       <View pointerEvents="box-none" style={side}>
         {(!!leading || !inBar) && (
           <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>
-            {leading ?? <IconButton icon={Menu} size={SIDE} label="Menu" onPress={() => { Keyboard.dismiss(); show(true); }} />}
+            {leading ?? (
+              <Pull panel={() => menuPanel(show)}>
+                {(press) => <IconButton icon={Menu} size={SIDE} label="Menu" onPress={press} />}
+              </Pull>
+            )}
           </Glass>
         )}
       </View>
@@ -230,10 +234,11 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
           </Tap>
         )}
         {mark && (onModel ? (
-          <Tap onPress={onModel} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityHint="Changes the model and thinking">{mark}</Tap>
+          <Pull panel={modelPanel} onPress={onModel}>
+            {(press) => <Tap onPress={press} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityHint="Changes the model and thinking">{mark}</Tap>}
+          </Pull>
         ) : <View accessible accessibilityRole="image" accessibilityLabel={label} testID="face-model">{mark}</View>)}
       </View>
-      {!leading && <FaceMenu visible={open} close={() => show(false)} />}
     </View>
   );
 }

@@ -106,6 +106,9 @@ import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { openChat as openChatRoute } from "./navigate";
 import { threadTitle } from "@/features/face/faceChat";
+import { menuPanel } from "@/features/face/FaceMenu";
+import { modelPanel } from "@/features/models/ModelPanel";
+import { railButton, usePullOpen } from "@/ui/PullPanel";
 import { FaceChatHeader, FaceChatPage, useFaceLead } from "@/features/face/FaceChatHeader";
 import { BotSwipe } from "@/features/face/BotSwipe";
 import { canPickModel, neighbor } from "@/features/face/faceChat";
@@ -1521,7 +1524,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     } : undefined
     : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
   const call = useChatCall(chatId, canChat && !chat?.hostDispatch && !group && !projectChat ? chat?.botId : undefined);
-  const [menuOpen, setMenuOpen] = useState(false);
   const slots = shape.hasWorkRail ? workSlots(windowHeight) : 0;
   const placement = workPlacement({
     duo: shape.duo, tablet: tabletWork, active: focused && shown, docked,
@@ -1558,8 +1560,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   });
   const pickWork = (key: WorkKey) => openPage && key === selected ? setPage(undefined) : toWork(key);
   const pickBar = (key: WorkKey | ChatKey) => {
-    if (key === "menu") { Keyboard.dismiss(); setMenuOpen(true); }
-    else if (key === "model") pickModel?.();
+    // The system's bar takes taps only: the panels grow from the buttons' places there.
+    if (key === "menu") openPanel?.(menuPanel(), railButton(shape, 0));
+    else if (key === "model") {
+      if (pulledModel && openPanel) openPanel(pulledModel(), railButton(shape, 1));
+      else pickModel?.();
+    }
     else if (key === "call") call?.onPress();
     else pickWork(key);
   };
@@ -1567,6 +1573,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const safeWidth = Math.max(0, screenWidth - insets.left - insets.right);
   const whole = !sheet && !beside && (shape.duo || !paneId || !!home || !workWidth || workWidth >= safeWidth - 1);
   const splits = whole && inlineWork && faceLayout(box, "inspector").work !== null;
+  // Where the picker is a sheet, the mark opens it as a panel that can also be pulled down. Beside the chat it stays a tap.
+  const modelTarget: Parameters<typeof modelPanel> | undefined = !pickModel || splits ? undefined
+    : projectChat ? [{ scope: "message", id: agentBot!.id }, () => holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot!.id, model: picked ?? undefined }), coordinatorChoice)]
+    : [{ scope: "chat", id: chatId }];
+  const pulledModel = modelTarget && (() => modelPanel(...modelTarget));
+  const openPanel = usePullOpen();
   const openTodos = () => {
     dismissRail.current?.();
     if (shape.duo || splits || selected === "todos") pickWork("todos");
@@ -1681,7 +1693,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
-      call={call} inBar={placement.native} menu={{ open: menuOpen, show: setMenuOpen }}
+      call={call} inBar={placement.native} modelPanel={pulledModel}
       todos={todoButton} agents={agentsButton} options={chatMenu} />
   );
   const header = placeHeader(sheet ? sheet.header(undefined, (close, expand) => faceHeader(<>{close}{expand}</>)) : faceHeader());

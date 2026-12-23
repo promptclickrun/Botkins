@@ -7,6 +7,7 @@ import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationCon
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
+import { PullHost } from "@/ui/PullPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Appearance, AppState, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -247,7 +248,8 @@ export default function RootLayout() {
   const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
     const gated = settingsLayout(props);
     const screen = isIOS && !duoSheets && !isSheet(props.route.name) ? <BelowStatusBar on={inSheet(props.navigation.getState().routes, props.route.key)}>{gated}</BelowStatusBar> : gated;
-    if (!duoSheets || !isSheet(props.route.name)) return screen;
+    // Each screen has one layer for its pulled panels (ui/PullPanel.tsx).
+    if (!duoSheets || !isSheet(props.route.name)) return <PullHost>{screen}</PullHost>;
     const { navigation } = props;
     const close = () => {
       if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
@@ -258,7 +260,7 @@ export default function RootLayout() {
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
         <SwipeAway close={close} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
           borderRadius: duoSheet.floats ? 28 : 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
-          {screen}
+          <PullHost>{screen}</PullHost>
         </SwipeAway>
       </View>
     );

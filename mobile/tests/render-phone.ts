@@ -42,6 +42,8 @@ const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
     : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
   // The main screens' Menu button has its own test (tests/main-screen-menu.test.ts).
   "@/features/face/FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }), "./FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }),
+  // So does pulling a panel open (tests/pull-panel.test.ts).
+  "@/ui/PullPanel": () => ({ Pull: ({ panel, onPress, children }: { panel?: () => unknown; onPress?: () => void; children: (press: () => void) => unknown }) => children(() => (panel ? panel() : onPress?.())), usePullOpen: () => undefined, railButton: () => ({ x: 0, y: 0 }) }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
   "./faceMotion": faceMotion, "../faceMotion": faceMotion,
   "./reducedMotion": (imports) => phoneModule("../src/ui/reducedMotion", { "react-native": imports["react-native"] }),

@@ -26,11 +26,17 @@ test("the main screens show Menu however they were opened, and only they do", ()
 test("Menu is in the header, or in the Touch Bar once the system has put it there", async (t) => {
   let shape = { hasWorkRail: false, viewport: { height: 678 } };
   let focused = true;
+  const opened: string[] = [];
   const { FaceMenuButton } = phoneModule("../src/features/face/FaceMenuButton", {
     "expo-router": { useIsFocused: () => focused },
     "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
     "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => shape },
-    "./FaceMenu": { FaceMenu: "FaceMenu" },
+    "./FaceMenu": { menuPanel: (onMenu?: (open: boolean) => void) => ({ onMenu }) },
+    "@/ui/PullPanel": {
+      Pull: ({ panel, children }: { panel: () => object; children: (press: () => void) => unknown }) => children(() => opened.push("button: " + Object.keys(panel()).join())),
+      usePullOpen: () => (_: object, from: { x: number; y: number }) => opened.push("bar: " + from.x + "," + from.y),
+      railButton: (_: object, index: number) => ({ x: 348, y: 628 - index * 52 }),
+    },
   });
   const screen = await mount(el(FaceMenuButton));
   t.after(screen.unmount);
@@ -38,11 +44,9 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   const header = () => tree.findAllByType("IconButton" as never).filter((node) => node.props.label === "Menu");
   const bars = () => tree.findAllByType("DuoBar" as never);
   const bar = () => bars()[0]!.props;
-  const menu = () => tree.findByType("FaceMenu" as never).props;
   assert.deepEqual([header().length, bars().length], [1, 0], "no Touch Bar");
   await act(async () => header()[0]!.props.onPress());
-  assert.equal(menu().visible, true);
-  await act(async () => menu().close());
+  assert.deepEqual(opened.splice(0), ["button: onMenu"]);
 
   shape = { hasWorkRail: true, viewport: { height: 678 } };
   await act(async () => screen.root.update(el(FaceMenuButton)));
@@ -51,7 +55,7 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   await act(async () => bar().onReady(true));
   assert.equal(header().length, 0, "never in both places");
   await act(async () => bar().pick("menu"));
-  assert.equal(menu().visible, true);
+  assert.deepEqual(opened.splice(0), ["bar: 348,628"], "the menu grows from the bar's side, at the bottom");
 
   // Another screen over this one has the bar to itself; coming back asks for the button again.
   focused = false;

@@ -156,7 +156,7 @@ export default function FaceHome() {
         ))}
       </View>
       <View style={place({ ...plan.menu, width: MENU, height: MENU }, width, rtl)}>
-        <FaceMenuButton size={MENU} color={bandInk(hero, more)} menu={{ open: menu, show: setMenu }} />
+        <FaceMenuButton size={MENU} color={bandInk(hero, more)} onMenu={setMenu} />
       </View>
     </View>
     </>

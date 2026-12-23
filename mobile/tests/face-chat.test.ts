@@ -20,6 +20,8 @@ const source = (path: string) => readFileSync(resolve(__dirname, "../src", path)
 
 function load({ height = 844, touch = 44, motion = true, state = {} as Record<string, unknown> } = {}) {
   const pushed: string[] = [];
+  // Each press of Menu asks for the panel, which says when it is shown (tests/pull-panel.test.ts).
+  const menus: ((shown: boolean) => void)[] = [];
   const module = phoneModule("../src/features/face/FaceChatHeader", {
     "expo-linear-gradient": { LinearGradient: "Gradient" },
     "expo-router": { router: { push: (to: string) => pushed.push(to) } },
@@ -39,10 +41,10 @@ function load({ height = 844, touch = 44, motion = true, state = {} as Record<st
     "@/ui/touchTargets": touchTargets,
     "./BotSwipe": { BotSwipe: "BotSwipe" },
     "./FaceFlight": { FlightTarget: "FlightTarget" },
-    "./FaceMenu": { FaceMenu: "FaceMenu" },
+    "./FaceMenu": { menuPanel: (onShow: (shown: boolean) => void) => { menus.push(onShow); return {}; } },
     "./tokens": { FACE_TOUCH: touch, useFaceType: () => ({ label: { fontSize: 14 } }) },
   });
-  return { ...module, pushed };
+  return { ...module, pushed, menus };
 }
 const model = { family: "claude", name: "Opus", effort: "High" };
 const resize = (tree: { findAll: (match: (node: never) => boolean) => { props: Record<string, never> }[] }, width: number) => act(async () => {
@@ -133,16 +135,16 @@ test("a chat's model can be changed by whoever manages bots there, on their own 
 });
 
 test("the face moves only while the chat is in front with nothing over it", async t => {
-  const { FaceChatHeader, pushed } = load();
+  const { FaceChatHeader, menus, pushed } = load();
   const screen = await mount(el(FaceChatHeader, { bot, state: "thinking" }));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const moves = () => tree.findByType("Avatar").props.calm;
   assert.equal(moves(), true);
   await act(async () => tree.findByProps({ label: "Menu" }).props.onPress());
-  assert.equal(tree.findByType("FaceMenu").props.visible, true);
+  await act(async () => menus.at(-1)!(true));
   assert.equal(moves(), false, "covered by the menu");
-  await act(async () => tree.findByType("FaceMenu").props.close());
+  await act(async () => menus.at(-1)!(false));
   assert.equal(moves(), true);
   await act(async () => screen.root.update(el(FaceChatHeader, { bot, docked: true })));
   assert.equal(moves(), false, "the voice dock has it");
@@ -231,7 +233,7 @@ test("a chat in a sheet has the sheet's controls in the menu's place", async t =
   const screen = await mount(el(FaceChatHeader, { bot, leading: el("Close") }));
   t.after(screen.unmount);
   assert.equal(screen.root.root.findAllByType("Close").length, 1);
-  assert.equal(screen.root.root.findAllByProps({ label: "Menu" }).length + screen.root.root.findAllByType("FaceMenu").length, 0);
+  assert.equal(screen.root.root.findAllByProps({ label: "Menu" }).length, 0);
 });
 
 test("a swipe goes along the roster and stops at its ends", () => {
@@ -307,9 +309,8 @@ test("the call button sits left of the model, turns red during a call, and works
 
 test("with the Touch Bar the header leaves the menu, call and model picker to it", async t => {
   const { FaceChatHeader } = load();
-  const shown: boolean[] = [];
   const header = (props: object) => el(FaceChatHeader, { bot, model, onModel() {}, call: { active: false, onPress() {} }, ...props });
-  const screen = await mount(header({ inBar: true, menu: { open: false, show: (open: boolean) => shown.push(open) } }));
+  const screen = await mount(header({ inBar: true }));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const count = (testID: string) => tree.findAllByProps({ testID }).length;
@@ -317,15 +318,24 @@ test("with the Touch Bar the header leaves the menu, call and model picker to it
   assert.deepEqual([menus(), count("face-call"), count("face-model")], [0, 0, 0]);
   assert.equal(tree.findAllByType("Glass").length, 0, "no empty pill where they were");
   assert.ok(count("face-avatar"), "the face stays");
-  // The bar opens the menu through the chat, and it stays open through a fold.
-  await act(async () => screen.root.update(header({ inBar: true, menu: { open: true, show() {} } })));
-  assert.equal(tree.findByType("FaceMenu").props.visible, true);
-  await act(async () => screen.root.update(header({ inBar: false, menu: { open: true, show() {} } })));
-  assert.equal(tree.findByType("FaceMenu").props.visible, true);
+  await act(async () => screen.root.update(header({ inBar: false })));
   assert.deepEqual([menus(), !!count("face-call"), !!count("face-model")], [1, true, true]);
   // Someone who can't change the model has no button for it in the bar: the mark stays.
   await act(async () => screen.root.update(header({ inBar: true, onModel: undefined })));
   assert.equal(tree.findByProps({ testID: "face-model" }).props.accessibilityRole, "image");
+});
+
+test("the mark opens the picker's panel where there is one, and the sheet's way otherwise", async t => {
+  const { FaceChatHeader } = load();
+  const did: string[] = [];
+  const header = (modelPanel?: () => unknown) => el(FaceChatHeader, { bot, model, onModel: () => did.push("sheet"), modelPanel: modelPanel as never });
+  const screen = await mount(header(() => { did.push("panel"); return {}; }));
+  t.after(screen.unmount);
+  const press = () => act(async () => screen.root.root.findByProps({ testID: "face-model" }).props.onPress());
+  await press();
+  await act(async () => screen.root.update(header()));
+  await press();
+  assert.deepEqual(did, ["panel", "sheet"]);
 });
 
 test("any chat but a bot's main one shows its title in a pill under the face, once", async t => {
