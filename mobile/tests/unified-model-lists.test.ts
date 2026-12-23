@@ -410,7 +410,7 @@ async function sheetOn(t: { after: (run: () => unknown) => void }, scope: string
 }
 
 test("each sheet names its one target and writes only there", async (t) => {
-  for (const [scope, title, apply, id] of [["chat", "This chat", "Apply to this chat", "c2"], ["bot", "Gordie\u2019s default", "Apply to Gordie", "b2"], ["global", "Global default", "Apply everywhere", null]] as const) {
+  for (const [scope, title, apply, id] of [["chat", "This chat", "Apply to this chat", "c2"], ["bot", "Gordie\u2019s default", "Apply to Gordie", "b2"], ["global", "Default model", "Apply everywhere", null]] as const) {
     const view = await sheetOn(t, scope);
     assert.deepEqual([view.sheet().title, view.sheet().apply, view.sheet().disabled], [title, apply, true]);
     await view.tap("Other");
@@ -422,7 +422,7 @@ test("each sheet names its one target and writes only there", async (t) => {
 
 test("an inherited value says where it comes from, and clearing a choice removes it", async (t) => {
   const view = await sheetOn(t, "chat");
-  assert.match(view.text(), /Inherited from the global default/);
+  assert.match(view.text(), /Team default/);
   assert.equal(view.reasoning().value, "high");
   // Moving a level and back is no change; a different one is this chat's own.
   await act(async () => view.reasoning().onChange("low"));
@@ -480,7 +480,7 @@ test("a routine draft is discarded on dismissal and Apply hands it back only to 
     const { root, unmount } = await mount(el(Picker));
     await act(async () => root.root.findByProps({ accessibilityLabel: "New model" }).props.onPress());
     assert.equal(drafts.length, 0);
-    assert.equal(root.root.findAllByProps({ accessibilityLabel: "Global default" }).length, 0);
+    assert.equal(root.root.findAllByProps({ accessibilityLabel: "Default model" }).length, 0);
     if (apply) await act(async () => root.root.findByType("ModelSheet" as never).props.onApply());
     await unmount();
     assert.equal(routine.heldRoutineModel(), null);

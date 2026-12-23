@@ -27,7 +27,7 @@ const TITLES: Record<Detail, string> = {
   passes: "Upkeep passes",
   upkeep: "Upkeep runs",
 };
-const FROM = { bot: "This bot's own number", computer: "Same as Settings", default: "The usual number" } as const;
+const FROM = { bot: "Set for this bot", computer: "Same as Settings", default: "Same as Settings" } as const;
 /** How many changes one review may make, as the computer allows them. */
 const CHANGES = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
 const KIND: Record<LearningPattern["kind"], string> = { correction: "Correction", preference: "Preference", tool_failure: "Tool failed", error: "Turn failed" };

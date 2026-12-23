@@ -285,9 +285,10 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
   const upkeepRuns = view?.upkeepRuns ?? [];
   const upkeepPasses = view?.upkeepPasses ?? [];
   type DetailRow = { key: Detail; icon: typeof Eye; title: string; count: number };
-  // What it learned stays in sight. The rest of the list is for looking into, under More.
+  // What it learned, and any repair still open, stays in sight. The rest is for looking into, under More.
   const rows: DetailRow[] = view
     ? ([
+        { key: "repairs", icon: Wrench, title: TITLES.repairs, count: repairs.length },
         { key: "pending", icon: ListChecks, title: TITLES.pending, count: view.pending.length },
         { key: "open", icon: Eye, title: TITLES.open, count: view.open.length },
         { key: "recent", icon: History, title: TITLES.recent, count: view.recent.length },
@@ -297,7 +298,6 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
   const moreRows: DetailRow[] = ([
     { key: "passes", icon: SlidersHorizontal, title: TITLES.passes, count: upkeepSupported ? upkeepPasses.length : 0 },
     { key: "upkeep", icon: Clock, title: TITLES.upkeep, count: upkeepSupported ? upkeepRuns.length : 0 },
-    { key: "repairs", icon: Wrench, title: TITLES.repairs, count: repairs.length },
   ] as DetailRow[]).filter((row) => row.count > 0);
   const drawRow = ({ key, icon: Icon, title, count }: DetailRow) => (
     <button key={key} type="button" className="group-row" onClick={() => setDetail(key)}>
@@ -406,7 +406,7 @@ function BotLearningPage({ state, bot, openChat, host, marker, policy }: Props &
               )}
               <div className="group">
                 {moreRows.map(drawRow)}
-                <button type="button" className="group-row danger" disabled={!rows.length} onClick={() => void reset()}>
+                <button type="button" className="group-row danger" disabled={!rows.some((row) => row.key !== "repairs")} onClick={() => void reset()}>
                   <span className="row-main">Reset…</span>
                 </button>
               </div>
@@ -557,6 +557,7 @@ function LearningDetail({
                     <span className={"learning-skill-status" + (status ? " status-" + status : "")}>{skillStatus(s)}</span>
                   </div>
                   <p className="muted">{s.description}</p>
+                  {isRetired && <small className="muted">Not loaded in sessions</small>}
                   {open === s.name && <div className="learning-skill-meta">
                     {s.trend && <small className="muted">Trend: {s.trend.summary}</small>}
                     {!isRetired && nextReviewText && <small className="muted">Next review: {nextReviewText}</small>}
@@ -596,7 +597,7 @@ function LearningDetail({
                   {open === s.name && <pre className="memory-peek">{s.instructions}</pre>}
                   <span className="learning-actions">
                     <button type="button" className="textbutton" onClick={() => setOpen(open === s.name ? undefined : s.name)}>
-                      {open === s.name ? "Hide" : "View"}
+                      {open === s.name ? "Hide details" : "Details"}
                     </button>
                     {isRetired ? (
                       <>

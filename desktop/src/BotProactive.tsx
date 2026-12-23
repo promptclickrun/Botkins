@@ -197,7 +197,7 @@ export default function BotProactive({
         <div className="switch-row compact">
           <label htmlFor={baseId + "-out"}>
             <strong>{bot.name + " looks out"}</strong>
-            <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone it looks out for."}</small>
+            {(paused || others.length > 0) && <small>{paused ? "Paused: Proactive is off on this computer." : "For everyone below."}</small>}
           </label>
           <Switch id={baseId + "-out"} aria-label={bot.name + " looks out"} checked={p.enabled} onCheckedChange={(on) => set({ enabled: on })} />
         </div>
@@ -411,7 +411,7 @@ export default function BotProactive({
                 {p.learning.retired.length > 0 && <p>Less helpful · {p.learning.retired.join(", ")}</p>}
               </>
             )}
-            {learning && shared && <p className="muted">Rate an alert in your Feed to teach it what helps.</p>}
+            {learning && shared && <p className="muted">Rate an alert in your Feed, or react with 👍 or 👎 in chat, to teach it what helps.</p>}
             {owner && (
               <div className="profile-save">
                 <button type="button" className="textbutton danger" onClick={() => void forget()}>

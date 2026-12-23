@@ -16,7 +16,7 @@ export function TemplateBundle({ bundle, supported }: { bundle?: AgentTemplateBu
         </Group>
       )}
       {!!bundle.routines?.length && (
-        <Group title="Routines for this bot" footer="Routines start paused. Turn them on in Routines.">
+        <Group title="Flows for this bot" footer="Flows start paused. Turn them on in Flows.">
           {bundle.routines.map((routine) => <BundleItem key={routine.name} name={routine.name} detail={cadenceSummary(routine.cadence)} instructions={routine.instructions} />)}
         </Group>
       )}

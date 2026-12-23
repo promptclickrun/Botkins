@@ -1,7 +1,7 @@
-// Both clients edit the stored override, never a copy of the effective model.
+// Both clients edit the stored override, never a copy of the effective model. The names are the ones on the Settings rows.
 export const scopeNames = {
-  chat: "This chat", bot: "Bot default", global: "Global default", message: "Next message", routine: "This routine",
-  routines: "Routines default", subagents: "Subagents default", computerUse: "Computer use default", avatar: "Avatar generation", compaction: "Compaction", upkeep: "Upkeep",
+  chat: "This chat", bot: "Bot default", global: "Default model", message: "Next message", routine: "This routine",
+  routines: "Routines model", subagents: "Subagents model", computerUse: "Computer use model", avatar: "Avatar generation", compaction: "Compaction model", upkeep: "Upkeep model",
   backup: "Backup model", botBackup: "Bot backup",
 } as const;
 export type PickerScope = keyof typeof scopeNames;
@@ -60,8 +60,8 @@ export function pickerTarget(scope: PickerScope, { settings, bot, chat, routineC
     upkeep: settings?.upkeepModel, backup: settings?.backupModel, botBackup: bot?.backupModel,
   };
   const channel = scope === "chat" && !!chat?.topicChannel;
-  const source = useBot ? (parent ? "Project coordinator" : routine ? "Routines default" : bot?.model ? (channel ? "Lead's default" : "Bot default") : "Global default") : {
-    global: "Global default", bot: "Team default", routines: "Each bot's default", subagents: "Parent chat's model",
+  const source = useBot ? (parent ? "Project coordinator" : routine ? "Routines default" : bot?.model ? (channel ? "Lead's default" : "Bot default") : "Team default") : {
+    global: "Default model", bot: "Team default", routines: "Each bot's default", subagents: "Parent chat's model",
     computerUse: "Current chat's model", avatar: "Automatic", compaction: "Chat model", upkeep: "Bot's cheap model", backup: "No backup model", botBackup: "Same as Settings",
   }[scope];
   const inherited = useBot ? parent ?? (routine || bot?.model || settings?.model)
@@ -81,18 +81,18 @@ export type PickerTarget = ReturnType<typeof pickerTarget>;
 export function pickerWords({ scope, source, channel, kept }: PickerTarget, botName?: string) {
   const bot = botName || "this bot";
   const place = channel ? "this channel" : "this chat";
-  const title = scope === "chat" ? (channel ? "This channel" : "This chat") : scope === "bot" ? `${botName || "Bot"}\u2019s default` : scopeNames[scope];
+  const title = scope === "chat" ? (channel ? "This channel" : "This chat") : scope === "bot" ? `${botName || "Bot"}\u2019s default` : scope === "botBackup" ? `${botName || "Bot"}\u2019s backup model` : scopeNames[scope];
   const apply = scope === "chat" ? "Apply to " + place : scope === "bot" ? "Apply to " + bot : scope === "global" ? "Apply everywhere" : "Apply";
   const own: Partial<Record<PickerScope, string>> = {
     chat: kept ? `Kept from before ${bot}\u2019s default changed` : "Set for " + place, bot: "Set for " + bot, global: "Used wherever a bot or chat has no model of its own",
   };
   const from: Record<string, string> = {
-    "Bot default": `Inherited from ${bot}\u2019s default`, "Lead's default": `Inherited from the Lead, ${bot}`, "Global default": "Inherited from the global default", "Team default": "Team default",
+    "Bot default": `Inherited from ${bot}\u2019s default`, "Lead's default": `Inherited from the Lead, ${bot}`,
     "Routines default": "Inherited from the routines default", "Project coordinator": "Inherited from the project coordinator",
   };
   // Every one of these removes the choice made here. None copies the value it goes back to.
   const clear = scope === "chat" || scope === "bot" || scope === "routine" || scope === "message"
-    ? { "Bot default": "Use bot default", "Lead's default": "Use Lead\u2019s default", "Global default": "Use global default", "Team default": "Use the team default", "Routines default": "Use routines default", "Project coordinator": "Use the project coordinator's model" }[source] ?? "Use default"
+    ? { "Bot default": "Use bot default", "Lead's default": "Use Lead\u2019s default", "Team default": "Use the team default", "Routines default": "Use routines default", "Project coordinator": "Use the project coordinator's model" }[source] ?? "Use default"
     : { global: "", routines: "Use each bot's default", subagents: "Use the parent chat's model", computerUse: "Use the current chat's model", avatar: "Automatic",
       compaction: "Use the chat's model", upkeep: "Use the bot's cheap model", backup: "No backup model", botBackup: "Use the Backup model in Settings" }[scope];
   return { title, apply, clear, own: own[scope] ?? "Set here", inherited: from[source] ?? source };
