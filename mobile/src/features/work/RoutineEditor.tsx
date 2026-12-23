@@ -12,7 +12,7 @@ import { routineDefault } from "@/state/models";
 import { useApp } from "@/state/store";
 import { FacePage } from "@/features/face/FacePage";
 import { Heading, Pill, useFlowColors } from "@/features/workflows/flowKit";
-import { Badge, Field, Group, IconTile, Loading, ProviderIcon, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
+import { Badge, Field, Group, IconTile, Loading, More, ProviderIcon, radius, Row, Segmented, space, T, Tap, useTheme } from "@/ui";
 import { holdRoutineModel } from "./routineModel";
 import { ChannelTargets, useChannelDestinations } from "./ChannelTargets";
 import { canPickChannels, channelsToSave } from "./channelNotify";
@@ -179,6 +179,16 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   );
   const specificInvalid = canDeliver && canTargetNotify && effectiveNotifyMode === "specific" && !hasSelectedTargets(draft.notifyTargets);
 
+  // A quiet result reaches nobody, so who hears about it and on which channels has nothing to say.
+  const heard = !canDeliver || (canNotify(draft.place) && (canTargetNotify ? effectiveNotifyMode !== "quiet" : draft.notify));
+  // A flow that already uses one of the rarer settings shows them.
+  const [startsWithMore] = useState(() => !!routine && (scripted || !!draft.model || draft.deleteAfterRun || draft.lightContext || draft.allowReadyTasks));
+  const switches = [
+    selfDestructAllowed && draft.kind === "once" && <Row key="delete" title="Delete after running" toggled={draft.deleteAfterRun} onToggle={(deleteAfterRun) => set({ deleteAfterRun })} />,
+    lightContextAllowed && needsPrompt && <Row key="light" title="Run with light context" subtitle="Skips the bot's profile files and memory" toggled={draft.lightContext} onToggle={(lightContext) => set({ lightContext })} />,
+    !member && <Row key="ready" title="Allow creating Ready tasks" subtitle="Follow-up tasks it creates start right away" toggled={draft.allowReadyTasks} onToggle={(allowReadyTasks) => set({ allowReadyTasks })} />,
+  ].filter(Boolean);
+
   const cadence = cadenceOf(draft);
   const preview = usePreview(cadence, zone());
   const ready =
@@ -233,7 +243,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
   };
 
   return (
-    <FacePage title={routine ? "Edit " + routineName(routine) : "New schedule"} accent={accent} actions={<Pill title={routine ? "Save" : "Create"} solid={solid} on={on} disabled={!ready} busy={saving} onPress={() => void save()} />}>
+    <FacePage title={routine ? "Edit " + routineName(routine) : "New flow"} accent={accent} actions={<Pill title={routine ? "Save" : "Create"} solid={solid} on={on} disabled={!ready} busy={saving} onPress={() => void save()} />}>
       {!routine && (
         <View>
           <Heading>Bot</Heading>
@@ -249,24 +259,6 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
 
       <View style={{ gap: space.lg }}>
         <Field label="Name" placeholder="Morning brief" value={draft.name} onChangeText={(name) => set({ name })} returnKeyType="next" maxLength={80} autoFocus={!routine} />
-        {(scriptsAllowed || scripted) && (
-          <View style={{ gap: 6 }}>
-            <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
-              What runs
-            </T>
-            <Segmented
-              options={[
-                { value: "instructions", label: "Instructions" },
-                { value: "script", label: "Script" },
-              ]}
-              value={draft.runs}
-              onChange={(runs) => set({ runs })}
-            />
-            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
-            </T>
-          </View>
-        )}
         {scripted && (
           <>
             <Field
@@ -295,26 +287,13 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
           </>
         )}
         {needsPrompt && <Field label="Instructions" placeholder={scripted ? "What to do with the script's output" : "What to do each time it runs"} value={draft.prompt} onChangeText={(prompt) => set({ prompt })} area />}
-        {needsPrompt && modelsAllowed && (
-          <View>
-            <Heading>Model</Heading>
-            <Group flat>
-              <Row
-                leading={<ProviderIcon provider={shownModel.provider} name={shownModel.providerLabel} size={32} tile />}
-                title={draft.model ? shownModel.label : "Use the routines default"}
-                subtitle={draft.model ? shownModel.providerLabel : models ? shownModel.label : undefined}
-                chevron
-                onPress={pickModel}
-              />
-            </Group>
-          </View>
-        )}
       </View>
 
       <CadenceFields
         draft={draft}
         onChange={set}
         preview={preview}
+        label="When"
         allowGeofence={meta?.you?.kind !== "member" && !!capabilities?.includes("geofences-v1")}
       />
 
@@ -329,34 +308,30 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
               >
                 <Row leading={<IconTile icon={Send} color={colors.ink2} />} title={placeLabel(draft.place)} subtitle={placeOf(draft.place).hint} chevron />
               </MenuView>
-              {!canTargetNotify && (
-                <Row key="notify" leading={<IconTile icon={Bell} color={colors.ink2} />} title="Notify me" subtitle={notifyLine(draft.place, draft.notify)} subtitleLines={2} toggled={canNotify(draft.place) && draft.notify} disabled={!canNotify(draft.place)} onToggle={(notify) => set({ notify })} />
+              {!canTargetNotify && canNotify(draft.place) && (
+                <Row key="notify" leading={<IconTile icon={Bell} color={colors.ink2} />} title="Notify me" subtitle={notifyLine(draft.place, draft.notify)} subtitleLines={2} toggled={draft.notify} onToggle={(notify) => set({ notify })} />
               )}
             </Group>
           </View>
 
-          {canTargetNotify && (
+          {canTargetNotify && canNotify(draft.place) && (
             <View style={{ gap: space.sm }}>
-              <Heading>Alerts</Heading>
-              <View style={{ opacity: canNotify(draft.place) ? 1 : 0.45 }} pointerEvents={canNotify(draft.place) ? "auto" : "none"}>
-                <Segmented
-                  options={[
-                    { value: "everyone", label: "Everyone" },
-                    { value: "specific", label: "Specific" },
-                    { value: "quiet", label: "Quiet" },
-                  ]}
-                  value={effectiveNotifyMode}
-                  onChange={(notifyMode) => set({ notifyMode, notify: notifyMode !== "quiet" })}
-                />
-              </View>
+              <Heading>Notifications</Heading>
+              <Segmented
+                options={[
+                  { value: "everyone", label: "Everyone" },
+                  { value: "specific", label: "Specific" },
+                  { value: "quiet", label: "Quiet" },
+                ]}
+                value={effectiveNotifyMode}
+                onChange={(notifyMode) => set({ notifyMode, notify: notifyMode !== "quiet" })}
+              />
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                {!canNotify(draft.place)
-                  ? "With no output, it never publishes or notifies."
-                  : effectiveNotifyMode === "quiet"
-                    ? "No alerts, unless the bot decides a run needs one."
-                    : effectiveNotifyMode === "everyone"
-                      ? "Alerts everyone who can see this flow."
-                      : "Alerts only the people and devices you pick."}
+                {effectiveNotifyMode === "quiet"
+                  ? "No alerts, unless the bot decides a run needs one." + (draft.channels.length ? " Nothing goes to its channels." : "")
+                  : effectiveNotifyMode === "everyone"
+                    ? "Alerts everyone who can see this flow."
+                    : "Alerts only the people and devices you pick."}
               </T>
 
               {effectiveNotifyMode === "specific" && (
@@ -449,7 +424,7 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
           )}
         </View>
       )}
-      {channelsAllowed && (
+      {channelsAllowed && heard && (
         <View style={{ gap: space.sm }}>
           <Heading>Channels</Heading>
           <ChannelTargets
@@ -457,45 +432,47 @@ function Editor({ routine, botId }: { routine?: RoutineEntry; botId: string | nu
             loaded={channelDestinations.loaded}
             value={draft.channels}
             onChange={(channels) => set({ channels })}
-            note={
-              canDeliver && (!canNotify(draft.place) || (canTargetNotify ? effectiveNotifyMode === "quiet" : !draft.notify))
-                ? "A quiet flow sends nothing to a channel."
-                : "Also send the result to these conversations. Quiet hours apply."
-            }
+            note="Also send the result to these conversations. Quiet hours apply."
           />
         </View>
       )}
-      {selfDestructAllowed && draft.kind === "once" && (
-        <Group flat>
-          <Row
-            title="Delete after running"
-            subtitle="Remove this flow once it has run"
-            trailing={<Badge label={draft.deleteAfterRun ? "On" : "Off"} tone={draft.deleteAfterRun ? "accent" : "neutral"} />}
-            onPress={() => set({ deleteAfterRun: !draft.deleteAfterRun })}
-          />
-        </Group>
+      {(scriptsAllowed || scripted || (needsPrompt && modelsAllowed) || switches.length > 0) && (
+        <More title="More options" open={startsWithMore}>
+          {(scriptsAllowed || scripted) && (
+            <View style={{ gap: 6 }}>
+              <T variant="label" color="muted" style={{ paddingHorizontal: space.xs }}>
+                What runs
+              </T>
+              <Segmented
+                options={[
+                  { value: "instructions", label: "Instructions" },
+                  { value: "script", label: "Script" },
+                ]}
+                value={draft.runs}
+                onChange={(runs) => set({ runs })}
+              />
+              <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                {scripted ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.' : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
+              </T>
+            </View>
+          )}
+          {needsPrompt && modelsAllowed && (
+            <View>
+              <Heading>Model</Heading>
+              <Group flat>
+                <Row
+                  leading={<ProviderIcon provider={shownModel.provider} name={shownModel.providerLabel} size={32} tile />}
+                  title={draft.model ? shownModel.label : "Use the routines default"}
+                  subtitle={draft.model ? shownModel.providerLabel : models ? shownModel.label : undefined}
+                  chevron
+                  onPress={pickModel}
+                />
+              </Group>
+            </View>
+          )}
+          {switches.length > 0 && <Group flat>{switches}</Group>}
+        </More>
       )}
-      {lightContextAllowed && (!scripted || draft.followUp) && (
-        <Group flat>
-          <Row
-            title="Run with light context"
-            subtitle="Skips the bot's profile files and memory"
-            trailing={<Badge label={draft.lightContext ? "On" : "Off"} tone={draft.lightContext ? "accent" : "neutral"} />}
-            onPress={() => set({ lightContext: !draft.lightContext })}
-          />
-        </Group>
-      )}
-      {!member && (
-        <Group flat>
-          <Row
-            title="Allow creating Ready tasks"
-            subtitle="Follow-up tasks it creates start right away"
-            trailing={<Badge label={draft.allowReadyTasks ? "On" : "Off"} tone={draft.allowReadyTasks ? "accent" : "neutral"} />}
-            onPress={() => set({ allowReadyTasks: !draft.allowReadyTasks })}
-          />
-        </Group>
-      )}
-
     </FacePage>
   );
 }

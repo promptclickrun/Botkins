@@ -30,6 +30,8 @@ import { savePrimary, takeovers, usePrimary } from "./primary";
 import { type RosterItem, rosterItems, stepRoster, visibleRoster } from "./roster";
 
 const AVATAR = 56;
+/** With fewer bots than this they are all in view, so there is nothing to search for. */
+const SEARCH_FROM = 6;
 const keyOf = (item: RosterItem) => item.key;
 
 export default function BotsPage() {
@@ -49,7 +51,7 @@ export default function BotsPage() {
 
   const visible = useMemo(() => visibleRoster(shown, access), [shown, access]);
   const hidden = useMemo(() => shown.filter((bot) => bot.hidden), [shown]);
-  const { items, groups } = useMemo(() => rosterItems({ visible, hidden, sections, query, showHidden }), [visible, hidden, sections, query, showHidden]);
+  const { items, groups, named } = useMemo(() => rosterItems({ visible, hidden, sections, query, showHidden }), [visible, hidden, sections, query, showHidden]);
   // Read once for the list: thirty rows must not each go through every chat.
   const talk = useMemo(() => {
     const map = new Map<string, number>();
@@ -91,13 +93,13 @@ export default function BotsPage() {
     return (
       <BotLine bot={bot} last={last} editing={editing} acts={acts}
         up={moves && !!stepRoster(shown, visible, groups, bot, -1)} down={moves && !!stepRoster(shown, visible, groups, bot, 1)}
-        keepShown={bot.id === primaryId && !member} profile={profile} />
+        keepShown={bot.id === primaryId && !member} marked={!named && groups.length > 1 && bot.id === primaryId} profile={profile} />
     );
   };
   const insets = useFaceInsets();
   return (
     <FacePage title="Bots" scroll={false} actions={<>
-      {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => setEditing(!editing)} />}
+      {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
       {canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
     </>}>
       <FlatList data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
@@ -108,7 +110,7 @@ export default function BotsPage() {
           <View style={{ gap: space.lg, paddingBottom: space.md }}>
             <LinkBanner />
             <PrimaryNotice />
-            {all.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Find a bot" accessibilityLabel="Find a bot" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
+            {!editing && all.length >= SEARCH_FROM && <Field value={query} onChangeText={setQuery} placeholder="Search bots" accessibilityLabel="Search bots" autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />}
           </View>
         }
         ListEmptyComponent={<Nobody canCreate={canCreate} searching={searching} clear={() => setQuery("")} />} />
@@ -195,10 +197,12 @@ function HiddenRow({ count, open, toggle }: { count: number; open: boolean; togg
 type Acts = { open: (bot: Bot) => void; step: (bot: Bot, by: -1 | 1) => void; pin: (bot: Bot) => void };
 
 /** One bot. Its activity hook keeps a working bot's line current without drawing the others again. */
-const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown, profile, acts }: {
+const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown, marked, profile, acts }: {
   bot: Bot; last?: number; editing: boolean; up: boolean; down: boolean;
   /** The owner's primary bot, which the computer refuses to hide. */
   keepShown: boolean;
+  /** Said in its line when no heading says it. */
+  marked: boolean;
   /** Whether this app has the profile panel. */
   profile: boolean;
   acts: Acts;
@@ -209,7 +213,10 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
   // The same words and face as its band on Home.
   const { status, pose } = attentionStatus(activity, useAttentionCount(bot.id), last, Date.now());
   const { fill } = useMemo(() => faceColors(lookOf(bot), colorOf(bot)), [bot]);
-  const line = [status.label, bot.role, unified && bot.hostName].filter(Boolean).join(" · ");
+  // Free and Asleep are the usual, so only VoiceOver, which can't see the face, hears them.
+  const usual = status.tone === "free" || status.tone === "asleep";
+  const about = [marked && "Primary", bot.role, unified && bot.hostName];
+  const line = [!usual && status.label, ...about].filter(Boolean).join(" · ");
   const body = (
     <>
       <View style={{ width: AVATAR, height: AVATAR, borderRadius: 18, backgroundColor: fill, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
@@ -217,7 +224,7 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <T variant="headline" numberOfLines={2}>{bot.name}</T>
-        <T variant="footnote" color={status.tone === "needs" ? "warning" : "muted"} numberOfLines={2}>{line}</T>
+        <T variant="footnote" color={status.tone === "needs" ? "warning" : "muted"} numberOfLines={2}>{line || status.label}</T>
       </View>
     </>
   );
@@ -239,7 +246,7 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
     <View style={{ ...divider, flexDirection: "row", alignItems: "center" }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <BotMenu bot={bot}>
-          <Tap onPress={() => acts.open(bot)} feel="select" sink={0.98} hitSlop={0} accessibilityRole="button" accessibilityLabel={bot.name + ", " + line} accessibilityHint="Opens Main chat. Hold for more." style={shape}>{body}</Tap>
+          <Tap onPress={() => acts.open(bot)} feel="select" sink={0.98} hitSlop={0} accessibilityRole="button" accessibilityLabel={bot.name + ", " + [status.label, ...about].filter(Boolean).join(" · ")} accessibilityHint="Opens Main chat. Hold for more." style={shape}>{body}</Tap>
         </BotMenu>
       </View>
       <Tap onPress={() => router.push(manageHref(bot.id, profile))} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Manage " + bot.name}

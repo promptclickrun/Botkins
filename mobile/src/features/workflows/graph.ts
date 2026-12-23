@@ -43,7 +43,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerKind, string> = {
   schedule: "On a schedule",
   task: "A task changes",
   chat: "A chat message",
-  routine: "A routine finishes",
+  routine: "Another flow finishes",
   webhook: "A webhook call",
   github: "GitHub activity",
   channel: "Channel message",

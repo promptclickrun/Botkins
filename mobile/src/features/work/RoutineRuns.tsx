@@ -199,8 +199,8 @@ export default function RoutineRunPage() {
         </View>
       )}
       <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Button title="Open in chat" icon={MessageCircle} variant="secondary" onPress={() => openChat(chatId)} />
-        {canUse && <Button title="Run again" icon={Play} disabled={run.outcome === "running"} onPress={() => void attempt(api.runRoutine(chatId), "Running now")} />}
+        <Button title="Open chat" icon={MessageCircle} variant="secondary" onPress={() => openChat(chatId)} />
+        {canUse && <Button title="Run again" icon={Play} variant="secondary" disabled={run.outcome === "running"} onPress={() => void attempt(api.runRoutine(chatId), "Running now")} />}
       </View>
     </FacePage>
   );

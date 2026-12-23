@@ -1,4 +1,4 @@
-// New channel and Edit channel: a topic, what it is for, its bots and their Lead, and under Advanced a GitHub
+// New channel and Edit channel: a topic, what it is for, its bots and their Lead, and one step away a GitHub
 // repository. The Lead is replaced by choice: taking it out asks who follows, and nothing is saved until then.
 // What was chosen stays when the computer refuses it, and a channel that was made is never made twice.
 import { router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
@@ -26,7 +26,7 @@ import { useTopicChannelAccess } from "./useTopicChannelAccess";
 
 /** A channel that is a project holds this many (desktop/desktop/channel-work.mjs). */
 const MAX_PROJECT_BOTS = 32;
-const LEAD_HINT = "The Lead replies when it’s unclear who should answer. The channel wears its color.";
+const LEAD_HINT = "The Lead answers when it’s unclear who should.";
 const NO_LEAD = "The Lead is no longer in this channel. Choose who leads it now.";
 /** `leadId` is null after the Lead was taken out, until the person chooses who follows. */
 type Team = { ids: string[]; leadId: string | null; personId?: string };
@@ -264,7 +264,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
         {!made.branches && <Button wide wrapLabel variant="secondary" size="lg" title="Open channel" disabled={busy} onPress={() => show(made.id)} />}
       </Footer>}>
       <T variant="subhead" color="ink2" accessibilityLiveRegion="polite">{busy ? "Connecting " + repository.trim() + "…"
-        : "Its repository isn’t connected yet. You can finish that now or later, under Settings and Advanced on the channel’s page."}</T>
+        : "Its repository isn’t connected yet. You can finish that now or later, in Settings on the channel’s page."}</T>
       <RepoField channelId={made.id} value={repository} change={(value) => { setRepository(value); setMade({ id: made.id }); }} branches={made.branches} busy={busy}
         follow={(branch) => void run(({ isCurrent }) => connect(made.id, isCurrent, branch))} />
       <Wrong>{error}</Wrong>
@@ -276,7 +276,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
     unavailable ? "Channel settings are unavailable. Check your connection and access to these bots." :
     missing ? "A bot is unavailable. Open Bots to choose a replacement." :
     needsLead ? NO_LEAD :
-    multi ? LEAD_HINT : lead ? lead.name + " will answer in this channel." : "Choose one or more bots for this topic.";
+    multi ? LEAD_HINT : lead ? "" : "Choose one or more bots.";
   const Fold = advanced ? ChevronUp : ChevronDown;
   return (
     <Sheet title={channel ? "Edit channel" : "New channel"} footer={<Footer title={channel ? "Save changes" : "Create channel"} disabled={!ready} busy={busy}
@@ -297,11 +297,11 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
               onPress={() => setMode("Lead")} value={lead?.name} trailing={lead && <BotAvatar bot={lead} size={28} still />} />}
           </Group>
         </WrapRows.Provider>
-        <T variant="footnote" color={needsLead && !missing ? "danger" : "muted"} style={{ paddingHorizontal: space.xs }} accessibilityLiveRegion="polite">{help}</T>
+        {!!help && <T variant="footnote" color={needsLead && !missing ? "danger" : "muted"} style={{ paddingHorizontal: space.xs }} accessibilityLiveRegion="polite">{help}</T>}
       </View>}
       {canAttach && <View style={{ gap: space.md }}>
-        <Tap onPress={() => setAdvanced(!advanced)} feel="select" sink={1} hitSlop={0} accessibilityLabel="Advanced" accessibilityState={{ expanded: advanced }}>
-          <Group><Row title="Advanced" subtitle="GitHub repository" trailing={<Fold size={20} color={colors.muted} />} /></Group>
+        <Tap onPress={() => setAdvanced(!advanced)} feel="select" sink={1} hitSlop={0} accessibilityLabel="Connect a GitHub repository" accessibilityState={{ expanded: advanced }}>
+          <Group><Row title="Connect a GitHub repository" trailing={<Fold size={20} color={colors.muted} />} /></Group>
         </Tap>
         {advanced && <RepoField channelId={team.ids[0] ?? ""} value={repository} change={setRepository} busy={busy} />}
       </View>}

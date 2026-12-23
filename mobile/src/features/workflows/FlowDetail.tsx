@@ -141,7 +141,7 @@ function Detail({ flow, runId }: { flow: Flow; runId?: string }) {
       )}
       <View>
         {flow.kind === "panel" && <Line icon={CalendarClock} title="Open the panel" onPress={() => router.push("/today")} />}
-        {!!chat && <Line icon={MessageCircle} title="Open its chat" onPress={() => openChat(chat.id)} />}
+        {!!chat && <Line icon={MessageCircle} title="Open chat" onPress={() => openChat(chat.id)} />}
         {copies.length > 0 && <Line icon={Copy} title="Copy to another bot" onPress={() => setCopyTo(copyTo === null ? copies[0]!.id : null)} />}
         {copyTo !== null && (
           <View style={{ alignItems: "flex-start", gap: space.md, paddingBottom: space.lg }}>
@@ -184,7 +184,7 @@ function Line({ icon: Icon, title, note, danger, disabled, onPress }: { icon?: t
   );
 }
 
-const STEP_WORDS: Record<string, string> = { agent: "Ask a bot", model: "Ask a model", condition: "Check", approval: "Wait for approval", output: "Send the result" };
+const STEP_WORDS: Record<string, string> = { agent: "Ask a bot", model: "Ask a model", condition: "Check a condition", approval: "Wait for approval", output: "Send a result" };
 function Steps({ workflow, name }: { workflow: Workflow; name: (botId?: string) => string | undefined }) {
   const line = useHairline();
   return (

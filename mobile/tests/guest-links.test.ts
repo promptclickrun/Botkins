@@ -41,7 +41,7 @@ function screen() {
       messages: [{ id: "m", by: { kind: "guest", name: "Sam" }, text: "I'll bring coffee", at: 1 }],
     })),
   };
-  const native = { View: "View", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => {} } };
+  const native = { View: "View", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => {} }, Alert: { alert: (...asked: unknown[]) => void asks.push(asked) } };
   const react = phoneModule("../src/features/face/guests/useGuestLinks.ts", {
     "react-native": native, "@/state/link": { api },
     "expo-router": { useFocusEffect: (effect: () => () => void) => (require("react") as typeof import("react")).useEffect(effect, [effect]) },
@@ -56,7 +56,7 @@ function screen() {
     "../FacePage": { FacePage: box("FacePage"), leaveFacePage: () => calls.push(["left"]) },
     "../tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }) },
   }) as { default: () => ReactNode };
-  return { Page, calls, copied, state };
+  return { Page, calls, copied, asks, state };
 }
 
 test("the phone makes, previews, changes and turns off a guest link", async () => {
@@ -104,7 +104,12 @@ test("the phone makes, previews, changes and turns off a guest link", async () =
   await press("New address");
   assert.deepEqual([calls.at(-1), title()], [["renew", "shop", "one"], "Your guest link"]);
   await act(async () => root.root.findAll((n) => (n.type as unknown) === "FacePage")[0]!.props.back());
+  // Turning one off ends every guest's access, so it asks first.
   await press("Turn off");
+  assert.equal(calls.at(-1)![0], "renew", "nothing is off yet");
+  const [question, , answers] = asks.at(-1) as [string, string, { text: string; onPress?: () => void }[]];
+  assert.equal(question, "Turn off this link?");
+  await act(async () => answers.find((answer) => answer.text === "Turn off")!.onPress!());
   assert.deepEqual(calls.at(-1), ["off", "shop", "one"]);
   await press("New link");
   assert.deepEqual(calls.at(-1), ["renew", "shop", "one"]);

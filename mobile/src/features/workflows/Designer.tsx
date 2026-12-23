@@ -258,7 +258,7 @@ export function WorkflowDesigner({ id }: { id: string }) {
           accessibilityLabel={workflow.enabled ? "On" : "Paused"}
         />
         <T variant="footnote" color="muted" numberOfLines={2} style={{ flex: 1 }}>
-          {workflow.enabled ? "On: triggers start runs" : "Paused: only Run now works"}
+          {workflow.enabled ? "On" : "Paused. Only Run now works."}
         </T>
       </View>
       {canUse && (

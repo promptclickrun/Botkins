@@ -197,11 +197,11 @@ function ReviewForm({ host, name, raw, prompt }: { host: string; name?: string; 
                 <Group>{choices.workflows.map(w => <Row key={w.id} title={w.name} subtitle={w.id} titleLines={0} subtitleLines={0}
                   disabled={busy} value={workflowId === w.id ? "Selected" : undefined} chevron={false} onPress={() => setWorkflowId(w.id)} />)}</Group>
               </>}
-            </> : <T variant="footnote" color="ink2">Enable a manual workflow with no required inputs on {computer} to link a button.</T>}
+            </> : <T variant="footnote" color="ink2">Turn on a flow you run by hand, with no required inputs, on {computer} to link a button.</T>}
           </>}
           {!!existingSha256 && <T variant="footnote" selectable>{`${envelope.id} already exists. Replace ${existingSha256.slice(0, 12)} with ${review.sha256.slice(0, 12)} and the settings above?`}</T>}
           <Button wide disabled={busy || invalidScope || incomplete} title={busy ? "Installing…" : existingSha256 ? "Replace recipe" : "Install recipe"}
-            onPress={() => existingSha256 ? Alert.alert("Replace recipe?", `Replace ${envelope.id}, its bot settings and any previous workflow link on ${computer}?`, [
+            onPress={() => existingSha256 ? Alert.alert("Replace recipe?", `Replace ${envelope.id}, its bot settings and any previous flow link on ${computer}?`, [
               { text: "Cancel", style: "cancel" }, { text: "Replace", style: "destructive", onPress: install },
             ]) : void install()} />
         </>

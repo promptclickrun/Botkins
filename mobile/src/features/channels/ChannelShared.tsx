@@ -2,7 +2,7 @@
 // (src/app/projects/[id]); here is what is recent and the way to the rest.
 import { router } from "expo-router";
 import {
-  BookOpen, Check, CheckSquare, ChevronDown, ChevronUp, FileText, FolderOpen, GitBranchPlus, GitCompareArrows, Layers, LayoutGrid,
+  BookOpen, Check, CheckSquare, ChevronDown, ChevronUp, FileText, FolderOpen, GitCompareArrows, Layers, LayoutGrid,
   MessagesSquare, Paperclip, Plus, Sparkles, SquarePen, Trash2, Users, Zap,
 } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -63,7 +63,6 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
   const canWiki = useCan("wiki", "view");
   const jobsOn = useCapability("project-jobs-v1");
   const artifactsOn = useCapability("project-artifacts-v1");
-  const cloneOn = useCapability("project-clone-v1");
   // The Lead's Brief and settings ("project-coordinator-v1"); work then starts from the channel's chat.
   const coordinatorOn = useCapability("project-coordinator-v1") && chatOn;
   const notebookOn = useHostCapability(NOTEBOOK_CAPABILITY, host);
@@ -147,7 +146,7 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
   );
   if (tab === "notes") return (
     <>
-      <Section title="Notes and decisions">
+      <Section title="Notes">
         {notebookOn ? <ProjectNotebook key={project.id} project={project} bots={bots} active={active} /> : <Quiet>Update Botkins on this channel’s computer to keep notes here.</Quiet>}
       </Section>
       <Section title="Wiki">
@@ -160,12 +159,10 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
   );
   if (tab === "files") return (
     <TwoUp>
-      <Section title="Files">
-        <Group inset={64}>
-          {index.files.map(row)}
-          {only(index.settings, "folders")}
-        </Group>
-      </Section>
+      <Group inset={64}>
+        {index.files.map(row)}
+        {only(index.settings, "folders")}
+      </Group>
       {!!artifacts?.length && (
         <Section title="Recent">
           <Group inset={68}>{artifacts.slice(0, 4).map((artifact) => <ArtifactRow key={artifact.id} artifact={artifact} />)}</Group>
@@ -176,15 +173,9 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
   const nameOf = (id: string) => bots.find((bot) => bot.id === id)?.name ?? "A bot";
   return (
     <>
-      <Section title="Settings">
-        <Group inset={64}>
-          {index.settings.map(row)}
-          {cloneOn && <Row title="Clone a repository" subtitle="Into a new folder of this channel" leading={<IconTile icon={GitBranchPlus} color={colors.ink2} size={36} />} chevron
-            onPress={() => router.push({ pathname: "/projects/[id]/folders", params: { id: project.id, clone: "1" } })} />}
-        </Group>
-      </Section>
+      <Group inset={64}>{only(index.settings, "coordinator", "access")}</Group>
+      {shared && <Repository project={project} channelId={channel.id} lead={lead} />}
       <ListColor project={project} />
-      {shared && <Advanced project={project} channelId={channel.id} lead={lead} />}
       {shared && <ChannelHistory channelId={channel.id} nameOf={nameOf} stamp={JSON.stringify([project.name, project.description, project.brief?.updatedAt, project.goals?.map((goal) => goal.updatedAt), channel.botIds, channel.leadId])} />}
       <Remove project={project} chats={chats} keepsChat={keepsChat} chatId={channel.chatId} />
     </>
@@ -193,17 +184,16 @@ export function ChannelShared({ channel, project, tab, host, shared, chatOn, liv
 
 const NO_PANELS: [] = [];
 
-/** The repository is optional, so it is folded away until there is one. */
-function Advanced({ project, channelId, lead }: { project: Project; channelId: string; lead?: string }) {
+/** The repository is optional, so it is folded away until there is one. Connected, it stands open: a paused sync is never folded away. */
+function Repository({ project, channelId, lead }: { project: Project; channelId: string; lead?: string }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(!!project.repo);
+  const [open, setOpen] = useState(false);
   const Icon = open ? ChevronUp : ChevronDown;
+  if (project.repo) return <ChannelRepo channelId={channelId} repo={project.repo} lead={lead} />;
   return (
     <View style={{ gap: space.md }}>
-      <Tap onPress={() => setOpen(!open)} feel="select" sink={1} hitSlop={0} accessibilityLabel="Advanced" accessibilityState={{ expanded: open }}>
-        <Group><Row title="Advanced" subtitle={project.repo?.repository ?? "GitHub repository"} trailing={<Icon size={20} color={colors.muted} />} /></Group>
-      </Tap>
-      {open && <ChannelRepo channelId={channelId} repo={project.repo} lead={lead} />}
+      <Group><Row title="GitHub repository" value="None" expanded={open} trailing={<Icon size={20} color={colors.muted} />} onPress={() => setOpen(!open)} /></Group>
+      {open && <ChannelRepo channelId={channelId} lead={lead} />}
     </View>
   );
 }
@@ -246,14 +236,11 @@ function Remove({ project, chats, keepsChat, chatId }: { project: Project; chats
     if (done && keepsChat && chatId) router.replace({ pathname: "/projects/[id]", params: { id: chatId } });
   };
   return (
-    <Section title={what}>
-      <Quiet>{body}</Quiet>
-      <Button title={what} icon={Trash2} variant="danger" style={{ alignSelf: "flex-start" }}
-        onPress={() => Alert.alert((keepsChat ? "Remove shared work from " : "Delete ") + project.name + "?", body, [
-          { text: "Cancel", style: "cancel" },
-          { text: what, style: "destructive", onPress: () => void remove() },
-        ])} />
-    </Section>
+    <Button title={what} icon={Trash2} variant="danger" style={{ alignSelf: "flex-start" }}
+      onPress={() => Alert.alert((keepsChat ? "Remove shared work from " : "Delete ") + project.name + "?", body, [
+        { text: "Cancel", style: "cancel" },
+        { text: what, style: "destructive", onPress: () => void remove() },
+      ])} />
   );
 }
 
@@ -272,7 +259,7 @@ function Tasks({ project, tasks, bots, allTasks }: { project: Project; tasks: Bo
         <Button title="Epic" accessibilityLabel="New epic" icon={Plus} variant="secondary" onPress={() => add("epic")} />
         <Button title="Board" variant="ghost" onPress={() => router.push({ pathname: "/work/tasks", params: { project: project.id, view: "board" } })} />
       </View>
-      {!tasks.length && <Quiet>No tasks or epics in this channel yet.</Quiet>}
+      {!tasks.length && <Quiet>No tasks yet.</Quiet>}
       <Pages items={tasks} size={6}>
         {(page) => (
           <Group inset={64}>
@@ -280,7 +267,7 @@ function Tasks({ project, tasks, bots, allTasks }: { project: Project; tasks: Bo
               const count = counts.get(task.id);
               const who = actorDisplayName(count ? effectiveOrchestrator(task) : effectiveAssignee(task), bots, people);
               return <Row key={task.id} title={task.title} titleLines={2} subtitleLines={2} leading={<IconTile icon={count ? Layers : CheckSquare} size={36} color={task.status === "done" ? colors.success : colors.accent} />}
-                subtitle={[count ? `Epic · ${count.done}/${count.total} done` : undefined, STATUS_LABEL[task.status], who].filter(Boolean).join(" · ")}
+                subtitle={[count ? `Epic · ${count.done} of ${count.total} done` : undefined, STATUS_LABEL[task.status], who].filter(Boolean).join(" · ")}
                 chevron onPress={() => router.push({ pathname: "/task/[id]", params: { id: task.id } })} />;
             })}
           </Group>
@@ -295,7 +282,7 @@ function Activity({ visible, bots }: { visible: Map<string, ChatSummary>; bots: 
   const runs = usePart("runs")?.filter((run) => visible.has(run.chatId)) ?? [];
   return (
     <Section title="Recent activity">
-      {!runs.length && <Quiet>No recent runs in this channel.</Quiet>}
+      {!runs.length && <Quiet>No activity yet.</Quiet>}
       <Pages items={runs} size={8}>
         {(page) => (
           <Group inset={64}>

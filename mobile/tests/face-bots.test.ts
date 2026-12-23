@@ -135,7 +135,7 @@ test("0, 1, 6 and 30 bots: a first step for the owner, a plain word for a member
 });
 
 test("a row opens Main chat, Manage the bot's space or its profile panel, and hidden bots wait behind a count", async (t) => {
-  sync({ bots: [...some(3), bot("shy", { name: "Shy", hidden: true })], sections: [] });
+  sync({ bots: [...some(5), bot("shy", { name: "Shy", hidden: true })], sections: [] });
   const app = phone();
   const page = await show(t, el(app.Bots()));
   assert.equal(page.labels("Shy").length, 0);

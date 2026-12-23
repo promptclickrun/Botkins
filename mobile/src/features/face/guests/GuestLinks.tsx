@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";
 import { Copy, Eye, Plus, Share2 } from "lucide-react-native";
 import { useState } from "react";
-import { AccessibilityInfo, Share, View } from "react-native";
+import { AccessibilityInfo, Alert, Share, View } from "react-native";
 import { api } from "@/state/link";
 import { Badge, Button, Chip, Field, Loading, radius, space, T, Tap, useTheme } from "@/ui";
 import {
@@ -68,6 +68,10 @@ export default function GuestLinks() {
     }
     return { at: "made", made: await api.createGuestLink(id, patch) };
   });
+  const turnOff = (link: GuestLink) => Alert.alert("Turn off this link?", "Everyone who uses it loses access to this channel right away.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Turn off", style: "destructive", onPress: () => void run(link.id, async () => void (await api.turnOffGuestLink(id, link.id))) },
+  ]);
   const renew = (link: GuestLink) => run(link.id, async () => ({ at: "made", made: await api.renewGuestLink(id, link.id) }));
   const preview = () => run("preview", async () => ({ at: "preview", view: await api.previewGuests(id), from: place }));
   const back = place.at === "preview" ? () => go(place.from) : chosen && place.at !== "list" && list?.links.length ? () => go({ at: "list" }) : leaveFacePage;
@@ -103,7 +107,7 @@ export default function GuestLinks() {
                       )}
                       <Button size="sm" variant="secondary" title="Edit" accessibilityLabel={"Edit " + guestLinkName(link)} disabled={!!busy} onPress={() => fill(link)} />
                       <Button size="sm" variant="danger" title="Turn off" accessibilityLabel={"Turn off " + guestLinkName(link)} loading={busy === link.id} disabled={!!busy}
-                        onPress={() => void run(link.id, async () => void (await api.turnOffGuestLink(id, link.id)))} />
+                        onPress={() => turnOff(link)} />
                     </>
                   ) : (
                     <Button size="sm" variant="secondary" title="New link" accessibilityLabel={"Make a new link for " + guestLinkName(link)} loading={busy === link.id} disabled={!!busy || !list.ready}

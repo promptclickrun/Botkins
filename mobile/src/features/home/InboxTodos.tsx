@@ -1,5 +1,5 @@
 import { randomUUID } from "expo-crypto";
-import { CheckCircle2, Circle, LockKeyhole, Plus, Users, ListChecks } from "lucide-react-native";
+import { CheckCircle2, Circle, LockKeyhole, Users, ListChecks } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
@@ -9,7 +9,7 @@ import { callHost, hostView } from "@/state/link";
 import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { useAppActive } from "@/state/useAppActive";
-import { Button, Field, IconButton, Segmented, Sheet, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { Button, Field, Segmented, Sheet, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { Modal } from "@/ui/Modal";
 import {
   ACCESS_LINES, TITLE_MAX, accessOf, assignWords, completeRequest, createLatest, draftOf, previewItems,
@@ -94,7 +94,6 @@ function List({ scope, name, online, newItem, consumed }: {
   const [editor, edit] = useState<Editor>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [expanded, expand] = useState(false);
   const [undo, setUndo] = useState<InboxTodo>();
   const [latest] = useState(createLatest);
   const writing = useRef(false);
@@ -147,7 +146,7 @@ function List({ scope, name, online, newItem, consumed }: {
   const toggle = (item: InboxTodo) => void call(completeRequest(item, !item.done));
   const retry = <View style={line}><T accessibilityRole="alert" color="danger" style={{ flex: 1 }}>{error}</T>
     <Button title="Refresh" variant="secondary" onPress={() => { close(); if (!editor) refresh(); }} /></View>;
-  if (!rows.length && !error && !editor) return null;
+  if (!rows.length && !error && !editor) return online && view ? <T color="muted">No to-dos yet.</T> : null;
   const item = editor?.item;
   const draft = editor?.draft;
   const update = (patch: Partial<TodoDraft>) => { if (editor && !busy) edit({ ...editor, draft: { ...editor.draft, ...patch } }); };
@@ -171,14 +170,7 @@ function List({ scope, name, online, newItem, consumed }: {
   const reminders: [Reminder, string][] = [["none", "No reminder"], ["hour", "In an hour"], ["morning", "Tomorrow at 9 AM"]];
   if (item?.remindAt) reminders.unshift(["keep", date(item.remindAt)]);
   return <View>
-    {!!rows.length && <View style={line}>
-      <T variant="title2" accessibilityRole="header" style={{ flex: 1 }}>My to-dos</T>
-      {rows.length > 3 && <Tap accessibilityState={{ expanded }} onPress={() => expand(!expanded)} style={{ minHeight: 44, justifyContent: "center" }}>
-        <T color="muted" variant="subhead">{expanded ? "Show less" : "See all"}</T>
-      </Tap>}
-      <IconButton label="New to-do" icon={Plus} onPress={() => open()} disabled={busy} />
-    </View>}
-    {previewItems(rows, expanded ? rows.length : 3).map(row => {
+    {previewItems(rows, rows.length).map(row => {
       const access = accessOf(row, bots);
       const Icon = access.kind === "private" ? LockKeyhole : access.kind === "assigned" ? ListChecks : Users;
       const Check = row.done ? CheckCircle2 : Circle;

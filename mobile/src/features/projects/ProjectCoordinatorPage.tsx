@@ -15,7 +15,7 @@ import { useBots, useCapability, useMember, useModelsFor, usePart } from "@/stat
 import { api, attempt } from "@/state/link";
 import { BotAvatar, EmptyState, Group, Label, Row, space, T, useTheme } from "@/ui";
 import { CoordinatorRoutingSection } from "./DecisionRouting";
-import { briefByline, coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
+import { briefByline, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./coordinator";
 import { findPipeline, SOFTWARE_AUTONOMOUS_PIPELINE_ID, SOFTWARE_PIPELINE_ID } from "@/features/work/pipelines";
 import { PipelineChips } from "@/features/work/TaskPipeline";
 import { useWorkflows } from "@/state/hooks";
@@ -46,10 +46,9 @@ export function CoordinatorContent({ project }: { project: Project }) {
   const available = models.filter((m) => m.available);
   const check = <Check size={18} color={colors.accentText} strokeWidth={2.6} />;
   return (
-    <ChannelFrame project={project} title="Lead" caption={coordinatorSummary(current, (id) => bots.find((b) => b.id === id)?.name, (id) => models.find((m) => m.id === id)?.name ?? id)}>
+    <ChannelFrame project={project} title="Lead">
       <View style={{ gap: space.lg }}>
-        <View>
-          <Label>Who leads</Label>
+        <View style={{ gap: space.sm }}>
           <Group inset={space.lg + 32 + space.md}>
             <Row title="None" subtitle="You pick the bot for each message" trailing={!current ? check : undefined} disabled={busy} onPress={() => void save(null)} />
             {bots.map((bot) => (
@@ -64,6 +63,9 @@ export function CoordinatorContent({ project }: { project: Project }) {
               />
             ))}
           </Group>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            The Lead answers when nobody else is asked, starts threads, files tasks and keeps the Brief. It asks you before anything that can't be undone, such as a merge or a push.
+          </T>
         </View>
         {current && (
           <View>
@@ -96,9 +98,6 @@ export function CoordinatorContent({ project }: { project: Project }) {
         )}
         {current && <CoordinatorRoutingSection project={project} current={current} save={save} busy={busy} />}
         <ProjectPipelineSection project={project} />
-        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          The Lead answers in the channel when you pick no other bot. It starts threads, files tasks, keeps the Brief and reports back. It asks you before anything that can't be undone, such as a merge or a push.
-        </T>
       </View>
     </ChannelFrame>
   );
@@ -128,15 +127,9 @@ function ProjectPipelineSection({ project }: { project: Project }) {
       <PipelineChips projectId={project.id} value={project.defaultPipelineId ?? null} onChange={(id) => void set(id)} none="None" disabled={busy} />
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
         {current
-          ? "New tasks move through " + current.name + ": " + current.stages.map((s) => s.name).join(" → ") + ". An epic can pick its own."
-          : "New tasks use the plain lanes. Software adds Spec, Build in a git worktree, Review, Verify and Ship with human gates; Software (Autonomous) runs end to end without human approval gates."}
+          ? current.stages.map((s) => s.name).join(" → ") + (current.id === SOFTWARE_PIPELINE_ID ? ". Pauses for approval on Spec and Ship." : current.id === SOFTWARE_AUTONOMOUS_PIPELINE_ID ? ". No human approval on Spec or Ship." : "")
+          : "New tasks use the plain lanes. Software pauses for approval on Spec and Ship. Software (Autonomous) has no human approval on either."}
       </T>
-      {!current && (
-        <Group>
-          <Row title="Use the Software pipeline" subtitle="Pauses for approval on Spec and Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_PIPELINE_ID)} />
-          <Row title="Use Software (Autonomous)" subtitle="No human approval on Spec or Ship" chevron disabled={busy} onPress={() => void set(SOFTWARE_AUTONOMOUS_PIPELINE_ID)} />
-        </Group>
-      )}
       {!member && (
         <Group>
           <Row
