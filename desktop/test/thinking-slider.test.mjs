@@ -88,8 +88,8 @@ test("the slider in a page: five styles, keys and clicks snap to a level, and Re
   for (const style of ["bands", "peek", "crew", "juggle", "melt"]) {
     for (const count of [2, 7]) {
       await page.evaluate(([s, l]) => window.show(s, l), [style, levels.slice(0, count)]);
-      await slider.waitFor();
-      await page.locator(`.ts-scene[data-style="${style}"] .ts-n`).first().waitFor({ state: "attached" });
+      // The slider of the count before may still be up: wait for this one.
+      await page.waitForFunction(([s, max]) => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === max && !!document.querySelector(`.ts-scene[data-style="${s}"] .ts-n`), [style, String(count - 1)]);
       assert.equal(await slider.getAttribute("aria-valuemax"), String(count - 1));
       assert.equal((await slider.boundingBox()).height, 58, "every style is the same size");
       await slider.press("End");

@@ -31,10 +31,10 @@ await build({
       name: "test-stubs",
       setup(b) {
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
-        b.onResolve({ filter: /^\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today|Backdrop|GlisseUI|ProviderSetup|Avatar)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
+        b.onResolve({ filter: /^(\.\/(A2uiSurface|ConnectCard|McpAppCard|RichText|Today|Backdrop|GlisseUI|ProviderSetup)|\.\.?\/Avatar)$/ }, (args) => ({ path: args.path, namespace: "stub-ui" }));
         b.onLoad({ filter: /.*/, namespace: "stub-ui" }, () => ({
           contents: `export default function Stub() { return null; }
-export const BotAvatar = Stub;
+export const BotAvatar = Stub; export const useAvatarAnimations = () => false;
 export const activityLabel = Stub; export const botActivity = Stub; export const chatActivity = Stub;
 export const ConnectCard = Stub; export const McpAppCard = Stub; export const QuietApp = Stub; export const RichText = Stub; export const Block = Stub;
 export const BackdropPreview = Stub; export const GlassSegmented = Stub; export const tabWidthCss = () => ({}); export const ProviderInstall = Stub;`,

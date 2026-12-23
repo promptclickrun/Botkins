@@ -18,8 +18,9 @@ test("the main screens show Menu however they were opened, and only they do", ()
   }
   assert.ok(read("app/_layout.tsx").includes('<Stack.Screen name="settings/index" options={destination} />'), "Settings draws its own header");
   // A bot, a channel, a flow or a settings section is inside one of them: Back.
+  // FaceConnecting is Home itself, before anything has synced.
   const others = (readdirSync(resolve(src, "features"), { recursive: true }) as string[]).map((file) => "features/" + file.replaceAll("\\", "/"))
-    .filter((file) => file.endsWith(".tsx") && !pages.includes(file) && /<FacePage [^>]*back=\{false\}/.test(read(file)));
+    .filter((file) => file.endsWith(".tsx") && !pages.includes(file) && file !== "features/face/FaceConnecting.tsx" && /<FacePage [^>]*back=\{false\}/.test(read(file)));
   assert.deepEqual(others, []);
 });
 
