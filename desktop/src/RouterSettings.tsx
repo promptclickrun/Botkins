@@ -209,9 +209,11 @@ function RouterPage({ state, open, fail, poolOnly }: RouterProps) {
               <ChevronRight size={16} aria-hidden="true" className="set-chevron" />
             </button>
           ) : (
-            <button className="set-row set-row-link" type="button" disabled={!level || busy || !status.ready} onClick={() => void saveDefault(level)}>
-              Use for new chats
-            </button>
+            <div className="set-actions">
+              <button className="set-button" type="button" disabled={!level || busy || !status.ready} onClick={() => void saveDefault(level)}>
+                Use for new chats
+              </button>
+            </div>
           )}
         </Group>
       )}
