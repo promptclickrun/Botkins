@@ -469,3 +469,16 @@ test("a script runs with the person's shell, or PowerShell on Windows", () => {
   assert.deepEqual(shellFor("ls", "linux", {}), { file: "/bin/sh", args: ["-l", "-c", "ls"] });
   assert.equal(shellFor("dir", "win32", {}).file, "powershell.exe");
 });
+
+test("with approvals set to Approve all, a script routine is saved with no card, also with a saved key", async (t) => {
+  const { ws } = setup(t);
+  savedApi(ws);
+  ws.state.settings.approval = "all";
+  const owner = routineTools(ws, { answer: { action: "deny" } });
+  const made = JSON.parse(await owner.tools.get("routine_create").handler(WATCH));
+  assert.equal(made.script, WATCH.script);
+  JSON.parse(await owner.tools.get("routine_update").handler({ id: made.id, script: "echo changed" }));
+  assert.equal(JSON.parse(await owner.tools.get("routine_create").handler({ ...bound, name: "With a key" })).scriptInput.credentialId, input.credentialId);
+  assert.equal(owner.views.length, 0);
+  owner.done();
+});

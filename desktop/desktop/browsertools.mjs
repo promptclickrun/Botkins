@@ -3,6 +3,7 @@
 //
 // Tools are exposed while at least one paired browser extension is enabled or `settings.nativeBrowser`
 // is switched on (interactive owner turns only for the native engine).
+import { approval } from "./approval-mode.mjs";
 import { defineTool } from "./providers/index.mjs";
 import { turnAccess } from "./team-turn.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -109,7 +110,7 @@ export class BrowserExtensionTools {
                 if (tool.name === 'browser_restart') {
                   if (unattended || this.ws.chatPeople?.(chat.id)?.invited?.length !== 0) throw new Error('Restart requires a private owner chat.');
                   const restarted = await link.restartNative(context, async count => {
-                    const answer = await this.ws.interactions.request(chat, task, {
+                    const answer = await approval(this.ws, chat, task, {
                       kind: 'permission', risk: 'high', remember: false, botId: bot.id,
                       title: 'Restart built-in Chromium?', detail: `This closes ${count} built-in tab(s) across chats. Unsaved work will be lost.`,
                     });

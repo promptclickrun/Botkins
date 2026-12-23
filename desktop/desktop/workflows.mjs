@@ -2,6 +2,7 @@
 // Workflows live beside existing Routines in workspace state (`state.workflows` and `state.workflowRuns`),
 // so existing cron routines keep working unchanged with zero data loss.
 
+import { approval } from "./approval-mode.mjs";
 import { turnGrants } from "./team-turn.mjs";
 import { cleanNotifyChannels, onlyKeepsNotifyChannels } from "./channels/types.mjs";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -4694,7 +4695,7 @@ export class Workflows {
         change.after.config.credentials = named;
       }
       const key = credentialReviewKey(before, after, changes);
-      const decision = await wf.ws.interactions.request(chat, task, {
+      const decision = await approval(wf.ws, chat, task, {
         botId: bot.id,
         kind: "permission",
         // The step's whole prompt is in the detail: it is read in the app, never answered from a notification.

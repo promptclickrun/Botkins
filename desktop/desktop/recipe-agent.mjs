@@ -1,4 +1,5 @@
 // Agent-side Card Studio boundary. Only the host chooses the bot, attachment and output path.
+import { approval } from "./approval-mode.mjs";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -164,7 +165,7 @@ export async function changeRecipe(ws, bot, chat, run, task, op, args) {
   if (current && !ifMatch) throw new Error("To replace a draft, get its current sha256 and supply ifMatch. Otherwise use a new local id.");
   if (ifMatch !== current) throw new Error("Recipe changed. Get the current draft before replacing it.");
   const verb = current ? "Replace" : importing ? "Import" : "Save";
-  const answer = await ws.interactions.request(chat, task, {
+  const answer = await approval(ws, chat, task, {
     kind: "permission", review: true, tool: "recipe_library", title: `${verb} recipe ${id}?`,
     detail: [
       `${verb} ${id}@${envelope.version} in your local Recipe Library. This does not publish or run the card.`,
