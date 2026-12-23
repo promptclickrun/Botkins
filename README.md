@@ -117,7 +117,7 @@ Botkins is built to keep your work yours. This is how.
 | Promise | How Botkins keeps it |
 | --- | --- |
 | **Optional profiles.** | Direct pairing works without an account. A profile stores your verified identity, devices and public host connection details. Your bots, chats, memory and wiki live on the host. |
-| **No telemetry.** | The app sends no analytics or usage data to us. |
+| **Telemetry you can turn off.** | Usage and crash data is on by default. It never includes your chats, files, names or email. [See what is sent and how to opt out](#telemetry). |
 | **We never see your passwords.** | Each provider's own tool keeps its own sign-in. |
 | **Secrets stay locked.** | Keys and tokens live in an encrypted vault. The system keychain guards the vault key. Values are never shown again after you save them. |
 | **Bots never see your passwords either.** | A bot asks for a secret with a **secure input**. It gets a one-time handle that works only for the destination you approved, and expires in five minutes. |
@@ -133,6 +133,38 @@ Botkins is built to keep your work yours. This is how.
 
 For the full trust model, read the [link host notes](mobile/link-host/README.md), [relay notes](mobile/relay/README.md) and [profile service](profiles/README.md).
 
+### Telemetry
+
+Botkins sends a small amount of usage and crash data, so we can find crashes, hangs and slow spots and see which features people use. **It is on by default, and you can opt out completely.** Every feature works the same with it off.
+
+**What is sent**
+
+| Data | Details |
+| --- | --- |
+| **Random IDs** | One for you, one for each install and one for each session. They aren't made from your account, email or hardware. |
+| **App and system** | App version and build, release channel, operating system and version, processor type, and whether it's a desktop, server, phone or tablet. |
+| **Use** | When the app opens and closes, how long it stays open, and which features are used, from a fixed list such as "chat sent" or "routine run". |
+| **Replies** | How long a reply took, how many tools ran or failed, whether it finished, the type of run and the engine used. |
+| **Speed and connection** | Launch time, and how long it took to reconnect, how many tries, and whether it was direct or through the relay. |
+| **Problems** | Error codes, crashes and hangs, with technical crash locations. Never the error message. |
+
+**What is never sent:** your prompts, messages or replies, chat titles, tool inputs or results, file names or contents, memory or wiki pages, passwords or keys, names, emails or web addresses.
+
+The data goes to our own service on Cloudflare, which rejects anything that isn't on the allowed list. It doesn't store your IP address, and it deletes the data after three months.
+
+**How to opt out**
+
+- **Mac, Windows or Linux app:** open **Settings → About** and turn off **Share usage and diagnostics**.
+- **iPhone or Android:** open **Settings → About** and turn off **Share usage and diagnostics**. This also asks the computers you own to stop, if they're reachable.
+- **Terminal or server:** run `botkins telemetry off`. Check it with `botkins telemetry status`.
+- **Before the first start:** set `DO_NOT_TRACK=1` or `BOTKINS_TELEMETRY=0` on the computer that runs Botkins. While either is set, telemetry stays off, whatever the app or a phone says.
+
+Opting out stops sending right away, discards anything still waiting, and stays off after a restart. Your phone and each computer have their own setting.
+
+**Send feedback** is separate. It posts a public GitHub issue only when you send one, and you can uncheck the diagnostics. Our relay counts whether it was delivered, without your IDs or text.
+
+See the [full list of events](docs/telemetry.md), the [exact schema](contracts/telemetry-v1.json) and the [privacy policy](https://botkins.app/privacy).
+
 ## Get started
 
 1. Download the app for your computer from [GitHub Releases](https://github.com/promptclickrun/Botkins/releases/latest).
@@ -140,7 +172,7 @@ For the full trust model, read the [link host notes](mobile/link-host/README.md)
 3. Add your Copilot agents as bots, or create a new bot.
 4. Say hello.
 
-For your phone, join the [iOS or Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
+For your phone, get [Botkins for iPhone](https://apps.apple.com/us/app/botkins-your-bots/id6836683371) from the App Store, or join the [Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
 
 You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and select **Check for updates**. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
 
