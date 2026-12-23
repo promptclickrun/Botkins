@@ -101,7 +101,10 @@ test("Settings: orchestration rules list, edit with catalog choices, preview, sa
   await sheet.getByRole("slider", { name: "Default thinking" }).press("Home");
   await page.waitForFunction(() => /Runs on Provider One Model A Mini · Low · 2 rules apply/.test(document.querySelector(".orch-preview")?.textContent ?? ""));
   if (process.env.OUT) await page.screenshot({ path: process.env.OUT + "/orchestration-rule-editor.png", fullPage: true });
-  const preview = calls.findLast(([name]) => name === "previewOrchestration")[1];
+  // Right after a click the page can still show the line from before Medium was checked, so wait for the whole draft.
+  const lastPreview = () => calls.findLast(([name]) => name === "previewOrchestration")[1];
+  for (let i = 0; i < 80 && lastPreview().rules[2]?.allowedEfforts?.length !== 2; i++) await page.waitForTimeout(50);
+  const preview = lastPreview();
   assert.equal(preview.rules.length, 3, "the draft is previewed with the saved rules");
   assert.deepEqual(preview.rules[2], { id: preview.rules[2].id, provider: "p1", model: "model-a-mini", role: "subagent", defaultEffort: "low", allowedEfforts: ["low", "medium"] });
 
