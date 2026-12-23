@@ -101,6 +101,8 @@ test("an unread thread is one item: its decision, else what went wrong, else the
   const flow = (notify) => ({ chats: [{ ...unread, schedules: [{ routine: true, notify }] }], runs: [{ id: "r", chatId: "t1", time: now, status: "Failed" }] });
   assert.deepEqual(kinds(flow()), ["failure"]);
   assert.deepEqual(kinds(flow(false)), [], "a flow made quiet stays quiet");
+  const cut = (notify) => { const state = flow(notify); state.runs[0].status = "Interrupted"; return state; };
+  assert.deepEqual([kinds(cut()), kinds(cut(false))], [["failure"], []], "nor does one that was cut off");
 });
 
 test("work with no bot, or with a hidden or deleted one, goes to its computer's first bot, else the primary", () => {

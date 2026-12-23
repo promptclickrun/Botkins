@@ -19,8 +19,8 @@
 // What the window gets while a host is in use is that host's state, rebuilt from the parts the
 // link sends (snapshotOf). A chat's messages are there for the chats the window is looking at;
 // the rest are listed with their last line, as on a phone.
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
@@ -246,6 +246,13 @@ export async function syncRemotePreferences(bound, patch) {
   }
 }
 
+/**
+ * Live text by chat. A computer can say only whether there is some (`quietLive`, link/parts.mjs), and the
+ * window reads text: a running reply is there without its words, and no thinking is left out.
+ */
+const liveText = (map, keepEmpty) => Object.fromEntries(Object.entries(map ?? {}).flatMap(([id, value]) =>
+  typeof value === "string" ? [[id, value]] : keepEmpty || value === true ? [[id, ""]] : []));
+
 const text = (value, most = 60) => (typeof value === "string" && value.trim() ? value.trim().slice(0, most) : "");
 
 /**
@@ -296,9 +303,9 @@ export function snapshotOf(parts, own = {}) {
     ...(Array.isArray(parts.chatSections) && { chatSections: parts.chatSections }),
     chats,
     runs,
-    streams: live.streams ?? {},
+    streams: liveText(live.streams, true),
     intents: live.intents ?? {},
-    thinking: live.thinking ?? {},
+    thinking: liveText(live.thinking, false),
     speakers: live.speakers ?? {},
     typing: live.typing ?? {},
     compactions: live.compactions ?? {},
@@ -379,19 +386,36 @@ export class RemoteHosts {
     this.pool = new Map();
     this.pausedUploads = new Map();
     this.joins = new Map();
+    // What of the file this start can't open: { id, at, entry, shown }, and the joins. A keychain that is locked for a moment,
+    // or a trial run, must not cost a pairing, so each is written back as it is until it opens or the person unpairs it.
+    this.resting = [];
+    this.restingJoins = [];
+    this.restingCurrent = null;
     // The host that was in use when the app was last closed (resume() goes back to it).
     this.remembered = null;
     this.rememberedUnified = false;
     if (!file) return;
+    let saved;
     try {
-      const saved = JSON.parse(readFileSync(file, "utf8"));
-      for (const entry of Array.isArray(saved?.hosts) ? saved.hosts : []) {
+      saved = JSON.parse(readFileSync(file, "utf8"));
+    } catch (error) {
+      // No host paired yet. Any other file that can't be read is kept beside the one that comes next.
+      if (error.code !== "ENOENT") this.setAside(error);
+      return;
+    }
+    try {
+      for (const [at, entry] of (Array.isArray(saved?.hosts) ? saved.hosts : []).entries()) {
+        const host = this.hostOf(entry);
+        if (host) {
+          this.take(host);
+          continue;
+        }
+        const shown = !!entry?.pairing?.wrapped;
         // Profile connections are account-bound credentials.  A development or headless host
         // without a usable vault may still use one for this process, but must never resurrect a
         // profile private key from the plaintext compatibility file.
-        if (entry.profileBound === true && !this.persistProfileKeys) continue;
-        const pairing = this.open(entry.pairing);
-        if (pairing?.serverId && pairing.secretKey) this.hosts.push({ id: pairing.serverId, name: text(entry.name) || text(pairing.name) || "Computer", team: text(entry.team), member: pairing.member === true, profileBound: entry.profileBound === true, addedAt: Number(entry.addedAt) || Date.now(), pairing });
+        if (entry?.profileBound === true && !shown) continue;
+        this.resting.push({ id: "locked-" + createHash("sha256").update(JSON.stringify(entry)).digest("hex").slice(0, 16), at, entry, shown });
       }
       for (const entry of Array.isArray(saved?.joins) ? saved.joins : []) {
         const attempt = this.open(entry.attempt);
@@ -405,16 +429,87 @@ export class RemoteHosts {
             status: "pending",
             ...(text(entry.requestId) && { requestId: text(entry.requestId) }),
           });
-        }
+        } else this.restingJoins.push(entry);
       }
       if (Array.isArray(saved?.excludedHosts)) {
         for (const id of saved.excludedHosts) if (typeof id === "string" && id) this.excluded.add(id);
       }
       if (saved?.unified === true) this.rememberedUnified = true;
-      if (typeof saved?.current === "string" && this.hosts.some((host) => host.id === saved.current)) this.remembered = saved.current;
-    } catch {
-      // No host paired yet, or a file that can't be read: the person pairs again.
+      if (typeof saved?.current === "string") {
+        if (this.hosts.some((host) => host.id === saved.current)) this.remembered = saved.current;
+        else if (this.resting.length) this.restingCurrent = saved.current;
+      }
+    } catch (error) {
+      this.setAside(error);
     }
+    if (this.resting.length || this.restingJoins.length) this.log(this.resting.length + " paired computers and " + this.restingJoins.length + " joins can't be opened on this start; they are kept as they are");
+    this.tryAgainLater();
+  }
+  /** A file that is there and can't be read isn't written over. */
+  setAside(error) {
+    const aside = this.file + ".unreadable-" + Date.now();
+    try {
+      renameSync(this.file, aside);
+      this.log("The paired computers couldn't be read (" + error.message + "). The file is kept as " + aside);
+    } catch {
+      this.log("The paired computers couldn't be read (" + error.message + ")");
+    }
+  }
+  /** The computer an entry of the file stands for, when its credential opens. */
+  hostOf(entry) {
+    if (entry?.profileBound === true && !this.persistProfileKeys) return null;
+    const pairing = this.open(entry?.pairing);
+    if (!pairing?.serverId || !pairing.secretKey) return null;
+    return { id: pairing.serverId, name: text(entry.name) || text(pairing.name) || "Computer", team: text(entry.team), member: pairing.member === true, profileBound: entry.profileBound === true, addedAt: Number(entry.addedAt) || Date.now(), pairing };
+  }
+  /**
+   * Puts a computer whose credential opened in the list. One that is there already was paired again while its
+   * credential was locked: the later pairing counts. Says how it went: "new", "later", or "earlier" for one that is let go.
+   */
+  take(host, at = this.hosts.length) {
+    const there = this.hosts.findIndex((held) => held.id === host.id);
+    if (there < 0) this.hosts.splice(Math.min(at, this.hosts.length), 0, host);
+    else if (host.addedAt > this.hosts[there].addedAt) this.hosts[there] = host;
+    else return "earlier";
+    return there < 0 ? "new" : "later";
+  }
+  /** Tries the credentials that didn't open once more. Gives what did, by the id each had until then. */
+  openResting() {
+    const ids = new Map();
+    const later = new Set();
+    let twice = false;
+    for (const rest of this.resting.filter((rest) => rest.shown)) {
+      const host = this.hostOf(rest.entry);
+      if (!host) continue;
+      this.resting = this.resting.filter((held) => held !== rest);
+      const took = this.take(host, rest.at);
+      if (took !== "new") twice = true;
+      if (took === "later") later.add(host.id);
+      ids.set(rest.id, host.id);
+    }
+    // The entry that was let go leaves the file too, or the next start finds both.
+    if (twice) {
+      try {
+        this.save();
+      } catch (error) {
+        this.log("The paired computers couldn't be saved (" + error.message + ")");
+      }
+    }
+    for (const id of later) if (this.retire(id)) this.use(id);
+    if (ids.size) {
+      if (this.unified) this.syncPool();
+      this.changed();
+    }
+    return new Map([...ids].map(([rest, id]) => [rest, this.hosts.find((host) => host.id === id)]));
+  }
+  /** Tries again, less and less often, as long as something is locked and the app runs. */
+  tryAgainLater(tries = 0) {
+    if (!this.protect || !this.resting.some((rest) => rest.shown)) return;
+    const seconds = [15, 30, 60, 120, 300][tries] ?? 600;
+    setTimeout(() => {
+      this.openResting();
+      this.tryAgainLater(tries + 1);
+    }, seconds * 1000).unref?.();
   }
   seal(pairing) {
     const json = JSON.stringify(pairing);
@@ -433,29 +528,34 @@ export class RemoteHosts {
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
     // `current` is the host in use (its id, which is no secret), or null for this computer.
-    const current = this.hosts.some((host) => host.id === this.current) ? this.current : null;
-    const excludedHosts = [...this.excluded].filter((id) => this.hosts.some((host) => host.id === id));
-    writeFileSync(this.file, JSON.stringify({
+    const current = this.hosts.some((host) => host.id === this.current) ? this.current : this.restingCurrent;
+    const excludedHosts = [...this.excluded].filter((id) => this.resting.length || this.hosts.some((host) => host.id === id));
+    // Keep profile-obtained private keys in memory when there is no protected store.  Legacy
+    // manual pairings retain their existing trial-file behavior for local development.
+    const hosts = this.hosts.filter((host) => host.profileBound !== true || this.persistProfileKeys).map((host) => ({
+      name: host.name,
+      addedAt: host.addedAt,
+      ...(host.team && { team: host.team }),
+      ...(host.profileBound === true && { profileBound: true }),
+      pairing: this.seal(host.pairing),
+    }));
+    for (const { at, entry } of this.resting) hosts.splice(Math.min(at, hosts.length), 0, entry);
+    // The new file takes the old one's place whole: what cuts the write off leaves the old one.
+    const half = this.file + ".new";
+    writeFileSync(half, JSON.stringify({
       current,
       unified: this.unified === true,
       ...(excludedHosts.length > 0 && { excludedHosts }),
-      // Keep profile-obtained private keys in memory when there is no protected store.  Legacy
-      // manual pairings retain their existing trial-file behavior for local development.
-      hosts: this.hosts.filter((host) => host.profileBound !== true || this.persistProfileKeys).map((host) => ({
-        name: host.name,
-        addedAt: host.addedAt,
-        ...(host.team && { team: host.team }),
-        ...(host.profileBound === true && { profileBound: true }),
-        pairing: this.seal(host.pairing),
-      })),
-      joins: [...this.joins.values()].map((entry) => ({
+      hosts,
+      joins: [...[...this.joins.values()].map((entry) => ({
         id: entry.id,
         team: entry.team,
         createdAt: entry.createdAt,
         ...(entry.requestId && { requestId: entry.requestId }),
         attempt: this.seal(entry.attempt),
-      })),
+      })), ...this.restingJoins],
     }, null, 2), { mode: 0o600 });
+    renameSync(half, this.file);
   }
   /**
    * Goes back to the host that was in use when the app was last closed, if it is still paired.
@@ -696,8 +796,13 @@ export class RemoteHosts {
   }
   find(id) {
     const host = this.hosts.find((h) => h.id === id);
-    if (!host) throw new Error("That computer is no longer paired.");
-    return host;
+    if (host) return host;
+    const rest = this.resting.find((held) => held.id === id);
+    if (!rest) throw new Error("That computer is no longer paired.");
+    // The person asks for it: it is tried now.
+    const opened = this.openResting().get(id);
+    if (!opened) throw new Error("The keychain can't open the pairing with " + (text(rest.entry.name) || "that computer") + " right now. Botkins keeps the pairing and tries again.");
+    return opened;
   }
   /** The link's fetch: the plain one, and through the relay when the host lists it and a socket exists. */
   transport() {
@@ -706,7 +811,8 @@ export class RemoteHosts {
 
   /** What Settings and the switcher show. Nothing of a credential is in it. */
   list() {
-    return this.hosts.map((host) => {
+    const locked = this.resting.filter((rest) => rest.shown).map(({ id, entry }) => ({ id, name: text(entry.name) || "Computer", addedAt: Number(entry.addedAt) || 0, ...(text(entry.team) && { team: text(entry.team) }), current: false, included: false, state: "locked" }));
+    return [...this.hosts.map((host) => {
       const slot = this.pool.get(host.id);
       const active = slot
         ? { parts: slot.parts, state: slot.state, route: slot.route, transport: slot.transport }
@@ -726,7 +832,7 @@ export class RemoteHosts {
         included: !this.excluded.has(host.id),
         ...(active && { state: active.state, route: active.route, ...(active.transport && { transport: active.transport }), version: active.parts.meta?.version, capabilities: active.parts.meta?.capabilities ?? [] }),
       };
-    });
+    }), ...locked];
   }
   cancelPausedUpload(id) {
     this.pausedUploads.get(id)?.controller.abort();
@@ -775,6 +881,17 @@ export class RemoteHosts {
       client.stop();
     }
   }
+  /** Ends the connection to a computer whose pairing is replaced. Whether it was the one in use. */
+  retire(id) {
+    const inUse = this.current === id;
+    if (inUse) {
+      this.stop();
+      this.current = null;
+    }
+    this.pool.get(id)?.client.stop();
+    this.pool.delete(id);
+    return inUse;
+  }
   /** Stores a pairing returned by the profile directory's sealed connection flow. */
   adoptPairing(pairing, { name, member = false, team } = {}) {
     if (!pairing?.serverId || !pairing?.serverKey || !pairing?.secretKey) throw new Error("That profile computer returned an invalid pairing.");
@@ -788,16 +905,7 @@ export class RemoteHosts {
       addedAt: earlier?.addedAt || Date.now(),
       pairing,
     };
-    const inUse = this.current === host.id;
-    if (inUse) {
-      this.stop();
-      this.current = null;
-    }
-    const pooled = this.pool.get(host.id);
-    if (pooled) {
-      pooled.client.stop();
-      this.pool.delete(host.id);
-    }
+    const inUse = this.retire(host.id);
     this.hosts = [...this.hosts.filter((item) => item.id !== host.id), host];
     this.save();
     if (inUse) this.use(host.id);
@@ -807,8 +915,12 @@ export class RemoteHosts {
   }
   /** Drops credentials obtained through the profile directory on account loss. Manual pairings remain. */
   dropProfileBound() {
+    const resting = this.resting.filter((rest) => rest.entry.profileBound !== true);
+    const unopened = this.resting.length - resting.length;
+    this.resting = resting;
+    if (!resting.length) this.restingCurrent = null;
     const removed = this.hosts.filter((host) => host.profileBound === true);
-    if (!removed.length) return 0;
+    if (!removed.length && !unopened) return 0;
     if (this.current && removed.some((host) => host.id === this.current)) {
       this.stop();
       this.current = null;
@@ -818,7 +930,7 @@ export class RemoteHosts {
     if (this.unified) this.syncPool();
     this.save();
     this.changed();
-    return removed.length;
+    return removed.length + unopened;
   }
   /** The host in use as the window names it, or null for this computer. */
   inUse() {
@@ -1002,16 +1114,7 @@ export class RemoteHosts {
     const earlier = this.hosts.find((host) => host.id === pairing.serverId);
     const entry = { id: pairing.serverId, name: earlier?.name || text(pairing.name) || text(target.name) || "Computer", addedAt: Date.now(), pairing };
     // Pairing again with the host in use: the window goes on with the new credential.
-    const inUse = this.current === entry.id;
-    if (inUse) {
-      this.stop();
-      this.current = null;
-    }
-    const pooled = this.pool.get(entry.id);
-    if (pooled) {
-      pooled.client.stop();
-      this.pool.delete(entry.id);
-    }
+    const inUse = this.retire(entry.id);
     // The host is told to drop this app's earlier entry, so it lists this app once.
     if (earlier && earlier.pairing.deviceId !== pairing.deviceId) await this.once(pairing, "link.devices.remove", earlier.pairing.deviceId);
     this.hosts = [...this.hosts.filter((host) => host.id !== entry.id), entry];
@@ -1063,6 +1166,12 @@ export class RemoteHosts {
   }
   /** Unpairs. The host is told when it can be reached; either way the credential is gone from here. */
   async forget(id) {
+    if (this.resting.some((rest) => rest.id === id)) {
+      this.resting = this.resting.filter((rest) => rest.id !== id);
+      this.save();
+      this.changed();
+      return;
+    }
     const host = this.find(id);
     const pooled = this.pool.get(id);
     if (this.current === id) {
@@ -1110,6 +1219,9 @@ export class RemoteHosts {
   }
   /** Shows a host in the window (its id), or this computer (null). */
   use(id) {
+    // A computer that can't be used now changes nothing of what the window shows.
+    if (id) this.find(id);
+    this.restingCurrent = null;
     if (this.unified) {
       this.unified = false;
       this.stopPool();

@@ -4,8 +4,8 @@ import { errorText, Group } from "./SettingsRows";
 import type { State } from "./types";
 
 const api = window.botkins;
-type Link = "online" | "connecting" | "offline" | "revoked" | "idle";
-const WORDS: Record<Link, string> = { online: "Connected", connecting: "Connecting…", offline: "Can't be reached", revoked: "No longer paired", idle: "Not connected" };
+type Link = "online" | "connecting" | "offline" | "revoked" | "idle" | "locked";
+const WORDS: Record<Link, string> = { online: "Connected", connecting: "Connecting…", offline: "Can't be reached", revoked: "No longer paired", idle: "Not connected", locked: "Locked" };
 
 /** The computer Settings applies to, and whether it can be reached now. */
 export function settingsComputer({ remote }: State): { id: string; name: string; state: Link; words: string } {
@@ -44,7 +44,7 @@ export default function ComputerSwitch({ state, connect }: { state: State; conne
       {row("local", remote?.localName || "This computer", "This computer", "online", Monitor, current.id === "local", () => unified ? api.setSettingsHost("local") : api.useRemoteHost(null))}
       {hosts.filter((host) => !unified || host.included !== false).map((host) => {
         const link = stateOf(host.id);
-        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, current.id === host.id, () => unified ? api.setSettingsHost(host.id) : api.useRemoteHost(host.id), unified && link !== "online" && current.id !== host.id);
+        return row(host.id, host.name, WORDS[link], link, MonitorSmartphone, current.id === host.id, () => unified ? api.setSettingsHost(host.id) : api.useRemoteHost(host.id), link === "locked" || unified && link !== "online" && current.id !== host.id);
       })}
       {!unified && hosts.length > 0 && row("all", "All computers", "Every bot in one view", "online", Layers, false, () => api.setUnifiedHosts(true))}
     </div>

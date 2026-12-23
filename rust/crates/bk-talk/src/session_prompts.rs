@@ -564,7 +564,8 @@ impl SessionPrompts {
     }
 
     /// The files of the records, whatever is in them.
-    fn files(&self) -> Vec<PathBuf> {
+    /// The files of the records as they are on disk now.
+    pub fn files(&self) -> Vec<PathBuf> {
         self.dir.as_ref().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
     }
 
@@ -615,8 +616,14 @@ impl SessionPrompts {
     /// Removes the records no session has used for `days` (each turn of a session writes or reads its
     /// own). Gives how many.
     pub fn sweep(&self, days: f64, now: i64) -> usize {
+        Self::sweep_files(self.files(), days, now)
+    }
+
+    /// [`Self::sweep`] of files that were listed before ([`Self::files`]), for whoever shares the records with turns: there
+    /// can be thousands, and a turn that wants its own would wait for all of them.
+    pub fn sweep_files(files: Vec<PathBuf>, days: f64, now: i64) -> usize {
         let mut removed = 0;
-        for file in self.files() {
+        for file in files {
             let Some(modified) = fs::metadata(&file).ok().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()) else {
                 continue;
             };

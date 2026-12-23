@@ -4,7 +4,7 @@
 // choices (Steps and Thinking). The phone runs these same cases (mobile/tests/desktop-shared.test.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { errorExcerpt, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, stuckSteps, syncedSwitches, syncedWork, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
+import { errorExcerpt, pairOfWork, plainNote, settleWorkSwitches, spokenTime, storyLines, stuckSteps, syncedSwitches, syncedWork, workEvents, workFromPair, workLine, workTime } from "../src/shared/workStory.ts";
 import { CHAT_DISPLAY_SWITCHES_CAP, CHAT_WORK, WORK_PAIRS, chatDisplayField, cleanChatDisplay } from "../desktop/link/settings-sync.mjs";
 
 const T0 = 1_700_000_000_000;
@@ -111,18 +111,30 @@ test("a stretch still running has no time yet", () => {
   assert.equal(line.spoken, "Ran a command, running");
 });
 
-test("the folded line: how the turn ended, actions, updates, time, failures, and what a screen reader hears", () => {
-  const done = workLine({ took: 134_000, actions: 3, updates: 1, failed: 0 });
-  assert.equal(done.text, "Completed · 3 actions · 1 update · 2m 14s");
-  assert.equal(done.spoken, "Completed, 3 actions, 1 update, 2 minutes 14 seconds");
-  const failed = workLine({ took: 62_000, actions: 6, updates: 0, failed: 1 });
-  assert.equal(failed.text, "Completed · 6 actions · 1m 2s · 1 failed", "the turn went on past it");
-  assert.equal(failed.failed, "1 failed");
-  assert.equal(workLine({ took: 190_000, actions: 14, updates: 2, failed: 0, ending: "stopped" }).text, "Stopped · 14 actions · 2 updates · 3m 10s");
-  for (const ending of ["failed", "timed-out", "interrupted"]) assert.equal(workLine({ actions: 1, updates: 0, failed: 0, ending }).text, "Needs attention · 1 action", ending);
-  assert.equal(workLine({ actions: 1, updates: 0, failed: 0, attention: true }).lead, "Needs attention · 1 action", "work it started waits on the person or failed");
-  assert.equal(workLine({ actions: 0, updates: 0, failed: 0 }).text, "Completed", "no time when nobody knows it");
-  assert.equal(workLine({ took: 1_000, actions: 1, updates: 0, failed: 2, extra: "2 still running" }).text, "Completed · 1 action · 1s · 2 failed · 2 still running");
+test("the folded line: how the turn ended, one count of events, time, and what a screen reader hears", () => {
+  const done = workLine({ took: 192_000, events: 22 });
+  assert.equal(done.text, "Completed · 22 events · 3m 12s");
+  assert.equal(done.spoken, "Completed, 22 events, 3 minutes 12 seconds");
+  assert.equal(workLine({ took: 1_000, events: 1 }).text, "Completed · 1 event · 1s");
+  assert.equal(workLine({ took: 1_000, events: 0 }).text, "Completed · 1s", "no count without events");
+  assert.equal(workLine({ events: 0 }).text, "Completed", "no time when nobody knows it");
+  assert.equal(workLine({ took: 190_000, events: 16, ending: "stopped" }).text, "Stopped · 16 events · 3m 10s");
+  for (const ending of ["failed", "timed-out", "interrupted"]) assert.equal(workLine({ events: 1, ending }).text, "Failed · 1 event", ending);
+  assert.equal(workLine({ events: 1, attention: true }).lead, "Needs attention · 1 event", "work it started waits on the person");
+  assert.equal(workLine({ took: 1_000, events: 3, extra: "2 still running" }).text, "Completed · 3 events · 1s · 2 still running");
+});
+
+test("events: every call, failed or not, every written update and every row, each once", () => {
+  const update = "Looking now.";
+  assert.equal(workEvents({ calls: ["a", "b"], updates: [] }), 2, "actions only");
+  assert.equal(workEvents({ calls: [], updates: [update, "Nearly there."] }), 2, "updates only");
+  assert.equal(workEvents({ calls: ["a", "b"], updates: [update] }), 3, "both, a failed call among them");
+  // A helper's row has the id of the call that started it; a background command has a row and no call.
+  assert.equal(workEvents({ calls: ["spawn", "a"], updates: [] }, ["spawn", "build"]), 3);
+  assert.equal(workEvents({ calls: ["a", "a"], updates: ["MEDIA:/tmp/a.png", "  "] }), 1, "a picture alone is not a written update");
+  // A turn saved before its steps were kept: its count, and the updates still in the chat.
+  assert.equal(workEvents({ calls: [], updates: [update], older: 7 }), 8);
+  assert.equal(workEvents({ calls: [], updates: [] }), 0);
 });
 
 test("a failed call stays outside the fold only when the turn stopped on it", () => {

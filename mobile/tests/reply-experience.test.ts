@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import type { Run } from "../src/link/types";
 import { chatTimeline, inlineFinishedFolds, type Item, type TimelineInput } from "../src/features/chat/turn";
 import { replyParts } from "../src/features/chat/replyParts";
-import { inkRuns } from "../src/features/chat/replyStream";
 import { toolLine } from "../src/features/chat/chatActivity";
 import { holdsCard } from "../src/features/chat/feedModel";
 
@@ -16,11 +15,10 @@ test("the first words fold nothing: the work line comes with the saved reply on 
   assert.ok(done.some(row => row.kind === "message" && row.end && row.fold?.run.id === run.id));
 });
 
-test("a phone paints complete words and recognizes the same activity and recommendations", () => {
+test("a phone recognizes the same activity and recommendations", () => {
   const step = { name: "find_places", started: 0, status: "Running", source: "Maps", label: "dinner" };
   assert.equal(toolLine(step, "").label, "Searching places for dinner");
   const text = "Try **this**.\n\n### [Dinner](https://restaurant.example)\n★ 4.5 · $$\nBy the lake.";
-  assert.deepEqual(inkRuns("My pick is Dinner", 1), ["My pick ", "is ", "Dinner"]);
   assert.equal(replyParts(text).parts[1]?.kind, "place");
   assert.equal(replyParts("Try [their menu](https://restaurant.example/menu)").preview, "https://restaurant.example/menu");
 });

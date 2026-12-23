@@ -207,6 +207,7 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     EmptyState: stub("EmptyState"),
     Group: stub("Group"),
     haptic: { select: () => {} },
+    HoldMenu: ({ children, ...props }: React.PropsWithChildren) => el("HoldMenu", props, children),
     IconButton: stub("IconButton"),
     Label: stub("Label"),
     Loading: stub("Loading"),
@@ -223,18 +224,17 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
   return phoneModule("../src/features/models/ModelPicker.tsx", {
     "expo-router": { router: { push: () => {}, back: () => {}, dismissTo: () => {} }, useLocalSearchParams: () => params },
     "lucide-react-native": new Proxy({}, { get: (_t, name: string) => stub(name) }),
-    "react-native": { TextInput: stub("TextInput"), View: stub("View"), useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }) },
+    "react-native": { TextInput: stub("TextInput"), View: stub("View"), ScrollView: stub("ScrollView") },
     "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#ffc4d7" },
-    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceRoles: () => ({}), useFaceType: () => ({}) },
+    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceRoles: () => ({ base: "#eeeeee", surface: "#ffffff", ink: "#111111", muted: "#666666" }), useFaceType: () => ({}) },
     "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ running: {} }) },
     "./ModelMark": { ModelMark: stub("ModelMark") },
-    "./ModelSheet": { ModelSheet: ({ children, footer, ...props }: React.PropsWithChildren<{ footer?: React.ReactNode }>) => el("ModelSheet", props, children, footer) },
-    "./ReasoningChoice": { ReasoningChoice: stub("ReasoningChoice") },
+    "./ModelSheet": { ModelSheet: ({ children, card, filters, search, ...props }: React.PropsWithChildren<Record<"card" | "filters" | "search", React.ReactNode>>) => el("ModelSheet", props, card, filters, children, search) },
     "@/state/hooks": hooks,
     "./ModelPickerHost": { usePickerHost: (id: string) => ({ id, live: true, unified: true, access: { member: false, manage: true, capabilities: [] } }) },
     "@/state/hostListError": require("../src/state/hostListError"),
     "@/state/link": { callHost: async () => assert.fail("Unexpected model write"), attempt: (p: Promise<unknown>) => p },
-    "@/state/prefs": { setPrefs: () => {}, usePrefs: (sel: (p: { foldedProviders: string[] }) => unknown) => sel({ foldedProviders: [] }) },
+    "@/state/prefs": { setPrefs: () => {}, usePrefs: Object.assign((sel: (p: object) => unknown) => sel({}), { getState: () => ({}) }) },
     "@/state/models": require("../src/state/models"),
     "@/features/projects/projectChat": { heldMessageModel: () => null },
     "@/features/work/routineModel": { heldRoutineModel: () => null },
@@ -243,7 +243,7 @@ function loadModelPicker(hooks: typeof import("../src/state/hooks"), params: { s
     "./facts": { contextFact: () => undefined },
     "./modelRouter": { isRouterChoice: () => false, LEVEL_TEXT: {} },
     "./thinking": require("../src/features/models/thinking"),
-    "./ThinkingSlider": { FastSwitch: stub("FastSwitch") },
+    "./ThinkingSlider": { ThinkingSlider: stub("ThinkingSlider") },
     "./limits": { limitLine: () => undefined, limitTone: () => "ok", primaryLimit: () => undefined },
     "./pages": require("../src/features/models/pages"),
     "./shared": phoneModule("../src/features/models/shared.ts", { "@/state/hooks": hooks }),
@@ -404,7 +404,7 @@ async function sheetOn(t: { after: (run: () => unknown) => void }, scope: string
     root, writes, show,
     tap: (label: string | RegExp) => act(async () => root.root.findAll((n) => (n.type as unknown) === "Tap" && (typeof label === "string" ? n.props.accessibilityLabel === label : label.test(n.props.accessibilityLabel ?? "")))[0]!.props.onPress()),
     sheet: () => root.root.findByType("ModelSheet" as never).props,
-    reasoning: () => root.root.findByType("ReasoningChoice" as never).props,
+    reasoning: () => root.root.findByType("ThinkingSlider" as never).props,
     text: () => JSON.stringify(root.toJSON()),
   };
 }
@@ -422,7 +422,8 @@ test("each sheet names its one target and writes only there", async (t) => {
 
 test("an inherited value says where it comes from, and clearing a choice removes it", async (t) => {
   const view = await sheetOn(t, "chat");
-  assert.match(view.text(), /Inherited from the global default/);
+  assert.match(view.text(), /Global default/);
+  assert.equal(view.text().includes("Use global default"), false, "nothing to reset yet");
   assert.equal(view.reasoning().value, "high");
   // Moving a level and back is no change; a different one is this chat's own.
   await act(async () => view.reasoning().onChange("low"));
@@ -433,7 +434,7 @@ test("an inherited value says where it comes from, and clearing a choice removes
   const own = await sheetOn(t, "chat", { chat: { model: { model: "other", provider: "claude" }, fastMode: "off" }, bot: { model: { model: "narrow", provider: "claude" } } });
   assert.match(own.text(), /Set for this chat/);
   await own.tap(/^Use bot default, Narrow/);
-  assert.match(own.text(), /Inherited from Gordie/);
+  assert.match(own.text(), /Gordie\u2019s default|Model default/);
   await act(async () => own.sheet().onApply());
   assert.deepEqual(own.writes, [["host-b", "setModel", "chat", "c2", null]], "null, never a copy of the bot's model");
 });
@@ -454,8 +455,11 @@ test("a reply under way is said to keep its model, and a channel speaks of its L
   const view = await sheetOn(t, "chat", { chat: { topicChannel: { purpose: "" } }, bot: { model: { model: "narrow", provider: "claude" } }, running: { "rh~host-b~c2": { status: "Working" } } });
   assert.match(view.text(), /starts with your next message/);
   assert.equal(view.sheet().apply, "Apply to this channel");
-  assert.match(view.text(), /Inherited from the Lead, Gordie/);
-  assert.match(view.text(), /Use Lead.s default/);
+  assert.match(view.text(), /Model default|Gordie.s default/);
+  const own = await sheetOn(t, "chat", { chat: { topicChannel: { purpose: "" }, model: { model: "other", provider: "claude" } }, bot: { model: { model: "narrow", provider: "claude", reasoningEffort: "medium" } } });
+  assert.match(own.text(), /Use Lead.s default/);
+  await own.tap(/^Use Lead.s default/);
+  assert.match(own.text(), /Gordie.s default/, "the card says whose level it is");
 });
 
 test("someone who may not change the model gets no sheet", async (t) => {
@@ -594,9 +598,9 @@ test("the avatar picker offers Automatic and regular models only, and writes its
   const sheet = () => root.root.findByType("ModelSheet" as never).props;
   assert.ok(labels().some((l) => /^Automatic, A faster model with Low reasoning/.test(l)), "Automatic says what it does");
   assert.equal(labels().some((l) => /Botkins Router/.test(l)), false, "Router is never the avatar model");
-  assert.equal(root.root.findAllByType("FastSwitch" as never).length, 0, "Fast belongs to chats, not the avatar model");
+  assert.equal(labels().includes("Fast mode"), false, "Fast belongs to chats, not the avatar model");
   await tap(/^Quick One/);
-  await act(async () => root.root.findByType("ReasoningChoice" as never).props.onChange("low"));
+  await act(async () => root.root.findByType("ThinkingSlider" as never).props.onChange("low"));
   await act(async () => sheet().onApply());
   assert.deepEqual(writes, [["host-a", "setModel", "avatar", null, { model: "quick", provider: "codex", reasoningEffort: "low" }]]);
   await unmount();
@@ -625,8 +629,8 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
   const models: ModelInfo[] = [
     { ...claude, id: "opus", name: "Claude Opus 5.5", resolvedModel: "claude-opus-5-5", efforts: ["low", "high"], defaultEffort: "high" },
     { ...claude, id: "sonnet", name: "Claude Sonnet 5.5", resolvedModel: "claude-sonnet-5-5", efforts: ["low", "high"], defaultEffort: "high" },
-    { ...claude, id: "claude-opus-5-6", name: "Claude Opus 5.6", description, efforts: [] },
-    { ...claude, id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", description, efforts: [] },
+    { ...claude, id: "claude-opus-5-6", name: "Claude Opus 5.6", description, efforts: [], supplemental: true },
+    { ...claude, id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", description, efforts: [], supplemental: true },
   ];
   const { hooks } = createHooksHarness(async (_, method) => method === "models" ? models : []);
   for (const [alias, id, name] of [["opus", "claude-opus-5-6", "Claude Opus 5.6"], ["sonnet", "claude-sonnet-5-6", "Claude Sonnet 5.6"]]) {
@@ -656,7 +660,7 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
         "Claude Opus 5.5", "Claude Sonnet 5.5", `Claude Opus 5.6, ${description}`, `Claude Sonnet 5.6, ${description}`,
       ]);
       const row = picker.rows().find((n) => n.props.accessibilityLabel === label)!;
-      assert.equal(row.props.disabled, false);
+      assert.equal(row.props.accessibilityState.disabled, false);
 
       // Searching the exact id finds only that listing, not the alias.
       const search = (text: string) => act(async () => picker.root.root.findByType("TextInput" as never).props.onChangeText(text));
@@ -666,7 +670,7 @@ test("supplemental Claude 5.6 listings show beside the 5.5 aliases and save thei
 
       await act(async () => picker.rows().find((n) => n.props.accessibilityLabel === label)!.props.onPress());
       assert.deepEqual(picker.checked(), [label]);
-      assert.equal(picker.root.root.findAllByType("ReasoningChoice" as never).length, 0, "no reasoning levels are offered");
+      assert.equal(picker.root.root.findAllByType("ThinkingSlider" as never).length, 0, "no reasoning levels are offered");
       assert.equal(picker.sheet().disabled, false);
       await act(async () => picker.sheet().onApply());
       // The alias's saved Low level is dropped, and the id is never swapped for the alias.
@@ -699,4 +703,61 @@ test("Escape in the search closes the picker, by its own way back or the chat's 
     await press("Escape");
     assert.deepEqual(calls, [expected]);
   }
+});
+
+test("quick picks first, then one filter per provider; older models wait behind a row; a quick pick keeps its level", async (t) => {
+  const claude = { provider: "claude", providerName: "Claude", available: true, efforts: ["low", "high"], defaultEffort: "low" };
+  const models: ModelInfo[] = [
+    { ...claude, id: "claude-opus-5-6", name: "Opus 5.6" },
+    { ...claude, id: "claude-opus-5-5", name: "Opus 5.5" },
+    { ...claude, id: "claude-opus-4-1", name: "Opus 4.1" },
+    { provider: "codex", providerName: "ChatGPT", available: true, efforts: ["medium", "high"], id: "gpt-6.3-astra", name: "Astra" },
+  ];
+  const providers: ProviderStatus[] = [{ id: "kiro", name: "Kiro", enabled: true, installed: true, connected: false, default: false }];
+  const { hooks } = createHooksHarness(async (_, method) => method === "models" ? models : providers);
+  let prefs: Record<string, unknown> = {};
+  const writes: unknown[][] = [];
+  const settings = { model: { model: "claude-opus-5-5", provider: "claude" } };
+  const Picker = loadModelPicker(hooks, { scope: "global" }, {
+    "./ModelPickerHost": { usePickerHost: () => ({ id: "host-b", live: true, unified: true, settings, access: { member: false, manage: true, capabilities: [] } }) },
+    "@/state/hooks": { ...hooks, useModelsFor: () => hooks.useModelsFor("host-b"), useProvidersFor: () => hooks.useProvidersFor("host-b") },
+    "@/state/link": { callHost: async (...args: unknown[]) => { writes.push(args); }, attempt: (p: Promise<unknown>) => p },
+    "@/state/prefs": { setPrefs: (patch: object) => { prefs = { ...prefs, ...patch }; }, usePrefs: Object.assign((sel: (p: object) => unknown) => sel(prefs), { getState: () => prefs }) },
+  });
+  const open = async () => {
+    const view = await mount(el(Picker));
+    t.after(view.unmount);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const taps = () => view.root.root.findAll((n) => (n.type as unknown) === "Tap");
+    const tap = (label: string | RegExp) => act(async () => taps().find((n) => typeof label === "string" ? n.props.accessibilityLabel === label : label.test(n.props.accessibilityLabel ?? ""))!.props.onPress());
+    return {
+      ...view, tap,
+      rows: () => taps().filter((n) => n.props.accessibilityRole === "radio").map((n) => n.props.accessibilityLabel as string),
+      filters: () => taps().filter((n) => n.props.accessibilityState && "selected" in n.props.accessibilityState && n.props.accessibilityRole === "button").map((n) => [n.props.accessibilityLabel, n.props.accessibilityState.selected]).slice(-3),
+      sheet: () => view.root.root.findByType("ModelSheet" as never).props,
+      text: () => JSON.stringify(view.root.toJSON()),
+    };
+  };
+
+  // Nothing starred or set here yet: it opens on the current model's provider, the one in use in view.
+  const first = await open();
+  assert.deepEqual(first.filters(), [["Quick picks", false], ["Claude", true], ["ChatGPT", false]]);
+  assert.deepEqual(first.rows(), ["Opus 5.6", "Opus 5.5"], "the chosen older model is never behind the row");
+  assert.match(first.text(), /Kiro not connected\./);
+  await first.tap("Show 1 older model");
+  assert.deepEqual(first.rows(), ["Opus 5.6", "Opus 5.5", "Opus 4.1"]);
+  await first.tap("ChatGPT");
+  assert.deepEqual(first.rows(), ["Astra"], "the list changes in place");
+  await first.tap("Astra");
+  await act(async () => first.root.root.findByType("ThinkingSlider" as never).props.onChange("high"));
+  await act(async () => first.sheet().onApply());
+  assert.equal(writes.length, 1);
+  assert.deepEqual(Object.values(prefs.modelPicks as object).map((p) => p.effort), ["high"]);
+
+  // Next time it opens on the quick picks, with the provider and the level last set.
+  const again = await open();
+  assert.deepEqual(again.filters()[0], ["Quick picks", true]);
+  assert.deepEqual(again.rows(), ["Astra, ChatGPT \u00b7 High"]);
+  await again.tap(/^Astra/);
+  assert.equal(again.root.root.findByType("ThinkingSlider" as never).props.value, "high");
 });

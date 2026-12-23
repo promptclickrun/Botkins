@@ -2,6 +2,7 @@
 // each helper, worker and background command.
 // No React Native imports, so tests/work-trail.test.ts runs it.
 import type { Run, Step } from "@/link/types";
+import { type WorkEnding, type WorkHeld, workEvents, workLine } from "../../../../desktop/src/shared/workStory";
 import type { FoldEntry } from "./fold";
 import { classifyStep, isBridgeWrapperTool, isLookupStep } from "./activityModel";
 import { crewOf, isBackground, storySteps } from "./activityStory";
@@ -105,20 +106,16 @@ export function workAlerts(rows: readonly WorkRow[], visibleRequests: ReadonlySe
 }
 
 /**
- * The line above a finished turn's reply: "Completed · 3 actions · 1 update", its failures (the
- * turn's own and its workers'), and the work it started that still runs after the reply. Work that
- * waits on the person, or failed, has a row of its own outside the line, and the line says so.
+ * The line above a finished turn's reply, "Completed · 8 events · 2m 14s", with its rows counted in,
+ * and the work it started that still runs after the reply. Work that waits on the person has a row of
+ * its own outside the line, and the line says so.
  */
 export function workedLine(
-  fold: { lead: string; failed: string; spoken: string },
-  counts: WorkCounts,
-): { lead: string; failed: string; running: string; spoken: string } {
-  const attention = (words: string) => counts.waiting || counts.failed ? words.replace(/^Completed/, "Needs attention") : words;
-  const failures = (Number.parseInt(fold.failed, 10) || 0) + counts.failed;
-  const failed = failures ? failures + " failed" : "";
+  fold: WorkHeld & { took?: number; ending?: WorkEnding },
+  rows: readonly WorkRow[],
+): { lead: string; running: string; spoken: string } {
+  const counts = workCounts(rows);
+  const said = workLine({ took: fold.took, ending: fold.ending, attention: counts.waiting > 0, events: workEvents(fold, rows.map((row) => row.id)) });
   const running = counts.running ? counts.running + " still running" : "";
-  // The turn's own words, with its failures counted again with its workers'.
-  const said = attention(fold.spoken).split(", ").filter((part) => part !== fold.failed);
-  const spoken = [...said, failed, running, needsYouWords(counts.waiting)].filter(Boolean).join(", ");
-  return { lead: attention(fold.lead), failed, running, spoken };
+  return { lead: said.lead, running, spoken: [said.spoken, running, needsYouWords(counts.waiting)].filter(Boolean).join(", ") };
 }

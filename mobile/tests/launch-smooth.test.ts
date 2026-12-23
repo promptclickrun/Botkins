@@ -14,6 +14,7 @@ import {
   launchStatus,
   linkBanner,
   linkBannerTone,
+  stillThere,
   SPLASH_BACKGROUND,
   SPLASH_BACKGROUND_DARK,
   SPLASH_IMAGE_WIDTH,
@@ -126,4 +127,8 @@ test("the first tab never waits with one computer, with no saved bot, or when it
   assert.equal(waitingForHomeBot({ ...facts, saved: null }), false);
   assert.equal(waitingForHomeBot({ ...facts, saved: undefined }), false);
   assert.equal(waitingForHomeBot({ ...facts, shown: [{ id: "alfie" }] }), false);
+});
+
+test("a computer that is slow once isn't called out of reach in a chat", () => {
+  assert.deepEqual((["online", "connecting", "offline", "revoked", undefined] as const).map(stillThere), [true, true, false, false, false]);
 });

@@ -23,19 +23,27 @@ const PRIVATE: [&str; 6] = ["savedForks", "compacted", "forkContext", "sessions"
 
 /// A turn that did nothing but react to a message: nobody is told of it.
 fn is_ambient(run: &Run, turn: Option<&Turn>) -> bool {
-    let shows = ["cards", "a2uiSurfaces", "teamwork", "agents"].iter().any(|key| !run.extra.list(key).is_empty());
-    if shows || run.steps.is_empty() || !run.steps.iter().all(is_reaction_step) {
+    // What the run itself says comes first. Its steps are on disk: a workspace has thousands of runs, and all of them are
+    // asked this when the first device comes.
+    let quiet = if run.status == "Completed" {
+        run.extra.truthy("silent") || run.extra.truthy("noOutput")
+    } else {
+        run.is_working()
+            && turn.is_some_and(|turn| {
+                let held = turn.state();
+                turn.run_id == run.id && silent_reply::may_be_silent(&held.live.stream) && !held.more.truthy("routerHold")
+            })
+    };
+    let shows = || ["cards", "a2uiSurfaces", "teamwork", "agents"].iter().any(|key| !run.extra.list(key).is_empty());
+    if !quiet || shows() || run.steps.is_empty() {
         return false;
     }
-    if run.status == "Completed" {
-        return run.extra.truthy("silent") || run.extra.truthy("noOutput");
-    }
-    run.is_working()
-        && turn.is_some_and(|turn| {
-            let held = turn.state();
-            turn.run_id == run.id && silent_reply::may_be_silent(&held.live.stream) && !held.more.truthy("routerHold")
-        })
+    // Looked at a few at a time, and not kept in memory for it.
+    (0..run.steps.len()).step_by(STEPS_AT_ONCE).all(|at| run.steps.read_window(at, at + STEPS_AT_ONCE).iter().all(|step| is_reaction_step(step)))
 }
+
+/// A turn that only reacted has a step or two.
+const STEPS_AT_ONCE: usize = 4;
 
 /// Whether the apps are shown this run at all.
 pub fn is_shown(ws: &Workspace, run: &Run) -> bool {
@@ -140,6 +148,7 @@ impl TurnEngine {
     pub fn run_shown(&self, ws: &Workspace, run: &Run) -> Value {
         let mut shown = bk_talk::activity::visible_activity(run);
         shown.drop_field("recovery");
+        shown.drop_field(crate::cut_off::OPEN_CALLS);
         if run.is_working()
             && let Some(turn) = ws.active.get(&run.chat_id).filter(|turn| turn.run_id == run.id && turn.is_live())
         {

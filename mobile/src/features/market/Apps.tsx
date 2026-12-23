@@ -1,6 +1,6 @@
 // Each app owns its account rows. Older computers retain the featured shelves and grid.
 import { router } from "expo-router";
-import { LayoutGrid, Monitor } from "lucide-react-native";
+import { Monitor } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { McpCatalogEntry } from "@/link/types";
@@ -8,8 +8,8 @@ import { useCan, useMember, usePart } from "@/state/hooks";
 import { Button, Chip, Group, IconTile, Page, Row, space, T, Tap } from "@/ui";
 import { accountGroups, accountInfo } from "../../../../desktop/src/shared/appAccounts";
 import { BrandIcon } from "./art";
-import { appChips, appsBlocks } from "./catalog";
-import { AppCard, CARD, FeaturedAppCard, SectionHead, Shelf, toolHref } from "./catalogParts";
+import { appChips, appsBlocks, findsComposio } from "./catalog";
+import { AppCard, CARD, ComposioRow, FeaturedAppCard, SectionHead, Shelf, toolHref } from "./catalogParts";
 import { loadMcpCatalog, useMcpCatalog } from "./data";
 import { RowSkeleton, SearchField } from "./parts";
 
@@ -116,7 +116,7 @@ export default function Apps() {
           Update the app on your computer to add apps from here
         </T>
       )}
-      {direct && !!catalog && narrowed && !blocks.some((block) => block.kind === "category") && (
+      {direct && !!catalog && narrowed && !blocks.some((block) => block.kind === "category") && !(chip === "all" && findsComposio(query)) && (
         <View style={{ alignItems: "center", gap: space.md, paddingVertical: space.huge }}>
           <T variant="subhead" color="muted" center>
             No apps match
@@ -134,7 +134,7 @@ export default function Apps() {
         if (block.kind === "composio")
           return (
             <Group key="composio">
-              <Row leading={<IconTile icon={LayoutGrid} size={36} />} title="More apps through Composio" subtitle="Gmail, Google Workspace, Slack and more" chevron onPress={() => router.push("/market/composio" as never)} />
+              <ComposioRow />
             </Group>
           );
         if (block.kind === "featured")

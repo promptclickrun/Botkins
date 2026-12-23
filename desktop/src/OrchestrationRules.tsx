@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { Group, Row, Sheet, errorText } from "./SettingsRows";
 import { UpdateHost } from "./UpdateHost";
+import { ThinkingField } from "./ThinkingSlider";
 import {
   canDelegate, cleanRule, editorProblem, effortOptions, effortWord, matchedModels, newRuleId, previewLine, removeRule, ROLE_LABELS, RULE_ROLES, ruleAuthor,
   ruleScope, rulePreference, rulesProblem, upsertRule,
@@ -155,10 +156,9 @@ function RuleSheet({ draft: initial, rules, models, bots, save, close }: {
         {models.filter((m) => m.provider && canDelegate(m)).map((m) => <option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>{(m.providerName ?? m.provider) + " · " + m.name}</option>)}
         {draft.preferredModel && !models.some((m) => m.provider + "/" + m.id === draft.preferredModel) && <option value={draft.preferredModel}>{draft.preferredModel}</option>}
       </select>}</Row>
-      <Row label="Default thinking" help="When the work names no level.">{(id, d) => <select id={id} aria-describedby={d} value={draft.defaultEffort ?? ""} disabled={!levels.length} onChange={(e) => set({ defaultEffort: e.target.value || undefined })}>
-        <option value="">{levels.length ? "No default" : "The provider manages thinking"}</option>
-        {levels.map((level) => <option key={level} value={level}>{effortWord(level)}</option>)}
-      </select>}</Row>
+      {levels.length
+        ? <ThinkingField title="Default thinking" unset="No default" levels={levels} value={draft.defaultEffort ?? ""} onChange={(level) => set({ defaultEffort: level || undefined })} />
+        : <p className="int-field-label">Default thinking: the provider manages it.</p>}
       {levels.length > 0 && <div className="set-row stacked">
         <div className="set-label"><span>Allowed thinking</span><small>{allowed.length ? "Others fall back to the default." : "Every level is allowed."}</small></div>
         <div className="orch-chips" role="group" aria-label="Allowed thinking">

@@ -47,7 +47,7 @@ function PickerSheet({ target, state, bot, close, open }: {
     target.bot ? { value: target.bot.fastMode, inherited: state.settings.fastMode } : undefined;
   return <dialog ref={ref} aria-label={target.title} className="set-model-dialog" onCancel={close}>
     <ModelPicker scope={target.scope} id={target.bot?.id ?? null} value={target.value} inherited={target.inherited} bot={target.bot ?? bot} hostId={target.bot?.hostId}
-      speedSettings={speed ? speedSettings : undefined} rail done={close} openProviders={() => open("account")} />
+      speedSettings={speed ? speedSettings : undefined} done={close} openProviders={() => open("account")} />
   </dialog>;
 }
 

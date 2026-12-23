@@ -101,7 +101,7 @@ try {
   // It reads as a chat: the task opens it, finished work is the parent chat's fold, and the live row is the parent's too.
   await expect(column.locator("article.worker-task")).toContainText("Glory asked");
   await expect(column.locator("article.worker-task")).toContainText("Run the relay reconnect tests");
-  await expect(column.locator(".work-story-line").first()).toHaveText("Completed · 1 action · 47s");
+  await expect(column.locator(".work-story-line").first()).toHaveText("Completed · 1 event · 47s");
   await expect(column.locator("article.assistant").nth(1)).toContainText("I'll run the phone relay suite first");
   await expect(column.locator(".live-bubble > button")).toHaveAccessibleName(/Read held-wake\.test\.ts/);
   await expect(column.locator(".live-work .ripple")).toHaveCount(1);

@@ -2,6 +2,7 @@
 // say of an MCP server, a saved script run from a chat, the bots of an added marketplace, saved credentials
 // given to a plugin, and what has to happen right after a setting changes. Every server here is on this
 // computer and every value is made up.
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -695,7 +696,10 @@ export default [
         await app.until(() => told().length === 2, "the result of the task that was running", 45000);
         h.keep("what the bot is told when it ends", told()[1]);
         await app.until(() => !(app.parts.runs ?? []).some((run) => run.status === "Working"), "the end of the turns", 60000);
-        h.keep("the turn that was cut off", app.parts.runs.find((run) => run.title === "Run the report.")?.status);
+        // On purpose not the same: the Rust host doesn't go on by itself with a turn whose call may have changed something and has no
+        // result. It ends as interrupted, and the person sends it again.
+        const cut = app.parts.runs.find((run) => run.title === "Run the report.")?.status;
+        assert.equal(cut, h.host.kind === "js" ? "Completed" : "Interrupted", "the turn that was cut off");
         await h.sleep(2000);
         h.keep("calls the server got", calls());
         h.keep("the rows", rows());

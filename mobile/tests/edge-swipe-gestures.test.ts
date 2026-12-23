@@ -251,6 +251,7 @@ test("Slider and ThinkingSlider fail edge-zone touches and leave vertical scroll
       useTheme: () => ({ colors: COLORS, dark: false }),
     },
     "@/ui/useMotion": { useMotion: () => false, useLoopLedger: () => {} },
+    "@/ui/faceMotion": { useFaceMotion: () => false },
   }) as { ThinkingSlider: React.ComponentType<Record<string, unknown>> };
 
   const mountedThinking = await mount(
