@@ -232,6 +232,5 @@ test("the card says the plan, what is left and where the level comes from", () =
   assert.equal(levelFrom(chat, "Gordie", null), "Gordie\u2019s default");
   assert.equal(levelFrom(chat, "Gordie", { model: "writer", reasoningEffort: "high" }), "This chat");
   assert.equal(levelFrom(chat, "Gordie", { model: "writer" }), "Model default");
-  assert.equal(levelFrom(pickerTarget("chat", { ...here, bot: { id: "b" } }), "Gordie", null), "Global default");
+  assert.equal(levelFrom(pickerTarget("chat", { ...here, bot: { id: "b" } }), "Gordie", null), "Team default");
 });
-

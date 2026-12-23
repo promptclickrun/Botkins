@@ -248,7 +248,7 @@ export function levelFrom({ scope, source, channel, inherited }: PickerTarget, b
   const own = `${botName || "Bot"}\u2019s default`;
   if (choice) {
     if (!choice.reasoningEffort) return "Model default";
-    return scope === "chat" ? (channel ? "This channel" : "This chat") : scope === "bot" ? own : scope === "global" ? "Global default" : "Set here";
+    return scope === "chat" ? (channel ? "This channel" : "This chat") : scope === "bot" ? own : scope === "global" ? "Team default" : "Set here";
   }
   if (!inherited?.reasoningEffort) return "Model default";
   return source === "Bot default" ? own : source === "Lead's default" ? `${botName || "Lead"}\u2019s default` : source;
