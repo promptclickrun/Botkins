@@ -83,7 +83,7 @@ let recent: PreferenceChange[] = [];
 export default function Settings(props: SettingsProps) {
   const state = useMemo(() => settingsState(props.state), [props.state]);
   const [problem, setProblem] = useState("");
-  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : sectionFor(props.initialTab));
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : /^access:computer$/i.test(props.initialTab.trim()) ? "access" : sectionFor(props.initialTab));
   if (!state) return <div className="settings-page settings-study">
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
@@ -387,7 +387,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           )}
           {section === "team" && <TeamSettings state={state} initialView={teamView} />}
           {section === "approvals" && <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />}
-          {section === "access" && <AccessSettings state={state} />}
+          {section === "access" && <AccessSettings state={state} computer={/^access:computer$/i.test(initialTab.trim())} />}
           {section === "device" && <DeviceAccessSettings state={windowState} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
           {section === "phone" &&

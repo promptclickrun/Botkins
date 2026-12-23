@@ -32,7 +32,7 @@ export function simulatorReadiness(
   if (!frame) return { mode: null, notice: "" };
   const { inputMode, inputError } = frame;
   if (inputMode === "preparing") return { mode: null, notice: inputError || "Preparing simulator controls…" };
-  if (inputMode === "unavailable") return { mode: null, notice: inputError || "Simulator controls are unavailable. Check Settings › Access on the computer running it." };
+  if (inputMode === "unavailable") return { mode: null, notice: inputError || "Simulator controls are unavailable. Check Settings › Bot access on the computer running it." };
   return { mode: supportsTouch && inputMode === "touch" ? "touch" : "actions", notice: inputError || "" };
 }
 

@@ -93,7 +93,7 @@ try {
   // Activity lists the workers of every chat; one opens as its own chat, over its parent.
   const openWorker = async () => {
     await search(page, "Activity");
-    await page.getByRole("tab", { name: /^Workers/ }).click();
+    await page.getByRole("tab", { name: /^Agents/ }).click();
     await page.locator("tr.cw-row", { hasText: "Test runner" }).getByRole("button", { name: "Open", exact: true }).click();
   };
   await openWorker();
@@ -111,7 +111,7 @@ try {
   const box = chat.getByPlaceholder("Steer Test runner…");
   await box.fill("Skip the **desktop Link** tests. Relay only.");
   await expect(chat.getByRole("button", { name: "Queue message" })).toHaveCount(0);
-  await chat.getByRole("button", { name: "Guide reply" }).click();
+  await chat.getByRole("button", { name: "Steer reply" }).click();
   await expect(column.locator("article.user")).toContainText("Skip the desktop Link tests. Relay only.");
   await expect(column.locator("article.user strong")).toHaveText("desktop Link");
   await expect(column.locator("article.user .message-agent")).toHaveText("Steered");
@@ -133,6 +133,7 @@ try {
   // The tool calls, and back to the conversation.
   await chat.getByRole("button", { name: /^Tool calls, 2$/ }).click();
   await expect(chat.getByRole("region", { name: "Tool calls" }).getByText("npm test -- relay")).toBeVisible();
+  await expect(chat.locator(".worker-model")).toContainText("Reasoning: High");
   await shot("4-tools");
   await chat.getByRole("button", { name: "Conversation" }).click();
 
@@ -147,14 +148,12 @@ try {
   await page.getByRole("menuitemradio", { name: /Test runner/ }).click();
   await expect(chat.getByPlaceholder("Steer Test runner…")).toHaveValue("Half a thought");
 
-  // Back to the parent: the header's arrow, its breadcrumb, and Escape.
+  // Back to the parent: the header's arrow, and Escape.
   await chat.getByRole("button", { name: "Back to Fix relay reconnect" }).click();
   await expect(chat).toHaveCount(0);
   await expect(page.locator(".chat-main .chat-column").last()).toContainText("A subagent is running the tests.");
   await openWorker();
-  await chat.locator(".chathead .cw-crumb").click();
-  await expect(chat).toHaveCount(0);
-  await openWorker();
+  await expect(chat.locator(".chathead small")).toHaveText("Fix relay reconnect · Subagent of Glory");
   await chat.locator(".chathead h2").click();
   await page.keyboard.press("Escape");
   await expect(chat).toHaveCount(0);

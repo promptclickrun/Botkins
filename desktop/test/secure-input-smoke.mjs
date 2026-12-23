@@ -63,7 +63,8 @@ try {
   await expect(password).toHaveAttribute("type", "password");
   await panel.getByLabel("Username", { exact: true }).fill("smoke-only-user");
   await panel.getByLabel("Use a saved credential for Password").selectOption(credential);
-  await panel.getByRole("button", { name: "Allow this use" }).click();
+  await expect(panel.getByRole("button", { name: "Decline", exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Send securely" }).click();
   const result = await app.evaluate(() => globalThis.smokeResult);
   assert.deepEqual(JSON.parse(result), { applied: true, filled: ["username", "password"], missing: [] }, JSON.stringify(result));
   assert.equal(await app.evaluate(async ({ webContents }, url) => {

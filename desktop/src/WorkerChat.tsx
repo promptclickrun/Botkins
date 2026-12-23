@@ -276,17 +276,13 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
           <WorkerMark row={row} bots={state.bots} size={32} />
           <div className="chathead-title">
             <h2>{row.label}</h2>
-            <small>
-              <button type="button" className="cw-crumb" onClick={back}>{parentTitle}</button>
-              <span className="worker-kind">· {kindWords(row)} of {parentName}</span>
-            </small>
+            <small>{parentTitle} · {kindWords(row)} of {parentName}</small>
           </div>
           <div className="chathead-tools">
             <div className="cw-specs">
               <StatusBadge row={row} />
               <span className="cw-spec-elapsed">{elapsedWords(row, now)}</span>
-              <span className="cw-model-chip">{modelWords(row)}</span>
-              {effort && <span className="cw-effort-tag">Reasoning: {effort}</span>}
+              {row.host && <span className="cw-model-chip">{modelWords(row)}</span>}
             </div>
             <button type="button" className="chathead-icon" aria-pressed={tools} aria-label={"Tool calls, " + (detail ? toolSteps.length : row.steps)} title="Tool calls" onClick={() => setTools(!tools)}>
               <Wrench size={17} />
@@ -314,13 +310,14 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
                 </div>
               )}
               {detail === undefined && !failed && <LoadingGrid label="Loading" />}
-              {detail === null && <p className="worker-ended stopped" role="status">This worker's record is gone.</p>}
+              {detail === null && <p className="worker-ended stopped" role="status">This agent’s record is gone.</p>}
               {tools ? (
                 <section aria-label="Tool calls">
                   <button type="button" className="cw-crumb cw-back" onClick={() => setTools(false)}>
                     <ArrowLeft size={14} aria-hidden="true" />
                     Conversation
                   </button>
+                  <p className="worker-model">{modelWords(row)}{effort && " · Reasoning: " + effort}</p>
                   <ol className="cw-log worker-tools">
                     {toolSteps.map((step) => <WorkerStepCard key={step.id} step={step} chatId={row.chatId} runId={row.runId} showToolBadge />)}
                     {detail && !toolSteps.length && <li className="cw-ev muted">{working ? "No tool calls yet." : "No tool calls recorded."}</li>}
@@ -330,7 +327,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
                 <>
                   {items.map(draw)}
                   {requests.map((request) => <div className="worker-request" key={request.id}><RequestPanel req={request} count={1} bot={row.label} /></div>)}
-                  {detail && !items.length && !working && <p className="worker-ended stopped" role="status">Nothing was recorded for this worker.</p>}
+                  {detail && !items.length && !working && <p className="worker-ended stopped" role="status">Nothing was recorded for this agent.</p>}
                 </>
               )}
             </div>

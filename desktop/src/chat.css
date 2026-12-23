@@ -409,39 +409,8 @@
   gap: 5px;
   min-width: 0;
 }
-.chat-side .chat-side-context {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 12px 14px;
-}
-.chat-side-context-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.chat-side-context-line .row-title {
-  flex: 1;
-}
-.chat-side-meter {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--sunken);
-  overflow: hidden;
-}
-.chat-side-meter i {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--accent-text);
-}
-.chat-side-meter i.high {
-  background: var(--warning);
-}
-.chat-side-context-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+.chat-side-context .row-value.high {
+  color: var(--warning);
 }
 .chat-side-todos ol {
   list-style: none;
@@ -580,7 +549,6 @@
   text-align: left;
   white-space: normal;
 }
-.chat-options b { display: block; margin: 7px 14px; font-size: 13px; color: var(--muted); }
 .chat-options hr { border: 0; border-top: 1px solid var(--line); margin: 7px; }
 .chat-options button {
   display: flex;
@@ -602,6 +570,7 @@
 .ask-dialog.chat-confirm .ask-actions button.lg-button { min-height: 44px; }
 .chat-options button:is(:hover, :focus-visible):enabled { background: var(--hover); }
 .chat-options button svg { flex: none; width: 19px; height: 19px; }
+.chat-options button .options-more { margin-left: auto; width: 16px; height: 16px; color: var(--muted); }
 .chat-options button small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; font-weight: 400; }
 /* The opened panel's own title row, under its full-screen and close buttons. */
 .pane-opened-head {

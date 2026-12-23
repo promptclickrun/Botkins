@@ -418,7 +418,7 @@ function ProtectedRequest({
               {req.recipientGrant
                 ? `Always allow lets ${req.botName || "this bot"} send to ${req.recipientLabel || req.recipient} without asking again. Manage it in Settings › Permissions.`
                 : req.artifactGrant
-                  ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
+                  ? `Always allow lets ${req.botName || "this bot"} do this again, routines included. Manage it in Settings › Runtime › Claude artifacts.`
                   : `Remembering this approval allows ${req.remember} for this conversation.`}
             </small>
           )}
@@ -572,7 +572,7 @@ function ProtectedRequest({
               reply({ action: req.kind === "permission" ? "deny" : "cancel" })
             }
           >
-            {req.kind === "permission" ? "Deny" : "Dismiss"}
+            {req.kind === "permission" ? "Deny" : secure ? "Decline" : "Dismiss"}
           </button>
           {req.kind === "permission" ? (
             <>
@@ -622,7 +622,7 @@ function ProtectedRequest({
               className="primary"
               disabled={busy || (req.kind === "question" && !value.trim() && !picked[""])}
             >
-              {secure ? "Allow this use" : "Send answer"}
+              {!secure ? "Send answer" : req.fields?.length && req.fields.every((field) => picked[field.key]) ? "Allow this use" : "Send securely"}
             </button>
           )}
         </div>

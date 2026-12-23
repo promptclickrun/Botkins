@@ -26,7 +26,7 @@ export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
       <h2 id="bot-access-title">Access</h2>
       <p className="muted">
         {everyone
-          ? "All bots can use every project. Changes here apply when that's off in Settings › Access."
+          ? "All bots can use every project. Changes here apply when that's off in Settings › Bot access."
           : "Projects " + bot.name + " can access."}
       </p>
       <div className="switch-row compact">

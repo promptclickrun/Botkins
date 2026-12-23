@@ -41,6 +41,8 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Eraser,
   Info,
   MessagesSquare,
@@ -58,6 +60,8 @@ import {
   Layers,
   GitFork,
   PanelRight,
+  Pin,
+  PinOff,
   Target,
   Monitor,
   Smile,
@@ -68,7 +72,7 @@ import {
   Volume2,
   Square,
 } from "lucide-react";
-import { Button, Glass, type MenuItem as ChatMenuItem } from "glisse";
+import { Button, Glass } from "glisse";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { chatArchiveOption, confirmChatAction, runChatArchive, runChatRestore } from "./chatOptions";
 import { type CompletionScroll, finalReplyIndex } from "./completionScroll";
@@ -245,20 +249,10 @@ function ReactionList({ message, state }: { message: Message; state: State }) {
   })}</div>;
 }
 
-/** The chat's ⋯ menu. Details owns the model picker and the gates for context actions. */
-export function ChatOptions({
-  state,
-  chat,
-  fail,
-  find, threads, details, files, artifacts, controls, context, goal, activity, agents, background,
-  openTodos,
-  invite,
-  botSettings,
-  exportMarkdown,
-  saved,
-  onArchive,
-  onRestore,
-}: {
+type OptionRow = { label: string; icon: ReactNode; run?: () => void; hint?: string; disabled?: boolean; danger?: boolean };
+type OptionGroup = { label: string; rows: OptionRow[] };
+
+type ChatOptionsProps = {
   state: State;
   chat: Chat;
   fail: (error: unknown) => void;
@@ -276,6 +270,8 @@ export function ChatOptions({
   controls?: ChatDetails;
   /** How full the context window is, and the popup with what fills it. */
   context?: { percent: number; open: () => void };
+  /** Pins or unpins this chat in the lists. */
+  pin?: () => void;
   invite?: () => void;
   botSettings?: () => void;
   exportMarkdown?: () => void;
@@ -285,62 +281,95 @@ export function ChatOptions({
   onArchive?: () => void;
   /** Restores this archived chat from the in-chat menu. */
   onRestore?: () => void;
-}) {
-  const item = regenerateTitleItem(state, chat, fail);
+};
+
+/** The ⋯ menu's rows: what people reach for first, then the page behind More. Empty groups are left out. */
+export function chatOptionGroups(
+  { state, chat, fail, find, activity, agents, goal, openTodos, threads, details, files, artifacts, controls, context, pin, invite, botSettings, exportMarkdown, saved, onArchive, onRestore }: ChatOptionsProps,
+  background?: () => void,
+): { first: OptionGroup[]; more: OptionGroup[] } {
+  const listed = (rows: (OptionRow | false | undefined)[]) => rows.filter((row): row is OptionRow => !!row && !!row.run);
+  const title = regenerateTitleItem(state, chat, fail);
+  const archive = chatArchiveOption(state, chat);
+  const contextWindow = context && { label: "Context window", icon: <Gauge />, run: context.open, hint: context.percent + "% used" };
+  const first = [
+    { label: "Chat", rows: listed([
+      { label: "Find in chat", icon: <Search />, run: find },
+      { label: chat.topicChannel || chat.projectChat ? "Channel details" : "Threads", icon: <MessagesSquare />, run: threads },
+      { label: "Todos", icon: <ListChecks />, run: openTodos },
+      { label: chat.chatGoal ? "Manage goal" : "Start goal", icon: <Target />, run: goal },
+    ]) },
+    { label: "Work", rows: listed([
+      { label: "Files", icon: <Folder />, run: files },
+      { label: "Artifacts", icon: <Layers />, run: artifacts },
+      { label: "Activity", icon: <History />, run: activity },
+      { label: "Background work", icon: <History />, run: background },
+      { label: "Agents", icon: <Users />, run: agents },
+    ]) },
+    { label: "This chat", rows: listed([
+      { label: "Details and model", icon: <Info />, run: details, hint: context && context.percent + "% of context used" },
+      // A group chat has no details, so its context window stays in sight here.
+      !details && contextWindow,
+      { label: chat.pinned ? "Unpin" : "Pin", icon: chat.pinned ? <PinOff /> : <Pin />, run: pin },
+      archive?.kind === "archive" && { label: "Archive", icon: <Archive />, run: onArchive },
+      archive?.kind === "restore" && { label: "Restore", icon: <ArchiveRestore />, run: onRestore },
+    ]) },
+  ];
+  const more = [
+    { label: "More", rows: listed([
+      title && title !== "separator" && { label: title.label, icon: title.icon ? <title.icon /> : undefined, run: title.run, disabled: title.disabled },
+      { label: invite && teamCan(state, "chats", "invite") && chatPeopleView(state, chat)?.mayInvite ? "Invite…" : "People in this chat", icon: <UserPlus />, run: invite },
+      { label: "Bot settings", icon: <SlidersHorizontal />, run: botSettings },
+      // The transcript in three formats where the chat's computer lays them out ("chat-export-v1"); else the window's own Markdown.
+      ...(canExportChat(state, chat)
+        ? CHAT_EXPORT_FORMATS.map(({ format, label }) => ({
+            label: "Export as " + label + "…",
+            icon: <FileDown />,
+            run: () => void exportChat(state, chat, format).then((path) => path && saved?.(path)).catch(fail),
+          }))
+        : [{ label: "Export as Markdown…", icon: <FileDown />, run: exportMarkdown }]),
+    ]) },
+    { label: "Context", rows: listed([
+      !!details && contextWindow,
+      { label: "Compact context", icon: <Minimize2 />, run: controls?.compact, disabled: controls?.busy || controls?.compacting },
+      { label: "Clear chat", icon: <Eraser />, run: chat.main ? controls?.clearCanvas : undefined, hint: "Hide messages. Keep context." },
+    ]) },
+    { label: "Reset context", rows: listed([
+      { label: "Reset context", icon: <RotateCcw />, run: chat.main ? controls?.reset : undefined, hint: "Start fresh. Keep messages visible.", disabled: controls?.busy, danger: true },
+    ]) },
+  ];
+  const filled = (groups: OptionGroup[]) => groups.filter((group) => group.rows.length);
+  return { first: filled(first), more: filled(more) };
+}
+
+/** The chat's ⋯ menu. More opens as a second page of the same menu, as on the phone. */
+export function ChatOptions(props: ChatOptionsProps) {
+  const { chat } = props;
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const openBackground = expanded ? background?.() : undefined;
-  const [extras, setExtras] = useState(false);
-  const more: ChatMenuItem[] = [];
-  if (item && item !== "separator") {
-    const Icon = item.icon;
-    more.push({
-      label: item.label,
-      icon: Icon ? <Icon size={14} aria-hidden="true" /> : undefined,
-      onSelect: item.run,
-      disabled: item.disabled,
-      destructive: item.danger,
-    });
-  }
-  more.push(
-    ...(invite ? [{ label: teamCan(state, "chats", "invite") && chatPeopleView(state, chat)?.mayInvite ? "Invite…" : "People in this chat", icon: <UserPlus size={14} aria-hidden="true" />, onSelect: invite }] : []),
-    ...(botSettings ? [{ label: "Bot settings", icon: <SlidersHorizontal size={14} aria-hidden="true" />, onSelect: botSettings }] : []),
-    // The transcript in three formats where the chat's computer lays them out ("chat-export-v1"); else the window's own Markdown.
-    ...(canExportChat(state, chat)
-      ? CHAT_EXPORT_FORMATS.map(({ format, label }) => ({
-          label: "Export as " + label + "…",
-          icon: <FileDown size={14} aria-hidden="true" />,
-          onSelect: () => void exportChat(state, chat, format).then((path) => path && saved?.(path)).catch(fail),
-        }))
-      : exportMarkdown
-        ? [{ label: "Export as Markdown…", icon: <FileDown size={14} aria-hidden="true" />, onSelect: exportMarkdown }]
-        : []),
-  );
-  const archiveOption = chatArchiveOption(state, chat);
-  const clear = chat.main && controls?.clearCanvas;
-  const reset = chat.main && controls?.reset;
-  const hasChat = find || threads || goal || openTodos || clear || archiveOption;
-  const hasContext = context || details || files || artifacts || activity || agents || background || controls?.compact || more.length;
-  if (!hasChat && !hasContext && !reset) return null;
+  const [page, setPage] = useState<"first" | "more">("first");
+  const { first, more } = chatOptionGroups(props, expanded ? props.background?.() : undefined);
   const rows = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+  // A page starts at its first row; Back returns to the More row that opened it.
+  const turned = useRef(false);
+  useLayoutEffect(() => {
+    if (turned.current) rows().at(page === "more" ? 0 : -1)?.focus();
+    turned.current = false;
+  }, [page]);
+  if (!first.length && !more.length) return null;
+  const turn = (to: "first" | "more") => {
+    turned.current = true;
+    setPage(to);
+  };
   function position() {
     const card = menu.current!, rect = trigger.current!.getBoundingClientRect();
     card.style.right = Math.max(8, innerWidth - rect.right) + 'px';
     card.style.setProperty('--options-top', Math.min(rect.bottom + 6, Math.max(8, innerHeight - 460)) + 'px');
     card.style.top = 'var(--options-top)';
   }
-  function row(label: string, icon: ReactNode, action?: () => void, hint?: string, disabled?: boolean, danger?: boolean) {
-    return <button type="button" key={label} role="menuitem" tabIndex={-1} disabled={disabled} aria-label={label} aria-description={hint}
-      className={danger ? "danger" : undefined} onClick={() => {
-        menu.current?.hidePopover();
-        trigger.current?.focus();
-        action?.();
-      }}>
-      {icon}<span>{label}{hint && <small>{hint}</small>}</span>
-    </button>;
-  }
+  const shown = page === "more" ? more : first;
   return (
     <span className="chathead-menu">
       {chat.acceptedPlan && <PlanButton plan={chat.acceptedPlan} />}
@@ -355,12 +384,14 @@ export function ChatOptions({
         }} />
       <Glass id={menuId} ref={menu} popover="auto" className="chat-options" role="menu" aria-label="Chat options"
         onToggle={e => {
-          const shown = e.currentTarget.matches(':popover-open');
-          setExpanded(shown);
-          if (shown && !e.currentTarget.contains(document.activeElement)) rows()[0]?.focus();
-          if (!shown) setExtras(false);
+          const open = e.currentTarget.matches(':popover-open');
+          setExpanded(open);
+          if (open && !e.currentTarget.contains(document.activeElement)) rows()[0]?.focus();
+          if (!open) setPage("first");
         }}
         onKeyDown={e => {
+          // On the second page these go back, as in every other menu.
+          if (page === "more" && (e.key === 'Escape' || e.key === 'ArrowLeft')) { e.preventDefault(); e.stopPropagation(); return turn("first"); }
           if (e.key === 'Escape' || e.key === 'Tab') {
             if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
             menu.current?.hidePopover();
@@ -371,32 +402,27 @@ export function ChatOptions({
           const next = e.key === 'Home' ? 0 : e.key === 'End' ? -1 : e.key === 'ArrowDown' ? (i + 1) % list.length : e.key === 'ArrowUp' ? i - 1 : undefined;
           if (next !== undefined) { e.preventDefault(); list.at(next)?.focus(); }
         }}>
-        {hasChat && <div role="group" aria-label="Chat">
-          <b aria-hidden="true">Chat</b>
-          {find && row('Find in chat', <Search />, find)}
-          {threads && row(chat.topicChannel || chat.projectChat ? 'Channel details' : 'All threads', <MessagesSquare />, threads)}
-          {openTodos && row('Todos', <ListChecks />, openTodos)}
-          {goal && row(chat.chatGoal ? 'Manage goal' : 'Start goal', <Target />, goal)}
-          {clear && row('Clear chat', <Eraser />, clear, 'Hide messages. Keep context.')}
-          {archiveOption?.kind === 'archive' && onArchive && row('Archive', <Archive />, onArchive, 'Move this chat out of your list.')}
-          {archiveOption?.kind === 'restore' && onRestore && row('Restore', <ArchiveRestore />, onRestore)}
-        </div>}
-        {hasChat && !!hasContext && <hr role="separator" />}
-        {!!hasContext && <div role="group" aria-label="Context and details">
-          <b aria-hidden="true">Context and details</b>
-          {details && row('Details and model', <Info />, details)}
-          {files && row('Files', <Folder />, files)}
-          {artifacts && row('Artifacts', <Layers />, artifacts)}
-          {activity && row('Activity', <History />, activity)}
-          {openBackground && row('Background work', <History />, openBackground)}
-          {agents && row('Agents', <Users />, agents)}
-          {context && row('Context window', <Gauge />, context.open, context.percent + '% used')}
-          {controls?.compact && row('Compact context', <Minimize2 />, controls.compact, undefined, controls.busy || controls.compacting)}
-          {more.length > 0 && <button type="button" role="menuitem" aria-label="More" tabIndex={-1} aria-expanded={extras} onClick={() => setExtras(!extras)}><Ellipsis />More</button>}
-          {extras && more.map(m => row(String(m.label), m.icon, m.onSelect, undefined, m.disabled, m.destructive))}
-        </div>}
-        {reset && <hr role="separator" />}
-        {reset && row('Reset context', <RotateCcw />, reset, 'Start fresh. Keep messages visible.', controls.busy, true)}
+        {page === "more" && <button type="button" role="menuitem" aria-label="Back" tabIndex={-1} onClick={() => turn("first")}><ChevronLeft /><span>Back</span></button>}
+        {shown.map((group, at) => (
+          <Fragment key={group.label}>
+            {(at > 0 || page === "more") && <hr role="separator" />}
+            <div role="group" aria-label={group.label}>
+              {group.rows.map(({ label, icon, run, hint, disabled, danger }) => (
+                <button type="button" key={label} role="menuitem" tabIndex={-1} disabled={disabled} aria-label={label} aria-description={hint}
+                  className={danger ? "danger" : undefined} onClick={() => {
+                    menu.current?.hidePopover();
+                    trigger.current?.focus();
+                    run?.();
+                  }}>
+                  {icon}<span>{label}{hint && <small>{hint}</small>}</span>
+                </button>
+              ))}
+              {page === "first" && at === shown.length - 1 && more.length > 0 && (
+                <button type="button" role="menuitem" aria-label="More" aria-haspopup="menu" tabIndex={-1} onClick={() => turn("more")}><Ellipsis /><span>More</span><ChevronRight className="options-more" /></button>
+              )}
+            </div>
+          </Fragment>
+        ))}
       </Glass>
     </span>
   );
@@ -1499,7 +1525,7 @@ function ChatViewBody({
           keptUnread.add(chat.id);
           void window.botkins.setChatFlags(chat.id, { unread: true }).then(() => setNotice("Marked unread")).catch((e) => setNotice(e.message));
         } : undefined,
-        pin: canSend ? () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message)) : undefined,
+        pin: canSend ? togglePin : undefined,
         copy: () => act.copy(m),
         copyFormat: m.text ? (format) => act.copyFormat(m, format) : undefined,
         saveCardImage: cardCapture ? () => void saveCard(cardCapture) : undefined,
@@ -1564,6 +1590,11 @@ function ChatViewBody({
     const meter = contextButton.current;
     (meter?.offsetParent ? meter : document.querySelector<HTMLElement>('.chathead-menu > [aria-haspopup="menu"]'))?.focus({ preventScroll: true });
   }, []);
+  // The popup hangs from the chat's header, so a pane over the chat steps aside for it.
+  const openContext = () => {
+    if (paneCovers) hideWork();
+    setContextOpen(true);
+  };
   const compactionPill = useCompactionPill(chat.id, state.compactions?.[chat.id]);
   const compacting = compactionPill?.status === "compacting";
   // The context actions the header used to carry; now in the context popover and in Details.
@@ -1674,10 +1705,11 @@ function ChatViewBody({
       archiving.current = false;
     });
   };
+  const togglePin = () => void window.botkins.setChatFlags(chat.id, { pinned: !chat.pinned }).then(() => setNotice(chat.pinned ? "Unpinned" : "Pinned")).catch((e) => setNotice(e.message));
   // What Details in the side pane offers for this chat (ChatSide.tsx).
   const chatDetails: ChatDetails = {
     model: !group && canManageAgents ? { label: modelLabel(model, models, defaultProvider), badge: <ModelBadge choice={model} models={models} hostId={chatHost} />, change: pickModel } : undefined,
-    context: context && context.limit > 0 ? { current: context.current, limit: context.limit, percent } : undefined,
+    context: context && context.limit > 0 ? { percent, open: openContext } : undefined,
     busy,
     compacting,
     compact: manageChat && ((context && context.limit > 0) || ownMain) ? compactNow : undefined,
@@ -1687,8 +1719,8 @@ function ChatViewBody({
     todos,
     people: peopleView
       ? {
-          summary: chatPeopleList.length <= 1 ? "Only you are in this chat" : chatPeopleList.length + " people in this chat",
-          invite: !chat.main ? () => setShowPeople(true) : undefined,
+          count: chatPeopleList.length,
+          open: !chat.main ? () => setShowPeople(true) : undefined,
         }
       : undefined,
     botSettings: canManageAgents ? botSettings : undefined,
@@ -2432,13 +2464,14 @@ function ChatViewBody({
             openTodos={todos.length && !hasTodos && !todosOpen ? toggleTodos : undefined}
             goal={goalActions.open}
             activity={latest ? () => openerFor(latest.id)() : undefined}
+            pin={canSend ? togglePin : undefined}
             background={!showTools || work === "off" ? backgroundMenu : undefined}
             agents={chatWorkers.length ? () => openWorker(AGENTS_LIST) : undefined}
             details={group ? undefined : () => showDetail("chat")}
             files={filesOffered(state) ? () => showItem("files") : undefined}
             artifacts={() => showItem("artifacts")}
             controls={chatDetails}
-            context={context && context.limit > 0 ? { percent, open: () => setContextOpen(true) } : undefined}
+            context={context && context.limit > 0 ? { percent, open: openContext } : undefined}
             invite={!chat.main && peopleView ? () => setShowPeople(true) : undefined}
             botSettings={canManageAgents ? botSettings : undefined}
             exportMarkdown={teamCan(state, "chats", "export") && chat.messages.length ? exportMarkdown : undefined}
@@ -2509,7 +2542,7 @@ function ChatViewBody({
           {chat.messages.length === 0 && !timelineBusy && !pending.length && chat.projectChat && (
             <div className="emptychat group-empty">
               <h2>{"Talk about " + (project?.name ?? "this project")}</h2>
-              <p>Pick the bot and model for each message below. Everyone here works from the same conversation.</p>
+              <p>Pick the bot and model below. Everyone shares this conversation.</p>
             </div>
           )}
           {chat.messages.length === 0 && !timelineBusy && !pending.length && group && !chat.projectChat && (
@@ -2528,7 +2561,7 @@ function ChatViewBody({
                     : "Message " + bot.name + " to begin."}
                 </p>
               ) : (
-                <p>{members.map((m) => m.name).join(", ")} answer in turn. Type @ to ask one bot, or @everyone.</p>
+                <p>{members.map((m) => m.name).join(", ")} answer in turn. Use @ to ask one, or @everyone.</p>
               )}
             </div>
           )}
@@ -2859,9 +2892,12 @@ function ChatViewBody({
           <div className="access-blocked" role="alert">
             <ShieldAlert size={16} />
             <span>
-              {blocked.map((b) => b.name).join(", ")} {blocked.length === 1 ? "doesn't" : "don't"} have access to the project “{project.name}”, so
-              this chat can't take new messages. Nothing was deleted. Grant access on the bot's page, or turn on access for all bots in Settings › Access.
+              {blocked.map((b) => b.name).join(", ")} {blocked.length === 1 ? "doesn’t" : "don’t"} have access to the project “{project.name}”, so this chat is paused. Nothing was deleted.
+              {!teamCan(state, "settings", "manage") && " Access is given in Settings › Bot access."}
             </span>
+            {teamCan(state, "settings", "manage") && (
+              <button type="button" className="btn soft small" onClick={() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Access" }))}>Bot access</button>
+            )}
           </div>
         )}
         {project?.folder && showChanges && (
