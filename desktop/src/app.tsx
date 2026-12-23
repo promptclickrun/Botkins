@@ -120,9 +120,12 @@ import "./shell.css";
 import { settingsState } from "./settingsHost";
 import { useLiveConsent } from "./voice";
 import "./desk/desktop.css";
+import { followWindowControls } from "./windowControls";
+import "./windowControls.css";
 
 // The remembered colors go on before anything is drawn.
 startAppearance();
+followWindowControls(document.documentElement);
 const api = window.botkins;
 /** Where the first-run choice is kept for the window's session (src/SetupChoice.tsx). */
 const SETUP_KEY = "botkins.setupPath";

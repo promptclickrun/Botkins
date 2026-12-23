@@ -55,6 +55,7 @@ import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKe
 import { guardedPage, unshadow } from "./view-guard.mjs";
 import { adoptFolder, APP_NAME, dataHome, env } from "./home.mjs";
 import { canvasColor } from "./preferences.mjs";
+import { titleBarOptions } from "./title-bar.mjs";
 import { computerName } from "./nearby.mjs";
 import { HIDDEN_FLAG, loginItem, startedHidden } from "./startup.mjs";
 import { parseJoinUrl } from "./remote/link-client.mjs";
@@ -561,6 +562,7 @@ function openWindow() {
     // The theme's own paper, so the window never flashes another color while its page loads.
     backgroundColor: canvasColor(workspace?.state.settings.appearance, nativeTheme.shouldUseDarkColors),
     autoHideMenuBar: true,
+    ...titleBarOptions(),
     webPreferences: {
       preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
       sandbox: true,
