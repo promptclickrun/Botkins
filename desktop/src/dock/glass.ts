@@ -75,6 +75,16 @@ function program(gl: WebGL2RenderingContext) {
   return made;
 }
 
+/** One triangle over the whole canvas, painted by `program`. */
+function coverWith(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.useProgram(program);
+  gl.enable(gl.SCISSOR_TEST);
+}
+
 /** Null where there is no WebGL. `lost` is told when the graphics driver takes it away. */
 export function createGlass(canvas: HTMLCanvasElement, lost: () => void): Glass | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: "low-power" });
@@ -82,12 +92,7 @@ export function createGlass(canvas: HTMLCanvasElement, lost: () => void): Glass 
   const made = program(gl);
   const at = (name: string) => gl.getUniformLocation(made, name);
   const uniforms = { size: at("uSize"), dpr: at("uDpr"), origin: at("uOrigin"), count: at("uCount"), rect: at("uRect"), shape: at("uShape"), tint: at("uTint"), glow: at("uGlow"), dark: at("uDark"), outline: at("uOutline") };
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  gl.useProgram(made);
-  gl.enable(gl.SCISSOR_TEST);
+  coverWith(gl, made);
   const rect = new Float32Array(MAX * 4), shape = new Float32Array(MAX * 4), tint = new Float32Array(MAX * 4);
   let gone = false, dpr = 1;
   const onLost = (event: Event) => {
