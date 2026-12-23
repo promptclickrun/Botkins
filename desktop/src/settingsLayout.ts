@@ -110,7 +110,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   appearance: { label: "Appearance", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
   chats: { label: "Chat", words: "work in chat updates thinking tool calls summary completion position beginning bubble self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project" },
   notifications: { label: "Notifications", words: "alerts per-bot filters replies routines questions reminders test muted goal letters" },
-  channels: { label: "Channels", about: "Slack, Telegram, Discord and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
+  channels: { label: "Channels", about: "Slack, Telegram, Discord and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish label bound bot dm policy phone notifications for replies allow group channels group trigger mode allowed group channel ids daily turn cap audit log" },
   github: { label: "GitHub", about: "Call a bot from issues and pull requests.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", words: "skill scripts commands" },
   hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },

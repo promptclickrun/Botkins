@@ -26,8 +26,8 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   teamwork: ["Bots ask each other for help"],
   zones: ["Home time zone", "Work time zone", "Phone geofences"],
   channels: [
-    "Channel type", "Setup guide", "Label", "Bound bot", "Mac host", "Last connection test", "DM policy", "Phone notifications for replies", "Interim messages",
-    "Allow group channels", "Group trigger mode", "Allowed group channel IDs", "Tool profile", "Daily turn cap",
+    "Channel type", "Setup guide", "Name", "Answers as", "Mac host", "Last connection test", "Direct messages", "Who can DM", "Tool profile", "Phone alerts", "Interim messages",
+    "Groups", "Group replies", "Allowed group IDs", "Daily limit",
   ],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Extra allowlist (optional)", "Send your gh token to the relay"],
   mcp: ["Background sync"],
