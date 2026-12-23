@@ -47,7 +47,7 @@ export function harnessEngineForHost(engine: HarnessEngine, reported: unknown): 
 }
 
 export const HARNESS_MIGRATION_NOTICE_TEXT =
-  "Your bots now run on the Botkins harness. You can switch back in Runtime.";
+  "Your bots now run on the Botkins harness. You can switch back any time.";
 
 export const HARNESS_ENGINE_CHOICES: { id: HarnessEngine; name: string }[] = [
   { id: "botkins", name: "Botkins" },

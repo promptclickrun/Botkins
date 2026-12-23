@@ -31,7 +31,7 @@ export const CONTINUITY_PARTS_VALUES = ["on", "off"];
 export { DEFAULT_HARNESS_ENGINE, HARNESS_ENGINE_VALUES, normalizeHarnessEngine } from "./harness/engines.mjs";
 /** Only the earlier move to Botkins changes defaults. Renaming values must not rerun it. */
 export const HARNESS_DEFAULTS_VERSION = 1;
-export const HARNESS_MIGRATION_NOTICE = "Your bots now run on the Botkins harness. You can switch back in Runtime.";
+export const HARNESS_MIGRATION_NOTICE = "Your bots now run on the Botkins harness. You can switch back any time.";
 
 /** Validates a saved harness migration notice object; returns undefined when absent or malformed. */
 export function validHarnessMigrationNotice(value) {
