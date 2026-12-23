@@ -80,6 +80,7 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
+import type { SyncedChatDisplay } from "../desktop/link/settings-sync.mjs";
 /** Explicit bot scope for installing a new skill or tool ("install-bots-v1"): "all" (including future bots) or chosen bot IDs. */
 export type InstallBotsScope = "all" | string[];
 /** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
@@ -2296,7 +2297,7 @@ declare global {
         patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
-          chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
+          chatDisplay?: Partial<SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
           tasksMax?: number | null;
           tasksPerBot?: number | null;
@@ -4598,7 +4599,7 @@ export type Preferences = {
    */
   sidebar?: { order: string[]; /** The places kept off the side menu: tiles on the All page. An older computer sends none. */ hidden?: string[]; collapsed: boolean; picked?: boolean };
   /** Synced chat display preferences across desktop and mobile. */
-  chatDisplay?: import("../desktop/link/settings-sync.mjs").SyncedChatDisplay;
+  chatDisplay?: SyncedChatDisplay;
   /** Synced agent carousel order (bot IDs or canonical `hostId::botId` refs for unified multi-host mode). */
   carouselOrder?: string[];
   /** Saved views of the Usage screen, synced across devices. */
