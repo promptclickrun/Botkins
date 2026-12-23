@@ -22,18 +22,29 @@ const RETIRED = {
     "Hide the side column": "part of the sidebar",
     "Compaction retention floor": "it is Keep newest now",
     "No bot yet": "Experimental lists bots only once one has a Proactive agent",
+    "Phone geofences": "a note and never a setting; the footer says where places are set",
   },
 };
-// Settings that are still here under a plainer name. Search finds their page by the old words too.
+// Still here under a plainer name: what it was called, what it is called now, and the page that holds it.
 const RENAMED = {
-  Label: "Name",
-  "Bound bot": "Answers as",
-  "DM policy": "Direct messages",
-  "Phone notifications for replies": "Phone alerts",
-  "Allow group channels": "Groups",
-  "Group trigger mode": "Group replies",
-  "Allowed group channel IDs": "Allowed group IDs",
-  "Daily turn cap": "Daily limit",
+  Label: ["Name", "channels"],
+  "Bound bot": ["Answers as", "channels"],
+  "DM policy": ["Direct messages", "channels"],
+  "Phone notifications for replies": ["Phone alerts", "channels"],
+  "Allow group channels": ["Groups", "channels"],
+  "Group trigger mode": ["Group replies", "channels"],
+  "Allowed group channel IDs": ["Allowed group IDs", "channels"],
+  "Daily turn cap": ["Daily limit", "channels"],
+  "Bot replies in bubbles": ["Bot replies", "appearance"],
+  "Agent message style": ["Bot replies", "appearance"],
+  "Use theme color for agent replies": ["Use theme color for bot replies", "appearance"],
+  "Position after response completes": ["When a reply finishes", "chats"],
+  "Proactive signals": ["Send bot alerts to", "chats"],
+  "Auto-summarize": ["Name chats automatically", "chats"],
+  "Personal continuity context": ["Use what bots know about you", "chats"],
+  "Share memory bank across bots": ["Share across your bots", "people"],
+  "Show": ["Usage shows", "chats"],
+  "Route existing bot-created Review tasks to creator": ["Bots review older tasks they made", "running"],
 };
 // An empty list says so in a row; that is not a setting.
 const isSetting = (label) => !/^No /.test(label);
@@ -63,11 +74,13 @@ test("every page from before Face is still here, or retired for a reason", () =>
 test("every control from before Face is still here, or retired for a reason", () => {
   const now = controlsNow();
   const was = [...new Set(Object.values(before.controls).flat())];
-  const missing = was.filter((label) => isSetting(label) && !now.has(label) && !(label in RENAMED));
+  const missing = was.filter((label) => isSetting(label) && !now.has(label) && !Object.hasOwn(RENAMED, label));
   assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort(), "each removal has its reason in RETIRED, and nothing else went");
-  for (const [old, name] of Object.entries(RENAMED)) {
-    assert.ok(was.includes(old) && now.has(name), old + " is " + name + " now");
-    assert.ok(searchPages(old, all).includes("channels"), old + " still finds it");
+  for (const [old, [label, page]] of Object.entries(RENAMED)) {
+    assert.ok(was.includes(old), old + " is an earlier name");
+    assert.ok(now.has(label), old + " is now " + label);
+    assert.ok(CONTROLS[page].includes(label) && searchPages(label, all).includes(page), label + " is found on " + page);
+    assert.ok(searchPages(old, all).includes(page), old + " still finds " + page);
   }
 });
 

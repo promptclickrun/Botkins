@@ -23,12 +23,14 @@ const icons: Record<SectionId, LucideIcon> = {
   experimental: FlaskConical, feedback: Bug, about: Info,
 };
 
-export function SettingsLink({ page, open, value, detail, tile }: {
+export function SettingsLink({ page, open, value, detail, tile, plain }: {
   page: SectionId; open: (page: SectionId) => void; value?: ReactNode; detail?: string; tile?: string;
+  /** No icon, for a row among settings that have none. */
+  plain?: boolean;
 }) {
   const Icon = icons[page];
   return <button type="button" className="set-row set-row-link" onClick={() => open(page)}>
-    <span className={tile ? "icon-tile " + tile : "set-line-icon"}><Icon size={18} aria-hidden="true" /></span>
+    {!plain && <span className={tile ? "icon-tile " + tile : "set-line-icon"}><Icon size={18} aria-hidden="true" /></span>}
     <span className="set-label"><span>{SECTION_TEXT[page].label}</span>{detail && <small>{detail}</small>}</span>
     {value != null && <span className="set-value">{value}</span>}
     <ChevronRight className="set-chevron" size={16} aria-hidden="true" />

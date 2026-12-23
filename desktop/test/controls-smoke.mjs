@@ -181,7 +181,8 @@ try {
     "#8bc6b2",
   );
   await record("appearance");
-  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await page.getByRole("tab", { name: "Permissions", exact: true }).click();
+  await dialog().getByRole("button", { name: /^Approvals\b/ }).click();
   await dialog().getByLabel("Approval level").selectOption("read");
   await dialog()
     .getByLabel("Custom question instructions")

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronRight, Plus, Store } from "lucide-react";
 import { useAsk } from "./Pages";
 import { assignmentPrompt, clearPrompt, currentPersonality, personalityCredit, personalityPanel, removePrompt, type PersonalityDraft } from "./shared/personalities";
@@ -14,6 +15,7 @@ export function Personalities({ bots, market = false, refreshed, quick, onReturn
   const [editing, setEditing] = useState(copy !== undefined);
   const [initialCopy, setInitialCopy] = useState(copy);
   const [saving, setSaving] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   return <section className="set-group personalities">
     <div className="personality-toolbar">
       {quick ? <button type="button" className="set-link" disabled={editing || saving} onClick={onReturn}>Back</button>
@@ -21,17 +23,19 @@ export function Personalities({ bots, market = false, refreshed, quick, onReturn
           {!bot && <option disabled value="">Choose a bot</option>}
           {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select></label>}
+      {/* What the bot uses now, drawn by the list below, which loads it. */}
+      <span className="personality-current" ref={setSlot} />
       <button type="button" className="set-link" disabled={editing || saving} onClick={() => { setInitialCopy(undefined); setBrowse(!browse); }}>
-        {!browse && <Store size={15} />} {browse ? "Your library" : "Browse Market"}
+        {!browse && <Store size={15} />} {browse ? "Your library" : "Browse Marketplace"}
       </button>
     </div>
     {!bot && chosen ? <p className="set-foot">That bot is no longer available. Choose another bot.</p> :
-      <PersonalityList key={JSON.stringify([bot?.id, browse])} bot={bot} market={browse} quick={quick} copy={initialCopy} refreshed={refreshed} onEditing={setEditing} onSaving={setSaving} />}
+      <PersonalityList key={JSON.stringify([bot?.id, browse])} bot={bot} market={browse} quick={quick} copy={initialCopy} slot={slot} refreshed={refreshed} onEditing={setEditing} onSaving={setSaving} />}
   </section>;
 }
 
-function PersonalityList({ bot, market, quick, copy, refreshed, onEditing, onSaving }: Omit<Props, "bots"> & {
-  bot?: Bot; onEditing: (value: boolean) => void; onSaving: (value: boolean) => void;
+function PersonalityList({ bot, market, quick, copy, slot, refreshed, onEditing, onSaving }: Omit<Props, "bots"> & {
+  bot?: Bot; slot: HTMLElement | null; onEditing: (value: boolean) => void; onSaving: (value: boolean) => void;
 }) {
   const dialogs = useAsk();
   const [panel] = useState(() => personalityPanel(window.botkins, bot?.id ?? null, !!market));
@@ -58,10 +62,10 @@ function PersonalityList({ bot, market, quick, copy, refreshed, onEditing, onSav
   };
   return <>
     {dialogs.node}
-    {bot && !market && library && <div className="personality-toolbar">
-      <span className="set-name">{bot.name} · {currentPersonality(library)}</span>
-      {library.current && !draft && <button type="button" className="set-button danger" disabled={saving} onClick={() => void change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))}>Clear</button>}
-    </div>}
+    {bot && !market && library && slot && createPortal(<>
+      <span>Using {currentPersonality(library)}</span>
+      {library.current && !draft && <button type="button" className="set-button" disabled={saving} onClick={() => void change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))}>Clear…</button>}
+    </>, slot)}
     {error && <p role="alert" className="set-status error-text">{error} <button type="button" className="set-link" onClick={() => void panel.load()}>Reload</button></p>}
     {warning && <p role="alert" className="set-foot">{warning}</p>}
     {notice && !draft && <p role="status" className="set-status">{notice}</p>}
@@ -75,14 +79,14 @@ function PersonalityList({ bot, market, quick, copy, refreshed, onEditing, onSav
         <button type="button" className="set-button" disabled={saving} onClick={() => setDraft(undefined)}>Cancel</button>
         <button type="button" className="set-button primary" disabled={saving || loading || !draft.name.trim() || !draft.text.trim()} onClick={() => void change({ op: "save", ...draft }, "Saved to your library.")}>Save personality</button>
       </div>
-    </div> : <div className={quick ? "personality-quick" : "personality-split"}>
+    </div> : <div className={quick || (!item && !loading) ? "personality-quick" : "personality-split"}>
       <div className="set-card personality-list">
-        {!market && <button type="button" className="set-row set-row-link" disabled={saving} onClick={() => setDraft({ name: "", text: "" })}><Plus size={16} />New personality</button>}
+        {!market && <button type="button" className="set-row set-row-link" disabled={saving} onClick={() => setDraft({ name: "", text: "" })}><Plus size={16} /><span className="set-label"><span>New personality</span></span></button>}
         {items?.map(p => <button type="button" className="set-row set-row-link" key={p.id} disabled={saving} aria-pressed={selected === p.id} onClick={() => void panel.select(p.id)}>
           <span className="set-label"><span>{p.name}</span>{"summary" in p && <small>{p.summary}</small>}</span>
           {library?.activeId === p.id && !market ? <Check aria-label="In use" size={16} /> : <ChevronRight size={16} />}
         </button>)}
-        {!items?.length && !loading && !error && <p className="set-foot">{market ? "No personalities in this catalog." : "Create one or browse Market to get started."}</p>}
+        {market && !items?.length && !loading && !error && <p className="set-foot">No personalities in this catalog.</p>}
       </div>
       {loading ? <p className="set-foot" role="status">Loading…</p> : item ? <div className="set-card">
         <div className="set-row stacked">

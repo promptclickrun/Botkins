@@ -581,6 +581,26 @@
   align-items: center;
   gap: 6px;
 }
+/* An icon alone: play, stop or check again. Its name is in its label. */
+.set-button.voice-preview {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+/* Use, Set up and In use take the same room, so the play buttons line up. */
+.voice-engine-actions > :last-child {
+  min-width: 74px;
+  justify-content: center;
+}
+/* The one in use says so in words. It is a state, so it isn't drawn as a button. */
+.voice-in-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  color: var(--ink);
+}
 .voice-engine-notice {
   display: flex;
   align-items: center;
@@ -670,10 +690,6 @@
   flex-wrap: wrap;
 }
 
-.voice-vibe-wrap {
-  border-top: 1px solid var(--line);
-  padding: 12px 16px;
-}
 .vibe-shortlist {
   display: grid;
   gap: 10px;
@@ -683,10 +699,6 @@
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
-.vibe-head {
-  display: grid;
-  gap: 2px;
-}
 .vibe-title {
   display: inline-flex;
   align-items: center;
@@ -694,10 +706,6 @@
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
   color: var(--ink);
-}
-.vibe-head small {
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
 }
 .vibe-input {
   width: 100%;

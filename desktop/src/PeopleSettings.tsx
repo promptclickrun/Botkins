@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ChevronRight, Plus, RotateCw, Search, Trash2, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowLeft, ChevronRight, Plus, RotateCw, Search } from "lucide-react";
 import type {
   Bot,
   MemoryExplainEntry,
@@ -8,23 +8,14 @@ import type {
   PersonFact,
   PersonPage,
   PersonSummary,
-  Preferences,
   State,
 } from "./types";
 import { useAsk } from "./Pages";
-import { Group, Row, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Row, errorText } from "./SettingsRows";
 import { UpdateHost } from "./UpdateHost";
 import "./integrations.css";
 
 const api = window.botkins;
-
-type ShareMode = NonNullable<Preferences["continuityShare"]>;
-
-const SHARE_CHOICES: { value: ShareMode; label: string }[] = [
-  { value: "off", label: "Off (each bot keeps its own)" },
-  { value: "people", label: "People and groups only" },
-  { value: "all", label: "All non-sensitive memory" },
-];
 
 function formatSource(source: PersonFact["source"] | undefined): string {
   if (!source) return "Unknown source";
@@ -34,6 +25,8 @@ function formatSource(source: PersonFact["source"] | undefined): string {
   }
   return source.note || source.type;
 }
+
+const sure = (confidence: number | undefined) => `${Math.round((confidence ?? 0) * 100)}% sure`;
 
 function formatWhen(ms: number | undefined): string {
   if (!ms || !Number.isFinite(ms)) return "";
@@ -61,13 +54,12 @@ function groupPeopleItems(items: PersonSummary[]) {
 export default function PeopleSettings({
   state,
   bots,
-  share,
-  onShareChange,
+  sharing,
 }: {
   state: State;
   bots: Bot[];
-  share: ShareMode;
-  onShareChange: (next: ShareMode) => Promise<void> | void;
+  /** Share across your bots, drawn at the end of the list (src/Preferences.tsx SharingRow). */
+  sharing: ReactNode;
 }) {
   const remote = state.remote?.using;
   const supported = !remote || !!remote.capabilities?.includes("people-graph-v1");
@@ -393,26 +385,19 @@ export default function PeopleSettings({
     const mergeChoices = (list?.items ?? []).filter((i) => i.kind === selected.kind && i.slug !== selected.slug);
     return (
       <div className="set-stack">
+        {dialogs.node}
         <div className="set-toolbar" style={{ justifyContent: "space-between" }}>
-          <button type="button" className="btn" onClick={() => setSelected(null)}>
+          <button type="button" className="set-button" onClick={() => setSelected(null)}>
             <ArrowLeft size={14} /> People
           </button>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div>
             <button
               type="button"
-              className="btn"
+              className="set-button"
               disabled={busy || !page?.found}
               onClick={() => setEditingMeta((v) => !v)}
             >
               {editingMeta ? "Close edit" : "Edit details"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              disabled={busy || !page?.found}
-              onClick={() => void deletePage()}
-            >
-              <Trash2 size={14} /> Delete…
             </button>
           </div>
         </div>
@@ -423,23 +408,17 @@ export default function PeopleSettings({
         {pageLoading && !page && <p className="muted">Loading page…</p>}
 
         {page && !page.found && (
-          <Group title="Not found">
-            <div className="set-row">
-              <p className="muted">This page is no longer in your graph.</p>
-            </div>
-          </Group>
+          <Group><EmptyRow>This page isn't here any more.</EmptyRow></Group>
         )}
 
         {page?.found && (
           <>
             <Group title={page.name ?? selected.slug}>
               <div className="set-row stacked" style={{ gap: 6 }}>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className="count-badge">{page.kind === "group" ? "Group" : "Person"}</span>
-                  {page.closenessTier && <span className="count-badge">{page.closenessTier}</span>}
-                  {page.relation && <span className="muted">{page.relation}</span>}
-                  {page.isChild && <span className="count-badge">Child (name and relation only in prompts)</span>}
-                </div>
+                <p style={{ margin: 0 }}>
+                  {[page.relation || (page.kind === "group" ? "Group" : "Person"), page.closenessTier].filter(Boolean).join(" · ")}
+                  {page.isChild && " · Child (name and relation only in prompts)"}
+                </p>
                 {!!page.aliases?.length && (
                   <p className="muted" style={{ margin: 0 }}>Aliases: {page.aliases.join(", ")}</p>
                 )}
@@ -476,10 +455,10 @@ export default function PeopleSettings({
                     </label>
                   )}
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void saveMetadata()}>
+                    <button type="button" className="set-button primary" disabled={busy} onClick={() => void saveMetadata()}>
                       Save changes
                     </button>
-                    <button type="button" className="btn" disabled={busy} onClick={() => setEditingMeta(false)}>
+                    <button type="button" className="set-button" disabled={busy} onClick={() => setEditingMeta(false)}>
                       Cancel
                     </button>
                   </div>
@@ -487,7 +466,7 @@ export default function PeopleSettings({
               )}
             </Group>
 
-            <Group title={`Facts (${page.facts?.length ?? 0})`}>
+            <Group title="Facts">
               <div className="set-row" style={{ gap: 8 }}>
                 <input
                   style={{ flex: 1 }}
@@ -501,15 +480,13 @@ export default function PeopleSettings({
                     }
                   }}
                 />
-                <button type="button" className="btn btn-primary" disabled={busy || !addFactText.trim()} onClick={() => void addFact()}>
+                <button type="button" className="set-button" disabled={busy || !addFactText.trim()} onClick={() => void addFact()}>
                   Add fact
                 </button>
               </div>
 
               {!(page.facts?.length) && (
-                <div className="set-row">
-                  <p className="muted" style={{ margin: 0 }}>No facts saved yet.</p>
-                </div>
+                <EmptyRow>No facts yet.</EmptyRow>
               )}
 
               {(page.facts ?? []).map((fact) => {
@@ -524,10 +501,10 @@ export default function PeopleSettings({
                           value={editingFactText}
                           onChange={(e) => setEditingFactText(e.target.value)}
                         />
-                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void saveSupersedeFact(fact)}>
+                        <button type="button" className="set-button primary" disabled={busy} onClick={() => void saveSupersedeFact(fact)}>
                           Save
                         </button>
-                        <button type="button" className="btn" disabled={busy} onClick={() => setEditingFactId(null)}>
+                        <button type="button" className="set-button" disabled={busy} onClick={() => setEditingFactId(null)}>
                           Cancel
                         </button>
                       </div>
@@ -537,18 +514,16 @@ export default function PeopleSettings({
 
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
                       <span className="muted" style={{ fontSize: 12 }}>
-                        {Math.round((fact.confidence ?? 0) * 100)}% confidence
-                        {fact.sensitivity === "sensitive" ? " · sensitive" : ""}
-                        {fact.updatedAt ? ` · ${formatWhen(fact.updatedAt)}` : ""}
+                        {[fact.updatedAt ? formatWhen(fact.updatedAt) : "", fact.sensitivity === "sensitive" ? "sensitive" : ""].filter(Boolean).join(" · ")}
                       </span>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button type="button" className="btn" onClick={() => void toggleExplain(fact.id)}>
-                          {explained ? "Hide explanation" : "Why do you think this?"}
+                        <button type="button" className="set-button" aria-label="Why do you think this?" aria-expanded={!!explained} onClick={() => void toggleExplain(fact.id)}>
+                          Why?
                         </button>
                         {!isEditingThis && (
                           <button
                             type="button"
-                            className="btn"
+                            className="set-button"
                             disabled={busy}
                             onClick={() => {
                               setEditingFactId(fact.id);
@@ -558,34 +533,25 @@ export default function PeopleSettings({
                             Edit
                           </button>
                         )}
-                        <button type="button" className="btn" disabled={busy} onClick={() => void forgetFact(fact)}>
+                        <button type="button" className="set-button" disabled={busy} onClick={() => void forgetFact(fact)}>
                           Forget
                         </button>
                       </div>
                     </div>
 
                     {explained && (
-                      <div className="set-card" style={{ padding: 10, width: "100%" }}>
-                        {explained.length === 0 ? (
-                          <p className="muted" style={{ margin: 0 }}>No provenance record found.</p>
-                        ) : (
-                          explained.map((entry) => (
-                            <div key={entry.id} style={{ display: "grid", gap: 4 }}>
-                              <div style={{ fontSize: 12 }}>
-                                <strong>Source:</strong> {formatSource(entry.source)}
-                                {entry.source?.excerpt ? `: "${entry.source.excerpt}"` : ""}
-                              </div>
-                              <div className="muted" style={{ fontSize: 12 }}>
-                                Entry {entry.id} · {Math.round(entry.confidence * 100)}% confidence · {entry.by || "recorded"}
-                              </div>
-                              {entry.chain?.length > 1 && (
-                                <div className="muted" style={{ fontSize: 12 }}>
-                                  History: {entry.chain.map((step) => step.text).join(" -> ")}
-                                </div>
-                              )}
-                            </div>
-                          ))
-                        )}
+                      <div className="muted" style={{ display: "grid", gap: 4, fontSize: 12, width: "100%" }}>
+                        {explained.length === 0 && <span>No source was saved for this. {sure(fact.confidence)}</span>}
+                        {explained.map((entry) => (
+                          <div key={entry.id} style={{ display: "grid", gap: 4 }}>
+                            <span>
+                              Learned from: {formatSource(entry.source)}
+                              {entry.source?.excerpt ? `, "${entry.source.excerpt}"` : ""}
+                            </span>
+                            <span>{[sure(entry.confidence), entry.by === "owner" ? "saved by you" : entry.by === "bot" ? "saved by a bot" : entry.by].filter(Boolean).join(" · ")}</span>
+                            {entry.chain?.length > 1 && <span>Earlier: {entry.chain.map((step) => step.text).join(" → ")}</span>}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -593,43 +559,53 @@ export default function PeopleSettings({
               })}
             </Group>
 
-            {mergeChoices.length > 0 && (
-              <Group title="Merge duplicate">
-                <div className="set-row" style={{ gap: 8 }}>
-                  <select value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)} style={{ flex: 1 }}>
-                    <option value="">Merge {page.name} into…</option>
-                    {mergeChoices.map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        {c.name} {c.relation ? `(${c.relation})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" className="btn" disabled={busy || !mergeTarget} onClick={() => void mergeCurrent()}>
-                    Merge
-                  </button>
-                </div>
-              </Group>
-            )}
-
-            <Group title="Permanent erase">
-              <Row
-                label="Erase permanently"
-                help="Scrubs every copy across pages, daily logs, prompts, and undo history, and prevents re-learning."
-              >
-                {(id, describedBy) => (
-                  <button
-                    id={id}
-                    aria-describedby={describedBy}
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={busy}
-                    onClick={() => void erasePage()}
-                  >
-                    Erase…
-                  </button>
+            <More>
+              <Group>
+                {mergeChoices.length > 0 && (
+                  <Row label={page.kind === "group" ? "Merge into another group" : "Merge into another person"}>
+                    {(id) => (
+                      <>
+                        <select id={id} value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)}>
+                          <option value="">Choose…</option>
+                          {mergeChoices.map((c) => (
+                            <option key={c.slug} value={c.slug}>
+                              {c.name} {c.relation ? `(${c.relation})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <button type="button" className="set-button" disabled={busy || !mergeTarget} onClick={() => void mergeCurrent()}>
+                          Merge…
+                        </button>
+                      </>
+                    )}
+                  </Row>
                 )}
-              </Row>
-            </Group>
+                <Row label="Delete" help="Removes them from People and from what your bots read.">
+                  {(id, describedBy) => (
+                    <button id={id} aria-describedby={describedBy} type="button" className="set-button danger" disabled={busy} onClick={() => void deletePage()}>
+                      Delete…
+                    </button>
+                  )}
+                </Row>
+                <Row
+                  label="Erase permanently"
+                  help="Scrubs every copy across pages, daily logs, prompts, and undo history, and prevents re-learning."
+                >
+                  {(id, describedBy) => (
+                    <button
+                      id={id}
+                      aria-describedby={describedBy}
+                      type="button"
+                      className="set-button danger"
+                      disabled={busy}
+                      onClick={() => void erasePage()}
+                    >
+                      Erase…
+                    </button>
+                  )}
+                </Row>
+              </Group>
+            </More>
           </>
         )}
       </div>
@@ -638,61 +614,45 @@ export default function PeopleSettings({
 
   // ── Top-level grouped People & Groups list ──
   const sections = groupPeopleItems(list?.items ?? []);
+  const nobody = !!list && !list.total && !query.trim() && kindFilter === "all";
 
   return (
     <div className="set-stack">
-      <Group title="Sharing across your bots">
-        <Row
-          label="Share across your bots"
-          help="Off by default. Sensitive facts and children's details are never shared. Nothing is ever exposed to team members."
-        >
-          {(id, describedBy) => (
+      {dialogs.node}
+      {/* Nobody yet, and nothing searched for: the empty line below is enough. */}
+      {!nobody && (
+        <div className="set-toolbar" style={{ gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 200 }}>
+            <label className="set-search" style={{ flex: 1 }}>
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search people, aliases, or groups"
+                aria-label="Search people and groups"
+              />
+            </label>
             <select
-              id={id}
-              aria-describedby={describedBy}
-              aria-label="Share across your bots"
-              value={share}
-              onChange={(e) => void onShareChange(e.target.value as ShareMode)}
+              aria-label="Filter kind"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value as "all" | PeopleEntityKind)}
             >
-              {SHARE_CHOICES.map((c) => (
-                <option key={c.value} value={c.value}>{c.label}</option>
-              ))}
+              <option value="all">All ({list?.total ?? 0})</option>
+              <option value="person">People ({list?.peopleCount ?? 0})</option>
+              <option value="group">Groups ({list?.groupsCount ?? 0})</option>
             </select>
-          )}
-        </Row>
-      </Group>
-
-      <div className="set-toolbar" style={{ gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 200 }}>
-          <label className="set-search" style={{ flex: 1 }}>
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search people, aliases, or groups"
-              aria-label="Search people and groups"
-            />
-          </label>
-          <select
-            aria-label="Filter kind"
-            value={kindFilter}
-            onChange={(e) => setKindFilter(e.target.value as "all" | PeopleEntityKind)}
-          >
-            <option value="all">All ({list?.total ?? 0})</option>
-            <option value="person">People ({list?.peopleCount ?? 0})</option>
-            <option value="group">Groups ({list?.groupsCount ?? 0})</option>
-          </select>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="set-button" aria-label="Refresh people" title="Refresh" onClick={() => void loadList()} disabled={loading}>
+              <RotateCw size={14} />
+            </button>
+            <button type="button" className="set-button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+              <Plus size={14} /> Add
+            </button>
+          </div>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" className="btn" aria-label="Refresh people" onClick={() => void loadList()} disabled={loading}>
-            <RotateCw size={14} />
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => setAdding((v) => !v)}>
-            <Plus size={14} /> Add
-          </button>
-        </div>
-      </div>
+      )}
 
       {error && <p className="field-error" role="alert">{error}</p>}
       {note && <p className="field-note" role="status">{note}</p>}
@@ -734,10 +694,10 @@ export default function PeopleSettings({
               </label>
             )}
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="btn btn-primary" disabled={busy || !newName.trim()} onClick={() => void createEntry()}>
+              <button type="button" className="set-button primary" disabled={busy || !newName.trim()} onClick={() => void createEntry()}>
                 Save
               </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => setAdding(false)}>
+              <button type="button" className="set-button" disabled={busy} onClick={() => setAdding(false)}>
                 Cancel
               </button>
             </div>
@@ -747,17 +707,10 @@ export default function PeopleSettings({
 
       {loading && !list && <p className="muted">Loading people…</p>}
 
-      {!loading && sections.length === 0 && (
-        <Group title="People and groups">
-          <div className="set-row" style={{ gap: 10 }}>
-            <Users size={18} aria-hidden="true" />
-            <div>
-              <div style={{ fontWeight: 500 }}>No people or groups yet</div>
-              <div className="muted">As you chat with your bots, or add people above, they appear here ranked by closeness.</div>
-            </div>
-          </div>
-        </Group>
+      {nobody && !adding && (
+        <Group><EmptyRow action={<button type="button" className="set-button" onClick={() => setAdding(true)}>Add</button>}>No one yet. People your bots learn about show up here.</EmptyRow></Group>
       )}
+      {!loading && list && !nobody && sections.length === 0 && <Group><EmptyRow>No matches.</EmptyRow></Group>}
 
       {sections.map((sec) => (
         <Group key={sec.key} title={sec.title}>
@@ -771,21 +724,18 @@ export default function PeopleSettings({
               <button
                 key={`${item.kind}:${item.slug}`}
                 type="button"
-                className="set-row"
-                style={{ width: "100%", textAlign: "left", cursor: "pointer", background: "transparent", border: "none" }}
+                className="set-row set-row-link"
                 onClick={() => setSelected({ kind: item.kind, slug: item.slug })}
               >
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 500 }}>{item.name}</div>
-                  <div className="muted" style={{ fontSize: 12 }}>{subParts.join(" · ")}</div>
-                </div>
-                <span className="count-badge">{item.closenessTier}</span>
+                <span className="set-label"><span>{item.name}</span><small>{subParts.join(" · ")}</small></span>
                 <ChevronRight size={15} aria-hidden="true" />
               </button>
             );
           })}
         </Group>
       ))}
+
+      <Group>{sharing}</Group>
     </div>
   );
 }
