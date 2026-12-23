@@ -17,7 +17,8 @@
 //     Botkins, is not run: it shows in Settings as "changed outside Botkins".
 //   - A person saves one in Settings or on the phone, or with `botkins skills add-script`, which
 //     shows the whole script first and needs a yes. A bot proposes one with `script_command_create`:
-//     a card shows the whole script and nothing is written until the person approves.
+//     a card shows the whole script and nothing is written until the person approves, unless
+//     their approvals are set to Approve all (desktop/approval-mode.mjs).
 //   - Only the computer's owner creates, changes or removes one. Running one needs the right to use
 //     skills (a team role's "use" of skills; the owner has it): a team member's chat runs it as the
 //     computer's user, as the owner's does. A routine run or a task whose prompt is `/<name> words`
@@ -28,6 +29,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { approval } from "./approval-mode.mjs";
 import { cleanCommandOptions, cleanHint } from "./link/skill-format.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { SCRIPT_LENGTH, SCRIPT_OUTPUT, runScript } from "./routine-script.mjs";
@@ -175,7 +177,7 @@ export function invocationLines(ws, { name, args }) {
  * Resolves true on a yes. `what` is the title, `about` the lines that say which routine or task and when.
  */
 export async function askToSchedule(ws, { bot, chat, task, invocation, what, about }) {
-  const decision = await ws.interactions.request(chat, task, {
+  const decision = await approval(ws, chat, task, {
     botId: bot.id,
     kind: "permission",
     review: true,
@@ -308,7 +310,7 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
     defineTool("script_command_create", {
       family: "scriptCommands",
       description:
-        "Propose a script command: a slash command that runs a script on this computer with no model, for a workflow that repeats. The person is shown the command's name and the whole script and decides; nothing is saved until they approve. " +
+        "Propose a script command: a slash command that runs a script on this computer with no model, for a workflow that repeats. The person is shown the command's name and the whole script and decides; nothing is saved until they approve. With their approvals set to Approve all it is saved at once. " +
         "The script is a shell script (PowerShell on Windows) that runs in the chat's project folder, or in your own folder. The words typed after the command's name are in $BOTKINS_ARGS and on standard input. Print what the person should see. " +
         "Give a name that is not a command already (lowercase letters, numbers and dashes). Using the name of an existing script command proposes a change to it. Never put a secret in the script. " +
         "For a script that runs on a schedule, use routine_create with `script` (and followUp when you should write the result) instead; a routine or task whose instructions are /name words also runs this command with no model.",
@@ -340,7 +342,7 @@ export function scriptCommandTools(ws, bot, chat, run, task) {
         // A name that a model provider's own command has is refused before the person is asked.
         await ws.assertScriptName(fields.name, existing?.name);
         active();
-        const decision = await ws.interactions.request(chat, task, {
+        const decision = await approval(ws, chat, task, {
           botId: bot.id,
           kind: "permission",
           // The script is only in the detail: it is read in the app, never answered from a notification, a card or a gadget (desktop/link/cards.mjs).
