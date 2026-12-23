@@ -998,7 +998,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
 
           {s.providers.local.available && (
             <Group title="Local models">
-              <button type="button" className="voice-feature-row" onClick={() => setShowLocalModels(true)}>
+              <button type="button" className="voice-feature-row" onClick={() => { setLeft(""); setShowLocalModels(true); }}>
                 <span className="voice-feature-icon" aria-hidden="true"><Cpu size={17} /></span>
                 <span className="voice-feature-copy">
                   <strong>Manage local voice models</strong>
