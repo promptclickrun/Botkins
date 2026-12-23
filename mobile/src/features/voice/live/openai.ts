@@ -199,6 +199,9 @@ export class OpenAISocketTransport extends LiveBase {
   private subscriptions: { remove(): void }[] = [];
   private protocol: OpenAIRealtime;
   private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
+  protected override soundLost() {
+    this.talking.level(0);
+  }
   /** The bot's item being played: when its sound started arriving, and how much has arrived. */
   private playing: { itemId: string; startedAt: number; samples: number } | null = null;
   /** A response is under way, so there is one to cancel. */

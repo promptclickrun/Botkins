@@ -1,6 +1,7 @@
 // A DuplexLike implementation backed by WatchConnectivity. Socket transports see ordinary PCM
 // frames; they do not know whether the microphone and speaker belong to iPhone or Watch.
 import { WatchCompanion, type WatchAudioFrame } from "../../../modules/botkins-watch";
+import { traceVoice } from "@/features/voice/live/trace";
 import type { DuplexLike, AudioFrame, WatchRtcLike } from "@/features/voice/live/types";
 
 type EventName = "frame" | "output" | "interrupted";
@@ -72,6 +73,9 @@ export class WatchAudioEndpoint implements DuplexLike {
         if (!this.running || this.muted || event.sessionId !== this.sessionId) return;
         for (const listener of this.listeners.frame) listener({ data: event.data, level: event.level });
       }),
+      native.addListener("trace", (event) => {
+        if (event.sessionId === this.sessionId) traceVoice(event.event, event.value, event.age);
+      }),
       native.addListener("output", (event) => {
         if (this.running && event.sessionId === this.sessionId) {
           for (const listener of this.listeners.output) listener({ level: event.level });
@@ -108,6 +112,11 @@ export class WatchAudioEndpoint implements DuplexLike {
 
   flush() {
     if (WatchCompanion && this.running) WatchCompanion.flush(this.sessionId);
+  }
+
+  /** The bot works on something: a Watch out of reach keeps the call longer, for the answer. */
+  setWorking(on: boolean) {
+    WatchCompanion?.voiceWorking?.(this.sessionId, on);
   }
 
   setMuted(muted: boolean) {

@@ -117,6 +117,8 @@ struct WatchVoice: Codable {
   let push: Bool
   let problem: String?
   let level: Double
+  /// The bot still works on something for this call. Missing from older iPhones.
+  var working: Bool? = nil
 
   var active: Bool {
     ["connecting", "listening", "thinking", "talking"].contains(status)

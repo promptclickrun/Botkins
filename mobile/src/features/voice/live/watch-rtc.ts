@@ -49,6 +49,8 @@ export class WatchRTCTransport extends LiveBase {
         this.gate.playing(on);
         this.apply();
       },
+      // The provider stopped its own sound for the person. What still waits for the Watch goes too.
+      interrupted: () => this.rtc.flush(),
       session: (session) => (this.manual = turnsByHand(session)),
     });
   }

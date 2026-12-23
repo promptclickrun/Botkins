@@ -19,6 +19,7 @@ import { boundedLiveContext } from "./context";
 import { type ChatCall, chatTools, followChat, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
+import { traceVoice } from "./trace";
 import { phoneProblemOf, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
@@ -43,6 +44,8 @@ export type LiveSessionState = {
   botSound: boolean;
   savesTurns: boolean;
   savesHistory: boolean;
+  /** The bot works on something in this chat now, also after the voice went back to listening. */
+  working: boolean;
   /** The newest line each side said, for the live caption (line 2). */
   captions: VoiceCaption[];
 };
@@ -120,6 +123,7 @@ export class LiveSessionController {
       botSound: false,
       savesTurns: options.savesTurns,
       savesHistory: options.savesHistory,
+      working: false,
       captions: [],
     };
   }
@@ -225,6 +229,7 @@ export class LiveSessionController {
       }),
     );
     this.update({ started: true });
+    traceVoice("call-started");
 
     // "voice-call-v1": the computer gives the voice the tools for the work under way.
     const calls = voiceCapability(VOICE_CALL, { hostId });
@@ -269,8 +274,22 @@ export class LiveSessionController {
     const chat = chatAccess(chatId, hostId);
     const work = provider === "codex" ? null : (this.work = followChat(chat, {
       waitMs: askWaitMs(provider),
-      tell: (text, about) => this.transport?.tell(text, about) ?? false,
+      // Each step of a late answer leaves a mark without its words (trace.ts), so a silent call can be followed.
+      tell: async (text, about) => {
+        traceVoice("answer-offered", text.length);
+        const took = (await this.transport?.tell(text, about)) ?? false;
+        traceVoice(took ? "answer-told" : "answer-refused");
+        return took;
+      },
     }));
+    const works = () => {
+      const now = chat.read();
+      if (!now || this.ended || now.busy === this.state.working) return;
+      traceVoice(now.busy ? "work-began" : "work-ended");
+      this.update({ working: now.busy });
+    };
+    this.offs.push(useApp.subscribe((state, before) => void (state.parts.live !== before.parts.live && works())));
+    works();
     const regular = work ? chatTools(work.work, (text) => {
       if (this.options.savesTurns && this.sessionId) return { voiceId: history().claim() };
       if (!lastSpeech || lastSpeech.id === claimed || lastSpeech.text.trim() !== text.trim()) return chat.tag();
@@ -449,6 +468,7 @@ export class LiveSessionController {
     if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     if (this.ended) return;
     this.ended = true;
+    traceVoice("call-ended");
     this.releaseBackgroundHold?.();
     this.releaseBackgroundHold = null;
     if (this.errorTimer) clearTimeout(this.errorTimer);

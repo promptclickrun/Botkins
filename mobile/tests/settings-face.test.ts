@@ -50,7 +50,7 @@ const NOT_SETTINGS: Record<string, string[]> = {
   // The bot list shown while something is installed. It is not on a settings page.
   "InstallBotsPicker.tsx": ["Clear selection", "All bots", "No bots available"],
   // Readings. Search finds the page.
-  "Diagnostics.tsx": ["Live Activity decryption", "Notifications on phone", "Push setup note", "Computer", "Probe error", "Host serverId", "Host deviceId", "Key fingerprint", "Open probe with keychain",
+  "Diagnostics.tsx": ["Live Activity decryption", "Recent calls", "Notifications on phone", "Push setup note", "Computer", "Probe error", "Host serverId", "Host deviceId", "Key fingerprint", "Open probe with keychain",
     "BotkinsKeychainGroup", "Keychain status", "No accounts found", "Keychain read error", "Native module unavailable", "No pairings with key material", "App Group", "Match the keychain", "Last outcome",
     "Widget keychain read", "Matched key", "No widget read yet", "No Live Activities"],
   "Energy.tsx": ["Nothing started yet", "Day", "CPU time", "GPU time", "Screen brightness", "In front", "In the background", "Wi-Fi", "Cellular", "Signal", "No report yet"],
