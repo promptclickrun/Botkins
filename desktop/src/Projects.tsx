@@ -169,7 +169,7 @@ export function ProjectChats({
           </>
         }
       >
-        {chats.length >= SEARCH_FROM && (
+        {(chats.length >= SEARCH_FROM || query) && (
           <div className="project-list-tools">
             <SearchField
               className="lg-search-compact project-search-field"

@@ -150,6 +150,7 @@ export default function ProjectJobs({
                   {drafts.length > 1 && <span className="job-draft-n">{index + 1}</span>}
                   <div className="job-draft-body">
                     <textarea
+                      autoFocus={index === 0}
                       aria-label={drafts.length > 1 ? "Prompt " + (index + 1) : "Prompt"}
                       rows={drafts.length > 1 ? 2 : 3}
                       maxLength={32000}

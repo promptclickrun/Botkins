@@ -88,6 +88,10 @@
 .bots-grip + .bots-open {
   margin-left: 0;
 }
+/* In one list the primary has no grip, so its face lines up with the ones that do. */
+.bots-group[data-plain] .bots-row:has(> .bots-tools) > .bots-open:first-child {
+  margin-left: 30px;
+}
 .bots-open:hover:enabled {
   background: color-mix(in srgb, var(--band) 16%, transparent);
 }

@@ -83,7 +83,8 @@ function List({ target, newItem, consumed }: { target: Target; newItem: number; 
   const rows = all ? [...open, ...items.filter(row => row.done)] : open.slice(0, 3);
   const toggle = ({ id, revision, done }: InboxTodo) => void call({ op: "complete", id, revision, done: !done });
   const close = () => { if (!busy) { edit(undefined); if (error) refresh(); } };
-  if (!items.length && !editor && !error) return null;
+  // Only a list that was read can say it is empty. One that can't be read says why.
+  if (!items.length && !editor && !error) return unavailable || view ? <p className="face-todo-none" role="status">{unavailable ?? "No to-dos yet."}</p> : null;
   return <section className="my-todos" aria-label="My to-dos">
     {!!items.length && <header>
       <h2>My to-dos</h2>

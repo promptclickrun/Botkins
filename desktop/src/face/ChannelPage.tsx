@@ -112,6 +112,7 @@ function Channel({ state, channel, tab: first, actions, work, back, backLabel, o
   useEffect(() => { if (project && grown.current) document.getElementById("channel-tab-about")?.focus(); grown.current = false; }, [project?.id]);
   const grow = async () => {
     grown.current = true;
+    setTab("about");
     try { await window.botkins["channelWork.grow"](channel.id); } catch (e) { grown.current = false; fail(said(e)); }
   };
   const move = (event: React.KeyboardEvent) => {

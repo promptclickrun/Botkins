@@ -153,7 +153,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
         </div>
       ) : (
         <>
-          {!editing && state.bots.length >= SEARCH_FROM && (
+          {!editing && (state.bots.length >= SEARCH_FROM || query) && (
             <label className="bots-search">
               <Search size={18} aria-hidden="true" />
               <input type="search" aria-label="Search bots" placeholder="Search bots" value={query} onChange={(e) => setQuery(e.target.value)} />

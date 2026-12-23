@@ -263,7 +263,7 @@ export type ProjectIndexInput = {
   changedFiles?: number | null;
   features: {
     jobs: boolean;
-    /** The project has its own chat ("project-chat-v1"): jobs move to the end of Work as "Worktree jobs", as on the computer. */
+    /** The project has its own chat ("project-chat-v1"): jobs move to the end of Work. */
     projectChat?: boolean;
     /** The computer has the coordinator ("project-coordinator-v1"): a Brief row, a Coordinator row, and jobs become worktree threads. */
     coordinator?: boolean;
@@ -320,7 +320,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
     jobsRow = {
       key: "jobs",
       group: "work",
-      title: features.coordinator ? "Worktree threads" : features.projectChat ? "Worktree jobs" : "Jobs",
+      title: "Jobs",
       subtitle: newest ? newest.title || "Job" : "None yet",
       count: activeCount === 0 && jobs.length > 0 ? jobs.length : undefined,
       badge: activeCount > 0 ? { label: `${activeCount} running`, tone: needsYou > 0 && running === 0 ? "warning" : "accent" } : undefined,

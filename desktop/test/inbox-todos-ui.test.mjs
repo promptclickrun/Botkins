@@ -46,6 +46,7 @@ test("Inbox sheet: private capture, retry, undo, explicit assignment and compute
   const button = name => page.getByRole("button", { name, exact: true });
   const title = page.getByRole("textbox", { name: "To-do" });
   const dialog = page.getByRole("dialog");
+  await page.getByRole("status").getByText("No to-dos yet.", { exact: true }).waitFor();
   await page.evaluate(() => window.show(1));
   await title.fill("An item");
   await title.press("Enter");
@@ -79,6 +80,10 @@ test("Inbox sheet: private capture, retry, undo, explicit assignment and compute
   await page.evaluate(() => window.show(2, { id: "old", name: "Other", state: "online", capabilities: [] }));
   await dialog.waitFor({ state: "detached" });
   assert.ok(!(await page.locator("body").innerText()).includes("An item"));
+  // A list that can't be read is not an empty one.
+  assert.equal((await page.locator("body").innerText()).trim(), "Update Other to use My to-dos.");
+  await page.evaluate(() => window.show(2, { id: "old", name: "Other", state: "offline", capabilities: ["inbox-todos-v1"] }));
+  await page.getByText("Reconnect to that computer to open My to-dos.", { exact: true }).waitFor();
   await page.evaluate(() => window.show(3, { id: "old", name: "Other", state: "online", capabilities: [] }));
   await page.getByText(/Update .* to/).first().waitFor();
   assert.deepEqual([...new Set(hosts)], ["local"]);
