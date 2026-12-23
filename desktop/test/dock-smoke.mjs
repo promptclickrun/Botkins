@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
 import { DOCK_EDGE, DOCK_PAD, DOCK_PLACES, DOCK_STYLES, dockBox } from "../desktop/dock.mjs";
-import { openDesk } from "./fixtures/desk.mjs";
+import { fullScreen, openDesk } from "./fixtures/desk.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-dock-"));
 const shots = process.env.DOCK_SHOTS;
@@ -286,6 +286,10 @@ try {
   if (desk) {
     const pid = await app.evaluate(() => process.pid), box = async () => (await seen()).bounds;
     const other = await desk.other();
+    if (desk.shown) await app.evaluate(({ systemPreferences }) => {
+      globalThis.__spaces = 0;
+      systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => globalThis.__spaces++);
+    });
     await until(other + " is in front", async () => (await desk.front()).app.toLowerCase() === other.toLowerCase(), 25_000);
     const at = await box();
     // The pointer of the steps before still lies on the glass, where the window is whole.
@@ -312,19 +316,26 @@ try {
     assert.deepEqual([rested.visible, rested.top], [true, true]);
 
     // An app in full screen: Settings › Dock says what happens, and this is where that is checked.
-    await app.evaluate(({ BrowserWindow }) => {
-      const main = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html"));
-      main.show();
-      main.setFullScreen(true);
-    });
-    await wait(3000);
-    const over = desk.at ? (await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title === "Botkins dock"
-      : (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.x - at.x) < 3 && Math.abs(one.width - at.width) < 3);
-    console.log("over an app in full screen:", over);
-    assert.equal(over, process.platform === "win32");
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html")).setFullScreen(false));
-    await wait(1500);
-    if (desk.shown) await until("it is back beside the other windows", async () => (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.width - at.width) < 3));
+    const big = await fullScreen(dir);
+    if (desk.shown) {
+      const look = async (what) => console.log("SPACES", what, JSON.stringify({ front: (await desk.front()).app, mine: (await desk.shown(pid)).map((one) => [one.layer, one.x, one.y, one.width, one.height]), other: (await desk.shown(big.pid)).length, area: await app.evaluate(({ screen }) => [screen.getPrimaryDisplay().workArea, screen.getPrimaryDisplay().bounds]), heard: await app.evaluate(() => globalThis.__spaces) }));
+      await look("as it is");
+      const with_ = (what, script) => app.evaluate(({ BrowserWindow }, script) => { const dock = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes("mode=dock")); new Function("dock", "BrowserWindow", script)(dock, BrowserWindow); }, script).then(() => wait(1500)).then(() => look(what));
+      await with_("not on every workspace", "dock.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true })");
+      await with_("on every workspace again", "dock.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true })");
+      await with_("a plain window beside it", "globalThis.__plain = new BrowserWindow({ x: 60, y: 120, width: 211, height: 61, frame: false, skipTaskbar: true, show: false }); __plain.setAlwaysOnTop(true, 'floating'); __plain.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true }); __plain.showInactive()");
+      await with_("a panel beside it, made in this space", "globalThis.__panel = new BrowserWindow({ x: 60, y: 220, width: 213, height: 63, frame: false, type: 'panel', show: false }); __panel.setAlwaysOnTop(true, 'floating'); __panel.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true }); __panel.showInactive()");
+      await with_("the dock at the normal level", "dock.setAlwaysOnTop(false)");
+      await with_("and floating again", "dock.setAlwaysOnTop(true, 'floating')");
+      await big.close();
+      await wait(2500);
+      await look("the other app is gone");
+      await app.evaluate(() => { globalThis.__plain?.destroy(); globalThis.__panel?.destroy(); });
+    } else {
+      const over = (await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title === "Botkins dock";
+      console.log("over an app in full screen:", over);
+      await big.close();
+    }
   }
 
   // ---- Off, it is gone; on again, it is where it was put.

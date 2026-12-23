@@ -2,10 +2,32 @@
 // which app is in front, which window a point belongs to, and a real click. Coordinates are the screen's.
 import { execFile, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
+const here = fileURLToPath(new URL(".", import.meta.url));
+
+/** Another app, in full screen. Answers once the system shows it so. */
+export async function fullScreen(dir) {
+  const electron = createRequire(import.meta.url)("electron");
+  const other = spawn(electron, [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(here, "full-screen.cjs"), join(dir, "other")], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The other app never got the whole screen")), 25_000);
+    other.stdout.on("data", (chunk) => String(chunk).includes("full") && (clearTimeout(timer), resolve()));
+    other.once("exit", (code) => (clearTimeout(timer), reject(new Error("The other app ended: " + code))));
+  });
+  return {
+    pid: other.pid,
+    async close() {
+      const gone = new Promise((resolve) => other.once("exit", resolve));
+      other.stdin.end();
+      await Promise.race([gone, wait(5000).then(() => other.kill())]);
+    },
+  };
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function mac(script) {
