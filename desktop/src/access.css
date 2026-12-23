@@ -293,13 +293,22 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 1px 16px;
-  min-height: 48px;
+  padding: 8px 0;
   margin: 0;
 }
 .bot-proactive > label > select {
   grid-column: 2;
-  grid-row: 1 / span 2;
   width: auto;
+}
+.bot-proactive > label:has(> small) > select {
+  grid-row: 1 / span 2;
+}
+.bot-proactive > .set-card,
+.bot-proactive .checklist {
+  margin-bottom: 8px;
+}
+.bot-proactive > .checklist {
+  margin-top: 8px;
 }
 .bot-proactive > label > small {
   grid-column: 1;
