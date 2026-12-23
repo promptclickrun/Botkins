@@ -11,7 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/promptclickrun/Botkins/releases/latest">Download for desktop</a> ·
-  <a href="https://botkins.app/downloads">Join the phone beta</a> ·
+  <a href="https://apps.apple.com/us/app/botkins-your-bots/id6836683371">Get the iPhone app</a> ·
+  <a href="https://botkins.app/downloads">Join the Android beta</a> ·
   <a href="https://promptclickrun.github.io/Botkins/">Website</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
