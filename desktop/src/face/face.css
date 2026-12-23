@@ -191,7 +191,8 @@
   overflow: hidden;
   /* The longest word fits on one line, down to 20 pixels. Past that it breaks. */
   font: 800 max(20px, min(var(--name-size, 40px) * var(--text-scale, 1.06) / 1.06, var(--name-room) / var(--name-ems, 4))) / 1.08 var(--face-display);
-  letter-spacing: -.045em;
+  /* Tight only from 30px up: under that the letters run into each other. */
+  letter-spacing: max(-.045em, min(-.02em, calc((30px - 1em) * 100 - .045em)));
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
@@ -513,6 +514,17 @@
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+.face-call[data-live] {
+  color: var(--surface);
+  background: var(--danger);
+}
+.face-call[data-live]:hover {
+  background: color-mix(in srgb, var(--danger) 88%, var(--ink));
+}
+.face-call:disabled {
+  opacity: .45;
+  cursor: default;
+}
 .face-head .chathead-tools {
   flex: none;
   margin-left: auto;
@@ -702,8 +714,8 @@
   padding: 0 12px;
   border-radius: 18px;
   cursor: pointer;
-  font: 760 25px/1 var(--face-display);
-  letter-spacing: -.035em;
+  font: 600 25px/1 var(--face-display);
+  letter-spacing: -.01em;
   animation: face-row-in 360ms var(--face-ease) both;
   animation-delay: calc(60ms + var(--i, 0) * 32ms);
   transition: background-color 130ms ease, translate 160ms var(--face-ease);

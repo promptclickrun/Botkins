@@ -183,6 +183,9 @@ function scopeRun<T extends RunSummary | Run>(run: T, hostId: string, primaryId:
     ...(run.panelId && { panelId: s(run.panelId) }),
   };
   const full = run as Run;
+  // The turn's own bot, which the computer sends on a run: a call with no caller named falls back to it.
+  const own = (full as { botId?: string }).botId;
+  if (own) next.botId = s(own);
   if (Array.isArray(full.steps)) {
     next.steps = full.steps.map((step) => (step.botId ? { ...step, botId: s(step.botId) } : step));
   }
@@ -195,12 +198,11 @@ function scopeRun<T extends RunSummary | Run>(run: T, hostId: string, primaryId:
   if (Array.isArray(full.failures)) {
     next.failures = full.failures.map((f) => ({ ...f, botId: s(f.botId) }));
   }
-  if (Array.isArray(full.teamwork)) {
-    next.teamwork = full.teamwork.map((ask) => ({
-      ...ask,
-      botId: s(ask.botId),
-      fromBotId: s(ask.fromBotId),
-    }));
+  // Every list that names a bot, or the chat can't find the bot and calls it "A bot".
+  for (const key of ["teamwork", "calls", "taskHandoffs"] as const) {
+    const list: readonly { botId: string; fromBotId?: string }[] | undefined = full[key];
+    if (!Array.isArray(list)) continue;
+    next[key] = list.map((one) => ({ ...one, botId: s(one.botId), ...(one.fromBotId && { fromBotId: s(one.fromBotId) }) }));
   }
   return next as T;
 }

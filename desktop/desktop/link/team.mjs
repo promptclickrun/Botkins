@@ -1367,6 +1367,8 @@ export function withChatFlags(view, chatId, flags, time) {
     delete held.unread;
     held.seen = Number.isFinite(time) ? time : 0;
   }
+  // How far this member has seen the chat's updates, theirs like the other flags.
+  if (Number.isFinite(flags?.updatesSeenAt) && flags.updatesSeenAt >= 0) held.updatesSeenAt = Math.max(flags.updatesSeenAt, held.updatesSeenAt ?? 0);
   return { ...view, chats: { ...view.chats, [chatId]: held } };
 }
 /** The flags of `setBotFlags` that are not a person's view: a member needs "manage" for them, and a section is never theirs. */
@@ -1568,7 +1570,8 @@ export function visible(role, botId) {
 function isMarkReadOnly(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
   const keys = Object.keys(patch);
-  return keys.length === 1 && keys[0] === "unread" && patch.unread === false;
+  // Marking a chat or its updates seen asks for no more than seeing the chat.
+  return keys.length === 1 && (keys[0] === "unread" && patch.unread === false || keys[0] === "updatesSeenAt");
 }
 function isMemberViewPrefsOnly(patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
@@ -2306,7 +2309,7 @@ export function filterParts(parts, principal, team, extra = {}) {
   // A chat's flags are the member's own. Unread is theirs too: since they last marked it read; a
   // chat they never marked follows the workspace when they started it, and is new to them otherwise.
   out.chats = shared.map((chat) => {
-    const { pinned: _pinned, archived: _archived, folder: _folder, unread, ...rest } = chat;
+    const { pinned: _pinned, archived: _archived, folder: _folder, updatesSeenAt: _theirs, unread, ...rest } = chat;
     delete rest.canGoal;
     delete rest.chatGoal;
     if (rest.inboxActions) {
@@ -2328,7 +2331,7 @@ export function filterParts(parts, principal, team, extra = {}) {
     if (Array.isArray(rest.schedules) && rest.schedules.some((entry) => entry?.notifyChannels || entry?.scriptInput)) {
       rest.schedules = rest.schedules.map(({ notifyChannels: _channels, scriptInput: _input, ...entry }) => entry);
     }
-    return { ...rest, ...(own?.pinned && { pinned: true }), ...(own?.archived && { archived: true }), ...(fresh && { unread: true }), ...(people.invited.length && { invited: people.invited }) };
+    return { ...rest, ...(own?.updatesSeenAt !== undefined && { updatesSeenAt: own.updatesSeenAt }), ...(own?.pinned && { pinned: true }), ...(own?.archived && { archived: true }), ...(fresh && { unread: true }), ...(people.invited.length && { invited: people.invited }) };
   });
   // The member's own sections, and which of their chats is in which: never the owner's.
   const sections = chatSectionsOf(team, me);

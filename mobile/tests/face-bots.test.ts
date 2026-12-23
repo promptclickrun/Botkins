@@ -125,6 +125,7 @@ test("0, 1, 6 and 30 bots: a first step for the owner, a plain word for a member
     assert.equal(page.labels("Manage ").length, count);
     assert.equal(page.all("Button").some((one) => one.props.title === "Edit order"), count > 1, "one bot has no order");
     assert.equal(page.all("EmptyState")[0]?.props.action, count ? undefined : "Create a bot");
+    assert.equal(page.all("T").filter((node) => node.props.fit && node.props.minimumFontScale === 0.75).length, count, "each name is one shrinking line");
   }
   sync({ bots: [] }, { member: true });
   const nothing = await show(t, el(phone().Bots()));

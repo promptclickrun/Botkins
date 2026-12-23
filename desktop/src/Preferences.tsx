@@ -511,13 +511,13 @@ const HALVES: { id: Mode; name: string }[] = [
   { id: "dark", name: "Dark mode" },
 ];
 
-export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & { bot?: Bot }) {
+export function ThinkingStyleSettings({ settings, change, fail }: Props) {
   const [effort, setEffort] = useState("medium");
   const style = thinkingStyleOf(settings.appearance?.thinkingStyle);
   return <Group title="Scene" footer="Move the slider to preview it. This doesn't change how much your model thinks.">
     <div className="set-row stacked ts-preview">
       <Choices label="Thinking style" options={thinkingStyles} value={style} onChange={(thinkingStyle) => void change({ appearance: { thinkingStyle } }).catch(fail)} />
-      <ThinkingSlider preview={style} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} bot={bot} />
+      <ThinkingSlider preview={style} note="" label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} />
     </div>
   </Group>;
 }
@@ -937,6 +937,12 @@ export function ChatDisplaySettings({
         onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
       />
       <SwitchRow
+        label="Animate replies"
+        help="Words fade in as a reply is written. Off shows them as they arrive."
+        checked={settings.animateReplies !== false}
+        onChange={(animateReplies) => saveChatDisplay({ animateReplies })}
+      />
+      <SwitchRow
         label="Show routine chats"
         help="List chats that routines start."
         checked={!!settings.showRoutineChats}
@@ -989,12 +995,12 @@ export function ChatDisplaySettings({
         )}
       </Row>
       <Row label="Position after response completes">
-        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
+        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "beginning"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";
-          syncDisplay({ completionPosition }, { completionPosition });
+          syncDisplay({ completionPosition, completionPicked: true }, { completionPosition });
         }}>
-          <option value="latest">Keep at latest content</option>
           <option value="beginning">Show beginning of completed response</option>
+          <option value="latest">Keep at latest content</option>
         </select>}
       </Row>
       <Row label="Default project">

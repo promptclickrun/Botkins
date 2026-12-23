@@ -11,7 +11,7 @@ import { readPanels, readSpaceOnce, watchSpaceContents } from "@/features/spaces
 import { spaceTitle } from "@/features/spaces/logic";
 import { createCoalescedPacer, WIDGET_MIN_INTERVAL_MS, WIDGET_QUIET_MS } from "./activityPace";
 import { isSavedStorageLocked, isUnifiedActive, pooledEntries } from "./link";
-import { loadProviderUsage, providerUsageNow, watchProviderUsage } from "./providerUsage";
+import { loadProviderUsage, providerUsageNow, usageOld, watchProviderUsage } from "./providerUsage";
 import { type QuietLive, useApp } from "./store";
 import { missionSnapshot, offlineMission } from "./mission";
 import { usePrefs } from "./prefs";
@@ -228,14 +228,19 @@ const soon = () => {
   pacer.schedule();
 };
 
-/** Asks the computer for plans and limits when a usage widget is on show and the last answer is old. */
+/** Asks the computer for plans and limits when a usage widget is on show and its numbers are old. */
 async function freshUsage() {
   const meta = useApp.getState().parts.meta;
   if (!meta?.capabilities.includes("provider-usage-v1") || !Activities?.installedWidgets) return;
-  const { fetchedAt, loading } = providerUsageNow();
-  if (loading || (fetchedAt && Date.now() - fetchedAt < USAGE_OLD_MS)) return;
+  const { items, loading } = providerUsageNow();
+  if (loading || (items && !usageOld(items, USAGE_OLD_MS))) return;
   try {
-    if ((await Activities.installedWidgets()).includes("BotkinsUsage")) await loadProviderUsage();
+    if (!(await Activities.installedWidgets()).includes("BotkinsUsage")) return;
+    await loadProviderUsage();
+    // The computer reads behind an old answer: ask once more for the new numbers.
+    if (!usageOld(providerUsageNow().items, USAGE_OLD_MS)) return;
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    await loadProviderUsage();
   } catch {
     // The widget keeps the numbers it has, and says how old they are.
   }

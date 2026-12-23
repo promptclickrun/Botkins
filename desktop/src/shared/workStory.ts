@@ -1,6 +1,6 @@
 // A turn's work in the conversation, on the desktop app and the phone: "Work in chat" (the
 // owner's pick, 2026-12-09, direction C of the work-display mockups). A finished turn is one quiet
-// line above its reply ("Completed · 3 actions"); opened, it is a short list on a hairline: each
+// line above its reply ("Completed · 22 events · 3m 12s"); opened, it is a short list on a hairline: each
 // thought as one muted line, and between two thoughts one line for the whole stretch of work
 // ("Read 3 files, searched files"), with the stretch's time. A failed step is never folded into a
 // stretch's words: it is a line of its own, with what failed. So a 40-step turn with three thoughts
@@ -223,34 +223,50 @@ export function storyLines(entries: readonly StoryEntry[], words: StepWords): St
 /** How a turn ended when it didn't finish. */
 export type WorkEnding = "failed" | "timed-out" | "interrupted" | "stopped";
 
+/** What a finished turn's opened folder holds, for its one count. */
+export type WorkHeld = {
+  /** The ids of its calls and other actions, failed ones too. */
+  calls: readonly string[];
+  /** What the bot wrote along the way. */
+  updates: readonly string[];
+  /** A turn saved before its steps were kept has only how many there were. */
+  older?: number;
+};
+
 /**
- * The folded line above a reply: "Completed · 3 actions · 1 update · 42s". It leads with "Stopped" or
- * "Needs attention" when that is how the turn ended. `failed` ("1 failed") is drawn in the danger
- * colour, and `extra` is said last ("2 still running"). The time is left out when nobody knows it.
+ * The events in a finished turn's folder: each call and action, each written update, and each helper
+ * or background command with a row of its own (`rows`, their ids). A helper shares its id with the
+ * call that started it, so it counts once. Thoughts and what the person said are not events.
  */
-export function workLine(facts: { took?: number; actions: number; updates: number; failed: number; ending?: WorkEnding; attention?: boolean; extra?: string }): {
+export function workEvents({ calls, updates, older = 0 }: WorkHeld, rows: readonly string[] = []): number {
+  return new Set([...calls, ...rows]).size + updates.filter((text) => updateWords(text)).length + older;
+}
+
+/**
+ * The folded line above a reply: "Completed · 22 events · 3m 12s". A turn that failed or was stopped
+ * says that in place of "Completed". Failed calls are not counted apart: they show inside. `extra`
+ * ("2 still running") is said last. The time is left out when nobody knows it.
+ */
+export function workLine(facts: { took?: number; events: number; ending?: WorkEnding; attention?: boolean; extra?: string }): {
   lead: string;
-  failed: string;
   text: string;
   spoken: string;
 } {
-  const { took, actions, updates, failed, ending, attention, extra = "" } = facts;
+  const { took, events, ending, attention, extra = "" } = facts;
   const timed = typeof took === "number" && took > 0;
-  const state = ending === "stopped" ? "Stopped" : ending || attention ? "Needs attention" : "Completed";
-  const said = [state, actions ? unit(actions, "action") : "", updates ? unit(updates, "update") : ""];
-  const failedText = failed ? failed + " failed" : "";
+  const state = ending === "stopped" ? "Stopped" : ending ? "Failed" : attention ? "Needs attention" : "Completed";
+  const said = [state, events ? unit(events, "event") : ""];
   const lead = [...said, timed ? workTime(took) : ""].filter(Boolean).join(" · ");
   return {
     lead,
-    failed: failedText,
-    text: [lead, failedText, extra].filter(Boolean).join(" · "),
-    spoken: [...said, timed ? spokenTime(took) : "", failedText, extra].filter(Boolean).join(", "),
+    text: [lead, extra].filter(Boolean).join(" · "),
+    spoken: [...said, timed ? spokenTime(took) : "", extra].filter(Boolean).join(", "),
   };
 }
 
 /**
  * The failed calls a turn that didn't complete stopped on: nothing succeeded after them. They stay
- * outside the fold. A turn that completed went on past its failures, so its line only counts them.
+ * outside the fold. A turn that completed went on past its failures, which show inside.
  */
 export function stuckSteps<S extends { status: string }>(steps: readonly S[], ending: WorkEnding | undefined): S[] {
   if (!ending || ending === "stopped") return [];
