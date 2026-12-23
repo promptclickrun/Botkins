@@ -65,21 +65,24 @@ export type SceneOptions = { width: number; height?: number; count: number; inde
 /** Room kept at each end so nothing drawn at the first or last level is cut off. */
 const PAD: Record<Exclude<ThinkingStyle, "bands">, number> = { peek: 30, crew: 20, juggle: 20, melt: 24 };
 
+// Both run on the phone's UI thread too. There a default parameter can't read a constant of this file
+// (it is evaluated before the worklet has it, and the app crashes), so the body fills in the height.
+
 /** Where a level sits along the track. */
-export function sceneStopX(style: ThinkingStyle, index: number, count: number, width: number, height: number = SCENE_HEIGHT): number {
+export function sceneStopX(style: ThinkingStyle, index: number, count: number, width: number, height?: number): number {
   "worklet";
   if (style === "bands") return (width / Math.max(1, count)) * (Math.max(0, Math.min(index, count - 1)) + 0.5);
   if (count <= 1) return width / 2;
-  const pad = PAD[style] * (height / SCENE_HEIGHT);
+  const pad = PAD[style] * ((height ?? SCENE_HEIGHT) / SCENE_HEIGHT);
   return pad + heatOf(index, count) * Math.max(0, width - 2 * pad);
 }
 
 /** The level a touch at `x` means. */
-export function sceneStopAt(style: ThinkingStyle, x: number, count: number, width: number, height: number = SCENE_HEIGHT): number {
+export function sceneStopAt(style: ThinkingStyle, x: number, count: number, width: number, height?: number): number {
   "worklet";
   if (count <= 1 || width <= 0) return 0;
   if (style === "bands") return Math.max(0, Math.min(count - 1, Math.floor((x / width) * count)));
-  const pad = PAD[style] * (height / SCENE_HEIGHT);
+  const pad = PAD[style] * ((height ?? SCENE_HEIGHT) / SCENE_HEIGHT);
   const along = width <= 2 * pad ? 0 : (x - pad) / (width - 2 * pad);
   return Math.round(Math.max(0, Math.min(1, along)) * (count - 1));
 }
