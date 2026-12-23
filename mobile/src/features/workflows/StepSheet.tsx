@@ -526,7 +526,7 @@ function useMobileGithubStatus(key: string) {
     const url = status?.signIn?.url || "https://github.com/login/device";
     if (code) {
       await Clipboard.setStringAsync(code);
-      showToast("Code copied — paste it on GitHub", "success");
+      showToast("Code copied. Paste it on GitHub.", "success");
     }
     void Linking.openURL(url).catch(() => showToast("Couldn't open GitHub.", "error"));
   };
