@@ -214,7 +214,8 @@ test("the view's calls go through the screen's calls, and a failure is an error 
 
 test("the page has the app's policy first, with only the https and wss origins the server declared", () => {
   const csp = mcpAppCsp(VIEW.csp);
-  assert.match(csp, /script-src 'unsafe-inline' https:\/\/cdn\.clock\.example;/);
+  assert.match(csp, /script-src 'unsafe-inline' 'unsafe-eval' blob: https:\/\/cdn\.clock\.example;/);
+  assert.match(csp, /worker-src blob: https:\/\/cdn\.clock\.example;/, "map and 3D libraries can start their workers");
   assert.ok(!csp.includes("plain.example"));
   assert.match(csp, /connect-src wss:\/\/live\.clock\.example;/);
   assert.match(csp, /frame-src 'none'/);

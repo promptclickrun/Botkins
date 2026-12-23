@@ -332,7 +332,8 @@ test("a view's policy keeps only the https origins it declared, and the model's 
   assert.deepEqual(csp.connectDomains, ["https://api.example.com", "wss://live.example.com"]);
   assert.deepEqual(csp.resourceDomains, ["https://*.cdn.example.com"]);
   assert.match(csp.header, /connect-src https:\/\/api\.example\.com wss:\/\/live\.example\.com;/);
-  assert.match(csp.header, /script-src 'unsafe-inline' https:\/\/\*\.cdn\.example\.com;/);
+  assert.match(csp.header, /script-src 'unsafe-inline' 'unsafe-eval' blob: https:\/\/\*\.cdn\.example\.com;/);
+  assert.match(csp.header, /worker-src blob: https:\/\/\*\.cdn\.example\.com;/, "map and 3D libraries can start their workers");
   assert.match(csp.header, /frame-src 'none'/);
   assert.match(viewCsp(undefined).header, /connect-src 'none'/);
   assert.equal(resultText({ content: [], structuredContent: { a: 1 }, _meta: { secret: 1 } }), '{"a":1}');
