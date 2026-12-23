@@ -21,7 +21,8 @@ export async function allowSharing(page) {
 
 /** The first run's second step, this computer's access. It is skipped where nothing applies. True when it was shown. */
 export async function passAccess(page) {
-  const access = page.getByRole("heading", { name: "What can Botkins use here?" });
+  // The rows, not the heading: with nothing to list, the heading shows for a moment and the step moves on.
+  const access = page.getByRole("list", { name: "Access on this computer" });
   await access.or(page.getByRole("heading", { name: /Create your first bot|Bring in your agents/ })).first().waitFor({ timeout: 30000 });
   const shown = (await access.count()) > 0;
   if (shown) await page.getByRole("button", { name: "Continue", exact: true }).click();

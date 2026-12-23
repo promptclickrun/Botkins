@@ -64,16 +64,16 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
         .poll(() => page.evaluate(async () => (await window.botkins.profileStatus()).optedOut))
         .toBe(true);
       assert.equal((await page.evaluate(() => window.botkins.profileStatus())).signedIn, false);
-      const access = page.getByRole("heading", { name: "What can Botkins use here?" });
+      // Then a provider: a stand-in sign-in and chat model, so this doesn't depend on the computer it runs on.
+      await signedInAs(app);
+      await stubModels(app, [{ id: "stub-chat", name: "Stub chat", provider: "copilot", providerName: "GitHub Copilot", efforts: [], available: true }]);
+      await page.reload();
       if (upgraded) {
-        // Its setup was finished before the update, so it goes back to its bots, not through setup again.
+        // It has its bots and a provider, so it goes back to them, not through setup.
         await page.getByText("Pip", { exact: true }).first().waitFor();
-        assert.equal(await access.count(), 0);
+        assert.equal(await page.getByRole("heading", { name: "What can Botkins use here?" }).count(), 0);
       } else {
-        // Then a provider (a stand-in sign-in and chat model), this computer's access, and the first bot.
-        await signedInAs(app);
-        await stubModels(app, [{ id: "stub-chat", name: "Stub chat", provider: "copilot", providerName: "GitHub Copilot", efforts: [], available: true }]);
-        await page.reload();
+        // This computer's access, and the first bot.
         await page.getByRole("button", { name: "Continue", exact: true }).click();
         const rows = await page.evaluate(() => window.botkins.computerAccess());
         assert.equal(await passAccess(page), rows.length > 0, "the access step shows when something applies here");
@@ -90,7 +90,7 @@ test("fresh and upgraded desktops can opt out once and reopen their local worksp
       assert.equal(after.migration.needed, false);
       assert.equal(after.pending, null);
       // Which page it opens on depends on the providers signed in here. None of them asks again.
-      await reopened.page.getByRole("heading", { name: /Welcome back|Create your first bot|Bring in your agents/ }).or(reopened.page.getByText("Pip", { exact: true })).first().waitFor();
+      await reopened.page.getByRole("heading", { name: /Welcome back|Connect a model provider|Create your first bot|Bring in your agents/ }).or(reopened.page.getByText("Pip", { exact: true })).first().waitFor();
       assert.equal(await consent(reopened.page).count(), 0);
       assert.equal((await settings(reopened.page)).aiSharing, "allow");
     } finally {
