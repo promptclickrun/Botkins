@@ -22,6 +22,7 @@
 // - Requires approval on first publish/update per chat (with "Always allow" per bot); routines and
 //   unattended runs require a standing per-bot grant.
 // - Bounded concurrency (default 2), per-call timeout, and unconditional temp-dir cleanup.
+import { modeApproves } from "./approval-mode.mjs";
 import { spawn } from "node:child_process";
 import { cliLaunch } from "./providers/cli.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -1058,13 +1059,13 @@ export class ClaudeArtifacts {
 
   /**
    * Enforces the approval / grant policy before publishing or updating on claude.ai:
-   * - Standing per-bot grant ("Always allow") satisfies interactive and unattended runs.
+   * - Approvals set to Approve all, or a standing per-bot grant ("Always allow") satisfies interactive and unattended runs.
    * - Unattended runs (routines/tasks) without a standing grant are refused clearly.
    * - Interactive runs without a standing grant ask once per chat (approval card: title, size,
    *   "private on claude.ai"), with "Always allow for <bot>" to save a standing grant.
    */
   async ensureApproved({ action, title, bytes, url, bot, chat, run, task }) {
-    if (this.hasStandingGrant(bot.id)) return;
+    if (this.hasStandingGrant(bot.id) || modeApproves(this.ws, chat, run, task)) return;
     if (this.isUnattended(run)) {
       throw new Error(
         `Publishing Claude artifacts from a routine or background run needs a standing grant for ${bot.name}. Enable it in Settings › Runtime › Claude artifacts (or click Always allow on an approval card in chat).`,

@@ -110,7 +110,7 @@ export function directory(a: Access): Section[] {
   connections("github", "GitHub", "/settings/github", "app botkins-agent mention repo install webhook pull request issue", owner);
   connections("wiki", "Wiki", "/wiki", "pages notes knowledge", owner);
   const safety = group("Permissions");
-  safety("approvals", "Approvals", "/settings/approvals", "ask first allow yolo tools", owner);
+  safety("approvals", "Approvals", "/settings/approvals", "ask first allow approve all yolo tools", owner);
   safety("access", "Bot access", "/settings/access", "permissions projects folders files access", owner && a.access);
   safety("credentials", "Credential Vault", "/credentials", "credentials keys secrets passwords vault 1password bitwarden proton grants audit totp autofill", owner && has("credentials-v1"));
   safety("device", "Device access", "/tools/device", "calendar contacts health location photos music mail apple home homekit reminders", !a.hostedDemo);

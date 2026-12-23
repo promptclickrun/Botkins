@@ -11,7 +11,7 @@ const MODES: { value: Preferences["approval"]; title: string; subtitle: string }
   { value: "ask", title: "Ask every time", subtitle: "You review each request in the chat" },
   { value: "read", title: "Allow reading", subtitle: "File reads and read-only tools run. Everything else asks." },
   { value: "assisted", title: "Let the model decide", subtitle: "Your model provider asks you only when it needs a decision" },
-  { value: "all", title: "Allow everything", subtitle: "Runs commands and changes files without asking. Managed policies still apply." },
+  { value: "all", title: "Approve all", subtitle: "Bots act without asking: commands, files, email and messages, scripts, flows and plugins. Payments, saved credentials and managed policies keep their own rules." },
 ];
 
 const CLARIFY = [

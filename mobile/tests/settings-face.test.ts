@@ -176,3 +176,12 @@ test("search never names a setting the person can't see on that page", () => {
 test("the Marketplace's list is part of Settings", () => {
   assert.equal(settingsResults(directory(owner), "marketplace")[0].rows[0].href, "/market/added");
 });
+
+test("the choice that asks nothing has one name and says what it covers, the same on both apps", () => {
+  const phone = /value: "all", title: "([^"]+)", subtitle: "([^"]+)"/.exec(readFileSync(here("src/features/settings/Approvals.tsx"), "utf8"));
+  const desktop = readFileSync(here("../desktop/src/Preferences.tsx"), "utf8");
+  assert.equal(phone?.[1], "Approve all", "as the FAQ and the bots call it");
+  assert.ok(desktop.includes('<option value="all">' + phone?.[1] + "</option>"));
+  assert.ok(desktop.includes('  all: "' + phone?.[2] + '",'));
+  for (const covered of ["commands", "files", "messages", "scripts", "flows", "plugins"]) assert.match(phone![2]!, new RegExp(covered));
+});

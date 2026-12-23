@@ -1,8 +1,9 @@
 // The bots' tools for standalone hooks (desktop/hooks.mjs): a person can ask a bot in plain words
 // ("format TypeScript files after every edit") and the bot proposes the hook. Anything that would
 // run a command, or let a command run at a new event, goes on a card that shows the whole command,
-// and nothing is saved without the person's yes. Listing, reading the history and switching a hook
+// and nothing is saved without the person's yes, or approvals set to Approve all (approval-mode.mjs). Listing, reading the history and switching a hook
 // off never run anything and need no card. Owner only; never in a turn nobody watches.
+import { approval } from "./approval-mode.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { turnLive } from "./child-work.mjs";
 import { HOOK_EVENTS, hookEvent, normalizeHook } from "./hooks.mjs";
@@ -38,7 +39,7 @@ export function hookTools(ws, bot, chat, run, task) {
     if (task.ended || task.stopped || ws.closing || !turnLive(ws, chat, task)) throw new Error("This turn has ended.");
   };
   const ask = async (title, detail) => {
-    const decision = await ws.interactions.request(chat, task, { botId: bot.id, kind: "permission", review: true, title, detail });
+    const decision = await approval(ws, chat, task, { botId: bot.id, kind: "permission", review: true, title, detail });
     active();
     return decision.action === "approve";
   };

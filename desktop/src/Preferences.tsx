@@ -819,7 +819,7 @@ const approvalHelp: Record<Values["approval"], string> = {
   ask: "You review each request in the chat.",
   read: "File reads and read-only tools run. Everything else asks.",
   assisted: "Your model provider asks you only when it needs a decision.",
-  all: "Runs commands and changes files without asking. Managed policies still apply.",
+  all: "Bots act without asking: commands, files, email and messages, scripts, flows and plugins. Payments, saved credentials and managed policies keep their own rules.",
 };
 
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
@@ -1202,7 +1202,7 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
               <option value="ask">Ask every time</option>
               <option value="read">Allow reading</option>
               <option value="assisted">Let the model decide</option>
-              <option value="all">Allow everything</option>
+              <option value="all">Approve all</option>
             </select>
           )}
         </Row>
