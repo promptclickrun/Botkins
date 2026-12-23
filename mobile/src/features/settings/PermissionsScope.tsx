@@ -71,7 +71,7 @@ export default function PermissionsScope() {
         <View>
           <Label>Connectors</Label>
           <Group>
-            {detail.connectors.map((item, idx) => {
+            {detail.connectors.map((item) => {
               const capNote = kind === "routine" ? routineCapNote(item.maxLevel) : null;
               return (
                 <View
@@ -79,8 +79,6 @@ export default function PermissionsScope() {
                   style={{
                     paddingHorizontal: space.md,
                     paddingVertical: space.sm + 2,
-                    borderTopWidth: idx === 0 ? 0 : 1,
-                    borderTopColor: colors.line,
                     gap: space.sm,
                   }}
                 >

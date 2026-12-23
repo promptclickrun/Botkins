@@ -201,7 +201,7 @@ export default function Channels() {
                   <T variant="callout" weight="600" numberOfLines={1}>
                     {`${shortName} is offline`}
                   </T>
-                  <T variant="footnote" color="muted" numberOfLines={1}>
+                  <T variant="footnote" color="muted" numberOfLines={2}>
                     {reason}
                   </T>
                 </View>
@@ -231,28 +231,28 @@ export default function Channels() {
           onAction={openAdd}
         />
       ) : (
-          <Group inset={space.lg + 38 + space.md}>
-            {channels.map((conn) => {
-              const status = channelStatusMeta(conn);
-              const botName = resolveChannelBotName(conn, bots);
-              return (
-                <Row
-                  key={conn.id}
-                  leading={<ChannelKindTile kind={conn.kind} size={38} />}
-                  title={conn.label}
-                  subtitle={connectionSubtitle(conn, botName)}
-                  trailing={<StatusPill status={status} />}
-                  chevron
-                  onPress={() =>
-                    router.push({
-                      pathname: "/settings/channels/[id]" as any,
-                      params: { id: conn.id },
-                    })
-                  }
-                />
-              );
-            })}
-          </Group>
+        <Group inset={space.lg + 38 + space.md}>
+          {channels.map((conn) => {
+            const status = channelStatusMeta(conn);
+            const botName = resolveChannelBotName(conn, bots);
+            return (
+              <Row
+                key={conn.id}
+                leading={<ChannelKindTile kind={conn.kind} size={38} />}
+                title={conn.label}
+                subtitle={connectionSubtitle(conn, botName)}
+                trailing={<StatusPill status={status} />}
+                chevron
+                onPress={() =>
+                  router.push({
+                    pathname: "/settings/channels/[id]" as any,
+                    params: { id: conn.id },
+                  })
+                }
+              />
+            );
+          })}
+        </Group>
       )}
 
       {(channels.length > 0 || !!logs?.length) && (

@@ -106,7 +106,7 @@ function Body() {
     );
 
   const removeToolKey = (entry: ToolCredential) =>
-    Alert.alert("Remove " + entry.label + "?", entry.usedBy ? "Used by " + entry.usedBy : undefined, [
+    Alert.alert("Remove " + entry.label + "?", (entry.usedBy ? entry.usedBy + " can't use it any more. " : "") + "It is deleted from your computer.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -123,7 +123,7 @@ function Body() {
   const linked = remaining.filter((credential) => credential.source !== "vault");
 
   return (
-    <Page title="Credential Vault" caption={"Encrypted on " + computer + ". This phone can't show them."} onRefresh={reload} refreshing={refreshing}>
+    <Page title="Credential Vault" caption={"Encrypted on " + computer + ". This phone can't show what's saved."} onRefresh={reload} refreshing={refreshing}>
       <View>
         <Label>Saved credentials</Label>
         {!credentials ? (
@@ -265,7 +265,7 @@ function Body() {
                       key={entry.id}
                       leading={<IconTile icon={History} color={colors.ink2} size={36} />}
                       title={`${entry.botName || entry.botId} · ${entry.credentialName || entry.credentialId || "Credential"}`}
-                      subtitle={`${entry.destination || "—"} · ${entry.operation}`}
+                      subtitle={[entry.destination, entry.operation].filter(Boolean).join(" · ")}
                       trailing={<Badge label={meta.label} tone={meta.tone} />}
                     />
                   );
