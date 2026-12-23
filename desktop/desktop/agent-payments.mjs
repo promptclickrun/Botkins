@@ -5,6 +5,7 @@ import { defineTool } from "./providers/provider.mjs";
 import { applyPaymentReview } from "./a2ui-host.mjs";
 import { shopQuote } from './shop-wallet.mjs';
 import { turnLive } from "./child-work.mjs";
+import { cardNumberForms } from "./link/credentials.mjs";
 import { isDeepStrictEqual } from 'node:util';
 import { PaymentFollowup } from "./payment-followup.mjs";
 import { PurchasePlans } from "./purchase-plans.mjs";
@@ -94,19 +95,6 @@ function checkoutOrigin(raw) {
 export function isCardCheckoutTabAllowed(tabUrl, merchantUrl, pinnedTabOrigin = null) {
   const actual = checkoutOrigin(tabUrl);
   return Boolean(actual && actual === checkoutOrigin(pinnedTabOrigin || merchantUrl));
-}
-
-function buildPanScrubVariants(digits) {
-  const variants = new Set([digits]);
-  const groups = digits.match(/.{1,4}/g);
-  variants.add(groups.join(" "));
-  variants.add(groups.join("-"));
-  if (digits.length === 15) {
-    const amex = [digits.slice(0, 4), digits.slice(4, 10), digits.slice(10)];
-    variants.add(amex.join(" "));
-    variants.add(amex.join("-"));
-  }
-  return [...variants];
 }
 
 function computeCardSecretTtlMs(validUntil, now) {
@@ -1131,7 +1119,7 @@ export class AgentPayments {
         if (state.localCard && missingWalletField(state.requiredCardFields, payload.card)) throw new Error("Incomplete Wallet card.");
         const { number, cvc } = payload.card;
         cardMeta = { cardBrand: normalizeCardBrand(raw.card.brand), cardLast4: number.slice(-4) };
-        secrets = buildPanScrubVariants(number);
+        secrets = cardNumberForms(number);
         if (cvc) cvcs = [cvc];
         if (cvc?.length === 4) secrets.push(cvc);
         this.ws.secureInputs?.rememberSecrets?.(secrets, computeCardSecretTtlMs(raw.card.valid_until, this.now()));

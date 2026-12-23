@@ -28,6 +28,7 @@ const COMPACT_SUMMARY_INSTRUCTIONS =
 const MAIN_RESET = /^\/(?:new|clear)\s*$/i;
 /** "/reload-tools" typed in any chat reconnects that chat's tools before anything is sent (Workspace.reloadTools). */
 const RELOAD_TOOLS = /^\/reload-tools\s*$/i;
+const NO_SECRETS = Object.freeze([]);
 /** "/cost [turns|day|week|month]" is answered here from the usage reports, with no model turn, also during a reply (Workspace.costCommand). */
 const COST_COMMAND = /^\/cost(?:\s+(\S+))?\s*$/i;
 /** "/compact" typed in a chat compacts the session(s) instead of sending "/compact" as a prompt. */
@@ -248,7 +249,7 @@ import {
   validateAttachments,
 } from "./canvas.mjs";
 import { holderSessions, migrateChatSessions, migrateSessionHolder } from "./providers/sessions.mjs";
-import { scrub, scrubberFor } from "./link/credentials.mjs";
+import { scrub, scrubberFor, secretParts } from "./link/credentials.mjs";
 import { Agents, bubbleColorField, instructionsField, migrateAgents, summaryField } from "./agents.mjs";
 import { linkLooks, lookField, migrateLooks, nextLook } from "./looks.mjs";
 import { starterById } from "./starters.mjs";
@@ -6954,32 +6955,37 @@ export class Workspace {
       if (typeof value === "string" && value.length >= 6) out.add(value);
     };
     for (const entry of vault.list()) {
-      const value = vault.get(entry.id);
-      add(value);
-      if (typeof value === "string") {
-        const bearer = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1];
-        if (bearer) add(bearer);
-        if (value.startsWith("{")) {
-          try {
-            // Every secret field a saved record may hold is listed on its own (its JSON is listed whole too).
-            const parsed = JSON.parse(value);
-            for (const field of ["accessToken", "refreshToken", "access_token", "refresh_token", "id_token", "idToken", "clientSecret", "client_secret", "private_key", "privateKey", "apiKey", "api_key", "token", "password", "secret"]) add(parsed?.[field]);
-            add(parsed?.registration?.clientSecret);
-            add(parsed?.registration?.client_secret);
-          } catch {}
-        }
-      }
+      // Every secret part a saved record holds is listed on its own (its JSON is listed whole too).
+      for (const part of secretParts(vault.get(entry.id))) add(part);
     }
     const values = [...out];
     if (rev >= 0) this._vaultSecretsCache = { vault, revision: rev, values };
     return values;
   }
+  /**
+   * The saved logins to hide (Credentials.secretsToHide): the owner's own store, beside the vault above.
+   * What can't be read is left out and said once in the log. It never holds up or fails a turn.
+   */
+  savedLoginSecrets() {
+    let found = null;
+    let unread = false;
+    try {
+      found = this.secureInputs?.getCredentials?.()?.secretsToHide?.() ?? null;
+      unread = !!found?.unread;
+    } catch {
+      unread = true;
+    }
+    if (unread && !this._savedLoginsUnread) console.warn("Some saved logins can't be read right now, so tool output that shows one can't have it hidden.");
+    this._savedLoginsUnread = unread;
+    return found?.values ?? NO_SECRETS;
+  }
   activeSecrets() {
     const vault = this.vaultSecrets();
+    const saved = this.savedLoginSecrets();
     const gw = this.harness?.gateway?.secret;
     const bridge = this.harness?.bridge?.secrets?.() ?? null;
     const c = this._activeSecretsCache;
-    if (c && c.vault === vault && c.gw === gw) {
+    if (c && c.vault === vault && c.saved === saved && c.gw === gw) {
       if (bridge === null && c.bridge === null) return c.values;
       if (Array.isArray(bridge) && Array.isArray(c.bridge) && bridge.length === c.bridge.length) {
         let same = true;
@@ -6987,7 +6993,7 @@ export class Workspace {
         if (same) return c.values;
       }
     }
-    const out = new Set(vault);
+    const out = new Set([...vault, ...saved]);
     const add = (value) => {
       if (typeof value === "string" && value.length >= 6) out.add(value);
     };
@@ -6995,7 +7001,7 @@ export class Workspace {
     const bridgeList = bridge ? [...bridge] : null;
     if (bridgeList) for (const s of bridgeList) add(s);
     const values = [...out];
-    this._activeSecretsCache = { vault, gw, bridge: bridgeList, values };
+    this._activeSecretsCache = { vault, saved, gw, bridge: bridgeList, values };
     return values;
   }
   /** Resolves active host secrets once for batch scrubbing (e.g. snapshots) and returns a cache key for the secret set. */
