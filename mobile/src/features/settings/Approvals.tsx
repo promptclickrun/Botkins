@@ -42,7 +42,7 @@ function QuestionInstructions({ saved }: { saved: string }) {
         maxLength={MAX_INSTRUCTIONS}
         area
       />
-      {draft !== saved && <Button title="Save instructions" loading={saving} onPress={() => void save()} />}
+      {draft.trim() !== saved && <Button title="Save instructions" loading={saving} onPress={() => void save()} />}
     </View>
   );
 }

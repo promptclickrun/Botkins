@@ -1241,7 +1241,7 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
               />
             )}
           </Row>
-          {instructions !== settings.clarificationInstructions && <div className="set-actions">
+          {instructions.trim() !== settings.clarificationInstructions && <div className="set-actions">
             <button type="submit" className="set-button">Save instructions</button>
           </div>}
         </div>
