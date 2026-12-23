@@ -68,6 +68,8 @@ export type ChatFeedProps = {
   viewport: ReturnType<typeof createChatViewport>;
   /** What floats over the list's ends: the bar and banners at the top, the message box at the bottom (`dock` at rest, `bottom` with the status line). */
   room: { top: number; dock: number; bottom: number };
+  /** The least side padding: the message box's beside the Duo's Touch Bar, a page's everywhere else. */
+  gutter?: number;
   position: ChatPosition;
   onPosition: (position: ChatPosition) => void;
   /** Messages before the ones held: there are some, they are on their way, ask for them. */
@@ -96,13 +98,13 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, resume, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, gutter = space.xl, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, resume, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
   // The list's own width. Lines stop at a comfortable measure, and the rest is its side padding.
   const [outer, setOuter] = useState(0);
-  const side = Math.max(space.xl, Math.floor((outer - MEASURE) / 2));
+  const side = Math.max(gutter, Math.floor((outer - MEASURE) / 2));
   const width = Math.max(0, Math.floor(outer - 2 * side));
   // A fold is being opened or closed while the list was following its end: it stops following until that settled.
   const [holding, setHolding] = useState(false);

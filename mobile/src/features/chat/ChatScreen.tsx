@@ -93,6 +93,7 @@ import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
 import type { SheetHeader } from "./InboxChatSheet";
 import { ScrollTimeline } from "./ScrollTimeline";
+import { useTimelineStrip } from "./useTimelineStrip";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace } from "./bits";
 import { ImageGenRow } from "./ImageGenRow"; // Image generation mount
@@ -554,9 +555,11 @@ function RowOnScreen({ rows, id, children }: { rows: ReturnType<typeof createCha
 }
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, resume, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, resume, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail, stripOk }: RowProps & {
   ripple?: ChatFeedProps["ripple"];
   resume?: ChatFeedProps["resume"];
+  /** The scroll timeline may stand in the Duo's Touch Bar strip: not in a sheet, nor in a clipped transcript. */
+  stripOk: boolean;
   dismissRail: RefObject<(() => void) | null>;
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
@@ -766,9 +769,11 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   // The footer reads the growing thought directly so streaming it never redraws the list.
   const work = useCallback((dots: ReactNode) => ripple === "offline" ? <Reconnecting /> : <LiveWork chatId={chatId} ripple={dots} status={rowsOf.status} />, [chatId, ripple, rowsOf.status]);
+  // Beside the Duo's Touch Bar the timeline stands in that strip, and the text takes the message box's margins.
+  const timeline = useTimelineStrip(stripOk);
   if (emptyView) return emptyView;
   const transcript = (
-    <View style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
+    <View ref={timeline.ref} onLayout={timeline.onLayout} collapsable={false} style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
       <FeedLookContext.Provider value={look}>
         <ChatFeed
           key={chatId}
@@ -780,6 +785,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
           me={me}
           viewport={viewport}
           room={room}
+          gutter={timeline.strip ? space.md : undefined}
           position={position}
           onPosition={onPosition}
           earlier={from > (clear?.before ?? 0)}
@@ -799,6 +805,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
         viewport={viewport}
         top={room.top}
         bottom={room.bottom + LATEST_TARGET}
+        strip={timeline.strip}
         atLatest={!awayNow && position === "latest"}
         onJump={jumpToTimelineAnchor}
       />
@@ -1750,7 +1757,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
-              room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined}
+              room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined} stripOk={!sheet && canvasHeight === null}
               ripple={showingTurn ? (!online ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
