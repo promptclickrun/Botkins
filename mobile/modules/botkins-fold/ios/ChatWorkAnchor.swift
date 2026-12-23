@@ -146,6 +146,10 @@ final class ChatWorkAnchor: ExpoView {
       item.accessibilityHint = info["hint"]
       item.accessibilityIdentifier = "duo-work-" + key
       item.isSelected = info["selected"] == "yes"
+      if info["live"] == "yes" {
+        item.style = .prominent
+        item.tintColor = .systemRed
+      }
       if index < 2 { item.visibilityPriority = .high }
       buttons.append(item)
       if info["pinned"] == "yes" { pinned.append(item) } else { work.append(item) }

@@ -23,7 +23,7 @@ function load({ height = 844, touch = 44, motion = true, state = {} as Record<st
   const module = phoneModule("../src/features/face/FaceChatHeader", {
     "expo-linear-gradient": { LinearGradient: "Gradient" },
     "expo-router": { router: { push: (to: string) => pushed.push(to) } },
-    "lucide-react-native": { ListChecks: "ListChecks", Menu: "MenuIcon", Sparkles: "Sparkles", Users: "Users" },
+    "lucide-react-native": { ListChecks: "ListChecks", Menu: "MenuIcon", Phone: "Phone", PhoneOff: "PhoneOff", Sparkles: "Sparkles", Users: "Users" },
     "react-native": { View: "View", Pressable: "Pressable", Keyboard: { dismiss() {} } },
     "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useReducedMotion: () => !motion, useAnimatedStyle: (style: () => object) => style() },
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "Anchor" },
@@ -33,7 +33,7 @@ function load({ height = 844, touch = 44, motion = true, state = {} as Record<st
       useBot: (id?: string) => id && { ...bot, id }, useChat: () => state.chat, usePart: () => state.projects, useCapability: () => true,
     },
     "@/ui": { BackdropLayer: "Backdrop", BotAvatar: "Avatar", Glass: "Glass", IconButton: "IconButton", ProviderIcon: "ProviderIcon", Tap: "Tap", T: "T",
-      radius: { pill: 999 }, space: { xs: 4, sm: 8, md: 12 }, tint: (color: string) => color, useShape: () => ({ viewport: { height } }), useTheme: () => ({ dark: false, colors: { ink: "ink" } }),
+      radius: { pill: 999 }, space: { xs: 4, sm: 8, md: 12 }, tint: (color: string) => color, useShape: () => ({ viewport: { height } }), useTheme: () => ({ dark: false, colors: { ink: "ink", danger: "danger" } }),
       useFaceMotion: (_ref: unknown, on: boolean) => motion && on },
     "@/ui/theme": { ChatAccent: createContext(null) },
     "@/ui/touchTargets": touchTargets,
@@ -213,7 +213,7 @@ test("nothing spills and the face stays centered, from the narrowest phone to a 
   const { FaceChatHeader } = load();
   const progress = { fraction: "12/15", spoken: "Todos" };
   for (const title of [undefined, "Fieldnotes, issue 08: ferries and lighthouses of the outer islands"]) {
-    const screen = await mount(el(FaceChatHeader, { bot, title, model, onModel() {}, todos: { progress, onPress() {} }, agents: { onPress() {} } }));
+    const screen = await mount(el(FaceChatHeader, { bot, title, model, onModel() {}, call: title ? undefined : { active: false, onPress() {} }, todos: { progress, onPress() {} }, agents: { onPress() {} } }));
     t.after(screen.unmount);
     for (const width of [320, 375, 393, 430, 744]) {
       await resize(screen.root.root as never, width);
@@ -284,16 +284,37 @@ test("no chat has another header: not a page, a pane, a sheet or one that is sti
   for (const file of files(resolve(__dirname, "../src"))) if (/\.tsx?$/.test(file)) assert.doesNotMatch(readFileSync(file, "utf8"), /BotChatHeader|BotRail|composer-model/, file);
 });
 
-test("with the Touch Bar the header leaves the menu and model picker to it", async t => {
+test("the call button sits left of the model, turns red during a call, and works at any time", async t => {
+  const { FaceChatHeader } = load();
+  const did: string[] = [];
+  const header = (active: boolean) => el(FaceChatHeader, { bot, model, onModel() {}, call: { active, onPress: () => did.push("call") } });
+  const screen = await mount(header(false));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const button = () => tree.findByProps({ testID: "face-call" });
+  assert.equal(button().props.accessibilityLabel, "Start voice call");
+  assert.equal(button().findByType("Glass").props.style.width, 44);
+  const order = tree.findAll(node => node.type === "Tap" && ["face-call", "face-model"].includes(node.props.testID)).map(node => node.props.testID);
+  assert.deepEqual(order, ["face-call", "face-model"]);
+  await act(async () => button().props.onPress());
+  await act(async () => screen.root.update(header(true)));
+  assert.equal(button().props.accessibilityLabel, "End voice call");
+  assert.equal(button().findByType("View").props.style[1].backgroundColor, "danger");
+  assert.equal(button().findAllByType("PhoneOff").length, 1);
+  await act(async () => button().props.onPress());
+  assert.deepEqual(did, ["call", "call"]);
+});
+
+test("with the Touch Bar the header leaves the menu, call and model picker to it", async t => {
   const { FaceChatHeader } = load();
   const shown: boolean[] = [];
-  const header = (props: object) => el(FaceChatHeader, { bot, model, onModel() {}, ...props });
+  const header = (props: object) => el(FaceChatHeader, { bot, model, onModel() {}, call: { active: false, onPress() {} }, ...props });
   const screen = await mount(header({ inBar: true, menu: { open: false, show: (open: boolean) => shown.push(open) } }));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const count = (testID: string) => tree.findAllByProps({ testID }).length;
   const menus = () => tree.findAllByProps({ label: "Menu" }).length;
-  assert.deepEqual([menus(), count("face-model")], [0, 0]);
+  assert.deepEqual([menus(), count("face-call"), count("face-model")], [0, 0, 0]);
   assert.equal(tree.findAllByType("Glass").length, 0, "no empty pill where they were");
   assert.ok(count("face-avatar"), "the face stays");
   // The bar opens the menu through the chat, and it stays open through a fold.
@@ -301,7 +322,7 @@ test("with the Touch Bar the header leaves the menu and model picker to it", asy
   assert.equal(tree.findByType("FaceMenu").props.visible, true);
   await act(async () => screen.root.update(header({ inBar: false, menu: { open: true, show() {} } })));
   assert.equal(tree.findByType("FaceMenu").props.visible, true);
-  assert.deepEqual([menus(), !!count("face-model")], [1, true]);
+  assert.deepEqual([menus(), !!count("face-call"), !!count("face-model")], [1, true, true]);
   // Someone who can't change the model has no button for it in the bar: the mark stays.
   await act(async () => screen.root.update(header({ inBar: true, onModel: undefined })));
   assert.equal(tree.findByProps({ testID: "face-model" }).props.accessibilityRole, "image");

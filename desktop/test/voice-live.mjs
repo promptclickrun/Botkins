@@ -134,7 +134,7 @@ try {
     const run = await launch("window", sound);
     try {
       const { page, said, snap, chatId, app } = run;
-      const voiceButton = page.getByRole("button", { name: "Live voice", exact: true });
+      const voiceButton = page.getByRole("button", { name: "Start voice call", exact: true });
       await voiceButton.waitFor({ timeout: 20000 });
       const before = await voiceProcesses(app);
       await voiceButton.click();
@@ -177,7 +177,7 @@ try {
       const data = createSources(dir);
       const imported = await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(data.mcp, "utf8"));
       assert.deepEqual(imported.added, ["botkins-sample"]);
-      const voiceButton = page.getByRole("button", { name: "Live voice", exact: true });
+      const voiceButton = page.getByRole("button", { name: "Start voice call", exact: true });
       await voiceButton.waitFor({ timeout: 20000 });
       await voiceButton.click();
       const panel = page.getByRole("region", { name: "Live voice" });

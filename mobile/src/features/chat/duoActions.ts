@@ -1,24 +1,28 @@
 export type WorkKey = "todos" | "panes" | "agents" | "pr" | "activity" | "queue" | "more";
 export type WorkAction = { key: WorkKey; label: string; symbol: string; value: string };
 /** The chat's own buttons in the native bar. */
-export type ChatKey = "model" | "menu";
+export type ChatKey = "call" | "model" | "menu";
 /** A button of the native bar, which takes strings only. */
 export type BarButton = {
   key: WorkKey | ChatKey; label: string; symbol: string; value: string;
   /** At the end of the bar, where UIKit never overflows it. */
   pinned?: "yes";
+  /** A call is on: the button is red. */
+  live?: "yes";
   image?: string;
   /** The image takes the bar's ink, as a symbol does. */
   template?: "yes";
   hint?: string;
 };
 
+export const callLabel = (active: boolean) => (active ? "End voice call" : "Start voice call");
 export const modelLabel = (model: { name: string; effort?: string }) => "Model, " + model.name + (model.effort ? ", " + model.effort : "");
 
-/** The model, then Menu, under the work. Menu is always last, so it stays put as the others come and go. */
-export function chatButtons({ model }: { model?: { name: string; effort?: string } }) {
+/** The call, the model, then Menu, under the work. Menu is always last, so it stays put as the others come and go. */
+export function chatButtons({ call, model }: { call?: { active: boolean }; model?: { name: string; effort?: string } }) {
   const items: BarButton[] = [];
   const add = (key: ChatKey, label: string, symbol: string, extra?: Partial<BarButton>) => items.push({ key, label, symbol, value: "", pinned: "yes", ...extra });
+  if (call) add("call", callLabel(call.active), call.active ? "phone.down.fill" : "phone", call.active ? { live: "yes" } : undefined);
   if (model) add("model", modelLabel(model), "sparkles", { hint: "Changes the model and thinking" });
   add("menu", "Menu", "line.3.horizontal");
   return items;
@@ -30,11 +34,13 @@ export type TodoSize = "icon" | "count" | "full";
 /** A rail inset is not proof that UIKit accepted the actions. A covered sheet or a
  * bridge without the native control must not take shortcuts away from the chat. */
 export function workPlacement(input: {
-  duo: boolean; tablet: boolean; active: boolean; sheet: boolean; rail: boolean; ready: boolean;
+  duo: boolean; tablet: boolean; active: boolean; docked?: boolean; sheet: boolean; rail: boolean; ready: boolean;
 }) {
   const bar = input.duo && input.active && !input.sheet;
   const native = bar && input.rail && input.ready;
-  return { bar, native, header: input.active && !native, agents: input.active && !native && (input.duo || input.tablet) };
+  // A docked call puts the work away, but not the bar: its own buttons stay where they are.
+  const work = input.active && !input.docked;
+  return { bar, native, header: work && !native, agents: work && !native && (input.duo || input.tablet) };
 }
 
 export function todoWidth(size: TodoSize, fraction: string) {

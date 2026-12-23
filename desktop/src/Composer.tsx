@@ -599,6 +599,12 @@ export default function Composer({
       }}
     >
       {voice.strip}
+      {/* The voice dock covers the message box, and Stop with it. */}
+      {voice.docked && busy && stop && !side && (
+        <button type="button" className="set-button voice-stop-reply" disabled={stopDisabled(stopPhase)} onClick={() => { setStopPhase("pending"); stop(); }}>
+          {stopDisabled(stopPhase) ? "Stopping…" : "Stop reply"}
+        </button>
+      )}
       {dialogs.node}
       {canUpload && !noFiles && <>
         {menu.node}
@@ -799,7 +805,7 @@ export default function Composer({
         </div>
         </div>
         {/* Under the field, one row (T3 Code's footer): attach and the model at the left; dictate
-            and the main button (talk, send or stop) at the right. */}
+            and the main button (send or stop) at the right. */}
         <div className="composer-bar">
           {canUpload && !members?.length && !textOnly && (
             <button
@@ -874,8 +880,7 @@ export default function Composer({
                 Interrupt
               </button>
             )}
-            {!busy && !side && !ready && canVoice && voice.live}
-            {(side || ready) && (
+            {(side || ready || !(busy && stop)) && (
               <button
                 type="submit"
                 className="composer-send"

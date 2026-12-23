@@ -330,25 +330,35 @@ test("Duo rotation pairs corner insets with their frame and ignores a late divis
 
 });
 
-test("the bar ends with the model and Menu, and work gives them the room", () => {
+test("the bar ends with the call, the model and Menu, and work gives them the room", () => {
   const model = { name: "Opus", effort: "High" };
-  const keys = chatButtons({ model });
-  assert.deepEqual(keys.map(item => [item.key, item.label, item.symbol, item.pinned]), [
-    ["model", "Model, Opus, High", "sparkles", "yes"],
-    ["menu", "Menu", "line.3.horizontal", "yes"],
+  const keys = chatButtons({ call: { active: false }, model });
+  assert.deepEqual(keys.map(item => [item.key, item.label, item.symbol, item.pinned, item.live]), [
+    ["call", "Start voice call", "phone", "yes", undefined],
+    ["model", "Model, Opus, High", "sparkles", "yes", undefined],
+    ["menu", "Menu", "line.3.horizontal", "yes", undefined],
   ]);
-  // No right to change the model: Menu alone.
+  const calling = chatButtons({ call: { active: true }, model })[0]!;
+  assert.deepEqual([calling.label, calling.symbol, calling.live], ["End voice call", "phone.down.fill", "yes"]);
+  // No right to change the model, and nobody to call: Menu alone.
   assert.deepEqual(chatButtons({}).map(item => item.key), ["menu"]);
 
   const work = workActions({ todos: "1/3", activity: "", panes: 1, pulls: 1, queued: 0 });
   const bar = (slots: number) => workMenu(work, slots, true, keys.length);
   assert.deepEqual(bar(13).buttons.map(item => item.key), ["activity", "todos", "panes", "pr"]);
-  assert.deepEqual(bar(5).buttons.map(item => item.key), ["activity", "todos", "more"]);
-  // Too short for all of it: work keeps one place, for More, and UIKit never overflows the pinned two.
-  assert.deepEqual(bar(2).buttons.map(item => item.key), ["more"]);
-  assert.equal(bar(2).choices.length, 4);
+  assert.deepEqual(bar(5).buttons.map(item => item.key), ["activity", "more"]);
+  // Too short for all of it: work keeps one place, for More, and UIKit never overflows the pinned three.
+  assert.deepEqual(bar(3).buttons.map(item => item.key), ["more"]);
+  assert.equal(bar(3).choices.length, 4);
   assert.deepEqual(workMenu(work, 0, false, keys.length).buttons, []);
   assert.deepEqual(workMenu([], 3, true, keys.length).buttons, []);
+});
+
+test("a docked call keeps the bar and puts the work away", () => {
+  const rail = { duo: true, tablet: false, active: true, sheet: false, rail: true, ready: true };
+  assert.deepEqual(workPlacement({ ...rail, docked: true }), { bar: true, native: true, header: false, agents: false });
+  assert.deepEqual(workPlacement({ ...rail, docked: true, rail: false }), { bar: true, native: false, header: false, agents: false });
+  assert.equal(workPlacement({ ...rail, docked: true, sheet: true }).bar, false, "a sheet keeps its own controls");
 });
 
 test("the model button carries the maker's mark, drawn as the header draws it", async t => {

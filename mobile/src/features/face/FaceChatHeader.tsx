@@ -1,14 +1,14 @@
 // The one header of every chat on the phone (Face spec pages 18 and 27): the menu, the bot's live face
-// in the middle and its model's mark float over the text, and the bot's color washes the
+// in the middle, then the call and its model's mark float over the text, and the bot's color washes the
 // page. There is no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or
 // a project's chat shows its Lead and its name. Hold the face, or tap a name, for the chat's options.
-// On a Duo with the Touch Bar, the menu and the model picker are in the bar instead.
+// On a Duo with the Touch Bar, the menu, the call and the model picker are in the bar instead.
 import { LinearGradient } from "expo-linear-gradient";
-import { ListChecks, Menu, Sparkles, Users } from "lucide-react-native";
+import { ListChecks, Menu, Phone, PhoneOff, Sparkles, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, View, type ViewInstance } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
-import { fitHeaderWork, modelLabel, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
+import { callLabel, fitHeaderWork, modelLabel, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { colorOf, lookOf } from "@/data/botLook";
 import type { Bot } from "@/link/types";
@@ -103,7 +103,9 @@ export type FaceChatHeaderProps = {
   model?: { family?: string; name: string; effort?: string };
   /** Opens the chat's model and thinking. Left out for someone who may not change them. */
   onModel?: () => void;
-  /** The Touch Bar has the menu and the model picker: the header doesn't repeat them. */
+  /** The voice call, left of the model. Left out where nobody can be called. */
+  call?: { active: boolean; onPress: () => void };
+  /** The Touch Bar has the menu, the call and the model picker: the header doesn't repeat them. */
   inBar?: boolean;
   /** The menu, held by the chat so the Touch Bar can open it too. */
   menu?: { open: boolean; show: (open: boolean) => void };
@@ -117,7 +119,7 @@ export type FaceChatHeaderProps = {
   onHeight?: (height: number) => void;
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, inBar, menu, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, call, inBar, menu, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
@@ -133,8 +135,10 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
   const reacting = !!state && avatarMotion[state] === "once";
   const flight = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
   const type = useFaceType();
+  const dial = inBar ? undefined : call;
+  const callRoom = dial ? SIDE + space.xs : 0;
   // The face stays in the middle, so each side has half of what is left.
-  const room = Math.max(0, (width - 2 * space.md - size - (title ? NAME : 0)) / 2 - SIDE - space.xs);
+  const room = Math.max(0, (width - 2 * space.md - size - (title ? NAME : 0)) / 2 - SIDE - space.xs - callRoom);
   const work = fitHeaderWork(room, 0, todos?.progress.fraction, !!agents);
   const x = turn?.x;
   const follow = useAnimatedStyle(() => ({ transform: [{ translateX: still || !x ? 0 : Math.max(-36, Math.min(36, x.value * 0.4)) }] }), [still, x]);
@@ -183,7 +187,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
     </Glass>
   );
   // Both sides are as wide as the wider one, so what is in the middle is centered.
-  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs } as const;
+  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs } as const;
   return (
     <View pointerEvents="box-none"
       onLayout={({ nativeEvent: { layout } }) => { setWidth(Math.floor(layout.width)); onHeight?.(Math.ceil(layout.height)); }}
@@ -202,6 +206,13 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
             {todos && work.todo && <TodoButton {...todos} size={work.todo} />}
             {agents && work.agents && <AgentsButton {...agents} />}
           </Glass>
+        )}
+        {dial && (
+          <Tap onPress={dial.onPress} feel="select" sink={0.9} hitSlop={0} testID="face-call" accessibilityLabel={callLabel(dial.active)}>
+            {dial.active
+              ? <View style={[round, { backgroundColor: colors.danger }]}><PhoneOff size={20} color={colors.surface} strokeWidth={2.2} /></View>
+              : <Glass interactive style={round}><Phone size={20} color={colors.ink} strokeWidth={2.2} /></Glass>}
+          </Tap>
         )}
         {mark && (onModel ? (
           <Tap onPress={onModel} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityHint="Changes the model and thinking">{mark}</Tap>

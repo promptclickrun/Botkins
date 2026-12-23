@@ -513,6 +513,17 @@
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+.face-call[data-live] {
+  color: var(--surface);
+  background: var(--danger);
+}
+.face-call[data-live]:hover {
+  background: color-mix(in srgb, var(--danger) 88%, var(--ink));
+}
+.face-call:disabled {
+  opacity: .45;
+  cursor: default;
+}
 .face-head .chathead-tools {
   flex: none;
   margin-left: auto;

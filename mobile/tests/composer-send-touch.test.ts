@@ -50,6 +50,7 @@ function loadComposer(overrides: {
   deny?: string[];
   enterSends?: boolean;
   canVoice?: boolean;
+  talking?: boolean;
   useDictation?: typeof import("../src/features/voice/dictation").useDictation;
   onHapticTap?: () => void;
   onCompact?: () => void;
@@ -164,10 +165,8 @@ function loadComposer(overrides: {
     },
     "../voice/api": {
       useDictation: overrides.useDictation ?? (() => ({})),
-      endTalk: () => {},
-      startChatVoice: () => {},
       useLiveVoiceReady: () => !!overrides.canVoice,
-      useTalk: () => false,
+      useTalk: () => !!overrides.talking,
       useTalkReady: () => !!overrides.canVoice,
     },
     "./compose": compose,
@@ -777,9 +776,10 @@ test("#1326: Stop targets the submission before host acknowledgement and preserv
   }
   const screen = await mount(el(Chat, { working: false }));
   t.after(screen.unmount);
-  const button = () => screen.root.root.find(n => typeof n.type === "string" && /^composer-(send|voice)$/.test(n.props.testID));
+  const button = () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send");
+  const atRest = () => assert.deepEqual([button().props.accessibilityLabel, button().props.disabled], ["Send", true], "nothing written, nothing running");
   const type = (text: string) => act(async () => screen.root.root.findByProps({ testID: "composer-input" }).props.onChangeText(text));
-  assert.equal(button().props.testID, "composer-voice");
+  atRest();
   await type("first");
   const slot = button();
   await act(async () => slot.props.onPress());
@@ -804,14 +804,14 @@ test("#1326: Stop targets the submission before host acknowledgement and preserv
   await act(async () => pending.observe("delay", 0, ["first", "steer"].map(text => ({ role: "user", text, clientMessageId: text })),
     [{ id: "q", text: "next", clientMessageId: "next" }]));
   await act(async () => screen.root.update(el(Chat, { working: false })));
-  assert.equal(button().props.testID, "composer-voice");
+  atRest();
 });
 
-test("SendButton disables on empty draft and handles Stop and Voice states", async (t) => {
+test("SendButton disables on empty draft and handles Stop, with voice set up or not", async (t) => {
   const { ComposerMod } = loadComposer({ canVoice: true });
   let stopped = 0;
 
-  // Empty + voice ready -> renders composer-voice on the same native Touchable.
+  // Empty + voice ready -> a disabled Send: calls have their own button in the header.
   const voiceScreen = await mount(
     el(ComposerMod.Composer, {
       chatId: "chat-1",
@@ -831,11 +831,11 @@ test("SendButton disables on empty draft and handles Stop and Voice states", asy
   );
   t.after(voiceScreen.unmount);
 
-  const voiceNode = voiceScreen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-voice");
-  assert.equal(voiceNode.type, "RNGHTouchable");
-  assert.equal(voiceNode.props.disabled, false);
+  const restNode = voiceScreen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-send");
+  assert.equal(restNode.type, "RNGHTouchable");
+  assert.deepEqual([restNode.props.accessibilityLabel, restNode.props.disabled], ["Send", true]);
 
-  // Working + empty -> Stop button fires onStop on first press.
+  // Working + empty -> Stop button fires onStop on first press. It never ends a call (the mock has no endTalk).
   const stopScreen = await mount(
     el(ComposerMod.Composer, {
       chatId: "chat-1",
@@ -1429,4 +1429,21 @@ test("a channel with several agents offers @everyone", () => {
   });
   const roster = [{ id: "pip", name: "Pip", role: "Lead" }, { id: "scout", name: "Scout", role: "Research" }];
   assert.deepEqual(botOptions("", roster as never, true, "#000", [], "pip").map(o => o.title), ["Pip", "Scout", "everyone"]);
+});
+
+test("a draft keeps Send during a talk, and Stop stops the reply only", async (t) => {
+  const { ComposerMod } = loadComposer({ canVoice: true, talking: true });
+  const stops: string[] = [];
+  const build = (value: string) => el(ComposerMod.Composer, {
+    chatId: "chat-1", botId: "bot-1", group: false, bots: new Map(), value, onChange: () => {}, onSend: async () => true,
+    onStop: () => { stops.push("stop"); }, working: true, placeholder: "Message Alfie", model: { name: "GPT" }, inputRef: createRef(), keyboardProgress: { value: 1 },
+  });
+  const screen = await mount(build(""));
+  t.after(screen.unmount);
+  const button = () => screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "composer-send");
+  assert.equal(button().props.accessibilityLabel, "Stop");
+  await act(async () => (button().props.onPress as () => void)());
+  assert.deepEqual(stops, ["stop"]);
+  await act(async () => screen.root.update(build("hold on")));
+  assert.equal(button().props.accessibilityLabel, "Steer reply");
 });

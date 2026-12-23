@@ -43,6 +43,7 @@ import { PLACES, placeLabel, SEARCH_ACTIONS, type Place } from "./places";
 import AIConsent, { AIOffLine } from "./AIConsent";
 import { AccessStep } from "./DeviceAccess";
 import DraftComposer from "./DraftComposer";
+import { CallButton } from "./ComposerVoice";
 import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
 import { MarkdownFileHost } from "./PlanReview";
@@ -1624,7 +1625,8 @@ function App() {
       workspace={host}
       faceHead={{
         menu: menuButton,
-        mark: faceMark(c, b),
+        // The call sits left of the model. Its start runs in the message box, where its checks and notes are.
+        mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
         waiting: c.main ? faceWaiting(b, c.id) : undefined,
       }}
