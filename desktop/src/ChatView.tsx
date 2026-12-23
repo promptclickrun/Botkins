@@ -145,7 +145,8 @@ import { openPdf, pdfHost, pdfStore } from "./pdfSession";
 import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { UpdateList, UpdatesPanel } from "./ChatUpdates";
-import { CHAT_UPDATES_CAP, chatUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
+import { CHAT_UPDATES_CAP, chatUpdates, tucksUpdates, updatesLabel, waitingHere } from "./shared/chatUpdates";
+import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
 import { foregroundRequests, workersOf } from "./shared/childWork";
 import { foregroundStep } from "./shared/contextRail";
@@ -470,7 +471,7 @@ function ChatViewBody({
    * the menu at the leading edge, the live face centered (it opens the bot's profile) and the
    * model's family mark trailing, before the chat's own tools.
    */
-  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void; /** What waits elsewhere, over Main's messages (src/face/FaceAttention.tsx). */ waiting?: ReactNode };
+  faceHead?: { menu: ReactNode; mark: ReactNode; profile: (from: HTMLElement) => void; /** What waits outside this Main, for the pill under the face and its panel (src/face/FaceAttention.tsx). `asked` changes when a notification asks for an item. */ waiting?: { count: WaitingCount; list: (close: () => void) => ReactNode; asked?: number } };
   updates: WindowState;
   /** Key of the window's stream store, not the computer used to resolve a file. */
   workspace: string;
@@ -923,7 +924,20 @@ function ChatViewBody({
     .map((one) => one.index - loadedFrom).join() ?? "";
   const tucked = useMemo(() => new Set(tuckedKey ? tuckedKey.split(",").map(Number) : []), [tuckedKey]);
   const [updatesOpen, setUpdatesOpen] = useState<{ chatId: string; since: number }>();
-  const updatesPanel = updatesOpen?.chatId === chat.id && found ? updatesOpen : undefined;
+  const outside = faceHead?.waiting;
+  const updatesPanel = updatesOpen?.chatId === chat.id && (found || outside) ? updatesOpen : undefined;
+  const closeUpdates = () => setUpdatesOpen(undefined);
+  // Its panel is closed on the way back to a chat. A notification for something that waits opens it, once.
+  const [panelKept, setPanelKept] = useState<string>();
+  if (updatesPanel && panelKept !== chat.id) setPanelKept(chat.id);
+  useEffect(() => {
+    setUpdatesOpen(undefined);
+  }, [chat.id]);
+  useEffect(() => {
+    if (!outside?.asked || outside.asked <= askedShown) return;
+    askedShown = outside.asked;
+    setUpdatesOpen({ chatId: chat.id, since: found?.since ?? 0 });
+  }, [chat.id, outside?.asked]);
   // Also one that arrives while the panel is open.
   useEffect(() => {
     if (!updatesPanel || !found || found.latest <= (seenAt ?? 0)) return;
@@ -931,7 +945,10 @@ function ChatViewBody({
     void window.botkins.setChatFlags(chat.id, { updatesSeenAt: found.latest }).catch(() => {});
   }, [updatesPanel, found, seenAt, chat.id]);
   const freshUpdates = !found ? [] : updatesPanel ? found.all.filter((one) => (one.message.time ?? 0) > updatesPanel.since) : found.unseen;
-  const updatesPill = freshUpdates.length && found ? updatesLabel(freshUpdates, found.needsYou) : undefined;
+  const { needs, news, tasks } = outside?.count ?? NOTHING_WAITS;
+  const waitsHere = waitingHere(found?.waiting ?? [], tasks);
+  const allNeeds = needs + waitsHere.length;
+  const updatesPill = freshUpdates.length || needs || news ? updatesLabel(freshUpdates, allNeeds, news) : undefined;
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
@@ -2393,9 +2410,9 @@ function ChatViewBody({
             </button>
           ) : head;
         })()}
-        {faceHead && found && (updatesPill || updatesPanel) && (
-          <button type="button" className="face-updates" data-needs={found.needsYou || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
-            onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found.since })}>
+        {faceHead && (updatesPill || updatesPanel) && (
+          <button type="button" className="face-updates" data-needs={allNeeds > 0 || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
+            onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found?.since ?? 0 })}>
             {updatesPill?.text ?? "Updates"}
           </button>
         )}
@@ -2506,9 +2523,8 @@ function ChatViewBody({
         </div>
       </div>
       <div className="messages-wrap">
-        {faceHead?.waiting}
-        {updatesPanel && found && (
-          <UpdatesPanel items={freshUpdates} waiting={found.waiting} bots={state.bots} card={updateCard} close={() => setUpdatesOpen(undefined)}
+        {(updatesPanel || (outside && panelKept === chat.id)) && (
+          <UpdatesPanel key={chat.id} open={!!updatesPanel} list={outside?.list(closeUpdates)} items={freshUpdates} waiting={waitsHere} bots={state.bots} card={updateCard} close={closeUpdates}
             jump={(index) => document.getElementById(`message-${chat.id}-${index}`)?.scrollIntoView({ block: "center" })} />
         )}
         {contextOpen && context && context.limit > 0 && (
@@ -3018,6 +3034,9 @@ function ChatViewBody({
     </div>
   );
 }
+
+// The last notification whose item opened the panel, so coming back to the chat doesn't open it again.
+let askedShown = 0;
 
 /** The window's functions from the page above are made anew on every render; the rows below keep what they were given. */
 export default function ChatView(props: Parameters<typeof ChatViewBody>[0]) {

@@ -43,7 +43,11 @@ export function UpdateList({ items, bots, card }: { items: readonly Listed<Messa
   );
 }
 
-export function UpdatesPanel({ items, waiting, bots, card, jump, close }: {
+export function UpdatesPanel({ open, list, items, waiting, bots, card, jump, close }: {
+  /** Closed it stays in the page, out of sight, so a half-written answer is still there. */
+  open: boolean;
+  /** What waits outside this chat (face/FaceAttention.tsx), answered or opened from here. */
+  list?: ReactNode;
   items: readonly Listed<Message>[];
   waiting: readonly Listed<Message>[];
   bots: readonly Bot[];
@@ -57,8 +61,9 @@ export function UpdatesPanel({ items, waiting, bots, card, jump, close }: {
   leave.current = close;
   // Escape and a press outside close it; focus goes in, and back to where it was.
   useEffect(() => {
+    if (!open) return;
     const from = document.activeElement as HTMLElement | null;
-    panel.current?.focus();
+    if (!panel.current?.contains(from)) panel.current?.focus();
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -76,17 +81,18 @@ export function UpdatesPanel({ items, waiting, bots, card, jump, close }: {
       removeEventListener("pointerdown", press, true);
       if (from?.isConnected) from.focus();
     };
-  }, []);
+  }, [open]);
   return (
-    <div ref={panel} className="updates-panel" role="dialog" aria-label="Updates" tabIndex={-1}>
+    <div ref={panel} className="updates-panel" hidden={!open} role="dialog" aria-label="Updates" tabIndex={-1}>
       <header>
         <h3>Updates</h3>
         <button type="button" aria-label="Close updates" title="Close updates" onClick={close}><X size={16} aria-hidden="true" /></button>
       </header>
       <div className="updates-scroll">
+        {list}
         {waiting.map((one) => <UpdateRow key={one.index} one={one} bots={bots} waiting onClick={() => { close(); jump(one.index); }} />)}
         <UpdateList items={items} bots={bots} card={card} />
-        {!items.length && !waiting.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
+        {!list && !items.length && !waiting.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
       </div>
     </div>
   );
