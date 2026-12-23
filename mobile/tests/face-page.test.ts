@@ -21,6 +21,7 @@ function load({ canGoBack = true, font = true } = {}) {
     "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ backdrop: "clean" }) },
     "@/ui": {
       BackdropLayer: "Backdrop", FaceHeader, IconButton: "IconButton", LinkBanner: "LinkBanner", T: "T",
+      FaceViewport: ({ children }: { children: (handlers: object) => unknown }) => children({}),
       space, triggerAccessibilityEscape: () => false,
       useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }),
       useTheme: theme,

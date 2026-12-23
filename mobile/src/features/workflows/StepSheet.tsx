@@ -2,7 +2,7 @@
 import * as Clipboard from "expo-clipboard";
 import { CheckCircle2, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, TriangleAlert, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Linking, Modal, View } from "react-native";
+import { Alert, Linking, View } from "react-native";
 import type { WorkflowGithubCatalog, WorkflowGithubDelivery, WorkflowGithubStatus, WorkflowNode, WorkflowRun, WorkflowTriggerKind } from "@/link/types";
 import { useBots, useCapability, useChats, useModelsFor, usePart, useRoutines, useWorkflows } from "@/state/hooks";
 import { externalActors, workflowTarget, type ExternalChoice } from "../../../../desktop/src/shared/externalActors";
@@ -42,6 +42,7 @@ import { Choice, TemplateField } from "./parts";
 import { CredentialsSection } from "./CredentialsSection";
 import { ChannelTargets, useChannelDestinations } from "@/features/work/ChannelTargets";
 import { CHANNEL_NOTIFY } from "@/features/work/channelNotify";
+import { Modal } from "@/ui/Modal";
 
 type Props = {
   workflowId: string;

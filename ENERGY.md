@@ -8,13 +8,40 @@ Keep replies live, typing responsive and warnings timely. Start by finding work 
 - **Separate the view from the task.** Stop visual work when a sheet covers the view, a row scrolls away or the app goes into the background. Let an active call, upload or Watch session keep the resources it needs. Release its background hold when it ends. Closing a view must leave the bot's turn running on the computer.
 - **Share work.** Prefer change notifications and deadlines to frequent polling. Share a clock across rows and a pending read across callers. Skip unchanged writes. Back off failures per resource and honor provider rate limits, including on manual refresh.
 
+## Anything that moves
+
+One rule: it moves only while someone can see it, in the foreground. A covered view rests, also under a sheet.
+
+1. Ask `useFaceMotion(ref)` ([phone](mobile/src/ui/faceMotion.tsx), [desktop](desktop/src/face/useFaceMotion.ts)). It covers the app in front, the page on show, anything lying over it, the scroller, Reduce Motion and the Animations setting. On the phone, `useMotion()` is the same without the scroller, for work with no view to measure.
+2. When it turns false, stop the work itself: the loop, timer or frame callback. When it turns true again, draw the current state and skip what was missed.
+3. Say what the phone can't tell by itself. Use the app's [`Modal`](mobile/src/ui/Modal.tsx). Put a part of a screen that stays mounted out of view in [`Unseen`](mobile/src/ui/cover.tsx): `hidden` when none of it shows (polls and feeds stop too), `covered` when something lies over it. Wrap a new scroller in `FaceViewport`; `Page`, `Sheet`, `FacePage` and `FaceScroll` already do.
+4. Add the case to [the loop count test](mobile/tests/hidden-motion.test.ts) and check that every hidden case counts zero.
+
+What is inside the top sheet or modal keeps moving. Live voice, calls, audio and picture in picture carry on in the background; only their drawing rests.
+
+**Opting out.** `useMotion(on, { movesWhenCovered: "why" })` keeps moving under a sheet or modal. Use it only for a short one-off transition that belongs to the cover itself (a menu's own fade), or that would play again when the cover closes. A loop, timer or anything that repeats never qualifies.
+
+| Kind of motion | What gates it |
+| --- | --- |
+| Native or Reanimated loop | `useFaceMotion` |
+| Stepped loop or scheduled pass (blink, breath) on timers | `useFaceMotion`; clear the timer |
+| Frame callback or `requestAnimationFrame` | Start it inactive. Run it while `useMotion` says so, or while a finger drags |
+| One-off transition (fade, flight, rise) | `useMotion`, opting out only as above |
+| GIF | `useGifMotion` |
+| Video and audio | Pause silent video when unseen. Sound carries on |
+| A bot's web page (`HtmlFrame`) | The page is told when hidden: CSS animations, `requestAnimationFrame` and silent video wait. Its timers keep running |
+| A bot's face on a card | Its pose loops only while the card's run, or else the bot, is working |
+| Live level meter | Rest the drawing; keep the call |
+| Desktop CSS animation | `animation-play-state: var(--visible-animation-state, paused)` with [`observeVisibleAnimation`](desktop/src/visibleAnimation.ts) |
+| Native spinner (`ActivityIndicator`) | Left to the system |
+
 ## What to check by feature
 
 | Feature | Expected behavior |
 | --- | --- |
 | Chat and Link | Never pause or slow a visible reply to save battery. Test direct streaming, fallback polling and relay. Update the affected rows. Avoid resending history or refreshing unrelated chats, widgets, Watch snapshots and Live Activities with every token. |
 | Typing and keyboard | Keep ordinary edits local to the native field. Only the visible [request overlay](mobile/src/features/chat/RequestOverlay.tsx) measures its height above the keyboard. With the request absent or minimized, that measurement must cause zero extra feed renders. Minimize and reopen a form to check its draft survives. |
-| Motion and glass | Use `useFaceMotion(ref)` ([phone](mobile/src/ui/faceMotion.tsx), [desktop](desktop/src/face/useFaceMotion.ts)). It is true only while the app is in front, the element is on screen, nothing covers it and motion is allowed. On the phone, wrap a scroller in `FaceViewport` and a `Modal`'s content in `FaceCover`. Underneath are [`useMotion`](mobile/src/ui/useMotion.ts) and [`observeVisibleAnimation`](desktop/src/visibleAnimation.ts). Stop the loop itself when hidden. Respect Reduce Motion and Reduce Transparency. Avoid stacking live blurs over scrolling or streaming content. |
+| Motion and glass | Follow [Anything that moves](#anything-that-moves). Respect Reduce Motion and Reduce Transparency. Avoid stacking live blurs over scrolling or streaming content. |
 
 For a Link investigation, compare the `linkPeer*` metrics in two phone Energy readout exports with the switch left on. Attempts include cancelled upgrades. Upgrades count only after an encrypted test call succeeds. Setup failures, timeouts, proof failures, dropped channels and requests that fell back before sending are separate counts. Compare them with [the host's traffic counters](desktop/docs/terminal.md) over the same interval. These counters do not identify a device or record ICE candidates.
 
@@ -33,7 +60,7 @@ Use Node 24 and the [package setup](README.md#build-from-source). Run the releva
 ```sh
 # Phone screens, motion and typing
 (cd mobile && node --import tsx --test tests/mobile-energy.test.ts tests/motion.test.ts tests/face-motion.test.ts \
-  tests/frost.test.ts tests/composer-send-touch.test.ts tests/request-overlay.test.ts)
+  tests/hidden-motion.test.ts tests/onshow.test.ts tests/frost.test.ts tests/composer-send-touch.test.ts tests/request-overlay.test.ts)
 
 # Link delivery and background work
 (cd mobile && node --import tsx --test tests/stream-work.test.ts tests/link-stream.test.ts \

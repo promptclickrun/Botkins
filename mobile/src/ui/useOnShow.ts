@@ -1,23 +1,23 @@
 import type { NativeStackNavigationEventMap } from "expo-router/native-stack";
 import { type EventConsumer, NavigationContext, NavigationRouteContext } from "expo-router/react-navigation";
 import { useContext, useLayoutEffect, useState } from "react";
-import { type Level, onShow } from "./onShow";
+import { useUnseen } from "./cover";
+import { type Level, noSheets, onShow } from "./onShow";
 
 /** How long a screen may count as appearing before the state has to agree: longer than any back swipe that is not being held. */
 const APPEARING_MS = 3000;
 
-/** A sheet leaves some of the screen in view, but covers it: nothing under it needs to move. */
-const nothing = () => false;
-
 /**
  * Whether the screen this component is on can be seen (the rule is in onShow.ts). It follows the
- * navigators from the screen up to the root, and answers true outside any screen. With `sheetsCover`
- * a sheet over the screen hides it too, which is what motion wants (faceMotion.tsx).
+ * navigators from the screen up to the root, and answers true outside any screen, but false in a part
+ * of a screen that is hidden (cover.tsx). With `sheetsCover` a sheet or anything else lying over it
+ * hides it too, which is what motion wants (useMotion.ts).
  */
 export function useOnShow(enabled = true, sheetsCover = false): boolean {
   const navigation = useContext(NavigationContext);
   const routeKey = useContext(NavigationRouteContext)?.key;
   const [seen, setSeen] = useState(true);
+  const part = useUnseen();
 
   useLayoutEffect(() => {
     if (!enabled || !navigation || routeKey === undefined) return;
@@ -42,7 +42,7 @@ export function useOnShow(enabled = true, sheetsCover = false): boolean {
         if (nav !== appearing) levels.push({ state, key });
         childKey = state.key;
       }
-      setSeen(sheetsCover ? onShow(levels, nothing) : onShow(levels));
+      setSeen(sheetsCover ? onShow(levels, noSheets) : onShow(levels));
     }
 
     const unsubscribe = chain.flatMap((nav) => {
@@ -63,5 +63,5 @@ export function useOnShow(enabled = true, sheetsCover = false): boolean {
     };
   }, [enabled, navigation, routeKey, sheetsCover]);
 
-  return enabled && (!navigation || routeKey === undefined || seen);
+  return enabled && !part.hidden && !(sheetsCover && part.covered) && (!navigation || routeKey === undefined || seen);
 }

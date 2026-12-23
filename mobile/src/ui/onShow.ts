@@ -26,6 +26,8 @@ export const SHEETS = new Set([
   "settings/bubble", "settings/usage-export", "settings/usage-range", "settings/channels/add", "settings/team/role", "tools/import", "folders", "credentials/[id]", "wiki/edit", "wiki/export", "models/signin", "projects/add-chats", "projects/attach", "projects/job", "projects/where", "pair/index", "pair/manual", "pair/name", "join", "setup",
 ]);
 export const isSheet = (name: string) => SHEETS.has(name);
+/** A sheet leaves some of the screen in view, but covers it: what moves treats it like a page. */
+export const noSheets = () => false;
 
 /** A page pushed from a sheet. On an iPhone or iPad it opens inside that sheet, away from the status bar. */
 export function inSheet(routes: readonly { key: string; name: string }[], key: string, sheet = isSheet): boolean {

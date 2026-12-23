@@ -28,7 +28,7 @@ async function roster(t: TestContext, count: number, options: { reader?: boolean
     Animated: { View: "AnimatedView", timing: (of: { owner: string }) => animation(of.owner), sequence: (parts: { owner: string }[]) => animation(parts[0]!.owner), loop: () => assert.fail("no loop on Home") },
     Easing: { linear: (v: number) => v, ease: (v: number) => v, inOut: (e: unknown) => e }, useAnimatedValue: value,
   };
-  const faceMotion = phoneModule("../src/ui/faceMotion", { "react-native": native, "./useMotion": { useMotion: (on: boolean) => allowed((s) => s.on) && on } });
+  const faceMotion = phoneModule("../src/ui/faceMotion", { "react-native": native, "./useMotion": { useMotion: (on: boolean) => allowed((s) => s.on) && on }, "./useOnShow": {}, "@/state/useAppActive": {} });
   const { BotAvatar } = phoneModule("../src/ui/BotAvatar", {
     "react-native": native, "expo-image": { Image: "Image" },
     "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle", Ellipse: "Ellipse", G: "G", Path: "Path", Text: "SvgText" },

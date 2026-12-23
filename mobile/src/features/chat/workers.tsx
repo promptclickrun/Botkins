@@ -7,7 +7,7 @@
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight, GitFork } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +15,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { Bot } from "@/link/types";
 import { useCapability, useChat, usePart } from "@/state/hooks";
 import { Badge, BotAvatar, Dot, EDGE_SWIPE, lift, Glass, shouldDismissSheetDown, space, T, Tap, type Tone, useBackLayer, useOnShow, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   CHILD_WORK_CAP,
   chatWorkersLine,

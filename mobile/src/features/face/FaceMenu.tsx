@@ -4,12 +4,13 @@
 import { type Href, router, usePathname } from "expo-router";
 import { ChevronRight, Hash, House, LayoutGrid, Search, SlidersHorizontal, Store, Workflow, X, type LucideIcon } from "lucide-react-native";
 import { useRef } from "react";
-import { I18nManager, Modal, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { I18nManager, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { openAllBots, openChannels, openPlace, openSearch } from "@/features/all/open";
 import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useCan } from "@/state/hooks";
-import { FaceCover, Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { Glass, IconButton, space, T, Tap, tint, useMotion, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { goFaceHome } from "./navigation";
 import { useFaceType } from "./tokens";
 import { drawerPlace, faceLayout, place } from "./layout/geometry";
@@ -39,7 +40,7 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   const box = useFaceWindow();
   const rtl = I18nManager.isRTL;
   const { drawer, pad } = drawerPlace(box, faceLayout(box, undefined, rtl), rtl);
-  const motion = useMotion(visible);
+  const motion = useMotion(visible, { movesWhenCovered: "the menu's own fade: it is the cover" });
   const places = useFacePlaces();
   const type = useFaceType();
   const home = usePathname() === "/face";
@@ -70,8 +71,6 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
   return (
     <Modal transparent visible={visible} animationType={motion ? "fade" : "none"} onRequestClose={close} onDismiss={closed}
       supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}>
-      {/* The faces behind it rest while it is open. */}
-      <FaceCover>
       <View accessibilityViewIsModal onAccessibilityEscape={close} style={{ flex: 1 }}>
         <Tap accessibilityLabel="Close menu" onPress={close} feel="none" sink={1} hitSlop={0}
           style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.28)" }]} />
@@ -90,7 +89,6 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
           </ScrollView>
         </Glass>
       </View>
-      </FaceCover>
     </Modal>
   );
 }

@@ -280,9 +280,78 @@ const BRIDGE = String.raw`(() => {
       pending.set(id, { resolve, reject });
       post(type, Object.assign({ id }, more));
     });
+  // Out of view (covered, scrolled away, the app in the back) nothing of the page is drawn: CSS
+  // animations and requestAnimationFrame wait, and muted video pauses. Timers and sound carry on, so
+  // nothing the page counts or plays falls behind.
+  let hidden = false;
+  let frames = 0;
+  const waiting = new Map();
+  const nativeFrame = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
+  const nativeCancel = window.cancelAnimationFrame && window.cancelAnimationFrame.bind(window);
+  const request = (id, entry) => {
+    entry.handle = nativeFrame((time) => {
+      waiting.delete(id);
+      entry.fn(time);
+    });
+  };
+  if (nativeFrame) {
+    window.requestAnimationFrame = (fn) => {
+      if (typeof fn !== "function") return nativeFrame(fn);
+      const id = ++frames;
+      const entry = { fn };
+      waiting.set(id, entry);
+      if (!hidden) request(id, entry);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      const entry = waiting.get(id);
+      if (entry && entry.handle !== undefined) nativeCancel(entry.handle);
+      waiting.delete(id);
+    };
+  }
+  let style = null;
+  let resume = [];
+  const still = (video) => {
+    if (video.paused || !(video.muted || video.volume === 0) || video.webkitPresentationMode === "picture-in-picture") return;
+    video.pause();
+    resume.push(() => video.play());
+  };
+  addEventListener("play", (event) => { if (hidden && event.target && event.target.tagName === "VIDEO") still(event.target); }, true);
+  const rest = (next) => {
+    if (next === hidden) return;
+    hidden = next;
+    if (!hidden) {
+      if (style) style.remove();
+      style = null;
+      for (const go of resume.splice(0)) { try { const done = go(); if (done && done.catch) done.catch(() => {}); } catch (e) {} }
+      for (const [id, entry] of waiting) if (entry.handle === undefined) request(id, entry);
+      return;
+    }
+    for (const entry of waiting.values()) {
+      if (entry.handle !== undefined) nativeCancel(entry.handle);
+      entry.handle = undefined;
+    }
+    style = document.createElement("style");
+    style.textContent = "*,*::before,*::after{animation-play-state:paused!important}";
+    (document.head || root).appendChild(style);
+    for (const svg of document.querySelectorAll("svg")) {
+      if (!svg.pauseAnimations || svg.animationsPaused()) continue;
+      svg.pauseAnimations();
+      resume.push(() => svg.unpauseAnimations());
+    }
+    // Animations made by script. CSS ones follow the style above.
+    for (const animation of document.getAnimations ? document.getAnimations() : []) {
+      if (animation.playState !== "running" || animation.animationName || animation.transitionProperty) continue;
+      animation.pause();
+      resume.push(() => animation.play());
+    }
+    for (const video of document.querySelectorAll("video")) still(video);
+  };
   const receive = (m) => {
     if (!m || typeof m !== "object") return;
-    if (m.type === "theme") {
+    if (m.type === "shown") {
+      rest(m.shown === false);
+    } else if (m.type === "theme") {
       mode = m.mode === "dark" ? "dark" : "light";
       root.dataset.theme = mode;
       if (look === "app") root.style.colorScheme = mode;
@@ -496,7 +565,7 @@ export function readFrameMessage(raw: unknown): FrameMessage | null {
 }
 
 /** The script that hands the page a message from the app. */
-export function frameScript(message: { type: "theme"; mode: "light" | "dark"; colors: Record<string, string> } | { type: "result"; id: number; value?: unknown; error?: string } | { type: "state"; state: Record<string, unknown> }): string {
+export function frameScript(message: { type: "shown"; shown: boolean } | { type: "theme"; mode: "light" | "dark"; colors: Record<string, string> } | { type: "result"; id: number; value?: unknown; error?: string } | { type: "state"; state: Record<string, unknown> }): string {
   return "try{window.__botkinsIn(" + inlineJson(message) + ")}catch(e){};true;";
 }
 

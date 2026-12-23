@@ -3,9 +3,10 @@
 // wraps floating/action controls cleanly, preserves >= 48dp touch targets, and triggers haptics on selection.
 import { AlertTriangle, Check, ExternalLink, Filter, KeyRound, Link2, Play, Plus, RefreshCw, Repeat, ShieldAlert, WifiOff, X } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { FlatList, Linking, Modal, SectionList, View } from "react-native";
+import { FlatList, Linking, SectionList, View } from "react-native";
 import type { WorkflowGithubAssigneeOption, WorkflowGithubDelivery, WorkflowGithubLabelOption } from "@/link/types";
 import { Button, EmptyState, Field, Glass, Group, haptic, IconButton, radius, space, T, Tap, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   filterLabelOptions,
   type GithubAccessAlert,

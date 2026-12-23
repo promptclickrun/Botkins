@@ -1,10 +1,11 @@
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
-import { Alert, FlatList, Modal, View } from "react-native";
+import { Alert, FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFaces } from "@/data/downloadedFaces";
 import { faceCatalog, installFace, purgeFaces, removeFace } from "@/state/faceFiles";
 import { Button, Group, Label, Row, space, T, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import type { MarketFace } from "../../../link-host/face-market.mjs";
 
 export function FaceMarket({ supported, select }: { supported: boolean; select: (id: string) => void }) {

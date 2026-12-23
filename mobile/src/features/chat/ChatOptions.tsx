@@ -1,10 +1,11 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Eraser, Info, ListChecks, MessagesSquare, Minimize2, PanelsTopLeft, Pencil, Pin, PinOff, RotateCcw, Search, SquarePen, Target, Users, X } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useShape } from "@/ui/useShape";
 import { menuBounds } from "@/ui/duoLayout";
 import { Button, Glass, radius, Row, space, T, tint, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { archiveExplanation, clearExplanation, resetExplanation } from "../../../../desktop/src/shared/chatCanvas";
 
 type Props = {

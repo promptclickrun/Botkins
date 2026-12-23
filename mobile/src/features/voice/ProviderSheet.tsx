@@ -1,12 +1,13 @@
 // One provider's key and connection details. A key typed here lives only in its field and is
 // cleared the moment it is sent; the computer keeps it, and the phone never gets it back.
 import { useEffect, useState } from "react";
-import { Modal, View } from "react-native";
+import { View } from "react-native";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import { SecretField } from "@/features/credentials/shared";
 import type { VoiceKeyProvider, VoicePatch, VoiceSettings } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { Button, Field, Group, Label, Row, Segmented, Sheet, space, T } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { providerName, providerState, sizeLabel } from "./choices";
 import type { SheetProvider } from "./settings/summary";
 

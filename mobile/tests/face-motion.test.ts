@@ -19,10 +19,14 @@ function load() {
       measureInWindow: (then: (...b: Box) => void) => { measured++; then(...boxes[props.name ?? "frame"]!); },
     }),
   } as never;
-  const ui = phoneModule("../src/ui/faceMotion", {
-    "react-native": { View: "View" },
-    "./useMotion": { useMotion: (enabled: boolean, sheetsCover: boolean) => { asked.push([enabled, sheetsCover]); return allowed((s) => s.on) && enabled; } },
-  }) as typeof import("../src/ui/faceMotion");
+  const gates = {
+    "./useOnShow": { useOnShow: (enabled: boolean, sheetsCover: boolean) => { asked.push([enabled, sheetsCover]); return allowed((s) => s.on) && enabled; } },
+    "@/state/useAppActive": { useAppActive: (enabled: boolean) => enabled },
+  };
+  const motion = phoneModule("../src/ui/useMotion", {
+    ...gates, "./reducedMotion": { useReducedMotion: () => false }, "@/state/prefs": { usePrefs: (pick: (p: object) => unknown) => pick({ avatarAnimations: true }) },
+  });
+  const ui = phoneModule("../src/ui/faceMotion", { ...gates, "react-native": { View: "View" }, "./useMotion": motion }) as typeof import("../src/ui/faceMotion");
   const on: Record<string, boolean> = {};
   const Face = ({ name, enabled = true }: { name: string; enabled?: boolean }) => {
     const ref = useRef(null);
