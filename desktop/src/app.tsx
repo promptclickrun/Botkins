@@ -1490,7 +1490,7 @@ function App() {
           ...(canStart ? SEARCH_ACTIONS : []),
         ],
         // The sections a team member may not open are left to Settings itself, which says so there.
-        settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: section.about + " " + (section.words ?? "") })),
+        settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: [section.about, section.words].filter(Boolean).join(" ") })),
       }
     : null;
   const pickFromPalette = (item: PaletteItem) => {

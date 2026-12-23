@@ -63,7 +63,7 @@ test("the Botkins harness stays the default and the engines carry the computer's
   assert.equal(hasHarnessMigrationNotice({}), false);
   assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: { version: 1 } }), true);
   // Word for word what the computer saves (desktop/preferences.mjs HARNESS_MIGRATION_NOTICE).
-  assert.equal(HARNESS_MIGRATION_NOTICE_TEXT, "The Botkins harness is now the default. You can switch back in Settings > Harness.");
+  assert.equal(HARNESS_MIGRATION_NOTICE_TEXT, "Your bots now run on the Botkins harness. You can switch back in Runtime.");
   for (const text of [HARNESS_MIGRATION_NOTICE_TEXT, ...Object.values(HARNESS_ENGINE_HELP), ...HARNESSES.map((choice) => choice.subtitle)]) {
     assert.doesNotMatch(text, /\bLatest\b|\bNext\b|Standard\s+engine/, text);
   }

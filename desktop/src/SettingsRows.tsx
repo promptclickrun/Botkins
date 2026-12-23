@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
+import { ChevronRight } from "lucide-react";
 import type { State } from "./types";
 import "./settings.css";
 
@@ -163,4 +164,41 @@ export function SwitchRow({
       )}
     </Row>
   );
+}
+
+/**
+ * The settings few people change, one step away at the end of a page. Closed each time the page opens.
+ * A page has one at most. Search opens it when it holds the setting that was looked for (`showControl`).
+ */
+export function More({ label = "More", children }: { label?: string; children: ReactNode }) {
+  return (
+    <details className="set-more">
+      <summary><span>{label}</span><ChevronRight size={16} aria-hidden="true" /></summary>
+      <div className="set-more-body">{children}</div>
+    </details>
+  );
+}
+
+/** A list with nothing in it yet: one quiet line, and the way to add the first thing. */
+export function EmptyRow({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return <div className="set-row set-empty"><span className="set-label">{children}</span>{action}</div>;
+}
+
+/**
+ * Brings the setting with this name into view and marks it for a moment, opening any More it is under.
+ * A page can still be loading when search opens it, so this looks again for two seconds, then gives up.
+ */
+export function showControl(pane: () => HTMLElement | null, name: string, tries = 20) {
+  const wanted = name.toLowerCase();
+  const found = [...(pane()?.querySelectorAll<HTMLElement>("label, legend, h3, summary, button, .set-name, .set-label > span, [aria-label]") ?? [])]
+    .find((node) => (node.getAttribute("aria-label") ?? node.textContent)?.trim().toLowerCase() === wanted);
+  if (!found) {
+    if (tries > 1) window.setTimeout(() => showControl(pane, name, tries - 1), 100);
+    return;
+  }
+  for (let fold = found.closest("details"); fold; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
+  const row = found.closest<HTMLElement>(".set-row, .set-group") ?? found;
+  row.scrollIntoView({ block: "center" });
+  row.dataset.found = "";
+  window.setTimeout(() => delete row.dataset.found, 1600);
 }

@@ -1,4 +1,4 @@
-// Settings › All defaults › Avatar generation ("avatar-generation-v2"): the owner's Bot Studio drawing model.
+// Settings › Model defaults › Avatar generation ("avatar-generation-v2"): the owner's Bot Studio drawing model.
 // The row says Automatic when unset, the picker lists regular models only (no Router), saves the model with its own
 // thinking level to the selected computer, clears back to Automatic, and is hidden on older computers and for members.
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ const models = [
   { id: "router", name: "Botkins Router", provider: "botkins-router", providerName: "Botkins Router", available: true, efforts: [] },
 ];
 
-test("All defaults: Avatar generation is the owner's, Automatic by default, and saves to the selected computer", async (t) => {
+test("Model defaults: Avatar generation is the owner's, Automatic by default, and saves to the selected computer", async (t) => {
   const executablePath = findChromiumExecutable();
   if (!executablePath) return t.skip("Chromium or Google Chrome is not installed");
   const { outputFiles } = await build({

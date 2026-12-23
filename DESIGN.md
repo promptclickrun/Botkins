@@ -219,6 +219,18 @@ Give smaller controls enough hit slop to reach a 44pt touch target.
 
 ## 7. Layout, navigation, and screen architecture
 
+### One screen, one job
+
+A person should see at a glance where they are, what is set and what they can do. Take away before you add.
+
+- **Name a screen once.** The title says what the page is. The first group doesn't repeat it, and no sentence introduces it.
+- **A row is a name and its value.** Add one short help line only for a cost, a privacy effect, a loss, what will run on the computer, or a name that can't say what it does. Say what an unset row follows in its value (**Team default**, **Same as Settings**), not in a sentence.
+- **Give each setting one home.** Link to it by name from elsewhere. Don't offer it twice.
+- **Everyday first.** Put what most people change in sight. Fold expert, rare and diagnostic controls into one `More` at the end of the page ([SettingsRows](desktop/src/SettingsRows.tsx)), closed until asked. A search for a folded setting opens the fold and goes to it.
+- **Keep empty quiet.** An empty list is one line and the button that adds the first item. Hide a section that can't hold anything yet.
+- **Order menus by use.** Put what people do most first, related items together and the destructive item last. Fold a long tail under **More**.
+- **Never quiet a problem.** Failures, blocked work, an offline computer and anything waiting for the person stay in sight, outside every fold.
+
 ### Desktop workspace
 
 **Home** ([FaceHome](desktop/src/face/FaceHome.tsx)) is the roster, in the person's order. Each band has one bot's face, name and state. Pressing it opens the bot's Main chat, and holding it opens its profile. The menu has Bots, Channels, Flows, Marketplace and Settings. Every page uses the same [frame](desktop/src/face/FacePage.tsx).
@@ -246,6 +258,7 @@ Work opens in [one pane beside the chat](desktop/src/desk/workPane.ts) when the 
 ### Other screens
 
 - **Setup** uses the painted coast on the welcome screen. Keep provider choices and the first action legible on a calm surface.
+- **Settings** lists its pages at the side: Overview, Intelligence, You, Bots and people, and System. The way out sits beside its title. A page under another shows one back button with that page's name. Name the computer in the corner only when there is more than one, or when this one isn't reachable.
 - **Settings, Tasks, Channels and wikis** share the desktop type scale and controls. Use short grouped rows with counts and chevrons for management screens. Give bots and threads flat lists with dividers inset to the text.
 - **Quick Chat, voice and popups** carry the selected theme into separate windows. Use the [same layers](#desktop-surfaces) for pickers, command menus, alerts and confirmations. Keep one prominent action per decision and preserve focus, placement and scrolling.
 - **Media, simulators and full-screen work** use the available space. Keep frame controls outside the content.

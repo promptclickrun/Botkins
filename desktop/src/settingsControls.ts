@@ -16,7 +16,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   chats: [
     "Bot replies in bubbles", "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Show routine chats", "Show usage under replies", "Show", "When sending during a reply",
     "Position after response completes", "Default project", "Proactive signals", "Auto-summarize", "Bots learn from chats", "Background upkeep", "Changes per review",
-    "Share memory bank across bots", "Personal continuity context", "Approval level", "Remembered approvals", "Custom question instructions",
+    "Share memory bank across bots", "Personal continuity context",
   ],
   notifications: ["Reminders", "Goal Briefing Letters"],
   quiet: ["Silence notifications"],
@@ -31,6 +31,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   ],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Extra allowlist (optional)", "Send your gh token to the relay"],
   mcp: ["Background sync"],
+  approvals: ["Approval level", "Remembered approvals", "Custom question instructions"],
   access: ["Built-in browser", "Computer use", "All bots can use every project"],
   device: ["AI sharing", "Accessibility", "Screen Recording", "Microphone", "Full Disk Access"],
   computers: ["Version", "Last update", "Install updates automatically", "Updates", "Pair a new device"],

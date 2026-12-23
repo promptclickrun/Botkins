@@ -200,19 +200,22 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   });
   const roster = bots.filter((bot) => !bot.hidden);
   const previewBot = roster.find((b) => b.id === initialBot) ?? roster[0];
-  const links = (title: string, pages: SectionId[]) => {
+  const links = (title: string | undefined, pages: SectionId[]) => {
     const visible = pages.filter((id) => allowed.includes(id));
-    return visible.length ? <Group title={title}>{visible.map((id) => (
+    return visible.length ? <Group key={pages[0]} title={title}>{visible.map((id) => (
       <SettingsLink key={id} page={id} open={setSection} value={summary[id]} detail={summary[id] == null ? SECTION_TEXT[id].about : undefined} />
     ))}</Group> : null;
   };
   const summary: Partial<Record<SectionId, string | number | undefined>> = {
     profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
-    channels: state.channels?.length, mcp: state.mcpServers?.length, hooks: state.hooks?.count, computers: state.remote && state.remote.hosts.length + 1,
-    phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
-    access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
+    channels: state.channels?.length || undefined, mcp: state.mcpServers?.length || undefined, hooks: state.hooks?.count || undefined, computers: state.remote && state.remote.hosts.length + 1,
+    phone: state.remotePhones?.length || undefined, access: preferences.access?.allBots === false ? "By bot" : "All bots",
   };
+  // One notice at most, on Overview and on the page it is about.
+  const notice = memberHost || (section !== "overview" && section !== "harness") ? undefined
+    : preferences.ompMigrated ? { text: OMP_MIGRATED_NOTICE, clear: { ompMigrated: null } }
+    : hasHarnessMigrationNotice(preferences) ? { text: HARNESS_MIGRATION_NOTICE_TEXT, clear: { harnessMigrationNotice: null } } : undefined;
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
@@ -223,43 +226,13 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             </button>}
           </header>
           {page !== section && <p role="status" className="set-foot">This page isn't available for your role or computer.</p>}
-          {!memberHost && preferences.ompMigrated ? (
-            <div className="set-notice" role="status">
-              <p>{OMP_MIGRATED_NOTICE}</p>
-              <div className="set-notice-actions">
-                {section !== "harness" && (
-                  <button type="button" className="set-button" onClick={() => setSection("harness")}>
-                    Harness
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="set-button"
-                  onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}
-                >
-                  Dismiss
-                </button>
-              </div>
+          {notice && <div className="set-notice" role="status">
+            <p>{notice.text}</p>
+            <div className="set-notice-actions">
+              {section !== "harness" && <button type="button" className="set-button" onClick={() => setSection("harness")}>Runtime</button>}
+              <button type="button" className="set-button" onClick={() => void changePreferences(notice.clear).catch(fail)}>Dismiss</button>
             </div>
-          ) : !memberHost && hasHarnessMigrationNotice(preferences) && (
-            <div className="set-notice" role="status">
-              <p>{HARNESS_MIGRATION_NOTICE_TEXT}</p>
-              <div className="set-notice-actions">
-                {section !== "harness" && (
-                  <button type="button" className="set-button" onClick={() => setSection("harness")}>
-                    Harness
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="set-button"
-                  onClick={() => void changePreferences({ harnessMigrationNotice: null }).catch(fail)}
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
+          </div>}
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
             <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
@@ -272,7 +245,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 {undoPatch(item, host, settings) ? <button type="button" className="set-link" disabled={busy} onClick={() => void undo(item)}>Undo</button> : <small>Changed since</small>}
               </div>)}
             </Group>
-          ) : (section === "history" || !memberHost) && <p className="set-foot">{section === "history" ? "No changes yet. Reversible owner preferences appear here until you reload this window." : "Use the clock beside Settings to review or undo changes."}</p>)}
+          ) : section === "history" && <p className="set-foot">No changes yet. Reversible owner preferences appear here until you reload this window.</p>)}
           {section === "roster" && <>
             {links("People", ["profile", "team", "people", "zones"])}
             <Group title="Bots">
@@ -281,15 +254,14 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               </button>)}
               {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
             </Group>
-            {links("Teamwork", ["teamwork", "access"])}
+            {links("How they work", ["personalities", "teamwork"])}
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
-          {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
-          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "permissions" && links(undefined, CHILDREN.permissions!)}
+          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links(undefined, CHILDREN.this!)}</>}
           {section === "advanced" && <>
-            {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
-            {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
-            {links("Botkins", ["history", "about", "feedback"])}
+            {links(undefined, ["harness", "running", "images", "node", "experimental"])}
+            {links("Botkins", ["about", "feedback"])}
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
           {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
@@ -309,8 +281,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 computer={settingsRemote?.name ?? "This computer"}
                 windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
               />
-              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
-              <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
               <div className="access-settings set-advanced-browser">
                 <NativeBrowserSection
                   remote={!!settingsRemote}
@@ -333,10 +303,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
             </>
           )}
-          {section === "profile" && <>
-            <ProfileSettings state={state} />
-            {links("Preferences", ["zones", "appearance", "notifications"])}
-          </>}
+          {section === "profile" && <ProfileSettings state={state} />}
           {section === "people" && (
             <PeopleSettings
               state={state}
@@ -380,7 +347,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               ) : (
                 <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
               )}
-              <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
             </>}
           </>}
           {section === "notifications" && (
@@ -420,6 +386,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "team" && <TeamSettings state={state} initialView={teamView} />}
+          {section === "approvals" && <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />}
           {section === "access" && <AccessSettings state={state} />}
           {section === "device" && <DeviceAccessSettings state={windowState} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
@@ -492,7 +459,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             {!memberHost && (settingsRemote && !supports("host-resources-v1")
               ? <UpdateHost name={settingsRemote.name} hostId={settingsRemote.id} what="see computer resources" />
               : <ComputerResources key={settingsRemote?.id ?? "local"} />)}
-            <Group><SettingsLink page="feedback" open={setSection} /></Group>
           </>}
           {error && (
             <p className="set-status error-text" role="alert">

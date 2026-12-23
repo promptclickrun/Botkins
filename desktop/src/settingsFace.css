@@ -16,7 +16,10 @@
   & .set-pane { margin: 0; border-radius: 0; box-shadow: none; background: var(--canvas); }
   & :is(.set-topline, .set-scroll) { background: transparent; }
   & .set-topline { min-height: 60px; font-family: var(--face-display); border: 0; box-shadow: none; }
-  & :is(.set-return, .set-device) { min-height: 38px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--sunken); color: var(--ink); font-weight: 620; }
+  & .set-nav-head { padding-left: 10px; gap: 2px; }
+  & .set-nav-head:not(:has(.set-return)) { padding-left: 20px; }
+  & :is(.set-parent, .set-device) { min-height: 38px; padding: 0 16px 0 10px; border-radius: 999px; background: var(--sunken); color: var(--ink); font-weight: 620; }
+  & .set-parent { display: inline-flex; align-items: center; gap: 4px; }
   & .set-device { padding: 0 16px; }
   & .set-device small { color: var(--muted); font-weight: 500; }
   & .set-device[data-link=connecting]::before { background: var(--warning); }
@@ -43,4 +46,8 @@
   & .computer-row small:is([data-link=offline], [data-link=revoked]) i { background: var(--danger); }
   & .computer-row small[data-link=idle] i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
   & .computer-check { margin-left: auto; color: var(--accent-text); }
+}
+@media (max-width: 740px) {
+  /* The menu covers the page here, and its own close button leads back to it. */
+  :root .settings-page.settings-study.settings-study .set-return { display: none; }
 }

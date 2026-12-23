@@ -10,14 +10,13 @@ import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { pickerHost } from "./ModelPickerHost";
 import { CompactOnResumeSettings } from "./Preferences";
 import { effortLabel, findModel, isConnected, modelName, PROVIDER_NAMES, tokenCount, useModelCatalog, useProviders } from "./providers";
-import { hasModelRouter, RouterRow } from "./RouterSettings";
+import { hasModelRouter, routerSummary } from "./RouterSettings";
 import { SettingsLink } from "./SettingsNavigation";
 import { COMPUTER_USE_MODEL_CAP, MODEL_HELP, MODEL_INHERIT, MODEL_TITLE } from "./shared/computerUseMode";
 import { memberTeam } from "./teamAccess";
 import { Group, SwitchRow } from "./SettingsRows";
 import { levelIssue } from "./shared/modelPicker";
 import { fastFlip } from "./thinking";
-import { thinkingStyleOf, thinkingStyles } from "./shared/thinkingScene";
 import { quietLabel, type SectionId } from "./settingsLayout";
 import { BACKDROPS, backdropOf } from "./themes";
 import type { Bot, ModelChoice, ModelHold, Preferences, State } from "./types";
@@ -92,6 +91,8 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const owner = !state.remote?.using?.member && !memberTeam(state);
   const available = overrides.filter((item) => [item.capability ?? []].flat().every(supports) && (!item.ownerOnly || owner));
   const count = bots.filter((item) => !item.model).length;
+  // The defaults page lists every bot; the page above it only those that differ.
+  const listed = page === "defaults" ? bots : bots.filter((item) => item.model || item.fastMode);
   const { appearance, notifications } = preferences;
   const backdrop = BACKDROPS.find((item) => item.id === backdropOf(appearance.backdrop));
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
@@ -103,9 +104,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const modelDetail = !choice ? "Connect a provider or choose a model" : !info && catalog.loading ? "Loading models…" : !info?.available ? "Saved model unavailable" :
     [providerName, info.contextWindow && tokenCount(info.contextWindow) + " context"].filter(Boolean).join(" · ");
   return <>
-    {page !== "defaults" ? <Group title={page === "general" ? "Team default" : "Default for " + count + (count === 1 ? " bot" : " bots")} aside={
-      <button type="button" className="set-link" onClick={() => open("defaults")}>Manage overrides <ChevronRight size={14} /></button>
-    }>
+    {page !== "defaults" ? <Group title={"Default for " + count + (count === 1 ? " bot" : " bots")}>
       <button type="button" className="set-row set-row-link set-default" onClick={() => edit(global)}>
         <span className="set-model-mark"><ModelMark model={choice?.model} name={info?.name} provider={provider} size={26} /></span>
         <span className="set-label"><strong>{choice ? modelName(choice, catalog.models, fallback) : "Choose a model"}</strong><small>{modelDetail}</small></span>
@@ -131,21 +130,16 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
       {notifications && <SettingsLink page="quiet" tile="blue" value={quietLabel(notifications.quietHours)} open={open} />}
     </Group> : <>
       {page === "defaults" && !!available.length && <Group title="By task">{available.map(row)}</Group>}
-      <Group title={page === "defaults" ? "By bot" : "Overrides"} footer={page === "defaults" ? "Choose ‘Use global default’ to remove a model override." : "Chats and bots with their own model keep it."}>
-        {bots.filter((item) => page === "defaults" || item.id === bot?.id || item.model || item.fastMode).map((item) => row({ scope: "bot", title: item.name, value: item.model, inherited: choice, bot: item,
+      {!!listed.length && <Group title={page === "defaults" ? "By bot" : "Bots with their own"}>
+        {listed.map((item) => row({ scope: "bot", title: item.name, value: item.model, inherited: choice, bot: item,
           help: item.fastMode ? (item.fastMode === "off" ? "Standard speed" : "Fast mode") : undefined }))}
-        {page === "general" && available.filter((item) => item.scope === "routines" || item.scope === "subagents").map(row)}
-        {page === "general" && <SettingsLink page="defaults" open={open} value={count + " following the team"} />}
-        {page === "defaults" && !bots.length && <div className="set-row">No visible bots on this computer.</div>}
-      </Group>
-      {page === "general" && <Group title="More">
-        <SettingsLink page="account" open={open} value={connected} />
-        {supports("provider-usage-v1") && <SettingsLink page="limits" open={open} />}
-        {hasModelRouter(state) && <RouterRow state={state} open={() => open("router")} />}
-        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyleOf(appearance.thinkingStyle))?.name} />
+      </Group>}
+      {page === "general" && <Group>
+        <SettingsLink page="defaults" open={open} />
+        {hasModelRouter(state) ? <SettingsLink page="router" open={open} value={routerSummary(state)} />
+          : hasDecisionRouting(state) && <SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} />}
       </Group>}
       {page === "defaults" && <>
-        {hasDecisionRouting(state) && <Group><SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} /></Group>}
         {supports("compaction-models-v1") && <Group title="Compaction"><CompactOnResumeSettings settings={preferences} change={change} fail={fail} /></Group>}
         {owner && <OrchestrationRules rules={settings.orchestrationRules ?? []} models={catalog.models} bots={bots} supported={supports(ORCHESTRATION_RULES_CAP) && !!window.botkins.previewOrchestration}
           hostName={state.remote?.using?.name} hostId={hostId} save={(orchestrationRules) => change({ orchestrationRules })} />}

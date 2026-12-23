@@ -154,7 +154,7 @@ try {
   await defaults.getByRole("button", { name: "Apply everywhere" }).click();
   await defaults.waitFor({ state: "detached" });
   assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
-  await page.getByText("Manage overrides").click();
+  await go("Model defaults");
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
   await picker.getByRole("radio", { name: "High" }).click();
@@ -193,7 +193,7 @@ try {
       if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-Search.png`) });
       await search.press("Enter");
       await page.getByRole("heading", { name: "Thinking style", level: 2 }).waitFor();
-      const pages = ["Overview", "Models & thinking", "All defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
+      const pages = ["Overview", "Models & thinking", "Model defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Approvals", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
       for (const name of pages) {
         await page.mouse.move(0, 0);
         await go(name);
@@ -264,7 +264,7 @@ try {
   await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "low");
   assert.deepEqual(await page.evaluate(() => writes.at(-1)[1]), { hostId: "r" });
   assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "high");
-  for (const title of ["Team & people", "All defaults"]) {
+  for (const title of ["Team & people", "Model defaults"]) {
     await go(title);
     await page.getByText("Other bot", { exact: true }).waitFor();
     assert.equal(await page.getByText("Hidden bot").count(), 0);
@@ -276,7 +276,7 @@ try {
     window.render();
   });
   await page.getByRole("heading", { name: "Overview", exact: true, level: 2 }).waitFor();
-  assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
+  assert.equal(await page.getByRole("tab", { name: /Models|Voice|Notifications/ }).count(), 0);
   await go("Appearance");
   assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
   // Settings for screens that are gone are gone from the page and from search.

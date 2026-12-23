@@ -45,19 +45,11 @@ function allowed(state: State, capability: string) {
 /** Whether this computer (or the one being used) can show the router. */
 export const hasModelRouter = (state: State) => !!api.routerStatus && !!api.setRouter && allowed(state, "model-router-v1");
 
-/** The row on General that opens the Router page, with its state in a word. */
-export function RouterRow({ state, open }: { state: State; open: () => void }) {
-  const r = state.settings.router;
-  const on = !!r?.enabled && (r.pool?.length ?? 0) > 0;
-  return (
-    <button type="button" className="set-row set-row-link" onClick={open}>
-      <span className="set-label">
-        <span className="set-name">Botkins Router</span>
-        <small>{on ? "On · " + r!.pool.length + (r!.pool.length === 1 ? " model" : " models") + " in the pool" : "Off · picks the cheapest model for each turn"}</small>
-      </span>
-      <ChevronRight size={16} aria-hidden="true" className="set-chevron" />
-    </button>
-  );
+/** The Router page in a word, for the row that opens it. */
+export function routerSummary(state: State) {
+  const router = state.settings.router;
+  const models = router?.enabled ? router.pool?.length ?? 0 : 0;
+  return models ? models + (models === 1 ? " model" : " models") : "Off";
 }
 
 type SettingsProps = { state: State; fail: (message: string) => void };

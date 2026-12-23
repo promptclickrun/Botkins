@@ -2,16 +2,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHILDREN, GROUPS, SECTION_TEXT, botViewFor, searchPages, pageMatches, parentOf, sectionFor, quietRanges } from "../src/settingsLayout.ts";
+import { CHILDREN, GROUPS, SECTION_TEXT, botViewFor, searchPages, pageAbove, pageMatches, parentOf, sectionFor, quietRanges } from "../src/settingsLayout.ts";
 import { activityRows, activityWhen, detailForView } from "../src/botPageModel.ts";
 
 const all = GROUPS.flatMap((g) => g.ids);
-const pages = (id) => CHILDREN[id] ?? [id];
+const pages = (id) => [id, ...(CHILDREN[id] ?? []).flatMap(pages)];
 
 test("the sidebar groups permissions and keeps runtime under Advanced", () => {
-  assert.deepEqual(GROUPS.map((g) => g.title).filter(Boolean), ["Intelligence", "You", "Bots and people", "This setup"]);
+  assert.deepEqual(GROUPS.map((g) => g.title).filter(Boolean), ["Intelligence", "You", "Bots and people", "System"]);
   assert.ok(!all.includes("bots"), "bots are set up on their own page");
-  assert.deepEqual(CHILDREN.permissions, ["access", "device", "credentials"]);
+  assert.deepEqual(CHILDREN.permissions, ["approvals", "access", "device", "credentials"]);
   for (const id of ["harness", "images", "node"]) assert.equal(parentOf(id), "advanced");
   assert.ok(!CHILDREN.this.includes("node"), "the node host moved to Advanced");
   assert.equal(SECTION_TEXT.permissions.label, "Permissions");
@@ -22,8 +22,10 @@ test("every page is reachable from one side-list entry", () => {
   for (const id of Object.keys(SECTION_TEXT)) {
     const entry = parentOf(id);
     assert.ok(all.includes(entry), id + " sits under " + entry + ", which is on the list");
-    assert.ok(entry === id || pages(entry).includes(id));
+    assert.ok(pages(entry).includes(id));
   }
+  const listed = GROUPS.flatMap((g) => g.ids).flatMap(pages);
+  assert.equal(listed.length, new Set(listed).size, "a page has one home");
 });
 
 test("General keeps the default models; the runtime words are Advanced's", () => {
@@ -50,8 +52,12 @@ test("the search jumps to the page each word belongs to, across every group", ()
   assert.equal(first("Plans & limits"), "limits");
   assert.equal(first("Decision model"), "decision");
   assert.equal(first("Model pool"), "pool");
-  assert.equal(parentOf("pool"), "router");
+  assert.equal(pageAbove("pool"), "router");
+  assert.equal(parentOf("pool"), "general");
   assert.equal(sectionFor("Model pool"), "pool");
+  assert.equal(sectionFor("All defaults"), "defaults", "its earlier name still opens it");
+  assert.equal(sectionFor("Chats & approvals"), "approvals");
+  assert.equal(first("approval level"), "approvals");
   assert.deepEqual(searchPages("Decision model", ["overview"]), []);
   assert.equal(first("thinking style"), "sliders");
   assert.equal(first("nothing like this"), undefined);

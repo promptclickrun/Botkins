@@ -2428,3 +2428,50 @@ button.set-row.set-row-link:focus-visible {
 .orch-preview strong {
   margin-right: 6px;
 }
+
+/* Settings few people change, folded at the end of a page. It reads as a row, and opens in place. */
+.set-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 22px;
+  background: var(--sunken);
+  font: 600 calc(14.5px * var(--text-scale))/1.3 var(--face-display);
+  cursor: pointer;
+  list-style: none;
+}
+.set-more > summary::-webkit-details-marker {
+  display: none;
+}
+.set-more > summary svg {
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+.set-more[open] > summary svg {
+  transform: rotate(90deg);
+}
+.set-more > summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.set-more-body {
+  display: grid;
+  gap: 24px;
+  padding-top: 24px;
+}
+.set-empty {
+  color: var(--muted);
+}
+/* The setting a search landed on. */
+[data-found] {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-more > summary svg {
+    transition: none;
+  }
+}

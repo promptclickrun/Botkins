@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronsUpDown,
+  AudioLines, Bell, Blocks, BrainCircuit, Bug, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronsUpDown, CircleCheck,
   Clock3, Cpu, FlaskConical, GitBranch, Globe, HardDrive, ImagePlus, Info, LayoutGrid, LockKeyhole, MessageCircle,
   Monitor, MonitorSmartphone, MoonStar, Palette, PanelLeft, Puzzle, Radio, Route, Search, Server, Settings2,
   ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Store, UserCircle, Users, UsersRound, Waves, Webhook, X, type LucideIcon,
 } from "lucide-react";
-import { GROUPS, parentOf, searchPages, SECTION_TEXT, type SectionId } from "./settingsLayout";
+import { GROUPS, pageAbove, parentOf, searchPages, SECTION_TEXT, type SectionId } from "./settingsLayout";
 import { controlFor } from "./settingsControls";
+import { showControl } from "./SettingsRows";
 import { settingsComputer } from "./SettingsComputer";
 import { memberTeam } from "./teamAccess";
 import type { State } from "./types";
@@ -17,7 +18,7 @@ const icons: Record<SectionId, LucideIcon> = {
   appearance: Palette, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
   tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
-  permissions: ShieldCheck, credentials: LockKeyhole, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
+  permissions: ShieldCheck, credentials: LockKeyhole, approvals: CircleCheck, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
   advanced: SlidersHorizontal, harness: Cpu, running: Monitor, storage: HardDrive, node: Cpu, images: ImagePlus,
   experimental: FlaskConical, feedback: Bug, about: Info,
 };
@@ -52,6 +53,9 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
   const pane = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const entry = parentOf(section);
+  // The page this one is listed on, or the nearest one above it that this person can open.
+  let above = pageAbove(section);
+  while (above && !allowed.includes(above)) above = pageAbove(above);
   const searching = !!find.trim();
   const groups = searching ? [{ title: "Results", ids: searchPages(find, allowed) }] : GROUPS;
   const shown = groups.flatMap((group) => group.ids).filter((id) => allowed.includes(id));
@@ -62,10 +66,13 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
     requestAnimationFrame(() => { search.current?.focus(); search.current?.select(); });
   };
   const go = (id: SectionId) => {
+    // A search that named a setting goes to that setting, also when it is folded away under More.
+    const control = searching ? controlFor(id, find) : undefined;
     clear();
     setDrawer(false);
     open(id);
     if (searching || drawer) requestAnimationFrame(() => pane.current?.focus({ preventScroll: true }));
+    if (control) showControl(() => pane.current, control);
   };
   useEffect(() => {
     const small = matchMedia("(max-width: 740px)");
@@ -131,6 +138,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
   }}>
     <nav className="set-sidebar" aria-label="Settings sections">
       <div className="set-nav-head">
+        {close && <button type="button" className="icon-btn set-return" aria-label="Close dialog" title="Back (Esc)" onClick={close}><ChevronLeft size={19} aria-hidden="true" /></button>}
         <h2 className="set-title">Settings</h2>
         <button type="button" className="icon-btn" aria-label="Recent changes" title="Recent changes" onClick={() => go("history")}><Clock3 size={18} /></button>
         <button type="button" className="icon-btn set-narrow" aria-label="Close menu" onClick={() => { setDrawer(false); toggle.current?.focus(); }}><X size={18} /></button>
@@ -174,9 +182,8 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
           setDrawer(true);
           requestAnimationFrame(() => menu.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus());
         }}><PanelLeft size={18} /></button>
-        {close && <button type="button" className="set-return" aria-label="Close dialog" title="Back (Esc)" onClick={close}><ChevronLeft size={16} /><span>Back</span></button>}
-        {entry !== section && allowed.includes(entry) && <button type="button" className="set-parent" onClick={() => go(entry)}><ChevronRight size={14} />{SECTION_TEXT[entry].label}</button>}
-        <span className="set-current"><ChevronRight size={14} />{SECTION_TEXT[section].label}</span>
+        {close && <button type="button" className="icon-btn set-narrow" aria-label="Close dialog" title="Back (Esc)" onClick={close}><X size={18} /></button>}
+        {above && <button type="button" className="set-parent" aria-label={"Back to " + SECTION_TEXT[above].label} onClick={() => go(above)}><ChevronLeft size={16} aria-hidden="true" />{SECTION_TEXT[above].label}</button>}
         {remote?.unified && !local && (remote.unifiedHosts?.length ?? 0) > 1 ? (
           <select id="settings-target-host" className="set-host-choice" aria-label="Applying to computer" value={hostId}
             onChange={(e) => void window.botkins.setSettingsHost(e.target.value).catch(fail)}>
@@ -184,7 +191,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
               <option key={h.id} value={h.id} disabled={!h.local && h.state !== "online"}>{h.name}{h.local ? " (this computer)" : ""}</option>
             ))}
           </select>
-        ) : <button type="button" className="set-device" data-link={link?.state ?? "online"} onClick={() => go(section === "this" ? "computers" : "this")} title={computer + (link ? ". " + link.words : "")}>{computer}{link && link.state !== "online" && <small> {link.words}</small>}</button>}
+        ) : (remote?.using || !!remote?.hosts.length || (link && link.state !== "online")) && <button type="button" className="set-device" data-link={link?.state ?? "online"} onClick={() => go(section === "this" ? "computers" : "this")} title={computer + (link ? ". " + link.words : "")}>{computer}{link && link.state !== "online" && <small> {link.words}</small>}</button>}
       </div>
       <div className="set-scroll" key={section}>
         <div className={"set-page" + (section === "marketplace" || section === "usage" ? " wide" : "")}>
