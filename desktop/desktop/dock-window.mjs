@@ -20,7 +20,7 @@ const GLIDE_MS = 240;
 const FRAME_MS = 1000 / 60;
 
 /**
- * @param options.electron      { BrowserWindow, screen }.
+ * @param options.electron      { BrowserWindow, BaseWindow, screen }. A Mac needs BaseWindow, for the speck below.
  * @param options.name          The app's name.
  * @param options.html          The path of the page every window loads (dist/index.html).
  * @param options.preload       The path of desktop/preload.cjs.
@@ -30,12 +30,13 @@ const FRAME_MS = 1000 / 60;
  * @param options.ending        () → whether the app is quitting.
  * @param options.snapshot      () → the window's whole state, for a dock at rest.
  * @param options.onLive        () → void: the dock began or stopped wanting live updates (`live()`).
+ * @param options.calling       () → whether a live voice is on in the dock: it stays in sight then.
  * @param options.openMain      ({ chat, settings }) → void: shows the main window, on that chat or page of Settings if one is named.
  * @param options.reducedMotion () → whether the system asks for less motion.
  * @param options.forced        Shows it on a system where it is not offered (a test on Linux).
  */
-export function createDock({ electron, name, html, preload, platform = process.platform, forced = false, setting, save, ready = () => true, ending = () => false, snapshot, onLive = () => {}, openMain, reducedMotion = () => false, log = () => {}, later = setTimeout, cancel = clearTimeout, now = Date.now }) {
-  const { BrowserWindow, screen } = electron;
+export function createDock({ electron, name, html, preload, platform = process.platform, forced = false, setting, save, ready = () => true, ending = () => false, snapshot, onLive = () => {}, calling = () => false, openMain, reducedMotion = () => false, log = () => {}, later = setTimeout, cancel = clearTimeout, now = Date.now }) {
+  const { BrowserWindow, BaseWindow, screen } = electron;
   const supported = forced || DOCK_PLATFORMS.includes(platform);
   /** Only these pass a pointer's movement on to a window that lets its clicks through. */
   const passes = platform === "darwin" || platform === "win32";
@@ -52,6 +53,9 @@ export function createDock({ electron, name, html, preload, platform = process.p
   let gliding = null;
   let resting = null;
   let over = false;
+  let speck = null;
+  let full = false;
+  let tucked = false;
   // What was just asked for and is not saved yet: the dock stays where it was put meanwhile.
   let asked = null;
   let crashes = [];
@@ -86,6 +90,50 @@ export function createDock({ electron, name, html, preload, platform = process.p
   function cut() {
     if (cuts && page()) win.setShape(open || over || drag ? [] : dockShape(current().style, layout().rest.bar));
   }
+  /**
+   * An app in full screen has the screen to itself. A panel is shown over it all the same, and Electron
+   * has no word for such a space, but an ordinary window isn't shown there. So a clear speck of one lies
+   * under the glass on a Mac, and the system says when it goes out of sight and when it is back.
+   */
+  function watchSpaces() {
+    if (platform !== "darwin" || !BaseWindow) return;
+    const made = new BaseWindow({ ...under(), title: name + " dock", show: false, frame: false, transparent: true, hasShadow: false, roundedCorners: false, resizable: false, focusable: false, skipTaskbar: true, hiddenInMissionControl: true });
+    speck = made;
+    made.setIgnoreMouseEvents(true);
+    made.setAlwaysOnTop(true, "floating");
+    made.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
+    let met = false;
+    const told = (seen) => {
+      if (made !== speck) return;
+      met ||= seen;
+      // A window that is only just being shown is out of sight for a moment too.
+      if (!met) return;
+      full = !seen;
+      tuck();
+    };
+    made.on("show", () => told(true));
+    made.on("hide", () => told(false));
+    made.showInactive();
+    // Never seen at all: the app started beside an app in full screen.
+    later(() => ((met = true), told(made === speck && made.isVisible())), 1500);
+  }
+  const under = () => {
+    const { window, bar } = layout().rest;
+    return { x: Math.round(window.x + bar.x + bar.width / 2), y: Math.round(window.y + bar.y + bar.height / 2), width: 2, height: 2 };
+  };
+  /** Out of the way of an app in full screen, unless it is open or holds a call. */
+  function tuck() {
+    if (!page() || !fitted || drag) return;
+    const away = full && !open && !calling();
+    if (away === tucked) return;
+    tucked = away;
+    if (away) win.hide();
+    else {
+      win.showInactive();
+      fresh();
+    }
+    onLive();
+  }
   /** Gives the keyboard back to the app the person came from. */
   function release() {
     if (page() && win.isFocused()) win.blur();
@@ -93,6 +141,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
   /** Puts the window where it belongs. `glide` moves it there from where it is. */
   function place({ glide = false } = {}) {
     if (!page() || drag) return;
+    speck?.setBounds(under());
     const to = layout()[open ? "open" : "rest"].window;
     // Saving where it was let go says the same again while it is still on its way.
     if (gliding && ["x", "y", "width", "height"].every((key) => gliding.to[key] === to[key])) return;
@@ -157,6 +206,10 @@ export function createDock({ electron, name, html, preload, platform = process.p
     open = false;
     fitted = false;
     over = false;
+    full = tucked = false;
+    const spot = speck;
+    speck = null;
+    spot?.destroy();
     old?.destroy();
     if (was) onLive();
   }
@@ -220,6 +273,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
     if (!wanted()) return void (page() && close());
     if (!page()) return make();
     place({ glide });
+    tuck();
   }
   /** What a resting dock knows may be two seconds old. It opens on what is there now. */
   function fresh() {
@@ -256,6 +310,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
       place();
       if (!first) return;
       win.showInactive();
+      watchSpaces();
       // Some systems choose a new window's place themselves as it appears.
       later(() => place(), 120);
     },
@@ -273,7 +328,10 @@ export function createDock({ electron, name, html, preload, platform = process.p
         if (next) fresh();
       }
       if (next && focus) win.focus();
-      if (!next) release();
+      if (!next) {
+        release();
+        tuck();
+      }
     },
     /** The person is done with it. The keyboard goes back at once, while the glass still closes. */
     leave: release,

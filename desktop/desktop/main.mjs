@@ -1,6 +1,7 @@
 import {
   app,
   autoUpdater,
+  BaseWindow,
   BrowserWindow,
   dialog,
   globalShortcut,
@@ -1897,7 +1898,9 @@ else
         if (isDockSender) checkDockCall(name, args);
         if (!isMainSender && !isQuickChatSender && !isDictationSender && !isDockSender)
           throw new Error("Unknown window");
-        return voicePage.run(event.sender, name, args, () => answer(args, isMainSender));
+        if (name !== "endLiveVoice") return voicePage.run(event.sender, name, args, () => answer(args, isMainSender));
+        // A dock that stayed in sight for its call may go out of an app's way now.
+        return voicePage.run(event.sender, name, args, () => answer(args, isMainSender)).finally(() => dock?.sync());
       });
     }
     // "Run at startup" names this program by its path: said again on every start, so an app that was
@@ -1911,7 +1914,7 @@ else
     // startup can open the window once the renderer's handlers and the workspace are ready.
     // Over other apps, on systems that let a window choose its place. BOTKINS_DOCK=on shows it anywhere, for a test.
     dock = createDock({
-      electron: { BrowserWindow, screen },
+      electron: { BrowserWindow, BaseWindow, screen },
       name: APP_NAME,
       html,
       preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
@@ -1921,6 +1924,7 @@ else
       ending: () => quitting || updateQuit,
       snapshot: appSnapshot,
       onLive: () => windowPush.visibilityChanged(),
+      calling: () => !!voicePage.page() && voicePage.page() === dock?.window()?.webContents,
       openMain: ({ chat, settings }) => (settings ? host.window.openSettings(settings) : openChatInMainWindow(chat)),
       reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
       log: (line) => console.error(line),

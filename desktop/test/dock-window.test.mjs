@@ -10,12 +10,12 @@ const HOME = { id: 1, workArea: { x: 0, y: 33, width: 1512, height: 889 } };
 const SECOND = { id: 2, workArea: { x: 1512, y: 0, width: 1920, height: 1040 } };
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = false, ready = true } = {}) {
+function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = false, ready = true, speck = false } = {}) {
   let time = 0, id = 0;
   const timers = new Map(), windows = [], sent = [], opened = [], said = [];
   const heard = { live: 0 };
   let setting = { ...defaultDock(), enabled: true, ...dock };
-  const world = { pointer: { x: 0, y: 0 }, displays, ready, ending: false };
+  const world = { pointer: { x: 0, y: 0 }, displays, ready, ending: false, calling: false, specks: [] };
   const screenListeners = new Map();
   class BrowserWindow {
     constructor(options) {
@@ -34,6 +34,7 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     getBounds() { return { ...this.bounds }; }
     setBounds(bounds) { this.bounds = { ...bounds }; }
     showInactive() { this.shown = true; }
+    hide() { this.shown = false; }
     focus() { this.focused = true; this.calls.push("focus"); }
     blur() { this.focused = false; this.calls.push("blur"); }
     isFocused() { return !!this.focused; }
@@ -43,15 +44,35 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     setVisibleOnAllWorkspaces(...args) { this.spaces = args; }
     loadFile(...args) { this.file = args; }
   }
+  /** An ordinary window, which a Mac doesn't show beside an app in full screen. */
+  class BaseWindow {
+    constructor(options) {
+      this.options = options;
+      this.handlers = {};
+      this.seen = true;
+      world.specks.push(this);
+    }
+    on(name, fn) { this.handlers[name] = fn; }
+    setBounds(bounds) { this.bounds = bounds; }
+    showInactive() {}
+    isVisible() { return this.seen; }
+    destroy() { this.gone = true; }
+    setIgnoreMouseEvents() {}
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    /** The system shows another space. */
+    shows(seen) { this.seen = seen; this.handlers[seen ? "show" : "hide"](); }
+  }
   const near = (point) => world.displays.find(({ workArea: a }) => point.x >= a.x && point.x < a.x + a.width) ?? world.displays[0];
   const made = createDock({
-    electron: { BrowserWindow, screen: { getAllDisplays: () => world.displays, getPrimaryDisplay: () => world.displays[0], getDisplayNearestPoint: near, getCursorScreenPoint: () => world.pointer, on: (name, fn) => screenListeners.set(name, fn), removeListener: (name) => screenListeners.delete(name) } },
+    electron: { BrowserWindow, ...(speck && { BaseWindow }), screen: { getAllDisplays: () => world.displays, getPrimaryDisplay: () => world.displays[0], getDisplayNearestPoint: near, getCursorScreenPoint: () => world.pointer, on: (name, fn) => screenListeners.set(name, fn), removeListener: (name) => screenListeners.delete(name) } },
     name: "Botkins", html: "/app/dist/index.html", preload: "/app/preload.cjs", platform,
     setting: () => setting,
     save: save ?? (async (patch) => { setting = dockField(patch, setting); }),
     ready: () => world.ready, ending: () => world.ending,
     snapshot: () => ({ whole: true }),
     onLive: () => heard.live++,
+    calling: () => world.calling,
     openMain: (where) => opened.push(where),
     reducedMotion: () => less,
     log: (line) => said.push(line),
@@ -265,6 +286,53 @@ test("a dock that closes gives the keyboard back, at once and only if it has it"
   t.dock.calls.drag("start", { x: 5, y: 5 });
   t.dock.calls.drag("end");
   assert.equal(t.win.focused, false);
+});
+
+test("a resting dock is out of the way of an app in full screen on a Mac, and an open one or a call is not", () => {
+  const t = lab({ speck: true });
+  t.dock.sync();
+  assert.equal(t.world.specks.length, 0, "not before the dock is there");
+  t.dock.calls.fit(1);
+  const [speck] = t.world.specks;
+  assert.deepEqual([speck.options.focusable, speck.options.width], [false, 2]);
+  // On its way to the screen it is out of sight for a moment. That is no app in full screen.
+  speck.shows(false);
+  assert.equal(t.dock.shown(), true);
+  speck.shows(true);
+  speck.shows(false);
+  assert.equal(t.dock.shown(), false);
+  t.sent.length = 0;
+  t.dock.changed();
+  t.pass(RESTING_MS * 2);
+  assert.deepEqual(t.sent.filter(([channel]) => channel === "changed"), [], "nobody sees it, so it hears nothing");
+  t.sent.length = 0;
+  speck.shows(true);
+  assert.deepEqual([t.dock.shown(), t.sent], [true, [["changed", { whole: true }]]], "back, with what happened meanwhile");
+  // Open, it stays until it is closed.
+  t.dock.calls.open(true);
+  speck.shows(false);
+  assert.equal(t.dock.shown(), true);
+  t.dock.calls.open(false);
+  assert.equal(t.dock.shown(), false);
+  speck.shows(true);
+  // A call stays in sight, also at rest, and goes with its end.
+  t.world.calling = true;
+  speck.shows(false);
+  assert.equal(t.dock.shown(), true);
+  t.world.calling = false;
+  t.dock.sync();
+  assert.equal(t.dock.shown(), false);
+  // Turned off, nothing of it is left.
+  t.set({ enabled: false });
+  t.dock.sync();
+  assert.equal(speck.gone, true);
+  // Beside an app in full screen from the start.
+  const late = lab({ speck: true });
+  late.dock.sync();
+  late.dock.calls.fit(1);
+  late.world.specks[0].seen = false;
+  late.pass(2000);
+  assert.equal(late.dock.shown(), false);
 });
 
 test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {

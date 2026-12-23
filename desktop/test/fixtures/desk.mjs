@@ -13,7 +13,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 /** Another app, in full screen. Answers once the system shows it so. */
 export async function fullScreen(dir) {
   const electron = createRequire(import.meta.url)("electron");
-  const other = spawn(electron, [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(here, "full-screen.cjs"), join(dir, "other")], { stdio: ["pipe", "pipe", "ignore"] });
+  const other = spawn(electron, [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), join(here, "full-screen.cjs"), join(dir, "other")], { stdio: ["ignore", "pipe", "ignore"] });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("The other app never got the whole screen")), 25_000);
     other.stdout.on("data", (chunk) => String(chunk).includes("full") && (clearTimeout(timer), resolve()));
@@ -23,8 +23,8 @@ export async function fullScreen(dir) {
     pid: other.pid,
     async close() {
       const gone = new Promise((resolve) => other.once("exit", resolve));
-      other.stdin.end();
-      await Promise.race([gone, wait(5000).then(() => other.kill())]);
+      other.kill();
+      await Promise.race([gone, wait(5000)]);
     },
   };
 }

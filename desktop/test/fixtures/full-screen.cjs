@@ -1,5 +1,5 @@
 // Another app in full screen, for test/dock-smoke.mjs: `electron test/fixtures/full-screen.cjs <data folder>`.
-// It says "full" once the system has given it the whole screen, and goes when its input closes.
+// It says "full" once the system has given it the whole screen.
 const { app, BrowserWindow } = require("electron");
 app.setPath("userData", process.argv.at(-1));
 app.whenReady().then(() => {
@@ -9,4 +9,3 @@ app.whenReady().then(() => {
   win.loadURL("data:text/html,<title>Another app</title><body style='background:%23204060'>");
   win.once("ready-to-show", () => setTimeout(() => win.setFullScreen(true), 500));
 });
-process.stdin.on("end", () => app.exit()).resume();
