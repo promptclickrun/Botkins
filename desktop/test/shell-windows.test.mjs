@@ -175,6 +175,17 @@ test("the main window is a sandboxed page with the preload, a bridge only for it
   assert.equal(win.visible, true);
 });
 
+test("only a Mac's main window gives up its title bar, and the page is told where the window's buttons lie", () => {
+  const bar = (platform) => {
+    const { windows, made } = setup({ platform });
+    windows.showMain();
+    const { titleBarStyle, titleBarOverlay, trafficLightPosition } = made.windows[0].options;
+    return { titleBarStyle, titleBarOverlay, placed: !!trafficLightPosition };
+  };
+  assert.deepEqual(bar("darwin"), { titleBarStyle: "hidden", titleBarOverlay: true, placed: true });
+  assert.deepEqual(bar("linux"), { titleBarStyle: undefined, titleBarOverlay: undefined, placed: false });
+});
+
 test("a window that opens a window is refused, and WebRTC is limited to the proxy until a live voice asks", () => {
   const { windows, made } = setup();
   windows.showMain();

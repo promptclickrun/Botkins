@@ -23,7 +23,7 @@ use bk_host::{
 };
 use bk_ipc::{Handler, Incoming, Options, Peer, RpcError, reply};
 use bk_proto::session::{ask, call as session, tell};
-use bk_state::Bot;
+use bk_state::{Bot, Chat, Message, Run};
 use bk_upkeep::{
     passes::{Cadence, Ctx, Fut, Pass},
     runner::{ModelAsk, RunOptions},
@@ -254,6 +254,113 @@ fn a_question_still_waiting_is_there_after_a_restart() {
             again.ws.asks.guest_ask(&again.ws, other.as_object().unwrap().clone());
             again.stop().await.unwrap();
             assert!(waiting(&host(dir).ws), "the next save dropped the question");
+        });
+    });
+}
+
+/// A computer that shows notifications, and keeps them.
+#[derive(Default)]
+struct Shows(std::sync::Mutex<Vec<Value>>);
+
+impl bk_core::Host for Shows {
+    fn info(&self) -> Value {
+        json!({"version": "0.0.0", "platform": "darwin"})
+    }
+    fn notify(&self, notification: Value) -> bool {
+        self.0.lock().unwrap().push(notification);
+        true
+    }
+    fn can_notify(&self) -> bool {
+        true
+    }
+}
+
+/// A routine that was at work when Botkins closed, and can't go on, leaves its chat unread until the person has seen it. An
+/// alert comes only where the person has alerts on.
+#[test]
+fn a_routine_that_a_restart_cut_off_is_unread_and_alerts_where_it_may() {
+    alone("a_routine_that_a_restart_cut_off_is_unread_and_alerts_where_it_may", |dir| {
+        runtime().block_on(async {
+            const NAMES: [&str; 4] = ["Loud", "Quiet", "Loud script", "Quiet script"];
+            let first = host(dir);
+            add_bot(&first.ws, "pip");
+            {
+                let mut state = first.ws.write();
+                let then = bk_base::now_ms() - 3 * 60 * 60 * 1000;
+                for (at, name) in NAMES.into_iter().enumerate() {
+                    let (chat, run, schedule) = (format!("c{at}"), format!("r{at}"), format!("s{at}"));
+                    let mut entry = json!({"id": schedule, "name": name, "prompt": "Look at the news.", "routine": true, "enabled": true, "recurring": true,
+                        "cadence": {"kind": "daily", "time": "09:00"}, "nextAt": bk_base::now_ms() + 24 * 60 * 60 * 1000});
+                    if name.starts_with("Quiet") {
+                        entry["notify"] = json!(false);
+                    }
+                    let mut held =
+                        Chat { id: chat.clone(), bot_id: "pip".into(), title: Some(name.into()), time: then, schedules: Some(vec![entry]), ..Chat::default() };
+                    held.messages.push(Message {
+                        role: "user".into(),
+                        text: Some("Look at the news.".into()),
+                        run_id: Some(run.clone()),
+                        time: Some(then),
+                        ..Message::default()
+                    });
+                    state.push_chat(held);
+                    let mut working = Run { id: run, chat_id: chat, title: Some(name.into()), time: then, status: "Working".into(), ..Run::default() };
+                    working.extra.insert("trigger".into(), "scheduled".into());
+                    working.extra.insert("scheduleId".into(), schedule.into());
+                    if name.ends_with("script") {
+                        working.extra.insert("scriptRunning".into(), true.into());
+                    } else {
+                        working.extra.insert("recovery".into(), json!({"seenAt": then}));
+                    }
+                    state.add_run(working);
+                }
+            }
+            first.stop().await.unwrap();
+
+            let started = |shows: &Arc<Shows>| assemble(dir, Setting { host: shows.clone(), ..setting() }).unwrap();
+            let listed = |ws: &Arc<Workspace>| -> Vec<(bool, Value)> {
+                let state = ws.read();
+                let row = |at: usize| state.chat(&format!("c{at}")).unwrap();
+                (0..NAMES.len()).map(|at| (bk_core::rules::is_unread(row(at)), row(at).extra.get("unreadFor").cloned().unwrap_or_default())).collect()
+            };
+            let shows = Arc::new(Shows::default());
+            let again = started(&shows);
+            again.start().await;
+            assert!(soon(|| again.ws.read().runs().iter().all(|run| run.status == "Interrupted")).await);
+            assert_eq!(listed(&again.ws), vec![(true, json!("interrupted")); 4], "every one is unread, with alerts or without");
+            assert!(soon(|| shows.0.lock().unwrap().len() >= 2).await, "{:?}", shows.0);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut told: Vec<(String, String)> =
+                shows.0.lock().unwrap().iter().map(|shown| (shown["title"].as_str().unwrap().to_owned(), shown["body"].as_str().unwrap().to_owned())).collect();
+            told.sort();
+            assert_eq!(
+                told,
+                [
+                    (
+                        "Pip · Loud".to_owned(),
+                        "Interrupted: Botkins was closed for more than two hours during this reply. Send the message again if it is still needed.".to_owned()
+                    ),
+                    ("Pip · Loud script".to_owned(), "Interrupted: Botkins closed while the script ran.".to_owned()),
+                ],
+                "a routine without alerts gives none"
+            );
+            // The person looks at one. A routine's chat can't be marked unread by hand.
+            call(&again.ws, "setChatFlags", vec![json!("c0"), json!({"unread": false})]).await;
+            call(&again.ws, "setChatFlags", vec![json!("c0"), json!({"unread": true})]).await;
+            let seen = [(false, Value::Null), (true, json!("interrupted")), (true, json!("interrupted")), (true, json!("interrupted"))];
+            assert_eq!(listed(&again.ws), seen);
+            again.stop().await.unwrap();
+
+            // The others wait through the next start, which tells nothing twice.
+            let shows = Arc::new(Shows::default());
+            let last = started(&shows);
+            last.start().await;
+            assert_eq!(listed(&last.ws), seen);
+            call(&last.ws, "markChatsRead", vec![json!(["c1", "c2", "c3"])]).await;
+            assert_eq!(listed(&last.ws), vec![(false, Value::Null); 4]);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(shows.0.lock().unwrap().is_empty(), "{:?}", shows.0);
+            last.stop().await.unwrap();
         });
     });
 }

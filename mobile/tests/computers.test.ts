@@ -177,4 +177,7 @@ test("a manual primary wins over a saved profile selection and a profile primary
   assert.equal(startupProfilePairing("removed", c.serverId, local, profile, []), c);
   assert.equal(startupProfilePairing(null, b.serverId, local, profile, [b.serverId]), b);
   assert.equal(startupProfilePairing(null, null, [], profile, []), undefined);
+  // Paired again by its code: the new key is used at the next launch, not the profile's older one.
+  const again = { ...c, deviceId: "d2", secretKey: "new" };
+  assert.equal(startupProfilePairing(null, c.serverId, [...local, again], profile, []), again);
 });

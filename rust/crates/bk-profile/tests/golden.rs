@@ -403,6 +403,35 @@ async fn the_manager_answers_as_the_javascript_does() {
     assert!(steps_run > 200);
 }
 
+/// Here the Rust host does more than the JavaScript one, which writes over a sign-in that a locked keychain or a trial can't open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_does_not_open_is_written_over_only_by_the_next_sign_in() {
+    let golden: Value = serde_json::from_str(include_str!("golden/profile.json")).expect("the golden file");
+    let signs_in = golden
+        .list("scenarios")
+        .iter()
+        .find(|scenario| scenario.yes("protect") && scenario.list("steps").iter().any(|step| step.text("call") == Some("finish")));
+    let world = Arc::new(World { cfg: Mutex::new(signs_in.expect("a scenario").clone()), calls: Mutex::new(Vec::new()) });
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("profile.json");
+    let locked = "{\"protected\":\"locked-with-another-key\"}\n";
+    std::fs::write(&file, locked).expect("a file");
+    let kept = || std::fs::read_to_string(&file).expect("a file");
+    for protect in [true, false] {
+        let manager = open(&world, &file, protect);
+        manager.mark_migration_prompted().expect("noted");
+        manager.note_local_link_setting(false).expect("noted");
+        manager.opt_out().await.expect("noted");
+        assert_eq!(kept(), locked, "with a keychain: {protect}");
+    }
+    let manager = open(&world, &file, true);
+    manager.start(None).await.expect("a sign-in begins");
+    manager.finish().await.expect("signed in");
+    assert!(manager.token().is_some());
+    let saved: Value = serde_json::from_str(&kept()).expect("JSON");
+    assert!(Keys.unwrap(saved.text("protected").expect("wrapped")).is_some(), "the new sign-in is kept");
+}
+
 #[test]
 fn the_public_profile_is_the_javascripts() {
     let golden: Value = serde_json::from_str(include_str!("golden/profile.json")).expect("the golden file");

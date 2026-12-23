@@ -670,8 +670,6 @@ function SurfaceBody({
     }
   }, [surface.pendingRendererCalls, surface.surfaceId, preview]);
 
-  if (surface.deleted) return null;
-
   const handleOpenSpace = (spaceRef: unknown, panelRaw?: unknown) => {
     if (preview) {
       setPreviewNotice("Preview mode: space navigation is disabled.");
@@ -864,6 +862,9 @@ function SurfaceBody({
       }
     }
   }, [dataModel, surface.components]);
+
+  // A card can be deleted while it is on screen, so every hook stays above this return.
+  if (surface.deleted) return null;
 
   const markOptimisticSent = (id: string) => {
     setOptimisticButtons((prev) => ({ ...prev, [id]: "sent" }));

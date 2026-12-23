@@ -10,7 +10,7 @@ use bk_base::{Error, Json, JsonMut, Result, Value, js, json, now_ms, refuse, uui
 use bk_state::{Bot, Chat, Docs, Message, Run, State};
 
 use crate::OWNER;
-pub use crate::people::is_routine_chat;
+pub use crate::people::{is_routine_chat, is_unread, mark_interrupted, mark_read};
 
 /// A chat of two to six bots, a channel about one topic, or a project's own chat, whose members are the
 /// bots the person has picked there. All keep a session for each member.

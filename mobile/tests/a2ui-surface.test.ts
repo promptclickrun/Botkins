@@ -517,15 +517,17 @@ test("a Connect card can be dismissed in every state before connected, then sett
   for (const next of [{}, { status: "waiting" }, { status: "unavailable", closed: "dismissed", note: "Dismissed" }]) assert.deepEqual(buttons(await show(next)), []);
 });
 
-test("an expanded MCP App survives the final reply and shows one safe fallback when offline", async t => {
+test("a full screen MCP App survives the final reply and shows one safe fallback when offline", async t => {
   const calls = makeCalls();
   const card = { id: "map", server: "atlas", tool: "map", title: "Local transit map", summary: "Assistant: ask the reader for a selection." };
   const run = { id: "r1", title: "Transit", time: 10, chatId: "main", status: "Working" as const, mcpApps: [{ ...card, at: 15 }] };
   const reads: unknown[][] = [];
   const imports = {
-    "./A2uiSurface": loadSurface(calls), "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
-    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "react-native-webview": { WebView: "WebView" },
+    "./A2uiSurface": loadSurface(calls), "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": { AppWindow: "Icon", Maximize2: "Icon", X: "Icon" },
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss: () => {} } }, "react-native-webview": { WebView: "WebView" },
     "./GifMedia": { MediaInView: createContext(true) }, "@/ui/frame": { NESTED_FRAME_GUARD: "" },
+    "react-native-teleport": { Portal: "Portal" }, "expo-linear-gradient": { LinearGradient: "LinearGradient" }, "@/ui/LinkHold": {},
+    "@/ui/faceMotion": { FaceCover: ({ children }: { children: ReactNode }) => children, useSeen: () => true },
     "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
     "@/ui": { ...decisionKit(), T: "T", Tap: "Tap", LoadingGrid: "LoadingGrid", MessageHold: "MessageHold", useMessageLink: () => null,
       radius: { sm: 10, lg: 20 }, space: { sm: 8, md: 12 }, useTheme: () => ({ colors: {} }) },
@@ -544,7 +546,7 @@ test("an expanded MCP App survives the final reply and shows one safe fallback w
   const row = (saved: boolean, online = true) => {
     const items = feed.build(saved ? { ...input, runs: { r1: { ...run, status: "Completed", finished: 30 } },
       messages: [...input.messages, { role: "assistant", text: "", time: 29, runId: run.id }] } : { ...input, running: run });
-    return el(apps.McpAppViewport, { visible: true, available: 240, serverId: "a", online },
+    return el(apps.McpAppViewport, { visible: true, available: 240, serverId: "a", stage: "stage", online },
       items.map(item => item.kind === "mcp-app" ? el(McpAppRow, { key: item.key, item, chatId: "main" })
         : item.kind === "message" && item.end && item.message.role === "assistant" ? el(MessageRow, { key: item.key, chatId: "main", bots: new Map(), item }) : null));
   };
@@ -553,18 +555,17 @@ test("an expanded MCP App survives the final reply and shows one safe fallback w
   const tree = screen.root.root;
   const page = tree.findByType("WebView" as never);
   await act(async () => page.props.onMessage({ nativeEvent: { data: JSON.stringify({ jsonrpc: "2.0", method: "ui/notifications/initialized" }) } }));
-  await act(async () => tree.findByProps({ accessibilityLabel: `Expand ${card.title}` }).props.onPress());
+  await act(async () => tree.findByProps({ accessibilityLabel: `Open ${card.title}` }).props.onPress());
   await act(async () => screen.root.update(row(true)));
-  assert.equal(tree.findByType("WebView" as never), page);
+  assert.ok(tree.findByType("WebView" as never) === page);
   assert.equal(page.props.scrollEnabled, true);
-  assert.ok(tree.findByProps({ accessibilityLabel: `Collapse ${card.title}` }));
-  await act(async () => tree.findByProps({ accessibilityLabel: `Collapse ${card.title}` }).props.onPress());
+  await act(async () => tree.findByProps({ accessibilityLabel: `Close ${card.title}` }).props.onPress());
   for (const online of [true, false]) {
     if (!online) await act(async () => screen.root.update(row(true, false)));
-    const text = tree.findAllByType("T" as never).map(n => n.props.children);
+    const text = tree.findAllByType("T" as never).flatMap(n => n.children);
     assert.equal(text.filter(word => word === card.title).length, 1);
     assert.equal(text.includes(card.summary), false);
-    assert.equal(text.includes("Expand"), online);
+    assert.equal(text.includes("Open app"), online);
     assert.equal(tree.findAllByProps({ label: "View unavailable" }).length > 0, !online);
     assert.equal(tree.findAllByType("WebView" as never).length, Number(online));
     for (const width of [280, 310, 580]) assert.deepEqual(await findSpills(screen.root.toJSON(), width), []);

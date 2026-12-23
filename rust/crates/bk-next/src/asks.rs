@@ -1,24 +1,18 @@
 //! What the engine and the model ask of the person, and what plugins say about it.
 //!
-//! Follows `permission`, `askPermission`, `openAsk`, `cancelAsks` and `form` of
+//! Follows `permission`, `askPermission` and `form` of
 //! `providers/opencode/index.mjs`, and `permission`, `permissionReply`, `takeMcpGrant`,
 //! `preToolUse`, `postToolUse` and `hookedTool` of `providers/botkins/default/{index,hooks}.mjs`.
 
-use std::{
-    path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use bk_proto::session::ToolAnswer;
 use serde_json::{Value, json};
-use tokio::{sync::watch, time::Instant};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    Host,
     api::{CALL, segment},
     ask_card::{display_value, hook_ask_card},
     bridge::BridgeCall,
@@ -33,70 +27,12 @@ const MCP_GRANT: Duration = Duration::from_secs(120);
 const MAX_HOOK_REWRITES: u32 = 2;
 const FILE_CHANGES: [&str; 3] = ["edit", "write", "patch"];
 
-/// An engine ask's one decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decision {
-    Allowed,
-    Refused,
-    Cancelled,
-}
+/// A permission or question card is open while this lives: a steer then leaves the running answer alone.
+struct Card<'a>(&'a Session);
 
-/// A permission or form the person is being asked, decided once: by the person's answer, or as
-/// cancelled by a steer that comes first. The first `decide` wins, so the engine's reply always
-/// matches the card's result.
-pub struct Ask {
-    settled: watch::Sender<Option<Decision>>,
-    finished: AtomicBool,
-    finish: tokio::sync::Notify,
-    pub answer: Mutex<Option<Value>>,
-}
-
-impl Ask {
-    fn new() -> Self {
-        Self { settled: watch::channel(None).0, finished: AtomicBool::new(false), finish: tokio::sync::Notify::new(), answer: Mutex::new(None) }
-    }
-
-    pub fn decided(&self) -> Option<Decision> {
-        *self.settled.borrow()
-    }
-
-    /// The decision; a decision made earlier stands.
-    pub fn decide(&self, value: Decision) -> Decision {
-        let mut chosen = value;
-        self.settled.send_if_modified(|held| match held {
-            Some(earlier) => {
-                chosen = *earlier;
-                false
-            }
-            None => {
-                *held = Some(value);
-                true
-            }
-        });
-        chosen
-    }
-
-    pub async fn settled(&self) -> Decision {
-        let mut watcher = self.settled.subscribe();
-        match watcher.wait_for(Option::is_some).await {
-            Ok(held) => (*held).unwrap_or(Decision::Cancelled),
-            Err(_) => Decision::Cancelled,
-        }
-    }
-
-    /// Resolved by its owner once the engine has its reply.
-    pub fn finish(&self) {
-        self.finished.store(true, Ordering::SeqCst);
-        self.finish.notify_waiters();
-    }
-
-    async fn finished(&self) {
-        let waiting = self.finish.notified();
-        tokio::pin!(waiting);
-        waiting.as_mut().enable();
-        if !self.finished.load(Ordering::SeqCst) {
-            let _ = tokio::time::timeout(Duration::from_secs(15), waiting).await;
-        }
+impl Drop for Card<'_> {
+    fn drop(&mut self) {
+        self.0.lock().open_cards -= 1;
     }
 }
 
@@ -105,45 +41,9 @@ fn text_of(value: Option<&Value>) -> Option<String> {
 }
 
 impl Session {
-    /// A request still on its way is voided if a steer has passed since it arrived (`epoch`).
-    fn open_ask(&self, epoch: u64) -> Arc<Ask> {
-        let ask = Arc::new(Ask::new());
-        let mut state = self.lock();
-        if epoch != state.ask_epoch {
-            ask.decide(Decision::Cancelled);
-        } else {
-            state.asks.push(ask.clone());
-        }
-        ask
-    }
-
-    fn close_ask(&self, ask: &Arc<Ask>) {
-        self.lock().asks.retain(|open| !Arc::ptr_eq(open, ask));
-    }
-
-    pub(crate) fn epoch(&self) -> u64 {
-        self.lock().ask_epoch
-    }
-
-    /// A steer: requests still on their way are voided now, and every open engine permission and
-    /// form is decided as cancelled once the answers already given have landed, so an approval that
-    /// came first still wins. Returns when the engine has every reply, so the steer reaches it after them.
-    pub async fn cancel_asks(&self) {
-        let open = {
-            let mut state = self.lock();
-            state.ask_epoch += 1;
-            state.asks.clone()
-        };
-        if open.is_empty() {
-            return;
-        }
-        tokio::task::yield_now().await;
-        for ask in &open {
-            ask.decide(Decision::Cancelled);
-        }
-        for ask in &open {
-            ask.finished().await;
-        }
+    fn card(&self) -> Card<'_> {
+        self.lock().open_cards += 1;
+        Card(self)
     }
 
     async fn reply_permission(&self, request: &Value, decision: &str, message: Option<&str>) {
@@ -196,32 +96,16 @@ impl Session {
         }
     }
 
-    /// Asks the person and replies once, with the ask's one decision: a steer that comes first refuses it.
-    async fn ask_permission(&self, request: &Value, card: Value, epoch: u64) {
-        let ask = self.open_ask(epoch);
-        if ask.decided().is_none() {
-            let turn = self.lock().live.turn.as_ref().map(|turn| (turn.id.clone(), turn.cancel.clone()));
-            let host = self.host().ok();
-            if let (Some((turn, cancel)), Some(host)) = (turn, host) {
-                let answered = async {
-                    let answer = host.workspace.permission(&self.id, &turn, &card, &cancel).await;
-                    ask.decide(match answer {
-                        Ok(answer) if answer.get("allow").and_then(Value::as_bool) == Some(true) => Decision::Allowed,
-                        _ => Decision::Refused,
-                    })
-                };
-                tokio::select! {
-                    _ = answered => {}
-                    _ = ask.settled() => {}
-                }
-            } else {
-                ask.decide(Decision::Refused);
-            }
-        }
-        let decision = ask.decided().unwrap_or(Decision::Refused);
-        self.reply_permission(request, if decision == Decision::Allowed { "once" } else { "reject" }, None).await;
-        ask.finish();
-        self.close_ask(&ask);
+    /// Asks the person, and replies once with what they decided. A steer meanwhile leaves the card open.
+    async fn ask_permission(&self, request: &Value, card: Value) {
+        let _open = self.card();
+        let turn = self.lock().live.turn.as_ref().map(|turn| (turn.id.clone(), turn.cancel.clone()));
+        let answer = match (turn, self.host()) {
+            (Some((turn, cancel)), Ok(host)) => host.workspace.permission(&self.id, &turn, &card, &cancel).await.ok(),
+            _ => None,
+        };
+        let allowed = answer.is_some_and(|answer| answer.get("allow").and_then(Value::as_bool) == Some(true));
+        self.reply_permission(request, if allowed { "once" } else { "reject" }, None).await;
     }
 
     /// One engine permission request, answered through the person, a hook or the session's rules.
@@ -241,10 +125,8 @@ impl Session {
         let native = action == "shell" && self.host().is_ok_and(|host| host.native_admission());
         let guard = native || profile_change || action == "patch" || (action == "edit" && bk_prompt::uses_patch(&model) && !spec.sources_only && !plan);
         if !guard && !hooked {
-            return self.base_permission(request, self.epoch()).await;
+            return self.base_permission(request).await;
         }
-        // Explicit cancellation while the hook runs voids this request.
-        let epoch = self.epoch();
         let effect = self.base_effect(&spec, &action);
         if effect == Effect::Deny {
             return self.reply_permission(&request, "reject", Some("This tool isn't available here.")).await;
@@ -327,12 +209,12 @@ impl Session {
                 return self.reply_permission(&request, "reject", None).await;
             }
             let card = hook_ask_card(&tool, &args, pre.reason.as_deref(), &name);
-            return self.ask_permission(&request, card, epoch).await;
+            return self.ask_permission(&request, card).await;
         }
         if effect == Effect::Allow {
-            return self.reply_permission(&request, if epoch == self.epoch() { "once" } else { "reject" }, None).await;
+            return self.reply_permission(&request, "once", None).await;
         }
-        self.base_permission(request, epoch).await;
+        self.base_permission(request).await;
     }
 
     fn base_effect(&self, spec: &bk_proto::session::Spec, action: &str) -> Effect {
@@ -368,7 +250,7 @@ impl Session {
     }
 
     /// The card for an engine permission request, through the person.
-    async fn base_permission(&self, request: Value, epoch: u64) {
+    async fn base_permission(&self, request: Value) {
         if self.lock().live.turn.is_none() {
             return self.reply_permission(&request, "reject", None).await;
         }
@@ -460,7 +342,7 @@ impl Session {
             "sandboxEscape": action == "external_directory",
             "managed": false,
         });
-        self.ask_permission(&request, card, epoch).await;
+        self.ask_permission(&request, card).await;
     }
 
     /// True when an MCP tool is known to be read-only: `readOnlyHint` and no `destructiveHint`.
@@ -473,122 +355,80 @@ impl Session {
         hinted(request.pointer("/metadata/annotations")) || hinted(request.get("metadata"))
     }
 
-    /// A question from the model: each field is asked in turn, then the answers go back together.
-    /// The form is decided once: answered, or dismissed by a steer or a failed answer, and a
-    /// dismissed form, or an answer the engine wouldn't take, is closed so the engine never waits on it.
+    /// A question from the model: each field is asked in turn, then the answers go back together. A form without
+    /// answers, or an answer the engine wouldn't take, is closed so the engine never waits on it.
     pub async fn form(self: Arc<Self>, form: Value) {
-        let epoch = self.epoch();
-        let ask = self.open_ask(epoch);
-        let Some(server) = self.host().ok().and_then(|host| host.running()) else {
-            ask.finish();
-            return self.close_ask(&ask);
-        };
-        let (Some(session), Some(id)) = (form.get("sessionID").and_then(Value::as_str), form.get("id").and_then(Value::as_str)) else {
-            ask.finish();
-            return self.close_ask(&ask);
-        };
+        let _open = self.card();
+        let Some(server) = self.host().ok().and_then(|host| host.running()) else { return };
+        let (Some(session), Some(id)) = (form.get("sessionID").and_then(Value::as_str), form.get("id").and_then(Value::as_str)) else { return };
         let path = format!("{}/form/{}", session_path(session), segment(id));
         let turn = self.lock().live.turn.as_ref().map(|turn| (turn.id.clone(), turn.cancel.clone()));
-        let host = self.host().ok();
-        if turn.is_none() || host.is_none() {
-            ask.decide(Decision::Cancelled);
-        }
-        // The one decision's engine side, whoever made it: an answer the engine wouldn't take leaves
-        // it waiting, so it is closed like a dismissed form.
-        let closer = {
-            let (ask, server, path) = (ask.clone(), server.clone(), path.clone());
-            tokio::spawn(async move {
-                let decided = ask.settled().await;
-                let taken = if decided == Decision::Allowed {
-                    let answer = ask.answer.lock().ok().and_then(|held| held.clone()).unwrap_or(Value::Null);
-                    server.api.post(&format!("{path}/reply"), Some(&json!({"answer": answer})), None, CALL).await.is_ok()
-                } else {
-                    false
-                };
-                if !taken {
-                    let _ = server.api.delete(&path, None).await;
-                }
-                ask.finish();
-            })
+        let answers = match (turn, self.host()) {
+            (Some((turn, cancel)), Ok(host)) => self.answers_to(&form, &host, &turn, &cancel).await,
+            _ => None,
         };
-        if ask.decided().is_none()
-            && let (Some((turn, cancel)), Some(host)) = (turn, host)
-        {
-            let result: Result<(), ()> = async {
-                let mut answers = json!({});
-                for field in form.get("fields").and_then(Value::as_array).into_iter().flatten() {
-                    if ask.decided().is_some() {
-                        return Ok(());
-                    }
-                    // A steer since the form came in closes it, even between two of its questions.
-                    if epoch != self.epoch() {
-                        ask.decide(Decision::Cancelled);
-                        return Ok(());
-                    }
-                    let key = field.get("key").and_then(Value::as_str).ok_or(())?;
-                    if field.get("hidden").and_then(Value::as_bool) == Some(true) {
-                        if let Some(default) = field.get("default") {
-                            answers[key] = default.clone();
-                        }
-                        continue;
-                    }
-                    let options: Vec<(String, Value)> = field
-                        .get("options")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .map(|option| match option {
-                            Value::String(text) => (text.clone(), option.clone()),
-                            _ => {
-                                let value = option.get("value").cloned().unwrap_or(Value::Null);
-                                let label = option
-                                    .get("label")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned)
-                                    .unwrap_or_else(|| value.as_str().map(str::to_owned).unwrap_or_default());
-                                (label, value)
-                            }
-                        })
-                        .collect();
-                    let said = |name: &str| field.get(name).and_then(Value::as_str).filter(|text| !text.is_empty());
-                    let question = [form.get("title").and_then(Value::as_str).filter(|title| !title.is_empty()), said("title").or(said("label")).or(Some(key))]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(": ");
-                    let request = json!({
-                        "question": question,
-                        "choices": options.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>(),
-                        "allowFreeform": options.is_empty() || field.get("custom").and_then(Value::as_bool) != Some(false),
-                    });
-                    let reply = tokio::select! {
-                        reply = host.workspace.question(&self.id, &turn, &request, &cancel) => reply.map_err(|_| ())?,
-                        _ = ask.settled() => return Ok(()),
-                    };
-                    let said_answer = reply.get("answer").cloned().unwrap_or(Value::Null);
-                    let picked = options.iter().find(|(label, _)| said_answer.as_str() == Some(label.as_str()));
-                    let value = picked.map_or(said_answer.clone(), |(_, value)| value.clone());
-                    let spoken = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-                    answers[key] = match field.get("type").and_then(Value::as_str) {
-                        Some("multiselect") => json!([value]),
-                        Some("boolean") => json!(matches!(spoken.to_ascii_lowercase().as_str(), "y" | "yes" | "true")),
-                        Some("number" | "integer") => spoken.trim().parse::<serde_json::Number>().map_or(Value::Null, Value::Number),
-                        _ => value,
-                    };
-                }
-                if let Ok(mut held) = ask.answer.lock() {
-                    *held = Some(answers);
-                }
-                ask.decide(Decision::Allowed);
-                Ok(())
-            }
-            .await;
-            if result.is_err() {
-                ask.decide(Decision::Cancelled);
-            }
+        let taken = match answers {
+            Some(answers) => server.api.post(&format!("{path}/reply"), Some(&json!({"answer": answers})), None, CALL).await.is_ok(),
+            None => false,
+        };
+        if !taken {
+            let _ = server.api.delete(&path, None).await;
         }
-        let _ = closer.await;
-        self.close_ask(&ask);
+    }
+
+    /// What the person says to each field of a form. Nothing when one of them wasn't answered.
+    async fn answers_to(&self, form: &Value, host: &Host, turn: &str, cancel: &CancellationToken) -> Option<Value> {
+        let mut answers = json!({});
+        for field in form.get("fields").and_then(Value::as_array).into_iter().flatten() {
+            let key = field.get("key").and_then(Value::as_str)?;
+            if field.get("hidden").and_then(Value::as_bool) == Some(true) {
+                if let Some(default) = field.get("default") {
+                    answers[key] = default.clone();
+                }
+                continue;
+            }
+            let options: Vec<(String, Value)> = field
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|option| match option {
+                    Value::String(text) => (text.clone(), option.clone()),
+                    _ => {
+                        let value = option.get("value").cloned().unwrap_or(Value::Null);
+                        let label = option
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| value.as_str().map(str::to_owned).unwrap_or_default());
+                        (label, value)
+                    }
+                })
+                .collect();
+            let said = |name: &str| field.get(name).and_then(Value::as_str).filter(|text| !text.is_empty());
+            let question = [form.get("title").and_then(Value::as_str).filter(|title| !title.is_empty()), said("title").or(said("label")).or(Some(key))]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(": ");
+            let request = json!({
+                "question": question,
+                "choices": options.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>(),
+                "allowFreeform": options.is_empty() || field.get("custom").and_then(Value::as_bool) != Some(false),
+            });
+            let reply = host.workspace.question(&self.id, turn, &request, cancel).await.ok()?;
+            let said_answer = reply.get("answer").cloned().unwrap_or(Value::Null);
+            let picked = options.iter().find(|(label, _)| said_answer.as_str() == Some(label.as_str()));
+            let value = picked.map_or(said_answer.clone(), |(_, value)| value.clone());
+            let spoken = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            answers[key] = match field.get("type").and_then(Value::as_str) {
+                Some("multiselect") => json!([value]),
+                Some("boolean") => json!(matches!(spoken.to_ascii_lowercase().as_str(), "y" | "yes" | "true")),
+                Some("number" | "integer") => spoken.trim().parse::<serde_json::Number>().map_or(Value::Null, Value::Number),
+                _ => value,
+            };
+        }
+        Some(answers)
     }
 
     // ── Plugin hooks ────────────────────────────────────────────────────────────────────────────
@@ -1141,14 +981,6 @@ fn iso_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_first_decision_stands() {
-        let ask = Ask::new();
-        assert_eq!(ask.decide(Decision::Allowed), Decision::Allowed);
-        assert_eq!(ask.decide(Decision::Cancelled), Decision::Allowed);
-        assert_eq!(ask.decided(), Some(Decision::Allowed));
-    }
 
     #[test]
     fn the_time_is_written_the_way_a_date_is() {

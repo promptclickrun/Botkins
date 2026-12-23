@@ -360,7 +360,11 @@ impl Hooks for McpHooks {
         })
     }
 
-    fn view<'a>(&'a self, call: Completed<'a>, uri: &'a str) -> BoxFuture<'a, ()> {
+    fn shows_views(&self, _ws: &Arc<Workspace>, turn: &Arc<Turn>) -> bool {
+        self.views.get().and_then(Weak::upgrade).is_some_and(|views| views.wants_views(&turn.run_id))
+    }
+
+    fn view<'a>(&'a self, call: Completed<'a>, uri: &'a str, show: Option<bool>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let Some(views) = self.views.get().and_then(Weak::upgrade) else { return };
             let turn = call.asked.turn;
@@ -379,6 +383,7 @@ impl Hooks for McpHooks {
                     uri,
                     args: call.args,
                     result: call.result,
+                    show,
                     alive: call.alive,
                 })
                 .await;

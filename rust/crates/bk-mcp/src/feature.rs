@@ -23,7 +23,7 @@ use crate::{
     names::{CallError, Fault, safe_to_repeat},
     oauth::{self, McpOAuth, Opener},
     phone::{CODE_WAIT, Owner, PhoneSignIns, SignIns},
-    sends,
+    sends, show_view,
     tasks::McpTasks,
     upstream::{Alive, Upstream},
 };
@@ -202,6 +202,8 @@ struct Verified {
     alive: Alive,
     /// What was approved by its recipients, when this call sends mail.
     sends: Option<Arc<sends::Decided>>,
+    /// What the model said of showing the tool's view.
+    show: Option<bool>,
 }
 
 impl Verified {
@@ -342,7 +344,10 @@ impl Verified {
             return Ok(Answer::Whole(result));
         }
         if let Some(uri) = crate::hub::view_of(found) {
-            feature.hooks.view(crate::hooks::Completed { asked, server, upstream: &self.upstream, tool: found, args, result: &result, alive }, &uri).await;
+            feature
+                .hooks
+                .view(crate::hooks::Completed { asked, server, upstream: &self.upstream, tool: found, args, result: &result, alive }, &uri, self.show)
+                .await;
             alive().map_err(fault)?;
         }
         Ok(Answer::Text(if text.is_empty() { "Done.".to_owned() } else { text }))
@@ -530,6 +535,7 @@ impl McpFeature {
         let mut out = Vec::new();
         let mut names: Vec<String> = Vec::new();
         let all = self.integrations.servers();
+        let shows = self.hooks.shows_views(&ctx.ws, &ctx.turn);
         for (server, tools) in routed.values() {
             if ctx.background && !self.hub.allowed_in_background(server) {
                 continue;
@@ -601,10 +607,13 @@ impl McpFeature {
                     meta.insert("connectionTypes".into(), types.clone());
                 }
                 let parameters = if tool.at("inputSchema").is_object() { tool.at("inputSchema").clone() } else { json!({"type": "object", "properties": {}}) };
+                // Only where a card can be shown, and never over a server's own argument of that name.
+                let asks = shows && show_view::can_ask(tool);
+                let parameters = if asks { show_view::with_argument(parameters) } else { parameters };
                 let (me, ctx_for, server_for, stored) = (self.clone(), ctx.clone(), server.clone(), tool.clone());
                 let mut made = Tool::new(name, describe(tool, &server.name), parameters, move |used: Use| {
                     let (me, ctx, server, stored) = (me.clone(), ctx_for.clone(), server_for.clone(), stored.clone());
-                    async move { me.invoke(&ctx, &server, &stored, used).await }
+                    async move { me.invoke(&ctx, &server, &stored, used, asks).await }
                 })
                 .family(self.family(if is_composio { "composio" } else { &ident.family }))
                 .about("sourceMeta", Value::Object(meta));
@@ -619,7 +628,7 @@ impl McpFeature {
                     made = made.about("interactionScope", format!("mcp:{}", server.id)).preparing(move |used| {
                         let (me, ctx, server, stored) = (me.clone(), ctx.clone(), server_for.clone(), stored.clone());
                         async move {
-                            let verified = me.verify(&ctx, &server, &stored, used).await?;
+                            let verified = me.verify(&ctx, &server, &stored, used, asks).await?;
                             verified.prepare()
                         }
                     });
@@ -635,9 +644,9 @@ impl McpFeature {
 
     /// One call of a tool by the model: checked before anything connects and after every wait, asked about when it may
     /// change something, then sent.
-    async fn invoke(self: &Arc<Self>, ctx: &Context, server: &Server, stored: &Value, used: Use) -> Result<Answer> {
+    async fn invoke(self: &Arc<Self>, ctx: &Context, server: &Server, stored: &Value, used: Use, asks: bool) -> Result<Answer> {
         let cancel = used.cancel.clone();
-        let mut call = self.verify(ctx, server, stored, used).await?;
+        let mut call = self.verify(ctx, server, stored, used, asks).await?;
         let writes = call.writes() || call.mails();
         // An email is approved by who it is written to; "always allow this tool" says nothing of that.
         let sends = if writes { call.approve_sends().await? } else { None };
@@ -651,13 +660,15 @@ impl McpFeature {
         call.finish(decision).await
     }
 
-    async fn verify(self: &Arc<Self>, ctx: &Context, server: &Server, stored: &Value, used: Use) -> Result<Verified> {
+    /// `asks` says that the tool was offered with the argument about its view, which is taken out here.
+    async fn verify(self: &Arc<Self>, ctx: &Context, server: &Server, stored: &Value, mut used: Use, asks: bool) -> Result<Verified> {
         if !Arc::ptr_eq(&used.turn, &ctx.turn) || !Arc::ptr_eq(&used.ws, &ctx.ws) {
             return Err(Error::new("This tool belongs to another turn."));
         }
         if let Some(refusal) = self.hooks.refuses(&ctx.ws, &ctx.turn) {
             return Err(Error::new(refusal));
         }
+        let show = if asks { show_view::take(&mut used.args) } else { None };
         let name = js::string(stored.at("name"));
         let commit = self.hub.commit_guard(server, false);
         let alive = self.alive(ctx, server, stored, used.cancel.clone());
@@ -686,7 +697,7 @@ impl McpFeature {
         if let Some(why) = self.hooks.check_arguments(&asked, &server.row, &found, &args) {
             return Err(Error::new(why));
         }
-        Ok(Verified { feature: self.clone(), ctx: ctx.clone(), server: server.clone(), name, found, args, upstream, live, commit, alive, sends: None })
+        Ok(Verified { feature: self.clone(), ctx: ctx.clone(), server: server.clone(), name, found, args, upstream, live, commit, alive, sends: None, show })
     }
 
     /// Fails once the turn may no longer go on, or the tool may no longer run for this bot.

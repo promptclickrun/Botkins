@@ -14,7 +14,7 @@ use std::{
 use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::{Marks, OWNER, Workspace};
 use bk_engine::{Beside, TurnEngine};
-use bk_linkextras::Part;
+use bk_linkextras::{ChatRow, ChatRows, Part};
 use bk_state::{Doc, Docs, State};
 use bk_team::views;
 use indexmap::IndexMap;
@@ -127,6 +127,15 @@ fn plain(state: &State, name: &str) -> Value {
     }
 }
 
+/// What of a chat's row is not the chat's own: who was invited, and the owner's sections and pins.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Aside {
+    invited: Vec<Value>,
+    section: Option<Value>,
+    matched: Option<Value>,
+    pins: Option<Value>,
+}
+
 /// What a build is made from.
 pub struct Build<'a> {
     pub ws: &'a Arc<Workspace>,
@@ -163,6 +172,10 @@ pub struct Parts {
     inbox: Inbox,
     chats: HashMap<String, Value>,
     chats_changed: bool,
+    /// The chats whose own row changed since the list was made.
+    touched: HashSet<String>,
+    /// The text of each chat's row in the list, and what went into it beside the chat's own.
+    rows: HashMap<String, (Aside, ChatRow)>,
     turns: Turns,
     /// The chats that had a turn when the turns last did something.
     busy: HashSet<String>,
@@ -195,6 +208,8 @@ impl Parts {
             inbox,
             chats: HashMap::new(),
             chats_changed: false,
+            touched: HashSet::new(),
+            rows: HashMap::new(),
             turns: Turns::default(),
             busy: HashSet::new(),
             beside: HashMap::new(),
@@ -330,6 +345,7 @@ impl Parts {
             let row = chat_summary(chat, &shown, self.inbox.rows(state, chat, &self.turns));
             if self.chats.get(id) != Some(&row) {
                 self.chats.insert(id.clone(), row);
+                self.touched.insert(id.clone());
                 self.chats_changed = true;
             }
         }
@@ -338,6 +354,7 @@ impl Parts {
             let gone: Vec<String> = self.chats.keys().filter(|id| !there.contains(id.as_str())).cloned().collect();
             for id in gone {
                 self.chats.remove(&id);
+                self.rows.remove(&id);
                 self.inbox.forget(&id);
             }
             let order: Vec<Value> = state.chats().iter().map(|chat| chat.id.clone().into()).collect();
@@ -487,9 +504,7 @@ impl Parts {
         if self.chats_changed || side_changed {
             self.chats_changed = false;
             let (sections, of) = views::chat_sections_of(team, OWNER);
-            let chats = self.chats(team, &of);
-            self.put("chats", &chats);
-            self.values.insert("chats".into(), chats);
+            self.build_rows(team, &of);
             let sections = Value::from(sections);
             self.put("chatSections", &sections);
             self.values.insert("chatSections".into(), sections);
@@ -511,21 +526,59 @@ impl Parts {
         }
     }
 
-    /// The rows of all chats, with who was invited and the owner's own sections and pins.
-    fn chats(&self, team: &Value, sections: &Map) -> Value {
+    /// The rows of all chats, with who was invited and the owner's own sections and pins. There can be thousands, and what
+    /// changes is one of them: only a row that something of changed is made again.
+    fn build_rows(&mut self, team: &Value, sections: &Map) {
         let order = self.fields.value("chatOrder").as_array().cloned().unwrap_or_default();
-        let invited = team.at("chats");
-        let rows = order.iter().filter_map(|id| self.chats.get(id.as_str()?)).map(|row| {
-            let mut row = row.clone();
-            let people = invited.list(row.text("id").unwrap_or_default()).to_vec();
-            if !row.truthy("main") && !people.is_empty() {
-                row.put("invited", people);
+        let (invited, pins) = (team.at("chats"), views::message_pins_map_of(team, OWNER));
+        let matches = self.section_matches.clone();
+        let matches = Some(matches.at(OWNER)).filter(|matches| matches.is_object());
+        let touched = std::mem::take(&mut self.touched);
+        let mut before: HashMap<String, Value> = match self.values.get_mut("chats").map(Value::take) {
+            Some(Value::Array(rows)) => rows.into_iter().filter_map(|row| Some((row.text("id")?.to_owned(), row))).collect(),
+            _ => HashMap::new(),
+        };
+        let mut values = Vec::with_capacity(order.len());
+        let mut texts = Vec::with_capacity(order.len());
+        for id in order.iter().filter_map(Value::as_str) {
+            let Some(own) = self.chats.get(id) else { continue };
+            let named = own.text("id").unwrap_or_default();
+            let aside = Aside {
+                invited: if own.truthy("main") { Vec::new() } else { invited.list(named).to_vec() },
+                section: sections.get(named).cloned(),
+                matched: matches.and_then(|matches| matches.get(named)).cloned(),
+                pins: pins.get(named).cloned(),
+            };
+            if !touched.contains(id)
+                && let Some((_, text)) = self.rows.get(id).filter(|(held, _)| *held == aside)
+                && let Some(row) = before.remove(id)
+            {
+                texts.push((id.to_owned(), text.clone()));
+                values.push(row);
+                continue;
             }
-            row
-        });
-        let rows: Vec<Value> = rows.collect();
-        let rows = views::with_chat_sections(&rows, sections, Some(self.section_matches.at(OWNER)).filter(|matches| matches.is_object()));
-        views::with_message_pins(&rows, &views::message_pins_map_of(team, OWNER)).into()
+            let mut row = own.clone();
+            if !aside.invited.is_empty() {
+                row.put("invited", aside.invited.clone());
+            }
+            let row = views::with_message_pins(&views::with_chat_sections(&[row], sections, matches), &pins).pop().unwrap_or_default();
+            let text = ChatRow::of(&row);
+            self.rows.insert(id.to_owned(), (aside, text.clone()));
+            texts.push((id.to_owned(), text));
+            values.push(row);
+        }
+        self.values.insert("chats".into(), Value::Array(values));
+        let Some(rows) = ChatRows::new(texts) else {
+            let all = self.values.at("chats").clone();
+            return self.put("chats", &all);
+        };
+        let whole = rows.whole();
+        if self.held.get("chats").is_some_and(|held| *held.json == *whole) {
+            return;
+        }
+        let version = self.next_version();
+        self.held.insert("chats".into(), Arc::new(Part::of_chats(version, whole, Arc::new(rows))));
+        self.rev += 1;
     }
 
     /// A command line of elsewhere may follow a chat by its own message in it. It is told which

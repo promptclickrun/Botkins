@@ -1,7 +1,9 @@
 // Runs the real `desktop/cli/botkins.mjs` and the Rust `botkins` with the same command lines against the same
 // scripted control socket, and compares standard output, standard error, the exit code and the calls that were made.
 //
-//   node tests/parity.mjs [--bin <botkins>] [--filter <text>] [--list] [--verbose] [--hostile]
+//   node tests/parity.mjs [--bin <botkins>] [--filter <text>] [--part <1/4>] [--list] [--verbose] [--hostile]
+//
+// --part runs one share of the cases, so that a few of these can run side by side.
 //
 // --hostile runs only the Rust program, on a pseudo terminal, with every name and text in the answers ending in characters
 // that move the cursor, change colours and turn text around, and fails for each command that lets one reach the terminal.
@@ -30,6 +32,9 @@ if (!BIN) throw new Error("Give the Rust program: --bin <path to botkins> (or BO
 const cases = [];
 const files = readdirSync(join(here, "parity")).filter((name) => name.endsWith(".mjs")).sort();
 for (const file of files) cases.push(...(await import(pathToFileURL(join(here, "parity", file)))).default);
+const [part, parts] = (value("part") ?? "1/1").split("/").map(Number);
+if (!(part >= 1 && part <= parts)) throw new Error("--part is like 1/4.");
+if (parts > 1) cases.splice(0, cases.length, ...cases.filter((_, at) => at % parts === part - 1));
 if (flag("list")) {
   for (const item of cases) console.log(item.name);
   process.exit(0);

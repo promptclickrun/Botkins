@@ -2,9 +2,7 @@
 // the paired link and goes to a site only after a tap.
 import { Image } from "expo-image";
 import { memo, useContext, useEffect, useMemo, useState } from "react";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
-import { useMotion } from "@/ui/useMotion";
-import { inkRuns } from "./replyStream";
+import { releaseIn } from "../../../../desktop/src/shared/replyPace";
 import { StyleSheet, View } from "react-native";
 import type { LinkPreview } from "@/link/types";
 import { useAppActive } from "@/state/useAppActive";
@@ -15,6 +13,7 @@ import { onComputerChange, useApp } from "@/state/store";
 import { Markdown, type PathLinks, radius, space, T, Tap, useMessageLink, useOnShow, useTheme } from "@/ui";
 import { domain, replyParts, writingMarkdown, type Photo } from "./replyParts";
 import { previewCache } from "./previewCache";
+import type { ReplyInk } from "./replyReveal";
 
 const previews = previewCache<LinkPreview>(url => api.linkPreview(url));
 
@@ -81,32 +80,23 @@ function Mosaic({ photos, fallback, compact }: { photos: Photo[]; fallback?: Pho
   );
 }
 
-// The Link already delivers small batches. Reveal the newest words natively
-// without another clock, extra list updates, or delaying the next packet.
-const previous = FadeIn.duration(120).withInitialValues({ opacity: .78 }).reduceMotion(ReduceMotion.System);
-const arriving = FadeIn.duration(210).withInitialValues({ opacity: .43 }).reduceMotion(ReduceMotion.System);
-function reveal(text: string) {
-  const runs = inkRuns(text, 1);
-  if (runs.length === 1) return text;
-  return <>{runs[0]}<Animated.Text key={"previous" + runs[0].length} entering={previous}>{runs[1]}</Animated.Text><Animated.Text key={"new" + text.length} entering={arriving}>{runs[2]}</Animated.Text></>;
-}
+type AnswerProps = ReplyInk & { text: string; plain: boolean; color?: string; paths?: PathLinks; streaming?: boolean; width?: number; cacheKey?: string; highlight?: boolean; wrapCode?: boolean };
 
-type AnswerProps = { text: string; plain: boolean; color?: string; paths?: PathLinks; streaming?: boolean; width?: number; cacheKey?: string; highlight?: boolean; wrapCode?: boolean };
-
-export const AnswerText = memo(function AnswerText({ text: raw, plain, color, paths, streaming, cacheKey, ...layout }: AnswerProps) {
-  const inView = useContext(MediaInView);
-  const motion = useMotion(!!streaming && inView && !plain);
-  const tail = motion ? reveal : undefined;
+export const AnswerText = memo(function AnswerText({ text: raw, plain, color, paths, streaming, ink, release, cacheKey, ...layout }: AnswerProps) {
   const text = streaming && !plain ? writingMarkdown(raw) : raw;
   const enabled = useApp(state => state.parts.settings?.linkPreviews);
   const { colors } = useTheme();
   const open = useMessageLink();
   const answer = useMemo(() => enabled && !plain ? replyParts(text, streaming) : undefined, [text, streaming, enabled, plain]);
-  if (!answer) return <Markdown {...layout} {...{ text, plain, color, paths, streaming, tail, cacheKey }} />;
+  if (!answer) return <Markdown {...layout} {...{ text, plain, color, paths, streaming, ink, release, cacheKey }} />;
+  let from = 0;
   return (
     <View style={{ gap: space.md }}>
       {answer.parts.map((part, i) => {
-        const props = { ...layout, color, paths, cacheKey: cacheKey && cacheKey + ":part:" + i, streaming: streaming && i === answer.parts.length - 1, tail: i === answer.parts.length - 1 ? tail : undefined };
+        const words = part.kind === "gallery" ? "" : part.text;
+        const start = words ? text.indexOf(words, from) : -1;
+        if (start >= 0) from = start + words.length;
+        const props = { ...layout, color, paths, cacheKey: cacheKey && cacheKey + ":part:" + i, streaming: streaming && i === answer.parts.length - 1, ink, release: start < 0 ? undefined : releaseIn(release, start, from) };
         if (part.kind === "markdown") return <Markdown key={i} text={part.text} {...props} />;
         if (part.kind === "gallery") return <Mosaic key={i} photos={part.photos} />;
         const divider = part.compact && answer.parts[i - 1]?.kind === "place";

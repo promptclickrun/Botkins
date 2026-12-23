@@ -126,7 +126,7 @@ jobs:
       - name: The desktop app itself
         run: |
           (cd desktop && node node_modules/electron/install.js && npm run build)
-          cd rust && xvfb-run -a node --test tests/shell/app.test.mjs
+          cd rust && xvfb-run -a node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
       - name: The same answers on both hosts
         working-directory: rust
         run: |

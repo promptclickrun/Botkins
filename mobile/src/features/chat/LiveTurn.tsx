@@ -17,6 +17,7 @@ import { AnswerText } from "./AnswerText";
 import { bubbleFitsContent, resolveAgentBubble } from "./agentBubble";
 import { FEED } from "./feedModel";
 import { WORK_LINE } from "./fold";
+import { partRelease, useLandedReply, usePacedReply } from "./replyReveal";
 import { type Item, resolveLiveBody } from "./turn";
 
 /** The height of the row under a reply that holds Read aloud (MessageRow). */
@@ -68,10 +69,11 @@ export function TurnText({ chatId, bot, group, bots, item }: Speakers & { item: 
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const links = useMessageLinks(chatId, item.text, showUpdates);
+  const { ink, release } = useLandedReply(chatId, item.key, undefined, item.text);
   if (!showUpdates) return null;
   const speaker = (item.botId ? bots.get(item.botId) : undefined) ?? bot;
   const answer = (text: string, color?: string, key = 0) =>
-    <AnswerText key={key} text={text} plain={!markdown} color={color} paths={links.paths} cacheKey={chatId + ":" + item.key + ":" + key} />;
+    <AnswerText key={key} text={text} ink={ink} release={partRelease(release, item.text, text)} plain={!markdown} color={color} paths={links.paths} cacheKey={chatId + ":" + item.key + ":" + key} />;
   const allVisual = links.parts ? visualMediaFromParts(links.parts) : [];
   return (
     <View style={{ gap: space.sm + 2 }}>
@@ -90,17 +92,24 @@ export function TurnText({ chatId, bot, group, bots, item }: Speakers & { item: 
   );
 }
 
+/** The live words, at the pace they are shown (replyReveal.ts). */
+function LiveText({ chatId, bot, text, plain }: { chatId: string; bot?: Bot; text: string; plain: boolean }) {
+  const paced = usePacedReply(chatId, text);
+  return (
+    <ReplyFrame bot={bot} text={paced.text}>
+      {(color) => <AnswerText {...paced} plain={plain} color={color} streaming />}
+    </ReplyFrame>
+  );
+}
+
 /** The newest part of the turn under way: the reply as it streams in. */
 export function LiveTurn({ chatId, bot, group, bots, item }: Speakers & { item: Extract<Item, { kind: "live" }> }) {
   const speakerId = useApp((state) => state.parts.live?.speakers[chatId]);
   const showUpdates = useChatPrefs((prefs) => prefs.updates);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const speaker = (speakerId ? bots.get(speakerId) : undefined) ?? bot;
-  const streamNode = (text: string) => (
-    <ReplyFrame bot={speaker} text={text}>
-      {(color) => <AnswerText text={text} plain={!markdown} color={color} streaming />}
-    </ReplyFrame>
-  );
+  // A new segment of the turn is a new text, with a pacer of its own.
+  const streamNode = (text: string) => <LiveText key={item.liveFrom ?? 0} chatId={chatId} bot={speaker} text={text} plain={!markdown} />;
   // Only this row needs new words. Markdown reuses completed blocks and formats the growing tail when a chunk arrives.
   const body = useApp((state) => state.texts[chatId]);
   const latestRun = useApp((state) => state.running[chatId]);

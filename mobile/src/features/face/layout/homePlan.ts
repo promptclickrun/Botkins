@@ -76,7 +76,7 @@ function field(ids: string[], perRow: number, room: number, min: number): Line[]
   return rows.map((row) => ({ ids: row, height }));
 }
 
-type HomeFrame = { width: number; height: number; rail: "left" | "right" | null };
+type HomeFrame = { width: number; height: number };
 
 /** Every rectangle it answers with is physical: `x` counts from the left whatever the text's direction. */
 export function homePlan(ids: string[], layout: FaceLayout, window: HomeFrame, typeScale = 1, rtl = false): HomePlan {
@@ -84,7 +84,7 @@ export function homePlan(ids: string[], layout: FaceLayout, window: HomeFrame, t
   // Right-to-left text reads the same arrangement from the other side.
   const flip = <R extends Rect | null>(r: R, width = window.width): R => r && { ...r, x: width - right(r) };
   const mirrored = { ...layout, usable: flip(layout.usable), chat: flip(layout.chat), work: flip(layout.work), fold: flip(layout.fold) };
-  const { areas, menu } = planFor(ids, mirrored, { ...window, rail: window.rail && (window.rail === "left" ? "right" : "left") }, typeScale);
+  const { areas, menu } = planFor(ids, mirrored, window, typeScale);
   return {
     areas: areas.map((part) => ({ ...part, frame: flip(part.frame),
       cells: part.cells.map((cell) => ({ ...cell, paint: flip(cell.paint, part.frame.width), safe: flip(cell.safe, part.frame.width) })) })),
@@ -98,11 +98,9 @@ function planFor(ids: string[], layout: FaceLayout, window: HomeFrame, typeScale
   const menu = { x: usable.x + 6, y: usable.y + 4 };
   if (!hero) return { areas: [], menu };
   const min = Math.round(BAND * Math.min(TYPE_MOST, Math.max(1, typeScale)));
-  // Color runs under the clock and the home indicator. The rail stays the system's.
-  const out: Edges = {
-    top: usable.y, bottom: window.height - bottom(usable),
-    left: window.rail === "left" ? 0 : usable.x, right: window.rail === "right" ? 0 : window.width - right(usable),
-  };
+  // Color runs to the window's edges: under the clock, the home indicator and the Duo's rail. Only paint
+  // does. Faces, names and the Menu button keep to the safe part.
+  const out: Edges = { top: usable.y, bottom: window.height - bottom(usable), left: usable.x, right: window.width - right(usable) };
   const whole = (lines: Line[], safe?: Rect) => ({ areas: [area(usable, out, lines, safe)], menu });
   const pages = kind === "book" || kind === "table" ? [layout.chat, layout.work!].sort((a, b) => a.x - b.x || a.y - b.y) as [Rect, Rect] : null;
   // One bot owns the canvas, with its face and name on one side of a fold.

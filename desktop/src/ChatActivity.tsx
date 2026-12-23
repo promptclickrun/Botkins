@@ -34,7 +34,7 @@ import type { ChatFiles } from "./ChatFileLink";
 import { toolKind } from "../desktop/tool-kind.mjs";
 import "./apps.css";
 import { ConnectCard } from "./ConnectCard";
-import { McpAppCard } from "./McpAppCard";
+import { McpAppCard, QuietApp } from "./McpAppCard";
 import { WidgetPreview } from "./WidgetPreview";
 import { RichText } from "./RichText";
 import { Shimmer } from "./Shimmer";
@@ -1111,19 +1111,49 @@ function HistoryCard({ card, chatId, prefill }: { card: Card; chatId: string; pr
   </>;
 }
 
+/** One MCP App of a turn: a quiet line, or its card. */
+export function RunApp({ run, card, openMcpApp, inlineAppId, showTools = true }: {
+  run: Run;
+  card: NonNullable<Run["mcpApps"]>[number];
+  openMcpApp?: (runId: string, cardId: string) => void;
+  inlineAppId?: string;
+  showTools?: boolean;
+}) {
+  if (card.quiet) return showTools ? (
+    <QuietApp chatId={run.chatId} card={card} open={openMcpApp && (() => openMcpApp(run.id, card.id))} expanded={inlineAppId === card.id} />
+  ) : null;
+  return openMcpApp ? (
+    <div className="frost-launcher">
+      <span>{card.title || card.tool}</span>
+      <button type="button" className="frost-trigger primary" aria-haspopup="dialog" aria-expanded={inlineAppId === card.id}
+        onClick={() => openMcpApp(run.id, card.id)}>Open</button>
+    </div>
+  ) : (
+    <FrostCard title={card.title || card.tool} action="Open">
+      <McpAppCard chatId={run.chatId} card={card} />
+    </FrostCard>
+  );
+}
+
 export function RunCards({
   run,
+  placedApps,
   prefill,
   pickModel,
   spaces,
   openSpace,
   openMcpApp,
   inlineAppId,
+  showTools = true,
   onContextMenu,
 }: {
   run: Run;
+  /** Apps the timeline already drew above something the person said. */
+  placedApps?: ReadonlySet<string>;
   openMcpApp?: (runId: string, cardId: string) => void;
   inlineAppId?: string;
+  /** Settings › Chat › tool calls. A quiet app line is one of them. */
+  showTools?: boolean;
   prefill: (s: string) => void;
   pickModel?: () => void;
   spaces?: Array<{ id: string; name?: string; builtin?: string; mine?: boolean; can?: string | null }>;
@@ -1168,16 +1198,8 @@ export function RunCards({
       {run.connects?.map((card) => (
         <ConnectCard key={card.id} chatId={run.chatId} card={card} />
       ))}
-      {run.mcpApps?.map((card) => openMcpApp ? (
-        <div key={card.id} className="frost-launcher">
-          <span>{card.title || card.tool}</span>
-          <button type="button" className="frost-trigger primary" aria-haspopup="dialog" aria-expanded={inlineAppId === card.id}
-            onClick={() => openMcpApp(run.id, card.id)}>Open</button>
-        </div>
-      ) : (
-        <FrostCard key={card.id} title={card.title || card.tool} action="Open">
-          <McpAppCard chatId={run.chatId} card={card} />
-        </FrostCard>
+      {run.mcpApps?.map((card) => placedApps?.has(card.id) ? null : (
+        <RunApp key={card.id} run={run} card={card} openMcpApp={openMcpApp} inlineAppId={inlineAppId} showTools={showTools} />
       ))}
       {run.a2uiSurfaces?.map((surface) => (
         <A2uiSurface inChat key={surface.surfaceId} chatId={run.chatId} surface={surface} spaces={spaces} openSpace={openSpace} />

@@ -119,19 +119,20 @@ impl ToolSource for InboxTools {
         }
         let (scene, run) = {
             let state = ws.read();
-            let (Some(chat), Some(bot), Some(run)) = (state.chat(&turn.chat_id), state.bot(&turn.speaking()), turn.run(&state, Clone::clone)) else {
+            let (Some(bot), Some(run)) = (state.bot(&turn.speaking()), turn.run(&state, Clone::clone)) else {
                 return Vec::new();
             };
             let origin = bk_teamwork::children::origin_of(&turn.sender, Some(&Value::Object(run.to_map())));
-            let blocked = bot.id != chat.bot_id
-                || !ws.people(&state).is_owner_only(chat)
+            // The chat as the turn has it: in a group it is the chat of the bot that speaks.
+            let blocked = state.chat(&turn.chat_id).is_none()
+                || turn.see(&state, |chat| bot.id != chat.bot_id || !ws.people(&state).is_owner_only(chat))
                 || turn.sender.member().is_some()
                 || turn.child_id.is_some()
                 || (origin.is_some() && !run.extra.truthy("inbox"));
             if blocked {
                 return Vec::new();
             }
-            (Scene { chat: chat.id.clone(), bot: bot.id.clone(), reference: reference_of(&run) }, run)
+            (Scene { chat: turn.chat_id.clone(), bot: bot.id.clone(), reference: reference_of(&run) }, run)
         };
         let mut tools = Vec::new();
         if let Some(reference) = scene.reference.clone() {

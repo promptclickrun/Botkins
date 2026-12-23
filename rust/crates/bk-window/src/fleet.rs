@@ -118,7 +118,8 @@ pub struct RemoteProfile(pub Arc<RemoteHosts>);
 #[async_trait]
 impl Remote for RemoteProfile {
     fn list(&self) -> Vec<String> {
-        self.0.list().iter().filter_map(|host| host.text("id").map(str::to_owned)).collect()
+        // One whose pairing doesn't open now has nothing to bind with.
+        self.0.list().iter().filter(|host| host.text("state") != Some("locked")).filter_map(|host| host.text("id").map(str::to_owned)).collect()
     }
 
     fn profile_descriptor(&self, id: &str) -> Result<HostView> {

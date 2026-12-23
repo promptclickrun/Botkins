@@ -90,7 +90,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     assert.equal(screen.root.root.findAllByType("Markdown").at(-1)?.props.user, true);
     assert.deepEqual(said, ["Run the relay tests.", "Relay suite first.", "Skip the docs."], "the task opens it, then what was said in order");
     assert.ok(screen.root.root.findAllByType("Text").some((node) => text(node) === "Steered"), "a steer says so under the bubble");
-    assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Completed, 1 action, 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
+    assert.ok(screen.root.root.findAll((node) => node.type === "Tap" && /^Completed, 1 event, 47 seconds/.test(node.props.accessibilityLabel ?? "")).length, "finished work is the chat's fold line");
     assert.equal(screen.root.root.findAllByType("Ripple").length, 1, "the turn under way shows Ripple");
     assert.equal(screen.root.root.findByType("Motion").props.active, true);
     // The dots are at the list's end: they move only while it is in view.
