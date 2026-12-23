@@ -99,7 +99,7 @@ async fn deliver(ws: &Arc<Workspace>, desk: &Arc<Desk>, told: Told) {
     match told {
         // A session the link started for a phone says which chat it is for, so its tool calls run there.
         Told::Session(session, about) => {
-            desk.note_session(&session, about.at("chatId"), about.at("author").as_object().cloned()).await;
+            desk.note_session(&session, about.at("chatId"), about.at("author").as_object().cloned(), about.text("delivery")).await;
         }
         // Only this window's own session is shown here and decides its peer-to-peer rule: a phone's
         // session, which the link started, is the phone's to show.
@@ -107,7 +107,7 @@ async fn deliver(ws: &Arc<Workspace>, desk: &Arc<Desk>, told: Told) {
             let own = desk.is_own(&session);
             let shown = match event {
                 Event::Transcript { role, item, text, is_final, started } => {
-                    let said = Said { role: &role, item: item.as_deref(), replace: false, started };
+                    let said = Said { role: &role, item: item.as_deref(), replace: false, started, run_id: None };
                     desk.heard(&session, &text, is_final, said).await;
                     let mut shown = json!({"sessionId": session, "type": "transcript", "role": role, "text": text, "final": is_final});
                     if let Some(item) = item {

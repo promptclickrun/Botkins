@@ -44,6 +44,7 @@ function loadSurface() {
       useWindowDimensions: () => ({ width: currentWindow, height: 844 }),
     },
     "@/state/hooks": {
+      useBotActivity: () => "idle",
       useBots: () => [
         { id: "bot-glory", name: "Glory the Extremely Verbose Coding Partner", role: WORD },
         { id: "bot-bob", name: "Big Bob", role: "Review" },

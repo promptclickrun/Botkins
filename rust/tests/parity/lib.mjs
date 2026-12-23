@@ -105,6 +105,7 @@ async function crash(child) {
  * for each host, which a trial only opens when it is told to.
  */
 async function withExternal(env) {
+  if (WITH_AGENT) env = { BOTKINS_EXTERNAL_PORT: "free", ...env };
   if (env.BOTKINS_EXTERNAL_PORT !== "free") return { env };
   const port = await new Promise((done) => {
     const probe = createServer();
@@ -114,6 +115,24 @@ async function withExternal(env) {
     });
   });
   return { external: port, env: { ...env, BOTKINS_EXTERNAL_PORT: String(port), BOTKINS_EXTERNAL_TRIAL: "1" } };
+}
+
+/**
+ * With BOTKINS_TEST_AGENT=1 every host of a run has an outside agent that was let in and may work with every bot, as an
+ * owner's own computer may have. Nothing else of a scenario changes, so what goes wrong beside an agent shows.
+ */
+const WITH_AGENT = process.env.BOTKINS_TEST_AGENT === "1";
+async function letAgentIn(host) {
+  const { principals } = await host.call("externalAgentsOverview");
+  if (principals.some((one) => one.profile.name === "Neighbour")) return;
+  const all = { mode: "all" };
+  const { code } = await host.call("externalAgentCreateInvitation", [{ roleId: "xt_collaborator", overrides: { bots: { view: all, send: all, receive: all } } }]);
+  const answer = await fetch("http://127.0.0.1:" + host.external + "/v1/enroll", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, profile: { name: "Neighbour" } }),
+  });
+  if (!answer.ok) throw new Error("The outside agent was not let in on the " + host.kind + " host: " + (await answer.text()));
 }
 
 /** A host as a child process: { kind, asked (the environment it was asked for), root, port, url, call(method, args), stop() }. */
@@ -346,6 +365,7 @@ export async function phone(host, device = { name: "Parity phone", platform: "io
  * bots of both hosts are answered by it, each host by one of its own.
  */
 export async function hostFor(host, model) {
+  if (WITH_AGENT && host.external) await letAgentIn(host);
   const { client, parts, until, pairing } = await phone(host);
   const transcript = [];
   const keep = (label, value) => void transcript.push([label, value === undefined ? null : structuredClone(value)]);

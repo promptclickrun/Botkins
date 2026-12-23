@@ -3,11 +3,15 @@
 // against a fake socket and a fake sound module. A transport never logs audio or a token.
 import { type InputMode, MicGate, SPEECH_LEVEL } from "./input";
 import type { LiveStatus } from "../phase";
+import { Floor, isUpdate } from "../../../../link-host/voice-call.mjs";
 
 export type { InputMode } from "./input";
 /** The phases a live call goes through (`starting`, `listening`, `thinking`, `speaking`), then `ended`. */
 export type { LiveStatus } from "../phase";
-export type Line = { id: string; who: "you" | "bot"; text: string; final: boolean };
+export type Line = { id: string; who: "you" | "bot"; text: string; final: boolean; reads?: string };
+
+/** What the app gives the voice to say: the turn whose written reply it is, and whether it still has to be said. */
+export type Telling = { runId?: string; wanted(): boolean };
 
 /** Runs a tool the voice called and answers with what the voice should hear (a string). */
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<string>;
@@ -76,6 +80,8 @@ export interface LiveTransport {
   release(): void;
   /** The working sound plays `ms` now: closes the microphone for its echo, while barge-in remains allowed. */
   holdMic?(ms: number): void;
+  /** Gives the voice something to say once nobody is speaking. False when it wasn't taken. */
+  tell(text: string, about: Telling): Promise<boolean>;
   /** Ends at once. Safe to call more than once. */
   end(): void;
   on<K extends keyof Events>(event: K, listener: (value: Events[K]) => void): () => void;
@@ -152,6 +158,11 @@ export abstract class LiveBase implements LiveTransport {
   /** The loudest the microphone was while it was sent in this push-to-talk turn, and whether this call reports microphone levels at all. */
   private turnPeak = 0;
   private metered = false;
+  /** Holds what the app wants said, on a provider that would say it at once. */
+  private floor = new Floor();
+  private held = false;
+  /** The turn whose written reply the voice is about to read: its next line is that reading. */
+  private readingRun?: string;
 
   constructor(protected readonly runTool: ToolRunner) {}
 
@@ -198,6 +209,9 @@ export abstract class LiveBase implements LiveTransport {
       this.metered = true;
       if (this.gate.open()) this.turnPeak = Math.max(this.turnPeak, sound.mic);
     }
+    if (this.gate.holding !== this.held) this.floor.person((this.held = this.gate.holding));
+    if (sound.out !== undefined) this.floor.voice(sound.out > 0.02 || this.toolsRunning > 0);
+    if (sound.mic !== undefined && sound.mic >= SPEECH_LEVEL && this.gate.open()) this.floor.noise();
     if (sound.out !== undefined && sound.out > 0.02 !== this.botSounding) {
       // Told at once, not paced: the working sound must stop before the voice's first word.
       this.botSounding = sound.out > 0.02;
@@ -232,15 +246,40 @@ export abstract class LiveBase implements LiveTransport {
   /** Adds to a line (`append`) or replaces its text. */
   protected line(id: string, who: Line["who"], text: string, options: { append?: boolean; final?: boolean } = {}) {
     if (this.ended || !id) return;
+    // The app's own words to the voice, written down by a provider as the person's.
+    if (who === "you" && (isUpdate(text) || (!text.trim() && !this.lines.has(id)))) return;
+    if (who === "you") {
+      this.floor.person(!options.final);
+      this.readingRun = undefined;
+    }
     const held = this.lines.get(id);
     if (held?.final && (who === "you" || !options.final)) return;
     const words = options.append && held ? held.text + text : text;
     const next: Line = { id, who, text: options.final && !words.trim() && held ? held.text : words, final: !!options.final };
     if (!next.text.trim() && !held) return;
+    const reads = who === "bot" ? this.readingRun : undefined;
+    if (reads) this.readingRun = undefined;
     this.lines.set(id, next);
     // Only the last lines matter; old ones are forgotten.
     if (this.lines.size > 40) this.lines.delete(this.lines.keys().next().value!);
-    this.emit("line", next);
+    this.emit("line", reads ? { ...next, reads } : next);
+  }
+
+  /** Puts the app's words into the conversation in the provider's own way, for the voice to say at once. */
+  protected put(_text: string): boolean {
+    return false;
+  }
+  /** The voice is about to read the written reply of turn `runId`. */
+  protected reads(runId?: string) {
+    this.readingRun = runId;
+  }
+  tell(text: string, about: Telling): Promise<boolean> {
+    if (this.ended) return Promise.resolve(false);
+    return this.floor.say(() => {
+      if (this.ended || !about.wanted() || !this.put(text)) return false;
+      this.reads(about.runId);
+      return true;
+    });
   }
 
   protected fail(message: string) {
@@ -261,6 +300,7 @@ export abstract class LiveBase implements LiveTransport {
   /** Runs a tool and answers with a string, never throwing. */
   protected async tool(name: string, args: Record<string, unknown>): Promise<{ output: string; error: boolean }> {
     this.toolsRunning += 1;
+    this.floor.voice(true);
     this.setStatusNow("thinking");
     try {
       return { output: await this.runTool(name, args), error: false };
@@ -268,7 +308,10 @@ export abstract class LiveBase implements LiveTransport {
       return { output: error instanceof Error && error.message ? error.message : "That didn't work.", error: true };
     } finally {
       this.toolsRunning -= 1;
-      if (this.toolsRunning === 0) this.setStatus("listening");
+      if (this.toolsRunning === 0) {
+        this.floor.voice(false);
+        this.setStatus("listening");
+      }
     }
   }
   private setStatusNow(status: LiveStatus) {
@@ -283,6 +326,7 @@ export abstract class LiveBase implements LiveTransport {
       if (!line.final) this.line(line.id, line.who, line.text, { final: true });
     }
     this.ended = true;
+    this.floor.end();
     try {
       this.close();
     } catch {

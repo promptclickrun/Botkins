@@ -5,9 +5,13 @@
 import { VoiceTurns } from "./link/voice-history.mjs";
 import { Failure } from "./link/tools.mjs";
 import { ackFirstRule, ASK_BOT_DESCRIPTION, cleanBotVoice, effectiveTts, liveInstructions as sharedLiveInstructions, MAX_AUDIO, MAX_SPEAK } from "./link/voice.mjs";
-import { stripCitationLinks } from "./link/voice-citations.mjs";
+import { askWaitMs, asksOf, BOT_STATUS, CALL_TOOLS, callInstructions, Floor, isUpdate, sentenceEnd, speakable, STOP_BOT, VoiceCall } from "./link/voice-call.mjs";
+import { senderKey } from "./keep-moving.mjs";
+import { turnGrants } from "./team-turn.mjs";
 
-/** The one tool a live voice has. The voice only talks; the bot does the work, as a normal turn in the chat. */
+export { cutForSpeech, speakable, SPOKEN_REPLY } from "./link/voice-call.mjs";
+
+/** How a live voice hands work to the bot: a normal message in the chat. CALL_TOOLS are for the work under way. */
 export const ASK_BOT = {
   name: "ask_bot",
   description: ASK_BOT_DESCRIPTION,
@@ -18,42 +22,11 @@ export const ASK_BOT = {
     additionalProperties: false,
   },
 };
-/** How much of a bot's reply a live voice gets back: about a minute or two of speech. */
-export const SPOKEN_REPLY = 2000;
 const FORMATS = ["wav", "m4a", "mp3", "webm"];
 const NOT_READY = "Voice isn't ready yet. Try again in a moment.";
-// A request waits behind at most this many turns that were already running in the chat.
-const MAX_WAITS = 5;
+/** How often a waiting tool call looks at the chat: a message taken into the turn has no event of its own. */
+const LOOK_MS = 200;
 const LIVE_CONTEXT_WAIT = 2000;
-
-/** Plain text for speaking: Markdown marks, code blocks, citation links and link addresses left out. */
-export function speakable(text) {
-  return stripCitationLinks(
-    String(text ?? "").replace(/```[\s\S]*?```/g, " (The code is in the chat.) "),
-  )
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-    .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "")
-    .replace(/\[\^[^\]]+\]/g, "")
-    .replace(/<?https?:\/\/[^\s>]+>?/g, "a link")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/[*_~>|#]/g, "")
-    .replace(/[ \t]+([,.;:!?])/g, "$1")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s*\n\s*/g, "\n")
-    .trim();
-}
-
-/** Where a sentence ends inside `text`, at or before `max`, else -1. */
-function sentenceEnd(text, max) {
-  let best = -1;
-  const re = /[.!?…。！？](?:["'”’)\]]*)(?=\s|$)|\n/g;
-  for (let m; (m = re.exec(text)) && m.index < max; ) best = m.index + m[0].length;
-  return best;
-}
 
 /** `text` in parts of at most `max` characters, each ending at a sentence end where one is near. */
 export function splitSentences(text, max = MAX_SPEAK) {
@@ -71,20 +44,6 @@ export function splitSentences(text, max = MAX_SPEAK) {
   }
   if (rest) parts.push(rest);
   return parts;
-}
-
-/** The start of `text` up to `max` characters, cut at a sentence end, and said to be cut short. */
-export function cutForSpeech(text, max = SPOKEN_REPLY) {
-  const all = String(text ?? "").trim();
-  if (all.length <= max) return all;
-  const note = " The rest is in the chat.";
-  const room = max - note.length;
-  let cut = sentenceEnd(all, room);
-  if (cut < room / 3) {
-    const space = all.lastIndexOf(" ", room);
-    cut = space > room / 3 ? space : room;
-  }
-  return all.slice(0, cut).trim() + note;
 }
 
 /** What a voice is told about the bot it speaks for. */
@@ -118,16 +77,15 @@ export class VoiceDesk {
    * @param options.dictate    () => void: starts the system's own dictation (macOS only), or undefined.
    * @param options.platform   process.platform, for what this computer can do by itself.
    * @param options.refresh    async () => void, run before the settings are read (the Codex sign-in check).
-   * @param options.say        async (sessionId, text) => boolean: puts words into a live session outside a
-   *                           tool call, for the voice to say (the answer to a request that outlasted its
-   *                           tool call). False when that session can't be told.
+   * @param options.say        async (sessionId, text, { runId }) => boolean: puts words into a live session outside
+   *                           a tool call, for the voice to say (link/voice-call.mjs decides what and when). `runId`
+   *                           is the turn whose written reply they are. False when that session can't be told.
    * @param options.handoffMs  How long a tool call waits on the bot before the voice is told the bot is
-   *                           still at work, and the answer follows by `say`.
+   *                           still at work, and the answer follows by `say`. Its default depends on the provider.
    */
-  constructor({ voice, workspace, liveContext, dictate, platform = process.platform, refresh, say, handoffMs = 45_000, log = () => {} } = {}) {
+  constructor({ voice, workspace, liveContext, dictate, platform = process.platform, refresh, say, handoffMs, log = () => {} } = {}) {
     Object.assign(this, { voiceOf: voice, workspaceOf: workspace, liveContextOf: liveContext, dictate, platform, refresh, say, handoffMs, log });
-    // Live sessions: id → { chatId, own?, turn? }. `turn` is a request to the bot that outlasted its
-    // tool call: { done, reply?, following }.
+    // Live sessions: id → { chatId, own?, author?, delivery?, call }. `call` (link/voice-call.mjs) follows the chat.
     this.sessions = new Map();
     this.waiters = new Map();
   }
@@ -287,18 +245,20 @@ export class VoiceDesk {
       // Only actual conversation messages are carried into voice. Interim updates, secure-input
       // receipts and command/step records stay in the desktop chat, never in provider context.
       const messages = (chat.messages ?? []).filter((message) => message?.answer?.kind !== "secure");
-      const instructions = sharedLiveInstructions({ bot, messages, bots: workspace.state.bots ?? [], notes });
+      const instructions = sharedLiveInstructions({ bot, messages, bots: workspace.state.bots ?? [], notes }) + "\n\n" + callInstructions({ name: bot.name, snapshot: this.snapshot(chat.id), tools: true }).join("\n\n");
+      const tools = [ASK_BOT, ...CALL_TOOLS];
       // `about` reaches the Codex helper, which names the bot to its voice and says whose chat the session is for (noteSession).
-      session = await this.voice.live({ ...(typeof sdp === "string" && sdp && { sdp }), instructions, tools: [ASK_BOT], about: { chatId: chat.id, botId: bot.id, botName: bot.name }, override: cleanBotVoice(bot.voice)?.live });
+      session = await this.voice.live({ ...(typeof sdp === "string" && sdp && { sdp }), instructions, tools, about: { chatId: chat.id, botId: bot.id, botName: bot.name }, override: cleanBotVoice(bot.voice)?.live });
       const entry = this.sessions.get(session.id) ?? {};
-      this.sessions.set(session.id, Object.assign(entry, { chatId: chat.id, own: true }));
+      this.sessions.set(session.id, Object.assign(entry, { chatId: chat.id, own: true, provider: session.provider }));
+      this.follow(session.id, entry);
     } finally {
       this.starting--;
       // Tool calls that came in while it started: their session is known now, or never will be.
       for (const list of this.waiters.values()) for (const resolve of list) resolve();
       this.waiters.clear();
     }
-    return { ...session, tools: [ASK_BOT] };
+    return { ...session, tools: [ASK_BOT, ...CALL_TOOLS] };
   }
 
   /**
@@ -306,7 +266,7 @@ export class VoiceDesk {
    * the link, not here, and its tool calls still arrive on this computer: this is how they find
    * their chat. A chat that isn't one of this workspace's is not taken.
    */
-  noteSession(sessionId, { chatId, author } = {}) {
+  noteSession(sessionId, { chatId, author, delivery } = {}) {
     const id = String(sessionId ?? "");
     if (!id || typeof chatId !== "string" || !this.workspaceOf().state.chats.some((chat) => chat.id === chatId)) return false;
     // One live session per chat: drop any previous session mapped to this chat before recording the new one.
@@ -314,9 +274,11 @@ export class VoiceDesk {
       if (oldId !== id && old.chatId === chatId) this.forget(oldId);
     }
     // The window's own session is one that is being started here, for this chat, right now.
-    this.sessions.set(id, { chatId, author, own: !author && (this.starting ?? 0) > 0 && chatId === this.startingChat });
+    const entry = { chatId, author, delivery, own: !author && (this.starting ?? 0) > 0 && chatId === this.startingChat };
+    this.sessions.set(id, entry);
     // A session that ended without saying so is not kept for ever.
-    for (const old of [...this.sessions.keys()].slice(0, Math.max(0, this.sessions.size - 64))) this.sessions.delete(old);
+    for (const old of [...this.sessions.keys()].slice(0, Math.max(0, this.sessions.size - 64))) this.forget(old);
+    this.follow(id, entry);
     for (const resolve of this.waiters.get(id) ?? []) resolve();
     this.waiters.delete(id);
     return true;
@@ -326,12 +288,17 @@ export class VoiceDesk {
     return this.sessions.get(String(sessionId ?? ""))?.own === true;
   }
   /** Codex and the window send deltas or whole revisions, sometimes interleaved across speakers. */
-  heard(id, text, final, { role = "user", item, replace, started } = {}) {
+  heard(id, text, final, { role = "user", item, replace, started, runId } = {}) {
     const session = this.sessions.get(id);
     if (!session || typeof text !== "string" || typeof final !== "boolean" || !["assistant", "user"].includes(role)) return;
     const ws = this.workspaceOf();
     if (!ws.state.chats.some(chat => chat.id === session.chatId) || (session.author && !ws.inChat(session.chatId, session.author.memberId))) return;
+    // Words the app gave the voice to say are nobody's in the chat, if a provider writes them down as the person's.
+    if (role === "user" && isUpdate(text)) return;
+    this.speaking(session, role, text, final);
     const turns = session.speech ??= new VoiceTurns(id);
+    // The window says which turn's written reply the voice is now reading.
+    if (role === "assistant" && typeof runId === "string" && runId) turns.tell(runId);
     const lane = (session[role] ??= { number: 1, partial: new Map(), finished: new Set() });
     const named = typeof item === "string" && item.length > 0 && item.length <= 128;
     const key = named ? "item-" + item : String(lane.number);
@@ -360,7 +327,7 @@ export class VoiceDesk {
   forget(sessionId) {
     const id = String(sessionId ?? "");
     const session = this.sessions.get(id);
-    session?.offChildren?.();
+    session?.unfollow?.();
     for (const role of ["user", "assistant"]) {
       for (const { text, item } of session?.[role]?.partial.values() ?? []) this.heard(id, text, true, { role, item });
     }
@@ -381,159 +348,117 @@ export class VoiceDesk {
     return known;
   }
 
+  // ── The bot's work during a call (link/voice-call.mjs decides; this reads and acts for it) ──
+
+  /** What this computer knows of the chat now, as a call reads it. Null when the chat is gone, or no longer the caller's. */
+  snapshot(chatId, author) {
+    const ws = this.workspaceOf();
+    const chat = ws.state.chats.find((item) => item.id === chatId);
+    if (!chat || (author && !ws.inChat(chatId, author.memberId))) return null;
+    // A quiet reaction to an emoji is not work the person knows of.
+    const task = typeof ws.shownTurns === "function" ? ws.shownTurns().find(([id]) => id === chatId)?.[1] : ws.active.get(chatId);
+    const runs = (ws.state.runs ?? []).filter((run) => run.chatId === chatId);
+    let requests = [];
+    try {
+      requests = ws.interactions?.snapshot?.() ?? [];
+    } catch {
+      // Nothing is known to wait.
+    }
+    return {
+      busy: !!task,
+      ...(task && { run: task.run ?? runs.find((run) => run.status === "Working"), steerable: !!((task.deliverSteer && !task.modelChanged) || task.computerSteer), intent: ws.turnIntent?.(task) }),
+      runs,
+      messages: chat.messages,
+      from: 0,
+      asks: asksOf(requests, chatId, { member: !!author }),
+      queued: (ws.queues?.get(chatId) ?? []).filter((item) => !item.taskReviewId).map((item) => ({ id: item.id, text: item.text, voiceId: item.voiceId, steerFailed: !item.steer || !!item.steerFailed || (!!task && senderKey(item) !== senderKey(task)) })),
+      todos: chat.todos,
+    };
+  }
+  /** Follows the chat for a session, from its start to its end. The bot's work never depends on it. */
+  follow(id, entry) {
+    if (entry.call) return;
+    const { chatId, author } = entry;
+    const codex = id.startsWith("codex-");
+    const ws = this.workspaceOf();
+    const chat = ws.chat(chatId);
+    const name = ws.state.bots.find((bot) => bot.id === (chat.botId ?? chat.botIds?.[0]))?.name ?? "The bot";
+    // The Codex helper would speak at once. The window holds its own sessions' words itself (src/voice.ts).
+    const floor = codex ? (entry.floor = new Floor()) : null;
+    const say = async (text, { runId } = {}) => {
+      const told = !!(await this.say?.(id, text, { runId }));
+      if (told && codex && runId) (entry.speech ??= new VoiceTurns(id)).tell(runId);
+      return told;
+    };
+    const call = (entry.call = new VoiceCall({
+      name,
+      waitMs: this.handoffMs ?? askWaitMs(codex ? "codex" : entry.provider),
+      read: () => this.snapshot(chatId, author),
+      send: (text, { voiceId }) => this.sendSpoken(entry, text, voiceId),
+      stop: () => {
+        const now = this.workspaceOf();
+        if (author && !turnGrants(now, now.chat(chatId), { author }).can("chats", "control")) throw new Failure("Your team role can't stop it.");
+        return now.stop(chatId);
+      },
+      mine: (message) => message.author?.memberId === author?.memberId,
+      tell: (text, about) => (floor ? floor.say(() => about.wanted() && say(text, about)) : say(text, about)),
+    }));
+    const changed = (event) => {
+      if ((event?.chat?.id ?? event?.chatId) === chatId) call.changed();
+    };
+    ws.events?.on?.("turn", changed);
+    ws.events?.on?.("request", changed);
+    entry.unfollow = () => {
+      ws.events?.off?.("turn", changed);
+      ws.events?.off?.("request", changed);
+      floor?.end();
+      call.end();
+    };
+    call.begin();
+  }
+  /** The person's words, sent as a typed message goes: by the busy setting of the device they speak on, else this computer's. */
+  sendSpoken(entry, text, voiceId) {
+    const ws = this.workspaceOf();
+    const options = { voiceId, ...(entry.author && { author: entry.author }) };
+    const done = ws.submit(entry.chatId, text, { ...options, delivery: entry.delivery ?? "default" });
+    return { ...(typeof done?.then === "function" && { done }), delivery: entry.delivery ?? ws.state.settings?.chatDisplay?.busyDelivery ?? "steer" };
+  }
+  /** Who speaks in a Codex session, from the words as they are written down. */
+  speaking(session, role, text, final) {
+    const { floor } = session;
+    if (!floor) return;
+    if (role === "user") return floor.person(!final);
+    const now = Date.now();
+    const said = (session.saying ??= { at: now, length: 0 });
+    if (!final) {
+      said.length += text.length;
+      return floor.voice(true);
+    }
+    session.saying = null;
+    // The words can be complete before their sound is: speech is about 15 characters a second.
+    floor.voice(false, Math.min(20_000, Math.max(0, Math.max(said.length, text.length) * 65 - (now - said.at))));
+  }
+
   /**
-   * Runs a tool the live voice called. `ask_bot` sends the request to the chat as the person's
-   * message, a normal turn with the chat's own history, tools and approvals, and resolves with
-   * the bot's reply, cut to a length that suits speech.
-   *
-   * A turn can outlast the tool call: the bot stops to ask the person something (an approval, a
-   * question), or simply works for a long time. The voice is not left silent. The tool call then
-   * answers at once with what is going on ("Pip needs your approval before it can go on: …"),
-   * the request is on screen where the person answers it, and when the turn ends the voice is
-   * told the bot's reply (`say`). A voice that can't be told keeps the reply for its next call.
+   * Runs a tool the live voice called. `ask_bot` sends the person's words to the chat as a typed message goes: a
+   * normal turn with the chat's own history, tools and approvals, or into the turn under way. It resolves with the
+   * bot's reply cut to a length that suits speech, or with what became of the words when the reply takes longer.
+   * `bot_status` and `stop_bot` are about the work under way.
    */
   async liveTool(sessionId, name, args) {
     const id = String(sessionId);
     const entry = await this.sessionOf(id);
+    if (entry.author && !this.workspaceOf().inChat(entry.chatId, entry.author.memberId)) throw new Failure("This chat is no longer shared with you.");
+    if (name === BOT_STATUS.name) return entry.call.status();
+    if (name === STOP_BOT.name) return entry.call.stopWork();
     if (name !== ASK_BOT.name) throw new Failure("The voice asked for a tool it doesn't have.");
-    const { chatId } = entry;
-    const workspace = this.workspaceOf();
-    if (entry.author && !workspace.inChat(chatId, entry.author.memberId)) throw new Failure("This chat is no longer shared with you.");
-    const chat = workspace.chat(chatId);
-    const botName = workspace.state.bots.find((bot) => bot.id === (chat.botId ?? chat.botIds?.[0]))?.name ?? "The bot";
-    const correction = String(args?.request ?? args?.message ?? '').trim();
-    const current = workspace.active.get(chatId);
-    if (correction && correction.length <= 4000 && !correction.startsWith("/") && !entry.author && current?.computerSteer) {
-      const voiceId = (entry.speech ??= new VoiceTurns(id)).claim();
-      workspace.submit(chatId, correction, { delivery: "steer", voiceId });
-      await current.steering;
-      return chat.messages.some(m => m.voiceId === voiceId && m.computerSteer && m.steeredRunId === current.run.id)
-        ? "The active computer task received your correction. Wait for the result before describing what changed."
-        : "The chat received your message. Check the screen before continuing.";
-    }
-    // A request from earlier in this session: its reply is waiting to be said, or it is still under way.
-    if (entry.turn) {
-      if (entry.turn.reply !== undefined) {
-        const text = entry.turn.reply;
-        entry.turn = null;
-        return text;
-      }
-      return this.follow(id, entry, botName);
-    }
-    const request = String(args?.request ?? args?.message ?? "").trim().slice(0, 32000);
-    if (!request) return "The request was empty.";
-    const voiceId = (entry.speech ??= new VoiceTurns(id)).claim();
-    let before = 0;
-    let requestRunId;
-    let done;
-    for (let waits = 0; ; waits++) {
-      const running = workspace.active.get(chatId);
-      if (running) {
-        if (waits >= MAX_WAITS) throw new Failure("The bot is still busy. Try again in a moment.");
-        await Promise.resolve(running.done).catch(() => {});
-        continue;
-      }
-      before = chat.messages.length;
-      try {
-        done = Promise.resolve(workspace.send(chatId, request, { voiceId, ...(entry.author && { author: entry.author }) }));
-        const sent = chat.messages.findLast(message => message.voiceId === voiceId);
-        requestRunId = (sent || chat.messages[before])?.runId;
-        break;
-      } catch (error) {
-        // Another message started the chat in between: wait for it, then send.
-        if (workspace.active.has(chatId) && waits < MAX_WAITS) continue;
-        throw error;
-      }
-    }
-    const reply = () => {
-      const run = (workspace.state.runs ?? []).find((r) => r.chatId === chatId && r.id === requestRunId);
-      // A turn that failed or stopped says why, not the update it gave on its way.
-      const said = lastReply(chat.messages.slice(before), requestRunId, { updates: !run || run.status === "Completed" });
-      if (said) return cutForSpeech(speakable(said.text), SPOKEN_REPLY);
-      // No reply: the run says why, when it knows.
-      const why = run && run.status !== "Completed" && run.detail ? cutForSpeech(speakable(run.detail), 300) : "";
-      return why ? botName + " couldn't finish that: " + why : "The bot didn't answer that. Its reply, if any, is in the chat.";
-    };
-    entry.turn = { done: done.then(reply, (error) => botName + " couldn't do that: " + cutForSpeech(speakable(error?.message ?? "something went wrong"), 300)), reply: undefined, following: false };
-    if (requestRunId) this.followChildren(id, entry, chatId, requestRunId, botName);
-    return this.follow(id, entry, botName);
-  }
-  /**
-   * A subagent or a teammate the bot started for this request can finish after the turn, and the bot
-   * then answers in a turn of its own (desktop/child-work.mjs). That answer is for the voice too: it
-   * is said when that turn ends, for as long as the session lasts.
-   */
-  followChildren(id, entry, chatId, requestRunId, botName) {
-    const events = this.workspaceOf().events;
-    if (typeof events?.on !== "function") return;
-    entry.children ??= new Set();
-    entry.children.add(requestRunId);
-    if (entry.offChildren) return;
-    const heard = ({ chat, run } = {}) => {
-      if (this.sessions.get(id) !== entry) return stop();
-      if (chat?.id !== chatId || !run?.childOf || !entry.children.has(run.childOf)) return;
-      // A result that the bot answered with [SILENT], or with nothing to show, is not said.
-      if (run.noOutput || run.silent || run.status !== "Completed") return;
-      const said = lastReply(chat.messages, run.id);
-      if (!said) return;
-      const text = cutForSpeech(speakable(said.text), SPOKEN_REPLY);
-      void Promise.resolve(this.say?.(id, botName + " has more on your earlier request: work it started has finished. Tell the person this, as " + botName + ": " + text)).catch(() => false);
-    };
-    const stop = () => {
-      events.off?.("turn", heard);
-      delete entry.offChildren;
-    };
-    events.on("turn", heard);
-    entry.offChildren = stop;
-  }
-  /** A request for the person that is waiting in a chat right now, or null. */
-  waitingOn(chatId) {
+    const look = setInterval(() => entry.call.changed(), LOOK_MS);
+    look.unref?.();
     try {
-      return (this.workspaceOf().interactions?.snapshot?.() ?? []).find((request) => request.chatId === chatId) ?? null;
-    } catch {
-      return null;
+      return await entry.call.ask(args?.request ?? args?.message, () => ({ voiceId: (entry.speech ??= new VoiceTurns(id)).claim() }));
+    } finally {
+      clearInterval(look);
     }
-  }
-  /** Waits on a request to the bot with the voice: for its reply, or for the moment the voice should say something else. */
-  async follow(id, entry, botName) {
-    const turn = entry.turn;
-    const workspace = this.workspaceOf();
-    let stop = () => {};
-    let timer;
-    // The bot stops for the person: a request that is there already, or the next one in this chat.
-    const asked = new Promise((resolve) => {
-      const there = this.waitingOn(entry.chatId);
-      if (there) return resolve({ request: there });
-      const heard = (request) => request?.chatId === entry.chatId && resolve({ request });
-      workspace.events?.on?.("request", heard);
-      stop = () => workspace.events?.off?.("request", heard);
-    });
-    const long = new Promise((resolve) => (timer = setTimeout(() => resolve({ long: true }), this.handoffMs)));
-    const first = await Promise.race([turn.done.then((text) => ({ text })), asked, long]);
-    stop();
-    clearTimeout(timer);
-    if (first.text !== undefined) {
-      if (entry.turn === turn) entry.turn = null;
-      return first.text;
-    }
-    // The turn goes on without this tool call. When it ends, the voice is told what the bot said.
-    if (!turn.following) {
-      turn.following = true;
-      void turn.done.then(async (text) => {
-        if (entry.turn !== turn || this.sessions.get(id) !== entry) return;
-        const told = await Promise.resolve(this.say?.(id, botName + " has now answered the request from a moment ago. Tell the person this, as " + botName + ": " + text)).catch(() => false);
-        if (entry.turn !== turn) return;
-        // A voice that couldn't be told gets the reply with its next call.
-        if (told) entry.turn = null;
-        else turn.reply = text;
-      });
-    }
-    if (first.request) {
-      const what = cutForSpeech(speakable(first.request.title ?? ""), 200);
-      const lead = first.request.kind === "permission" ? botName + " needs your approval before it can go on" : botName + " has a question for you";
-      return lead + (what ? ": " + what : ".") + " It is on screen in the chat, where you can answer it. I can't answer it for you. I will tell you what " + botName + " says once you have.";
-    }
-    return botName + " is still working on it. I will tell you when it is done.";
   }
 
   endLive(sessionId) {
@@ -545,17 +470,6 @@ export class VoiceDesk {
   close() {
     for (const id of [...this.sessions.keys()]) this.endLive(id);
   }
-}
-
-/**
- * The bot's reply to a request, among `messages`: its last final message in the request's run. A
- * harness that left the reply marked as an update (no final message came after it) still has it
- * said: the last thing the bot wrote in that run, rather than nothing.
- */
-export function lastReply(messages, runId, { updates = true } = {}) {
-  // A voice's own transcript line has no run: it is never taken for the bot's written reply.
-  const ofRun = (m) => m.role === "assistant" && typeof m.text === "string" && m.text.trim() && (runId ? m.runId === runId : !m.voiceId);
-  return messages.findLast((m) => ofRun(m) && !m.interim) ?? (updates ? messages.findLast(ofRun) : null) ?? null;
 }
 
 /** The settings' shape before the link is made, so the page always has something to draw. */

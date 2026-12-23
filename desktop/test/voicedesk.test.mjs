@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { ASK_BOT, VoiceDesk, cutForSpeech, liveInstructions, speakable, splitSentences } from "../desktop/voicedesk.mjs";
+import { CALL_TOOLS } from "../desktop/link/voice-call.mjs";
 import { CodexVoice } from "../desktop/codexvoice.mjs";
 import { Voice, effectiveLive as linkLive, effectiveTts as linkTts, wavFromPcm } from "../desktop/link/voice.mjs";
 import { botVoiceSummary, effectiveLive, effectiveTts, withProvider } from "../src/botVoice.ts";
@@ -59,16 +60,24 @@ function fakeWorkspace({ reply = "Sure. **Done** with `code`.", messages = [], l
   const ws = {
     sent: [],
     active: new Map(),
-    state: { bots: [{ id: "bot-1", name: "Pip", role: "Keeps the garden notes.", ...(voice && { voice }) }, { id: "bot-2", name: "Nova", role: "Edits." }], chats: [chat] },
+    state: { bots: [{ id: "bot-1", name: "Pip", role: "Keeps the garden notes.", ...(voice && { voice }) }, { id: "bot-2", name: "Nova", role: "Edits." }], chats: [chat], runs: [] },
     chat: (id) => {
-      if (id !== chat.id) throw new Error("Unknown chat");
-      return chat;
+      const found = ws.state.chats.find((item) => item.id === id);
+      if (!found) throw new Error("Unknown chat");
+      return found;
     },
-    async send(chatId, text) {
-      if (ws.active.has(chatId)) throw new Error("Chat unavailable or already working");
+    queues: new Map(),
+    submit(chatId, text, { voiceId } = {}) {
+      if (ws.active.has(chatId)) {
+        ws.queues.set(chatId, [...(ws.queues.get(chatId) ?? []), { id: "q-" + text, text, voiceId }]);
+        return null;
+      }
       ws.sent.push(text);
-      chat.messages.push({ role: "user", text });
-      chat.messages.push({ role: "assistant", text: typeof reply === "function" ? reply(text) : reply });
+      const runId = "run-" + ws.sent.length;
+      ws.state.runs.unshift({ id: runId, chatId, status: "Completed" });
+      chat.messages.push({ role: "user", text, voiceId, runId });
+      chat.messages.push({ role: "assistant", text: typeof reply === "function" ? reply(text) : reply, runId });
+      return Promise.resolve();
     },
   };
   if (liveContext) ws.liveContext = liveContext;
@@ -213,15 +222,16 @@ test("splitSentences and cutForSpeech cut at sentence ends", () => {
 
 const ACK_FIRST = /first say one short sentence out loud that you're on it and who or what you're asking.*and only then call the tool\. Never call a tool silently\./;
 
-test("startLive gives the voice the bot's name and role and the one ask_bot tool", async () => {
+test("startLive gives the voice the bot's name and role, ask_bot, and the tools for the work under way", async () => {
   const voice = fakeVoice();
   const desk = new VoiceDesk({ voice: () => voice, workspace: fakeWorkspace });
   const session = await desk.startLive("chat-1", { sdp: "v=0 offer" });
   assert.equal(session.id, "live-1");
-  assert.deepEqual(session.tools, [ASK_BOT]);
+  assert.deepEqual(session.tools, [ASK_BOT, ...CALL_TOOLS]);
   const [, args] = voice.calls.find((c) => c[0] === "live");
   assert.equal(args.sdp, "v=0 offer");
-  assert.deepEqual(args.tools, [ASK_BOT]);
+  assert.deepEqual(args.tools, [ASK_BOT, ...CALL_TOOLS]);
+  assert.match(args.instructions, /Hanging up doesn't stop it/);
   assert.match(args.instructions, /voice of Pip/);
   assert.match(args.instructions, /garden notes/);
   assert.match(args.instructions, /ask_bot/);
@@ -305,18 +315,14 @@ test("liveTool runs ask_bot as a normal turn and answers with the reply, ready t
   await assert.rejects(desk.liveTool(id, "rm_rf", {}), /tool it doesn't have/);
 });
 
-test("liveTool waits for a turn already running in the chat", async () => {
+test("liveTool says a request waits behind the turn already running, and doesn't hold the voice for it", async () => {
   const ws = fakeWorkspace({ reply: "Later answer." });
-  let finish;
-  ws.active.set("chat-1", { done: new Promise((resolve) => (finish = resolve)) });
+  ws.active.set("chat-1", { run: { id: "run-0", status: "Working" } });
   const desk = new VoiceDesk({ voice: fakeVoice, workspace: () => ws });
   const { id } = await desk.startLive("chat-1");
-  const pending = desk.liveTool(id, "ask_bot", { request: "next" });
-  await new Promise((r) => setTimeout(r, 20));
+  assert.match(await desk.liveTool(id, "ask_bot", { request: "next" }), /^That waits its turn: Pip gets to it when the work under way is done\./);
   assert.deepEqual(ws.sent, []);
-  ws.active.delete("chat-1");
-  finish();
-  assert.equal(await pending, "Later answer.");
+  assert.equal(ws.queues.get("chat-1").length, 1);
 });
 
 test("a tool call that arrives just before startLive returns waits for the session", async () => {
@@ -595,12 +601,16 @@ function slowWorkspace() {
       if (id !== chat.id) throw new Error("Unknown chat");
       return chat;
     },
-    send(chatId, text) {
-      if (ws.active.has(chatId)) throw new Error("Chat unavailable or already working");
+    queues: new Map(),
+    submit(chatId, text, { voiceId } = {}) {
+      if (ws.active.has(chatId)) {
+        ws.queues.set(chatId, [...(ws.queues.get(chatId) ?? []), { id: "q-" + text, text, voiceId }]);
+        return null;
+      }
       ws.sent.push(text);
       const run = { id: "run-" + ws.sent.length, chatId, status: "Working", detail: "" };
       ws.state.runs.unshift(run);
-      chat.messages.push({ role: "user", text, runId: run.id });
+      chat.messages.push({ role: "user", text, runId: run.id, voiceId });
       let finish;
       const done = new Promise((resolve) => (finish = resolve));
       ws.active.set(chatId, { done });
@@ -617,6 +627,7 @@ function slowWorkspace() {
           if (reply) chat.messages.push({ role: "assistant", text: reply, runId: run.id });
           Object.assign(run, detail ? { status: "Needs you", detail } : { status: "Completed" });
           ws.active.delete(chatId);
+          ws.events.emit("turn", { chat, run });
           finish();
         },
       });
@@ -651,21 +662,23 @@ test("when the bot stops for an approval the voice says so at once, and is told 
   assert.equal(said[0][0], "s1");
   assert.match(said[0][1], /Pip has now answered.*Tell the person this, as Pip: Sent\. Three people got it\./);
   assert.deepEqual(ws.sent, ["Send the notes to the team."], "one turn in the chat, not two");
-  assert.equal(desk.sessions.get("s1").turn, null);
 });
 
 test("a question from the bot is said as a question, and one that is already waiting is noticed", async () => {
-  const { turns, waiting, desk } = handoff();
+  const { ws, turns, waiting, desk } = handoff();
   const call = desk.liveTool("s1", "ask_bot", { request: "Book the room." });
   await tick2();
   turns[0].ask({ kind: "question", title: "Which day?" });
   assert.match(await call, /^Pip has a question for you: Which day\? It is on screen/);
-  // The voice asks again while the question still waits: no second turn, the same word.
+  // The voice asks how it goes while the question still waits: no second turn, the same word.
   assert.equal(waiting.length, 1);
-  assert.match(await desk.liveTool("s1", "ask_bot", { request: "Did it book?" }), /^Pip has a question for you: Which day\?/);
+  assert.match(await desk.liveTool("s1", "ask_bot", { request: "Is it done?" }), /Pip has a question for you: Which day\?/);
+  assert.match(await desk.liveTool("s1", "bot_status", {}), /Pip has a question for you: Which day\?/);
+  assert.deepEqual(ws.sent, ["Book the room."]);
+  assert.equal(ws.queues.size, 0);
 });
 
-test("while a handed-over request is still under way, the voice's next call waits for it and never starts a second turn", async () => {
+test("asking how a handed-over request went brings its answer and never starts a second turn", async () => {
   const { ws, turns, said, desk } = handoff();
   const first = desk.liveTool("s1", "ask_bot", { request: "Tidy the notes." });
   await tick2();
@@ -677,7 +690,8 @@ test("while a handed-over request is still under way, the voice's next call wait
   await tick2();
   assert.deepEqual(ws.sent, ["Tidy the notes."]);
   // Either the voice was told as the turn ended, or this call brought the reply: never both lost.
-  assert.ok(again === "All tidy." || said.some(([, text]) => text.includes("All tidy.")), again + " / " + JSON.stringify(said));
+  assert.match(again, /All tidy\./);
+  assert.ok(said.length <= 1, JSON.stringify(said));
 });
 
 test("a voice that can't be told later gets the bot's answer with its next call", async () => {
@@ -689,7 +703,7 @@ test("a voice that can't be told later gets the bot's answer with its next call"
   turns[0].end({ reply: "All tidy." });
   await tick2();
   assert.equal(said.length, 1, "it was tried");
-  assert.equal(await desk.liveTool("s1", "ask_bot", { request: "Is it done?" }), "All tidy.");
+  assert.match(await desk.liveTool("s1", "ask_bot", { request: "Is it done?" }), /^Pip has now answered the request from a moment ago\. Tell the person this, as Pip: All tidy\.$/);
   assert.deepEqual(ws.sent, ["Tidy the notes."], "the question about it started no turn");
   // After that, a new request is a new turn again.
   const next = desk.liveTool("s1", "ask_bot", { request: "And the weeds?" });

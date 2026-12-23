@@ -17,8 +17,10 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, time::now_ms};
+use futures_util::{StreamExt, stream};
 use parking_lot::Mutex;
 use regex::Regex;
+use tokio::sync::OnceCell;
 
 use crate::{
     access::{AccessInput, Internals, Selected, Verify, cli_access, is_access_shim},
@@ -96,6 +98,14 @@ struct Last {
     result: Arc<Scan>,
     stamp: String,
     until: i64,
+    /// Every copy was looked at, not only as many as it took to know which to run.
+    whole: bool,
+}
+
+/// A look by `locate` that is under way. Callers with the same choice wait for this one.
+struct Look {
+    choice: Option<String>,
+    answer: OnceCell<Result<Arc<Scan>>>,
 }
 
 /// Picks among the copies that are ready.
@@ -207,6 +217,7 @@ pub async fn probe(
     };
     if command == "codex" {
         let rpc = Rpc::spawn(file, &["app-server".to_owned()], env, Some(home), false)?;
+        let _ended = EndOnDrop(rpc.clone());
         let info = rpc
             .request(
                 "initialize",
@@ -245,11 +256,22 @@ pub async fn probe(
     Ok(Probed { broken: false, compatible: help.code == Some(0) && compatible, version })
 }
 
+/// Ends the program when its probe is given up on half way, as a copy checked ahead of its turn is
+/// once an earlier one works.
+struct EndOnDrop(Arc<Rpc>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        self.0.kill_now();
+    }
+}
+
 /// Finds and checks the command-line tool of one provider.
 pub struct ProviderCli {
     options: CliOptions,
     preference: Option<PathBuf>,
     last: Mutex<Option<Last>>,
+    locating: Mutex<Option<Arc<Look>>>,
     gate: tokio::sync::Mutex<()>,
     changing: AtomicBool,
 }
@@ -262,7 +284,8 @@ fn setting(env: &std::collections::BTreeMap<String, String>, name: &str) -> Opti
 impl ProviderCli {
     pub fn new(options: CliOptions) -> Arc<Self> {
         let preference = options.data_dir.as_ref().map(|dir| dir.join("cli-path.json"));
-        Arc::new(Self { options, preference, last: Mutex::new(None), gate: tokio::sync::Mutex::new(()), changing: AtomicBool::new(false) })
+        let (last, locating, gate) = Default::default();
+        Arc::new(Self { options, preference, last, locating, gate, changing: AtomicBool::new(false) })
     }
 
     pub fn command(&self) -> &str {
@@ -403,8 +426,15 @@ impl ProviderCli {
         entry
     }
 
-    /// Every copy there is, tried in the order they were found.
-    async fn discover(&self, choice: Option<&str>, fresh: bool) -> Result<Scan> {
+    /// Whether a turn needs every copy looked at: only when a `prefer` rule picks among them all.
+    fn prefers_among_all(&self, choice: Option<&str>) -> bool {
+        choice.is_none() && self.options.prefer.is_some()
+    }
+
+    /// The copies there are, tried in the order they were found, and the one Botkins uses. With `first`,
+    /// only as many are checked as it takes to know that one: a turn waits for this, and a stale copy
+    /// elsewhere can take seconds to not answer.
+    async fn discover(&self, choice: Option<&str>, fresh: bool, first: bool) -> Result<Scan> {
         let machine = &self.options.machine;
         let command = &self.options.command;
         let platform = machine.platform.as_str();
@@ -465,22 +495,36 @@ impl ProviderCli {
                 }
             }
         }
-        // Search roots are bounded. A batch of broken installs must not hide the first usable
-        // command farther down the search path.
         let found: Vec<Candidate> = unique.into_iter().map(|(_, entry)| entry).collect();
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut next = 0;
-        while next < found.len() {
-            let batch: Vec<Candidate> = found[next..(next + 12).min(found.len())].to_vec();
-            next += batch.len();
-            let tried = self.inspect_all(batch, &search).await;
-            candidates.extend(tried);
-            if candidates.iter().any(|item| item.state == "ready") {
-                break;
+        if first && !self.prefers_among_all(choice) {
+            // Three at a time, and answered in order, so the copy is the one a whole scan would choose.
+            let wanted = found.into_iter().filter(|item| choice.is_none_or(|choice| item.path == choice));
+            let checks: Vec<_> = wanted.map(|item| self.inspect(item, &search)).collect();
+            let mut checks = stream::iter(checks).buffered(3);
+            while let Some(candidate) = checks.next().await {
+                let ready = candidate.state == "ready";
+                candidates.push(candidate);
+                if ready {
+                    break;
+                }
             }
-        }
-        if let Some(fallback) = found.get(next..).and_then(|rest| rest.iter().find(|item| Some(item.path.as_str()) == bundled.as_deref())) {
-            candidates.push(self.inspect(fallback.clone(), &search).await);
+        } else {
+            // Search roots are bounded. A batch of broken installs must not hide the first usable
+            // command farther down the search path.
+            let mut next = 0;
+            while next < found.len() {
+                let batch: Vec<Candidate> = found[next..(next + 12).min(found.len())].to_vec();
+                next += batch.len();
+                let tried = self.inspect_all(batch, &search).await;
+                candidates.extend(tried);
+                if candidates.iter().any(|item| item.state == "ready") {
+                    break;
+                }
+            }
+            if let Some(fallback) = found.get(next..).and_then(|rest| rest.iter().find(|item| Some(item.path.as_str()) == bundled.as_deref())) {
+                candidates.push(self.inspect(fallback.clone(), &search).await);
+            }
         }
         let ready: Vec<Candidate> = candidates.iter().filter(|item| item.state == "ready").cloned().collect();
         let selected = match choice {
@@ -518,42 +562,71 @@ impl ProviderCli {
         let choice = self.choice()?;
         if !fresh {
             let _turn = self.gate.lock().await;
-            if let Some(kept) = self.kept(&choice) {
+            if let Some(kept) = self.kept(&choice, true) {
                 return Ok(kept);
             }
-            let result = Arc::new(self.discover(choice.as_deref(), false).await?);
-            self.remember(choice, result.clone());
+            let result = Arc::new(self.discover(choice.as_deref(), false, false).await?);
+            self.remember(choice, result.clone(), true);
             return Ok(result);
         }
-        let result = Arc::new(self.discover(choice.as_deref(), true).await?);
-        self.remember(choice, result.clone());
+        let result = Arc::new(self.discover(choice.as_deref(), true, false).await?);
+        self.remember(choice, result.clone(), true);
         Ok(result)
     }
 
-    fn kept(&self, choice: &Option<String>) -> Option<Arc<Scan>> {
+    /// The last answer, while it is recent and the copy it names is unchanged. With `whole`, only one
+    /// that lists every copy.
+    fn kept(&self, choice: &Option<String>, whole: bool) -> Option<Arc<Scan>> {
         let last = self.last.lock();
-        let last = last.as_ref()?;
+        let last = last.as_ref().filter(|last| last.whole || !whole)?;
         (last.choice == *choice && last.result.selected.is_some() && last.until > now_ms() && stamp(&last.result) == last.stamp).then(|| last.result.clone())
     }
 
-    fn remember(&self, choice: Option<String>, result: Arc<Scan>) {
+    fn remember(&self, choice: Option<String>, result: Arc<Scan>, whole: bool) {
         let stamp = stamp(&result);
-        *self.last.lock() = Some(Last { choice, result, stamp, until: now_ms() + SCAN_FRESH_MS });
+        *self.last.lock() = Some(Last { choice, result, stamp, until: now_ms() + SCAN_FRESH_MS, whole });
     }
 
-    /// What the last scan found, without looking again.
-    pub fn last(&self) -> Option<Arc<Scan>> {
-        self.last.lock().as_ref().map(|last| last.result.clone())
+    /// The copy the last look chose, without looking again. The list that look made may be a short one,
+    /// so it is not given out.
+    pub fn selected(&self) -> Option<Candidate> {
+        self.last.lock().as_ref().and_then(|last| last.result.selected.clone())
     }
 
     /// The path of the command to run, or none when it isn't installed. A command that is there
-    /// but doesn't work is an error saying why.
+    /// but doesn't work is an error saying why. It never waits for a whole scan, not even one under way.
     pub async fn locate(&self) -> Result<Option<String>> {
-        let result = self.scan(false).await?;
+        let choice = self.choice()?;
+        let result = match self.kept(&choice, false) {
+            Some(kept) => kept,
+            None => self.look(choice).await?,
+        };
         if result.selected.is_none() && result.state != "missing" {
             return Err(Error::new(result.candidates.first().and_then(|first| first.message.clone()).unwrap_or_default()));
         }
         Ok(result.selected.as_ref().map(|selected| selected.path.clone()))
+    }
+
+    /// Looks for the copy to run, or joins the look under way for the same choice. The answer is kept
+    /// unless a copy was saved, or a look for another choice began, while it ran.
+    async fn look(&self, choice: Option<String>) -> Result<Arc<Scan>> {
+        let look = {
+            let mut locating = self.locating.lock();
+            match locating.as_ref().filter(|look| look.choice == choice) {
+                Some(look) => look.clone(),
+                None => locating.insert(Arc::new(Look { choice: choice.clone(), answer: OnceCell::new() })).clone(),
+            }
+        };
+        let answer = look.answer.get_or_init(|| async { self.discover(choice.as_deref(), false, true).await.map(Arc::new) }).await.clone();
+        let mut locating = self.locating.lock();
+        if locating.as_ref().is_some_and(|current| Arc::ptr_eq(current, &look)) {
+            if let Ok(result) = &answer {
+                let whole = self.prefers_among_all(choice.as_deref());
+                self.remember(choice, result.clone(), whole);
+            }
+            *locating = None;
+        }
+        answer
     }
 
     /// Refuses when the command is installed already (nothing is installed twice) or can't be told apart.
@@ -580,7 +653,7 @@ impl ProviderCli {
         if let Some(path) = path {
             validate_path(path)?;
         }
-        let result = Arc::new(self.discover(path, true).await?);
+        let result = Arc::new(self.discover(path, true, false).await?);
         if path.is_some() && result.selected.is_none() {
             return Err(Error::new(result.candidates.first().and_then(|first| first.message.clone()).unwrap_or_default()));
         }
@@ -589,7 +662,9 @@ impl ProviderCli {
             private_dir(dir).map_err(|error| Error::new(error.to_string()))?;
         }
         write_atomic(preference, json!({ "path": path }).to_string().as_bytes())?;
-        self.remember(path.map(str::to_owned), result.clone());
+        // A look still under way was for the choice before this one: its answer is not kept.
+        *self.locating.lock() = None;
+        self.remember(path.map(str::to_owned), result.clone(), true);
         Ok(result)
     }
 
@@ -599,8 +674,7 @@ impl ProviderCli {
         for (name, value) in self.options.held.all() {
             env.entry(name).or_insert(value);
         }
-        let selected = self.last().and_then(|last| last.selected.clone());
-        if let Some(selected) = &selected {
+        if let Some(selected) = self.selected() {
             if selected.bundled {
                 env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
                 env.insert("OPENCODE_DISABLE_AUTOUPDATE".into(), "1".into());

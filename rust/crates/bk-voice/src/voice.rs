@@ -47,6 +47,8 @@ pub struct CodexLive {
     pub bot_id: Option<String>,
     pub bot_name: Option<String>,
     pub author: Option<Value>,
+    /// The busy setting of the device that is spoken to, for words sent while a turn runs ("voice-call-v1").
+    pub delivery: Option<String>,
 }
 
 /// The answer to an offer: the session and its answer.

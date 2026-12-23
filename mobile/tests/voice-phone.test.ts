@@ -8,7 +8,8 @@ import { missing, providerState } from "../src/features/voice/choices";
 import { ElevenLabsTransport, pcmRate } from "../src/features/voice/live/elevenlabs";
 import { GeminiTransport } from "../src/features/voice/live/gemini";
 import { OpenAIRealtime, OpenAISocketTransport, withTranscription } from "../src/features/voice/live/openai";
-import { askBot, type ChatMessage, CUT_NOTE, LOOK_AT_PHONE, MAX_REPLY, replyText, STILL_WORKING } from "../src/features/voice/live/askBot";
+import { type ChatAccess, chatTools, followChat } from "../src/features/voice/live/askBot";
+import type { CallMessage, CallRun } from "../link-host/voice-call.mjs";
 import { liveContext, locationFor, locationOn } from "../src/features/voice/live/context";
 import { BARGE_IN, CUT_SETTLE_MS, ECHO_TAIL_MS, MicGate, MIN_TURN_MS, pcmMs, RELEASE_TAIL_MS, silenceLike, SPEECH_LEVEL } from "../src/features/voice/live/input";
 import { type AudioFrame, type DuplexLike, LEVEL_EVERY_MS, type Line, type LiveStatus, textOf } from "../src/features/voice/live/types";
@@ -1259,89 +1260,143 @@ test("a socket message in bytes reads as text", () => {
 
 // ---- ask_bot
 
-function fakeChat(start: ChatMessage[] = []) {
-  let messages = [...start];
-  let busy = false;
-  let asking = false;
+function fakeChat({ delivery = "steer", steerable = true } = {}) {
+  const chat = { runs: [] as CallRun[], messages: [] as CallMessage[], asks: [] as { id: string; kind: string; title: string }[], queued: [] as { id: string; text: string; voiceId?: string }[] };
   const listeners = new Set<() => void>();
-  const notify = () => listeners.forEach((listener) => listener());
-  const sent: string[] = [];
+  const changed = () => listeners.forEach((listener) => listener());
+  const sent: { text: string; voiceId?: string }[] = [];
+  const told: string[] = [];
+  const stops: number[] = [];
+  const working = () => chat.runs.find((run) => run.status === "Working");
+  const access: ChatAccess = {
+    name: "Pip",
+    read: () => ({ busy: !!working(), run: working(), steerable, from: 0, ...chat }),
+    send: async (text, key) => {
+      sent.push({ text, ...key });
+      return { delivery };
+    },
+    stop: async () => void stops.push(1),
+    mine: (message) => !message.author,
+    tag: () => ({}),
+    follow: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+  };
   return {
-    sent,
-    access: {
-      send: async (text: string) => {
-        sent.push(text);
-      },
-      snapshot: () => ({ busy, asking, total: messages.length, after: (from: number) => messages.slice(from) }),
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => void listeners.delete(listener);
-      },
+    chat, sent, told, stops, listeners, access,
+    set(change: () => void) {
+      change();
+      changed();
     },
-    push(message: ChatMessage) {
-      messages = [...messages, message];
-      notify();
+    /** Answers a turn, or ends it another way. */
+    end(id: string, text?: string, status = "Completed") {
+      if (text) chat.messages.push({ role: "assistant", text, runId: id });
+      chat.runs.find((run) => run.id === id)!.status = status;
+      changed();
     },
-    setBusy(value: boolean) {
-      busy = value;
-      notify();
-    },
-    ask() {
-      asking = true;
-      notify();
+    call(options: Partial<Parameters<typeof followChat>[1]> = {}) {
+      const call = followChat(access, { tell: (text) => (told.push(text), true), waitMs: 2000, takeMs: 20, settleMs: 5, ...options });
+      let line = 0;
+      return { ...call, tool: chatTools(call.work, () => ({ voiceId: "call:u" + ++line })) };
     },
   };
 }
+const underWay = () => {
+  const fake = fakeChat();
+  fake.chat.runs.push({ id: "r0", status: "Working", title: "Count the seedlings", time: 1 });
+  fake.chat.messages.push({ role: "user", text: "Count the seedlings", runId: "r0" });
+  return fake;
+};
 
-test("ask_bot sends the message, waits out the turn and returns the reply", async () => {
-  const chat = fakeChat([{ role: "assistant", text: "Earlier reply" }]);
-  const answer = askBot("  What's on my list?  ", chat.access, { settleMs: 5 });
+test("ask_bot sends the person's words and returns the reply to them, never an older one", async () => {
+  const fake = fakeChat();
+  fake.chat.runs.push({ id: "old", status: "Completed", time: 1 });
+  fake.chat.messages.push({ role: "user", text: "Hi", runId: "old" }, { role: "assistant", text: "Earlier reply", runId: "old" });
+  const { tool } = fake.call();
+  const answer = tool("ask_bot", { message: "  What's on my list?  " });
   await tick(1);
-  assert.deepEqual(chat.sent, ["What's on my list?"]);
-  chat.push({ role: "user", text: "What's on my list?" });
-  chat.setBusy(true);
-  // The earlier reply is never mistaken for the answer.
+  assert.deepEqual(fake.sent, [{ text: "What's on my list?", voiceId: "call:u1" }]);
+  fake.set(() => {
+    fake.chat.runs.unshift({ id: "r1", status: "Working", time: 2 });
+    fake.chat.messages.push({ role: "user", text: "What's on my list?", runId: "r1", voiceId: "call:u1" });
+  });
   await tick(10);
-  chat.push({ role: "assistant", text: "Three things: milk, mail, Sam." });
-  await tick(10);
-  chat.setBusy(false);
+  fake.end("r1", "Three things: [milk](https://example.com/m), mail, Sam ([list](https://example.com/list)).");
   assert.equal(await answer, "Three things: milk, mail, Sam.");
+  assert.deepEqual(fake.told, []);
+  assert.equal(await tool("web_search", {}), "There is no tool named web_search.");
 });
 
-test("a spoken correction returns as soon as the running computer task takes that voice turn", async () => {
-  const chat = fakeChat();
-  chat.setBusy(true);
-  const answer = askBot("Choose green", chat.access, { voiceId: "session:u3", timeoutMs: 250 });
+test("a call started mid-turn answers how it goes at once, and says the result once", async () => {
+  const fake = underWay();
+  const call = fake.call();
+  assert.match(await call.tool("bot_status", {}), /^Pip is working on this request: "Count the seedlings"/);
+  assert.match(await call.tool("ask_bot", { message: "How's it going?" }), /^Pip is working on this request/);
+  assert.deepEqual(fake.sent, []);
+  fake.end("r0", "There are 42.");
+  fake.set(() => {});
+  await tick(5);
+  assert.equal(fake.told.length, 1);
+  assert.match(fake.told[0]!, /^\[Botkins update\] Pip has finished the work that was under way\..*There are 42\.$/);
+  call.end();
+  assert.equal(fake.listeners.size, 0);
+});
+
+test("a correction taken into the turn, one that waits, and one for the active computer task each say so", async () => {
+  const taken = underWay();
+  const first = taken.call().tool("ask_bot", { message: "Choose green" });
   await tick(1);
-  chat.push({ role: "user", text: "Choose green", steeredRunId: "active", voiceId: "session:u3", computerSteer: true });
-  assert.match(await answer, /received your correction/);
-  assert.deepEqual(chat.sent, ["Choose green"]);
-});
+  taken.set(() => taken.chat.messages.push({ role: "user", text: "Choose green", steeredRunId: "r0", voiceId: "call:u1" }));
+  assert.match(await first, /^Pip took that in now/);
 
-test("ask_bot tells the voice to send the person to their phone when the bot asks something", async () => {
-  const chat = fakeChat();
-  const answer = askBot("Delete the old files", chat.access, { settleMs: 5 });
+  const waits = underWay();
+  const second = waits.call().tool("ask_bot", { message: "Choose green" });
+  waits.set(() => waits.chat.queued.push({ id: "q", text: "Choose green", voiceId: "call:u1", steerFailed: true } as never));
   await tick(1);
-  chat.push({ role: "user", text: "Delete the old files" });
-  chat.setBusy(true);
-  chat.ask();
-  assert.equal(await answer, LOOK_AT_PHONE);
+  assert.match(await second, /^That waits its turn/);
+
+  const computer = underWay();
+  const third = computer.call().tool("ask_bot", { message: "Choose green" });
+  await tick(1);
+  computer.set(() => computer.chat.messages.push({ role: "user", text: "Choose green", steeredRunId: "r0", voiceId: "call:u1", computerSteer: true }));
+  assert.match(await third, /received your correction/);
 });
 
-test("ask_bot gives up after its limit, and a long reply is cut with a note", async () => {
-  const chat = fakeChat();
-  assert.equal(await askBot("Anything", chat.access, { timeoutMs: 20, settleMs: 5 }), STILL_WORKING);
-  const long = "word ".repeat(2000);
-  const cut = replyText([{ role: "user", text: "q" }, { role: "assistant", text: long }]);
-  assert.ok(cut.length <= MAX_REPLY);
-  assert.ok(cut.endsWith(CUT_NOTE));
-  // Replies after the person's last message are joined; earlier ones are left out.
-  assert.equal(replyText([{ role: "assistant", text: "old" }, { role: "user", text: "q" }, { role: "assistant", text: "one" }, { role: "assistant", text: "two" }]), "one\n\ntwo");
-  // Citation links are stripped before live voice receives the bot's reply.
-  assert.equal(
-    replyText([{ role: "user", text: "q" }, { role: "assistant", text: "Regal has showings ([JustWatch](https://justwatch.com/vn2)). See [the trailer](https://example.com/t)." }]),
-    "Regal has showings. See [the trailer](https://example.com/t).",
-  );
+test("a turn stopped on the screen ends the wait, and hanging up stops nothing", async () => {
+  const fake = fakeChat();
+  const call = fake.call({ waitMs: 60_000 });
+  const answer = call.tool("ask_bot", { message: "Delete the old files" });
+  await tick(1);
+  fake.set(() => {
+    fake.chat.runs.unshift({ id: "r1", status: "Working", time: 2 });
+    fake.chat.messages.push({ role: "user", text: "Delete the old files", runId: "r1", voiceId: "call:u1" });
+  });
+  fake.end("r1", undefined, "Stopped");
+  assert.equal(await answer, "Pip was stopped before it finished.");
+  call.end();
+  assert.equal(fake.stops.length, 0);
+});
+
+test("an approval is told with where to answer it", async () => {
+  const fake = fakeChat();
+  const answer = fake.call().tool("ask_bot", { message: "Delete the old files" });
+  await tick(1);
+  fake.set(() => {
+    fake.chat.runs.unshift({ id: "r1", status: "Working", time: 2 });
+    fake.chat.messages.push({ role: "user", text: "Delete the old files", runId: "r1", voiceId: "call:u1" });
+    fake.chat.asks.push({ id: "a", kind: "permission", title: "Delete 4 files" });
+  });
+  assert.match(await answer, /^Pip needs your approval before it can go on: Delete 4 files\. It is on screen in the chat/);
+  assert.deepEqual(fake.told, []);
+});
+
+test("Talk by turns reads the same outcomes in the bot's own words", async () => {
+  const fake = underWay();
+  const { work } = fake.call({ aloud: true });
+  assert.match(await work.ask("How's it going?"), /^I'm working on your request: "Count the seedlings"\. I have just begun\.$/);
+  fake.set(() => fake.chat.asks.push({ id: "a", kind: "permission", title: "Open the shed" }));
+  fake.set(() => fake.chat.asks.splice(0));
+  fake.end("r0", "There are 42.");
+  await tick(5);
+  assert.deepEqual(fake.told, ["I need your approval before it can go on: Open the shed. It is on screen in the chat. I will go on once you have.", "There are 42."]);
 });
 
 // ---- Settings lines
@@ -1378,14 +1433,6 @@ test("each provider says in one line what it still needs", () => {
   assert.equal(providerState("openai", settings({ openai: { baseUrl: "x", hasKey: true } })), "Key saved");
   assert.equal(providerState("codex", base), "Not signed in");
   assert.equal(providerState("local", local), "1 installed");
-});
-
-test("ask_bot reads the reply when the spoken message already occupies its chat row", async () => {
-  const chat = fakeChat([{ role: "user", text: "Check the time", voiceId: "call:u1", runId: "r" }]);
-  const answer = askBot("Check the time", chat.access, { voiceId: "call:u1", timeoutMs: 70, settleMs: 1 });
-  chat.push({ role: "assistant", text: "It is noon.", runId: "r" });
-  chat.push({ role: "user", text: "Thanks", voiceId: "call:u2" });
-  assert.equal(await answer, "It is noon.");
 });
 
 // ---- The voice is never cut off by the bot's own work

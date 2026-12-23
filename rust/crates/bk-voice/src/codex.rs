@@ -137,7 +137,8 @@ fn voice_context(instructions: &str) -> String {
     if js::trim(instructions).is_empty() {
         return String::new();
     }
-    let kept: Vec<&str> = split_paragraphs(instructions).into_iter().filter(|part| !mentions_ask_bot(part)).collect();
+    // What a call says about its work names the other tools too: this voice's rules say how to hand those over.
+    let kept: Vec<&str> = split_paragraphs(instructions).into_iter().filter(|part| !mentions_a_tool(part)).collect();
     js::head(js::trim(&kept.join("\n\n")), 16_000).to_owned()
 }
 
@@ -162,20 +163,22 @@ fn split_paragraphs(text: &str) -> Vec<&str> {
     parts
 }
 
-/// `/\bask_bot\b|Never call a tool silently/i`.
-fn mentions_ask_bot(part: &str) -> bool {
+/// `/\b(?:ask_bot|bot_status|stop_bot)\b|Never call a tool silently/i`.
+fn mentions_a_tool(part: &str) -> bool {
     let lower = part.to_lowercase();
     if lower.contains("never call a tool silently") {
         return true;
     }
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    lower.match_indices("ask_bot").any(|(at, found)| !word(lower[..at].chars().next_back()) && !word(lower[at + found.len()..].chars().next()))
+    ["ask_bot", "bot_status", "stop_bot"]
+        .into_iter()
+        .any(|tool| lower.match_indices(tool).any(|(at, found)| !word(lower[..at].chars().next_back()) && !word(lower[at + found.len()..].chars().next())))
 }
 
 /// Developer-role voice prompt included in realtime v3 `initialItems` (no unsolicited startup reply).
 fn voice_rules(name: &str, instructions: &str) -> String {
     let mut parts = vec![format!(
-        "{}You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak the language I speak.",
+        "{}You have no tools of your own — your backing assistant runs the bot's tools. For every request beyond simple greetings or asking who you are, you MUST delegate to the assistant immediately. That includes how the work is going, a correction to it, and a request to stop it. Never just say you will check without delegating, and never guess or make up personal details, calendar events, messages, reminders, files, smart-home state, or web facts. When I stop in the middle of a sentence to think, wait for the rest. Say only what the assistant's answer says. Speak the language I speak.",
         if name.is_empty() {
             String::new()
         } else {
@@ -191,11 +194,20 @@ fn voice_rules(name: &str, instructions: &str) -> String {
     parts.join("\n\n")
 }
 
-/// Developer instructions for the backing Codex model when realtime v3 delegates a turn.
-fn backend_rules(name: &str) -> String {
+/// Developer instructions for the backing Codex model when realtime v3 delegates a turn. `more`: the session also has
+/// the tools about the work under way.
+fn backend_rules(name: &str, more: bool) -> String {
+    let relay = if name.is_empty() { "You are the relay for the bot. ".to_owned() } else { format!("You are the relay for the bot \"{name}\". ") };
+    let work = if more {
+        format!(
+            "When the person asks how the work is going, what is done or what is happening now, call {NAMESPACE}.bot_status and nothing else. When they clearly ask to stop the work itself, call {NAMESPACE}.stop_bot: never because they said stop, wait or quiet to you, or are hanging up. "
+        )
+    } else {
+        String::new()
+    };
+    let (other, which) = if more { ("other ", "one of these tools".to_owned()) } else { ("", format!("{NAMESPACE}.ask_bot")) };
     format!(
-        "{}For every delegated user request, call the {NAMESPACE}.ask_bot tool immediately with the person's request in their own words. Do not output filler or commentary before calling the tool (the voice model already acknowledges). Never guess or answer without calling {NAMESPACE}.ask_bot. After receiving the tool result, return a brief spoken answer containing only what the tool returned.",
-        if name.is_empty() { "You are the relay for the bot. ".to_owned() } else { format!("You are the relay for the bot \"{name}\". ") }
+        "{relay}{work}For every {other}delegated user request, call the {NAMESPACE}.ask_bot tool immediately with the person's request in their own words. Do not output filler or commentary before calling the tool (the voice model already acknowledges). Never guess or answer without calling {which}. After receiving the tool result, return a brief spoken answer containing only what the tool returned."
     )
 }
 
@@ -510,7 +522,7 @@ impl CodexVoice {
 
     /// Starts one session for a WebRTC offer. Answers with the SDP and the id once Codex has the answer.
     pub async fn start(self: &Arc<Self>, request: CodexLive) -> Result<CodexAnswer> {
-        let CodexLive { sdp, voice, instructions, tools, chat_id, bot_id, bot_name, author } = request;
+        let CodexLive { sdp, voice, instructions, tools, chat_id, bot_id, bot_name, author, delivery } = request;
         let id = format!("codex-{}", bk_base::uuid());
         let session = Arc::new(Session { id: id.clone(), chat_id: chat_id.clone(), preview: false, on_close: None, run: Mutex::new(Run::default()) });
         // One live Codex voice session per chat: starting a new one replaces any stale or in-flight
@@ -528,6 +540,9 @@ impl CodexVoice {
             let mut about = json!({"chatId": chat, "botId": bot_id});
             if let Some(author) = &author {
                 about.put("author", author.clone());
+            }
+            if let Some(delivery) = delivery.as_deref().filter(|delivery| !delivery.is_empty()) {
+                about.put("delivery", delivery);
             }
             (self.callbacks.on_session)(&id, about);
         }
@@ -613,7 +628,7 @@ impl CodexVoice {
             "version": "v3",
             "includeStartupContext": false,
             "delegationAckFiller": true,
-            "realtimeStartInstructions": backend_rules(&name),
+            "realtimeStartInstructions": backend_rules(&name, tools.iter().any(|tool| tool.text("name") == Some("bot_status"))),
             "initialItems": [{"role": "developer", "text": voice_rules(&name, &instructions)}],
         });
         if let (true, Some(voice)) = (usable, &voice) {

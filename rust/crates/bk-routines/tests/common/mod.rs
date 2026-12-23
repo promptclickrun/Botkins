@@ -42,7 +42,16 @@ pub fn same(case: &Value, got: Result<Value, bk_base::Error>) {
     assert_eq!(got, want, "for {}", serde_json::to_string(case).unwrap_or_default());
 }
 
+/// A value the workspace hides wherever it is printed, as the host hides the logins the person saved.
+pub const HIDDEN: &str = "made-up-Login-7431";
+
 pub fn workspace(dir: &Path) -> Arc<Workspace> {
-    let opening = Opening { dir: dir.into(), version: "1.2.3".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
+    let opening = Opening {
+        dir: dir.into(),
+        version: "1.2.3".into(),
+        host: Arc::new(Headless::default()),
+        scrub: Some(std::sync::Arc::new(|text: &str| text.contains(HIDDEN).then(|| text.replace(HIDDEN, "•••")))),
+        closing: CancellationToken::new(),
+    };
     Workspace::open(opening).expect("a workspace")
 }

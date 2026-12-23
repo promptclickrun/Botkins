@@ -194,6 +194,9 @@ const spoken = (messages) => JSON.parse(JSON.stringify(messages).replace(/live-[
 
 const screenPart = (h) => h.keep("part host", { host: h.parts.host, capabilities: h.parts.meta.capabilities.filter((c) => /screen|voice|live|stt|speech/.test(c)).sort() });
 
+/** Lets the held turn of the call scene answer. Each host is run by itself, so one is held at a time. */
+let finish;
+
 export default [
   {
     name: "voice settings and keys",
@@ -638,6 +641,11 @@ export default [
       await record(chat.id, "nope:1", "No session.", true, { sessionId: "nope", role: "assistant" });
       await record(chat.id, "v-8", "Empty options.", true, {});
       await record(chat.id, "v-9", "A role of the wrong kind.", true, { role: 4 });
+      // The voice reads a turn's written reply: the line is that turn's, and only a text names it.
+      const { runId } = (await h.raw("link.messages", chat.id, 1e6, 50)).messages.find((message) => message.runId);
+      await record(chat.id, session + ":5", "It is read out.", true, { sessionId: session, role: "assistant", runId });
+      await record(chat.id, session + ":6", "Of no such turn.", true, { sessionId: session, role: "assistant", runId: "r_nope" });
+      await record(chat.id, session + ":7", "Not a name.", true, { sessionId: session, role: "assistant", runId: 4 });
       h.keep("the chat", spoken((await h.raw("link.messages", chat.id, 1e6, 50)).messages));
       // Last, since only one host keeps it: no options at all, sent as null.
       try {
@@ -658,6 +666,42 @@ export default [
       h.keep("webrtc id", webrtc);
     }),
     ignore: { "null options$": "JavaScript reads a field of the null and fails with a TypeError; Rust takes it as no options" },
+  },
+  {
+    name: "a live voice from a phone beside the bot's work",
+    // The turn about the seedlings stays open until the scene lets it end.
+    model: async (last) => {
+      if (/seedlings/.test(last)) await new Promise((done) => (finish = done));
+      return "There are 42.";
+    },
+    run: served(async (h) => {
+      const { bot, chat } = await robin(h);
+      await h.try("link.voice.set", { providers: { openai: { baseUrl: h.server.url + "/v1" } } });
+      await h.try("link.voice.key", "openai", "sk-made-up-openai");
+      await h.try("link.voice.set", { live: { provider: "openai" } });
+      finish = undefined;
+      await h.raw("send", chat.id, "Count the seedlings");
+      await h.until(() => finish && h.parts.live?.steerable?.[chat.id] !== undefined, "the turn under way", 60000);
+      const live = async (more) => {
+        let said;
+        try {
+          said = { ok: await h.raw("link.voice.live", { chatId: chat.id, botId: bot.id, ...more }) };
+        } catch (error) {
+          said = { error: error?.message ?? String(error) };
+        }
+        h.keep("link.voice.live", said.ok ? { ok: { ...said.ok, id: "live-…" } } : said);
+      };
+      for (const more of [{}, { call: true }, { call: true, sdp: OFFER }, { call: "yes" }, { call: true, delivery: "steer" }, { delivery: "queue" }, { delivery: "interrupt" }]) await live(more);
+      h.kept("told of the work under way");
+      for (const delivery of ["later", "", null, 1]) await live({ call: true, delivery });
+      h.kept("an unknown way of sending");
+      finish();
+      await h.idle(chat.id);
+      // Nothing is under way any more, so nothing is said of it.
+      await live({ call: true });
+      h.kept("told when the bot is idle");
+      h.keep("the chat", spoken((await h.raw("link.messages", chat.id, 1e6, 50)).messages));
+    }),
   },
   {
     name: "hearing a voice before choosing it",

@@ -69,8 +69,8 @@ export function Checklist({ project }: { project: Project }) {
       <Group>
         {project.todos.map((todo) => (
           <Row key={todo.id} title={todo.text} subtitle={todo.done ? "Done" : "To do"}
-            leading={<IconButton icon={Check} color={todo.done ? colors.success : colors.faint} label={todo.done ? "Mark as to do" : "Mark as done"} disabled={!edit || !online} onPress={() => void attempt(api.updateTodo(project.id, todo.id, { done: !todo.done }))} />}
-            trailing={remove ? <IconButton icon={Trash2} color={colors.danger} label="Delete item" disabled={!online} onPress={() => Alert.alert("Delete item?", todo.text, [
+            leadingAction={<IconButton icon={Check} color={todo.done ? colors.success : colors.faint} label={todo.done ? "Mark as to do" : "Mark as done"} disabled={!edit || !online} onPress={() => void attempt(api.updateTodo(project.id, todo.id, { done: !todo.done }))} />}
+            action={remove ? <IconButton icon={Trash2} color={colors.danger} label="Delete item" disabled={!online} onPress={() => Alert.alert("Delete item?", todo.text, [
               { text: "Cancel", style: "cancel" },
               { text: "Delete", style: "destructive", onPress: () => void attempt(api.deleteTodo(project.id, todo.id)) },
             ])} /> : undefined}

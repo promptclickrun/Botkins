@@ -258,6 +258,7 @@ impl Dispatch {
             let mut line = Map::new();
             line.set("role", said.get("role").cloned());
             line.set("afterVoiceId", said.get("afterVoiceId").cloned());
+            line.set("runId", said.get("runId").filter(|run| run.as_str().is_some_and(|run| !run.is_empty())).cloned());
             args[4] = Value::Object(line);
         }
         if let Some(member) = principal.member() {

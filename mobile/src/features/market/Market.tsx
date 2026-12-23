@@ -164,7 +164,7 @@ export default function Market() {
                     title={agent.name}
                     subtitle={agent.summary || cardLine(agent)}
                     onPress={() => router.push(agentHref(agent.id))}
-                    trailing={<Button title="Add" size="sm" variant="secondary" accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />}
+                    action={<Button title="Add" size="sm" variant="secondary" accessibilityLabel={"Add " + agent.name} onPress={() => addTemplate(agent.id)} />}
                   />
                 ))}
               </Group>

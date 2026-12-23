@@ -43,16 +43,36 @@ impl InboxBlobs {
 
     /// Keeps the bytes and tells their hash and size.
     pub fn put(&self, bytes: &[u8]) -> Done<(String, i64)> {
+        self.keep(sha256_hex(bytes), bytes)
+    }
+
+    /// Keeps the bytes this is the hash of.
+    pub fn keep(&self, sha256: String, bytes: &[u8]) -> Done<(String, i64)> {
         if bytes.len() as i64 > MAX_ATTACHMENT_BYTES {
             return Err(Fault::inbox("INVALID_INPUT", "An attachment can be up to 25 MiB."));
         }
-        let sha256 = sha256_hex(bytes);
         let size = bytes.len() as i64;
         if !self.has(&sha256, size)? {
+            #[cfg(test)]
+            slow::wait(&self.dir);
             make_private_dir(&self.dir)?;
             write_atomic(&self.path(&sha256)?, bytes)?;
         }
         Ok((sha256, size))
+    }
+
+    /// Keeps a file of this folder's disk that has this hash and size, without reading it.
+    pub fn adopt(&self, sha256: &str, size_bytes: i64, file: &Path) -> Done<()> {
+        if self.has(sha256, size_bytes)? {
+            return Ok(());
+        }
+        make_private_dir(&self.dir)?;
+        let kept = self.path(sha256)?;
+        // A disk that knows no second name for a file gets a copy, whole or not at all.
+        if fs::hard_link(file, &kept).is_err() {
+            write_atomic(&kept, &fs::read(file)?)?;
+        }
+        Ok(())
     }
 
     /// Whether bytes of this hash and size are kept.
@@ -68,5 +88,29 @@ impl InboxBlobs {
             return Err(missing());
         }
         Ok(bytes)
+    }
+}
+
+/// A disk that takes its time, for a test of what goes on meanwhile.
+#[cfg(test)]
+pub(crate) mod slow {
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
+
+    use parking_lot::Mutex;
+
+    type Wait = Arc<dyn Fn() + Send + Sync>;
+    static DISKS: Mutex<Vec<(PathBuf, Wait)>> = Mutex::new(Vec::new());
+
+    /// Runs `wait` before each write below this folder.
+    pub fn disk(folder: &Path, wait: impl Fn() + Send + Sync + 'static) {
+        DISKS.lock().push((folder.to_owned(), Arc::new(wait)));
+    }
+
+    pub fn wait(dir: &Path) {
+        let waits: Vec<Wait> = DISKS.lock().iter().filter(|(folder, _)| dir.starts_with(folder)).map(|(_, wait)| wait.clone()).collect();
+        waits.iter().for_each(|wait| wait());
     }
 }

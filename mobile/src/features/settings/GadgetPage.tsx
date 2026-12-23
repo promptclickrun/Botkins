@@ -10,7 +10,7 @@
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { Check, Speaker } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
-import { Alert, Modal, View } from "react-native";
+import { Alert, View } from "react-native";
 import { SecretField } from "@/features/credentials/shared";
 import { Choice } from "@/features/voice/settings/shared";
 import type { Bot, Calls, GadgetSettings, PairedDevice } from "@/link/types";
@@ -23,6 +23,7 @@ import { useHostView } from "./useFleet";
 import { useAppActive } from "@/state/useAppActive";
 import { ago } from "@/state/time";
 import { BotAvatar, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, Sheet, Slider, space, T, useTextPrompt, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { BRIGHTNESS, DIM_CHOICES, firmwareLabel, GADGET_SETTINGS, headerLine, lookAgainMs, MIC_CHOICES, networkProblem, OFF_CHOICES, passwordProblem, shownSettings, talksWith, timerOptions, VOLUME, wifiRows } from "./gadget";
 
 /** How long ago, in the words of the device list: "5m ago", "yesterday". */

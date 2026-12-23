@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useState } from "react";
-import { type DimensionValue, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { type DimensionValue, type StyleProp, StyleSheet, View, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -22,7 +22,8 @@ import {
   type LiquidSkeletonProps,
   type LiquidTone,
 } from "./types";
-import { useLoopLedger, useMotion } from "../useMotion";
+import { useFaceMotion } from "../faceMotion";
+import { useLoopLedger } from "../useMotion";
 
 function useDelayedVisibility(delay: number): boolean {
   const [shown, setShown] = useState(delay <= 0);
@@ -68,8 +69,9 @@ export function LiquidOrbLoader({
 }: NativeLiquidOrbLoaderProps) {
   const shown = useDelayedVisibility(delay);
   const { colors, dark } = useTheme();
-  // Still while hidden, with the app in the back, with Reduce Motion or with Animations off.
-  const reduced = !useMotion(shown);
+  // Still while hidden or out of view, with the app in the back, with Reduce Motion or with Animations off.
+  const frame = useRef<ViewInstance>(null);
+  const reduced = !useFaceMotion(frame, shown);
   useLoopLedger("LiquidOrbLoader", !reduced);
   const spin = useSharedValue(0);
   const pulse = useSharedValue(0);
@@ -113,6 +115,8 @@ export function LiquidOrbLoader({
 
   return (
     <View
+      ref={frame}
+      collapsable={false}
       testID={testID}
       accessible
       accessibilityRole="progressbar"
@@ -227,7 +231,8 @@ export function LiquidPulseDots({
 }: NativeLiquidPulseDotsProps) {
   const shown = useDelayedVisibility(delay);
   const { colors } = useTheme();
-  const reduced = !useMotion(shown);
+  const frame = useRef<ViewInstance>(null);
+  const reduced = !useFaceMotion(frame, shown);
   useLoopLedger("LiquidPulseDots", !reduced);
   const clock = useSharedValue(0);
 
@@ -250,6 +255,8 @@ export function LiquidPulseDots({
 
   return (
     <View
+      ref={frame}
+      collapsable={false}
       testID={testID}
       accessible
       accessibilityRole="progressbar"
@@ -279,7 +286,8 @@ export function LiquidProgressBar({
   style,
 }: NativeLiquidProgressBarProps) {
   const { colors, dark } = useTheme();
-  const reduced = !useMotion();
+  const frame = useRef<ViewInstance>(null);
+  const reduced = !useFaceMotion(frame);
   useLoopLedger("LiquidProgressBar", !reduced);
   const pct = clampProgress(value);
   const [trackWidth, setTrackWidth] = useState(0);
@@ -326,7 +334,7 @@ export function LiquidProgressBar({
   }), [trackWidth]);
 
   return (
-    <View testID={testID} style={[{ width: "100%", gap: 6 }, style]}>
+    <View ref={frame} collapsable={false} testID={testID} style={[{ width: "100%", gap: 6 }, style]}>
       {showValue && (
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <T variant="caption" color="muted">
@@ -409,7 +417,8 @@ export function LiquidSkeleton({
   style,
 }: NativeLiquidSkeletonProps) {
   const { dark } = useTheme();
-  const reduced = !useMotion();
+  const frame = useRef<ViewInstance>(null);
+  const reduced = !useFaceMotion(frame);
   useLoopLedger("LiquidSkeleton", !reduced);
   const [boxWidth, setBoxWidth] = useState(240);
   const sweep = useSharedValue(0);
@@ -440,6 +449,8 @@ export function LiquidSkeleton({
 
   return (
     <View
+      ref={frame}
+      collapsable={false}
       testID={testID}
       accessible={!!label}
       accessibilityRole={label ? "progressbar" : undefined}

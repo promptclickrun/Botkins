@@ -52,6 +52,19 @@ test("a script routine runs its script with no model and its output is the run's
   assert.equal(ws.panels.routines.view(ws.chat(id), ws.panels.routines.find(id).entry).script, "echo hello\necho warning >&2");
 });
 
+test("a saved login that a script prints is hidden in the run, the reply and the follow-up's prompt", { skip: !unix }, async (t) => {
+  const { ws, seen } = setup(t);
+  ws.secureInputs.credentials = { secretsToHide: () => ({ values: ["made-up-Login-7431"], unread: false }) };
+  for (const followUp of [false, true]) {
+    const id = ws.panels.routines.create({ botId: "pip", name: "Print " + followUp, script: "echo got made-up-Login-$((7000 + 431))", ...(followUp && { followUp, prompt: "Report it." }), cadence: DAILY }, T0);
+    await ws.panels.routines.run(id);
+    const said = JSON.stringify([ws.state.runs[0], ws.chat(id).messages.slice(-1), seen.prompts]);
+    assert.doesNotMatch(said, /made-up-Login-7431/);
+    assert.match(said, /got •••/);
+  }
+  assert.match(seen.prompts[0], /got •••/);
+});
+
 test("a script whose last line is {\"wakeAgent\": false} ends the run quietly with no model turn", { skip: !unix }, async (t) => {
   const { ws, seen } = setup(t);
   const target = ws.createChat("pip");

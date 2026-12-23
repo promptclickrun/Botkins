@@ -6,17 +6,18 @@
 // (Design rule 9): the placeholders are drawn once, still, and a copy of them is the mask over a
 // single soft band. The band is a native `Animated` value stepped on timers (shimmerSteps.ts:
 // 12 steps a sweep, then a rest with no updates), so there is no frame loop and no React render
-// per step. It runs only while useMotion says so (Animations on, the screen in view, the app in front). With Reduce Motion,
+// per step. It runs only while useFaceMotion says so (Animations on, in view, the app in front). With Reduce Motion,
 // the placeholders stay still: no band and no pulse.
 import MaskedViewClass from "@react-native-masked-view/masked-view";
-import { type ComponentType, type ReactElement, useEffect, useId, useState } from "react";
-import { Animated, StyleSheet, useAnimatedValue, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
+import { type ComponentType, type ReactElement, useEffect, useId, useRef, useState } from "react";
+import { Animated, StyleSheet, useAnimatedValue, View, type StyleProp, type ViewInstance, type ViewProps, type ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { usePrefs } from "@/state/prefs";
+import { useFaceMotion } from "./faceMotion";
 import { LOADING_GRID_DELAY_MS } from "./LoadingGrid";
 import { startShimmerSteps } from "./shimmerSteps";
 import { space, tint, useTheme } from "./theme";
-import { useLoopLedger, useMotion } from "./useMotion";
+import { useLoopLedger } from "./useMotion";
 
 const MaskedView = MaskedViewClass as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
@@ -81,8 +82,9 @@ export function Skeleton({
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const [shown, setShown] = useState(delay <= 0);
-  // Settings › Appearance › Animations, Reduce Motion, on show and the app in front (useMotion.ts).
-  const moving = useMotion(shown);
+  // Settings › Appearance › Animations, Reduce Motion, the app in front and in view (faceMotion.tsx).
+  const frame = useRef<ViewInstance>(null);
+  const moving = useFaceMotion(frame, shown);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradient = "skeleton-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -117,6 +119,8 @@ export function Skeleton({
 
   return (
     <View
+      ref={frame}
+      collapsable={false}
       accessible
       accessibilityRole="progressbar"
       accessibilityLabel={label}

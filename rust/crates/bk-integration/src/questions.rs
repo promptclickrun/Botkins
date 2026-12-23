@@ -94,7 +94,7 @@ fn finish(reply: &Value) -> Answer {
 mod tests {
     use std::time::Duration;
 
-    use bk_core::{Begin, Headless, Item, OWNER, Opening, Responder, Stage};
+    use bk_core::{Asking, Begin, Headless, Item, OWNER, Opening, Responder, Stage};
     use bk_state::{Bot, Chat, Doc, Run};
     use tokio_util::sync::CancellationToken;
 
@@ -513,5 +513,59 @@ mod tests {
         cancel.cancel();
         assert!(staged.await.unwrap().is_err());
         assert!(world.ws.asks.views().is_empty());
+    }
+
+    /// Runs `act` while another thread has the state and then looks at the cards, as whoever shows a chat does.
+    fn beside_a_look_at_the_cards<T: Send + 'static>(world: &World, act: impl FnOnce(&Arc<Workspace>) -> T + Send + 'static) -> T {
+        let (has, had) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let ws = world.ws.clone();
+        std::thread::spawn(move || {
+            let _state = ws.write();
+            has.send(()).expect("the other thread");
+            // Long enough for `act` to come to where it asks for the state.
+            std::thread::sleep(Duration::from_millis(150));
+            ws.asks.views()
+        });
+        had.recv().expect("the other thread");
+        let ws = world.ws.clone();
+        std::thread::spawn(move || tell.send(act(&ws)));
+        told.recv_timeout(Duration::from_secs(20)).expect("the two wait for each other")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_and_a_look_at_the_cards_do_not_wait_for_each_other() {
+        let world = plain();
+        let items = ["Which color?", "Which size?"].map(|question| Item { permission: false, request: json!({"question": question, "choices": ["A", "B"]}) });
+        // As the check of a connector's call: it asks the state whether the call may still be made.
+        let ws = world.ws.clone();
+        let stage = Stage { validate: Some(Arc::new(move || ws.read().chat("c1").map(drop).ok_or_else(|| Error::new("gone")))), ..Stage::default() };
+        let (ws, turn) = (world.ws.clone(), world.turn.clone());
+        let staged = tokio::spawn(async move { ws.asks.stage(&ws, &turn, items.into(), stage).await });
+        let shown = card(&world, 0).await;
+        let respond = |body: Value| {
+            let id = shown.text("id").expect("a card id").to_owned();
+            beside_a_look_at_the_cards(&world, move |ws| ws.asks.respond(ws, &id, body, &person()))
+        };
+        let (id, items) = (shown.at("id"), shown.at("group").list("items"));
+        let picked = json!({
+            "action": "draftGroup", "groupId": id, "revision": shown.at("group").at("revision"), "requestId": items[0].at("id"), "stepId": "", "indices": [1],
+            "skipped": false,
+        });
+        respond(picked).expect("a kept choice");
+        let revision = card(&world, 0).await.at("group").at("revision").clone();
+        let responses: Vec<Value> = items.iter().map(|item| json!({"requestId": item.at("id"), "action": "answer", "value": "A"})).collect();
+        respond(json!({"action": "submitGroup", "groupId": id, "submissionId": "s1", "revision": revision, "responses": responses}))
+            .expect("an accepted group");
+        assert_eq!(staged.await.expect("the stage ends").expect("answers").len(), 2);
+
+        // A card that only the owner answers: whether another computer sent the work is asked of the state.
+        let (ws, turn) = (world.ws.clone(), world.turn.clone());
+        let view = map(json!({"kind": "permission", "title": "Run it?", "ownerOnly": true}), json!({}));
+        let asking = Asking { chat: "c1".into(), bot: "pip".into(), turn: Some(turn.clone()), view, cancel: turn.cancel.child_token(), ..Asking::default() };
+        let asked = tokio::spawn(async move { ws.asks.request(&ws, asking).await });
+        let id = card(&world, 0).await.text("id").expect("a card id").to_owned();
+        beside_a_look_at_the_cards(&world, move |ws| ws.asks.respond(ws, &id, json!({"action": "approve"}), &person())).expect("an accepted answer");
+        assert_eq!(asked.await.expect("the request ends").text("action"), Some("approve"));
     }
 }

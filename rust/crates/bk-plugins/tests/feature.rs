@@ -93,10 +93,18 @@ struct Opened {
     _dir: tempfile::TempDir,
 }
 
+/// A value the workspace hides wherever it is printed, as the host hides the logins the person saved.
+const HIDDEN: &str = "made-up-Login-7431";
+
 fn open(keeper: Option<Arc<Keeper>>) -> Opened {
     let dir = tempfile::tempdir().unwrap();
-    let opening =
-        Opening { dir: dir.path().into(), version: "1.0.0".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
+    let opening = Opening {
+        dir: dir.path().into(),
+        version: "1.0.0".into(),
+        host: Arc::new(Headless::default()),
+        scrub: Some(Arc::new(|text: &str| text.contains(HIDDEN).then(|| text.replace(HIDDEN, "•••")))),
+        closing: CancellationToken::new(),
+    };
     let ws = Workspace::open(opening).unwrap();
     if let Some(keeper) = keeper {
         ws.services.put::<dyn Integrations>(keeper);
@@ -272,6 +280,17 @@ async fn no_plugin_session_means_nothing_to_expand_and_no_hooks() {
     };
     assert!(session.hooks.is_empty());
     let _ = State::default();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_login_that_a_script_command_prints_is_hidden_in_the_reply() {
+    let opened = open(Some(Arc::new(Keeper::default())));
+    opened.ws.services.put::<dyn ScriptRunner>(Arc::new(Echo));
+    let turn = turn_in(&opened);
+    assert!(opened.ws.scripts().run(&opened.ws, &turn, &json!({"name": "hello", "args": HIDDEN}), &[]).await.unwrap());
+    let state = opened.ws.read();
+    let said: Vec<String> = state.chat("chat").unwrap().messages.iter().filter_map(|message| message.text.clone()).collect();
+    assert!(said.iter().any(|text| text.contains("echo hi:•••")) && !said.iter().any(|text| text.contains(HIDDEN)), "{said:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

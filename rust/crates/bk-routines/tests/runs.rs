@@ -555,6 +555,34 @@ async fn a_follow_up_that_the_engine_refuses_ends_the_run_as_failed_and_frees_th
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_saved_login_that_a_script_prints_is_hidden_in_the_run_the_reply_and_the_follow_ups_prompt() {
+    for follow_up in [false, true] {
+        let world = World::new();
+        let chat = script(&world, "echo got made-up-Login-$((7000 + 431))", json!({"followUp": follow_up}));
+        let run = world.parts.routines.run_now(&world.ws, &chat).expect("it starts").run.expect("a run");
+        if follow_up {
+            for _ in 0..400 {
+                if world.fake.live.lock().contains_key(&run) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } else {
+            world.settled(&chat).await;
+        }
+        let state = world.ws.read();
+        let kept = state.run(&run).expect("the run");
+        let last = state.chat(&chat).expect("the chat").messages.iter().last().expect("a message").clone();
+        let said = format!("{kept:?} {last:?}");
+        assert!(!said.contains(common::HIDDEN), "{said}");
+        assert_eq!(kept.steps.iter().filter(|step| step.output.as_deref().is_some_and(|output| output.contains("got •••"))).count(), 1, "{said}");
+        // The reply, or what the bot is told of the script.
+        let told = if follow_up { kept.extra.at("recovery").text("extra").map(str::to_owned) } else { last.text };
+        assert!(told.as_deref().is_some_and(|text| text.contains("got •••")), "{told:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failing_script_needs_the_person_and_says_how_it_ended() {
     let world = World::new();
     let chat = script(&world, "echo oops; exit 3", json!({}));

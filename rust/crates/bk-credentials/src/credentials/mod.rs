@@ -12,6 +12,7 @@
 //! the computer ([`Credentials::resolve`]).
 
 mod card;
+mod hidden;
 mod manager_id;
 mod refs;
 mod scrub;
@@ -23,11 +24,13 @@ use bk_base::{Json, Map, Value, js, json, random_bytes};
 
 use self::{
     card::{Change, clean_iso_date, clean_meta_text, clean_month, clean_year, structured, tail_last4},
+    hidden::{Hiding, is_one_time_code},
     refs::{MAX_DEPTH, NOT_THERE, at, claims_ref, filled, is_ref, places, put_at},
     store::{LOCKED, Store},
 };
 pub use self::{
     card::{ID_CARD_FIELDS, ID_CARD_TYPES, KINDS, PAYMENT_CARD_FIELDS, PAYMENT_CARD_TYPES, available_fields_of, detect_card_brand},
+    hidden::{Hidden, card_number_forms, secret_parts},
     manager_id::{MANAGER_IDS, ManagerRef, make_manager_credential_id, parse_manager_credential_id},
     scrub::{Scrubber, scrub, scrub_text, scrubber_for},
 };
@@ -130,6 +133,7 @@ pub struct Credentials {
     drivers: Vec<Driver>,
     proton: Arc<ProtonSetup>,
     statuses: Mutex<Option<(i64, Vec<Value>)>>,
+    hiding: Mutex<Hiding>,
 }
 
 /// Why a read failed, as a sentence. Only a [`Failure`]'s own words are used.
@@ -263,6 +267,7 @@ impl Credentials {
                         next.insert("secret".into(), sealed.into());
                     }
                     store.proton = Some(Value::Object(next));
+                    store.revision += 1;
                     store.persist().inspect_err(|_| store.proton = before)
                 }
             }),
@@ -297,7 +302,7 @@ impl Credentials {
             timer: options.timer.unwrap_or_else(tokio_timer),
         });
         let drivers = drivers(&ctx, Some(proton.clone()));
-        Arc::new(Self { shared, now, drivers, proton, statuses: Mutex::new(None) })
+        Arc::new(Self { shared, now, drivers, proton, statuses: Mutex::new(None), hiding: Mutex::default() })
     }
 
     /// The connection to Proton Pass, for whoever has to stop it when the app quits.
@@ -766,6 +771,31 @@ impl Credentials {
         Ok(Some(Value::Object(out)))
     }
 
+    /// The saved values to hide in what a tool prints: for the scrub in this process only. It never fails, and gives the same
+    /// answer until something changes. While the store is being written, what was known before is given: who asks may have the
+    /// workspace, and must not wait for a keychain.
+    pub fn secrets_to_hide(&self) -> Arc<Hidden> {
+        // The store first, then what is known of it, here and in `keep_hidden`.
+        let store = match self.shared.store.try_lock() {
+            Ok(store) => store,
+            Err(_) => {
+                let last = lock(&self.hiding).last();
+                match last {
+                    Some(last) => return last,
+                    None => self.store(),
+                }
+            }
+        };
+        lock(&self.hiding).of(&store)
+    }
+
+    /// Remembers a value a password manager gave, so that a tool that prints it later has it hidden. In memory only.
+    fn keep_hidden(&self, value: &Secret) {
+        if lock(&self.hiding).keep(value) {
+            self.changed();
+        }
+    }
+
     // ── Reading (on the computer only) ──────────────────────────────────────────────────────
 
     fn checked(value: Secret) -> Result<Secret, Failure> {
@@ -795,7 +825,9 @@ impl Credentials {
         if parse_manager_credential_id(id).is_some() {
             let Some(resolved) = self.resolve_manager_item(id).await? else { return Err(gone()) };
             let Some(field) = resolved.password_field.as_ref() else { return Err(Failure::new("That credential does not have a secret field.")) };
-            return Self::checked(self.read_manager(&resolved, field, false).await?);
+            let value = Self::checked(self.read_manager(&resolved, field, false).await?)?;
+            self.keep_hidden(&value);
+            return Ok(value);
         }
         let entry = self.find(id)?;
         let value = if entry.text("source") == Some("vault") {
@@ -809,7 +841,11 @@ impl Credentials {
             let request = if entry.at("ref").is_null() { Value::Object(Map::new()) } else { entry.at("ref").clone() };
             driver.read(&request).await?
         };
-        Self::checked(value)
+        let value = Self::checked(value)?;
+        if entry.text("source") != Some("vault") && !json::truthy(entry.at("ref").at("totp")) {
+            self.keep_hidden(&value);
+        }
+        Ok(value)
     }
 
     /// Open exactly the saved Wallet entry approved by the person. A save or lock cannot
@@ -920,7 +956,11 @@ impl Credentials {
         if parse_manager_credential_id(id).is_some() {
             let Some(resolved) = self.resolve_manager_item(id).await? else { return Err(gone()) };
             let Some(field) = resolved.totp_field.as_ref() else { return Err(Failure::new("That credential does not have a TOTP secret.")) };
-            return code(self.read_manager(&resolved, field, true).await?, true);
+            let raw = self.read_manager(&resolved, field, true).await?;
+            if !is_one_time_code(raw.expose()) {
+                self.keep_hidden(&raw);
+            }
+            return code(raw, true);
         }
         let entry = self.find(id)?;
         if entry.text("source") == Some("vault") {
@@ -938,7 +978,11 @@ impl Credentials {
         let driver = self.driver(entry.text("source").unwrap_or_default())?;
         let mut request = entry.at("ref").as_object().cloned().unwrap_or_default();
         request.insert("totp".into(), true.into());
-        code(driver.read(&Value::Object(request)).await?, true)
+        let raw = driver.read(&Value::Object(request)).await?;
+        if !is_one_time_code(raw.expose()) {
+            self.keep_hidden(&raw);
+        }
+        code(raw, true)
     }
 
     /// Whether a credential can be read right now. The value is dropped.

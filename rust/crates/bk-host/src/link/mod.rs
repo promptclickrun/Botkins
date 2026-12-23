@@ -280,8 +280,12 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
     }
 
     // ── the saved credentials ──
-    let changed = Arc::downgrade(&host);
+    let (changed, holds) = (Arc::downgrade(&host), Arc::downgrade(ws));
     let on_change = Arc::new(move || {
+        // The harness hears of it by this mark: what is saved is hidden from then on.
+        if let Some(ws) = holds.upgrade() {
+            ws.mark("credentials");
+        }
         if let Some(host) = changed.upgrade() {
             host.changed();
         }

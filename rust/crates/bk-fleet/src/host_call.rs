@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use bk_base::json::{Map, Value, json, truthy};
+use bk_base::json::{Json, JsonMut, Map, Value, json, truthy};
 use bk_base::{Error, Result, js};
 use bk_linkclient::client::LinkClient;
 use bk_linkclient::error::{ErrorCode, Failure};
@@ -815,29 +815,15 @@ impl LiveBound for BoundHost {
         self.capabilities.clone()
     }
 
-    fn chat(&self, chat_id: &str) -> Option<Value> {
+    fn member_id(&self) -> Option<String> {
         let parts = self.parts()?;
-        let state = snapshot_of(&Value::Object(parts), &json!({}));
-        let chat = state.get("chats")?.as_array()?.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(chat_id))?;
-        let running: Vec<Value> = state
-            .get("runs")
-            .and_then(Value::as_array)
-            .map(|runs| {
-                runs.iter()
-                    .filter(|run| run.get("chatId").and_then(Value::as_str) == Some(chat_id) && run.get("status").and_then(Value::as_str) == Some("Working"))
-                    .filter_map(|run| run.get("id").cloned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let bot =
-            chat.get("botId").filter(|bot| !bot.is_null()).cloned().or_else(|| chat.get("botIds").and_then(|ids| ids.get(0)).cloned()).unwrap_or(Value::Null);
-        let asking = state
-            .get("requests")
-            .and_then(Value::as_array)
-            .is_some_and(|requests| requests.iter().any(|request| request.get("chatId").and_then(Value::as_str) == Some(chat_id)));
-        Some(
-            json!({ "botId": bot, "asking": asking, "running": running, "messages": chat.get("messages").filter(|held| !held.is_null()).cloned().unwrap_or(json!([])) }),
-        )
+        let you = parts.get("meta").and_then(|meta| meta.get("you"))?;
+        let member = you.get("kind").and_then(Value::as_str) == Some("member");
+        you.get("memberId").and_then(Value::as_str).filter(|_| member).map(str::to_owned)
+    }
+
+    fn chat(&self, chat_id: &str) -> Option<Value> {
+        chat_of_call(&Value::Object(self.parts()?), chat_id)
     }
 
     fn follow(&self, chat_id: &str) {
@@ -874,6 +860,53 @@ impl LiveBound for BoundHost {
     }
 }
 
+/// [`LiveBound::chat`], from the parts that client holds.
+fn chat_of_call(parts: &Value, chat_id: &str) -> Option<Value> {
+    let state = snapshot_of(parts, &json!({}));
+    let chat = state.get("chats")?.as_array()?.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(chat_id))?;
+    let bot = chat.get("botId").filter(|bot| !bot.is_null()).cloned().or_else(|| chat.get("botIds").and_then(|ids| ids.get(0)).cloned()).unwrap_or(Value::Null);
+    let bot_name = state.list("bots").iter().find(|item| item.at("id") == &bot).and_then(|item| item.text("name"));
+    let member = parts.at("meta").at("you").text("kind") == Some("member");
+    let busy = state.at("settings").at("chatDisplay").text("busyDelivery");
+    // A member who may not stop a turn can't interrupt one: their words wait.
+    let may_stop = bk_team::roles::has_action(parts.at("team").at("me").at("role").at("perms"), "chats", "control");
+    let delivery = if busy == Some("interrupt") && member && !may_stop { Some("queue") } else { busy };
+    let mut out = Map::new();
+    out.insert("botId".into(), bot.clone());
+    out.set("botName", bot_name.map(|name| json!(name)));
+    out.set("delivery", delivery.map(|way| json!(way)));
+    out.insert("work".into(), work_of(&state, parts.at("live"), chat, chat_id));
+    Some(Value::Object(out))
+}
+
+/// How many of a chat's newest messages and turns a voice call reads.
+const RECENT_MESSAGES: usize = 512;
+const RECENT_RUNS: usize = 64;
+
+/// The chat as a voice call reads it (`snapshotOfState`), from that client's state and its live part.
+fn work_of(state: &Value, live: &Value, chat: &Value, chat_id: &str) -> Value {
+    let busy = state.at("streams").get(chat_id).is_some() || live.list("active").iter().any(|id| id.as_str() == Some(chat_id));
+    let runs: Vec<Value> = state.list("runs").iter().filter(|run| run.text("chatId") == Some(chat_id)).take(RECENT_RUNS).cloned().collect();
+    let messages = chat.list("messages");
+    let skipped = messages.len().saturating_sub(RECENT_MESSAGES);
+    let from = chat.at("loaded").at("from").as_u64().unwrap_or(0) + skipped as u64;
+    let requests: Vec<Value> = state.list("requests").iter().filter(|request| request.text("chatId") == Some(chat_id)).cloned().collect();
+    let mut work = Map::new();
+    work.insert("busy".into(), json!(busy));
+    if busy {
+        work.set("run", runs.iter().find(|run| run.text("status") == Some("Working")).cloned());
+        work.set("steerable", live.at("steerable").get(chat_id).filter(|steerable| steerable.is_boolean()).cloned());
+    }
+    work.insert("runs".into(), Value::Array(runs));
+    work.insert("messages".into(), Value::Array(messages[skipped..].to_vec()));
+    work.insert("from".into(), json!(from));
+    work.insert("requests".into(), Value::Array(requests));
+    work.set("queued", state.at("queued").get(chat_id).cloned());
+    work.set("intent", state.at("intents").get(chat_id).filter(|intent| intent.is_string()).cloned());
+    work.set("todos", chat.get("todos").cloned());
+    Value::Object(work)
+}
+
 impl BoundHost {
     /// That client's parts, while it is still the one in use: never another computer's.
     fn parts(&self) -> Option<Map> {
@@ -886,5 +919,41 @@ impl BoundHost {
             Kind::Pooled => state.pool_slot(&self.host_id),
         };
         slot.map(|slot| slot.parts.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(you: Value, perms: Value) -> Value {
+        json!({
+            "meta": {"you": you},
+            "team": {"me": {"role": {"perms": perms}}},
+            "bots": [{"id": "pip", "name": "Pip"}],
+            "chats": [{"id": "c", "botId": "pip"}],
+            "chat:c": {"messages": [{"role": "user", "text": "Count the seedlings", "runId": "r1"}], "from": 40, "total": 41},
+            "runs": [{"id": "r1", "chatId": "c", "status": "Working"}],
+            "settings": {"chatDisplay": {"busyDelivery": "interrupt"}},
+            "live": {"streams": {"c": ""}, "steerable": {"c": true}, "intents": {"c": "Counting"}, "requests": [{"id": "a", "chatId": "c", "kind": "permission"}, {"id": "b", "chatId": "other"}]},
+        })
+    }
+
+    #[test]
+    fn a_voice_call_reads_the_chat_as_that_client_has_it_and_a_member_who_cannot_stop_never_interrupts() {
+        let owner = chat_of_call(&parts(json!({"kind": "owner"}), json!({})), "c").expect("the chat");
+        assert_eq!((owner.text("botName"), owner.text("delivery")), (Some("Pip"), Some("interrupt")));
+        let work = owner.at("work");
+        assert_eq!((work.truthy("busy"), work.at("run").text("id"), work.at("from").as_u64()), (true, Some("r1"), Some(40)));
+        assert_eq!((work.at("steerable").as_bool(), work.text("intent")), (Some(true), Some("Counting")));
+        assert_eq!(work.list("requests").iter().filter_map(|request| request.text("id")).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(work.list("messages").len(), 1);
+
+        let member = json!({"kind": "member", "memberId": "ana"});
+        let held = chat_of_call(&parts(member.clone(), json!({"agents": ["view"], "chats": ["view"]})), "c").expect("the chat");
+        assert_eq!(held.text("delivery"), Some("queue"));
+        let allowed = chat_of_call(&parts(member, json!({"chats": ["view", "control"]})), "c").expect("the chat");
+        assert_eq!(allowed.text("delivery"), Some("interrupt"));
+        assert!(chat_of_call(&parts(json!({}), json!({})), "gone").is_none());
     }
 }

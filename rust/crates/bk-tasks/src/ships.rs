@@ -263,7 +263,9 @@ impl Tasks {
 
     async fn run_stage_held(self: &Arc<Self>, id: &str) -> Result<()> {
         let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;
+        let files = self.ready_files(&ws, id);
         let Some(plan) = self.with(&ws, |cx| cx.stage_plan(id))? else { return Ok(()) };
+        drop(files);
         let chat = if plan.in_worktree { self.worktree_chat(&ws, id, &plan).await } else { self.plain_chat(&ws, id, &plan) };
         let chat = match chat {
             Ok(Some(chat)) => chat,

@@ -390,7 +390,14 @@ fn turns_match_javascript() {
             let item = step.text("item").unwrap();
             let got = match step.text("op").unwrap() {
                 "claim" => json!(turns.claim()),
-                "output" => turns.output(item).after_voice_id.map_or(Value::Null, |id| json!(id)),
+                "output" => {
+                    let output = turns.output(item);
+                    json!({"afterVoiceId": output.after_voice_id, "runId": output.run_id})
+                }
+                "tell" => {
+                    turns.tell(&format!("run-{item}"));
+                    Value::Null
+                }
                 "input" => json!(turns.input(item)),
                 "start" => {
                     turns.start(item);

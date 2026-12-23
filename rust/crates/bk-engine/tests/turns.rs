@@ -108,6 +108,29 @@ async fn a_message_joins_the_reply_under_way_when_it_can() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn words_said_into_a_live_display_go_in_now_whatever_way_of_sending_they_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Semaphore::new(0));
+    let held = gate.clone();
+    let host = start(folder.path(), &["c"], move |_, _| says("done").after(vec![delta("1", "Working")]).when(&held).steerable());
+    let sent = host.send("c", "Start");
+    host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
+    host.ws.active.get("c").unwrap().state().more.insert("computerSteer".to_owned(), json!(true));
+    // A phone's voice names the busy setting of its typed messages.
+    host.send_with("c", "Typed, and it waits", json!({"delivery": "queue"}));
+    host.send_with("c", "Actually the blue one", json!({"delivery": "queue", "voiceId": "v:1"}));
+    host.until("it was added", |host| !host.harness.called(call::STEER).is_empty()).await;
+    // This turn, and the one for what waited.
+    gate.add_permits(2);
+    sent.finished().await.unwrap();
+    host.quiet().await;
+    let steered = host.harness.called(call::STEER);
+    assert_eq!(steered.len(), 1);
+    let prompt = steered[0].at("message").text("prompt").unwrap();
+    assert!(prompt.contains("Actually the blue one") && !prompt.contains("Typed, and it waits"), "{prompt}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_ends_a_turn_at_once_and_the_next_message_goes() {
     let folder = tempfile::tempdir().unwrap();
     let host = start(folder.path(), &["c"], |_, prompt| {

@@ -40,7 +40,7 @@ impl Hearing for ByProviders {
         self.0.desk.device_stt()
     }
 
-    /// `[chatId, voiceId, text, …, { sessionId, role, afterVoiceId? }]`
+    /// `[chatId, voiceId, text, …, { sessionId, role, afterVoiceId?, runId? }]`
     fn owns_line(&self, device: &str, member: Option<&str>, args: &[Value]) -> bool {
         let Some(said) = args.get(4) else { return false };
         let Some(id) = said.text("sessionId") else { return false };
@@ -53,5 +53,6 @@ impl Hearing for ByProviders {
             && said.text("role") == Some("assistant")
             && args.get(1).is_some_and(&belongs)
             && said.get("afterVoiceId").is_none_or(belongs)
+            && said.get("runId").is_none_or(Value::is_string)
     }
 }

@@ -45,6 +45,28 @@ struct Side {
     ended: Vec<String>,
     provider: Option<String>,
     ai_off: bool,
+    delivery: Option<&'static str>,
+    /// Every run the chat was ever seen to have.
+    seen: Vec<String>,
+}
+
+/// The chat as `remotehosts.mjs` hands it over: a run that was seen and doesn't run any more is over.
+fn work_of(side: &mut Side) -> Value {
+    let ids = side.running.iter().cloned().chain(side.messages.iter().filter_map(|message| message["runId"].as_str().map(str::to_owned)));
+    for id in ids.collect::<Vec<_>>() {
+        if !side.seen.contains(&id) {
+            side.seen.push(id);
+        }
+    }
+    let runs: Vec<Value> =
+        side.seen.iter().map(|id| json!({"id": id, "chatId": CHAT, "status": if side.running.contains(id) { "Working" } else { "Completed" }})).collect();
+    let run = runs.iter().find(|run| run["status"] == "Working").cloned();
+    let requests = if side.asking { vec![json!({"id": "ask-1", "chatId": CHAT, "kind": "permission", "title": "Send it"})] } else { Vec::new() };
+    let mut work = json!({"busy": !side.running.is_empty(), "runs": runs, "messages": side.messages, "from": 0, "requests": requests});
+    if let Some(run) = run {
+        work["run"] = run;
+    }
+    work
 }
 
 struct Inner {
@@ -190,11 +212,14 @@ impl LiveBound for Fake {
     fn capabilities(&self) -> Vec<String> {
         self.capabilities.clone()
     }
+    fn member_id(&self) -> Option<String> {
+        None
+    }
     fn chat(&self, chat_id: &str) -> Option<Value> {
         if !self.still() || chat_id != CHAT {
             return None;
         }
-        Some(self.world.side(self.host, |side| json!({"botId": "pip", "asking": side.asking, "running": side.running, "messages": side.messages})))
+        Some(self.world.side(self.host, |side| json!({"botId": "pip", "botName": "Pip", "delivery": side.delivery, "work": work_of(side)})))
     }
     fn follow(&self, _chat_id: &str) {}
     fn on_change(&self, listener: Listener) -> Unsub {
@@ -211,24 +236,6 @@ impl LiveBound for Fake {
     }
 }
 
-/// A stand-in for `VoiceTurns`: its own ids, nothing more.
-struct Counting(u32);
-
-impl Turns for Counting {
-    fn claim(&mut self) -> String {
-        self.0 += 1;
-        format!("voice-turn-{}", self.0)
-    }
-    fn start(&mut self, _item: &str) {}
-    fn input(&mut self, item: &str) -> String {
-        format!("input-{item}")
-    }
-    fn output(&mut self, _item: &str) -> Option<String> {
-        None
-    }
-    fn finish_output(&mut self, _item: &str) {}
-}
-
 /// What was posted to the provider, and what it answers.
 struct Posts {
     seen: Mutex<Vec<(String, String, String)>>,
@@ -242,22 +249,37 @@ impl Offers for Posts {
     }
 }
 
+/// What the window was given to say: `(sessionId, text, runId)`.
+type Said = Arc<Mutex<Vec<(String, String, Option<String>)>>>;
+
 struct Setup {
     live: RemoteLive,
+    said: Said,
     ended: Arc<Mutex<Vec<(String, String)>>>,
     posts: Arc<Posts>,
 }
 
 fn live_for(world: &Arc<World>, settle_ms: u64, timeout_ms: u64) -> Setup {
+    live_on(world, &["live-endpoint-v1"], settle_ms, timeout_ms)
+}
+
+/// [`live_for`], on computers that can do these things.
+fn live_on(world: &Arc<World>, capabilities: &'static [&'static str], settle_ms: u64, timeout_ms: u64) -> Setup {
     let (bound, posts, ended) = (world.clone(), Arc::new(Posts { seen: Mutex::new(Vec::new()) }), Arc::new(Mutex::new(Vec::new())));
-    let mut options = LiveOptions::new(Arc::new(move || bound.bind(&["live-endpoint-v1"])), posts.clone(), Arc::new(|_| Box::new(Counting(0))));
+    let mut options = LiveOptions::new(Arc::new(move || bound.bind(capabilities)), posts.clone());
     options.settle = Duration::from_millis(settle_ms);
     if timeout_ms > 0 {
-        options.timeout = Duration::from_millis(timeout_ms);
+        options.timeout = Some(Duration::from_millis(timeout_ms));
     }
     let told = ended.clone();
     options.ended = Arc::new(move |id, reason| told.lock().push((id.to_owned(), reason.to_owned())));
-    Setup { live: RemoteLive::new(options), ended, posts }
+    let said = Said::default();
+    let heard = said.clone();
+    options.say = Arc::new(move |id, text, run| {
+        heard.lock().push((id.to_owned(), text.to_owned(), run.map(str::to_owned)));
+        true
+    });
+    Setup { live: RemoteLive::new(options), said, ended, posts }
 }
 
 async fn tick() {
@@ -355,17 +377,17 @@ async fn a_switch_while_ask_bot_waits_or_while_the_reply_settles_ends_the_call()
         tick().await;
         let voice_id = voice_id_of_request(&world);
         if when == "settling" {
-            // The run is over and its reply is in: the answer waits out its settle time, and the switch comes in it.
+            // The run is over and its reply isn't in yet: the answer waits for it a moment, and the switch comes in it.
             world.side("A", |side| {
                 for message in &mut side.messages {
                     if message["voiceId"] == json!(voice_id) {
                         message["runId"] = json!("run-1");
                     }
                 }
-                side.messages.push(json!({"role": "assistant", "text": format!("{SECRET_A} settling reply"), "runId": "run-1"}));
             });
             world.changed();
             tokio::time::sleep(Duration::from_millis(10)).await;
+            world.side("A", |side| side.messages.push(json!({"role": "assistant", "text": format!("{SECRET_A} settling reply"), "runId": "run-1"})));
         }
         // B's chat has the same id, and its own request with the same voice id and a reply.
         world.side("B", |side| {
@@ -429,7 +451,7 @@ async fn ending_the_call_stops_its_wait_tells_the_computer_and_a_new_call_ends_t
 async fn an_older_computer_or_a_chatgpt_voice_is_refused_here_before_anything_starts_there() {
     let world = World::new();
     let old = world.clone();
-    let mut options = LiveOptions::new(Arc::new(move || old.bind(&[])), Arc::new(Posts { seen: Mutex::new(Vec::new()) }), Arc::new(|_| Box::new(Counting(0))));
+    let mut options = LiveOptions::new(Arc::new(move || old.bind(&[])), Arc::new(Posts { seen: Mutex::new(Vec::new()) }));
     options.settle = Duration::from_millis(5);
     let error = RemoteLive::new(options).begin(CHAT, &BeginOptions { provider: Some("gemini".into()), azure_origin: None }).expect_err("too old");
     assert_eq!(error.message(), needs_update("Computer A"));
@@ -748,4 +770,70 @@ async fn a_call_ends_when_ai_sharing_is_turned_off_on_the_other_computer_or_here
     let late = setup.live.start(CHAT, &StartOptions { handle: Some(handle), ..StartOptions::default() }).await.expect_err("its handle is gone");
     assert_eq!(late.message(), PENDING_GONE);
     assert_eq!(world.listeners(), 0, "no listener is left");
+}
+
+#[tokio::test]
+async fn a_message_goes_by_the_busy_setting_shown_in_the_window_and_a_result_from_before_the_call_is_told_once() {
+    for delivery in ["steer", "queue", "interrupt"] {
+        let world = World::new();
+        world.side("A", |side| {
+            side.delivery = Some(delivery);
+            side.running = vec!["run-0".into()];
+        });
+        let setup = live_for(&world, 5, 40);
+        let session = id_of(&call(&setup.live, "gemini", None, None).await.expect("a call"));
+        let status = setup.live.tool(&session, "bot_status", &json!({})).await.expect("an answer");
+        assert!(status.contains("is working"), "{status}");
+        assert!(world.sent("A").iter().all(|(name, _)| name != "send"), "a question about progress is not a message");
+        setup.live.tool(&session, ASK_BOT, &json!({"request": "Use green"})).await.expect("an answer");
+        let sent = world.sent("A").into_iter().find(|(name, _)| name == "send").expect("sent").1;
+        assert_eq!(sent[2]["delivery"], json!(delivery));
+        world.side("A", |side| {
+            side.running.clear();
+            side.messages.push(json!({"role": "assistant", "text": "Planned.", "runId": "run-0"}));
+        });
+        world.changed();
+        world.changed();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let said = setup.said.lock().clone();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].1.contains("finished the work that was under way") && said[0].1.ends_with("Planned."), "{said:?}");
+        assert_eq!((said[0].0.as_str(), said[0].2.as_deref()), (session.as_str(), Some("run-0")));
+        setup.live.end(&session).await;
+        assert!(world.sent("A").iter().all(|(name, _)| name != "stop"), "hanging up stops nothing");
+        assert_eq!(world.listeners(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_computer_that_knows_the_call_gives_the_voice_its_tools_and_the_voices_reading_is_captioned_by_its_turn() {
+    for (capabilities, asks) in [(&["live-endpoint-v1"][..], false), (&["live-endpoint-v1", "voice-call-v1"][..], true)] {
+        let world = World::new();
+        let setup = live_on(&world, capabilities, 5, 0);
+        let session = id_of(&call(&setup.live, "gemini", None, None).await.expect("a call"));
+        let wanted = world.sent("A").into_iter().find(|(name, _)| name == "link.voice.live").expect("asked").1;
+        assert_eq!(wanted[0].get("call"), asks.then(|| json!(true)).as_ref());
+
+        // What the app gave the voice to say is not the person's words.
+        let line = |role: &str, run: Option<&str>| TranscriptOptions { role: role.into(), run_id: run.map(str::to_owned), ..TranscriptOptions::default() };
+        setup.live.transcript(&session, Some("[Botkins update] Pip finished."), Some(true), &line("user", None)).await.expect("kept out");
+        assert!(world.sent("A").iter().all(|(name, _)| name != "recordVoiceLine"));
+        setup.live.transcript(&session, Some("It is done."), Some(true), &line("assistant", Some("run-9"))).await.expect("written");
+        let written = world.sent("A").into_iter().find(|(name, _)| name == "recordVoiceLine").expect("written").1;
+        assert_eq!(written[4]["runId"], json!("run-9"));
+        setup.live.end(&session).await;
+    }
+}
+
+#[tokio::test]
+async fn stop_bot_asks_the_computer_to_stop_the_turn() {
+    let world = World::new();
+    world.side("A", |side| side.running = vec!["run-0".into()]);
+    let setup = live_for(&world, 5, 0);
+    let session = id_of(&call(&setup.live, "gemini", None, None).await.expect("a call"));
+    setup.live.tool(&session, "stop_bot", &json!({})).await.expect("an answer");
+    assert!(world.sent("A").iter().any(|(name, args)| name == "stop" && args == &[json!(CHAT)]));
+    let refused = setup.live.tool(&session, "shell", &json!({})).await.expect_err("no such tool");
+    assert_eq!(refused.message(), "The voice asked for a tool it doesn't have.");
+    setup.live.end(&session).await;
 }

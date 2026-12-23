@@ -36,11 +36,14 @@ pub(super) struct Store {
     pub proton: Option<Value>,
     key: Option<Key>,
     pub locked: Option<String>,
+    /// Counts what changed the entries or the Proton Pass record.
+    pub revision: u64,
 }
 
 impl Store {
     pub fn load_from(dir: &Path, wrap: Option<Arc<dyn KeyStore>>) -> Self {
-        let mut store = Self { dir: dir.to_owned(), file: dir.join("credentials.json"), wrap, entries: Vec::new(), proton: None, key: None, locked: None };
+        let mut store =
+            Self { dir: dir.to_owned(), file: dir.join("credentials.json"), wrap, entries: Vec::new(), proton: None, key: None, locked: None, revision: 0 };
         store.load();
         store
     }
@@ -110,6 +113,7 @@ impl Store {
 
     /// Replaces the entries and writes them. A write that fails leaves the list as it was.
     pub fn commit(&mut self, entries: Vec<Value>) -> Result<(), Failure> {
+        self.revision += 1;
         let before = std::mem::replace(&mut self.entries, entries);
         self.persist().inspect_err(|_| self.entries = before)
     }

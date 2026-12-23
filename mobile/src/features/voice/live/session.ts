@@ -7,21 +7,23 @@ import { AI_OFF_ERROR, AI_OFF_HERE } from '../../../../link-host/ai-sharing.mjs'
 import { activeFor, visualTurn, cancelQuestion } from '@/state/assist';
 import { grantFor } from '@/device/policy';
 import { callHost, holdBackgroundLink } from "@/state/link";
+import { useChatPrefs } from "@/state/chatPrefs";
 import { showToast, useApp } from "@/state/store";
 import { unscopeId } from "@/state/unified";
+import { askWaitMs, VOICE_CALL } from "../../../../link-host/voice-call.mjs";
 import { VoiceTurns } from "../../../../link-host/voice-history.mjs";
 import { CallOutput } from "./routing";
 import { callRoutes } from "../../../../modules/botkins-audio";
 import { VoiceHistoryWriter } from "./history";
 import { boundedLiveContext } from "./context";
-import { chatTools, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
+import { type ChatCall, chatTools, followChat, type Kit, type Line, type LiveStatus, type LiveTransport, planFor, socketTransport, watchRtcTransport, webrtcTransport } from "./index";
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
 import { phoneCallProblem, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
-import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, sharingOff, voiceSettings } from "../state";
+import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, sharingOff, voiceCapability, voiceSettings } from "../state";
 import { stopSpeech } from "../tts";
 
 const UPDATE_APP = "Update the app to use this live voice.";
@@ -85,6 +87,8 @@ export class LiveSessionController {
   private sessionId: string | null = null;
   private remoteEnded = false;
   private writer: VoiceHistoryWriter | null = null;
+  /** The bot's work, followed for this call. A ChatGPT voice has none here: its computer does it. */
+  private work: ChatCall | null = null;
   private ended = false;
   private started = false;
   private releaseBackgroundHold: (() => void) | null = null;
@@ -225,11 +229,14 @@ export class LiveSessionController {
     );
     this.update({ started: true });
 
+    // "voice-call-v1": the computer gives the voice the tools for the work under way.
+    const calls = voiceCapability(VOICE_CALL, { hostId });
+    const asked = calls ? { call: true as const, ...(provider === "codex" && { delivery: useChatPrefs.getState().busyDelivery ?? "steer" }) } : {};
     const writer = new VoiceHistoryWriter(
       async (line) => {
         if (!this.sameComputer()) throw new Error("Computer changed.");
         if (line.who === "bot" && this.sessionId) {
-          await callHost<void>(hostId, "recordVoiceLine", this.rawChatId, line.id, line.text, line.final, { role: "assistant", sessionId: this.sessionId, afterVoiceId: line.afterVoiceId });
+          await callHost<void>(hostId, "recordVoiceLine", this.rawChatId, line.id, line.text, line.final, { role: "assistant", sessionId: this.sessionId, afterVoiceId: line.afterVoiceId, ...(line.runId && calls && { runId: line.runId }) });
         } else {
           await callHost<void>(hostId, "recordVoiceLine", this.rawChatId, line.id, line.text, line.final);
         }
@@ -248,8 +255,9 @@ export class LiveSessionController {
         const turn = history();
         if (line.who === "you") writer.put({ ...line, id: turn.input("input-" + line.id) });
         else {
-          const { afterVoiceId } = turn.output(line.id);
-          writer.put({ ...line, id: this.sessionId + ":output-" + line.id, afterVoiceId });
+          if (line.reads) turn.tell(line.reads);
+          const { afterVoiceId, runId } = turn.output(line.id);
+          writer.put({ ...line, id: this.sessionId + ":output-" + line.id, afterVoiceId, runId });
           if (line.final) turn.finishOutput(line.id);
         }
       } else if (line.who === "you" && this.options.savesHistory) {
@@ -261,12 +269,17 @@ export class LiveSessionController {
       if (activeFor(hostId,chatId,this.rawBotId))cancelQuestion();
       if (this.sessionId && this.options.savesTurns && provider !== "codex") history().start("input-" + item);
     };
-    const regular = chatTools(chatAccess(chatId, hostId), undefined, (text) => {
-      if (this.options.savesTurns && this.sessionId) return history().claim();
-      if (!lastSpeech || lastSpeech.id === claimed || lastSpeech.text.trim() !== text.trim()) return;
+    const chat = chatAccess(chatId, hostId);
+    const work = provider === "codex" ? null : (this.work = followChat(chat, {
+      waitMs: askWaitMs(provider),
+      tell: (text, about) => this.transport?.tell(text, about) ?? false,
+    }));
+    const regular = work ? chatTools(work.work, (text) => {
+      if (this.options.savesTurns && this.sessionId) return { voiceId: history().claim() };
+      if (!lastSpeech || lastSpeech.id === claimed || lastSpeech.text.trim() !== text.trim()) return chat.tag();
       claimed = lastSpeech.id;
-      return claimed;
-    });
+      return { voiceId: claimed };
+    }) : async () => "The computer runs this voice's tools.";
     const run:typeof regular = async(name,args)=>{
       const screen = activeFor(hostId,chatId,this.rawBotId);
       if(!screen || name!=='ask_bot' || typeof args.message!=='string')return regular(name,args);
@@ -311,6 +324,7 @@ export class LiveSessionController {
             botId: this.rawBotId,
             provider,
             sdp,
+            ...asked,
             ...(context && { context }),
           });
           this.sessionId = session.id;
@@ -348,6 +362,7 @@ export class LiveSessionController {
           chatId: this.rawChatId,
           botId: this.rawBotId,
           provider,
+          ...asked,
           ...(context && { context }),
         });
         this.sessionId = session.id;
@@ -441,6 +456,9 @@ export class LiveSessionController {
     this.releaseBackgroundHold = null;
     if (this.errorTimer) clearTimeout(this.errorTimer);
     this.errorTimer = null;
+    // Only this call stops listening: the bot works on.
+    this.work?.end();
+    this.work = null;
     this.transport?.end();
     if (!this.transport) void this.options.kit.duplex?.stop().catch(() => {});
     for (const off of this.offs) off();

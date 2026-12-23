@@ -6,11 +6,11 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use base64::Engine as _;
 use bk_base::{Json, Result, Value, json::json};
-use bk_core::{Args, BoxFuture, Call, Caller, Device, Feature, Headless, Opening, Registry, Workspace};
-use bk_state::{Bot, Chat};
+use bk_core::{Args, Begin, BoxFuture, Call, Caller, Device, Feature, Headless, Opening, Registry, Turn, Workspace};
+use bk_state::{Bot, Chat, Message, Run};
 use bk_voice::{
     feature::{Config, Voices, install},
-    net::{Http, Request, Response, Unreachable},
+    net::{Body, Http, Request, Response, Unreachable},
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -54,7 +54,7 @@ fn rig() -> Rig {
     }
     let http = Arc::new(Mint::default());
     let mut registry = Registry::default();
-    let config = Config { http: Some(http.clone()), handoff: Duration::from_secs(1), platform: "darwin", ..Config::default() };
+    let config = Config { http: Some(http.clone()), handoff: Some(Duration::from_secs(1)), platform: "darwin", ..Config::default() };
     let voices = install(&ws, &mut registry, config).unwrap();
     ws.set_registry(registry);
     Rig { _tmp: tmp, ws, voices, http }
@@ -269,4 +269,54 @@ async fn a_bot_that_goes_takes_its_digest_and_stopping_closes_every_call() {
     rig.voices.stop(&rig.ws).await;
     assert!(rig.voices.voice.session(&id).is_none());
     assert!(!rig.voices.desk.has_own_live());
+}
+
+#[tokio::test]
+async fn a_call_from_a_phone_beside_the_bots_work_gets_the_tools_it_asks_for_and_a_known_delivery() {
+    let rig = rig();
+    local(&rig, "setVoiceKey", vec![json!("openai"), json!("sk-made-up-call-key")]).await.unwrap();
+    {
+        let mut state = rig.ws.write();
+        state.add_run(Run { id: "r1".into(), chat_id: "c1".into(), status: "Working".into(), ..Run::default() });
+        let asked = Message { role: "user".into(), text: Some("Count the seedlings".into()), run_id: Some("r1".into()), ..Message::default() };
+        state.chat_mut("c1").unwrap().messages.push(asked);
+    }
+    let turn = Turn::new(&rig.ws, Begin { chat_id: "c1".into(), run_id: "r1".into(), bot_id: "b1".into(), ..Begin::default() });
+    assert!(rig.ws.active.begin(&mut rig.ws.write(), &turn));
+    let live = async |more: Value| {
+        let mut input = json!({"chatId": "c1", "botId": "b1", "provider": "openai"});
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        ask(&rig, "link.voice.live", vec![input], phone("d1")).await
+    };
+    let instructions = || {
+        let sent = rig.http.asked.lock().last().cloned().unwrap();
+        let Body::Text(body) = sent.body else { panic!("a text body") };
+        let body: Value = serde_json::from_str(&body).unwrap();
+        body.at("session").text("instructions").unwrap().to_owned()
+    };
+    let names = |session: &Value| session.at("tools").as_array().unwrap().iter().filter_map(|tool| tool.text("name").map(str::to_owned)).collect::<Vec<_>>();
+    let under_way = "When this call began: Pip is working on this request: \"Count the seedlings\"";
+    let rules = "Hanging up doesn't stop it.";
+
+    // A client that runs the tools itself.
+    let session = live(json!({"call": true})).await.unwrap();
+    assert_eq!(names(&session), ["ask_bot", "bot_status", "stop_bot"]);
+    assert_eq!(session.at("tools")[0].at("parameters").at("required"), &json!(["message"]));
+    assert!(instructions().contains(under_way) && instructions().contains(rules), "{}", instructions());
+
+    // An older client, or one that says anything but `true`, gets `ask_bot` alone, and still knows the work.
+    for more in [json!({}), json!({"call": "yes"})] {
+        let session = live(more).await.unwrap();
+        assert_eq!(names(&session), ["ask_bot"]);
+        assert!(instructions().contains(under_way) && !instructions().contains(rules) && !instructions().contains("bot_status"), "{}", instructions());
+    }
+
+    for way in ["steer", "queue", "interrupt"] {
+        assert!(live(json!({"call": true, "delivery": way})).await.is_ok(), "{way}");
+    }
+    let asked = rig.http.asked.lock().len();
+    for way in [json!("later"), json!(""), json!(null), json!(1)] {
+        assert_eq!(live(json!({"delivery": way})).await.unwrap_err().message(), "That way of sending isn't known.");
+    }
+    assert_eq!(rig.http.asked.lock().len(), asked, "refused before a provider is asked");
 }

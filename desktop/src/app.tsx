@@ -27,7 +27,7 @@ import { findChannel, type ChannelView } from "./shared/channel";
 import PrimaryNotice from "./face/PrimaryNotice";
 import "./face/faceParts.css";
 import { primaryKey } from "./primaryKept";
-import { placeForOldLink, type OldLink } from "./shared/botSpace";
+import { placeForOldLink, VIEW_TITLES, type OldLink } from "./shared/botSpace";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
 import FacePage, { FaceFrame } from "./face/FacePage";
@@ -134,7 +134,8 @@ type Page = "Home" | "Bots" | "Channels" | "Channel" | Place;
 type Modal = "" | "bot" | "chat" | "group" | "account" | "settings" | "model";
 type ChatPlace = "Home" | "Channels";
 /** What a chat, a bot's page or a linked place was opened from, innermost first. Back and Escape go there. */
-type Trail = { page: Page; chatId: string; profileId: string; channelId?: string; label: string; from?: Trail };
+type BotSpot = Omit<BotPlace, "n" | "create">;
+type Trail = { page: Page; chatId: string; profileId: string; /** The part of the bot's page. */ spot?: BotSpot; channelId?: string; label: string; from?: Trail };
 const personalChat = (chat: Chat) =>
   !chat.hostDispatch && !chat.archived && (!chat.main || !!(chat.count ?? chat.messages.length)) && !chat.botIds && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
 // Worked out once per list of chats (the window keeps the list as the same array until a chat changes).
@@ -402,6 +403,7 @@ function App() {
   // A one-shot detail target for a bot's page (such as opening Self-improvement).
   const [botTarget, setBotTarget] = useState<(BotPageTarget & BotPlace) | null>(null);
   const botTargetSeq = useRef(0);
+  const botSpot = useRef<BotSpot & { botId: string }>(undefined);
   const [settingsBot, setSettingsBot] = useState("");
   function settings(tab: string, botId = "") {
     // A bot's model, tools, apps and memory are on its own page now, not in Settings.
@@ -605,12 +607,18 @@ function App() {
     });
   }
   const PAGE_NAMES: Partial<Record<Page, string>> = { Home: "Home", Bots: "Bots", Channels: "Channels", Channel: "Channel" };
+  const spotOf = (id: string): BotSpot | undefined => {
+    if (botSpot.current?.botId !== id) return undefined;
+    const { botId: _, ...spot } = botSpot.current;
+    return spot;
+  };
   /** Where the person is now, to come back to. Home itself needs no entry: every trail ends there. */
   function here(): Trail | undefined {
     const at = chatId ? state?.chats.find((c) => c.id === chatId) : undefined;
     const who = profileId || (at?.main ? at.botId : "");
-    const label = (page === "Channel" && !at && !profileId && findChannel(channelId, state?.projects ?? [], state?.chats ?? [], state?.bots ?? [])?.title) || (who && state?.bots.find((b) => b.id === who)?.name) || at?.title || (PAGE_NAMES[page] ?? placeLabel(page as Place));
-    return page === "Home" && !chatId && !profileId ? undefined : { page, chatId: at ? chatId : "", profileId, ...(page === "Channel" && { channelId }), label, from: trail };
+    const spot = profileId && !at ? spotOf(profileId) : undefined;
+    const label = (spot?.view && VIEW_TITLES[spot.view]) || (page === "Channel" && !at && !profileId && findChannel(channelId, state?.projects ?? [], state?.chats ?? [], state?.bots ?? [])?.title) || (who && state?.bots.find((b) => b.id === who)?.name) || at?.title || (PAGE_NAMES[page] ?? placeLabel(page as Place));
+    return page === "Home" && !chatId && !profileId ? undefined : { page, chatId: at ? chatId : "", profileId, spot, ...(page === "Channel" && { channelId }), label, from: trail };
   }
   /** The trail for what opens next. Opening something already on the trail goes back to it, so links never build a loop. */
   function trailTo(next: { page: Page; chatId?: string; profileId?: string; channelId?: string }): Trail | undefined {
@@ -1396,6 +1404,7 @@ function App() {
     if (!trail) return nav("Home");
     nav(trail.page);
     setProfileId(trail.profileId);
+    if (trail.profileId && trail.spot?.view) setBotTarget({ botId: trail.profileId, ...trail.spot, n: ++botTargetSeq.current });
     setChatId(trail.chatId);
     if (trail.channelId) setChannelId(trail.channelId);
     setMessageTarget(null);
@@ -1674,7 +1683,7 @@ function App() {
         open={(channel) => channel.chatId ? open(channel.chatId) : openChannel(channel.id)} created={(id) => openNew(id, "Channels")} />
     );
     if (deferredPage === "Channel") return (
-      <ChannelPage key={host + ":" + channelId} state={state} channelId={channelId} actions={actions} work={work} back={goBack}
+      <ChannelPage key={host + ":" + channelId} state={state} channelId={channelId} actions={actions} work={work} back={goBack} backLabel={backTo}
         openChat={(id, index) => open(id, index)} openMain={(channel) => void openChannelChat(channel).catch(fail)}
         openTask={(taskId, projectId) => openTask(taskId, projectId)} openWiki={(path) => wiki(path)} openSpace={openSpace}
         openNew={(id) => void openNew(id).catch(fail)} fail={fail} />
@@ -1790,6 +1799,7 @@ function App() {
             removed={() => nav("Bots")}
             proactiveSetup={setupId === deferredProfileBot.id}
             place={botTarget?.botId === deferredProfileBot.id ? botTarget : undefined}
+            moved={(at) => { botSpot.current = { botId: deferredProfileBot.id, ...at }; }}
             routines={routines}
             status={faceEntry(deferredProfileBot, Date.now()).status}
             waiting={{ count: attention?.attentionFor(deferredProfileBot.id).length ?? 0, aside: !!attention?.dismissedFor(deferredProfileBot.id).length, list: faceWaiting(deferredProfileBot) }}

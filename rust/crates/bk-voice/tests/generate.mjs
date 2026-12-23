@@ -408,9 +408,13 @@ const expandDeep = (value) => {
     const turns = new history.VoiceTurns("s" + k);
     const ops = [];
     for (let step = 0; step < 14; step++) {
-      const op = ["input", "start", "claim", "output", "finish"][random(5)];
+      const op = ["input", "start", "claim", "output", "finish", "output", "tell"][random(7)];
       const item = "i" + random(3);
-      const out = op === "claim" ? turns.claim() : op === "output" ? turns.output(item).afterVoiceId ?? null : op === "input" ? turns.input(item) : op === "start" ? (turns.start(item), null) : (turns.finishOutput(item), null);
+      const output = () => {
+        const { afterVoiceId, runId } = turns.output(item);
+        return { afterVoiceId: afterVoiceId ?? null, runId: runId ?? null };
+      };
+      const out = op === "claim" ? turns.claim() : op === "output" ? output() : op === "input" ? turns.input(item) : op === "start" ? (turns.start(item), null) : op === "tell" ? (turns.tell("run-" + item), null) : (turns.finishOutput(item), null);
       ops.push({ op, item, out });
     }
     sequences.push({ in: "s" + k, out: ops });

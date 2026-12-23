@@ -26,6 +26,8 @@ pub struct About {
     pub device_id: Option<String>,
     /// `{ memberId, … }`: who is talking.
     pub author: Option<Value>,
+    /// The busy setting of the device that is spoken to ("voice-call-v1").
+    pub delivery: Option<String>,
 }
 
 /// What a live session is set up with; every part is checked as JavaScript's `live` checks it.
@@ -77,6 +79,11 @@ fn bad_offer(sdp: &str) -> bool {
 }
 
 impl Voice {
+    /// The provider a session asked for this way would be with; null when none is chosen.
+    pub fn live_provider(&self, provider: Option<&Value>, over: Option<&Value>) -> Value {
+        effective_live(&self.data().live, over, provider).provider
+    }
+
     /// Sets up one live voice session and returns what the caller needs to connect (see VOICE.md).
     pub async fn live(&self, request: LiveRequest) -> Result<Value> {
         self.adapter.permit()?;
@@ -398,6 +405,7 @@ impl Voice {
             bot_id: short(&about.bot_id),
             bot_name: short(&about.bot_name),
             author: about.author.clone(),
+            delivery: about.delivery.clone(),
         };
         let answer = match codex.live(request).await {
             Ok(answer) => answer,

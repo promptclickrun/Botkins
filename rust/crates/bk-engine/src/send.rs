@@ -895,14 +895,12 @@ impl TurnEngine {
             Some("interrupt") => Some(Delivery::Interrupt),
             _ => None,
         };
+        // What is said into a live display corrects it now, whatever the busy setting it names for typed messages.
+        let speaks = options.truthy("voiceId") && sender.author.is_none() && sender.agent().is_none();
+        let shows = running.is_some_and(|turn| turn.state().more.truthy("computerSteer"));
         let asked = match options.text("delivery") {
-            Some("default") => {
-                // What is said into a live display corrects it now, also when typed messages wait.
-                let speaks = options.truthy("voiceId") && sender.author.is_none() && sender.agent().is_none();
-                let shows = running.is_some_and(|turn| turn.state().more.truthy("computerSteer"));
-                let chosen = named(state.settings().at("chatDisplay").text("busyDelivery")).unwrap_or(Delivery::Steer);
-                if speaks && shows { Delivery::Steer } else { chosen }
-            }
+            _ if speaks && shows => Delivery::Steer,
+            Some("default") => named(state.settings().at("chatDisplay").text("busyDelivery")).unwrap_or(Delivery::Steer),
             other => named(other).unwrap_or(Delivery::Queue),
         };
         if asked != Delivery::Interrupt {

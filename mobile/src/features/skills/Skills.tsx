@@ -8,7 +8,7 @@ import { useTheme } from "@/ui";
 import { type Href, router, Stack } from "expo-router";
 import { BookOpen, Folder, FolderPlus, Plus, Puzzle, Sparkles, Terminal } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, Modal, View } from "react-native";
+import { Alert, View } from "react-native";
 import type { SkillInfo, SkillUpload } from "@/link/types";
 import { refresh, useCan, useCapability, useMember, useOnline, usePart, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -16,6 +16,7 @@ import { markTold, pluginHref, useComputerKey, useInstalledPlugins, useToldNotic
 import { skillsNotices } from "@/features/market/plugins/logic";
 import { Notice } from "@/features/market/plugins/parts";
 import { brand, Button, EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, Sheet, space, T } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { FILTER_FROM, filterSkills, folderName, isBuiltIn, isScript, readableName, skillOrigin, skillsIn } from "./shared";
 
 const open = (name: string, kind?: "script") => router.push({ pathname: "/skills/[name]", params: { name, ...(kind && { kind }) } });

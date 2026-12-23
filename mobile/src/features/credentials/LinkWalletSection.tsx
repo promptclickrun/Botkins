@@ -3,13 +3,14 @@
 // Tokens remain sealed in the computer's vault and never reach the phone or relay.
 import { CreditCard, ExternalLink, History, Link2, Lock, ShieldAlert } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Linking, Modal, View } from "react-native";
+import { Alert, Linking, View } from "react-native";
 import { create } from "zustand";
 import type { BotToolSetting, HostToolFamilyPolicy, LinkPaymentAuditEntry, LinkWalletStatus } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { onComputerChange } from "@/state/store";
 import { Badge, EmptyState, Group, IconTile, Label, Loading, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 
 export const PAYMENTS_CAPABILITY = "payments-v1";
 const ALLOWED_LINK_HOSTS = new Set(["app.link.com", "login.link.com", "link.com"]);

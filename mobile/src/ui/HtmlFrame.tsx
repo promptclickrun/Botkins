@@ -6,11 +6,12 @@ import { router } from "expo-router";
 import { openChat } from "@/features/chat/navigate";
 import { AppWindow, Maximize2, RefreshCw, TriangleAlert } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Linking, View } from "react-native";
+import { Alert, Linking, View, type ViewInstance } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
+import { useSeen } from "./faceMotion";
 import { AnswerPace, allowsLoad, clampHeight, FRAME_GUARD, frameColors, framePage, frameScript, readFrameMessage, STATE_TOUCH_MS, StatePace } from "./frame";
 import { type LoadedFrame, pageOf } from "./frameCache";
 import { LoadingGrid } from "./LoadingGrid";
@@ -111,6 +112,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
   const [webReady, setWebReady] = useState(false);
   const [size, setSize] = useState(() => clampHeight(height, 160));
   const touched = useRef(0);
+  const box = useRef<ViewInstance>(null);
   // The page's own code failed while it was starting (a page written on the computer can fail in a phone's browser engine).
   const [broken, setBroken] = useState(false);
   const name = title || "View from a bot";
@@ -176,6 +178,11 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
   useEffect(() => {
     if (phase === "ready" && stateRev !== undefined && held.current) web.current?.injectJavaScript(frameScript({ type: "state", state: held.current.value }));
   }, [stateRev, phase]);
+  // The page is told when nobody can see it, and rests (frame.ts).
+  const seen = useSeen(box, phase === "ready");
+  useEffect(() => {
+    if (phase === "ready") web.current?.injectJavaScript(frameScript({ type: "shown", shown: seen }));
+  }, [seen, phase]);
 
   const fallbackInset = fill && { margin: space.xl, marginTop: top + space.xl, marginBottom: bottom + space.xl };
   if (supported === false)
@@ -282,6 +289,8 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
 
   const view = (
     <View
+      ref={box}
+      collapsable={false}
       // Full size: padded for sheet/standalone frame routes, or edge-to-edge full-bleed for app panels.
       style={fill ? (inset ? { flex: 1, paddingHorizontal: space.lg } : { flex: 1, overflow: "hidden" }) : { height: size, borderRadius: radius.md, overflow: "hidden" }}
       // Seen before the web view takes the touch: this is how the app knows the person is working in the view.

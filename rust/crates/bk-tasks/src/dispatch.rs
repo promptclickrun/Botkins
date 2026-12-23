@@ -712,6 +712,7 @@ impl Tasks {
     /// Starts a task in its own chat. Called by the dispatcher or by Start now.
     pub fn start(self: &Arc<Self>, id: &str) -> Result<Started> {
         let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;
+        let _files = self.ready_files(&ws, id);
         match self.with(&ws, |cx| cx.plan_start(id))? {
             Plan::Already => Ok(Started::Already),
             Plan::Working => Ok(Started::Working),
@@ -735,6 +736,7 @@ impl Tasks {
     /// Starts a task for a person who asked (Start now) and waits for a pipeline stage to be under way, so a stage that cannot start says why.
     pub async fn start_now(self: &Arc<Self>, id: &str) -> Result<()> {
         let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;
+        let _files = self.ready_files(&ws, id);
         match self.with(&ws, |cx| cx.plan_start(id))? {
             Plan::Already | Plan::Working => Ok(()),
             Plan::Stage => self.run_stage(id).await,

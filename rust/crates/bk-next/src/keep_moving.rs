@@ -139,6 +139,134 @@ pub fn names_next_step(text: &str) -> bool {
     names_step().is_match(&said)
 }
 
+// ── Waiting for its own command ───────────────────────────────────────────────────────────────
+
+// The engine knows that a command is still running and nothing more: a test suite and a dev server
+// look the same to it. The reply is where the bot says which it is, so these rules read the reply.
+// They ask for a named piece of work that ends (JOB). Holding a turn for a server would never end,
+// while missing a wait only ends the turn early. `contracts/command-wait-v1.json` has the cases that
+// every host must decide alike.
+
+/// Work that ends by itself, and what comes out of it.
+const JOB: &str = r"\b(?:suites?|tests?|specs?|shards?|builds?|compil(?:e|ation)|type-?checks?|lint(?:er|ing)?|checks?|runs?|commands?|install(?:s|ation)?|migrations?|benchmarks?|exports?|imports?|downloads?|uploads?|renders?|scans?|backups?|audits?|evals?)\b";
+/// Only where the reply says it is waiting: "the script is still running" can be one that was left on.
+const RESULT: &str = r"\b(?:jobs?|scripts?|results?|outputs?|process|task)\b";
+/// What stays up until somebody stops it, or shows a build that is up.
+const SERVICE: &str = r"\b(?:servers?|apps?|applications?|site|website|page|previews?|services?|daemons?|watchers?|containers?|tunnels?|proxy|emulators?|simulators?|metro|storybook|localhost|https?|ports?|phone|device|browser|requests?|connections?|clients?|changes|events|input)\b";
+/// Somebody else who works for the bot. Their result has its own way back.
+const HELPER: &str = r"\b(?:workers?|sub-?agents?|agents?|teammates?|helpers?|bots?|reviewers?|reviews?|approvals?|you|your)\b";
+
+fn has_job() -> &'static Regex {
+    js_re!(JOB)
+}
+
+fn has_result() -> &'static Regex {
+    js_re!(&format!("{JOB}|{RESULT}"))
+}
+
+/// Work on another computer: the bot's own only while one of its commands watches it.
+fn is_remote(phrase: &str) -> bool {
+    js_re!(r"\b(?:ci|github|actions|workflows?|pipelines?|checks|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b").is_match(phrase)
+}
+
+/// "Waiting on the full suite", "I'll wait for the build to finish": what is waited for.
+fn waits_for() -> &'static Regex {
+    js_re!(&format!(
+        r"^(?:[^:]{{0,60}}:\s*)?{LEAD}(?:(?:i'm|i am|we're|just|still|now|only|currently)\s+)*(?:(?:waiting|awaiting)|(?:i'll|i will|i'm going to|i am going to)\s+(?:(?:just|now)\s+)?wait)\s+(?:(?:on|for|until|till)\s+)?([^\n\r\u2028\u2029]+)$"
+    ))
+}
+
+/// "The tests are still running", "the build hasn't finished yet": what goes on, and the words after it.
+fn still_going() -> &'static Regex {
+    js_re!(
+        r"^([^\n\r\u2028\u2029]{1,80}?)(?::|'s|'re|\s+(?:is|are))?\s+(?:all\s+)?(?:still\s+(?:running|going|in progress|building|compiling|installing)|(?:hasn't|haven't|has not|have not)\s+(?:finished|completed|ended))\b([^\n\r\u2028\u2029]*)$"
+    )
+}
+
+/// "It will wake me when it finishes", "I'll report once the suite is done": what has to end first.
+fn when_done(sentence: &str) -> Option<&str> {
+    if js_re!(r"\bif\b").is_match(sentence)
+        || !js_re!(r"\b(?:i'll|i will|i'm going to|i am going to|wakes? me|resumes? me|notif(?:y|ies) me)\b").is_match(sentence)
+    {
+        return None;
+    }
+    let done = js_re!(
+        r"\b(?:once|when|after|as soon as|until|till)\s+([^\n\r\u2028\u2029]{1,60}?)(?:'s|\s+(?:is|are|has|have))?\s+(?:all\s+)?(?:finish(?:es|ed)?|completed?s?|ends?|ended|done|exits?|exited|pass(?:es|ed)?|succeeds?|returns?)\b"
+    );
+    Some(done.captures(sentence)?.get(1)?.as_str())
+}
+
+/// What a phrase is about: "the tests against the dev server" is about the tests.
+fn head_of(phrase: &str) -> String {
+    js_re!(r"\s(?:against|using|with|for|from|of|in|on|that|which|so|because|before)\s[^\n\r\u2028\u2029]*$").replace(phrase, "").into_owned()
+}
+
+/// What a reply that was given while commands still run says of them.
+struct Waits {
+    /// Its sentences, without the questions.
+    said: Vec<String>,
+    /// One of the commands watches work on another computer.
+    watching: bool,
+}
+
+impl Waits {
+    fn is_here(&self, phrase: &str) -> bool {
+        self.watching || !is_remote(phrase)
+    }
+
+    /// Not a server's, a helper's or a person's.
+    fn is_own(&self, phrase: &str) -> bool {
+        !js_re!(&format!("{SERVICE}|{HELPER}")).is_match(phrase) && self.is_here(phrase)
+    }
+
+    fn names(&self, phrase: &str, job: &Regex) -> bool {
+        let head = head_of(phrase);
+        (job.is_match(&head) || (self.watching && is_remote(&head))) && self.is_own(&head) && self.is_here(phrase)
+    }
+
+    /// "It" can be anything the reply spoke of. "I'll let you know" is not about the person.
+    fn is_it(&self, phrase: &str) -> bool {
+        js_re!(r"^(?:it|that|this|they|them|these|those|everything)\b").is_match(phrase)
+            && self.said.iter().all(|each| self.is_own(&js_re!(r"\byou\b").replace_all(each, "")))
+    }
+
+    fn waits(&self, phrase: &str) -> bool {
+        self.names(phrase, has_result()) || self.is_it(phrase)
+    }
+
+    fn in_clause(&self, clause: &str) -> bool {
+        if waits_for().captures(clause).is_some_and(|wait| self.waits(&wait[1])) {
+            return true;
+        }
+        let Some(going) = still_going().captures(clause) else { return false };
+        let (subject, rest) = (&going[1], &going[2]);
+        // Where it runs counts too: "still running in the simulator", "still running on CI".
+        let place = js_re!(r"\s(?:against|with|using)\s[^\n\r\u2028\u2029]*$").replace(rest, "");
+        !js_re!(r"\b(?:if|when|whether|unless|no|none|was|were|had|been)\b").is_match(subject)
+            && self.names(subject, has_job())
+            && self.is_own(&place)
+            && self.is_here(clause)
+    }
+
+    fn in_sentence(&self, sentence: &str) -> bool {
+        when_done(sentence).is_some_and(|done| self.waits(done))
+            || js_re!(r"\s*[;,\u2013\u2014]\s*|\s+(?:and|but|so|while)\s+").split(sentence).any(|clause| self.in_clause(clause))
+    }
+}
+
+/// Whether a reply says it is waiting for a command the bot left running, anywhere in it: "Waiting on
+/// the full suite; it will wake me when it finishes. Nothing is pushed yet." `commands` are the ones
+/// still running. A server, a helper, a person, or a remote job no command watches is not such a wait.
+pub fn awaits_command<'a>(text: &str, mut commands: impl Iterator<Item = &'a str>) -> bool {
+    // "Server tests" are tests: the word before a job only says which one.
+    let kind = js_re!(&format!(r"(?:{SERVICE}|{HELPER})(?:-\w+)?\s+(?:(?:and|or|&)\s+\w+\s+)?({JOB})"));
+    let prose = js_re!(r"```(?s:.)*?(?:```|$)").replace_all(text, "");
+    let sentences = lines_of(&prose).iter().flat_map(|line| sentences_of(line)).map(|each| normal(&each)).collect::<Vec<_>>();
+    let said = sentences.iter().filter(|each| !each.ends_with('?')).map(|each| kind.replace_all(each, "$1").into_owned()).collect();
+    let waits = Waits { said, watching: commands.any(|command| js_re!(r"\b(?:gh|glab|curl|ssh|sleep)\b").is_match(command)) };
+    waits.said.iter().any(|sentence| waits.in_sentence(sentence))
+}
+
 /// Only an entire assistant reply can request silence. Quotes and explanations stay ordinary text.
 pub const SILENT: &str = "[SILENT]";
 
@@ -165,6 +293,21 @@ mod tests {
         assert!(!names_next_step("Let me know if you want more."));
         assert!(!names_next_step("If you need anything, I'll be here."));
         assert!(!names_next_step("Done."));
+    }
+
+    #[test]
+    fn a_wait_for_its_own_command_is_told_as_every_host_tells_it() {
+        let contract: Value = serde_json::from_str(include_str!("../../../../contracts/command-wait-v1.json")).expect("the contract");
+        assert_eq!(contract.whole("version"), Some(1));
+        let wrong: Vec<&Value> = contract
+            .list("cases")
+            .iter()
+            .filter(|case| {
+                let commands = case.texts("commands");
+                Some(awaits_command(case.text("reply").expect("a reply"), commands.into_iter())) != case.at("waits").as_bool()
+            })
+            .collect();
+        assert!(contract.list("cases").len() > 40 && wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

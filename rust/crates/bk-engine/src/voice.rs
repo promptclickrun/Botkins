@@ -65,11 +65,13 @@ pub struct Line<'a> {
     pub role: &'a str,
     /// The line of the person's that an answer belongs to.
     pub after: Option<&'a str>,
+    /// The turn whose written reply an answer reads, where the voice was told it.
+    pub run: Option<&'a str>,
 }
 
 /// Writes a line of a live conversation. False when it changes nothing.
 pub(crate) fn record_line(chat: &mut Chat, line: &Line) -> Result<bool> {
-    let Line { id, text, is_final, author, role, after } = *line;
+    let Line { id, text, is_final, author, role, after, run } = *line;
     if is_id(Some(id)).is_none() || js::len(text) > 32_000 || !matches!(role, "user" | "assistant") {
         refuse!("Invalid voice transcript.");
     }
@@ -88,7 +90,9 @@ pub(crate) fn record_line(chat: &mut Chat, line: &Line) -> Result<bool> {
         chat.messages.iter().rev().find(of).and_then(|message| message.run_id.clone())
     });
     let is_new = at.is_none();
-    if is_new && let Some(run) = &asked {
+    // The turn whose reply this reads: the one the voice was told about, else the one these words started.
+    let read = is_id(run).filter(|_| answers).map(str::to_owned).or(asked);
+    if is_new && let Some(run) = &read {
         let written = |message: &Message| message.role == "assistant" && message.interim != Some(true) && message.run_id.as_ref() == Some(run);
         // The reading is a caption in the written answer's row, whose text, links and files stay.
         if let Some(found) = chat.messages.iter().rposition(written).filter(|at| chat.messages.get(*at).is_some_and(|message| !message.extra.truthy("voiceId")))
@@ -103,7 +107,7 @@ pub(crate) fn record_line(chat: &mut Chat, line: &Line) -> Result<bool> {
         && answers
         && message.interim != Some(true)
     {
-        if asked != message.run_id || (!is_new && !message.extra.truthy("voiceCaption")) {
+        if read != message.run_id || (!is_new && !message.extra.truthy("voiceCaption")) {
             return Ok(false);
         }
         if let Some(message) = chat.messages.get_mut(at) {
@@ -157,7 +161,7 @@ mod tests {
     use super::*;
 
     fn line<'a>(id: &'a str, text: &'a str, is_final: bool) -> Line<'a> {
-        Line { id, text, is_final, author: None, role: "user", after: None }
+        Line { id, text, is_final, author: None, role: "user", after: None, run: None }
     }
 
     fn texts(chat: &Chat) -> Vec<(&str, &str, bool)> {
@@ -178,6 +182,23 @@ mod tests {
     }
 
     #[test]
+    fn the_voice_reading_a_told_reply_captions_it_also_for_a_turn_from_before_the_call() {
+        let mut chat = Chat::default();
+        let mut asked = Message::new("user", "Order seeds", 5);
+        asked.run_id = Some("r1".into());
+        let mut answer = Message::new("assistant", "Ordered. [Receipt](https://example.com)", 6);
+        answer.run_id = Some("r1".into());
+        chat.messages.push(asked);
+        chat.messages.push(answer);
+        let read = |text, is_final| Line { id: "s:o1", text, is_final, author: None, role: "assistant", after: None, run: Some("r1") };
+        assert_eq!(record_line(&mut chat, &read("Your seeds are ordered.", false)), Ok(true));
+        assert_eq!(record_line(&mut chat, &read("Your seeds are ordered.", true)), Ok(true));
+        assert_eq!(chat.messages.len(), 2, "no second message");
+        assert_eq!(chat.messages.last().unwrap().words(), "Ordered. [Receipt](https://example.com)");
+        assert_eq!(chat.messages.last().unwrap().extra.text("voiceId"), Some("s:o1"));
+    }
+
+    #[test]
     fn a_turns_message_joins_the_line_that_was_heard() {
         let mut chat = Chat::default();
         record_line(&mut chat, &line("v:1", "Turn on the lights", true)).unwrap();
@@ -189,7 +210,7 @@ mod tests {
         let mut answer = Message::new("assistant", "The lights are on. [Open](x)", 6);
         answer.run_id = Some("r1".into());
         chat.messages.push(answer);
-        let said = |text, is_final| Line { id: "v:2", text, is_final, author: None, role: "assistant", after: Some("v:1") };
+        let said = |text, is_final| Line { id: "v:2", text, is_final, author: None, role: "assistant", after: Some("v:1"), run: None };
         assert_eq!(record_line(&mut chat, &said("The lights", false)), Ok(true));
         assert_eq!(chat.messages.last().unwrap().extra.at("voiceCaption"), &json!("The lights"));
         assert_eq!(record_line(&mut chat, &said("The lights are on.", true)), Ok(true));
@@ -200,7 +221,7 @@ mod tests {
     #[test]
     fn a_question_that_comes_after_its_answer_goes_before_it() {
         let mut chat = Chat::default();
-        record_line(&mut chat, &Line { id: "v:9", text: "Hello!", is_final: true, author: None, role: "assistant", after: Some("v:8") }).unwrap();
+        record_line(&mut chat, &Line { id: "v:9", text: "Hello!", is_final: true, author: None, role: "assistant", after: Some("v:8"), run: None }).unwrap();
         record_line(&mut chat, &line("v:8", "Hi", true)).unwrap();
         assert_eq!(texts(&chat), [("user", "Hi", false), ("assistant", "Hello!", false)]);
         let placed = add_user_message(&mut chat, Message::new("user", "New", 9), Some("v:10"));

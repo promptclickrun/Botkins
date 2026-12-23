@@ -132,6 +132,7 @@ jobs:
         run: |
           different=0
           node tests/parity/after-start.mjs --bin-ready || different=1
+          node tests/parity/outside-agent.mjs --bin-ready || different=1
           for area in base team-devices; do
             node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done

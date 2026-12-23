@@ -1,0 +1,139 @@
+{
+  "$comment": "Golden cases for a voice call and the bot's work (voice-call-v1). Every host and client must give the same answers. The contract is mobile/link-host/VOICE.md, 'Calls and the bot's work'. The JavaScript is mobile/link-host/voice-call.mjs. desktop/test/voice-call.test.mjs runs these cases. In flows, each step's `chat` patches the snapshot, `run` steps patch or add turns by id, `messages` are appended, and `wait` moves the clock in ms. `sent`, `answer`, `told` and `stops` are what must hold after the step; a `*` in a text stands for any words.",
+  "version": 1,
+  "name": "Pip",
+  "tools": ["ask_bot", "bot_status", "stop_bot"],
+  "updatePrefix": "[Botkins update]",
+  "askWaitMs": { "openai": 45000, "azure": 45000, "gemini": 12000, "elevenlabs": 12000, "codex": 12000 },
+  "statusQuestions": ["How is it going?", "How's it going so far?", "Are you done yet?", "What are you doing right now?", "Any updates?", "Is it finished?", "How much longer?", "Hey, what's the status?", "Are you still working on it?", "Where are we with that?", "How did that go?"],
+  "notStatusQuestions": ["How is it going to rain tomorrow?", "How is the weather going to be?", "What is the status of my flight?", "Any news about the election?", "Are you done with the garden plan I sent on Monday?", "Actually, use the blue one", "How do I finish this?", ""],
+  "stopRequests": ["Stop the work.", "Cancel the task", "Can you stop working on that please", "Stop what you're doing", "Okay, abort the job now"],
+  "notStopRequests": ["Stop", "Stop it", "Wait", "Be quiet", "Stop the music", "Cancel my appointment", "Hang up", "Stop talking"],
+  "descriptions": [
+    {
+      "name": "a turn under way with todos, steps and an update",
+      "snapshot": {
+        "busy": true,
+        "run": { "id": "r1", "status": "Working", "title": "Plan the beds", "steps": [{ "name": "wiki_read", "status": "Completed" }, { "name": "bash", "status": "Completed" }, { "name": "edit", "status": "Running" }], "todos": [{ "title": "Read the old plan", "status": "done" }, { "title": "Draw the new beds", "status": "in_progress" }] },
+        "runs": [],
+        "messages": [{ "role": "user", "text": "Plan the **spring** beds", "runId": "r1" }, { "role": "assistant", "text": "The old plan is read.", "runId": "r1", "interim": true }],
+        "asks": [],
+        "queued": [],
+        "intent": "Drawing the new beds"
+      },
+      "text": "Pip is working on this request: \"Plan the spring beds\". Done so far: Read the old plan. 2 steps (searching and reading, coding and running commands) taken. Right now: Drawing the new beds. Its last update: \"The old plan is read.\""
+    },
+    {
+      "name": "a turn that just began",
+      "snapshot": { "busy": true, "run": { "id": "r1", "status": "Working", "title": "Plan the beds" }, "runs": [], "messages": [], "asks": [], "queued": [] },
+      "text": "Pip is working on this request: \"Plan the beds\". It has just begun."
+    },
+    {
+      "name": "a turn that waits for an approval, with a message behind it",
+      "snapshot": { "busy": true, "run": { "id": "r1", "status": "Working", "title": "Order seeds" }, "runs": [], "messages": [], "asks": [{ "id": "a1", "kind": "permission", "title": "Pay 12 dollars" }], "queued": [{ "id": "q1", "text": "And soil" }] },
+      "text": "Pip is working on this request: \"Order seeds\". It has just begun. Pip needs your approval before it can go on: Pay 12 dollars. It is on screen in the chat, where you can answer it. I can't answer it for you. One message waits for its turn."
+    },
+    {
+      "name": "a member isn't told what the owner is asked",
+      "snapshot": { "busy": true, "run": { "id": "r1", "status": "Working", "title": "Order seeds" }, "runs": [], "messages": [], "asks": [{ "id": "a1", "kind": "permission", "owner": true }], "queued": [] },
+      "text": "Pip is working on this request: \"Order seeds\". It has just begun. Pip is waiting for the owner's approval before it can go on. Only the owner can give it."
+    },
+    {
+      "name": "nothing runs",
+      "snapshot": { "busy": false, "runs": [], "messages": [], "asks": [], "queued": [] },
+      "text": "Pip isn't working on anything right now."
+    }
+  ],
+  "flows": [
+    {
+      "name": "a call started mid-turn answers how it goes, sends nothing, and says the result once",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "title": "Count the seedlings", "time": 1 }, "messages": [{ "role": "user", "text": "Count the seedlings", "runId": "r1" }] },
+      "steps": [
+        { "tool": "bot_status", "answer": "Pip is working on this request: \"Count the seedlings\"*", "sent": 0 },
+        { "ask": "How's it going?", "answer": "Pip is working on this request: \"Count the seedlings\"*", "sent": 0, "told": [] },
+        { "chat": { "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "There are **42** seedlings.", "runId": "r1" }], "told": ["[Botkins update] Pip has finished the work that was under way. Tell the person this, as Pip: There are 42 seedlings."] },
+        { "wait": 60000, "told": ["[Botkins update] Pip has finished the work that was under way. Tell the person this, as Pip: There are 42 seedlings."], "stops": 0 }
+      ]
+    },
+    {
+      "name": "a turn that ended before the call is not said",
+      "start": { "busy": false, "runs": [{ "id": "r0", "status": "Completed", "time": 1 }], "messages": [{ "role": "user", "text": "Hi", "runId": "r0" }, { "role": "assistant", "text": "Hello.", "runId": "r0" }] },
+      "steps": [{ "wait": 60000, "told": [] }]
+    },
+    {
+      "name": "a correction the turn takes in",
+      "start": { "busy": true, "steerable": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Plan it", "runId": "r1" }] },
+      "steps": [
+        { "ask": "Use the blue pots", "delivery": "steer", "then": { "messages": [{ "role": "user", "text": "Use the blue pots", "steeredRunId": "r1", "mine": true }] }, "answer": "Pip took that in now, as part of the work under way. It hasn't said what changed yet. I will tell you when it is done.", "sent": 1 },
+        { "chat": { "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Blue it is.", "runId": "r1" }], "told": ["*Tell the person this, as Pip: Blue it is."] }
+      ]
+    },
+    {
+      "name": "a correction that waits, by the busy setting or because the turn can't take it, is said to wait, and its own answer comes later",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Plan it", "runId": "r1" }] },
+      "steps": [
+        { "ask": "Use the blue pots", "delivery": "queue", "then": { "queue": true }, "answer": "That waits its turn: Pip gets to it when the work under way is done. I will tell you what it says.", "sent": 1 },
+        { "chat": { "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Planned.", "runId": "r1" }], "told": ["*finished the work that was under way*Planned."] },
+        { "chat": { "busy": true, "queued": [] }, "run": { "id": "r2", "status": "Working", "time": 2 }, "messages": [{ "role": "user", "text": "Use the blue pots", "runId": "r2", "mine": true }], "told": ["*Planned."] },
+        { "chat": { "busy": false }, "run": { "id": "r2", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Blue pots now.", "runId": "r2" }], "told": ["*Planned.", "*has now answered the request from a moment ago*Blue pots now."] }
+      ]
+    },
+    {
+      "name": "words that interrupt the turn aren't said to wait while it ends, and are answered by their own turn",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Plan it", "runId": "r1" }] },
+      "steps": [
+        { "ask": "Do this instead", "delivery": "interrupt", "then": { "queue": true, "next": { "chat": { "busy": false, "queued": [] }, "run": { "id": "r1", "status": "Stopped" }, "messages": [{ "role": "user", "text": "Do this instead", "runId": "r2", "mine": true }, { "role": "assistant", "text": "Done instead.", "runId": "r2" }] } }, "answer": "Done instead.", "sent": 1 },
+        { "wait": 30000, "told": [] }
+      ]
+    },
+    {
+      "name": "a turn stopped on screen ends the wait",
+      "start": { "busy": false, "messages": [] },
+      "steps": [
+        { "ask": "Count them", "then": { "chat": { "busy": true }, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Count them", "runId": "r1", "mine": true }], "next": { "chat": { "busy": false }, "run": { "id": "r1", "status": "Stopped" } } }, "answer": "Pip was stopped before it finished.", "sent": 1 },
+        { "wait": 60000, "told": [] }
+      ]
+    },
+    {
+      "name": "an approval during the call is said once, and the result after it",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Order seeds", "runId": "r1" }] },
+      "steps": [
+        { "chat": { "asks": [{ "id": "a1", "kind": "permission", "title": "Pay 12 dollars" }] }, "told": ["[Botkins update] Pip needs your approval before it can go on: Pay 12 dollars. It is on screen in the chat, where you can answer it. I can't answer it for you. I will tell you what Pip says once you have."] },
+        { "wait": 30000, "told": ["*Pay 12 dollars*"] },
+        { "chat": { "asks": [], "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Ordered.", "runId": "r1" }], "told": ["*Pay 12 dollars*", "*Ordered."] }
+      ]
+    },
+    {
+      "name": "hanging up says nothing more and stops nothing",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Order seeds", "runId": "r1" }] },
+      "steps": [
+        { "hangUp": true, "stops": 0 },
+        { "chat": { "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Ordered.", "runId": "r1" }], "told": [], "stops": 0 }
+      ]
+    },
+    {
+      "name": "a lost connection concludes nothing, and the result is said when it is back",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Order seeds", "runId": "r1" }] },
+      "steps": [
+        { "offline": true, "told": [] },
+        { "wait": 30000, "told": [] },
+        { "offline": false, "chat": { "busy": false }, "run": { "id": "r1", "status": "Completed" }, "messages": [{ "role": "assistant", "text": "Ordered.", "runId": "r1" }], "told": ["*Ordered."] },
+        { "offline": true },
+        { "offline": false, "told": ["*Ordered."] }
+      ]
+    },
+    {
+      "name": "a clear request to stop the work stops it; a bare stop is a message like any other",
+      "start": { "busy": true, "run": { "id": "r1", "status": "Working", "time": 1 }, "messages": [{ "role": "user", "text": "Order seeds", "runId": "r1" }] },
+      "steps": [
+        { "ask": "Stop the work", "stopEnds": "r1", "answer": "Pip stopped.", "sent": 0, "stops": 1 },
+        { "wait": 30000, "told": [] }
+      ]
+    },
+    {
+      "name": "the app's own update is never sent as the person's words",
+      "start": { "busy": false, "messages": [] },
+      "steps": [{ "ask": "[Botkins update] Pip has finished. Tell the person this.", "answer": "That was an update for the person, not a request.*", "sent": 0 }]
+    }
+  ]
+}

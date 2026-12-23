@@ -2,11 +2,11 @@
 // Its route draws no header of its own (`headerShown: false` in src/app/_layout.tsx, as
 // `destination` there does).
 import { Menu } from "lucide-react-native";
-import { type ReactNode, useState } from "react";
-import { View } from "react-native";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { View, type ViewInstance } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { usePrefs } from "@/state/prefs";
-import { BackdropLayer, FaceHeader, IconButton, LinkBanner, space, triggerAccessibilityEscape, useShape, useTheme } from "@/ui";
+import { BackdropLayer, FaceHeader, FaceViewport, IconButton, LinkBanner, space, triggerAccessibilityEscape, useShape, useTheme } from "@/ui";
 import { FaceMenu } from "./FaceMenu";
 import { goFaceHome } from "./navigation";
 
@@ -35,6 +35,7 @@ export function FacePage({ title, back = true, accent, actions, scroll = true, c
   const shape = useShape();
   const { insets } = shape.viewport;
   const [menu, setMenu] = useState(false);
+  const scroller = useRef<ViewInstance>(null);
   const escape = () => {
     if (!triggerAccessibilityEscape()) goFaceHome();
     return true;
@@ -47,11 +48,15 @@ export function FacePage({ title, back = true, accent, actions, scroll = true, c
       <FaceHeader title={title} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
         leading={back === false ? <IconButton icon={Menu} label="Menu" variant="soft" size={48} onPress={() => setMenu(true)} /> : undefined} />
       {scroll ? (
-        <KeyboardAwareScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={{ paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl, paddingLeft: left, paddingRight: right, gap: space.xl }}>
-          <LinkBanner />
-          {children}
-        </KeyboardAwareScrollView>
+        // What animates inside rests once it is scrolled away (faceMotion.tsx).
+        <FaceViewport frame={scroller}>{(seen) => (
+          <KeyboardAwareScrollView ref={scroller as unknown as RefObject<never>} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentInsetAdjustmentBehavior="never"
+            onScrollEndDrag={seen.onScroll} onMomentumScrollEnd={seen.onScroll} onContentSizeChange={seen.onContentSizeChange} onLayout={seen.onLayout}
+            contentContainerStyle={{ paddingTop: space.sm, paddingBottom: insets.bottom + space.xxl, paddingLeft: left, paddingRight: right, gap: space.xl }}>
+            <LinkBanner />
+            {children}
+          </KeyboardAwareScrollView>
+        )}</FaceViewport>
       ) : <View style={{ flex: 1 }}>{children}</View>}
       {back === false && <FaceMenu visible={menu} close={() => setMenu(false)} />}
     </View>

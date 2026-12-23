@@ -5,7 +5,7 @@
 import { Stack, useLocalSearchParams } from "expo-router";
 import { Plus, Search, X } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
-import { I18nManager, Modal, TextInput, useWindowDimensions, View } from "react-native";
+import { I18nManager, TextInput, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -36,6 +36,7 @@ import {
   trailingDirection,
   useTheme,
 } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   addAllowlistSender,
   allowlistOriginLine,
@@ -181,7 +182,7 @@ function SwipeableAllowedRow({
           title={name}
           subtitle={origin}
           onPress={onToggleReveal}
-          trailing={
+          action={
             showRemoveButton ? (
               <Button
                 title="Remove"

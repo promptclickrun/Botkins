@@ -682,7 +682,7 @@ export default function GoalWorkspaceScreen() {
                   return (
                     <Row
                       key={sub.id}
-                      leading={
+                      leadingAction={
                         canUse ? (
                           <Tap
                             onPress={() =>
@@ -708,7 +708,7 @@ export default function GoalWorkspaceScreen() {
                             ? "Done"
                             : undefined
                       }
-                      trailing={
+                      action={
                         canDelete ? (
                           <Tap
                             onPress={() => confirmDeleteGoal(sub, 0, false)}

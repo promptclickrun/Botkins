@@ -271,6 +271,26 @@ async fn one_password_through_a_stand_in_op_browse_link_check_and_answer() {
 // The stand-in is a shell script, and a tool that needs a shell isn't run on Windows.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_managers_value_is_to_be_hidden_once_it_was_used_and_the_manager_is_asked_for_nothing_more() {
+    let tools = Tools::new(&[("op", op())]);
+    let rig = rig(&tools.dir(), None);
+    let link = json!({ "manager": "onepassword", "vaultId": "vault-1", "itemId": "item-1", "fieldId": "tok1", "name": "GitHub token" });
+    let id = rig.saved.link(&link).await.expect("links");
+    let hides = || rig.store.secrets_to_hide().values.iter().map(|value| value.expose().to_owned()).collect::<Vec<_>>();
+    let asked = tools.log("op");
+    assert_eq!((hides(), rig.store.secrets_to_hide().unread), (Vec::new(), false));
+    assert_eq!(tools.log("op"), asked, "making the list reads nothing from a manager");
+    assert_eq!(rig.store.read(&id).await.expect("reads").expose(), OP_VALUE);
+    assert_eq!(hides(), [OP_VALUE]);
+    let known = rig.store.secrets_to_hide();
+    rig.store.read(&id).await.expect("reads");
+    assert!(Arc::ptr_eq(&known, &rig.store.secrets_to_hide()), "the same answer until something changes");
+    assert!(!std::fs::read_to_string(rig.dir.path().join("credentials.json")).expect("file").contains(OP_VALUE), "it is kept in memory only");
+}
+
+// The stand-in is a shell script, and a tool that needs a shell isn't run on Windows.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bitwarden_through_a_stand_in_bw_locked_unlocked_with_the_master_password_locked_again() {
     let tools = Tools::new(&[("bw", bw())]);
     let rig = rig(&tools.dir(), None);

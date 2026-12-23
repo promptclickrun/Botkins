@@ -135,7 +135,7 @@ pub fn installed() -> Installed {
         &mut registry,
         Options {
             vault: vault.clone(),
-            credentials: Box::new(|| None),
+            credentials: Arc::new(|| None),
             grants,
             recipient_grants: recipients,
             scrubbing,

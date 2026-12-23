@@ -63,7 +63,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Alert, Image, Linking, Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Svg, Circle, Line, Polyline } from "react-native-svg";
 import type { A2uiActionPayload, A2uiComponent, A2uiFunctionRpcPayload, A2uiPatchDataPayload, A2uiSurface as A2uiSurfaceData, AgentRequest } from "@/link/types";
-import { type AvatarState, useBots, usePart } from "@/state/hooks";
+import { type AvatarState, useBotActivity, useBots, usePart } from "@/state/hooks";
 import { chatA2uiAction, chatA2uiFunction, chatA2uiPatchData, walletActions } from "@/state/link";
 import { showToast } from "@/state/store";
 import { openLink } from "@/ui/LinkHold";
@@ -72,6 +72,7 @@ import { WalletPanel } from "./WalletPanel";
 import { PlanReview } from "./PlanReview";
 import { cardTagTone } from "../../../../desktop/src/shared/cardTone";
 import { Badge, BotAvatar, Button, DecisionModal, FullTextScale, InlineCard, Markdown, ReviewSheet, haptic, radius, space, T, Tap, useTheme } from "@/ui";
+import { avatarMotion } from "@/ui/avatarRest";
 import { resolveA2uiAvatarState } from "../../../link-host/avatar-activity.mjs";
 import { audioModule } from "@/features/voice/native";
 import { bindGroupCard, type GroupBinding } from "../../../../desktop/src/shared/interactionGroup";
@@ -664,6 +665,20 @@ function MobileInlineVideoPlayer({ url, posterUrl, description, onOpenLink }: Me
   );
 }
 
+/**
+ * A card's face. A looping state ("working") is saved with the card, so it holds only while that work
+ * is live: the run the card is in (`working`), or without one, what its bot is doing now. Then it
+ * shows what the bot is doing; once the work has ended it is idle and still.
+ */
+function CardBotAvatar({ bot, state, size, animated, working }: { bot: { id: string }; state: AvatarState; size: number; animated: boolean; working?: boolean }) {
+  const activity = useBotActivity(bot.id);
+  const loops = avatarMotion[state] === "loop";
+  const busy = avatarMotion[activity] === "loop";
+  const live = working ?? busy;
+  const shown = !loops ? state : !live ? "idle" : busy ? activity : state;
+  return <BotAvatar bot={bot} state={shown} size={size} animated={animated && (!loops || live)} />;
+}
+
 function DecisionText({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const { colors } = useTheme();
@@ -698,7 +713,7 @@ export function pendingPurchase(surface: A2uiSurfaceData) {
   return surface.surfaceId.startsWith("payment_approval_") && pendingDecision(surface);
 }
 
-function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData, urlPolicy, onUrlBlocked }: Props & { walletCard: boolean }) {
+function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localBusy = false, localActionPending, panel, inlineStatus, chatId, surface, inChat, workingRow, walletCard, preview = false, previewResetKey, spaces: spacesProp, onOpenChat, onOpenSpace, onAction, onFunctionRpc, onPatchData, urlPolicy, onUrlBlocked }: Props & { walletCard: boolean }) {
   const policy = surface.recipe ? recipeUrlPolicy(urlPolicy) : urlPolicy;
   const urls = createA2uiSurfaceUrls({ surfaceId: surface.surfaceId, urlPolicy: policy, onUrlBlocked });
   const warnings = useRef<Map<string, A2uiUrlIssue> | undefined>(undefined);
@@ -1603,7 +1618,7 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
           { id: botId || nameLower || "bot" };
         const row = (
           <View accessibilityLabel={a11yLabel || name} style={[{ flexDirection: "row", alignItems: "center", gap: space.sm }, flexStyle]}>
-            <BotAvatar bot={matchedBot} state={avatarState} size={px} animated={shouldAnimate} />
+            <CardBotAvatar bot={matchedBot} state={avatarState} size={px} animated={shouldAnimate} working={workingRow} />
             <View style={{ flex: 1 }}>
               <T variant="footnote" weight="600">
                 {name}

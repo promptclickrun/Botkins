@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Modal, View } from "react-native";
+import { Alert, View } from "react-native";
 import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
 import { useHostView } from "@/features/settings/useFleet";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Field, Group, Label, Loading, Row, Sheet, T } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { draftError, draftFields, makeDefault, newAddress, removeAddress, saveDraft, walletProfileAccess, type WalletDraft, type WalletProfile } from "../../../../desktop/src/shared/walletProfile";
 
 export function WalletProfileSection({ refreshKey }: { refreshKey: number }) {

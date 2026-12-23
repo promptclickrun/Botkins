@@ -5,14 +5,22 @@ export class VoiceTurns {
     this.prefix = sessionId + ":";
     this.inputs = new Map();
     this.outputs = new Map();
+    this.replies = new Map();
     this.sequence = 0;
     this.awaitingInput = [];
+  }
+
+  /** The voice was just told the written reply of turn `runId`: the next thing it says is that reply ("voice-call-v1"). */
+  tell(runId) {
+    this.telling = runId;
   }
 
   input(item) {
     if (this.inputs.has(item)) return this.inputs.get(item);
     const reserved = this.awaitingInput.shift();
     const id = reserved ?? this.prefix + item;
+    // The person spoke first: what the voice says next answers them.
+    this.telling = undefined;
     this.inputs.set(item, id);
     if (!reserved) this.current = id;
     return id;
@@ -36,9 +44,14 @@ export class VoiceTurns {
 
   output(item) {
     // An old output item may finish after the next user has already started speaking.
-    if (!this.outputs.has(item)) this.outputs.set(item, this.current);
+    if (!this.outputs.has(item)) {
+      this.outputs.set(item, this.current);
+      if (this.telling) this.replies.set(item, this.telling);
+      this.telling = undefined;
+    }
     const afterVoiceId = this.outputs.get(item);
-    return { role: "assistant", afterVoiceId };
+    const runId = this.replies.get(item);
+    return { role: "assistant", afterVoiceId, ...(runId && { runId }) };
   }
 
   finishOutput(item) {
@@ -50,7 +63,7 @@ const validId = id => typeof id === "string" && id.length > 0 && id.length <= 25
 const own = (message, author) => message.author?.memberId === author?.memberId;
 
 // Both the desktop workspace and the demo apply whole transcript snapshots.
-export function recordVoiceLine(chat, id, text, final, author, { role = "user", afterVoiceId } = {}) {
+export function recordVoiceLine(chat, id, text, final, author, { role = "user", afterVoiceId, runId } = {}) {
   if (!validId(id) || typeof text !== "string" || text.length > 32000 || typeof final !== "boolean" || !["user", "assistant"].includes(role)) {
     throw new Error("Invalid voice transcript.");
   }
@@ -60,14 +73,16 @@ export function recordVoiceLine(chat, id, text, final, author, { role = "user", 
   if (message && message.role !== role) return false;
   const user = role === "assistant" && validId(afterVoiceId) && chat.messages.findLast(item => item.role === "user" && item.voiceId === afterVoiceId && own(item, author));
   const newLine = !message;
-  const written = newLine && user?.runId && chat.messages.findLast(item => item.role === "assistant" && !item.interim && item.runId === user.runId);
+  // The turn whose reply this reads: the one the voice was told about, else the one these words started.
+  const read = role === "assistant" && validId(runId) ? runId : user?.runId;
+  const written = newLine && read && chat.messages.findLast(item => item.role === "assistant" && !item.interim && item.runId === read);
   if (written && !written.voiceId) {
     // Caption the reading in the written answer's row. Keep its complete text, links and files.
     message = written;
     message.voiceId = id;
   }
   if (message?.runId && role === "assistant" && !message.interim) {
-    if (user?.runId !== message.runId || (!newLine && !message.voiceCaption)) return false;
+    if (read !== message.runId || (!newLine && !message.voiceCaption)) return false;
     if (final) delete message.voiceCaption;
     else message.voiceCaption = words;
     return true;

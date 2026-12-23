@@ -3,18 +3,23 @@
 //! [`bk_tasks::links::ExternalWork`] for the Task Board, Pipelines and Workflows. Follows the way
 //! `workspace.mjs`, `teamwork.mjs` and `external-work.mjs` reach `ws.inbox`.
 
-use std::sync::Arc;
+use std::{
+    fs::Metadata,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
 
 use bk_base::{Error, Json, JsonMut, Result, Value, js, json, now_ms, uuid};
 use bk_core::{BoxFuture, Feature, Inbox, Turn, Workspace};
 use bk_state::{Message, Run, State};
 use bk_tasks::links::ExternalWork;
 use bk_teamwork::port::{Outside, Principal};
-use sha2::{Digest, Sha256};
 
 use crate::{
+    blobs::InboxBlobs,
     contract::Origin,
-    delivery::{Delivery, new_chat},
+    delivery::{Delivery, READ_AHEAD, new_chat},
     fault::Fault,
     service::{InboxRef, InboxService},
     work::{
@@ -104,6 +109,47 @@ impl Outside for Delivery {
     }
 }
 
+/// A file that was read before the state was taken: its hash, and a copy to keep it by.
+pub(crate) struct Ready {
+    modified: SystemTime,
+    size: i64,
+    sha256: String,
+    copy: PathBuf,
+}
+
+impl Ready {
+    /// Whether the file is still the one that was read.
+    fn is(&self, now: &Metadata) -> bool {
+        now.len() as i64 == self.size && now.modified().is_ok_and(|modified| modified == self.modified)
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        if let Some(folder) = self.copy.parent() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// Keeps files ready for as long as a start takes.
+struct ReadAhead {
+    delivery: Arc<Delivery>,
+    held: Vec<(PathBuf, Arc<Ready>)>,
+}
+
+impl Drop for ReadAhead {
+    fn drop(&mut self) {
+        let mut ready = self.delivery.ready.lock();
+        for (path, held) in &self.held {
+            // Another start may have read the file again since.
+            if ready.get(path).is_some_and(|now| Arc::ptr_eq(now, held)) {
+                ready.remove(path);
+            }
+        }
+    }
+}
+
 /// Keeps what a board watches for as long as it listens.
 struct Watching {
     _principals: crate::principals::Subscription,
@@ -166,6 +212,16 @@ impl Delivery {
         }
     }
 
+    /// Reads a file for [`Delivery::uploaded`] and keeps a copy of it, whose hash is known then.
+    fn read_ahead(&self, path: &Path) -> Option<Ready> {
+        let ws = self.ws.upgrade()?;
+        let info = std::fs::metadata(path).ok().filter(|info| info.is_file() && info.len() <= MAX_EXTERNAL_ATTACHMENT_BYTES)?;
+        let bytes = std::fs::read(path).ok()?;
+        let copies = InboxBlobs::new(ws.dir().join(READ_AHEAD).join(uuid()));
+        let (sha256, size) = copies.put(&bytes).ok()?;
+        Some(Ready { modified: info.modified().ok()?, size, copy: copies.path(&sha256).ok()?, sha256 })
+    }
+
     /// The files the agent may read, as it is given them.
     fn uploaded(&self, principal: &str, bot: &str, files: &[Value]) -> Vec<Value> {
         let (Ok(principals), Ok(service)) = (self.agents(), self.service()) else { return Vec::new() };
@@ -181,17 +237,19 @@ impl Delivery {
             if !meta.is_file() || meta.len() > MAX_EXTERNAL_ATTACHMENT_BYTES {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(path) else { continue };
-            let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-            if !crate::policy::decide(&policy, principal, "attachment.read", &json!({"id": digest})).ok {
+            let ahead = self.ready.lock().get(Path::new(path)).filter(|ready| ready.is(&meta)).cloned();
+            let Some(ready) = ahead.or_else(|| self.read_ahead(Path::new(path)).map(Arc::new)) else { continue };
+            if !crate::policy::decide(&policy, principal, "attachment.read", &json!({"id": ready.sha256})).ok {
                 continue;
             }
             let given = file.text("name").map(js::trim).filter(|name| !name.is_empty());
             let base =
                 given.map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default();
             let Some(name) = clean_file_name(&base) else { continue };
-            let Ok((id, size)) = service.host.upload(principal, bot, &bytes) else { continue };
-            uploaded.push(json!({"name": name, "mediaType": media_type(&name), "sha256": id, "sizeBytes": size}));
+            if service.host.place(principal, bot, &ready.sha256, ready.size, &ready.copy).is_err() {
+                continue;
+            }
+            uploaded.push(json!({"name": name, "mediaType": media_type(&name), "sha256": ready.sha256, "sizeBytes": ready.size}));
         }
         uploaded
     }
@@ -378,6 +436,17 @@ impl ExternalWork for Delivery {
                 }
             }
         });
+    }
+
+    fn ready_attachments(&self, files: &[Value]) -> Option<Box<dyn Send + Sync>> {
+        let paths = files.iter().take(MAX_EXTERNAL_ATTACHMENTS).filter_map(|file| file.filled("path")).map(PathBuf::from);
+        let mut held = Vec::new();
+        for path in paths {
+            let Some(ready) = self.read_ahead(&path).map(Arc::new) else { continue };
+            self.ready.lock().insert(path.clone(), ready.clone());
+            held.push((path, ready));
+        }
+        Some(Box::new(ReadAhead { delivery: self.me()?, held }))
     }
 
     fn upload_attachments(&self, state: &State, principal: &str, bot: &str, files: &[Value]) -> Vec<Value> {

@@ -192,7 +192,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
                 subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + " uses left"].filter(Boolean).join(" · ")}
                 // A tap shows this invite's code and QR again, above.
                 onPress={() => setCreated(invite)}
-                trailing={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => Alert.alert("Revoke invite?", "This code will stop working.", [
+                action={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => Alert.alert("Revoke invite?", "This code will stop working.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Revoke", style: "destructive", onPress: () => void attempt(api["link.team.revokeInvite"](invite.id), "Invite revoked") },
                 ])} />}
@@ -245,7 +245,8 @@ function Members({ roles, members, groups, online }: { roles: Role[]; members: M
               <Row
                 title={member.name}
                 subtitle={[groups.find((group) => group.id === member.groupId)?.name, roleName(roles, groups.find((group) => group.id === member.groupId)?.roleId ?? ""), member.devices?.length ? member.devices.map((device) => device.name).join(", ") : "No devices"].filter(Boolean).join(" · ")}
-                trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><View style={{ flexDirection: "row", gap: 4 }}>{member.devices?.map((device) => <Dot key={device.id} tone={device.connected ? "success" : "neutral"} />)}</View><IconButton icon={UserMinus} label={"Remove " + member.name} color={colors.danger} disabled={!online} onPress={() => remove(member)} /></View>}
+                trailing={<View style={{ flexDirection: "row", gap: 4 }}>{member.devices?.map((device) => <Dot key={device.id} tone={device.connected ? "success" : "neutral"} />)}</View>}
+                action={<IconButton icon={UserMinus} label={"Remove " + member.name} color={colors.danger} disabled={!online} onPress={() => remove(member)} />}
                 onPress={!online ? undefined : () => move(member)}
               />
             </HoldMenu>

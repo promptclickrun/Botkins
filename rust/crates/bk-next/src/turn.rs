@@ -68,6 +68,8 @@ pub struct Steers {
 pub struct Shells {
     pub launched: HashSet<String>,
     pub running: HashSet<String>,
+    /// What each of them runs.
+    pub commands: HashMap<String, String>,
     /// Those that were meant to be waited for and ran out of the tool's time.
     pub foreground_timeouts: HashSet<String>,
     /// Inbox items that will bring a command's result, by their id.
@@ -188,6 +190,7 @@ impl Turn {
             || reply.trim().is_empty()
             || keep_moving::is_silent(reply)
             || keep_moving::names_next_step(reply)
+            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str))
     }
 }
 
@@ -680,6 +683,9 @@ impl Live {
             && turn.shells.launched.insert(shell.to_owned())
         {
             turn.shells.running.insert(shell.to_owned());
+            if let Some(command) = input.get("command").and_then(Value::as_str) {
+                turn.shells.commands.insert(shell.to_owned(), command.to_owned());
+            }
             turn.shells.revision += 1;
             if input.get("background").and_then(Value::as_bool) != Some(true) {
                 turn.shells.foreground_timeouts.insert(shell.to_owned());

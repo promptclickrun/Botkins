@@ -104,6 +104,10 @@ impl Entry {
 }
 
 /// The open cards of the workspace.
+///
+/// Who has the state looks at them, so nothing may ask for the state while the cards are locked: the two would wait for
+/// each other. What has to be checked against the state is checked before the lock is taken, and the card is looked at
+/// again under it.
 #[derive(Default)]
 pub struct Asks {
     open: Mutex<IndexMap<String, Entry>>,
@@ -571,17 +575,19 @@ impl Asks {
     /// Keeps which options are picked on a group's card, so another device shows them too.
     fn draft(&self, ws: &Workspace, id: &str, answer: &Value, by: &Responder) -> Result<()> {
         const CHANGED: &str = "This response group changed. Review the latest answers.";
+        let current = |entry: &Entry| {
+            let group = entry.view.at("group");
+            let same = answer.text("groupId") == Some(id) && answer.at("revision") == group.at("revision");
+            by.is_owner() && group.is_object() && !entry.is_dead() && !ws.is_closing() && !expired(&entry.view) && same
+        };
+        let validate = self.open.lock().get(id).filter(|entry| current(entry)).map(|entry| entry.validate.clone());
+        if let Some(validate) = validate.ok_or_else(|| Error::new(CHANGED))? {
+            validate()?;
+        }
         {
             let mut open = self.open.lock();
-            let entry = open.get_mut(id).ok_or_else(|| Error::new(CHANGED))?;
+            let entry = open.get_mut(id).filter(|entry| current(entry)).ok_or_else(|| Error::new(CHANGED))?;
             let group = entry.view.at("group");
-            let current = answer.text("groupId") == Some(id) && answer.at("revision") == group.at("revision");
-            if !by.is_owner() || !group.is_object() || entry.is_dead() || ws.is_closing() || expired(&entry.view) || !current {
-                refuse!("{CHANGED}");
-            }
-            if let Some(validate) = &entry.validate {
-                validate()?;
-            }
             let item = group.list("items").iter().find(|item| item.at("id") == answer.at("requestId"));
             let step = item.and_then(|item| item.list("questions").iter().find(|question| question.at("id") == answer.at("stepId")));
             let Some(item) = item.filter(|item| if item.at("questions").is_array() { step.is_some() } else { answer.text("stepId") == Some("") }) else {
@@ -632,17 +638,19 @@ impl Asks {
         {
             return Ok(prior.at("receipt").clone());
         }
+        let answerable = |entry: &Entry| entry.view.truthy("group") && !entry.is_dead() && !expired(&entry.view) && !ws.is_closing();
+        let checks = self.open.lock().get(id).filter(|entry| answerable(entry)).map(|entry| (entry.validate.clone(), entry.turn.clone()));
+        let Some((validate, turn)) = checks else { refuse!("This response group has closed.") };
+        if let Some(validate) = validate {
+            validate()?;
+        }
+        if let Some(turn) = turn {
+            ws.inbox().validate(&ws.read(), &turn)?;
+        }
         let (mut entry, responses, receipt, message) = {
             let mut open = self.open.lock();
-            let entry = open.get(id).filter(|entry| entry.view.truthy("group") && !entry.is_dead() && !expired(&entry.view) && !ws.is_closing());
-            let Some(entry) = entry else { refuse!("This response group has closed.") };
+            let Some(entry) = open.get(id).filter(|entry| answerable(entry)) else { refuse!("This response group has closed.") };
             let group = entry.view.at("group");
-            if let Some(validate) = &entry.validate {
-                validate()?;
-            }
-            if let Some(turn) = &entry.turn {
-                ws.inbox().validate(&ws.read(), turn)?;
-            }
             let items = group.list("items");
             if answer.at("revision") != group.at("revision") || !answer.at("responses").is_array() || answer.list("responses").len() != items.len() {
                 refuse!("Review every request in the current group before sending.");
@@ -765,10 +773,13 @@ impl Asks {
         if by.human && action == "submitGroup" {
             return self.submit(ws, id, &answer, by);
         }
+        // Asked of the state, so before the cards are locked. A card's turn stays the same.
+        let owners = self.open.lock().get(id).filter(|entry| entry.view.truthy("ownerOnly")).and_then(|entry| entry.turn.clone());
+        let sent_here = owners.is_some_and(|turn| turn.is_dispatched());
         let (view, inbox, detached) = {
             let open = self.open.lock();
             let entry = open.get(id).ok_or_else(|| Error::new("This request has already closed."))?;
-            may_answer(entry, &action, &answer, by, ws.is_closing())?;
+            may_answer(entry, &action, &answer, by, ws.is_closing(), sent_here)?;
             (entry.view.clone(), entry.inbox.clone(), entry.detached)
         };
         if let Some(recheck) = view.text("recheck")
@@ -1080,8 +1091,9 @@ fn item_response(item: &Value, response: &Value) -> Result<Value> {
     Ok(json!({"action": action}))
 }
 
-/// Refuses an answer this card can't take, or that this person can't give.
-fn may_answer(entry: &Entry, action: &str, answer: &Value, by: &Responder, closing: bool) -> Result<()> {
+/// Refuses an answer this card can't take, or that this person can't give. `sent_here` says that the card is only the owner's
+/// and its turn works on what another of their computers sent.
+fn may_answer(entry: &Entry, action: &str, answer: &Value, by: &Responder, closing: bool, sent_here: bool) -> Result<()> {
     let view = &entry.view;
     let reviewed = answer.yes("reviewed");
     if let Some(device) = &entry.device
@@ -1122,7 +1134,7 @@ fn may_answer(entry: &Entry, action: &str, answer: &Value, by: &Responder, closi
     if view.truthy("group") && (by.human || action != "cancel") {
         refuse!("Open this group in an updated app and send all responses together.");
     }
-    let dispatched = view.truthy("dispatch") || view.truthy("ownerOnly") && entry.turn.as_ref().is_some_and(|turn| turn.is_dispatched());
+    let dispatched = view.truthy("dispatch") || sent_here;
     if (dispatched || view.truthy("credentialGrant")) && (!by.is_owner() || (!by.human && action != "cancel")) {
         refuse!("Only the destination owner can answer this dispatch request.");
     }

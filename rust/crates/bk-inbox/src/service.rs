@@ -6,8 +6,10 @@
 //! same thread can enter again gives the calls here the same property ([`Inner::alone`]).
 
 use std::{
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Weak},
+    time::SystemTime,
 };
 
 use bk_base::{Json, Value, js, json, uuid};
@@ -125,6 +127,30 @@ pub struct Attachment {
     pub bytes: Vec<u8>,
 }
 
+/// An attachment that was found and may be read, for when nothing is held any more.
+struct Filed {
+    name: String,
+    media_type: String,
+    sha256: String,
+    blobs: InboxBlobs,
+}
+
+impl Filed {
+    fn read(self) -> Done<Attachment> {
+        Ok(Attachment { bytes: self.blobs.read(&self.sha256)?, name: self.name, media_type: self.media_type })
+    }
+}
+
+/// What goes with a command.
+#[derive(Default)]
+struct Given<'a> {
+    provenance: Option<&'a str>,
+    binding: Option<&'a Binding>,
+    outcome: Option<&'a str>,
+    /// The attachments whose bytes are here and match ([`Inner::intact`]).
+    intact: HashSet<String>,
+}
+
 /// What `validate` found out about a reference.
 #[derive(Clone, Debug)]
 pub struct Validated {
@@ -167,6 +193,8 @@ struct Inner {
     store: Arc<InboxStore>,
     webhooks: Webhooks,
     gate: ReentrantMutex<()>,
+    /// Attachments whose bytes were seen to match their hash, with the size and time their file had.
+    sound: Mutex<HashMap<PathBuf, (u64, SystemTime)>>,
     listeners: Mutex<Vec<(u64, NoticeListener)>>,
     access_listeners: Mutex<Vec<(u64, AccessListener)>>,
     next_listener: std::sync::atomic::AtomicU64,
@@ -211,12 +239,24 @@ impl Drop for Listening {
     }
 }
 
+/// How many attachments are remembered as sound.
+const MAX_SOUND: usize = 1024;
+
+/// Where an attachment is, with its size and when it was written.
+fn stamp_of(blobs: &InboxBlobs, sha256: &str) -> Option<(PathBuf, (u64, SystemTime))> {
+    let path = blobs.path(sha256).ok()?;
+    let info = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
+    Some((path, (info.len(), info.modified().ok()?)))
+}
+
 fn thread_context(ctx: &Context) -> Value {
     json!({"botId": ctx.bot_id, "threadPrincipalId": ctx.principal_id})
 }
 
 impl Inner {
     /// Runs `work` with no other call in between: the host's state first, then the gate, in this order everywhere.
+    /// While it runs nobody can change the workspace, so it does nothing that takes long: the bytes of an attachment
+    /// are hashed, written and read before or after it.
     fn alone<T>(&self, work: impl FnOnce() -> T) -> T {
         let (mut work, mut done) = (Some(work), None);
         let mut run = || {
@@ -304,13 +344,52 @@ impl Inner {
         chat_access(&bound, bot_id, &grant)
     }
 
-    fn upload(&self, ctx: &Context, bytes: &[u8]) -> Done<(String, i64)> {
-        let hash = sha256_hex(bytes);
-        self.resource(ctx, if ctx.actor == Side::External { "attachment.write" } else { "attachment.read" }, &hash)?;
-        self.blobs(ctx, ctx.actor.as_str()).put(bytes)
+    /// Keeps attachment bytes. `enter` checks the caller's access and gives their context. It is asked before the bytes are
+    /// written and again after: access that was taken away meanwhile gets a refusal. Bytes are kept under their hash, and
+    /// only an event that names them gives them to anyone, so those of a refused upload are nobody's.
+    fn upload(&self, enter: impl Fn() -> Done<Context>, bytes: &[u8]) -> Done<(String, i64)> {
+        let ctx = self.alone(&enter)?;
+        let sha256 = sha256_hex(bytes);
+        let action = if ctx.actor == Side::External { "attachment.write" } else { "attachment.read" };
+        self.resource(&ctx, action, &sha256)?;
+        let blobs = self.blobs(&ctx, ctx.actor.as_str());
+        let kept = blobs.keep(sha256, bytes)?;
+        self.found_sound(&blobs, &kept.0);
+        self.resource(&self.alone(&enter)?, action, &kept.0)?;
+        Ok(kept)
     }
 
-    fn attachment(&self, ctx: &Context, event_id: &str, attachment_id: &str, request_id: Option<&str>) -> Done<Attachment> {
+    /// The attachments of a command whose bytes are here and match. A command that can't be read has none: it is refused later.
+    fn intact(&self, principal_id: &str, bot_id: &str, actor: Side, input: &Value) -> HashSet<String> {
+        let (Ok(ctx), Ok(cmd)) = (Context::new(principal_id, bot_id, actor, None), contract::command(input)) else { return HashSet::new() };
+        let blobs = self.blobs(&ctx, actor.as_str());
+        let names = cmd.attachments().iter().filter_map(|file| file.text("sha256"));
+        names.filter(|sha256| self.is_sound(&blobs, sha256)).map(str::to_owned).collect()
+    }
+
+    /// Whether the bytes are here and match. A file is read once, and again when it changed.
+    fn is_sound(&self, blobs: &InboxBlobs, sha256: &str) -> bool {
+        let Some((path, stamp)) = stamp_of(blobs, sha256) else { return false };
+        if self.sound.lock().get(&path) == Some(&stamp) {
+            return true;
+        }
+        let sound = blobs.read(sha256).is_ok();
+        if sound {
+            self.found_sound(blobs, sha256);
+        }
+        sound
+    }
+
+    fn found_sound(&self, blobs: &InboxBlobs, sha256: &str) {
+        let Some((path, stamp)) = stamp_of(blobs, sha256) else { return };
+        let mut sound = self.sound.lock();
+        if sound.len() >= MAX_SOUND {
+            sound.clear();
+        }
+        sound.insert(path, stamp);
+    }
+
+    fn attachment(&self, ctx: &Context, event_id: &str, attachment_id: &str, request_id: Option<&str>) -> Done<Filed> {
         let row = self.store.with_db(|db| routes::event(db, &ctx.scope, event_id))?;
         let Some(row) = row.filter(|row| request_id.is_none_or(|id| row.event.text("requestId") == Some(id))) else { return Err(missing()) };
         let event = &row.event;
@@ -322,11 +401,12 @@ impl Inner {
         let action = if ctx.actor == Side::Bot && sender == "external" { "attachment.write" } else { "attachment.read" };
         self.resource(ctx, action, file.text("sha256").unwrap_or_default())?;
         self.resource(ctx, action, file.text("attachmentId").unwrap_or_default())?;
-        let bytes = self.blobs(ctx, sender).read(file.text("sha256").unwrap_or_default())?;
-        Ok(Attachment { name: file.text("name").unwrap_or_default().to_owned(), media_type: file.text("mediaType").unwrap_or_default().to_owned(), bytes })
+        let field = |key: &str| file.text(key).unwrap_or_default().to_owned();
+        Ok(Filed { name: field("name"), media_type: field("mediaType"), sha256: field("sha256"), blobs: self.blobs(ctx, sender) })
     }
 
-    fn mutate(&self, ctx: &Context, cmd: &Command, provenance: Option<&str>, binding: Option<&Binding>, outcome: Option<&str>) -> Done<Value> {
+    fn mutate(&self, ctx: &Context, cmd: &Command, given: Given<'_>) -> Done<Value> {
+        let Given { provenance, binding, outcome, intact } = given;
         self.alone(|| {
             let text = cmd.text().unwrap_or_default();
             if cmd.choices().is_some() {
@@ -353,7 +433,9 @@ impl Inner {
                 if !blobs.has(sha, file.whole("sizeBytes").unwrap_or(-1))? {
                     return Err(Fault::inbox("INVALID_INPUT", "Upload each attachment before sending it."));
                 }
-                blobs.read(sha)?;
+                if !intact.contains(sha) {
+                    return Err(missing());
+                }
             }
             let mut appended = false;
             let result = self.store.mutate(
@@ -480,7 +562,7 @@ impl Inner {
             }
             let cancel = contract::command(&json!({"version": 1, "type": "cancel", "requestId": wait.request_id, "idempotencyKey": uuid()}))?;
             let ctx = Self::context(&principal_id, &bot_id)?;
-            match self.mutate(&ctx, &cancel, None, None, None) {
+            match self.mutate(&ctx, &cancel, Given::default()) {
                 Ok(_) => changed = true,
                 // A concurrent terminal event or deletion may already have settled this request.
                 Err(error) if error.is_inbox(&["INVALID_STATE", "NOT_FOUND"]) => {}
@@ -554,6 +636,7 @@ impl External {
     /// Makes a request from an A2A message, and tells the task it belongs to.
     pub fn a2a_request(&self, user: &Caller, bot_id: &str, input: &Value, binding: &Binding) -> Done<String> {
         let inner = self.inner();
+        let intact = inner.intact(user.principal_id(), bot_id, Side::External, input);
         inner.alone(|| {
             let ctx = inner.external_context(user, bot_id, true)?;
             let reading = inner.external_context(user, bot_id, false)?;
@@ -569,7 +652,7 @@ impl External {
                 }
             }
             let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
-            let receipt = inner.mutate(&ctx, &cmd, Some(&provenance), Some(binding), None)?;
+            let receipt = inner.mutate(&ctx, &cmd, Given { provenance: Some(&provenance), binding: Some(binding), intact, ..Given::default() })?;
             inner.store.with_db(|db| bindings::lookup(db, receipt.text("requestId").unwrap_or_default()))?.ok_or_else(missing)
         })
     }
@@ -587,6 +670,7 @@ impl External {
     /// Takes one command from an agent.
     pub fn mutate(&self, user: &Caller, bot_id: &str, input: &Value) -> Done<Value> {
         let inner = self.inner();
+        let intact = inner.intact(user.principal_id(), bot_id, Side::External, input);
         inner.alone(|| {
             let ctx = inner.external_context(user, bot_id, true)?;
             let cmd = contract::command(input)?;
@@ -594,7 +678,7 @@ impl External {
                 check(inner.principals.may_receive(&ctx.principal_id, bot_id)?)?;
             }
             let provenance = inner.principals.provenance_for(user, Some(bot_id))?;
-            match inner.mutate(&ctx, &cmd, Some(&provenance), None, None) {
+            match inner.mutate(&ctx, &cmd, Given { provenance: Some(&provenance), intact, ..Given::default() }) {
                 Err(error) if cmd.kind() != "request" && error.is_inbox(&["FORBIDDEN"]) => {
                     inner.recheck_waits(Some(&ctx.scope))?;
                     Err(error)
@@ -633,19 +717,17 @@ impl External {
     /// Keeps attachment bytes until a message names them.
     pub fn upload(&self, user: &Caller, bot_id: &str, bytes: &[u8]) -> Done<(String, i64)> {
         let inner = self.inner();
-        inner.alone(|| {
-            let ctx = inner.external_context(user, bot_id, true)?;
-            inner.upload(&ctx, bytes)
-        })
+        inner.upload(|| inner.external_context(user, bot_id, true), bytes)
     }
 
     /// An attachment of an event the agent may read.
     pub fn attachment(&self, user: &Caller, bot_id: &str, event_id: &str, attachment_id: &str) -> Done<Attachment> {
         let inner = self.inner();
-        inner.alone(|| {
+        let filed = inner.alone(|| {
             let ctx = inner.external_context(user, bot_id, false)?;
             inner.attachment(&ctx, event_id, attachment_id, None)
-        })
+        })?;
+        filed.read()
     }
 }
 
@@ -683,6 +765,7 @@ impl Host {
     /// A bot asks an outside agent something, from a chat turn.
     pub fn send(&self, principal_id: &str, bot_id: &str, origin: Option<&Origin>, input: &Value) -> Done<Value> {
         let inner = self.inner();
+        let intact = inner.intact(principal_id, bot_id, Side::Bot, input);
         inner.alone(|| {
             check(inner.outbound_access(principal_id, bot_id, true, origin.map(|origin| origin.chat_id.as_str()))?)?;
             if (inner.bot_name)(bot_id).is_none() {
@@ -691,7 +774,7 @@ impl Host {
             let cmd = contract::command(input)?;
             let (true, Some(origin)) = (cmd.kind() == "request", origin) else { return Err(Fault::inbox("INVALID_INPUT", "Send a request from a chat turn.")) };
             let ctx = Context::new(principal_id, bot_id, Side::Bot, Some(origin.clone()))?;
-            inner.mutate(&ctx, &cmd, None, None, None)
+            inner.mutate(&ctx, &cmd, Given { intact, ..Given::default() })
         })
     }
 
@@ -709,7 +792,7 @@ impl Host {
             if chat.as_deref() != Some(chat_id) {
                 return Err(missing());
             }
-            inner.mutate(&ctx, &cmd, None, None, None)
+            inner.mutate(&ctx, &cmd, Given::default())
         })
     }
 
@@ -721,6 +804,7 @@ impl Host {
     /// The host answers a request an outside agent made (claim, renew, acknowledge, reply, complete, fail).
     pub fn respond(&self, reference: &InboxRef, input: &Value, outcome: Option<&str>) -> Done<Value> {
         let inner = self.inner();
+        let intact = inner.intact(&reference.principal_id, &reference.bot_id, Side::Bot, input);
         inner.alone(|| {
             let validated = inner.validate(reference)?;
             let cmd = contract::command(input)?;
@@ -731,7 +815,7 @@ impl Host {
                 return Err(Fault::inbox("FORBIDDEN", "This request cannot receive a reply."));
             }
             let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
-            inner.mutate(&ctx, &cmd, None, None, outcome)
+            inner.mutate(&ctx, &cmd, Given { outcome, intact, ..Given::default() })
         })
     }
 
@@ -784,19 +868,30 @@ impl Host {
 
     pub fn upload(&self, principal_id: &str, bot_id: &str, bytes: &[u8]) -> Done<(String, i64)> {
         let inner = self.inner();
+        inner.upload(|| inner.host_context(principal_id, bot_id), bytes)
+    }
+
+    /// As [`Host::upload`], of a file on this disk whose hash and size are known. Nothing is read, so who has the state may ask it.
+    pub fn place(&self, principal_id: &str, bot_id: &str, sha256: &str, size_bytes: i64, file: &Path) -> Done<()> {
+        let inner = self.inner();
         inner.alone(|| {
             let ctx = inner.host_context(principal_id, bot_id)?;
-            inner.upload(&ctx, bytes)
+            inner.resource(&ctx, "attachment.read", sha256)?;
+            let blobs = inner.blobs(&ctx, ctx.actor.as_str());
+            blobs.adopt(sha256, size_bytes, file)?;
+            inner.found_sound(&blobs, sha256);
+            Ok(())
         })
     }
 
     pub fn attachment(&self, reference: &InboxRef, attachment_id: &str) -> Done<Attachment> {
         let inner = self.inner();
-        inner.alone(|| {
+        let filed = inner.alone(|| {
             inner.validate(reference)?;
             let ctx = Inner::context(&reference.principal_id, &reference.bot_id)?;
             inner.attachment(&ctx, &reference.event_id, attachment_id, Some(&reference.request_id))
-        })
+        })?;
+        filed.read()
     }
 
     pub fn validate(&self, reference: &InboxRef) -> Done<Validated> {
@@ -919,6 +1014,7 @@ impl InboxService {
             store,
             webhooks,
             gate: ReentrantMutex::new(()),
+            sound: Mutex::new(HashMap::new()),
             listeners: Mutex::new(Vec::new()),
             access_listeners: Mutex::new(Vec::new()),
             next_listener: std::sync::atomic::AtomicU64::new(1),

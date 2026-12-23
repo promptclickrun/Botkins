@@ -4,7 +4,7 @@
 import * as Clipboard from "expo-clipboard";
 import { Check, CheckCircle2, Copy, Link2, Monitor, QrCode as QrCodeIcon, RefreshCw, Share2 } from "lucide-react-native";
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Modal, Share, View } from "react-native";
+import { Share, View } from "react-native";
 import { SwipeAway } from "@/ui/SwipeAway";
 import { useShape } from "@/ui/useShape";
 import type { PairedDevice, RemotePairing } from "@/link/types";
@@ -12,6 +12,7 @@ import { formatCode } from "@/link/pairing";
 import { callHost } from "@/state/link";
 import { useAppActive } from "@/state/useAppActive";
 import { brand, Button, Group, haptic, IconTile, Label, Loading, QrCode, Row, Sheet, space, T, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 
 export const DEVICE_PAIRING_CAPABILITY = "device-pairing-v1";
 

@@ -1,6 +1,7 @@
 import { type ComponentProps, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { space, useTheme } from "@/ui";
+import { Unseen } from "@/ui/cover";
 import { RequestPanel } from "./RequestPanel";
 
 type Props = Omit<ComponentProps<typeof RequestPanel>, "maxHeight"> & {
@@ -21,7 +22,9 @@ export function RequestOverlay({ folded, fallbackHeight, topInset, ...panel }: P
       <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={panel.onFold}
         style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
       <View style={{ width: "100%", maxWidth: 560, flexShrink: 1 }}>
-        <RequestPanel {...panel} folded={folded} maxHeight={Math.max(120, (height || fallbackHeight) - topInset - 2 * space.sm)} />
+        <Unseen covered={folded}>
+          <RequestPanel {...panel} folded={folded} maxHeight={Math.max(120, (height || fallbackHeight) - topInset - 2 * space.sm)} />
+        </Unseen>
       </View>
     </View>
   );

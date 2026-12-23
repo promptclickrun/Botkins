@@ -80,6 +80,7 @@ const LINK: &[(&str, &[&str])] = &[
     ("live-endpoint-v1", &["link.voice.live"]),
     ("stt-destination-v1", &["link.voice.sttDestination"]),
     ("member-device-v1", &[]),
+    ("voice-call-v1", &["link.voice.live"]),
     ("device-policy-v1", &["link.device.sources"]),
     ("device-messages-v1", &["link.device.sources"]),
     ("device-reminders-v1", &["link.device.sources"]),

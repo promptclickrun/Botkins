@@ -1,11 +1,13 @@
 // One chat and the page beside it, in every window (Face spec pages 11 to 17 and 23). The chat and each
 // open page keep one place in the tree: folding, opening and turning the device change where they are
 // drawn and never make them again. So the draft and its selection, a recording, the scroll position, an
-// open log and a zoomed proof are simply still there.
+// open log and a zoomed proof are simply still there. What can't be seen says so to everything in it
+// (Unseen), so nothing moves or polls there.
 import { type ReactNode, useLayoutEffect } from "react";
 import { I18nManager, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, { cancelAnimation, Easing, FadeIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useBackLayer, useMotion, useTheme } from "@/ui";
+import { Unseen } from "@/ui/cover";
 import { menuBounds, type WindowBox } from "@/ui/duoLayout";
 import { WorkPage } from "@/ui/Screen";
 import { SwipeAway } from "@/ui/SwipeAway";
@@ -63,7 +65,7 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
     : { ...FILL, ...bounds, ...(!inside && { paddingLeft: bounds.paddingLeft - origin, paddingRight: bounds.paddingRight - box.insets.right }) };
 
   // Only the second page fades as it moves. The chat's text is laid out again, never stretched.
-  const motion = useMotion(!!pane || over);
+  const motion = useMotion(!!pane || over, { movesWhenCovered: "a one-off fade, which would play again when a sheet closes" });
   const settled = useSharedValue(1);
   useLayoutEffect(() => {
     if (!motion) return;
@@ -78,23 +80,25 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={chatStyle} accessibilityElementsHidden={over && shown} importantForAccessibility={over && shown ? "no-hide-descendants" : "auto"}>{chat}</View>
+      <View style={chatStyle} accessibilityElementsHidden={over && shown} importantForAccessibility={over && shown ? "no-hide-descendants" : "auto"}>
+        <Unseen covered={over && shown}>{chat}</Unseen>
+      </View>
       {(!!front || (!!fold && !!resting)) && (
         <View style={[workStyle, !shown && !!front && { opacity: 0 }, parked && { opacity: 0 }]} pointerEvents={(front ? shown : !parked) ? "auto" : "none"} accessibilityViewIsModal={over && shown}
           accessibilityElementsHidden={front ? !shown : parked} importantForAccessibility={(front ? shown : !parked) ? "auto" : "no-hide-descendants"} onAccessibilityEscape={front?.close}>
           {over && <Pressable style={[FILL, { backgroundColor: colors.scrim }]} onPress={front.close} accessibilityRole="button" accessibilityLabel="Dismiss chat work" />}
           <Animated.View style={[{ flex: 1, minWidth: 0, minHeight: 0 }, fade]}>
-            {!front && resting}
+            {!front && <Unseen hidden={parked}>{resting}</Unseen>}
             {pages.map((page) => {
               const top = page === front;
               return (
                 <Animated.View key={page.key} entering={motion ? FadeIn.duration(FACE_MOTION.bubble) : undefined} pointerEvents={top ? "auto" : "none"} accessibilityElementsHidden={!top}
                   importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[FILL, !top && { opacity: 0 }]}>
-                  <WorkPage.Provider value={page.close}>
+                  <Unseen hidden={!shown || !top}><WorkPage.Provider value={page.close}>
                     <SwipeAway close={page.close} leaves style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
                       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.canvas, overflow: "hidden", borderRadius: over ? 24 : 0 }}>{page.node}</View>
                     </SwipeAway>
-                  </WorkPage.Provider>
+                  </WorkPage.Provider></Unseen>
                 </Animated.View>
               );
             })}

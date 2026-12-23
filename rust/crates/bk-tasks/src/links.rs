@@ -256,6 +256,11 @@ pub trait ExternalWork: Send + Sync {
     }
     fn ack_pending(&self, _state: &State, _pending: &[Value]) {}
     fn ack_settled(&self, _state: &State, _request_ids: &[String]) {}
+    /// Reads files that `upload_attachments` may be asked for next, so that it doesn't have to while the state is held. They
+    /// are ready for as long as the answer is kept. Asked while the state is free.
+    fn ready_attachments(&self, _files: &[Value]) -> Option<Box<dyn Send + Sync>> {
+        None
+    }
     /// Files the agent may read, uploaded for it: `[{ name, … }]`.
     fn upload_attachments(&self, _state: &State, _principal: &str, _bot: &str, _files: &[Value]) -> Vec<Value> {
         Vec::new()

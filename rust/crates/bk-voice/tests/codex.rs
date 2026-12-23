@@ -6,6 +6,7 @@ use std::{sync::Arc, time::Duration};
 use bk_base::{Json, Result, Value, json::json};
 use bk_core::BoxFuture;
 use bk_voice::{
+    call::call_tools,
     codex::{Callbacks, CodexVoice, Connector, Event, Helper, Notified, Peer, PeerError, Served},
     desk::ask_bot,
     speak::live_instructions,
@@ -177,6 +178,7 @@ fn request(voice: Option<&str>, chat: Option<&str>) -> CodexLive {
         bot_id: Some("b1".into()),
         bot_name: Some("Pip".into()),
         author: None,
+        delivery: None,
     }
 }
 
@@ -445,4 +447,31 @@ async fn a_computer_session_needs_a_chatgpt_subscription_and_is_stopped_by_its_i
     settle().await;
     assert!(peer.closed());
     assert_eq!(peer.calls("thread/realtime/stop").len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_beside_the_bots_work_gives_the_backend_three_tools_and_says_the_phones_busy_setting() {
+    let peer = Fake::new(false);
+    let (codex, heard) = voice(&peer);
+    let helper = Helper(codex.clone());
+    assert!(helper.refresh().await);
+    let mut call = request(Some("juniper"), Some("c1"));
+    call.tools.extend(call_tools());
+    call.delivery = Some("queue".into());
+    call.instructions.push_str("\n\nFor how it is going, call bot_status.\n\nCall stop_bot only when they clearly ask.\n\nAn ordinary paragraph that stays.");
+    helper.live(call).await.unwrap();
+
+    let tools = peer.calls("thread/start")[0].at("dynamicTools")[0].at("tools").as_array().unwrap().clone();
+    let names: Vec<_> = tools.iter().filter_map(|tool| tool.text("name")).collect();
+    assert_eq!(names, ["ask_bot", "bot_status", "stop_bot"]);
+
+    let start = &peer.calls("thread/realtime/start")[0];
+    let backend = start.text("realtimeStartInstructions").unwrap();
+    assert!(backend.contains("call botkins.bot_status and nothing else") && backend.contains("call botkins.stop_bot"), "{backend}");
+    assert!(backend.contains("For every other delegated user request") && backend.contains("without calling one of these tools"), "{backend}");
+    let said = start.at("initialItems")[0].text("text").unwrap();
+    assert!(said.contains("That includes how the work is going, a correction to it, and a request to stop it."), "{said}");
+    assert!(said.contains("An ordinary paragraph that stays.") && !said.contains("bot_status") && !said.contains("stop_bot"), "{said}");
+
+    assert_eq!(heard.sessions.lock()[0].1, json!({"chatId": "c1", "botId": "b1", "delivery": "queue"}));
 }

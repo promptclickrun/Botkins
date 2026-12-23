@@ -26,7 +26,9 @@ import { basename, dirname, isAbsolute } from "node:path";
 import { MAX_MARK_CHATS_READ, REMOTE_METHODS } from "./link/methods.mjs";
 import { AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP, isComputerUseSettingsCall, requiresAvatarCapability, requiresComputerUseModelCapability } from "./link/settings-sync.mjs";
 import { safeName } from "./link/uploads.mjs";
+import { hasAction } from "./link/team.mjs";
 import { cleanBotVoice, effectiveTts } from "./link/voice.mjs";
+import { snapshotOfState } from "./link/voice-call.mjs";
 import { DIALOG_CALLS, LOCAL_ONLY, OWNER_ONLY, ownerAnswer, ownerArgs, ownerRoute, updateHost } from "./owner-calls.mjs";
 import { nodePeerOptions } from "./remote/peer-node.mjs";
 import { diffRemoteNotifications, parseScopedId } from "./unified-hosts.mjs";
@@ -1293,6 +1295,8 @@ export class RemoteHosts {
       name,
       still,
       capabilities: [...(this.parts.meta?.capabilities ?? [])],
+      // Who this window is there: a member, or (absent) the owner.
+      ...(this.parts.meta?.you?.kind === "member" && { memberId: this.parts.meta.you.memberId }),
       call: (method, args) => {
         if (!still()) throw new Error("You switched computers, so nothing was sent to " + name + ". Try again.");
         return this.callHost(hostId, method, args);
@@ -1308,7 +1312,19 @@ export class RemoteHosts {
         const chat = state.chats.find((item) => item.id === chatId);
         if (!chat) return null;
         const running = state.runs.filter((run) => run.chatId === chatId && run.status === "Working").map((run) => run.id);
-        return { botId: chat.botId ?? chat.botIds?.[0] ?? null, asking: state.requests.some((request) => request.chatId === chatId), running, messages: chat.messages ?? [] };
+        const botId = chat.botId ?? chat.botIds?.[0] ?? null;
+        const member = own.meta?.you?.kind === "member";
+        const busy = state.settings?.chatDisplay?.busyDelivery;
+        return {
+          botId,
+          botName: state.bots.find((bot) => bot.id === botId)?.name,
+          asking: state.requests.some((request) => request.chatId === chatId),
+          running,
+          messages: chat.messages ?? [],
+          // The chat as a voice call reads it (link/voice-call.mjs), and how this person's messages go while the bot works.
+          work: snapshotOfState({ ...state, steerable: own.live?.steerable }, chat, { member, from: chat.loaded?.from ?? 0 }),
+          delivery: busy === "interrupt" && member && !hasAction(own.team?.me?.role?.perms, "chats", "control") ? "queue" : busy,
+        };
       },
       follow: (chatId) => {
         if (still() && !this.watching.includes(chatId)) this.watch([chatId, ...this.watching]);

@@ -3,13 +3,12 @@
 //! computer and its paired phones share one set of choices and keys. This only shapes what the
 //! page needs: plain data, never a key.
 //!
-//! A live session here belongs to a chat. The voice only talks: the one tool it has, `ask_bot`,
-//! sends the request to the chat as the person's message, a normal turn with the chat's own history,
-//! tools and approvals, and answers with the bot's reply cut to a length that suits speech. A turn
-//! can outlast the tool call; the voice is then told what is going on, and told the reply when the
-//! turn ends.
+//! A live session here belongs to a chat. The voice only talks: `ask_bot` sends the person's words to
+//! the chat as a typed message goes, a normal turn with the chat's own history, tools and approvals,
+//! or into the turn under way. `bot_status` and `stop_bot` are about the work under way. What the voice
+//! is answered and told about that work is [`crate::call`]; this reads the chat and acts for it.
 //!
-//! Follows desktop/voicedesk.mjs (`VoiceDesk`, `lastReply`, `ASK_BOT`).
+//! Follows desktop/voicedesk.mjs (`VoiceDesk`, `ASK_BOT`).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -18,31 +17,37 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json};
-use bk_core::{Args, BoxFuture, Call, Caller, Event, Listening, Workspace};
-use bk_state::{Bot, Message, State};
+use bk_core::{Args, BoxFuture, Call, Caller, Event, Listening, Sender, Workspace};
+use bk_state::{Bot, Message, Run, State};
+use bk_talk::keep_moving::sender_key;
 use parking_lot::Mutex;
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::{
+    sync::{Notify, oneshot},
+    task::AbortHandle,
+    time::Instant,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    call::{CallHost, CallOptions, Floor, Sending, Told, View, VoiceCall, Waiting, ask_wait, asks_of, call_instructions, call_tools, is_update},
     history::VoiceTurns,
     live::{About, LiveRequest, Preview, PreviewRequest},
     providers::{Reading, Recording, Spoken},
     rules::{MAX_AUDIO, clean_bot_voice, effective_tts},
-    speak::{ASK_BOT_DESCRIPTION, BotInfo, Heard, MAX_SPEAK, Notes, SPOKEN_REPLY, cut_for_speech, live_instructions, speakable, split_sentences},
+    speak::{ASK_BOT_DESCRIPTION, BotInfo, Heard, MAX_SPEAK, Notes, live_instructions, speakable, split_sentences},
     voice::Voice,
 };
 
 const FORMATS: [&str; 4] = ["wav", "m4a", "mp3", "webm"];
-/// A request waits behind at most this many turns that were already running in the chat.
-const MAX_WAITS: usize = 5;
+/// How often a waiting tool call looks at the chat: a message taken into the turn has no event of its own.
+const LOOK: Duration = Duration::from_millis(200);
 const LIVE_CONTEXT_WAIT: Duration = Duration::from_millis(2000);
 /// How long a tool call that comes in while a session starts waits for it to be known.
 const SESSION_WAIT: Duration = Duration::from_secs(10);
 /// A session that ended without saying so is not kept for ever.
 const MOST_SESSIONS: usize = 64;
 
-/// The one tool a live voice has. The voice only talks; the bot does the work, as a normal turn in the chat.
+/// How a live voice hands work to the bot: a normal message in the chat.
 pub fn ask_bot() -> Value {
     json!({
         "name": "ask_bot",
@@ -91,6 +96,7 @@ struct Record {
     author: Option<Map>,
     role: &'static str,
     after: Option<String>,
+    run: Option<String>,
 }
 
 #[derive(Default)]
@@ -101,34 +107,67 @@ struct Lane {
     finished: HashSet<String>,
 }
 
-/// A request to the bot that outlasted its tool call.
-struct Wait {
-    /// What the bot said, once the turn is over.
-    done: watch::Receiver<Option<String>>,
-    inner: Mutex<WaitState>,
+/// The call that follows a session's chat, and what it listens with.
+struct Follows {
+    call: Arc<VoiceCall>,
+    /// A ChatGPT voice would speak at once: what the app tells it waits here. The window holds its own sessions'
+    /// words itself.
+    floor: Option<Arc<Floor>>,
+    listening: Listening,
+    changes: AbortHandle,
 }
 
-#[derive(Default)]
-struct WaitState {
-    reply: Option<String>,
-    following: bool,
+impl Follows {
+    fn end(self, ws: Option<Arc<Workspace>>) {
+        if let Some(ws) = ws {
+            ws.events.off(self.listening);
+        }
+        self.changes.abort();
+        if let Some(floor) = self.floor {
+            floor.end();
+        }
+        self.call.end();
+    }
 }
 
 struct Entry {
     chat_id: String,
     own: bool,
     author: Option<Map>,
+    /// The busy setting of the device that is spoken to, where it named one.
+    delivery: Option<String>,
+    /// The voice's provider, where it is known.
+    provider: String,
     speech: Option<VoiceTurns>,
     user: Option<Lane>,
     assistant: Option<Lane>,
-    children: HashSet<String>,
-    off_children: Option<Listening>,
-    turn: Option<Arc<Wait>>,
+    follows: Option<Follows>,
+    /// Since when the ChatGPT voice says what it is saying, and how much of it has come.
+    saying: Option<(Instant, usize)>,
 }
 
 impl Entry {
     fn new(chat_id: String, own: bool, author: Option<Map>) -> Self {
-        Self { chat_id, own, author, speech: None, user: None, assistant: None, children: HashSet::new(), off_children: None, turn: None }
+        Self { chat_id, own, author, delivery: None, provider: String::new(), speech: None, user: None, assistant: None, follows: None, saying: None }
+    }
+
+    /// Who speaks in a ChatGPT session, from the words as they are written down.
+    fn speaking(&mut self, role: &str, text: &str, is_final: bool) {
+        let Some(floor) = self.follows.as_ref().and_then(|follows| follows.floor.clone()) else { return };
+        if role == "user" {
+            return floor.person(!is_final);
+        }
+        let now = Instant::now();
+        let (since, length) = self.saying.get_or_insert((now, 0));
+        if !is_final {
+            *length += js::len(text);
+            return floor.voice(true, Duration::ZERO);
+        }
+        // The words can be complete before their sound is: speech is about 15 characters a second.
+        let sound = Duration::from_millis((*length).max(js::len(text)) as u64 * 65);
+        let rest = sound.saturating_sub(now.duration_since(*since)).min(Duration::from_secs(20));
+        self.saying = None;
+        floor.voice(false, rest);
     }
 }
 
@@ -151,7 +190,6 @@ impl Inner {
     }
 }
 
-/// What a desk is made with.
 /// Who said a line, and how it is told.
 #[derive(Clone, Copy, Debug)]
 pub struct Said<'a> {
@@ -163,8 +201,11 @@ pub struct Said<'a> {
     pub replace: bool,
     /// The item has just begun.
     pub started: bool,
+    /// The turn whose written reply the voice is now reading, when the window says.
+    pub run_id: Option<&'a str>,
 }
 
+/// What a desk is made with.
 pub struct DeskOptions {
     pub voice: Arc<Voice>,
     pub ws: Weak<Workspace>,
@@ -172,8 +213,9 @@ pub struct DeskOptions {
     pub platform: &'static str,
     pub shell: Option<Arc<dyn Shell>>,
     pub notes: Option<Arc<dyn NotesSource>>,
-    /// How long a tool call waits on the bot before the voice is told the bot is still at work, and the answer follows by `say`.
-    pub handoff: Duration,
+    /// How long a tool call waits on the bot before the voice is told the bot is still at work, and the answer follows
+    /// when it is there. Without it, as long as the voice's provider allows ([`ask_wait`]).
+    pub handoff: Option<Duration>,
 }
 
 pub struct Desk {
@@ -182,44 +224,12 @@ pub struct Desk {
     platform: &'static str,
     shell: Option<Arc<dyn Shell>>,
     notes: Option<Arc<dyn NotesSource>>,
-    handoff: Duration,
+    handoff: Option<Duration>,
     inner: Mutex<Inner>,
-    /// Told when any turn ends.
-    ended: Notify,
-    listening: Mutex<Option<Listening>>,
 }
 
 fn failure(text: impl Into<String>) -> Error {
     Error::new(text)
-}
-
-/// The bot's reply to a request, among `messages`: its last final message in the request's run. A
-/// harness that left the reply marked as an update (no final message came after it) still has it
-/// said: the last thing the bot wrote in that run, rather than nothing.
-pub fn last_reply<'a>(messages: &'a [Message], run_id: Option<&str>, updates: bool) -> Option<&'a Message> {
-    latest(messages.iter().rev(), run_id, updates)
-}
-
-fn latest<'a>(messages: impl Iterator<Item = &'a Message>, run_id: Option<&str>, updates: bool) -> Option<&'a Message> {
-    // A voice's own transcript line has no run: it is never taken for the bot's written reply.
-    let of_run = |message: &&Message| {
-        message.role == "assistant"
-            && !js::trim(message.words()).is_empty()
-            && match run_id {
-                Some(run) => message.run_id.as_deref() == Some(run),
-                None => !message.extra.truthy("voiceId"),
-            }
-    };
-    let mut fallback = None;
-    for message in messages.filter(of_run) {
-        if message.interim != Some(true) {
-            return Some(message);
-        }
-        if updates && fallback.is_none() {
-            fallback = Some(message);
-        }
-    }
-    fallback
 }
 
 /// Resolve the speaker again after waiting for notes. The transcript formatter
@@ -250,28 +260,7 @@ pub(crate) fn live_prompt(state: &State, chat_id: &str, bot_id: &str, notes: &No
 impl Desk {
     pub fn new(options: DeskOptions) -> Arc<Self> {
         let DeskOptions { voice, ws, platform, shell, notes, handoff } = options;
-        let desk = Arc::new(Self {
-            voice,
-            ws,
-            platform,
-            shell,
-            notes,
-            handoff,
-            inner: Mutex::new(Inner::default()),
-            ended: Notify::new(),
-            listening: Mutex::new(None),
-        });
-        if let Some(ws) = desk.ws.upgrade() {
-            // A request waits for the turn that is running in its chat: it is told when one ends.
-            let weak = Arc::downgrade(&desk);
-            let listening = ws.events.on(move |_, event| {
-                if let (Some(desk), Event::Turn { .. }) = (weak.upgrade(), event) {
-                    desk.ended.notify_waiters();
-                }
-            });
-            *desk.listening.lock() = Some(listening);
-        }
-        desk
+        Arc::new(Self { voice, ws, platform, shell, notes, handoff, inner: Mutex::new(Inner::default()) })
     }
 
     fn ws(&self) -> Result<Arc<Workspace>> {
@@ -434,13 +423,25 @@ impl Desk {
             inner.starting_chat = Some(chat.clone());
             inner.starting += 1;
         }
+        let tools = || {
+            let mut tools = vec![ask_bot()];
+            tools.extend(call_tools());
+            Value::Array(tools)
+        };
         let made = async {
             let notes = self.live_notes(&chat, &bot_id).await;
-            let (bot, instructions) = live_prompt(&ws.read(), &chat, &bot_id, &notes, None)?;
+            let (bot, mut instructions) = live_prompt(&ws.read(), &chat, &bot_id, &notes, None)?;
+            // What is under way as the call starts.
+            self.look(&chat, None, &mut |view| {
+                for paragraph in call_instructions(&bot.name, view, true) {
+                    instructions.push_str("\n\n");
+                    instructions.push_str(&paragraph);
+                }
+            });
             let request = LiveRequest {
                 sdp: sdp.filter(|sdp| !sdp.is_empty()).map(|sdp| json!(sdp)),
                 instructions: Some(json!(instructions)),
-                tools: Some(json!([ask_bot()])),
+                tools: Some(tools()),
                 about: Some(About { chat_id: Some(chat.clone()), bot_id: Some(bot.id.clone()), bot_name: Some(bot.name.clone()), ..About::default() }),
                 over: clean_bot_voice(bot.extra.at("voice")).map(|voice| voice.at("live").clone()).filter(json::truthy),
                 ..LiveRequest::default()
@@ -449,14 +450,16 @@ impl Desk {
             let id = session.text("id").unwrap_or("").to_owned();
             {
                 let mut inner = self.inner.lock();
-                match inner.entry(&id) {
-                    Some(entry) => {
-                        entry.chat_id = chat.clone();
-                        entry.own = true;
-                    }
-                    None => inner.sessions.push((id.clone(), Entry::new(chat.clone(), true, None))),
+                if inner.at(&id).is_none() {
+                    inner.sessions.push((id.clone(), Entry::new(chat.clone(), true, None)));
+                }
+                if let Some(entry) = inner.entry(&id) {
+                    entry.chat_id = chat.clone();
+                    entry.own = true;
+                    entry.provider = session.text("provider").unwrap_or_default().to_owned();
                 }
             }
+            self.follow(&id);
             // Turned off before the call was in the list: `turn_off` could not tell the window about it.
             if let Err(off) = ws.require_ai_sharing() {
                 self.end_live(&id).await;
@@ -476,14 +479,14 @@ impl Desk {
             }
         }
         let mut session = made?;
-        session.put("tools", json!([ask_bot()]));
+        session.put("tools", tools());
         Ok(session)
     }
 
     /// Told by the Codex helper which chat a session it started is for. A phone's session starts in
     /// the link, not here, and its tool calls still arrive on this computer: this is how they find
     /// their chat. A chat that isn't one of this workspace's is not taken.
-    pub async fn note_session(&self, session_id: &str, chat_id: &Value, author: Option<Map>) -> bool {
+    pub async fn note_session(self: &Arc<Self>, session_id: &str, chat_id: &Value, author: Option<Map>, delivery: Option<&str>) -> bool {
         let Some(ws) = self.ws.upgrade() else { return false };
         let Some(chat_id) = chat_id.as_str().filter(|chat| ws.read().chat(chat).is_some()) else { return false };
         if session_id.is_empty() {
@@ -501,18 +504,28 @@ impl Desk {
         for id in old {
             self.forget(&id).await;
         }
-        let mut inner = self.inner.lock();
-        // The window's own session is one that is being started here, for this chat, right now.
-        let own = author.is_none() && inner.starting > 0 && inner.starting_chat.as_deref() == Some(chat_id);
-        let entry = Entry::new(chat_id.to_owned(), own, author);
-        match inner.at(session_id) {
-            Some(at) => inner.sessions[at].1 = entry,
-            None => inner.sessions.push((session_id.to_owned(), entry)),
+        let (replaced, dropped) = {
+            let mut inner = self.inner.lock();
+            // The window's own session is one that is being started here, for this chat, right now.
+            let own = author.is_none() && inner.starting > 0 && inner.starting_chat.as_deref() == Some(chat_id);
+            let mut entry = Entry::new(chat_id.to_owned(), own, author);
+            entry.delivery = delivery.filter(|delivery| !delivery.is_empty()).map(str::to_owned);
+            let replaced = match inner.at(session_id) {
+                Some(at) => std::mem::replace(&mut inner.sessions[at].1, entry).follows,
+                None => {
+                    inner.sessions.push((session_id.to_owned(), entry));
+                    None
+                }
+            };
+            // A session that ended without saying so is not kept for ever.
+            let over = inner.sessions.len().saturating_sub(MOST_SESSIONS);
+            (replaced, inner.sessions.drain(..over).filter_map(|(_, entry)| entry.follows).collect::<Vec<_>>())
+        };
+        for follows in replaced.into_iter().chain(dropped) {
+            follows.end(self.ws.upgrade());
         }
-        while inner.sessions.len() > MOST_SESSIONS {
-            inner.sessions.remove(0);
-        }
-        for waiting in inner.waiters.remove(session_id).unwrap_or_default() {
+        self.follow(session_id);
+        for waiting in self.inner.lock().waiters.remove(session_id).unwrap_or_default() {
             let _ = waiting.send(());
         }
         true
@@ -535,7 +548,7 @@ impl Desk {
     }
 
     fn plan_line(&self, id: &str, text: &str, is_final: bool, said: Said<'_>) -> Option<Record> {
-        let Said { role, item, replace, started } = said;
+        let Said { role, item, replace, started, run_id } = said;
         let role: &'static str = match role {
             "user" => "user",
             "assistant" => "assistant",
@@ -556,9 +569,19 @@ impl Desk {
                 return None;
             }
         }
+        // Words the app gave the voice to say are nobody's in the chat, if a provider writes them down as the person's.
+        if role == "user" && is_update(text) {
+            return None;
+        }
         let mut inner = self.inner.lock();
         let entry = inner.entry(id)?;
+        entry.speaking(role, text, is_final);
         let turns = entry.speech.get_or_insert_with(|| VoiceTurns::new(id));
+        if role == "assistant"
+            && let Some(run) = run_id.filter(|run| !run.is_empty())
+        {
+            turns.tell(run);
+        }
         let lane = if role == "user" {
             entry.user.get_or_insert_with(|| Lane { number: 1, ..Lane::default() })
         } else {
@@ -592,7 +615,12 @@ impl Desk {
             return None;
         }
         let voice_id = if role == "user" { turns.input(&key) } else { format!("{id}:assistant-{key}") };
-        let after = if role == "assistant" { turns.output(&key).after_voice_id } else { None };
+        let (after, run) = if role == "assistant" {
+            let output = turns.output(&key);
+            (output.after_voice_id, output.run_id)
+        } else {
+            (None, None)
+        };
         if is_final {
             lane.partial.retain(|(known, _, _)| *known != key);
             if named.is_some() {
@@ -610,18 +638,21 @@ impl Desk {
                 None => lane.partial.push((key, words.clone(), item)),
             }
         }
-        Some(Record { chat: chat_id, id: voice_id, text: words, is_final, author, role, after })
+        Some(Record { chat: chat_id, id: voice_id, text: words, is_final, author, role, after, run })
     }
 
     /// Puts a line in the chat, as the engine's `recordVoiceLine` does.
     async fn record(&self, record: Record) {
         let Some(ws) = self.ws.upgrade() else { return };
-        let Record { chat, id, text, is_final, author, role, after } = record;
+        let Record { chat, id, text, is_final, author, role, after, run } = record;
         let mut options = Map::new();
         if role == "assistant" {
             options.insert("role".to_owned(), json!("assistant"));
             if let Some(after) = after {
                 options.insert("afterVoiceId".to_owned(), json!(after));
+            }
+            if let Some(run) = run {
+                options.insert("runId".to_owned(), json!(run));
             }
         }
         let call = Call {
@@ -638,24 +669,24 @@ impl Desk {
 
     /// A session is over. Keep the last words even if the provider has not sent a final.
     pub async fn forget(&self, session_id: &str) {
-        let (partial, off) = {
+        let (partial, follows) = {
             let mut inner = self.inner.lock();
             let Some(at) = inner.at(session_id) else { return };
             let entry = &mut inner.sessions[at].1;
-            let off = entry.off_children.take();
+            let follows = entry.follows.take();
             let mut partial: Vec<(&'static str, String, Option<String>)> = Vec::new();
             for (role, lane) in [("user", &entry.user), ("assistant", &entry.assistant)] {
                 for (_, text, item) in lane.iter().flat_map(|lane| lane.partial.iter()) {
                     partial.push((role, text.clone(), item.clone()));
                 }
             }
-            (partial, off)
+            (partial, follows)
         };
-        if let (Some(off), Some(ws)) = (off, self.ws.upgrade()) {
-            ws.events.off(off);
+        if let Some(follows) = follows {
+            follows.end(self.ws.upgrade());
         }
         for (role, text, item) in partial {
-            self.heard(session_id, &text, true, Said { role, item: item.as_deref(), replace: false, started: false }).await;
+            self.heard(session_id, &text, true, Said { role, item: item.as_deref(), replace: false, started: false, run_id: None }).await;
         }
         let mut inner = self.inner.lock();
         if let Some(at) = inner.at(session_id) {
@@ -684,150 +715,112 @@ impl Desk {
         Ok(())
     }
 
-    /// Runs a tool the live voice called. `ask_bot` sends the request to the chat as the person's
-    /// message, a normal turn with the chat's own history, tools and approvals, and resolves with the
-    /// bot's reply, cut to a length that suits speech.
+    /// The chat as a call reads it, for a session that is only now being set up.
+    pub(crate) fn look(self: &Arc<Self>, chat_id: &str, author: Option<Map>, then: &mut dyn FnMut(&View<'_>)) {
+        Holder { desk: Arc::downgrade(self), session: String::new(), chat: chat_id.to_owned(), author, delivery: None, floor: None }.read(then);
+    }
+
+    // ── The bot's work during a call ([`crate::call`] decides; this reads and acts for it) ──────
+
+    /// Follows the chat for a session, from its start to its end. The bot's work never depends on it.
+    fn follow(self: &Arc<Self>, id: &str) {
+        let Some(ws) = self.ws.upgrade() else { return };
+        let (chat_id, author, delivery, provider) = {
+            let inner = self.inner.lock();
+            let Some((_, entry)) = inner.sessions.iter().find(|(known, _)| known == id) else { return };
+            if entry.follows.is_some() {
+                return;
+            }
+            (entry.chat_id.clone(), entry.author.clone(), entry.delivery.clone(), entry.provider.clone())
+        };
+        let name = {
+            let state = ws.read();
+            let Some(chat) = state.chat(&chat_id) else { return };
+            let bot_id =
+                if chat.bot_id.is_empty() { chat.bot_ids.as_ref().and_then(|ids| ids.first()).cloned().unwrap_or_default() } else { chat.bot_id.clone() };
+            state.bot(&bot_id).map_or_else(|| "The bot".to_owned(), |bot| bot.name.clone())
+        };
+        let codex = id.starts_with("codex-");
+        let floor = codex.then(Floor::new);
+        let wait = self.handoff.unwrap_or_else(|| ask_wait(if codex { "codex" } else { &provider }));
+        let holder = Holder { desk: Arc::downgrade(self), session: id.to_owned(), chat: chat_id.clone(), author, delivery, floor: floor.clone() };
+        let call = VoiceCall::new(Arc::new(holder), CallOptions::new(name, wait));
+        // Events come from wherever the change was made: the call looks at the chat in a task of its own.
+        let changed = Arc::new(Notify::new());
+        let listening = ws.events.on({
+            let changed = changed.clone();
+            move |_, event| {
+                let of = match event {
+                    Event::Turn { chat, .. } => Some(chat.as_str()),
+                    Event::Request { view } => view.text("chatId"),
+                    _ => None,
+                };
+                if of == Some(chat_id.as_str()) {
+                    changed.notify_one();
+                }
+            }
+        });
+        let looking = Arc::downgrade(&call);
+        let changes = tokio::spawn(async move {
+            loop {
+                changed.notified().await;
+                let Some(call) = looking.upgrade() else { return };
+                call.changed();
+            }
+        })
+        .abort_handle();
+        let follows = Follows { call: call.clone(), floor, listening, changes };
+        let unused = {
+            let mut inner = self.inner.lock();
+            match inner.entry(id) {
+                Some(entry) if entry.follows.is_none() => {
+                    entry.follows = Some(follows);
+                    None
+                }
+                _ => Some(follows),
+            }
+        };
+        match unused {
+            Some(unused) => unused.end(Some(ws)),
+            None => call.begin(),
+        }
+    }
+
+    /// Runs a tool the live voice called. `ask_bot` sends the person's words to the chat as a typed message goes: a
+    /// normal turn with the chat's own history, tools and approvals, or into the turn under way. It answers with the
+    /// bot's reply cut to a length that suits speech, or with what became of the words when the reply takes longer.
+    /// `bot_status` and `stop_bot` are about the work under way.
     pub async fn live_tool(self: &Arc<Self>, session_id: &str, name: &str, args: &Value) -> Result<String> {
         self.session_of(session_id).await?;
-        if name != "ask_bot" {
-            return Err(failure("The voice asked for a tool it doesn't have."));
-        }
         let ws = self.ws()?;
-        let (chat_id, author) = {
+        let (chat_id, author, call) = {
             let inner = self.inner.lock();
             let entry = &inner.sessions.iter().find(|(known, _)| known == session_id).ok_or_else(|| failure("That live voice session has ended."))?.1;
-            (entry.chat_id.clone(), entry.author.clone())
+            (entry.chat_id.clone(), entry.author.clone(), entry.follows.as_ref().map(|follows| follows.call.clone()))
         };
         if let Some(member) = author.as_ref().and_then(|author| author.text("memberId"))
             && !ws.people(&ws.read()).in_chat(&chat_id, member)
         {
             return Err(failure("This chat is no longer shared with you."));
         }
-        let bot_name = {
-            let state = ws.read();
-            let chat = bk_core::rules::chat(&state, &chat_id)?;
-            let bot_id =
-                if chat.bot_id.is_empty() { chat.bot_ids.as_ref().and_then(|ids| ids.first()).cloned().unwrap_or_default() } else { chat.bot_id.clone() };
-            state.bot(&bot_id).map_or_else(|| "The bot".to_owned(), |bot| bot.name.clone())
-        };
-        let said = |args: &Value| -> String {
-            let asked = [args.at("request"), args.at("message")].into_iter().find(|value| !value.is_null()).cloned().unwrap_or_else(|| json!(""));
-            js::string(&asked)
-        };
-        let correction = js::trim(&said(args)).to_owned();
-        let current = ws.active.get(&chat_id);
-        if !correction.is_empty()
-            && js::len(&correction) <= 4000
-            && !correction.starts_with('/')
-            && author.is_none()
-            && let Some(current) = current.filter(|turn| turn.state().more.truthy("computerSteer"))
-        {
-            let voice_id = self.claim(session_id).unwrap_or_default();
-            let mut options = Map::new();
-            options.insert("delivery".to_owned(), json!("steer"));
-            options.insert("voiceId".to_owned(), json!(voice_id));
-            let sent = ws.engine().submit(&ws, &chat_id, &correction, options);
-            if let Ok(sent) = sent {
-                let _ = sent.finished().await;
-            }
-            let received = ws.read().chat(&chat_id).is_some_and(|chat| {
-                chat.messages.iter().any(|message| {
-                    message.extra.text("voiceId") == Some(voice_id.as_str())
-                        && message.extra.truthy("computerSteer")
-                        && message.extra.text("steeredRunId") == Some(current.run_id.as_str())
-                })
-            });
-            return Ok(if received {
-                "The active computer task received your correction. Wait for the result before describing what changed.".to_owned()
-            } else {
-                "The chat received your message. Check the screen before continuing.".to_owned()
-            });
-        }
-        // A request from earlier in this session: its reply is waiting to be said, or it is still under way.
-        let earlier = self.inner.lock().sessions.iter().find(|(known, _)| known == session_id).and_then(|(_, entry)| entry.turn.clone());
-        if let Some(turn) = earlier {
-            let reply = turn.inner.lock().reply.clone();
-            if let Some(text) = reply {
-                self.clear_turn(session_id, &turn);
-                return Ok(text);
-            }
-            return self.follow(session_id, turn, &bot_name).await;
-        }
-        let request = js::head(js::trim(&said(args)), 32_000).to_owned();
-        if request.is_empty() {
-            return Ok("The request was empty.".to_owned());
-        }
-        let voice_id = self.claim(session_id).unwrap_or_default();
-        let mut waits = 0;
-        let (before, run_id, over) = loop {
-            if ws.active.has(&chat_id) {
-                if waits >= MAX_WAITS {
-                    return Err(failure("The bot is still busy. Try again in a moment."));
+        let call = call.ok_or_else(|| failure("That live voice session has ended."))?;
+        match name {
+            "bot_status" => Ok(call.status()),
+            "stop_bot" => Ok(call.stop_work().await),
+            "ask_bot" => {
+                let asked = [args.at("request"), args.at("message")].into_iter().find(|value| !value.is_null()).map_or_else(String::new, js::string);
+                let claim = || self.claim(session_id).unwrap_or_default();
+                let answer = call.ask(&asked, claim);
+                tokio::pin!(answer);
+                loop {
+                    tokio::select! {
+                        answer = &mut answer => return Ok(answer),
+                        () = tokio::time::sleep(LOOK) => call.changed(),
+                    }
                 }
-                // The turn that is running ends, or a moment passes.
-                let ended = self.ended.notified();
-                if ws.active.has(&chat_id) {
-                    let _ = tokio::time::timeout(Duration::from_millis(500), ended).await;
-                }
-                waits += 1;
-                continue;
             }
-            let before = ws.read().chat(&chat_id).map_or(0, |chat| chat.messages.len());
-            let mut options = Map::new();
-            options.insert("voiceId".to_owned(), json!(voice_id));
-            if let Some(author) = &author {
-                options.insert("author".to_owned(), Value::Object(author.clone()));
-            }
-            match ws.engine().send(&ws, &chat_id, &request, options) {
-                Ok(sent) => {
-                    let run = sent.run.clone().or_else(|| {
-                        let state = ws.read();
-                        let chat = state.chat(&chat_id)?;
-                        chat.messages
-                            .iter()
-                            .rfind(|message| message.extra.text("voiceId") == Some(voice_id.as_str()))
-                            .or_else(|| chat.messages.iter().nth(before))
-                            .and_then(|message| message.run_id.clone())
-                    });
-                    break (before, run, sent.over);
-                }
-                // Another message started the chat in between: wait for it, then send.
-                Err(_) if ws.active.has(&chat_id) && waits < MAX_WAITS => {
-                    waits += 1;
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        let (tell, done) = watch::channel(None);
-        let turn = Arc::new(Wait { done, inner: Mutex::new(WaitState::default()) });
-        {
-            let ws = ws.clone();
-            let (chat_id, run_id, bot_name) = (chat_id.clone(), run_id.clone(), bot_name.clone());
-            tokio::spawn(async move {
-                let ended = match over {
-                    Some(mut over) => match over.wait_for(Option::is_some).await {
-                        Ok(ended) => ended.clone().unwrap_or(Ok(())),
-                        Err(_) => Ok(()),
-                    },
-                    None => Ok(()),
-                };
-                let text = match ended {
-                    Ok(()) => reply_of(&ws, &chat_id, before, run_id.as_deref(), &bot_name),
-                    Err(error) => format!("{bot_name} couldn't do that: {}", cut_for_speech(&speakable(error.message()), 300)),
-                };
-                let _ = tell.send(Some(text));
-            });
+            _ => Err(failure("The voice asked for a tool it doesn't have.")),
         }
-        {
-            let mut inner = self.inner.lock();
-            if let Some(entry) = inner.entry(session_id) {
-                entry.turn = Some(turn.clone());
-            }
-        }
-        if let Some(run_id) = run_id {
-            self.follow_children(session_id, &chat_id, &run_id, &bot_name);
-        }
-        self.follow(session_id, turn, &bot_name).await
     }
 
     fn claim(&self, session_id: &str) -> Option<String> {
@@ -836,163 +829,33 @@ impl Desk {
         Some(entry.speech.get_or_insert_with(|| VoiceTurns::new(session_id)).claim())
     }
 
-    fn clear_turn(&self, session_id: &str, turn: &Arc<Wait>) {
-        let mut inner = self.inner.lock();
-        if let Some(entry) = inner.entry(session_id)
-            && entry.turn.as_ref().is_some_and(|known| Arc::ptr_eq(known, turn))
+    /// Puts words into a session this window started: the window holds its connection.
+    fn tell_window(&self, id: &str, text: &str, run_id: Option<&str>) -> bool {
+        if !self.is_own(id) {
+            return false;
+        }
+        let mut told = json!({"sessionId": id, "type": "say", "text": text});
+        if let Some(run) = run_id {
+            told.put("runId", run);
+        }
+        self.ws.upgrade().is_some_and(|ws| ws.host.window_send("live-voice", told))
+    }
+
+    /// Puts words into a ChatGPT voice, outside a tool call, for it to say. False when it can't be told.
+    async fn tell_voice(&self, id: &str, text: &str, run_id: Option<&str>) -> bool {
+        let spoken = match self.voice.adapter.codex() {
+            Some(codex) => codex.say(id, text).await,
+            None => false,
+        };
+        let told = spoken || self.tell_window(id, text, run_id);
+        // What the voice says next is that turn's written reply.
+        if told
+            && let Some(run) = run_id
+            && let Some(entry) = self.inner.lock().entry(id)
         {
-            entry.turn = None;
+            entry.speech.get_or_insert_with(|| VoiceTurns::new(id)).tell(run);
         }
-    }
-
-    /// A subagent or a teammate the bot started for this request can finish after the turn, and the
-    /// bot then answers in a turn of its own. That answer is for the voice too: it is said when that
-    /// turn ends, for as long as the session lasts.
-    fn follow_children(self: &Arc<Self>, id: &str, chat_id: &str, request_run: &str, bot_name: &str) {
-        let Some(ws) = self.ws.upgrade() else { return };
-        let mut inner = self.inner.lock();
-        let Some(entry) = inner.entry(id) else { return };
-        entry.children.insert(request_run.to_owned());
-        if entry.off_children.is_some() {
-            return;
-        }
-        let (desk, id, chat_id, bot_name) = (Arc::downgrade(self), id.to_owned(), chat_id.to_owned(), bot_name.to_owned());
-        let listening = ws.events.on(move |ws, event| {
-            let Event::Turn { chat, run } = event else { return };
-            let Some(desk) = desk.upgrade() else { return };
-            if *chat != chat_id {
-                return;
-            }
-            let speak = {
-                let inner = desk.inner.lock();
-                let Some((_, entry)) = inner.sessions.iter().find(|(known, _)| *known == id) else { return };
-                let state = ws.read();
-                let Some(run) = state.run(run) else { return };
-                let child = run.extra.text("childOf");
-                // A result that the bot answered with [SILENT], or with nothing to show, is not said.
-                if !child.is_some_and(|child| entry.children.contains(child))
-                    || run.extra.truthy("noOutput")
-                    || run.extra.truthy("silent")
-                    || run.status != "Completed"
-                {
-                    return;
-                }
-                let Some(chat) = state.chat(chat) else { return };
-                latest(chat.messages.iter().rev(), Some(&run.id), true).map(|said| cut_for_speech(&speakable(said.words()), SPOKEN_REPLY))
-            };
-            if let Some(text) = speak {
-                let (desk, id, bot_name) = (desk.clone(), id.clone(), bot_name.clone());
-                tokio::spawn(async move {
-                    desk.tell_voice(
-                        &id,
-                        &format!("{bot_name} has more on your earlier request: work it started has finished. Tell the person this, as {bot_name}: {text}"),
-                    )
-                    .await;
-                });
-            }
-        });
-        entry.off_children = Some(listening);
-    }
-
-    /// Puts words into a live session outside a tool call, for the voice to say. False when it can't be told.
-    async fn tell_voice(&self, id: &str, text: &str) -> bool {
-        if let Some(codex) = self.voice.adapter.codex()
-            && codex.say(id, text).await
-        {
-            return true;
-        }
-        // The window's other sessions are told through the page, which holds their connection.
-        self.is_own(id) && self.ws.upgrade().is_some_and(|ws| ws.host.window_send("live-voice", json!({"sessionId": id, "type": "say", "text": text})))
-    }
-
-    /// A request for the person that is waiting in a chat right now, or nothing.
-    fn waiting_on(&self, chat_id: &str) -> Option<Value> {
-        self.ws.upgrade()?.asks.views().into_iter().find(|request| request.text("chatId") == Some(chat_id))
-    }
-
-    /// Waits on a request to the bot with the voice: for its reply, or for the moment the voice should say something else.
-    async fn follow(self: &Arc<Self>, id: &str, turn: Arc<Wait>, bot_name: &str) -> Result<String> {
-        let ws = self.ws()?;
-        let chat_id = self.chat_of(id).unwrap_or_default();
-        // The bot stops for the person: a request that is there already, or the next one in this chat.
-        let (found, mut asked) = tokio::sync::mpsc::unbounded_channel::<Value>();
-        let listening = {
-            if let Some(there) = self.waiting_on(&chat_id) {
-                let _ = found.send(there);
-            }
-            let chat_id = chat_id.clone();
-            ws.events.on(move |_, event| {
-                if let Event::Request { view } = event
-                    && view.text("chatId") == Some(chat_id.as_str())
-                {
-                    let _ = found.send((**view).clone());
-                }
-            })
-        };
-        let mut done = turn.done.clone();
-        let outcome = tokio::select! {
-            ended = done.wait_for(Option::is_some) => Outcome::Text(ended.ok().and_then(|text| text.clone()).unwrap_or_default()),
-            Some(request) = asked.recv() => Outcome::Request(request),
-            () = tokio::time::sleep(self.handoff) => Outcome::Long,
-        };
-        ws.events.off(listening);
-        if let Outcome::Text(text) = outcome {
-            self.clear_turn(id, &turn);
-            return Ok(text);
-        }
-        // The turn goes on without this tool call. When it ends, the voice is told what the bot said.
-        let first = {
-            let mut state = turn.inner.lock();
-            !std::mem::replace(&mut state.following, true)
-        };
-        if first {
-            let (desk, id, turn, bot_name, mut done) = (self.clone(), id.to_owned(), turn.clone(), bot_name.to_owned(), turn.done.clone());
-            tokio::spawn(async move {
-                let Ok(text) = done.wait_for(Option::is_some).await.map(|text| text.clone().unwrap_or_default()) else { return };
-                if !desk.is_current(&id, &turn) {
-                    return;
-                }
-                let told = desk
-                    .tell_voice(&id, &format!("{bot_name} has now answered the request from a moment ago. Tell the person this, as {bot_name}: {text}"))
-                    .await;
-                if !desk.is_current_turn(&id, &turn) {
-                    return;
-                }
-                // A voice that couldn't be told gets the reply with its next call.
-                if told {
-                    desk.clear_turn(&id, &turn);
-                } else {
-                    turn.inner.lock().reply = Some(text);
-                }
-            });
-        }
-        if let Outcome::Request(request) = outcome {
-            let what = cut_for_speech(&speakable(request.text("title").unwrap_or("")), 200);
-            let lead = if request.text("kind") == Some("permission") {
-                format!("{bot_name} needs your approval before it can go on")
-            } else {
-                format!("{bot_name} has a question for you")
-            };
-            return Ok(format!(
-                "{lead}{} It is on screen in the chat, where you can answer it. I can't answer it for you. I will tell you what {bot_name} says once you have.",
-                if what.is_empty() { ".".to_owned() } else { format!(": {what}") }
-            ));
-        }
-        Ok(format!("{bot_name} is still working on it. I will tell you when it is done."))
-    }
-
-    fn is_current(&self, id: &str, _turn: &Arc<Wait>) -> bool {
-        self.inner.lock().at(id).is_some()
-    }
-
-    fn is_current_turn(&self, id: &str, turn: &Arc<Wait>) -> bool {
-        self.inner
-            .lock()
-            .sessions
-            .iter()
-            .find(|(known, _)| known == id)
-            .and_then(|(_, entry)| entry.turn.as_ref())
-            .is_some_and(|known| Arc::ptr_eq(known, turn))
+        told
     }
 
     pub async fn end_live(&self, session_id: &str) {
@@ -1026,35 +889,139 @@ impl Desk {
         for id in ids {
             self.end_live(&id).await;
         }
-        if let (Some(listening), Some(ws)) = (self.listening.lock().take(), self.ws.upgrade()) {
-            ws.events.off(listening);
+    }
+}
+
+/// What this computer does for the call of one session.
+struct Holder {
+    desk: Weak<Desk>,
+    session: String,
+    chat: String,
+    author: Option<Map>,
+    delivery: Option<String>,
+    floor: Option<Arc<Floor>>,
+}
+
+impl Holder {
+    fn desk_and_ws(&self) -> Option<(Arc<Desk>, Arc<Workspace>)> {
+        let desk = self.desk.upgrade()?;
+        let ws = desk.ws.upgrade()?;
+        Some((desk, ws))
+    }
+
+    fn member(&self) -> Option<&str> {
+        self.author.as_ref().and_then(|author| author.text("memberId"))
+    }
+}
+
+/// How many of a chat's newest turns a call looks at.
+const RECENT_RUNS: usize = 64;
+
+impl CallHost for Holder {
+    /// The chat as this computer knows it now. Not called when the chat is gone, or no longer the caller's.
+    fn read(&self, then: &mut dyn FnMut(&View<'_>)) {
+        let Some((_, ws)) = self.desk_and_ws() else { return };
+        let state = ws.read();
+        let Some(chat) = state.chat(&self.chat) else { return };
+        if self.member().is_some_and(|member| !ws.people(&state).in_chat(&self.chat, member)) {
+            return;
+        }
+        let asks = asks_of(&ws.asks.views(), &self.chat, self.author.is_some());
+        // What the apps are shown of the turns that run: a quiet reaction to an emoji is not work the person knows of.
+        let shown = |name: &str| ws.registry().shown().iter().find(|shown| shown.name == name).map(|shown| (shown.make)(&ws, &state));
+        let turn = ws.active.get(&self.chat);
+        let (busy, steerable) = match shown("steerable") {
+            Some(turns) => {
+                let steerable = turns.at(&self.chat).as_bool();
+                (steerable.is_some(), steerable)
+            }
+            None => (turn.is_some(), turn.as_ref().map(|turn| turn.state().steer.is_some())),
+        };
+        let turn = turn.filter(|_| busy);
+        let runs: Vec<&Run> = state.runs().iter().filter(|run| run.chat_id == self.chat).take(RECENT_RUNS).collect();
+        let working = || runs.iter().copied().find(|run| run.status == "Working");
+        let run = turn.as_ref().and_then(|turn| state.run(&turn.run_id).or_else(working));
+        let intents = shown("intents");
+        let queued = bk_core::queued(&state, &self.chat)
+            .iter()
+            .filter(|item| !item.truthy("taskReviewId"))
+            .map(|item| {
+                let mut waiting = Waiting::of(item);
+                let others = turn.as_ref().is_some_and(|turn| {
+                    let mut sender = Map::new();
+                    sender.set("author", turn.sender.author.clone().map(Value::Object));
+                    sender.set("from", turn.sender.from.clone().map(Value::Object));
+                    sender.set("agentOrigin", turn.sender.agent_origin.clone().map(Value::Object));
+                    sender_key(item) != sender_key(&Value::Object(sender))
+                });
+                waiting.steer_failed = !item.truthy("steer") || item.truthy("steerFailed") || others;
+                waiting
+            })
+            .collect();
+        then(&View {
+            busy,
+            run,
+            runs,
+            messages: &chat.messages,
+            from: 0,
+            asks,
+            queued,
+            steerable: steerable.filter(|_| busy),
+            intent: intents.as_ref().and_then(|intents| intents.text(&self.chat)),
+            todos: chat.extra.at("todos"),
+        });
+    }
+
+    /// The person's words, sent as a typed message goes: by the busy setting of the device they speak on, else this
+    /// computer's.
+    fn send(&self, text: String, voice_id: String) -> BoxFuture<Result<Sending>> {
+        let sent = self.desk_and_ws().ok_or_else(|| failure("Voice isn't ready yet. Try again in a moment.")).and_then(|(_, ws)| {
+            let mut options = Map::new();
+            options.put("voiceId", voice_id);
+            options.set("author", self.author.clone().map(Value::Object));
+            options.put("delivery", self.delivery.as_deref().unwrap_or("default"));
+            let delivery = self.delivery.clone().unwrap_or_else(|| {
+                let chosen = ws.read().settings().at("chatDisplay").text("busyDelivery").map(str::to_owned);
+                chosen.unwrap_or_else(|| "steer".to_owned())
+            });
+            let sent = ws.engine().submit(&ws, &self.chat, &text, options)?;
+            // Words that wait, or join the turn under way, start nothing that ends.
+            let done = (!sent.queued).then(|| Box::pin(sent.finished()) as BoxFuture<Result<()>>);
+            Ok(Sending { delivery: Some(delivery), done })
+        });
+        Box::pin(async move { sent })
+    }
+
+    fn stop(&self) -> BoxFuture<Result<()>> {
+        let Some((_, ws)) = self.desk_and_ws() else { return Box::pin(async { Ok(()) }) };
+        if let Some(author) = &self.author {
+            let state = ws.read();
+            let sender = Sender { author: Some(author.clone()), ..Sender::default() };
+            let may = state.chat(&self.chat).is_some_and(|chat| ws.people(&state).grants(chat, &sender).can("chats", "control"));
+            if !may {
+                return Box::pin(async { Err(failure("Your team role can't stop it.")) });
+            }
+        }
+        ws.engine().stop(&ws, &self.chat, Map::new())
+    }
+
+    fn tell(&self, text: String, about: Told) -> BoxFuture<bool> {
+        let Some(desk) = self.desk.upgrade() else { return Box::pin(async { false }) };
+        match &self.floor {
+            Some(floor) => {
+                let id = self.session.clone();
+                floor.say(move || Box::pin(async move { about.wanted() && desk.tell_voice(&id, &text, about.run_id.as_deref()).await }))
+            }
+            None => {
+                let told = desk.tell_window(&self.session, &text, about.run_id.as_deref());
+                Box::pin(async move { told })
+            }
         }
     }
-}
 
-enum Outcome {
-    Text(String),
-    Request(Value),
-    Long,
-}
-
-/// What the voice says when the turn for its request is over.
-fn reply_of(ws: &Arc<Workspace>, chat_id: &str, before: usize, run_id: Option<&str>, bot_name: &str) -> String {
-    let state = ws.read();
-    let run = run_id.and_then(|id| state.runs().iter().find(|run| run.chat_id == chat_id && run.id == id));
-    // A turn that failed or stopped says why, not the update it gave on its way.
-    let updates = run.is_none_or(|run| run.status == "Completed");
-    if let Some(said) = state.chat(chat_id).and_then(|chat| latest(chat.messages.since(before).rev(), run_id, updates)) {
-        return cut_for_speech(&speakable(said.words()), SPOKEN_REPLY);
+    fn mine(&self, message: &Message) -> bool {
+        message.extra.at("author").text("memberId") == self.member()
     }
-    // No reply: the run says why, when it knows.
-    let why = run
-        .filter(|run| run.status != "Completed")
-        .and_then(|run| run.detail.as_deref())
-        .filter(|detail| !detail.is_empty())
-        .map(|detail| cut_for_speech(&speakable(detail), 300))
-        .unwrap_or_default();
-    if why.is_empty() { "The bot didn't answer that. Its reply, if any, is in the chat.".to_owned() } else { format!("{bot_name} couldn't finish that: {why}") }
 }
 
 #[cfg(test)]

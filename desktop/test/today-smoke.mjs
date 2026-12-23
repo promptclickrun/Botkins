@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { home, openBot, openPlace, search } from "./welcome-helper.mjs";
-import { openApp, openToday } from "./spaces-helper.mjs";
+import { openApp, openSpaces } from "./spaces-helper.mjs";
 import { createSources } from "./fixtures/sources.mjs";
 import { readPersistedWorkspace, seedApp } from "./starter.mjs";
 
@@ -31,10 +31,11 @@ const watch = (fn) =>
   expect.poll(fn, { timeout: 150000, intervals: [200, 500, 1000] });
 const readDisk = () => readPersistedWorkspace(join(dir, "data"));
 async function pick(command) {
-  await entry().fill("/" + command);
+  // Typed in full, a command closes the list: it is already chosen.
+  await entry().fill("/" + command.slice(0, -1));
   await expect(
     page.getByRole("option", { selected: true }).first(),
-  ).toContainText("/" + command.replace(/^tool:/, ""), { timeout: 45000 });
+  ).toContainText(command.replace(/^tool:/, ""), { timeout: 45000 });
   await entry().press("Tab");
   await expect(entry()).toHaveValue("/" + command + " ");
 }
@@ -68,12 +69,12 @@ try {
   await openBot(page, "Pip");
   await entry().fill("/");
   await page
-    .getByRole("option", { name: /\/today-panel / })
+    .getByRole("option", { name: /^today-panel / })
     .waitFor({ timeout: 45000 });
   await entry().press("Escape");
   assert.equal(await page.getByRole("listbox").count(), 0);
-  // Today's panels are on the Spaces page: none yet, and a way to make one.
-  await openToday(page);
+  // Panels are in a bot's Spaces: none yet, and a way to make one.
+  await openSpaces(page);
   await page.locator(".all-spaces").getByText("No spaces yet", { exact: true }).waitFor();
   await button("New space").waitFor();
   await openPlace(page, "Bots");
@@ -93,16 +94,16 @@ try {
     await app.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     }, path);
-    assert.equal((await page.evaluate(() => window.botkins.addSkillFolder())).kind, kind);
+    assert.equal((await page.evaluate(() => window.botkins.addSkillFolder({ bots: "all" }))).kind, kind);
   }
   assert.deepEqual(
     (await page.evaluate((json) => window.botkins.importMcpServers(json, { bots: "all" }), readFileSync(fixtures.mcp, "utf8"))).added,
     ["botkins-sample"],
   );
-  // A bot's Apps & Skills are on its page: "Capabilities" opens Almanac's page at them.
+  // A bot's Capabilities are a row of Edit bot: "Capabilities" opens Almanac's page at them.
   const almanac = (await snapshot()).bots.find((b) => b.name === "Almanac");
   await page.evaluate((botId) => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Capabilities", botId } })), almanac.id);
-  await page.getByRole("region", { name: "Almanac", exact: true }).getByRole("heading", { name: "Apps & Skills", exact: true }).waitFor();
+  await page.getByRole("region", { name: "Capabilities", exact: true }).getByText("What Almanac can use", { exact: true }).waitFor();
   await button("Inspect capabilities").click();
   await page
     .getByRole("heading", { name: "Available to Almanac" })
@@ -185,7 +186,7 @@ try {
       "Verified separate filesystem skill, plugin skill and MCP tool invocation through slash selections.",
     );
 
-    await openToday(page);
+    await openSpaces(page);
     await button("New space").click();
     const sheet = page.getByRole("dialog", { name: "New space", exact: true });
     // It starts from App; this request says all it needs itself.

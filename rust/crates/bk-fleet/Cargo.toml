@@ -11,10 +11,13 @@ publish.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
 bk-link = { path = "../bk-link" }
 bk-linkclient = { path = "../bk-linkclient" }
 bk-methods = { path = "../bk-methods" }
+bk-state = { path = "../bk-state" }
 bk-team = { path = "../bk-team" }
+bk-voice = { path = "../bk-voice" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hostname = "0.4"
 if-addrs = "0.14"

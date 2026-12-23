@@ -203,13 +203,37 @@ struct Last {
     scan: Arc<Scan>,
     stamp: String,
     until: Instant,
+    /// Every copy was looked at, not only the chosen one.
+    whole: bool,
 }
+
+/// A search under way: its number, the choice it was started for, and its answer.
+type UnderWay = Option<(u64, Option<String>, Pending)>;
 
 #[derive(Default)]
 struct Memory {
     last: Option<Last>,
-    pending: Option<(u64, Option<String>, Pending)>,
+    /// The scan under way.
+    pending: UnderWay,
+    /// The look of `locate` that is under way. It never waits for the scan.
+    locating: UnderWay,
     started: u64,
+}
+
+impl Memory {
+    /// The search under way of one kind: `locate`'s (`first`), or a scan.
+    fn under_way(&mut self, first: bool) -> &mut UnderWay {
+        if first { &mut self.locating } else { &mut self.pending }
+    }
+}
+
+impl Begun {
+    async fn answer(self) -> Result<Arc<Scan>, String> {
+        match self {
+            Self::Kept(scan) => Ok(scan),
+            Self::Running(work) => work.await,
+        }
+    }
 }
 
 struct Inner {
@@ -416,7 +440,10 @@ impl Inner {
         }
     }
 
-    async fn discover(&self, choice: Option<&str>, fresh: bool) -> Result<Scan, String> {
+    /// The copies there are and the one Botkins uses. With `first` and a chosen copy, only that one is
+    /// checked: a turn waits for this, and a stale copy elsewhere can take seconds to not answer.
+    /// Without a choice every copy is checked either way, so that the preferred one wins.
+    async fn discover(&self, choice: Option<&str>, fresh: bool, first: bool) -> Result<Scan, String> {
         let context = &self.options.context;
         let windows = self.windows();
         let search = provider_search("claude", context, fresh).await;
@@ -479,22 +506,28 @@ impl Inner {
                 }
             }
         }
-        // Search roots are bounded. Keep the usual alternatives list short, but don't let a batch of
-        // broken installs hide the first usable command farther down the search path.
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut next = 0;
-        while next < unique.len() {
-            let batch = &unique[next..unique.len().min(next + 12)];
-            let work: Vec<_> = batch.iter().map(|entry| self.inspect(entry, &search)).collect();
-            let done: Vec<Candidate> = stream::iter(work).buffered(3).collect().await;
-            next += batch.len();
-            candidates.extend(done);
-            if candidates.iter().any(|item| item.state == State::Ready) {
-                break;
+        if let Some(choice) = choice.filter(|_| first) {
+            if let Some(entry) = unique.iter().find(|entry| entry.path == choice) {
+                candidates.push(self.inspect(entry, &search).await);
             }
-        }
-        if let Some(fallback) = unique[next.min(unique.len())..].iter().find(|item| Some(item.path.as_str()) == bundled) {
-            candidates.push(self.inspect(fallback, &search).await);
+        } else {
+            // Search roots are bounded. Keep the usual alternatives list short, but don't let a batch of
+            // broken installs hide the first usable command farther down the search path.
+            let mut next = 0;
+            while next < unique.len() {
+                let batch = &unique[next..unique.len().min(next + 12)];
+                let work: Vec<_> = batch.iter().map(|entry| self.inspect(entry, &search)).collect();
+                let done: Vec<Candidate> = stream::iter(work).buffered(3).collect().await;
+                next += batch.len();
+                candidates.extend(done);
+                if candidates.iter().any(|item| item.state == State::Ready) {
+                    break;
+                }
+            }
+            if let Some(fallback) = unique[next.min(unique.len())..].iter().find(|item| Some(item.path.as_str()) == bundled) {
+                candidates.push(self.inspect(fallback, &search).await);
+            }
         }
         let ready: Vec<Candidate> = candidates.iter().filter(|item| item.state == State::Ready).cloned().collect();
         let selected = match choice {
@@ -545,52 +578,53 @@ impl Finder {
     /// and shares one in progress.
     pub async fn scan(&self, fresh: bool) -> Result<Arc<Scan>, String> {
         let choice = self.inner.choice()?;
-        match self.begin(fresh, choice)? {
-            Begun::Kept(scan) => Ok(scan),
-            Begun::Running(work) => work.await,
-        }
+        self.begin(fresh, false, choice)?.answer().await
     }
 
-    /// Takes the last scan if it still holds, joins one in progress, or starts one. No lock is held past this call.
-    fn begin(&self, fresh: bool, choice: Option<String>) -> Result<Begun, String> {
+    /// Takes the last answer if it still holds, joins a search of the same kind, or starts one. No lock is held past
+    /// this call. `first` is `locate`'s look: with a chosen copy it lists only that one, which a scan must not be given.
+    fn begin(&self, fresh: bool, first: bool, choice: Option<String>) -> Result<Begun, String> {
         let mut memory = self.inner.memory.lock().map_err(|_| "The finder stopped.".to_owned())?;
         if !fresh {
-            if let Some(last) = memory
-                .last
-                .as_ref()
-                .filter(|last| last.choice == choice && last.scan.selected.is_some() && last.until > Instant::now() && Inner::stamp(&last.scan) == last.stamp)
+            if let Some(last) =
+                memory.last.as_ref().filter(|last| first || last.whole).filter(|last| {
+                    last.choice == choice && last.scan.selected.is_some() && last.until > Instant::now() && Inner::stamp(&last.scan) == last.stamp
+                })
             {
                 return Ok(Begun::Kept(last.scan.clone()));
             }
-            if let Some((_, _, pending)) = memory.pending.as_ref().filter(|(_, wanted, _)| *wanted == choice) {
+            if let Some((_, _, pending)) = memory.under_way(first).as_ref().filter(|(_, wanted, _)| *wanted == choice) {
                 return Ok(Begun::Running(pending.clone()));
             }
         }
         memory.started += 1;
         let id = memory.started;
         let (inner, wanted) = (self.inner.clone(), choice.clone());
+        let whole = !(first && choice.is_some());
         let work: BoxFuture<'static, Result<Arc<Scan>, String>> = async move {
-            let answer = inner.discover(wanted.as_deref(), fresh).await.map(Arc::new);
+            let answer = inner.discover(wanted.as_deref(), fresh, first).await.map(Arc::new);
             // The answer is kept by the work itself, so it is kept even when every caller has left.
             if let Ok(mut memory) = inner.memory.lock()
-                && memory.pending.as_ref().is_some_and(|(current, _, _)| *current == id)
+                && memory.under_way(first).as_ref().is_some_and(|(current, _, _)| *current == id)
             {
                 if let Ok(scan) = &answer {
-                    memory.last = Some(Last { choice: wanted.clone(), scan: scan.clone(), stamp: Inner::stamp(scan), until: Instant::now() + KEEP });
+                    memory.last = Some(Last { choice: wanted.clone(), scan: scan.clone(), stamp: Inner::stamp(scan), until: Instant::now() + KEEP, whole });
                 }
-                memory.pending = None;
+                *memory.under_way(first) = None;
             }
             answer
         }
         .boxed();
         let shared = work.shared();
-        memory.pending = Some((id, choice, shared.clone()));
+        *memory.under_way(first) = Some((id, choice, shared.clone()));
         Ok(Begun::Running(shared))
     }
 
     /// The path of Claude Code to run, or none when there is none. A copy that is there but unusable is an error with the reason.
+    /// It never waits for a scan under way, and with a chosen copy it starts no other.
     pub async fn locate(&self) -> Result<Option<String>, String> {
-        let scan = self.scan(false).await?;
+        let choice = self.inner.choice()?;
+        let scan = self.begin(false, true, choice)?.answer().await?;
         if scan.selected.is_none() && scan.state != State::Missing {
             return Err(scan.candidates.first().and_then(|item| item.message.clone()).unwrap_or_else(|| NO_FOLDER.to_owned()));
         }
@@ -619,7 +653,7 @@ impl Finder {
         if let Some(path) = path {
             validate_path(path)?;
         }
-        let scan = Arc::new(inner.discover(path, true).await?);
+        let scan = Arc::new(inner.discover(path, true, false).await?);
         if path.is_some() && scan.selected.is_none() {
             return Err(scan.candidates.first().and_then(|item| item.message.clone()).unwrap_or_else(|| "The command could not be used.".to_owned()));
         }
@@ -627,8 +661,11 @@ impl Finder {
         crate::scratch::make_dir(dir, true).map_err(|error| error.to_string())?;
         write_atomic(&dir.join("cli-path.json"), serde_json::json!({ "path": path }).to_string().as_bytes()).map_err(|error| error.to_string())?;
         if let Ok(mut memory) = inner.memory.lock() {
+            // What is still under way was for the choice before this one: its answer is not kept.
             memory.pending = None;
-            memory.last = Some(Last { choice: path.map(str::to_owned), scan: scan.clone(), stamp: Inner::stamp(&scan), until: Instant::now() + KEEP });
+            memory.locating = None;
+            let (choice, stamp) = (path.map(str::to_owned), Inner::stamp(&scan));
+            memory.last = Some(Last { choice, scan: scan.clone(), stamp, until: Instant::now() + KEEP, whole: true });
         }
         Ok(scan)
     }

@@ -13,6 +13,8 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
     ptr::NonNull,
     sync::{
         Arc, Weak,
@@ -29,6 +31,7 @@ use tokio::{runtime::Handle, task::JoinHandle};
 
 use crate::{
     fault::{Done, Fault},
+    hooks::Ready,
     policy::Decision,
     principals::{self, Principals, system_clock},
     service::{Around, ChatAccess, Grant, INBOX_DB, InboxRef, InboxService, Listening, ServiceOptions, Validated, Work, check, mentioned},
@@ -37,6 +40,8 @@ use crate::{
 
 /// How long a lease on a request lasts.
 pub const LEASE_MS: i64 = 900_000;
+/// Where the copies of files that were read ahead are, for as long as they are needed.
+pub(crate) const READ_AHEAD: &str = "external-inbox-files/ready";
 /// The longest text of a reply the Inbox takes, in bytes.
 const REPLY_BYTES: usize = 65_536;
 
@@ -109,6 +114,8 @@ pub struct Delivery {
     timers: Mutex<Timers>,
     closed: AtomicBool,
     recheck_team: Mutex<Option<Value>>,
+    /// Files read for a task that is about to go to an agent, by their path.
+    pub(crate) ready: Mutex<HashMap<PathBuf, Arc<Ready>>>,
     me: Weak<Delivery>,
     turns: Mutex<Option<bk_core::Listening>>,
 }
@@ -139,6 +146,7 @@ impl Delivery {
             timers: Mutex::new(Timers::default()),
             closed: AtomicBool::new(false),
             recheck_team: Mutex::new(None),
+            ready: Mutex::new(HashMap::new()),
             me: me.clone(),
             turns: Mutex::new(None),
         })
@@ -230,6 +238,8 @@ impl Delivery {
         }
         let ws = self.ws.upgrade().ok_or_else(|| Fault::Internal("the workspace is gone".into()))?;
         let identity = self.agents()?;
+        // What a crash left of files that were read ahead.
+        let _ = std::fs::remove_dir_all(ws.dir().join(READ_AHEAD));
         let (names, state) = (self.ws.clone(), self.ws.clone());
         let me = self.me.clone();
         let chat_access: ChatAccess =
@@ -950,5 +960,137 @@ fn apply_answer(ws: &Workspace, ask: &mut Value, event: &Value) {
                 ask.put("intent", js::head(text, 500));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    use bk_core::{Headless, Opening};
+    use bk_state::Bot;
+    use bk_tasks::links::ExternalWork;
+
+    use super::*;
+    use crate::{
+        blobs::slow,
+        contract::MAX_ATTACHMENT_BYTES,
+        principals::{Actor, Caller},
+    };
+
+    /// Nothing here starts a turn.
+    struct Nothing;
+
+    impl Admission for Nothing {
+        fn send(&self, _: &Arc<Workspace>, _: &str, _: &str, _: Map, _: Value) -> Result<Sent> {
+            Ok(Sent::default())
+        }
+    }
+
+    fn grants(files: &str) -> Value {
+        let pip = json!({"mode": "selected", "ids": ["pip"]});
+        json!({"bots": {"view": pip, "send": pip, "receive": pip}, "resources": {"attachments": {"mode": files, "actions": ["read", "write"]}}})
+    }
+
+    struct Scene {
+        ws: Arc<Workspace>,
+        delivery: Arc<Delivery>,
+        agent: String,
+        caller: Caller,
+        dir: tempfile::TempDir,
+    }
+
+    fn scene() -> Scene {
+        let dir = tempfile::tempdir().expect("a folder");
+        let opening = Opening { dir: dir.path().into(), version: "1".into(), host: Arc::new(Headless::default()), scrub: None, closing: Default::default() };
+        let ws = Workspace::open(opening).expect("a workspace");
+        ws.write().bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
+        let delivery = Delivery::new(&ws, Handle::current(), Arc::new(Nothing));
+        let principals = delivery.principals().expect("principals");
+        let (_, code) = principals.create_invitation(&json!({"overrides": grants("all")}), &Actor::owner()).expect("an invitation");
+        let issued = principals.enroll(&json!(code), &json!({"name": "Scout"})).expect("a call").expect("enrolled");
+        let caller = principals.authenticate(Some(&issued.token)).expect("a call").expect("a caller");
+        Scene { ws, delivery, agent: issued.principal_id, caller, dir }
+    }
+
+    impl Scene {
+        /// Starts an upload on a disk that writes nothing until it is told to. Gives what tells it, and the answer.
+        fn slow_upload(&self) -> (mpsc::Sender<()>, mpsc::Receiver<Done<(String, i64)>>) {
+            let (writing, at_the_disk) = mpsc::channel();
+            let (go, wait) = mpsc::channel::<()>();
+            let (writing, wait) = (Mutex::new(writing), Mutex::new(wait));
+            slow::disk(self.dir.path(), move || {
+                writing.lock().send(()).expect("the test");
+                let _ = wait.lock().recv();
+            });
+            let (service, caller) = (self.delivery.service().expect("the inbox"), self.caller.clone());
+            let (done, answer) = mpsc::channel();
+            std::thread::spawn(move || done.send(service.external.upload(&caller, "pip", &vec![7; MAX_ATTACHMENT_BYTES as usize])));
+            at_the_disk.recv_timeout(Duration::from_secs(60)).expect("the upload comes to the disk");
+            (go, answer)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_workspace_goes_on_while_an_agents_file_is_written() {
+        let scene = scene();
+        let (go, answer) = scene.slow_upload();
+        let ws = scene.ws.clone();
+        let (done, others) = mpsc::channel();
+        std::thread::spawn(move || {
+            let began = Instant::now();
+            ws.write().bot_mut("pip").expect("the bot").name = "Pippa".into();
+            let changed = began.elapsed();
+            let reader = std::thread::spawn(move || ws.read().bot("pip").map(|bot| bot.name.clone()));
+            let _ = done.send((changed, reader.join().expect("a read"), began.elapsed()));
+        });
+        let (changed, name, both) = others.recv_timeout(Duration::from_secs(10)).expect("a write and a read go on");
+        assert_eq!(name.as_deref(), Some("Pippa"));
+        assert!(changed < Duration::from_millis(100) && both < Duration::from_millis(200), "{changed:?}, {both:?}");
+        assert!(answer.try_recv().is_err(), "the upload still waits for the disk");
+        go.send(()).expect("the disk");
+        let (_, size) = answer.recv_timeout(Duration::from_secs(60)).expect("an answer").expect("a kept file");
+        assert_eq!(size, MAX_ATTACHMENT_BYTES);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn access_that_ends_while_a_file_is_written_refuses_it() {
+        let scene = scene();
+        let (go, answer) = scene.slow_upload();
+        scene.delivery.principals().expect("principals").set_principal_overrides(&scene.agent, &grants("none"), &Actor::owner()).expect("a change");
+        go.send(()).expect("the disk");
+        let refused = answer.recv_timeout(Duration::from_secs(60)).expect("an answer").expect_err("a refusal");
+        assert_eq!(refused.inbox_code(), Some("FORBIDDEN"), "{refused}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tasks_files_are_read_before_the_state_is_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let scene = scene();
+        let file = scene.dir.path().join("report.txt");
+        std::fs::write(&file, "Totals: 42").expect("a file");
+        let files = [json!({"path": file.to_string_lossy(), "name": "report.txt"})];
+        let board: &dyn ExternalWork = &*scene.delivery;
+        let ready = board.ready_attachments(&files);
+        // From here on nobody can read it any more.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("a locked file");
+        {
+            let state = scene.ws.write();
+            let uploaded = board.upload_attachments(&state, &scene.agent, "pip", &files);
+            assert_eq!(uploaded.len(), 1, "{uploaded:?}");
+            board.send(&state, &scene.agent, "pip", "c1", "ext-task:t1:a", "@Scout Total it", "k1", &uploaded).expect("a request");
+        }
+        drop(ready);
+        assert!(std::fs::read_dir(scene.ws.dir().join(READ_AHEAD)).is_ok_and(|mut left| left.next().is_none()), "the copy is gone again");
+        let service = scene.delivery.service().expect("the inbox");
+        let page = service.external.read(&scene.caller, "pip", &json!({})).expect("the agent's inbox");
+        let event = page.list("events").first().expect("the request").clone();
+        let attachment = event.at("message").list("attachments").first().expect("the file").text("attachmentId").expect("an id").to_owned();
+        let given = service.external.attachment(&scene.caller, "pip", event.text("eventId").expect("an id"), &attachment).expect("the file");
+        assert_eq!((given.name.as_str(), given.bytes.as_slice()), ("report.txt", &b"Totals: 42"[..]));
     }
 }

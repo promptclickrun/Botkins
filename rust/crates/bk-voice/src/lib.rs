@@ -1,6 +1,7 @@
 //! Speech to text, text to speech, live voice calls and dictation.
 
 pub mod bundle;
+pub mod call;
 pub mod catalog;
 pub mod citations;
 pub mod codex;

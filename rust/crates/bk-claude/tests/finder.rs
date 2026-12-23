@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use bk_claude::{
@@ -532,4 +533,128 @@ async fn the_service_is_given_the_program_the_environment_and_its_folders() {
     fake(&other, "claude", "1.0.0", "no flags here");
     let bad = self::finder(context(&home, &other.to_string_lossy())).provider(&data, Arc::new(NoTools), None);
     assert_eq!(bad().await.err().unwrap().message, "This copy does not support the claude features Botkins needs.");
+}
+
+/// A stand-in that notes each time it is asked its version in `<path>.started`, answers after `seconds`, and then
+/// notes `<path>.answered`. A copy that was given up on never gets that far.
+fn slow(file: &Path, seconds: u32, version: &str) -> String {
+    let note = file.display().to_string();
+    executable(
+        file,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo x >> '{note}.started'; /bin/sleep {seconds}; echo x >> '{note}.answered'; \
+             echo '{version} (Claude Code)'; else printf '%s\\n' '{HELP}'; fi\n"
+        ),
+    );
+    note
+}
+
+fn noted(path: &str, what: &str) -> usize {
+    fs::read_to_string(format!("{path}.{what}")).map_or(0, |text| text.lines().count())
+}
+
+async fn until(path: &str, what: &str) {
+    for _ in 0..400 {
+        if noted(path, what) > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{path} never noted {what}");
+}
+
+/// A finder that looks on `path` and keeps the person's choice in `data`.
+fn keeping(home: &Path, path: &Path, data: &Path) -> Finder {
+    let mut options = FinderOptions::host(Some(data.to_path_buf()));
+    options.context = context(home, &path.to_string_lossy());
+    Finder::new(options)
+}
+
+fn chose(data: &Path, path: &str) {
+    fs::create_dir_all(data).unwrap();
+    fs::write(data.join("cli-path.json"), serde_json::json!({ "path": path }).to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn a_chosen_copy_is_checked_alone() {
+    let (root, home) = in_home();
+    let other = slow(&root.path().join("bin/claude"), 4, "2.1.5");
+    let chosen = fake(&root.path().join("mine"), "claude", "2.0.0", HELP);
+    let data = root.path().join("data");
+    chose(&data, chosen.to_str().unwrap());
+    let finder = keeping(&home, &root.path().join("bin"), &data);
+    assert_eq!(finder.locate().await.unwrap().as_deref(), chosen.to_str());
+    assert_eq!(noted(&other, "started"), 0, "a chosen copy starts no other");
+    // Settings still gets every copy, not the one a turn looked at.
+    assert_eq!(finder.scan(false).await.unwrap().candidates.len(), 2);
+}
+
+#[tokio::test]
+async fn a_turn_does_not_wait_for_a_settings_scan() {
+    let (root, home) = in_home();
+    let other = slow(&root.path().join("bin/claude"), 4, "2.1.5");
+    let chosen = fake(&root.path().join("mine"), "claude", "2.0.0", HELP);
+    let data = root.path().join("data");
+    chose(&data, chosen.to_str().unwrap());
+    let finder = keeping(&home, &root.path().join("bin"), &data);
+    let settings = tokio::spawn({
+        let finder = finder.clone();
+        async move { finder.scan(true).await }
+    });
+    until(&other, "started").await;
+    assert_eq!(finder.locate().await.unwrap().as_deref(), chosen.to_str());
+    assert_eq!(noted(&other, "answered"), 0, "the turn waited with Settings");
+    assert_eq!(finder.selected().unwrap().path, chosen.to_string_lossy(), "the copy is known as soon as it is located");
+    let all = settings.await.unwrap().unwrap();
+    assert_eq!(all.selected.as_ref().unwrap().path, chosen.to_string_lossy());
+    assert_eq!(all.candidates.len(), 2, "Settings still lists every copy");
+}
+
+#[tokio::test]
+async fn a_preferred_copy_still_wins_for_a_turn() {
+    let (root, home) = in_home();
+    fake(&root.path().join("bin"), "claude", "2.1.3", HELP);
+    let sdk = slow(&root.path().join("sdk/claude"), 1, "2.1.9");
+    let mut options = FinderOptions::host(None);
+    options.context = context(&home, &root.path().join("bin").to_string_lossy());
+    options.bundled = Some(sdk.clone());
+    options.wanted = Some("2.1.5".to_owned());
+    assert_eq!(Finder::new(options).locate().await.unwrap(), Some(sdk));
+}
+
+#[tokio::test]
+async fn turns_that_ask_together_share_one_look() {
+    let (root, home) = in_home();
+    let broken = root.path().join("mine/claude").display().to_string();
+    executable(Path::new(&broken), &format!("#!/bin/sh\necho x >> '{broken}.started'\nexit 2\n"));
+    let data = root.path().join("data");
+    chose(&data, &broken);
+    let finder = keeping(&home, &root.path().join("bin"), &data);
+    let (one, other) = tokio::join!(finder.locate(), finder.locate());
+    assert_eq!(one.unwrap_err(), "The command failed to start. Check its runtime and rescan.");
+    assert_eq!(other.unwrap_err(), "The command failed to start. Check its runtime and rescan.");
+    assert_eq!(noted(&broken, "started"), 1);
+    // A look that found nothing to run is not kept.
+    finder.locate().await.unwrap_err();
+    assert_eq!(noted(&broken, "started"), 2);
+}
+
+#[tokio::test]
+async fn saving_a_different_copy_drops_the_look_under_way() {
+    let (root, home) = in_home();
+    let before = slow(&root.path().join("mine/before"), 2, "2.1.5");
+    let after = fake(&root.path().join("mine"), "after", "2.1.5", HELP).display().to_string();
+    let data = root.path().join("data");
+    chose(&data, &before);
+    let finder = keeping(&home, &root.path().join("bin"), &data);
+    let turn = tokio::spawn({
+        let finder = finder.clone();
+        async move { finder.locate().await }
+    });
+    until(&before, "started").await;
+    finder.select(Some(&after), async { Ok(()) }).await.unwrap();
+    assert_eq!(finder.locate().await.unwrap().as_deref(), Some(after.as_str()));
+    assert_eq!(noted(&before, "answered"), 0, "the next turn joined the old look");
+    assert_eq!(turn.await.unwrap().unwrap(), Some(before), "the turn that asked has its answer");
+    assert_eq!(finder.selected().unwrap().path, after, "the old answer is not kept");
 }

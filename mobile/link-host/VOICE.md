@@ -170,6 +170,59 @@ A computer with `voice-history-v1` accepts `recordVoiceLine(chatId, voiceId, tex
 
 With `voice-turns-v1`, the phone ties the tool request to the input utterance by ID even when their words differ or the transcript arrives late. The same call accepts a fifth argument for assistant speech, `{ role: "assistant", sessionId, afterVoiceId? }`. The link checks the session, device and chat. A spoken reply streams into one assistant row. When the bot has already written its answer for that turn, its spoken caption uses that answer's row until speech finishes, then the full written answer is shown. Codex records both speakers on the computer. ElevenLabs agents created by Botkins request `agent_chat_response_part` for partials. Existing agents can enable that client event in ElevenLabs. [ElevenLabs client events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events)
 
+## Calls and the bot's work (`voice-call-v1`)
+
+A call can start while the bot works, and goes on while it does. `voice-call.mjs` decides what the voice is told; `contracts/voice-call-v1.json` holds golden cases that every host must pass.
+
+**On the Link.** All of it is additive.
+
+- Capability: `voice-call-v1`.
+- `link.voice.live` takes two more fields. `call: true` says the client runs `bot_status` and `stop_bot` itself; the session's `tools` then list all three. Without it a client gets `ask_bot` alone, as before. `delivery` (`steer`, `queue` or `interrupt`) is the device's busy setting, used only where the computer runs the voice's tools (ChatGPT). Any other value is refused.
+- `recordVoiceLine`'s last argument takes `runId`: the turn whose written reply this voice line reads. The line then captions that reply and isn't a message of its own.
+- The window's `live-voice` event `say` carries `runId` as well.
+- The instructions of every new session say what is under way as the call starts, for old clients too.
+
+**Tools.**
+
+| Tool | Does | Sends |
+| --- | --- | --- |
+| `bot_status` | Answers from the chat: request, done, now, last update, what waits | Nothing |
+| `ask_bot` | Sends the person's words as a typed message | `send` with the busy setting |
+| `stop_bot` | The Stop button, on a clear request to stop the work | `stop` |
+
+`ask_bot` answers a plain status question from the chat, and a plain "stop the work" as `stop_bot`, in English, when the voice picks the wrong tool. A bare "stop" is never taken for it.
+
+**What `ask_bot` answers,** whichever comes first:
+
+1. The reply, when the turn these words started ends.
+2. "Took that in now", when the message has `steeredRunId`.
+3. "Waits its turn", when it is queued and can't be steered (the setting is `queue`, the provider refused it, or the turn is another person's). Words that interrupt are never said to wait.
+4. What the bot needs, when it asks for an approval or an answer.
+5. "Still working", after 45 seconds (OpenAI, Azure) or 12 seconds (Gemini, ElevenLabs, ChatGPT), or 30 seconds in Talk by turns.
+6. That it was stopped or failed, when the turn ended so.
+
+**What the voice is told by itself,** each once per call: the result of a turn that ran when the call began, of these words' own turn when it took longer, of a turn this person typed, and of work such a turn left running; and each approval or question. A turn that ended before the call isn't told. A stopped or silent turn isn't either. The text starts with `[Botkins update]`; a client never writes that down as the person's words, and `ask_bot` refuses to send it.
+
+**Rules.**
+
+- It is said when nobody is speaking. OpenAI and Azure queue it behind the current response; the others wait for quiet (`Floor`).
+- The end of a call never calls `stop`.
+- An unreadable chat (a lost connection) concludes nothing. What ended meanwhile is told when the chat is back.
+- Approvals are answered on screen under the usual rules. A member hears only that the owner's approval is waited for.
+- A member without `chats: control` can't stop a turn, and `interrupt` becomes `queue`.
+
+**What a provider can't do.**
+
+| Voice | Limit | Instead |
+| --- | --- | --- |
+| ChatGPT | The app can't see when its sound ends | The end is estimated from the length of its words |
+| ChatGPT, Gemini, ElevenLabs | The voice may be silent while a tool runs | `ask_bot` hands back after 12 seconds |
+| Gemini, ElevenLabs | No way to queue words behind a response | The app holds them until it is quiet |
+| Talk by turns | No voice model, so no tools | Plain English status and stop phrases work; anything else goes to the bot |
+| ChatGPT from another computer's window | Not offered | Use it on the computer itself, or on the phone |
+
+A bot whose model can't be steered queues the message, and the voice says it waits.
+
 ## A voice of a bot's own (`bot-voice-v1`)
 
 A bot may keep a voice of its own, saved with the bot by the app (`bot.voice`, sent to phones in the `bots` part; `updateBot(id, { voice })` sets it and `voice: null` clears it):

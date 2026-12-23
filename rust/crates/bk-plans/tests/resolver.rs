@@ -6,11 +6,14 @@ use std::{
     collections::BTreeMap,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
+use bk_base::json;
 use bk_plans::{
     cli::{Login, Machine},
-    resolver::{CliOptions, ProviderCli},
+    resolver::{Candidate, CliOptions, Prefer, ProviderCli},
 };
 use tempfile::TempDir;
 
@@ -154,4 +157,177 @@ async fn a_choice_another_process_made_is_followed_without_a_restart() {
     assert_eq!(mine.locate().await.expect("located"), Some(other.clone()), "the new choice is seen at once");
     theirs.select(None, || async { Ok(()) }).await.expect("cleared by the other");
     assert_eq!(mine.locate().await.expect("located"), Some(first));
+}
+
+const HELP: &str = "--print --output-format stream-json";
+
+impl Fixture {
+    /// A stand-in that notes each time it is asked its version in `<path>.started`, answers after `seconds`,
+    /// and then notes `<path>.answered`. A copy that was given up on never gets that far.
+    fn slow(&self, path: &Path, seconds: u32, version: &str) -> String {
+        let note = path.display();
+        self.file(
+            path,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo x >> '{note}.started'; /bin/sleep {seconds}; echo x >> '{note}.answered'; \
+                 echo '{version} (Claude Code)'; else echo '{HELP}'; fi\n"
+            ),
+        )
+    }
+
+    /// Folders in the home, searched in the order given.
+    fn path(&self, names: &[&str]) -> String {
+        names.iter().map(|name| self.home.join(name).display().to_string()).collect::<Vec<_>>().join(":")
+    }
+}
+
+fn noted(path: &str, what: &str) -> usize {
+    std::fs::read_to_string(format!("{path}.{what}")).map_or(0, |text| text.lines().count())
+}
+
+async fn until(path: &str, what: &str) {
+    for _ in 0..400 {
+        if noted(path, what) > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{path} never noted {what}");
+}
+
+/// The copy the resolver holds as the one in use.
+fn held(resolver: &ProviderCli) -> Option<String> {
+    resolver.selected().map(|each| each.path)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_takes_the_first_copy_that_works_without_waiting_for_a_stale_one() {
+    let fixture = Fixture::new();
+    fixture.file(&fixture.home.join("one/claude"), "#!/bin/sh\nexit 2\n");
+    // The second copy answers after the third: the order of the search decides, not who is fastest.
+    let second = fixture.slow(&fixture.home.join("two/claude"), 1, "1.0.0");
+    fixture.cli(&fixture.home.join("three/claude"), "2.0.0", HELP);
+    let stale = fixture.slow(&fixture.home.join("four/claude"), 4, "3.0.0");
+    let path = fixture.path(&["one", "two", "three", "four"]);
+    let resolver = ProviderCli::new(fixture.options("claude", None, "", &[("PATH", &path)]));
+    assert_eq!(resolver.locate().await.expect("located"), Some(second.clone()));
+    assert_eq!(noted(&stale, "answered"), 0, "the turn waited for a stale copy");
+    assert_eq!(held(&resolver), Some(second.clone()), "the copy is known as soon as it is located");
+    let all = resolver.scan(true).await.expect("a scan");
+    assert_eq!(all.selected.as_ref().map(|each| each.path.clone()), Some(second), "a whole scan chooses the same copy");
+    assert_eq!(all.candidates.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_copy_is_checked_alone() {
+    let fixture = Fixture::new();
+    let chosen = fixture.good(&fixture.home.join("private/claude"));
+    let other = fixture.slow(&fixture.bin.join("claude"), 4, "1.0.0");
+    for prefer in [false, true] {
+        let mut options = fixture.options("claude", None, "", &[("BOTKINS_CLAUDE_BINARY", &chosen)]);
+        options.prefer = prefer.then(|| Arc::new(|ready: &[Candidate]| ready.last().cloned()) as Prefer);
+        assert_eq!(ProviderCli::new(options).locate().await.expect("located"), Some(chosen.clone()));
+        assert_eq!(noted(&other, "started"), 0, "a chosen copy starts no other (prefer rule: {prefer})");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_does_not_wait_for_a_settings_scan() {
+    let fixture = Fixture::new();
+    let good = fixture.good(&fixture.home.join("one/claude"));
+    let stale = fixture.slow(&fixture.home.join("two/claude"), 4, "1.0.0");
+    let path = fixture.path(&["one", "two"]);
+    let resolver = ProviderCli::new(fixture.options("claude", None, "", &[("PATH", &path)]));
+    let settings = tokio::spawn({
+        let resolver = resolver.clone();
+        async move { resolver.scan(true).await }
+    });
+    until(&stale, "started").await;
+    assert_eq!(resolver.locate().await.expect("located"), Some(good.clone()));
+    assert_eq!(noted(&stale, "answered"), 0, "the turn waited with Settings");
+    let all = settings.await.expect("joined").expect("a scan");
+    assert_eq!(all.selected.as_ref().map(|each| each.path.clone()), Some(good));
+    assert_eq!(all.candidates.len(), 2, "Settings still lists every copy");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_turn_looked_at_is_not_taken_for_the_whole_list() {
+    let fixture = Fixture::new();
+    let first = fixture.slow(&fixture.home.join("one/claude"), 0, "1.0.0");
+    fixture.good(&fixture.home.join("two/claude"));
+    let path = fixture.path(&["one", "two"]);
+    let resolver = ProviderCli::new(fixture.options("claude", None, "", &[("PATH", &path)]));
+    assert_eq!(resolver.locate().await.expect("located"), Some(first.clone()));
+    assert_eq!(resolver.locate().await.expect("located"), Some(first.clone()));
+    assert_eq!(noted(&first, "started"), 1, "a recent answer is used again");
+    assert_eq!(resolver.scan(false).await.expect("a scan").candidates.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prefer_rule_still_picks_its_copy() {
+    let fixture = Fixture::new();
+    fixture.cli(&fixture.home.join("one/claude"), "1.0.0", HELP);
+    let newer = fixture.slow(&fixture.home.join("two/claude"), 1, "2.0.0");
+    let path = fixture.path(&["one", "two"]);
+    let mut options = fixture.options("claude", None, "", &[("PATH", &path)]);
+    options.prefer = Some(Arc::new(|ready: &[Candidate]| ready.iter().find(|each| each.version == "2.0.0").cloned()));
+    assert_eq!(ProviderCli::new(options).locate().await.expect("located"), Some(newer));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turns_that_ask_together_share_one_look() {
+    let fixture = Fixture::new();
+    let broken = fixture.home.join("private/claude").display().to_string();
+    fixture.file(Path::new(&broken), &format!("#!/bin/sh\necho x >> '{broken}.started'\nexit 2\n"));
+    let resolver = ProviderCli::new(fixture.options("claude", None, "", &[("BOTKINS_CLAUDE_BINARY", &broken)]));
+    let (one, other) = tokio::join!(resolver.locate(), resolver.locate());
+    let one = one.expect_err("broken");
+    assert_eq!(one.message(), "The command failed to start. Check its runtime and rescan.");
+    assert_eq!(other.expect_err("broken").message(), one.message());
+    assert_eq!(noted(&broken, "started"), 1);
+    // A look that found nothing to run is not kept.
+    resolver.locate().await.expect_err("still broken");
+    assert_eq!(noted(&broken, "started"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_a_different_copy_drops_the_look_under_way() {
+    let fixture = Fixture::new();
+    let before = fixture.slow(&fixture.home.join("private/before"), 2, "1.0.0");
+    let after = fixture.good(&fixture.home.join("private/after"));
+    fixture.file(&fixture.home.join("data/cli-path.json"), &json!({ "path": before }).to_string());
+    let resolver = ProviderCli::new(fixture.options("claude", None, "", &[]));
+    let turn = tokio::spawn({
+        let resolver = resolver.clone();
+        async move { resolver.locate().await }
+    });
+    until(&before, "started").await;
+    resolver.select(Some(&after), || async { Ok(()) }).await.expect("selected");
+    assert_eq!(resolver.locate().await.expect("located"), Some(after.clone()));
+    assert_eq!(noted(&before, "answered"), 0, "the next turn joined the old look");
+    assert_eq!(turn.await.expect("joined").expect("located"), Some(before), "the turn that asked has its answer");
+    assert_eq!(held(&resolver), Some(after), "the old answer is not kept");
+}
+
+/// A copy checked ahead of its turn is given up on once an earlier one works. Codex's probe keeps its
+/// program open to talk to it, so it has to be ended then too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_checked_ahead_is_not_left_running() {
+    let fixture = Fixture::new();
+    let works =
+        fixture.file(&fixture.home.join("one/codex"), "#!/bin/sh\nread line\n/bin/sleep 1\necho '{\"id\":1,\"result\":{\"userAgent\":\"codex/1.2.3\"}}'\n");
+    let hangs = fixture.home.join("two/codex").display().to_string();
+    fixture.file(Path::new(&hangs), &format!("#!/bin/sh\necho $$ >> '{hangs}.started'\nexec /bin/sleep 30\n"));
+    let path = fixture.path(&["one", "two"]);
+    let resolver = ProviderCli::new(fixture.options("codex", None, "", &[("PATH", &path)]));
+    assert_eq!(resolver.locate().await.expect("located"), Some(works));
+    let pid = std::fs::read_to_string(format!("{hangs}.started")).expect("it was started").trim().to_owned();
+    let running = || std::process::Command::new("/bin/kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().expect("kill").success();
+    for _ in 0..300 {
+        if !running() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the copy checked ahead is still running");
 }

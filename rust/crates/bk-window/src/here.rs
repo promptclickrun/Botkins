@@ -494,6 +494,7 @@ impl Router {
                 said.item = options.text("item").map(str::to_owned);
                 said.replace = is_true(options.at("replace"));
                 said.started = is_true(options.at("started"));
+                said.run_id = options.text("runId").map(str::to_owned);
                 self.live.transcript(session, arg(args, 1).as_str(), arg(args, 2).as_bool(), &said).await?
             }
             "liveVoiceTool" => Value::String(self.live.tool(session, arg(args, 1).as_str().unwrap_or_default(), &arg(args, 2)).await?),
@@ -578,6 +579,9 @@ mod tests {
         }
         fn capabilities(&self) -> Vec<String> {
             self.setup.hosts.at(&self.id).list("caps").iter().filter_map(|cap| cap.as_str().map(str::to_owned)).collect()
+        }
+        fn member_id(&self) -> Option<String> {
+            None
         }
         fn chat(&self, _chat_id: &str) -> Option<Value> {
             None

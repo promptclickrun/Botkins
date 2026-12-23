@@ -82,8 +82,15 @@ try {
   await page.getByRole("tab", { name: "Chats", exact: true }).click();
   await page.getByRole("tabpanel", { name: "Chats" }).getByRole("button", { name: /Context check/ }).first().click();
   await expect(replies).toHaveCount(2);
-  // The meter opens the details popup with the window's makeup and token use.
-  await page.getByRole("button", { name: /Context window: 38% used/ }).click();
+  // Chat options says how full the window is, and opens the details popup with its makeup and token use.
+  const options = page.locator(".chathead-tools").getByRole("button", { name: "Chat options" });
+  const openContext = async () => {
+    await options.click();
+    const row = page.getByRole("menuitem", { name: "Context window", exact: true });
+    await expect(row).toContainText("38% used");
+    await row.click();
+  };
+  await openContext();
   const popup = page.getByRole("dialog", { name: "Context window details" });
   await popup.waitFor();
   for (const text of ["48.2k / 128k", "System prompt", "9.1k", "Tool definitions", "21.4k", "Conversation", "16.8k", "79.8k free", "This chat", "2 turns", "Time to first token"])
@@ -112,8 +119,8 @@ try {
     }
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
-  await expect(page.locator(".context-open")).toBeFocused();
-  await page.getByRole("button", { name: /^Chat model and thinking/ }).click();
+  await expect(options).toBeFocused();
+  await page.locator(".face-model").click();
   const picker = page.locator(".work-pane");
   await expect(picker.getByRole("listbox", { name: "Model", exact: true })).toBeVisible();
   assert.ok((await picker.boundingBox()).width >= 420);
@@ -123,7 +130,9 @@ try {
   await page.keyboard.press("Escape");
   const input = page.getByRole("combobox", { name: "Message", exact: true });
   await input.fill("Draft line\n".repeat(12));
-  await page.locator(".context-open").click();
+  // One column when the chat is narrow. With no side menu beside it, that is only in a narrow window.
+  await resize(500, 560);
+  await openContext();
   await expect(popup).toBeVisible();
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true, columns: false, fits: true });
   const body = popup.getByRole("region", { name: "Context usage and cost" });
@@ -137,7 +146,7 @@ try {
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true, columns: true });
   await popup.getByRole("button", { name: "Close context details" }).click();
   await openWork(page, "Artifacts");
-  await page.locator(".context-open").click();
+  await openContext();
   await expect.poll(layout).toMatchObject({ inside: true, reachable: true });
   // The workspace's bars take part of the height, so this is as short a chat as 560px gives a page of its own.
   await resize(1440, 680);

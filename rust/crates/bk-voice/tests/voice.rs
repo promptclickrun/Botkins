@@ -405,6 +405,7 @@ async fn codex_live_is_started_and_ended_with_the_helper_and_a_newer_session_for
         bot_name: Some("Pip".into()),
         device_id: Some("phone-1".into()),
         author: Some(json!({"memberId": "m1"})),
+        ..About::default()
     };
     let request = |chat: &str, sdp: Option<&str>| LiveRequest {
         sdp: sdp.map(|sdp| json!(sdp)),

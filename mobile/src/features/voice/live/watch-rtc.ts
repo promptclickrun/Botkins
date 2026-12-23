@@ -2,21 +2,23 @@
 // JavaScript while the iPhone native peer uses the Watch as its custom RTCAudioDevice.
 import type { LiveProvider } from "@/link/types";
 import { MicGate, MIN_TURN_MS, RELEASE_TAIL_MS, WATCH_ECHO_TAIL_MS } from "./input";
-import { OpenAIRealtime, transcription, turnsByHand } from "./openai";
+import { NextResponse, OpenAIRealtime, transcription, turnsByHand } from "./openai";
 import type { Negotiate } from "./webrtc";
-import { LiveBase, type ToolRunner, type WatchRtcLike } from "./types";
+import { LiveBase, type Telling, type ToolRunner, type WatchRtcLike } from "./types";
 
 export class WatchRTCTransport extends LiveBase {
   sessionId: string | null = null;
   private subscriptions: { remove(): void }[] = [];
   private protocol: OpenAIRealtime;
   private muted = false;
+  private open = false;
   private responding = false;
   private sounding = false;
   private manual = false;
   private reopen: ReturnType<typeof setTimeout> | null = null;
   private sending: ReturnType<typeof setTimeout> | null = null;
   private turnMs = 0;
+  private telling = new NextResponse();
 
   constructor(
     private readonly rtc: WatchRtcLike,
@@ -38,7 +40,10 @@ export class WatchRTCTransport extends LiveBase {
       line: (id, who, text, options) => this.line(id, who, text, options),
       tool: (name, args) => this.tool(name, args),
       error: (message) => (this.codex ? this.fail(message) : this.emit("error", message)),
-      responding: (on) => (this.responding = on),
+      responding: (on) => {
+        this.responding = on;
+        if (on) this.telling.begins((runId) => this.reads(runId));
+      },
       playing: (on) => {
         this.sounding = on;
         this.gate.playing(on);
@@ -50,6 +55,14 @@ export class WatchRTCTransport extends LiveBase {
 
   private get codex() {
     return this.provider === "codex";
+  }
+
+  /** A ChatGPT voice is told by its computer, never from here. */
+  override tell(text: string, about: Telling): Promise<boolean> {
+    if (this.ended || this.codex || !this.open || !about.wanted()) return Promise.resolve(false);
+    this.telling.runId = about.runId;
+    this.protocol.say(text);
+    return Promise.resolve(true);
   }
 
   private send(event: Record<string, unknown>) {
@@ -78,6 +91,7 @@ export class WatchRTCTransport extends LiveBase {
       this.rtc.onMessage((message) => this.protocol.handle(message)),
       this.rtc.onState((state) => {
         if (state === "open") {
+          this.open = true;
           this.apply();
           if (!this.codex) {
             const input = {

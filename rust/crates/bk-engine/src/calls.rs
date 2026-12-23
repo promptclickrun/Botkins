@@ -177,8 +177,8 @@ fn answer(registry: &mut Registry, engine: &Arc<TurnEngine>) {
         let member = call.caller.member().map(|member| call.ws.people(&call.ws.read()).author(member));
         let named = call.args.at(4).as_object().filter(|_| call.caller.is_local()).cloned();
         let author = member.or(named);
-        let line =
-            Line { id, text: words, is_final: call.args.at(3).as_bool() == Some(true), author: author.as_ref(), role, after: options.text("afterVoiceId") };
+        let (after, run) = (options.text("afterVoiceId"), options.text("runId"));
+        let line = Line { id, text: words, is_final: call.args.at(3).as_bool() == Some(true), author: author.as_ref(), role, after, run };
         engine.record_voice(&call.ws, &text(call, 0), &line)?;
         Ok(Value::Null)
     });

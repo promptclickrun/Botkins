@@ -1,12 +1,12 @@
 // Isolated Electron smoke for Artifacts and verified chat paths. It creates no user-profile data.
 import assert from "node:assert/strict";
 import { _electron, expect } from "@playwright/test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { crc32, deflateSync } from "node:zlib";
 import { join } from "node:path";
 import { fileDetails } from "../desktop/artifact-files.mjs";
-import { seedApp } from "./starter.mjs";
+import { readPersistedWorkspace, seedApp } from "./starter.mjs";
 import { atHome, home } from "./welcome-helper.mjs";
 import { closeWork, openWork } from "./work-pane-helper.mjs";
 
@@ -41,7 +41,9 @@ try {
   await atHome(first);
   await app.close();
   const workspacePath = join(dir, "data", "workspace.json");
-  const workspace = JSON.parse(readFileSync(workspacePath, "utf8"));
+  // The app keeps the workspace in workspace.db; seed it as a file again, which the next launch takes in.
+  const workspace = readPersistedWorkspace(join(dir, "data"));
+  for (const name of readdirSync(join(dir, "data"))) if (name.startsWith("workspace.db") || name.startsWith("workspace.json.migrated")) rmSync(join(dir, "data", name));
   const bot = workspace.bots[0];
   const chat = { id: "artifact-smoke-chat", botId: bot.id, title: "Artifact smoke", time: Date.now(), established: false, messages: [] };
   workspace.chats.push(chat);
@@ -101,12 +103,13 @@ try {
   // The side pane is hidden until opened.
   await openWork(page, "Artifacts");
   await expect(page.locator(".artifact-list")).toContainText("artifact-preview.txt");
+  const preview = (name) => page.locator(".work-pane").getByRole("region", { name, exact: true });
   const written = page.getByRole("button", { name: /artifact-preview\.txt.*Written/ });
   const sent = page.getByRole("button", { name: /artifact-preview\.txt.*Sent/ });
   await expect(written).toContainText("Written", { timeout: 3000 });
   await expect(sent).toContainText("Sent");
   await written.click();
-  await expect(page.locator(".artifact-text")).toContainText("Artifacts preview fixture");
+  await expect(preview("artifact-preview.txt")).toContainText("Artifacts preview fixture");
   // "Add to a project…" is offered once there is a project, and puts the artifact on that project's list.
   const more = page.locator(".work-pane").getByRole("button", { name: "More for artifact-preview.txt" });
   await more.click();
@@ -156,7 +159,7 @@ try {
   const unindexedLink = page.getByRole("link", { name: unindexed });
   await unindexedLink.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Preview here" }).click();
-  await expect(page.locator(".artifact-text")).toContainText("Unindexed local preview fixture");
+  await expect(preview("unindexed-preview.txt")).toContainText("Unindexed local preview fixture");
   const resolved = await page.evaluate((input) => window.botkins["artifacts.resolve"](input), { chatId: chat.id, paths: [fixture] });
   assert.ok(resolved.items[0], JSON.stringify(resolved));
   const listed = await page.evaluate((id) => window.botkins["artifacts.list"]({ botId: id, kind: "files" }).catch((error) => ({ error: String(error) })), bot.id);
@@ -173,8 +176,8 @@ try {
   const reply = page.locator(`#message-${chat.id}-${mediaIndex}`);
   await reply.scrollIntoViewIfNeeded();
   const pictures = reply.locator(".chat-media-picture img");
-  await expect(pictures).toHaveCount(2); // the one written twice is drawn once
-  await expect.poll(() => pictures.evaluateAll((all) => all.map((img) => img.complete && img.naturalWidth))).toEqual([900, 200]);
+  await expect(pictures).toHaveCount(3); // the one written twice is drawn once
+  await expect.poll(() => pictures.evaluateAll((all) => all.map((img) => img.complete && img.naturalWidth))).toEqual([900, 200, 20]);
   // As wide as the reply up to 420, and at most 480 high.
   const sizes = await pictures.evaluateAll((all) => all.map((img) => { const box = img.getBoundingClientRect(); return [Math.round(box.width), Math.round(box.height)]; }));
   assert.ok(sizes[0][0] <= 420 && sizes[0][0] > 200 && Math.abs(sizes[0][0] / sizes[0][1] - 3) < 0.1, "a wide picture: " + sizes[0]);
@@ -185,16 +188,20 @@ try {
   assert.match(replyText, /The notes:/);
   assert.match(replyText, /The first again:/);
   for (const path of [pictureOne, pictureTwo, fixture]) assert.ok(!replyText.includes("MEDIA:" + path), "no raw line for " + path);
-  // What the computer does not know stays as the text it is: a file of another place (a link, as before), and no file at all.
-  assert.ok(replyText.includes("MEDIA:" + stranger) && replyText.includes("MEDIA:" + join(dir, "never-written.png")), replyText);
-  await expect(reply.getByRole("link", { name: "MEDIA:" + stranger })).toBeVisible();
+  // In the owner's own chat a file on this computer is found by its path, though no bot recorded it (desktop/artifacts.mjs
+  // resolve; test/artifacts.test.mjs has the refusal in a member's chat). A path with no file stays as the text it is.
+  await expect(reply.getByRole("button", { name: "Open not-the-chats.png" })).toBeVisible();
+  assert.ok(!replyText.includes("MEDIA:" + stranger) && replyText.includes("MEDIA:" + join(dir, "never-written.png")), replyText);
   // The heading stays above its picture.
   const order = await reply.evaluate((node) => { const at = (el) => el.getBoundingClientRect().top; const strong = [...node.querySelectorAll("strong")]; const imgs = [...node.querySelectorAll(".chat-media-picture")]; return at(strong[0]) < at(imgs[0]) && at(imgs[0]) < at(strong[1]) && at(strong[1]) < at(imgs[1]); });
   assert.ok(order, "each picture is under its own heading");
   if (process.env.BOTKINS_QA_DIR) await page.screenshot({ path: join(process.env.BOTKINS_QA_DIR, "chat-media.png") });
-  // A click opens the picture in Artifacts.
+  // A click opens the picture in the gallery, among the reply's others.
   await pictures.first().click();
-  await expect(page.locator(".work-pane")).toContainText("01-anatomy.png");
+  const gallery = page.getByRole("dialog", { name: "Media gallery, item 1 of 3: 01-anatomy.png" });
+  await expect(gallery).toBeVisible();
+  await gallery.getByRole("button", { name: "Close gallery" }).click();
+  await expect(gallery).toHaveCount(0);
   // An older reply whose only line is a MEDIA: file is the chip alone.
   await expect(sentMessage.locator(".chat-media-chip")).toHaveText(/artifact-preview\.txt/);
   assert.ok(!(await sentMessage.innerText()).includes("MEDIA:"));

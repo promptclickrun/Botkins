@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use bk_base::{Result, Value};
 use bk_core::{Feature, Registry, Workspace};
-use bk_credentials::{credentials::Credentials, grants::CredentialGrants, recipients::RecipientGrants, saved::SavedCredentials, secret::Secret, vault::Vault};
+use bk_credentials::{grants::CredentialGrants, recipients::RecipientGrants, saved::SavedCredentials, secret::Secret, vault::Vault};
 use bk_state::State;
 use parking_lot::Mutex;
 
@@ -24,7 +24,7 @@ pub struct Options {
     /// The vault every secret of the host is kept in.
     pub vault: Arc<Mutex<Vault>>,
     /// The saved credentials, once the link has made them.
-    pub credentials: Box<dyn Fn() -> Option<Arc<Credentials>> + Send + Sync>,
+    pub credentials: crate::scrub::Saved,
     pub grants: Arc<std::sync::Mutex<CredentialGrants>>,
     pub recipient_grants: Arc<std::sync::Mutex<RecipientGrants>>,
     /// Hides the secrets: made before the workspace is, so the store can use it.
@@ -104,9 +104,10 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, options: Options) -
         }
     }));
     options.scrubbing.with_inputs(inputs.clone());
+    options.scrubbing.with_saved(options.credentials.clone());
     let mut hub = Hub::new(inputs.clone());
     hub.seams = options.seams;
-    hub.credentials = options.credentials;
+    hub.credentials = Box::new(move || (options.credentials)());
     hub.grants = Some(options.grants.clone());
     hub.settings = options.settings;
     hub.allow_local_http = options.allow_local_http;

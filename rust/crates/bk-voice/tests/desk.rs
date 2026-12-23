@@ -12,10 +12,11 @@ use std::{
 };
 
 use bk_base::{Json, JsonMut, Map, Result, Value, json::json};
-use bk_core::{BoxFuture, Engine, Headless, Host, Opening, Sent, Workspace, ai_sharing::AI_OFF_HERE};
+use bk_core::{Begin, BoxFuture, Engine, Headless, Host, Opening, Sent, Turn, Workspace, ai_sharing::AI_OFF_HERE};
 use bk_state::{Bot, Chat, Message, Run};
 use bk_voice::{
-    desk::{Desk, DeskOptions, Shell, Speech, ask_bot, last_reply},
+    call::call_tools,
+    desk::{Desk, DeskOptions, Shell, Speech, ask_bot},
     live::{About, LiveRequest, Preview, PreviewRequest},
     net::{Http, Request, Response, Unreachable},
     voice::{Adapter, CodexAnswer, CodexHelper, CodexLive, Options, Voice},
@@ -48,7 +49,7 @@ struct Engine1 {
 }
 
 impl Engine for Engine1 {
-    fn send(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+    fn submit(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
         let number = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
         let run = format!("run-{number}");
         {
@@ -60,6 +61,8 @@ impl Engine for Engine1 {
             state.chat_mut(chat).expect("a chat").messages.push(message);
             state.add_run(Run { id: run.clone(), chat_id: chat.to_owned(), status: "Working".into(), ..Run::default() });
         }
+        let turn = Turn::new(ws, Begin { chat_id: chat.to_owned(), run_id: run.clone(), bot_id: "b1".into(), ..Begin::default() });
+        ws.active.begin(&mut ws.write(), &turn);
         self.sent.lock().push((text.to_owned(), options));
         let (tell, over) = watch::channel(None);
         self.ends.lock().push(tell);
@@ -117,7 +120,7 @@ fn rig() -> Rig {
 }
 
 fn desk(rig: &Rig, handoff: Duration) -> Arc<Desk> {
-    Desk::new(DeskOptions { voice: rig.voice.clone(), ws: Arc::downgrade(&rig.ws), platform: "darwin", shell: None, notes: None, handoff })
+    Desk::new(DeskOptions { voice: rig.voice.clone(), ws: Arc::downgrade(&rig.ws), platform: "darwin", shell: None, notes: None, handoff: Some(handoff) })
 }
 
 fn assistant(rig: &Rig, run: &str, text: &str, interim: bool) {
@@ -140,30 +143,36 @@ fn finish(rig: &Rig, number: usize, status: &str, detail: Option<&str>, ended: R
         run.status = status.to_owned();
         run.detail = detail.map(str::to_owned);
     }
+    if let Some(turn) = rig.ws.active.get("c1") {
+        rig.ws.active.end(&mut rig.ws.write(), &turn);
+    }
     let _ = rig.engine.ends.lock()[number - 1].send(Some(ended));
 }
 
 #[tokio::test]
-async fn a_live_session_gets_the_bots_name_role_and_the_one_ask_bot_tool() {
+async fn a_live_session_gets_the_bots_name_role_and_its_three_tools() {
     let rig = rig();
     let desk = desk(&rig, Duration::from_secs(5));
     let session = desk.start_live("c1", None).await.unwrap();
     assert_eq!(session.text("kind"), Some("openai-ws"));
     assert_eq!(session.text("provider"), Some("openai"));
-    assert_eq!(session.at("tools"), &json!([ask_bot()]));
+    let mut tools = vec![ask_bot()];
+    tools.extend(call_tools());
+    assert_eq!(session.at("tools"), &Value::Array(tools));
     let id = session.text("id").unwrap();
     assert!(desk.is_own(id));
     assert_eq!(desk.chat_of(id).as_deref(), Some("c1"));
     assert!(desk.has_own_live());
 
-    // What the provider was sent: the instructions with the bot, and the tool.
+    // What the provider was sent: the instructions with the bot and the call's rules, and the tools.
     let sent = rig.http.asked.lock().last().cloned().unwrap();
     let bk_voice::net::Body::Text(body) = sent.body else { panic!("a text body") };
     let body: Value = serde_json::from_str(&body).unwrap();
     let instructions = body.at("session").text("instructions").unwrap().to_owned();
     assert!(instructions.contains("Pip") && instructions.contains("Engineering partner") && instructions.contains("Be brief and direct."), "{instructions}");
-    assert_eq!(body.at("session").at("tools").as_array().unwrap().len(), 1);
-    assert_eq!(body.at("session").at("tools")[0].text("name"), Some("ask_bot"));
+    assert!(instructions.contains("Hanging up doesn't stop it"), "{instructions}");
+    let names: Vec<_> = body.at("session").at("tools").as_array().unwrap().iter().filter_map(|tool| tool.text("name")).collect();
+    assert_eq!(names, ["ask_bot", "bot_status", "stop_bot"]);
     assert!(!format!("{:?}", sent.url).contains("sk-test-desk-key"));
 
     desk.end_live(id).await;
@@ -212,22 +221,25 @@ async fn the_voice_is_told_when_a_tool_is_not_its_own_or_the_request_is_empty_or
 }
 
 #[tokio::test]
-async fn a_turn_that_takes_long_is_not_waited_out_in_silence_and_its_reply_comes_with_the_next_call() {
+async fn a_turn_that_takes_long_is_not_waited_out_in_silence_and_a_question_about_it_starts_no_turn() {
     let rig = rig();
     let desk = desk(&rig, Duration::from_millis(60));
     let id = desk.start_live("c1", None).await.unwrap().text("id").unwrap().to_owned();
     let first = desk.live_tool(&id, "ask_bot", &json!({"request": "Do the long thing"})).await.unwrap();
     assert_eq!(first, "Pip is still working on it. I will tell you when it is done.");
-    // The same request is not sent twice while it is under way.
-    let again = desk.live_tool(&id, "ask_bot", &json!({"request": "Are you done?"})).await.unwrap();
-    assert_eq!(again, "Pip is still working on it. I will tell you when it is done.");
+    // Asking how it goes is answered here, from the chat.
+    let asked = desk.live_tool(&id, "ask_bot", &json!({"request": "Is it done?"})).await.unwrap();
+    assert!(asked.contains("Pip is working on this request: \"Do the long thing\""), "{asked}");
+    let status = desk.live_tool(&id, "bot_status", &json!({})).await.unwrap();
+    assert_eq!(status, asked);
     assert_eq!(rig.engine.sent.lock().len(), 1);
 
-    // It ends; nothing could tell the voice, so the reply comes with its next call.
+    // It ends; nothing could tell the voice, so the reply comes with its next question about it.
     assistant(&rig, "run-1", "All done.", false);
     finish(&rig, 1, "Completed", None, Ok(()));
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(desk.live_tool(&id, "ask_bot", &json!({"request": "Well?"})).await.unwrap(), "All done.");
+    let later = desk.live_tool(&id, "bot_status", &json!({})).await.unwrap();
+    assert!(later.contains("All done."), "{later}");
     assert_eq!(rig.engine.sent.lock().len(), 1);
     desk.close().await;
 }
@@ -246,7 +258,7 @@ async fn a_turn_that_fails_says_why_and_one_that_says_nothing_says_so() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     finish(&rig, 1, "Failed", Some("The provider is out of credit."), Err(bk_base::Error::new("The provider is out of credit.")));
-    assert_eq!(failing.await.unwrap().unwrap(), "Pip couldn't do that: The provider is out of credit.");
+    assert_eq!(failing.await.unwrap().unwrap(), "Pip couldn't finish that: The provider is out of credit.");
 
     let quiet = tokio::spawn({
         let (desk, id) = (desk.clone(), id.clone());
@@ -267,35 +279,28 @@ async fn a_turn_that_fails_says_why_and_one_that_says_nothing_says_so() {
     }
     assistant(&rig, "run-3", "Partial update", true);
     finish(&rig, 3, "Stopped", Some("You stopped it."), Ok(()));
-    assert_eq!(stopped.await.unwrap().unwrap(), "Pip couldn't finish that: You stopped it.");
+    assert_eq!(stopped.await.unwrap().unwrap(), "Pip was stopped before it finished.");
     desk.close().await;
 }
 
-#[test]
-fn the_last_reply_keeps_to_the_request_and_never_takes_the_voices_own_line() {
-    let said = |role: &str, text: &str, run: Option<&str>, interim: bool, voice: bool| {
-        let mut message =
-            Message { role: role.into(), text: Some(text.to_owned()), run_id: run.map(str::to_owned), interim: interim.then_some(true), ..Message::default() };
-        if voice {
-            message.extra.insert("voiceId".to_owned(), json!("v1"));
-        }
-        message
-    };
-    let messages = [
-        said("assistant", "An older answer", Some("run-0"), false, false),
-        said("assistant", "The voice's own words", None, false, true),
-        said("assistant", "Working on it", Some("run-1"), true, false),
-        said("assistant", "The answer", Some("run-1"), false, false),
-        said("assistant", "Another run", Some("run-2"), false, false),
-    ];
-    assert_eq!(last_reply(&messages, Some("run-1"), true).unwrap().words(), "The answer");
-    assert_eq!(last_reply(&messages, Some("run-2"), false).unwrap().words(), "Another run");
-    // Without a run, the voice's own line is never the bot's reply.
-    assert_eq!(last_reply(&messages, None, true).unwrap().words(), "Another run");
-    assert_eq!(last_reply(&messages[..2], None, true).unwrap().words(), "An older answer");
-    // An update that no final message follows is still the reply, unless the turn failed.
-    assert_eq!(last_reply(&messages[2..3], Some("run-1"), true).unwrap().words(), "Working on it");
-    assert!(last_reply(&messages[2..3], Some("run-1"), false).is_none());
+#[tokio::test]
+async fn the_answer_is_the_request_s_own_reply_and_an_update_alone_still_counts() {
+    let rig = rig();
+    let desk = desk(&rig, Duration::from_secs(5));
+    let id = desk.start_live("c1", None).await.unwrap().text("id").unwrap().to_owned();
+    assistant(&rig, "run-0", "An older answer", false);
+    let asked = tokio::spawn({
+        let (desk, id) = (desk.clone(), id.clone());
+        async move { desk.live_tool(&id, "ask_bot", &json!({"request": "one"})).await }
+    });
+    while rig.engine.ends.lock().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Only an update, and no final message follows: it is the reply.
+    assistant(&rig, "run-1", "Working on it", true);
+    finish(&rig, 1, "Completed", None, Ok(()));
+    assert_eq!(asked.await.unwrap().unwrap(), "Working on it");
+    desk.close().await;
 }
 
 #[tokio::test]
@@ -383,7 +388,7 @@ async fn dictation_starts_only_where_this_computer_has_its_own() {
     let rig = rig();
     let shell = Arc::new(Dictation(AtomicUsize::new(0)));
     let with = |platform: &'static str, shell: Option<Arc<dyn Shell>>| {
-        Desk::new(DeskOptions { voice: rig.voice.clone(), ws: Arc::downgrade(&rig.ws), platform, shell, notes: None, handoff: Duration::from_secs(5) })
+        Desk::new(DeskOptions { voice: rig.voice.clone(), ws: Arc::downgrade(&rig.ws), platform, shell, notes: None, handoff: Some(Duration::from_secs(5)) })
     };
     assert_eq!(with("darwin", Some(shell.clone())).start_dictation(), json!({"started": true, "platform": "darwin"}));
     assert_eq!(shell.0.load(Ordering::SeqCst), 1);

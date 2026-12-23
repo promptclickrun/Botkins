@@ -15,6 +15,10 @@ pub struct VoiceTurns {
     prefix: String,
     inputs: HashMap<String, String>,
     outputs: HashMap<String, Option<String>>,
+    /// Outputs that read a turn's written reply, by item.
+    replies: HashMap<String, String>,
+    /// The turn whose reply the voice was just told.
+    telling: Option<String>,
     sequence: u64,
     awaiting_input: VecDeque<String>,
     current: Option<String>,
@@ -27,6 +31,8 @@ pub struct VoiceTurns {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Output {
     pub after_voice_id: Option<String>,
+    /// The turn whose written reply this reads ("voice-call-v1").
+    pub run_id: Option<String>,
 }
 
 impl VoiceTurns {
@@ -35,6 +41,8 @@ impl VoiceTurns {
             prefix: format!("{session_id}:"),
             inputs: HashMap::new(),
             outputs: HashMap::new(),
+            replies: HashMap::new(),
+            telling: None,
             sequence: 0,
             awaiting_input: VecDeque::new(),
             current: None,
@@ -44,6 +52,11 @@ impl VoiceTurns {
         }
     }
 
+    /// The voice was just told the written reply of turn `run_id`: the next thing it says is that reply.
+    pub fn tell(&mut self, run_id: &str) {
+        self.telling = Some(run_id.to_owned());
+    }
+
     /// The id of the person's line that `item` is.
     pub fn input(&mut self, item: &str) -> String {
         if let Some(known) = self.inputs.get(item) {
@@ -51,6 +64,8 @@ impl VoiceTurns {
         }
         let reserved = self.awaiting_input.pop_front();
         let id = reserved.clone().unwrap_or_else(|| format!("{}{item}", self.prefix));
+        // The person spoke first: what the voice says next answers them.
+        self.telling = None;
         self.inputs.insert(item.to_owned(), id.clone());
         if reserved.is_none() {
             self.current = Some(id.clone());
@@ -81,9 +96,13 @@ impl VoiceTurns {
     /// Where an assistant output `item` belongs.
     pub fn output(&mut self, item: &str) -> Output {
         // An old output item may finish after the next user has already started speaking.
-        let current = self.current.clone();
-        let after = self.outputs.entry(item.to_owned()).or_insert(current).clone();
-        Output { after_voice_id: after }
+        if !self.outputs.contains_key(item) {
+            self.outputs.insert(item.to_owned(), self.current.clone());
+            if let Some(told) = self.telling.take().filter(|told| !told.is_empty()) {
+                self.replies.insert(item.to_owned(), told);
+            }
+        }
+        Output { after_voice_id: self.outputs.get(item).cloned().flatten(), run_id: self.replies.get(item).cloned() }
     }
 
     /// `item` is finished.

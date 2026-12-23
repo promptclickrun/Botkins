@@ -9,12 +9,14 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+bk-a2ui = { path = "../bk-a2ui" }
 bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 bk-credentials = { path = "../bk-credentials" }
 bk-learning = { path = "../bk-learning" }
 bk-memory = { path = "../bk-memory" }
 bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
 fancy-regex = "0.14"
 libc = "0.2"
 parking_lot = "0.12"
@@ -30,4 +32,4 @@ url = "2"
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "test-util"] }

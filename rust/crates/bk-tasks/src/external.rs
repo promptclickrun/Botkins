@@ -815,6 +815,21 @@ impl Cx<'_> {
 }
 
 impl Tasks {
+    /// Has the files of a task that goes to an outside agent read before it is started: the start has the state, and nobody
+    /// should wait for a disk meanwhile. Kept until the start is over.
+    pub(crate) fn ready_files(self: &Arc<Self>, ws: &Arc<bk_core::Workspace>, id: &str) -> Option<Box<dyn Send + Sync>> {
+        if !self.links.external.enabled() {
+            return None;
+        }
+        let files = self.with(ws, |cx| {
+            let task = cx.find(id)?;
+            let stage = if cx.owns(&task) { cx.stage_of_task(&task) } else { None };
+            let actor = if stage.is_some() { cx.stage_actor(&task, stage.as_ref()) } else { task_assignee(Some(&task)) };
+            actor.filter(|actor| actor.kind == "external").map(|_| cx.effective_attachments(&task))
+        })?;
+        if files.is_empty() { None } else { self.links.external.ready_attachments(&files) }
+    }
+
     /// Cancels an active external task dispatch and marks the task Blocked.
     pub fn stop_external(self: &Arc<Self>, id: &str, by: &Value, note: &Value) -> Result<Value> {
         let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;

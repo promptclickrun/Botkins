@@ -257,6 +257,15 @@ test("typing a script command runs its script with no model and no session, and 
   assert.equal(ws.chat(chat).messages[0].text, "/hello");
 });
 
+test("a saved login that a script command prints is hidden in the reply", { skip: !unix }, async (t) => {
+  const { ws } = setup(t);
+  ws.secureInputs.credentials = { secretsToHide: () => ({ values: ["made-up-Login-7431"], unread: false }) };
+  save(ws, "show", "echo got made-up-Login-$((7000 + 431))");
+  const chat = ws.createChat("pip");
+  await ws.send(chat, "/show", { allowScript: true });
+  assert.equal(commandMessages(ws, chat)[0].text, "got •••");
+});
+
 test("a script command runs in the chat's project folder when it has one", { skip: !unix }, async (t) => {
   const { ws, dir } = setup(t);
   const folder = join(dir, "repo");

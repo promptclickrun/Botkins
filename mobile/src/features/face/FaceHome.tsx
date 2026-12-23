@@ -142,7 +142,7 @@ export default function FaceHome() {
   const hero = faceColors(lookOf(bots[0]!), colorOf(bots[0]!));
   return (
     <>
-    <StatusInk ink={hero.ink} />
+    <StatusInk menu={menu} ink={hero.ink} />
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
       <View accessibilityRole="list" accessibilityLabel="Your bots" style={{ flex: 1 }}>
         {plan.areas.map((part, at) => (
@@ -167,13 +167,13 @@ export default function FaceHome() {
 /**
  * The bands keep their colors in dark mode, so the clock and battery take the first band's ink. It is
  * the screen's own option, which wins over the app's style on both platforms and ends with the screen.
- * Beside a rail the clock is on the rail, not on a band, and has the app's own style.
+ * Beside a rail, or over the open menu, the clock is not on a band and has the app's own style.
  */
-function StatusInk({ ink }: { ink: string }) {
+function StatusInk({ ink, menu }: { ink: string; menu?: boolean }) {
   const { rail } = useFaceWindow().shape;
   const { dark } = useTheme();
-  const onRail = dark ? "light" : "dark";
-  return <Stack.Screen options={{ statusBarStyle: rail ? onRail : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
+  const plain = dark ? "light" : "dark";
+  return <Stack.Screen options={{ statusBarStyle: rail || menu ? plain : contrast(ink, "#ffffff") > contrast(ink, "#000000") ? "dark" : "light" }} />;
 }
 
 /** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */

@@ -80,6 +80,7 @@ import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/c
 import type { SpaceContent, SpaceNotify, SpaceShareInput, SpaceStart, SpaceSummary } from "./spaces";
 import type { HotMessage } from "./hotState";
 import type { ProtonCalls, ProtonStatusFields } from "./proton-pass";
+import type { SyncedChatDisplay } from "../desktop/link/settings-sync.mjs";
 /** Explicit bot scope for installing a new skill or tool ("install-bots-v1"): "all" (including future bots) or chosen bot IDs. */
 export type InstallBotsScope = "all" | string[];
 /** `hostId`: the computer in use when it was picked; the upload goes there or nowhere (desktop/remote-dialogs.mjs). */
@@ -2297,7 +2298,7 @@ declare global {
         patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "notifications" | "chatDisplay" | "proactive" | "workspacePrune" | "tasksMax" | "tasksPerBot" | "repliesMax" | "quickChat" | "holdDictate">> & {
           notifications?: Partial<Omit<NotificationSettings, "quietHours">> & { quietHours?: Partial<NotificationSettings["quietHours"]> };
           appearance?: Partial<Appearance>;
-          chatDisplay?: Partial<import("../desktop/link/settings-sync.mjs").SyncedChatDisplay>;
+          chatDisplay?: Partial<SyncedChatDisplay>;
           /** null clears the setting: the limit is then the environment's, else the default. */
           tasksMax?: number | null;
           tasksPerBot?: number | null;
@@ -3288,7 +3289,7 @@ declare global {
       beginLiveVoice(chatId: string, options: { provider: string; azureOrigin?: string; selection?: number }): Promise<{ handle: string }>;
       startLiveVoice(chatId: string, options?: { sdp?: string; prepare?: boolean; handle?: string }): Promise<DeskLiveSession>;
       /** Runs a tool the live voice called (ask_bot): resolves with the bot's reply, ready to speak. */
-      liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant" }): Promise<void>;
+      liveVoiceTranscript(sessionId: string, text: string, final: boolean, options?: { item?: string; replace?: boolean; started?: boolean; role?: "user" | "assistant"; runId?: string }): Promise<void>;
       liveVoiceTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<string>;
       endLiveVoice(sessionId: string): Promise<void>;
       /** What a live session in the main process (Codex) heard and said, and when it ended. */
@@ -4604,7 +4605,7 @@ export type Preferences = {
    */
   sidebar?: { order: string[]; /** The places kept off the side menu: tiles on the All page. An older computer sends none. */ hidden?: string[]; collapsed: boolean; picked?: boolean };
   /** Synced chat display preferences across desktop and mobile. */
-  chatDisplay?: import("../desktop/link/settings-sync.mjs").SyncedChatDisplay;
+  chatDisplay?: SyncedChatDisplay;
   /** Synced agent carousel order (bot IDs or canonical `hostId::botId` refs for unified multi-host mode). */
   carouselOrder?: string[];
   /** Saved views of the Usage screen, synced across devices. */
@@ -5575,8 +5576,8 @@ export type DeskLiveSession = LiveSession & { tools: LiveTool[] };
 export type LiveVoiceEvent = { sessionId: string } & (
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { type: "ended"; reason?: string }
-  /** Words to put into the session for the voice to say: the bot's answer to a request that outlasted its tool call. */
-  | { type: "say"; text: string }
+  /** Words to put into the session for the voice to say: a result, or what the bot needs. `runId`: the turn whose written reply they are. */
+  | { type: "say"; text: string; runId?: string }
 );
 
 /** A pattern of friction a bot noted and has not reviewed yet (desktop/hill-climber.mjs). */

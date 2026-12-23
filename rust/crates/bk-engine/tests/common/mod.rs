@@ -177,7 +177,17 @@ pub fn open_with(dir: &Path, harness: &Arc<Scripted>, more: impl FnOnce(&Arc<Wor
 
 /// [`open_with`], with what takes secrets out of text.
 pub fn open_scrubbing(dir: &Path, harness: &Arc<Scripted>, scrub: Option<bk_state::Scrub>, more: impl FnOnce(&Arc<Workspace>, &mut Registry)) -> Host {
-    let opening = Opening { dir: dir.into(), version: "1.0.0".into(), host: Arc::new(Headless::default()), scrub, closing: CancellationToken::new() };
+    open_on(dir, harness, Arc::new(Headless::default()), scrub, more)
+}
+
+fn open_on(
+    dir: &Path,
+    harness: &Arc<Scripted>,
+    window: Arc<dyn bk_core::Host>,
+    scrub: Option<bk_state::Scrub>,
+    more: impl FnOnce(&Arc<Workspace>, &mut Registry),
+) -> Host {
+    let opening = Opening { dir: dir.into(), version: "1.0.0".into(), host: window, scrub, closing: CancellationToken::new() };
     let ws = Workspace::open(opening).unwrap();
     let mut registry = Registry::default();
     let engine = install(&ws, &mut registry, Arc::new(Port(harness.clone())));
@@ -192,7 +202,15 @@ pub fn open_scrubbing(dir: &Path, harness: &Arc<Scripted>, scrub: Option<bk_stat
 
 /// A workspace with two bots, Ada and Bo, and these chats of Ada's.
 pub fn start(dir: &Path, chats: &[&str], script: impl Fn(&str, &str) -> Play + Send + Sync + 'static) -> Host {
-    let host = open(dir, &Scripted::new(script));
+    furnish(open(dir, &Scripted::new(script)), chats)
+}
+
+/// [`start`], on a host with a window of the test's own.
+pub fn start_on(dir: &Path, window: Arc<dyn bk_core::Host>, chats: &[&str], script: impl Fn(&str, &str) -> Play + Send + Sync + 'static) -> Host {
+    furnish(open_on(dir, &Scripted::new(script), window, None, |_, _| {}), chats)
+}
+
+fn furnish(host: Host, chats: &[&str]) -> Host {
     let mut state = host.ws.write();
     *state.settings_mut() = json!({"model": {"provider": "codex", "model": "m"}, "approval": "ask", "chatDisplay": {}});
     for (id, name) in [("ada", "Ada"), ("bo", "Bo")] {

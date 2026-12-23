@@ -15,7 +15,7 @@ use bk_fleet::{
     Device, HostsOptions, PairInput, Pooled, Protect, RemoteHosts, VoiceRules,
     host_call::Answer,
     remote_dialogs::{Dialogs, Printer},
-    remote_live::{LiveBound, Turns},
+    remote_live::LiveBound,
 };
 use bk_linkclient::{http::HttpFetch, keys::Pairing, socket::RelaySettings, wire::Fetch};
 use bk_profile::{Remote, text::HostView};
@@ -245,38 +245,6 @@ pub struct HostPrinter(pub Arc<dyn Host>);
 impl Printer for HostPrinter {
     async fn pdf(&self, html: &str) -> Result<Vec<u8>> {
         self.0.pdf(html.to_owned()).await
-    }
-}
-
-/// The turns of a live call, by the rules of `bk-voice`.
-pub struct VoiceTurns(bk_voice::history::VoiceTurns);
-
-impl VoiceTurns {
-    /// A fresh set of turns for a session.
-    pub fn boxed(session: &str) -> Box<dyn Turns> {
-        Box::new(Self(bk_voice::history::VoiceTurns::new(session)))
-    }
-}
-
-impl Turns for VoiceTurns {
-    fn claim(&mut self) -> String {
-        self.0.claim()
-    }
-
-    fn start(&mut self, item: &str) {
-        self.0.start(item);
-    }
-
-    fn input(&mut self, item: &str) -> String {
-        self.0.input(item)
-    }
-
-    fn output(&mut self, item: &str) -> Option<String> {
-        self.0.output(item).after_voice_id
-    }
-
-    fn finish_output(&mut self, item: &str) {
-        self.0.finish_output(item);
     }
 }
 

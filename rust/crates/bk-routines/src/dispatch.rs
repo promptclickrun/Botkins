@@ -409,6 +409,8 @@ impl Routines {
     /// the chat in between, and a restart finds the run either with its script's turn or with the bot's.
     async fn finish_script(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, chat_id: &str, entry: &Value, follow_up: bool, ran: Ran) {
         let Ran { result, started, api } = ran;
+        // The run's step, the reply and the follow-up's prompt all take the output from here.
+        let result = Finished { output: ws.scrub(&result.output), ..result };
         let run_id = turn.run_id.clone();
         let (stopped, discard) = {
             let state = turn.state();

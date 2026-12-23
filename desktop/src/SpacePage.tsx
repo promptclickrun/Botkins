@@ -92,9 +92,9 @@ export const setPinned = (spaces: SpaceSummary[], id: string, pin: boolean) => a
 export const personOf = (state: State) => memberTeam(state)?.me.memberId ?? "owner";
 
 /** Move up and Move down for a pinned space, in its menu. `send` sends the new order. */
-function moveItems(spaces: SpaceSummary[], id: string, send: (next: ReturnType<typeof arrangeStep>) => void): MenuItem[] {
-  const up = arrangeStep(spaces, id, -1);
-  const down = arrangeStep(spaces, id, 1);
+function moveItems(all: SpaceSummary[], shown: SpaceSummary[], id: string, send: (next: ReturnType<typeof arrangeStep>) => void): MenuItem[] {
+  const up = arrangeStep(all, id, -1, shown);
+  const down = arrangeStep(all, id, 1, shown);
   return [
     { label: "Move up", icon: ArrowUp, disabled: !up, run: () => send(up) },
     { label: "Move down", icon: ArrowDown, disabled: !down, run: () => send(down) },
@@ -125,9 +125,9 @@ export function AllSpaces({ state, bot, startNew, openSpace, openNew, fail }: { 
                 ? [{ label: "Mark as read", icon: MailOpen, run: () => void api["link.spaces.seen"](s.id).catch(fail) }, "separator" as const]
                 : []),
               ...(s.pinned
-                ? [...moveItems(spaces, s.id, (next) => next && void api["link.spaces.arrange"](next).catch(fail)), "separator" as const]
+                ? [...moveItems(state.spaces ?? [], spaces, s.id, (next) => next && void api["link.spaces.arrange"](next).catch(fail)), "separator" as const]
                 : []),
-              { label: s.pinned ? "Unpin" : "Pin", icon: s.pinned ? PinOff : Pin, run: () => void setPinned(spaces, s.id, !s.pinned).catch(fail) },
+              { label: s.pinned ? "Unpin" : "Pin", icon: s.pinned ? PinOff : Pin, run: () => void setPinned(state.spaces ?? [], s.id, !s.pinned).catch(fail) },
             ];
             return (
               <li key={s.id} className="group-row space-item" onContextMenu={(e) => menu.show(e, name, items())}>

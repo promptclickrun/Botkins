@@ -118,6 +118,72 @@ export function namesNextStep(text) {
   return NAMES_STEP.test(said);
 }
 
+// ── Waiting for its own command ─────────────────────────────────────────────────────────────────
+
+// The engine knows that a command is still running and nothing more: a test suite and a dev server
+// look the same to it, and neither the shell call nor the board says which one this is. The reply is
+// where the bot says it, so these rules read the reply. They ask for a named piece of work that ends
+// (JOB). Holding a turn for a server would never end, while missing a wait only ends the turn early.
+
+/** Work that ends by itself, and what comes out of it. */
+const JOB = "\\b(?:suites?|tests?|specs?|shards?|builds?|compil(?:e|ation)|type-?checks?|lint(?:er|ing)?|checks?|runs?|commands?|install(?:s|ation)?|migrations?|benchmarks?|exports?|imports?|downloads?|uploads?|renders?|scans?|backups?|audits?|evals?)\\b";
+/** Only where the reply says it is waiting: "the script is still running" can be one that was left on. */
+const RESULT = "\\b(?:jobs?|scripts?|results?|outputs?|process|task)\\b";
+/** What stays up until somebody stops it, or shows a build that is up. */
+const SERVICE = "\\b(?:servers?|apps?|applications?|site|website|page|previews?|services?|daemons?|watchers?|containers?|tunnels?|proxy|emulators?|simulators?|metro|storybook|localhost|https?|ports?|phone|device|browser|requests?|connections?|clients?|changes|events|input)\\b";
+/** Somebody else who works for the bot. Their result has its own way back. */
+const HELPER = "\\b(?:workers?|sub-?agents?|agents?|teammates?|helpers?|bots?|reviewers?|reviews?|approvals?|you|your)\\b";
+/** Work on another computer: the bot's own only while one of its commands watches it. */
+const REMOTE = /\b(?:ci|github|actions|workflows?|pipelines?|checks|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b/;
+const WATCHES = /\b(?:gh|glab|curl|ssh|sleep)\b/;
+const hasJob = new RegExp(JOB), hasResult = new RegExp(JOB + "|" + RESULT), hasOther = new RegExp(SERVICE + "|" + HELPER);
+/** "server tests" are tests: the word before a job only says which one. */
+const KIND_OF_JOB = new RegExp("(?:" + SERVICE + "|" + HELPER + ")(?:-\\w+)?\\s+(?:(?:and|or|&)\\s+\\w+\\s+)?(" + JOB + ")", "g");
+/** What a phrase is about: "the tests against the dev server" is about the tests. */
+const headOf = (phrase) => phrase.replace(/\s(?:against|using|with|for|from|of|in|on|that|which|so|because|before)\s.*$/, "");
+
+const WAIT_LEAD = "^(?:[^:]{0,60}:\\s*)?" + LEAD + "(?:(?:i'm|i am|we're|just|still|now|only|currently)\\s+)*";
+/** "Waiting on the full suite", "I'll wait for the build to finish". */
+const WAITS_FOR = new RegExp(WAIT_LEAD + "(?:(?:waiting|awaiting)|(?:i'll|i will|i'm going to|i am going to)\\s+(?:(?:just|now)\\s+)?wait)\\s+(?:(?:on|for|until|till)\\s+)?(.+)$");
+/** "The tests are still running", "the build hasn't finished yet". */
+const STILL_GOING = /^(.{1,80}?)(?::|'s|'re|\s+(?:is|are))?\s+(?:all\s+)?(?:still\s+(?:running|going|in progress|building|compiling|installing)|(?:hasn't|haven't|has not|have not)\s+(?:finished|completed|ended))\b(.*)$/;
+/** "It will wake me when it finishes", "I'll report once the suite is done". */
+const SAYS_LATER = /\b(?:i'll|i will|i'm going to|i am going to|wakes? me|resumes? me|notif(?:y|ies) me)\b/;
+const WHEN_DONE = /\b(?:once|when|after|as soon as|until|till)\s+(.{1,60}?)(?:'s|\s+(?:is|are|has|have))?\s+(?:all\s+)?(?:finish(?:es|ed)?|completed?s?|ends?|ended|done|exits?|exited|pass(?:es|ed)?|succeeds?|returns?)\b/;
+const PRONOUN = /^(?:it|that|this|they|them|these|those|everything)\b/;
+const NOT_NOW = /\b(?:if|when|whether|unless|no|none|was|were|had|been)\b/;
+
+/**
+ * Whether a reply says it is waiting for a command the bot left running, anywhere in it: "Waiting on
+ * the full suite; it will wake me when it finishes. Nothing is pushed yet." `commands` are the ones
+ * still running. A server, a helper, a person, or a remote job no command watches is not such a wait.
+ */
+export function awaitsCommand(text, commands = []) {
+  const said = linesOf(String(text ?? "").replace(/```[\s\S]*?(?:```|$)/g, "")).flatMap(sentencesOf).map(normal)
+    .filter((each) => !each.endsWith("?")).map((each) => each.replace(KIND_OF_JOB, "$1"));
+  const watching = commands.some((command) => WATCHES.test(command ?? ""));
+  const here = (phrase) => watching || !REMOTE.test(phrase);
+  const own = (phrase) => !hasOther.test(phrase) && here(phrase);
+  const names = (phrase, job) => {
+    const head = headOf(phrase);
+    return (job.test(head) || (watching && REMOTE.test(head))) && own(head) && here(phrase);
+  };
+  // "It" can be anything the reply spoke of. "I'll let you know" is not about the person.
+  const it = (phrase) => PRONOUN.test(phrase) && said.every((each) => own(each.replace(/\byou\b/g, "")));
+  return said.some((sentence) => {
+    const done = !/\bif\b/.test(sentence) && SAYS_LATER.test(sentence) && WHEN_DONE.exec(sentence)?.[1];
+    if (done && (names(done, hasResult) || it(done))) return true;
+    return sentence.split(/\s*[;,\u2013\u2014]\s*|\s+(?:and|but|so|while)\s+/).some((clause) => {
+      const wait = WAITS_FOR.exec(clause)?.[1];
+      if (wait && (names(wait, hasResult) || it(wait))) return true;
+      const [, subject, rest] = STILL_GOING.exec(clause) ?? [];
+      if (!subject || NOT_NOW.test(subject)) return false;
+      // Where it runs counts too: "still running in the simulator", "still running on CI".
+      return names(subject, hasJob) && own(rest.replace(/\s(?:against|with|using)\s.*$/, "")) && here(clause);
+    });
+  });
+}
+
 // ── The decision ────────────────────────────────────────────────────────────────────────────────
 
 /**

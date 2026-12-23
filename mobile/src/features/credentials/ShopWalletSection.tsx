@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, AppState, Linking, Modal, View } from "react-native";
+import { Alert, AppState, Linking, View } from "react-native";
 import { settingsOnline, settingsTarget, useSettingsAccess } from "@/features/settings/SettingsGate";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Field, Group, Label, Loading, Row, Segmented, Sheet, T } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import type { ShopWalletAction, ShopWalletStatus } from "../../../../desktop/src/shared/shopWallet";
 import { approvalLink, balance, browserInfo, emptyGrant, fields, grantInput, orderDetails, periods, recentStores, shopCapability, shopConsent, stopInfo, type ShopDraft } from "../../../../desktop/src/shared/shopWalletForm";
 

@@ -187,7 +187,7 @@ impl ProviderCliUpdates {
             Some(resolver) => resolver.locate().await?,
             None => None,
         };
-        let selected = resolver.as_ref().and_then(|resolver| resolver.last()).and_then(|scan| scan.selected.clone());
+        let selected = resolver.as_ref().and_then(|resolver| resolver.selected());
         let bundled = info.bundled || selected.as_ref().is_some_and(|selected| Some(&selected.path) == binary.as_ref() && selected.bundled);
         let declared = declared_package(&info);
         let copy = detect_binary_copy(binary.as_deref(), bundled, &declared, &Disk);

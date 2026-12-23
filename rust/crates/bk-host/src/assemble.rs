@@ -186,7 +186,7 @@ pub fn assemble(dir: &Path, setting: Setting) -> Result<Assembly> {
         &mut registry,
         bk_secure::Options {
             vault,
-            credentials: Box::new(move || saved.get().cloned()),
+            credentials: Arc::new(move || saved.get().cloned()),
             grants: Arc::new(std::sync::Mutex::new(grants)),
             recipient_grants: recipients.clone(),
             scrubbing: scrubbing.clone(),

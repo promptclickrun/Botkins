@@ -256,6 +256,13 @@ impl Rpc {
         let _ = self.child.lock().await.start_kill();
     }
 
+    /// Ends the child from where nothing can be waited for.
+    pub fn kill_now(&self) {
+        if let Ok(mut child) = self.child.try_lock() {
+            let _ = child.start_kill();
+        }
+    }
+
     /// Closes the child's input and gives it a moment to end.
     pub async fn close(&self) {
         if self.closed.load(Ordering::SeqCst) {

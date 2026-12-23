@@ -21,6 +21,7 @@ use bk_credentials::{credentials::Credentials, keystore::KeyStore};
 use bk_state::State;
 
 use crate::{
+    call::{call_instructions, call_tools},
     context::{Options as ContextOptions, VoiceContext, WorkspaceHome},
     desk::{Desk, DeskOptions, NotesSource, Said, Shell, Speech, ask_bot},
     live::{About, LiveRequest, Preview, PreviewRequest},
@@ -51,8 +52,9 @@ pub struct Config {
     pub notes: Option<Arc<dyn NotesSource>>,
     /// "darwin", "linux" or "win32".
     pub platform: &'static str,
-    /// How long a tool call waits on the bot before the voice is told the bot is still at work.
-    pub handoff: Duration,
+    /// How long a tool call waits on the bot before the voice is told the bot is still at work. Without it, as long as
+    /// the voice's provider allows.
+    pub handoff: Option<Duration>,
     /// Where a short note goes (never a key or a token).
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
 }
@@ -72,7 +74,7 @@ impl Default for Config {
             } else {
                 "linux"
             },
-            handoff: Duration::from_millis(45_000),
+            handoff: None,
             log: Arc::new(|_| {}),
         }
     }
@@ -365,7 +367,13 @@ impl Voices {
                     &id,
                     text,
                     is_final,
-                    Said { role, item: options.text("item"), replace: options.truthy("replace"), started: options.truthy("started") },
+                    Said {
+                        role,
+                        item: options.text("item"),
+                        replace: options.truthy("replace"),
+                        started: options.truthy("started"),
+                        run_id: options.text("runId"),
+                    },
                 )
                 .await;
                 Ok(Value::Null)
@@ -532,11 +540,22 @@ impl Voices {
 
     /// Sets up a live voice session for a chat with a bot. The voice is told who it speaks for, the
     /// chat so far, what the app knows of the bot and the person, and roughly where the person is when
-    /// the phone sent it (never logged). It is given one tool, `ask_bot`; the phone runs it by sending
-    /// the message to the chat.
+    /// the phone sent it (never logged). It is given `ask_bot`, which the phone runs by sending the
+    /// message to the chat. A client that says `call` ("voice-call-v1") runs `bot_status` and
+    /// `stop_bot` too, and the app runs all three for a ChatGPT voice, whatever the client.
     async fn live_voice(&self, call: &Call) -> Result<Value> {
         let input = call.args.options(0);
         let location = live_context_of(input.at("context"))?;
+        let delivery = match input.as_object().and_then(|fields| fields.get("delivery")) {
+            None => None,
+            Some(named) => Some(
+                named
+                    .as_str()
+                    .filter(|way| ["steer", "queue", "interrupt"].contains(way))
+                    .ok_or_else(|| Error::new("That way of sending isn't known."))?
+                    .to_owned(),
+            ),
+        };
         let chat_id = input.text("chatId").unwrap_or("");
         let bot_id = input.text("botId").unwrap_or("");
         let member_name = {
@@ -558,24 +577,39 @@ impl Voices {
         let (bot, mut instructions) = crate::desk::live_prompt(&call.ws.read(), chat_id, bot_id, &notes, location.as_ref())?;
         instructions.push_str(ASK_BOT_TOOL_SUFFIX);
         let author = call.caller.member().map(|member| json!({"memberId": member, "name": member_name.clone().unwrap_or_default()}));
-        let tool = link_ask_bot();
+        let provider = input.as_object().and_then(|fields| fields.get("provider")).cloned();
+        let over = clean_bot_voice(bot.extra.at("voice")).map(|voice| voice.at("live").clone()).filter(bk_base::json::truthy);
+        let more = input.at("call").as_bool() == Some(true) || self.voice.live_provider(provider.as_ref(), over.as_ref()).as_str() == Some("codex");
+        let mut tools = vec![link_ask_bot()];
+        if more {
+            tools.extend(call_tools());
+        }
+        let tools = Value::Array(tools);
+        // What is under way as the call starts, for old clients too.
+        self.desk.look(chat_id, author.as_ref().and_then(Value::as_object).cloned(), &mut |view| {
+            for paragraph in call_instructions(&bot.name, view, more) {
+                instructions.push_str("\n\n");
+                instructions.push_str(&paragraph);
+            }
+        });
         let request = LiveRequest {
-            provider: input.as_object().and_then(|fields| fields.get("provider")).cloned(),
+            provider,
             sdp: input.as_object().and_then(|fields| fields.get("sdp")).cloned(),
             instructions: Some(json!(instructions)),
-            tools: Some(json!([tool.clone()])),
+            tools: Some(tools.clone()),
             about: Some(About {
                 chat_id: Some(chat_id.to_owned()),
                 bot_id: Some(bot.id.clone()),
                 bot_name: Some(bot.name.clone()),
                 device_id: call.caller.device.as_ref().map(|device| device.id.clone()).filter(|id| !id.is_empty()),
                 author,
+                delivery,
             }),
-            over: clean_bot_voice(bot.extra.at("voice")).map(|voice| voice.at("live").clone()).filter(bk_base::json::truthy),
+            over,
             ..LiveRequest::default()
         };
         let mut session = self.voice.live(request).await?;
-        bk_base::JsonMut::put(&mut session, "tools", json!([tool]));
+        bk_base::JsonMut::put(&mut session, "tools", tools);
         Ok(session)
     }
 }

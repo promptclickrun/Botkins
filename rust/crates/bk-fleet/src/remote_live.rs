@@ -4,9 +4,9 @@
 //! computer. Each call is bound, from its first step to its last, to one computer and one session with
 //! it, one chat and one voice session id:
 //!   - every send goes to that computer only, and stops once the window moved to another one;
-//!   - what `ask_bot` reads is that computer's chat only, as that same client last sent it, and only the
-//!     reply to that request, found by the message's voice id and its run, never by position or by "the
-//!     newest bot text". With no correlated reply there is no answer, and the voice says so;
+//!   - what the voice is told is from that computer's chat only, as that same client last sent it. A reply
+//!     is found by the message's voice id and its run, never by position or by "the newest bot text"
+//!     ([`bk_voice::call`]);
 //!   - a switch, the end of the call or a new call ends it here: its waits, timers and listeners stop,
 //!     the window is told to close its microphone and connection, and the other computer is told to end it.
 //!
@@ -16,25 +16,24 @@
 //! It needs a tokio runtime: timers and the "end it" calls run on it. Build it inside the runtime.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use bk_base::json::{Map, Value};
+use bk_base::json::{Json, JsonMut, Map, Value};
 use bk_base::{Error, Result, js, json};
+use bk_core::BoxFuture;
+use bk_state::Message;
+use bk_voice::call::{CallHost, CallOptions, Sending, Snapshot, Told, VOICE_CALL, View, VoiceCall, ask_wait, asks_of, is_update};
+use bk_voice::history::VoiceTurns;
 use parking_lot::Mutex;
 use tokio::runtime::Handle;
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::sync::Notify;
 
 use crate::live_endpoints::{Offers, check_session, exchange_offer};
 use crate::remote_dialogs::Bound;
 
-/// The one tool the voice has.
+/// How the voice hands work to the bot there.
 pub const ASK_BOT: &str = "ask_bot";
-const MAX_REPLY: usize = 4000;
-const CUT_NOTE: &str = " (The reply was cut here. The rest is in the chat.)";
-const STILL_WORKING: &str = "The bot is still working on it. Tell the person the answer will be in the chat.";
-const LOOK: &str = "The bot needs the person to answer something first. Ask them to look at the chat and answer there, then ask again.";
 /// What a call says when the window moved to another computer.
 pub const SWITCHED: &str = "You switched computers, so the voice call ended.";
 /// What a ChatGPT live voice says here.
@@ -62,7 +61,11 @@ pub trait LiveBound: Bound {
     fn name(&self) -> String;
     /// What the computer can do (`live-endpoint-v1` and the like).
     fn capabilities(&self) -> Vec<String>;
-    /// The chat as the client last sent it: `{ botId, messages, asking, running }`, or none if it is gone.
+    /// Who this window is there, when it is a member's.
+    fn member_id(&self) -> Option<String>;
+    /// The chat as the client last sent it, or none if it is gone: `{ botId, botName, delivery?, work }`.
+    /// `delivery` is how this person's messages go while the bot works, and `work` is what a call reads of
+    /// the chat ([`Snapshot::from_value`], with `requests` as they are in place of `asks`).
     fn chat(&self, chat_id: &str) -> Option<Value>;
     /// Keeps that chat flowing in.
     fn follow(&self, chat_id: &str);
@@ -74,25 +77,11 @@ pub trait LiveBound: Bound {
     fn ai_off(&self) -> bool;
 }
 
-/// The turns of one live session (`link/voice-history.mjs` `VoiceTurns`; `bk_voice::history::VoiceTurns`
-/// is the one to hand in).
-pub trait Turns: Send {
-    /// A fresh voice id for a request the voice makes.
-    fn claim(&mut self) -> String;
-    /// The person began a line.
-    fn start(&mut self, item: &str);
-    /// The id of the person's line `item`.
-    fn input(&mut self, item: &str) -> String;
-    /// The voice's answer `item`: the id of the person's line it follows, if any.
-    fn output(&mut self, item: &str) -> Option<String>;
-    /// The voice's answer `item` is complete.
-    fn finish_output(&mut self, item: &str);
-}
-
 /// Tells the window a call is over: `(sessionId, reason)`.
 pub type Ended = Arc<dyn Fn(&str, &str) + Send + Sync>;
-/// Makes the turns of a session from its id.
-pub type MakeTurns = Arc<dyn Fn(&str) -> Box<dyn Turns> + Send + Sync>;
+/// Gives the window words for the voice to say when nobody speaks: `(sessionId, text, runId)`. False when
+/// there is no window.
+pub type Say = Arc<dyn Fn(&str, &str, Option<&str>) -> bool + Send + Sync>;
 
 /// What live voice stands on.
 pub struct LiveOptions {
@@ -100,29 +89,30 @@ pub struct LiveOptions {
     pub bind: Arc<dyn Fn() -> Arc<dyn LiveBound> + Send + Sync>,
     /// Tells the window to close the call's microphone and connection: `(sessionId, reason)`.
     pub ended: Ended,
+    /// Gives the window words for the voice to say.
+    pub say: Say,
     /// This computer's own way to post a WebRTC offer to the provider.
     pub offers: Arc<dyn Offers>,
-    /// How long `ask_bot` waits for a reply (10 minutes).
-    pub timeout: Duration,
-    /// How long a reply must stay the same before it is said (800 ms).
+    /// How long `ask_bot` waits for a reply before the voice is told the bot is still at work. Without it,
+    /// as long as the voice's provider allows.
+    pub timeout: Option<Duration>,
+    /// How long the end of a turn waits for its reply (800 ms).
     pub settle: Duration,
     /// A new handle.
     pub new_id: Arc<dyn Fn() -> String + Send + Sync>,
-    /// A new set of turns for a session id.
-    pub turns: MakeTurns,
 }
 
 impl LiveOptions {
-    /// The defaults of the JS: 10 minutes, 800 ms, random ids, nobody told.
-    pub fn new(bind: Arc<dyn Fn() -> Arc<dyn LiveBound> + Send + Sync>, offers: Arc<dyn Offers>, turns: MakeTurns) -> Self {
+    /// The defaults of the JS: the provider's own waits, 800 ms, random ids, nobody told.
+    pub fn new(bind: Arc<dyn Fn() -> Arc<dyn LiveBound> + Send + Sync>, offers: Arc<dyn Offers>) -> Self {
         Self {
             bind,
             ended: Arc::new(|_, _| {}),
+            say: Arc::new(|_, _, _| false),
             offers,
-            timeout: Duration::from_secs(10 * 60),
+            timeout: None,
             settle: Duration::from_millis(800),
             new_id: Arc::new(bk_base::uuid),
-            turns,
         }
     }
 }
@@ -158,11 +148,13 @@ pub struct TranscriptOptions {
     pub replace: bool,
     /// The item has just begun.
     pub started: bool,
+    /// The turn whose written reply the voice is now reading.
+    pub run_id: Option<String>,
 }
 
 impl Default for TranscriptOptions {
     fn default() -> Self {
-        Self { role: "user".into(), item: None, replace: false, started: false }
+        Self { role: "user".into(), item: None, replace: false, started: false, run_id: None }
     }
 }
 
@@ -174,10 +166,12 @@ struct Lane {
 
 struct CallState {
     id: Option<String>,
-    turns: Option<Box<dyn Turns>>,
+    turns: Option<VoiceTurns>,
+    /// What follows the bot's work there, once the session is set up.
+    work: Option<Arc<VoiceCall>>,
     lanes: HashMap<String, Lane>,
     done: bool,
-    cleanups: Vec<(u64, Box<dyn FnOnce() + Send>)>,
+    cleanups: Vec<Box<dyn FnOnce() + Send>>,
 }
 
 /// One call, from start to end.
@@ -191,6 +185,16 @@ impl Call {
     fn live(&self) -> bool {
         !self.state.lock().done && self.bound.still()
     }
+}
+
+/// What a start asks the computer for, and how its call is followed.
+struct Asked<'a> {
+    chat_id: &'a str,
+    bot_id: &'a str,
+    name: &'a str,
+    provider: &'a str,
+    azure_origin: Option<&'a str>,
+    sdp: Option<&'a str>,
 }
 
 struct Pending {
@@ -209,7 +213,6 @@ struct Book {
     /// Calls whose handle was claimed by a start that waits for the computer's session. Kept by handle, so an end
     /// or a new begin in that time finds and cancels them (the JS leaves such a call out of every list).
     starting: HashMap<String, Arc<Call>>,
-    ticket: u64,
 }
 
 struct Inner {
@@ -236,18 +239,12 @@ impl Inner {
         }
     }
 
-    fn next_ticket(&self) -> u64 {
-        let mut book = self.book.lock();
-        book.ticket += 1;
-        book.ticket
-    }
-
     /// A call that is not yet watching anything.
     fn new_call(bound: Arc<dyn LiveBound>, chat_id: &str) -> Arc<Call> {
         Arc::new(Call {
             bound,
             chat_id: chat_id.to_owned(),
-            state: Mutex::new(CallState { id: None, turns: None, lanes: HashMap::new(), done: false, cleanups: Vec::new() }),
+            state: Mutex::new(CallState { id: None, turns: None, work: None, lanes: HashMap::new(), done: false, cleanups: Vec::new() }),
         })
     }
 
@@ -262,15 +259,52 @@ impl Inner {
                 inner.close(&watched, Some(AI_OFF_THERE));
             }
         }));
-        let ticket = self.next_ticket();
+        Self::until_end(call, stop);
+    }
+
+    /// Runs `cleanup` when the call ends, or now when it already has.
+    fn until_end(call: &Arc<Call>, cleanup: Box<dyn FnOnce() + Send>) {
         let mut state = call.state.lock();
         if state.done {
-            // Ended while the listener was being put on: nothing is left to stop it later.
+            // Ended while this was being put on: nothing is left to stop it later.
             drop(state);
-            stop();
+            cleanup();
         } else {
-            state.cleanups.push((ticket, stop));
+            state.cleanups.push(cleanup);
         }
+    }
+
+    /// Follows the bot's work there for one call ([`bk_voice::call`]), from what the bound client is sent.
+    fn follow_work(&self, call: &Arc<Call>, name: &str, provider: &str) {
+        let wait = self.options.timeout.unwrap_or_else(|| ask_wait(provider));
+        let holder = Holder { bound: call.bound.clone(), chat_id: call.chat_id.clone(), call: Arc::downgrade(call), say: self.options.say.clone() };
+        let work = VoiceCall::new(Arc::new(holder), CallOptions { settle: self.options.settle, ..CallOptions::new(name, wait) });
+        // Changes come from wherever the client hears them, many at a time while a reply streams: the call looks
+        // once for all of them, in a task of its own.
+        let changed = Arc::new(Notify::new());
+        let stop = call.bound.on_change(Arc::new({
+            let changed = changed.clone();
+            move || changed.notify_one()
+        }));
+        let watching = Arc::downgrade(&work);
+        let looking = self.runtime.spawn(async move {
+            loop {
+                changed.notified().await;
+                let Some(work) = watching.upgrade() else { return };
+                work.changed();
+            }
+        });
+        call.state.lock().work = Some(work.clone());
+        let ended = work.clone();
+        Self::until_end(
+            call,
+            Box::new(move || {
+                stop();
+                looking.abort();
+                ended.end();
+            }),
+        );
+        work.begin();
     }
 
     /// Cancels every call that is starting.
@@ -297,7 +331,7 @@ impl Inner {
             }
             book.starting.retain(|_, held| !Arc::ptr_eq(held, call));
         }
-        for (_, cleanup) in cleanups {
+        for cleanup in cleanups {
             cleanup();
         }
         if let Some(id) = &id {
@@ -342,48 +376,66 @@ impl Drop for Starting {
     }
 }
 
-/// One request waiting for its reply.
-struct Reply {
-    answered: bool,
-    settle: Option<JoinHandle<()>>,
-    limit: Option<JoinHandle<()>>,
-    off_change: Option<Unsub>,
-    tx: Option<oneshot::Sender<String>>,
-    cancel: u64,
+/// What one call does on the other computer.
+struct Holder {
+    bound: Arc<dyn LiveBound>,
+    chat_id: String,
+    call: Weak<Call>,
+    say: Say,
 }
 
-/// The one way out: every wait, timer and listener of this request stops, and it answers once.
-fn finish(call: &Arc<Call>, reply: &Arc<Mutex<Reply>>, text: &str) {
-    let (off, limit, settle, tx, cancel) = {
-        let mut held = reply.lock();
-        if held.answered {
+impl Holder {
+    /// The call, while it goes on.
+    fn live(&self) -> Option<Arc<Call>> {
+        self.call.upgrade().filter(|call| call.live())
+    }
+}
+
+impl CallHost for Holder {
+    fn read(&self, then: &mut dyn FnMut(&View<'_>)) {
+        if self.live().is_none() {
             return;
         }
-        held.answered = true;
-        (held.off_change.take(), held.limit.take(), held.settle.take(), held.tx.take(), held.cancel)
-    };
-    if let Some(off) = off {
-        off();
+        let Some(chat) = self.bound.chat(&self.chat_id) else { return };
+        let work = chat.at("work");
+        if !work.is_object() {
+            return;
+        }
+        let mut snapshot = Snapshot::from_value(work);
+        snapshot.asks = asks_of(work.list("requests"), &self.chat_id, self.bound.member_id().is_some());
+        then(&snapshot.view());
     }
-    if let Some(limit) = limit {
-        limit.abort();
-    }
-    if let Some(settle) = settle {
-        settle.abort();
-    }
-    call.state.lock().cleanups.retain(|(ticket, _)| *ticket != cancel);
-    if let Some(tx) = tx {
-        let _ = tx.send(text.to_owned());
-    }
-}
 
-/// `m.field` of a message that is an object.
-fn field<'a>(message: &'a Value, key: &str) -> Option<&'a Value> {
-    message.get(key)
-}
+    fn send(&self, text: String, voice_id: String) -> BoxFuture<Result<Sending>> {
+        let (bound, chat_id) = (self.bound.clone(), self.chat_id.clone());
+        Box::pin(async move {
+            let delivery = bound.chat(&chat_id).and_then(|chat| chat.text("delivery").map(str::to_owned));
+            let mut options = json!({"voiceId": voice_id});
+            if let Some(delivery) = &delivery {
+                options.put("delivery", delivery.as_str());
+            }
+            bound.call("send", vec![json!(chat_id), json!(text), options]).await?;
+            Ok(Sending { delivery, done: None })
+        })
+    }
 
-fn is_text(message: &Value, key: &str, wanted: &str) -> bool {
-    field(message, key).and_then(Value::as_str) == Some(wanted)
+    fn stop(&self) -> BoxFuture<Result<()>> {
+        let (bound, chat_id) = (self.bound.clone(), self.chat_id.clone());
+        Box::pin(async move {
+            bound.call("stop", vec![json!(chat_id)]).await?;
+            Ok(())
+        })
+    }
+
+    fn tell(&self, text: String, about: Told) -> BoxFuture<bool> {
+        let id = self.live().and_then(|call| call.state.lock().id.clone());
+        let told = id.is_some_and(|id| (self.say)(&id, &text, about.run_id.as_deref()));
+        Box::pin(async move { told })
+    }
+
+    fn mine(&self, message: &Message) -> bool {
+        message.extra.at("author").text("memberId") == self.bound.member_id().as_deref()
+    }
 }
 
 /// `a ?? b` over two optional values.
@@ -410,82 +462,6 @@ impl RemoteLive {
         for call in calls {
             self.inner.close(&call, Some(reason));
         }
-    }
-
-    /// The written reply to the request with `voice_id`: the bot's messages of the run that request
-    /// started (or was steered into), once that run is over. Found by ids in the chat that bound client
-    /// follows; position and page length play no part.
-    async fn reply_to(&self, call: &Arc<Call>, voice_id: String) -> String {
-        let (tx, rx) = oneshot::channel();
-        let cancel = self.inner.next_ticket();
-        let reply = Arc::new(Mutex::new(Reply { answered: false, settle: None, limit: None, off_change: None, tx: Some(tx), cancel }));
-        let settle_for = self.inner.options.settle;
-        let runtime = self.inner.runtime.clone();
-        let look: Listener = {
-            let (call, reply) = (call.clone(), reply.clone());
-            Arc::new(move || {
-                if !call.live() {
-                    return finish(&call, &reply, SWITCHED);
-                }
-                let Some(now) = call.bound.chat(&call.chat_id) else { return };
-                let none = Vec::new();
-                let messages = now.get("messages").and_then(Value::as_array).unwrap_or(&none);
-                let heard = messages.iter().find(|m| is_text(m, "voiceId", &voice_id) && is_text(m, "role", "user"));
-                let Some(run_id) = heard.and_then(|heard| first(heard.get("runId"), heard.get("steeredRunId"))).filter(|id| json::truthy(id)) else { return };
-                if now.get("asking").is_some_and(json::truthy) {
-                    return finish(&call, &reply, LOOK);
-                }
-                if now.get("running").and_then(Value::as_array).is_some_and(|running| running.contains(run_id)) {
-                    return;
-                }
-                let said: Vec<String> = messages
-                    .iter()
-                    .filter(|m| is_text(m, "role", "assistant") && !field(m, "interim").is_some_and(json::truthy) && field(m, "runId") == Some(run_id))
-                    .map(|m| field(m, "text").filter(|text| !text.is_null()).map(js::string).unwrap_or_default())
-                    .filter(|text| !js::trim(text).is_empty())
-                    .map(|text| js::trim(&text).to_owned())
-                    .collect();
-                if said.is_empty() {
-                    return;
-                }
-                let mut held = reply.lock();
-                if let Some(old) = held.settle.take() {
-                    old.abort();
-                }
-                let (call, reply) = (call.clone(), reply.clone());
-                held.settle = Some(runtime.spawn(async move {
-                    tokio::time::sleep(settle_for).await;
-                    if !call.live() {
-                        return finish(&call, &reply, SWITCHED);
-                    }
-                    let text = said.join("\n\n");
-                    let text =
-                        if js::len(&text) <= MAX_REPLY { text } else { format!("{}{CUT_NOTE}", js::trim_end(js::head(&text, MAX_REPLY - js::len(CUT_NOTE)))) };
-                    finish(&call, &reply, &text);
-                }));
-            })
-        };
-        let off = call.bound.on_change(look.clone());
-        let limit = {
-            let (call, reply, timeout) = (call.clone(), reply.clone(), self.inner.options.timeout);
-            self.inner.runtime.spawn(async move {
-                tokio::time::sleep(timeout).await;
-                finish(&call, &reply, STILL_WORKING);
-            })
-        };
-        {
-            let mut held = reply.lock();
-            held.off_change = Some(off);
-            held.limit = Some(limit);
-        }
-        // The call ended (a switch, End, a new call): this request answers with why.
-        let cancelled = {
-            let (call, reply) = (call.clone(), reply.clone());
-            Box::new(move || finish(&call, &reply, SWITCHED)) as Box<dyn FnOnce() + Send>
-        };
-        call.state.lock().cleanups.push((cancel, cancelled));
-        look();
-        rx.await.unwrap_or_else(|_| SWITCHED.to_owned())
     }
 
     /// The window's `beginLiveVoice(chatId, { provider, azureOrigin })`, before it opens the microphone:
@@ -576,8 +552,10 @@ impl RemoteLive {
         if !same_bot || bound.live_provider(&bot_id).as_deref() != Some(provider.as_str()) {
             return Err(Error::new(NOT_SELECTED));
         }
+        let name = now.as_ref().and_then(|now| now.text("botName")).unwrap_or("The bot").to_owned();
         inner.watch(&call);
-        let started = self.begin_session(&call, &bound, chat_id, &bot_id, &provider, azure_origin.as_deref(), options.sdp.as_deref()).await;
+        let asked = Asked { chat_id, bot_id: &bot_id, name: &name, provider: &provider, azure_origin: azure_origin.as_deref(), sdp: options.sdp.as_deref() };
+        let started = self.begin_session(&call, &bound, asked).await;
         match started {
             Ok(answer) => {
                 guard.armed = false;
@@ -590,22 +568,18 @@ impl RemoteLive {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn begin_session(
-        &self,
-        call: &Arc<Call>,
-        bound: &Arc<dyn LiveBound>,
-        chat_id: &str,
-        bot_id: &str,
-        provider: &str,
-        azure_origin: Option<&str>,
-        sdp: Option<&str>,
-    ) -> Result<Value> {
+    async fn begin_session(&self, call: &Arc<Call>, bound: &Arc<dyn LiveBound>, asked: Asked<'_>) -> Result<Value> {
+        let Asked { chat_id, bot_id, name, provider, azure_origin, sdp } = asked;
         let inner = &self.inner;
         bound.follow(chat_id);
         // The offer never goes to the other computer: it asks for a socket session (a short-lived secret), and this
         // computer makes the call with the provider itself.
-        let session = bound.call("link.voice.live", vec![json!({ "chatId": chat_id, "botId": bot_id })]).await?;
+        let mut wanted = json!({ "chatId": chat_id, "botId": bot_id });
+        // A computer that knows a call beside the bot's work gives the voice its tools for that work.
+        if bound.capabilities().iter().any(|known| known == VOICE_CALL) {
+            wanted.put("call", true);
+        }
+        let session = bound.call("link.voice.live", vec![wanted]).await?;
         let session_id = session.get("id").filter(|id| json::truthy(id));
         // A call that ended while the computer was answering (an end, a new begin, a switch) never registers the
         // session, and the session is closed where it was made.
@@ -622,7 +596,7 @@ impl RemoteLive {
         }
         let Some(session_id) = session_id else { return Err(Error::new("Live voice didn't start. Try again.")) };
         let id = js::string(session_id);
-        let turns = (inner.options.turns)(&id);
+        let turns = VoiceTurns::new(&id);
         {
             // The check and the registration are one step against `close`, which takes the same lock first.
             let mut state = call.state.lock();
@@ -644,12 +618,14 @@ impl RemoteLive {
         }
         check_session(&session, webrtc, azure_origin)?;
         let Some(sdp) = sdp.filter(|_| webrtc) else {
+            inner.follow_work(call, name, provider);
             return Ok(session);
         };
         let answered = exchange_offer(&session, sdp, &*inner.options.offers, azure_origin).await?;
         if !call.live() {
             return Err(Error::new(SWITCHED));
         }
+        inner.follow_work(call, name, provider);
         Ok(answered)
     }
 
@@ -660,7 +636,8 @@ impl RemoteLive {
         let call = self.inner.of_session(session_id)?;
         let (Some(text), Some(is_final)) = (text, is_final) else { return Ok(Value::Null) };
         let role = options.role.as_str();
-        if role != "user" && role != "assistant" {
+        // Words the app gave the voice to say are nobody's in the chat, if a provider writes them down as the person's.
+        if (role != "user" && role != "assistant") || (role == "user" && is_update(text)) {
             return Ok(Value::Null);
         }
         let sent = {
@@ -671,6 +648,11 @@ impl RemoteLive {
             let named = item.is_some();
             let key = item.map_or_else(|| lane.number.to_string(), |item| format!("item-{item}"));
             let turns = state.turns.as_mut().ok_or_else(|| Error::new("This voice call has ended."))?;
+            if role == "assistant"
+                && let Some(run) = options.run_id.as_deref().filter(|run| !run.is_empty())
+            {
+                turns.tell(run);
+            }
             if lane.finished.contains(&key) && !(role == "assistant" && is_final && options.replace) {
                 return Ok(Value::Null);
             }
@@ -711,15 +693,18 @@ impl RemoteLive {
                 let line = turns.input(&key);
                 vec![json!(call.chat_id), json!(line), json!(words), json!(is_final)]
             } else {
-                let after = turns.output(&key);
+                let output = turns.output(&key);
                 if is_final {
                     turns.finish_output(&key);
                 }
                 let mut extra = Map::new();
                 extra.insert("role".into(), json!("assistant"));
                 extra.insert("sessionId".into(), json!(id));
-                if let Some(after) = after.filter(|after| !after.is_empty()) {
+                if let Some(after) = output.after_voice_id.filter(|after| !after.is_empty()) {
                     extra.insert("afterVoiceId".into(), Value::String(after));
+                }
+                if let Some(run) = output.run_id.filter(|run| !run.is_empty()) {
+                    extra.insert("runId".into(), Value::String(run));
                 }
                 vec![json!(call.chat_id), json!(format!("{id}:assistant-{key}")), json!(words), json!(is_final), Value::Object(extra)]
             }
@@ -727,28 +712,22 @@ impl RemoteLive {
         call.bound.call("recordVoiceLine", sent).await
     }
 
-    /// The window's `liveVoiceTool`: `ask_bot` sends the request to that chat there and waits for the reply to it.
+    /// The window's `liveVoiceTool`: `ask_bot` sends the person's words to that chat there; `bot_status`
+    /// and `stop_bot` are about the work under way.
     pub async fn tool(&self, session_id: &str, name: &str, args: &Value) -> Result<String> {
         let call = self.inner.of_session(session_id)?;
-        if name != ASK_BOT {
-            return Err(Error::new("The voice asked for a tool it doesn't have."));
-        }
-        let asked = first(args.get("request"), args.get("message"));
-        let request = js::head(js::trim(&text_of(asked)), 32000).to_owned();
-        if request.is_empty() {
-            return Ok("The request was empty.".into());
-        }
-        let voice_id = call.state.lock().turns.as_mut().map(|turns| turns.claim()).unwrap_or_default();
-        let sent = call.bound.call("send", vec![json!(call.chat_id), json!(request), json!({ "voiceId": voice_id, "delivery": "steer" })]).await;
-        if let Err(error) = sent {
-            return Ok(if call.live() {
-                let said = if error.message().is_empty() { "the computer didn't answer." } else { error.message() };
-                format!("The message didn't reach the bot: {said}")
-            } else {
-                SWITCHED.to_owned()
-            });
-        }
-        Ok(self.reply_to(&call, voice_id).await)
+        let work = call.state.lock().work.clone().ok_or_else(|| Error::new("This voice call has ended."))?;
+        let answer = match name {
+            "bot_status" => work.status(),
+            "stop_bot" => work.stop_work().await,
+            ASK_BOT => {
+                let asked = text_of(first(args.get("request"), args.get("message")));
+                let claim = || call.state.lock().turns.as_mut().map(VoiceTurns::claim).unwrap_or_default();
+                work.ask(&asked, claim).await
+            }
+            _ => return Err(Error::new("The voice asked for a tool it doesn't have.")),
+        };
+        Ok(if call.live() { answer } else { SWITCHED.to_owned() })
     }
 
     /// The window's `endLiveVoice`. An empty id ends every call this window started.

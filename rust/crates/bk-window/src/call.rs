@@ -10,7 +10,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use bk_base::{Error, Json, Map, Result, Value, json};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, json};
 use bk_core::{
     Host,
     ai_sharing::{self, AI_OFF_ERROR, carries_to_ai},
@@ -28,7 +28,7 @@ use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    fleet::{HostDialogs, HostPrinter, VoiceTurns},
+    fleet::{HostDialogs, HostPrinter},
     seams::{Fleet, Local},
 };
 
@@ -72,6 +72,9 @@ impl LiveBound for Nobody {
     }
     fn capabilities(&self) -> Vec<String> {
         Vec::new()
+    }
+    fn member_id(&self) -> Option<String> {
+        None
     }
     fn chat(&self, _chat_id: &str) -> Option<Value> {
         None
@@ -162,8 +165,21 @@ impl Router {
                 local.tell("live-voice", json!({ "sessionId": session, "type": "ended", "reason": reason }));
             })
         };
-        let mut live = LiveOptions::new(bind_live, Arc::new(bk_fleet::live_endpoints::HttpOffers::new()?), Arc::new(VoiceTurns::boxed));
+        // Words for the voice of a call to say when nobody speaks: the page holds its connection.
+        let say: bk_fleet::remote_live::Say = {
+            let local = local.clone();
+            Arc::new(move |session, text, run_id| {
+                let mut said = json!({ "sessionId": session, "type": "say", "text": text });
+                if let Some(run) = run_id {
+                    said.put("runId", run);
+                }
+                local.tell("live-voice", said);
+                true
+            })
+        };
+        let mut live = LiveOptions::new(bind_live, Arc::new(bk_fleet::live_endpoints::HttpOffers::new()?));
         live.ended = ended;
+        live.say = say;
         let dialogs = dialog_options(&fleet, &host, None);
         Ok(Arc::new(Self {
             fleet,

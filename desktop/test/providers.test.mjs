@@ -724,7 +724,11 @@ test("sign-in opens GitHub in the browser, waits, and cleans up its session", as
   await copilot.signIn({ open: async (url) => void opened.push(url) });
   assert.deepEqual(opened, ["https://github.com/login/oauth/authorize?client_id=x"]);
   assert.deepEqual(calls.map((c) => c[0]), ["begin", "advance", "advance", "cancel"]);
-  assert.deepEqual(calls[0][1], { kind: "githubDotCom", method: "web" });
+  assert.deepEqual(calls[0][1], { kind: "gitHub", method: "web" });
+  // The runtime refuses a name it doesn't know, and the stand-in above takes any: hold it to the installed SDK's own list.
+  const types = readFileSync(new URL("./generated/rpc.d.ts", import.meta.resolve("@microsoft/copilot-sdk")), "utf8");
+  const kinds = /export type LoginProviderKind =([^;]+);/.exec(types)[1].replace(/\/\*[\s\S]*?\*\//g, "").match(/"[^"]+"/g).map((kind) => JSON.parse(kind));
+  assert.ok(kinds.includes(calls[0][1].kind), "the installed Copilot SDK knows this sign-in: " + kinds.join(", "));
   assert.deepEqual(log.configs.get(log.created[0]).tools.availableTools, [], "the sign-in session has no tools");
   assert.deepEqual(log.disconnected, log.created);
   assert.deepEqual(log.deleted, log.created);
@@ -853,7 +857,7 @@ test("a host with no browser signs in with GitHub's one-time code, and only on G
   const shown = [];
   await copilot.signIn({ device: async (code) => void shown.push(code) });
   assert.deepEqual(shown, [{ userCode: "ABCD-1234", verificationUri: "https://github.com/login/device", expiresIn: 900 }]);
-  assert.deepEqual(calls[0][1], { kind: "githubDotCom", method: "device-code" });
+  assert.deepEqual(calls[0][1], { kind: "gitHub", method: "device-code" });
   assert.deepEqual(calls.map((c) => c[0]), ["begin", "advance", "advance", "cancel"]);
   assert.deepEqual(await copilot.auth(), { connected: true, login: "octo", type: "user", host: undefined });
   // A code to type anywhere but GitHub is never shown, and neither is a page offered in place of a code.

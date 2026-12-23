@@ -1,6 +1,7 @@
 // What the harness has to know before it does anything, on the Rust host with all its processes.
 //
-// With nothing to hide, a bot answers at once. A tool server's key and a plugin's key are hidden from the model, from the saved chat and from a phone: on the first start,
+// With nothing to hide, a bot answers at once. A tool server's key, a plugin's key and a login the person saved are hidden from the
+// model, from the saved chat and from a phone: on the first start,
 // after a restart, and after a crash of the workspace. A provider that is switched off is asked nothing after a start. A
 // message that is taken right after a crash is answered, once.
 //
@@ -14,7 +15,7 @@ import { buildRust, hostFor, startRust } from "./lib.mjs";
 import { startModel } from "./model.mjs";
 
 if (!process.argv.includes("--bin-ready")) buildRust();
-const KEYS = { "a tool server's key": "made-up-hunter2-hunter2", "a plugin's key": "made-up-swordfish-swordfish" };
+const KEYS = { "a tool server's key": "made-up-hunter2-hunter2", "a plugin's key": "made-up-swordfish-swordfish", "a saved login": "made-up-Login-7431!" };
 const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-rs-")));
 const file = join(root, "notes.txt");
 const model = await startModel((text, body) => {
@@ -68,6 +69,7 @@ try {
   const { id } = await h.raw("plugins.addMarketplace", market);
   const { revision } = await h.raw("plugins.preview", "keyed@" + id);
   await h.raw("plugins.install", "keyed@" + id, { revision, bots: "all", config: { API_TOKEN: KEYS["a plugin's key"] } });
+  await host.call("saveSavedCredential", [{ name: "Example", kind: "login", value: KEYS["a saved login"] }]);
   writeFileSync(file, "The door opens with " + Object.values(KEYS).join(" and ") + ".\n");
   await hidden("the first start");
 

@@ -1,15 +1,19 @@
 //! What is hidden from everything that is kept or shown (`desktop/desktop/workspace.mjs`:
 //! `vaultSecrets`, `activeSecrets`, `outputScrubber`, `scrubOutput`).
 //!
-//! Every secret of the vault, the gateway's own secret, the bridges' secrets and the secrets just
-//! used are taken out of a tool's output before it is kept or goes to a model. The secrets of the
-//! vault are read once for each revision of it, not for each text.
+//! Every secret of the vault, the logins the person saved, the gateway's own secret, the bridges'
+//! secrets and the secrets just used are taken out of a tool's output before it is kept or goes to a
+//! model. The secrets of the vault and the saved logins are read once for each revision of them, not
+//! for each text.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
-use bk_base::{Json, Value, js};
+use bk_base::{Json, js};
 use bk_credentials::{
-    credentials::{scrub_text, scrubber_for},
+    credentials::{Credentials, Hidden, scrub_text, scrubber_for, secret_parts},
     secret::Secret,
     vault::Vault,
 };
@@ -18,24 +22,6 @@ use parking_lot::Mutex;
 
 use crate::inputs::SecureInputs;
 
-/// Fields of a saved JSON record that hold a secret on their own.
-const SECRET_FIELDS: [&str; 15] = [
-    "accessToken",
-    "refreshToken",
-    "access_token",
-    "refresh_token",
-    "id_token",
-    "idToken",
-    "clientSecret",
-    "client_secret",
-    "private_key",
-    "privateKey",
-    "apiKey",
-    "api_key",
-    "token",
-    "password",
-    "secret",
-];
 const MIN_LEN: usize = 6;
 
 /// A scrubber for a batch of texts, with the key of the set of secrets it hides.
@@ -51,6 +37,16 @@ impl OutputScrubber {
 }
 
 type Held = (u64, Arc<Vec<Secret>>);
+/// The saved credentials, once the link has made them.
+pub type Saved = Arc<dyn Fn() -> Option<Arc<Credentials>> + Send + Sync>;
+
+/// What every active secret was put together from, and what came of it.
+struct Active {
+    vault: Arc<Vec<Secret>>,
+    saved: Option<Arc<Hidden>>,
+    extras: Vec<String>,
+    all: Arc<Vec<Secret>>,
+}
 
 /// The secrets the host holds, and what hides them.
 pub struct Scrubbing {
@@ -58,7 +54,11 @@ pub struct Scrubbing {
     /// The gateway's secret and the bridges' secrets.
     extras: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     inputs: OnceLock<Arc<SecureInputs>>,
+    saved: OnceLock<Saved>,
+    /// It was said in the log that some saved logins can't be read.
+    unread: AtomicBool,
     vault_cache: Mutex<Option<Held>>,
+    active: Mutex<Option<Active>>,
 }
 
 fn add(out: &mut Vec<Secret>, value: &str) {
@@ -67,21 +67,38 @@ fn add(out: &mut Vec<Secret>, value: &str) {
     }
 }
 
-/// The token of `Bearer <token>`, case-insensitively (`/^Bearer\s+(\S+)$/i`).
-fn bearer_token(value: &str) -> Option<&str> {
-    let (word, tail) = js::trim(value).split_once(js::is_space)?;
-    let token = js::trim_start(tail);
-    (word.eq_ignore_ascii_case("bearer") && !token.is_empty() && !token.chars().any(js::is_space)).then_some(token)
-}
-
 impl Scrubbing {
     pub fn new(vault: Arc<Mutex<Vault>>, extras: Box<dyn Fn() -> Vec<String> + Send + Sync>) -> Arc<Self> {
-        Arc::new(Self { vault, extras, inputs: OnceLock::new(), vault_cache: Mutex::new(None) })
+        Arc::new(Self {
+            vault,
+            extras,
+            inputs: OnceLock::new(),
+            saved: OnceLock::new(),
+            unread: AtomicBool::new(false),
+            vault_cache: Mutex::new(None),
+            active: Mutex::new(None),
+        })
     }
 
     /// Lets what was just used be hidden as well. Once, when the host starts.
     pub fn with_inputs(&self, inputs: Arc<SecureInputs>) {
         let _ = self.inputs.set(inputs);
+    }
+
+    /// Lets the logins the person saved be hidden as well. Once, when the host starts.
+    pub fn with_saved(&self, saved: Saved) {
+        let _ = self.saved.set(saved);
+    }
+
+    /// The saved logins to hide: the person's own store, beside the vault. What can't be read is left out and said once in the
+    /// log. It never holds up or fails a turn.
+    fn saved_logins(&self) -> Option<Arc<Hidden>> {
+        let hidden = self.saved.get().and_then(|saved| saved()).map(|credentials| credentials.secrets_to_hide());
+        let unread = hidden.as_ref().is_some_and(|hidden| hidden.unread);
+        if !self.unread.swap(unread, Ordering::Relaxed) && unread {
+            tracing::warn!("Some saved logins can't be read right now, so tool output that shows one can't have it hidden.");
+        }
+        hidden
     }
 
     /// Every secret of the vault: whole, the token of a `Bearer` value, and each secret field of a
@@ -101,24 +118,8 @@ impl Scrubbing {
         let mut out: Vec<Secret> = Vec::new();
         for entry in vault.list() {
             let Some(value) = entry.text("id").and_then(|id| vault.get(id)) else { continue };
-            let text = value.expose();
-            add(&mut out, text);
-            if let Some(token) = bearer_token(text) {
-                add(&mut out, token);
-            }
-            if text.starts_with('{')
-                && let Ok(parsed) = serde_json::from_str::<Value>(text)
-            {
-                for field in SECRET_FIELDS {
-                    if let Some(found) = parsed.at(field).as_str() {
-                        add(&mut out, found);
-                    }
-                }
-                for field in ["clientSecret", "client_secret"] {
-                    if let Some(found) = parsed.at("registration").at(field).as_str() {
-                        add(&mut out, found);
-                    }
-                }
+            for part in secret_parts(value.expose()) {
+                add(&mut out, part.expose());
             }
         }
         let values = Arc::new(out);
@@ -126,13 +127,27 @@ impl Scrubbing {
         values
     }
 
-    /// The vault's secrets, the gateway's secret and the bridges' secrets.
-    pub fn active_secrets(&self) -> Vec<Secret> {
-        let mut out: Vec<Secret> = self.vault_secrets().iter().cloned().collect();
-        for extra in (self.extras)() {
-            add(&mut out, &extra);
+    /// The vault's secrets, the saved logins, the gateway's secret and the bridges' secrets. The same list until one of them changes.
+    pub fn active_secrets(&self) -> Arc<Vec<Secret>> {
+        let (vault, saved, extras) = (self.vault_secrets(), self.saved_logins(), (self.extras)());
+        let mut active = self.active.lock();
+        if let Some(held) = &*active
+            && Arc::ptr_eq(&held.vault, &vault)
+            && held.saved.as_ref().map(Arc::as_ptr) == saved.as_ref().map(Arc::as_ptr)
+            && held.extras == extras
+        {
+            return held.all.clone();
         }
-        out
+        let mut out = Vec::clone(&vault);
+        for value in saved.iter().flat_map(|saved| &saved.values) {
+            add(&mut out, value.expose());
+        }
+        for extra in &extras {
+            add(&mut out, extra);
+        }
+        let all = Arc::new(out);
+        *active = Some(Active { vault, saved, extras, all: all.clone() });
+        all
     }
 
     /// The text with every active secret and every recently used one taken out.

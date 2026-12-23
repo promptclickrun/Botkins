@@ -28,6 +28,7 @@ export function remoteWindow({ remote, host, local }) {
       host.window.peerToPeer(false);
       host.window.send?.("live-voice", { sessionId, type: "ended", reason });
     },
+    say: (sessionId, text, { runId } = {}) => host.window.send?.("live-voice", { sessionId, type: "say", text, ...(runId && { runId }) }),
     fetch: host.fetch ?? globalThis.fetch,
   });
   const dialogs = remoteDialogs({ bind: () => remote.bind(), dialogs: host.dialogs, documents: () => host.paths.documents(), pdf: (html) => host.pdf(html) });

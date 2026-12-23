@@ -543,7 +543,7 @@ function WikiView({ page, wikiHere, creating, writable, create, handlers, add }:
                   title={wiki.title}
                   subtitle={[wiki.summary, wiki.updatedAt ? "Updated " + dateFormat.format(wiki.updatedAt) : ""].filter(Boolean).join(" · ")}
                   subtitleLines={2}
-                  trailing={<Button title="Edit" variant="ghost" size="sm" accessibilityLabel={"Edit " + wiki.title} onPress={() => editPage(wiki.path)} />}
+                  action={<Button title="Edit" variant="ghost" size="sm" accessibilityLabel={"Edit " + wiki.title} onPress={() => editPage(wiki.path)} />}
                   onPress={() => openPage(wiki.path)}
                 />
               </HoldMenu>

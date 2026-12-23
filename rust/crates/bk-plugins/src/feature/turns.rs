@@ -475,7 +475,7 @@ async fn run_script_command(ws: &Arc<Workspace>, turn: &Arc<Turn>, bot: &str, co
         return Ok(());
     }
     turn.change_run(&mut ws.write(), |run| run.extra.put("script", json!({"exitCode": result.at("exitCode")})));
-    let reply = js::head(&script_reply(name, &result), REPLY_LIMIT).to_owned();
+    let reply = js::head(&ws.scrub(&script_reply(name, &result)), REPLY_LIMIT).to_owned();
     if !scheduled {
         say(ws, turn, message("command", reply, &turn.run_id, true));
         return Ok(());
