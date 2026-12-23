@@ -70,7 +70,7 @@ export default function Capabilities() {
       )}
       {(!q || shownApps.length > 0) && (
         <View>
-          <Label>Apps</Label>
+          <Label>MCP servers</Label>
           <Group>
             {shownApps.map((server) => (
               <Row
@@ -82,7 +82,7 @@ export default function Capabilities() {
                 onToggle={(on) => void attempt(api.setBotIntegrations(bot.id, { mcpOff: toggle(bot.mcpOff, server.id, on) }))}
               />
             ))}
-            {!apps.length && (servers.length ? <Row title="No apps are on in Settings" chevron onPress={() => router.push("/tools")} /> : <Row leading={<IconTile icon={Plus} />} title="Add an app" tone="accent" chevron onPress={() => router.push("/tools")} />)}
+            {!apps.length && (servers.length ? <Row title="No MCP servers are on in Settings" chevron onPress={() => router.push("/tools")} /> : <Row leading={<IconTile icon={Plus} />} title="Add a server" tone="accent" chevron onPress={() => router.push("/tools")} />)}
           </Group>
         </View>
       )}

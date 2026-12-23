@@ -65,12 +65,13 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   const [shareOverride, setShareOverride] = useState<"default" | "on" | "off">(bot.continuityShare ?? "default");
   const dialogs = useAsk();
 
-  const loadCurrent = useCallback(async () => {
+  /** `shown` is the text on screen when a view opens: words typed while it reads again stay. */
+  const loadCurrent = useCallback(async (shown?: string) => {
     setError("");
     try {
       const value = await api.botMemory(bot.id);
       setSaved(value);
-      setText(value);
+      setText((now) => (shown !== undefined && now !== shown ? now : value));
     } catch (e) {
       setError(errorText(e));
     }
@@ -258,7 +259,7 @@ export default function BotMemory({ bot, state }: { bot: Bot; state?: State }) {
   const show = (next: typeof tab) => {
     setNote("");
     setTab(next);
-    if (next === "current" && !dirty) void loadCurrent();
+    if (next === "current" && !dirty) void loadCurrent(text);
   };
   const views = [["current", "Current"], ...(hasContinuity ? [["history", "History"]] : []), ["import", "Import"]] as [typeof tab, string][];
 

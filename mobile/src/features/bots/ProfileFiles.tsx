@@ -8,6 +8,7 @@ import { api } from "@/state/link";
 import { Button, Chip, EmptyState, Field, Loading, Sheet, T, space } from "@/ui";
 import { PersonalityPicker } from "./Personalities";
 import { clearPrompt } from "../../../../desktop/src/shared/personalities";
+import { profileFileLine } from "../../../../desktop/src/shared/profileFiles";
 import { EDIT_TITLES } from "./botSpace";
 import { isProfileConflict, PROFILE_CONFLICT, PROFILE_FILES_CAPABILITY, PROFILE_TABS, profileTab } from "./profileFileTabs";
 
@@ -75,7 +76,7 @@ export function ProfileFileField({ botId, file, help, minHeight, openLibrary, on
   return (
     <>
       <Field accessibilityLabel={file} editable={!busy} placeholder="Nothing here yet" value={text} onChangeText={(value) => { setNote(""); setText(value); }} area autoCapitalize="none" autoCorrect={false} style={{ minHeight: minHeight ?? Math.max(220, height * 0.45), maxHeight: Math.max(minHeight ?? 220, height * 0.6) }} />
-      <T variant="caption" color="muted">{note || help || (bot?.name ?? "This bot") + " reads this with each turn."}</T>
+      <T variant="caption" color="muted">{note || help || profileFileLine(file, bot?.name ?? "This bot")}</T>
       {(dirty || busy) && <Button title={busy ? "Saving…" : "Save"} onPress={submit} disabled={busy || !online} />}
       {openLibrary && !dirty && !busy && <Button title="Switch personality" disabled={!online} variant="secondary" onPress={() => openLibrary()} />}
       {openLibrary && !dirty && !busy && !!text.trim() && <Button title="Save a copy" disabled={!online} variant="secondary" onPress={() => openLibrary(text)} />}

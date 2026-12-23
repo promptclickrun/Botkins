@@ -24,9 +24,9 @@ async function profilePage(t) {
   const { outputFiles } = await build({
     write: false, bundle: true, jsx: "automatic", loader: { ".css": "empty" },
     plugins: [{ name: "unrelated-panels", setup(b) {
-      b.onResolve({ filter: /^\.\/(Pages|BotProfileFiles|ProactiveSetup|AlertActions)$/ }, ({ path }) => ({ path, namespace: "stub" }));
+      b.onResolve({ filter: /^\.\/(Pages|BotProfileFiles|ProactiveSetup|AlertActions|Avatar)$/ }, ({ path }) => ({ path, namespace: "stub" }));
       b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: `
-        export const useAsk = () => ({ ask: async (question) => { (window.asked ??= []).push(question); return window.answer; } }), ProfileFileEditor = () => null, hasProactiveTeam = () => true;
+        export const useAsk = () => ({ ask: async (question) => { (window.asked ??= []).push(question); return window.answer; } }), ProfileFileEditor = () => null, BotAvatar = () => null, hasProactiveTeam = () => true;
         export default () => null;` }));
     } }],
     stdin: { loader: "tsx", resolveDir: fileURLToPath(new URL("../src", import.meta.url)), contents: `

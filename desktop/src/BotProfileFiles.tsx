@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Bot, BotProfileFileName, BotProfileFiles as Files } from "./types";
 import { errorText } from "./SettingsRows";
+import { profileFileLine } from "./shared/profileFiles";
 import { useAsk } from "./Pages";
 import { Personalities } from "./Personalities";
 import { clearPrompt } from "./shared/personalities";
@@ -95,7 +96,7 @@ export function ProfileFileEditor({ bot, file, rows = 16, help, openLibrary, onD
       </div>
       <div className="set-actions">
         <span className={"set-wait int-count-note" + (over ? " over" : "")} id={id + "-count"} role={note ? "status" : undefined}>
-          {over ? "Update the app on that computer to save a longer file." : note || (dirty ? "Not saved" : help ? "" : bot.name + " reads this with each turn.")}
+          {over ? "Update the app on that computer to save a longer file." : note || (dirty ? "Not saved" : help ? "" : profileFileLine(file, bot.name))}
         </span>
         {(conflict || (error && !dirty)) && (
           <button type="button" className="set-link" disabled={busy} onClick={() => void load(conflict).then(() => setConflict(false))}>

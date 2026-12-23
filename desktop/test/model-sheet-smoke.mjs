@@ -82,9 +82,9 @@ try {
   const sheet = page.locator(".work-pane"); // beside the chat (src/desk/WorkDetail.tsx)
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
-  await expect(sheet).toContainText("Inherited from the global default");
+  await expect(sheet).toContainText("Team default");
   await expect(sheet.getByRole("option", { name: /Gemini 3 Pro/ })).toHaveAttribute("aria-selected", "true");
-  assert.equal(await sheet.getByRole("button", { name: /^(Bot|Global) default$/ }).count(), 0, "one target per sheet");
+  assert.equal(await sheet.getByRole("button", { name: /^(Bot default|Default model)$/ }).count(), 0, "one target per sheet");
   await expect(sheet).not.toContainText(/% of .* left/);
   // Dark: the provider marks and the Fast switch stay readable on the sheet.
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));

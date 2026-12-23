@@ -27,6 +27,7 @@ const OUTCOME: Record<string, { label: string; tone: Tone }> = {
   origin_mismatch: { label: "Origin blocked", tone: "danger" },
   rate_limited: { label: "Rate limited", tone: "warning" },
   locked: { label: "Vault locked", tone: "warning" },
+  ambiguous: { label: "Unclear field", tone: "warning" },
   error: { label: "Error", tone: "danger" },
 };
 

@@ -162,7 +162,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     ),
     identity: (
       <>
-        {canManage && <Row leading={<IconTile icon={SquarePen} color={colors.ink2} />} title={EDIT_TITLES.identity} value={bot.name} chevron onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
+        {canManage && <Row leading={<IconTile icon={SquarePen} color={colors.ink2} />} title={EDIT_TITLES.identity} value={bot.role} chevron onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
       </>
     ),
     personality: (
