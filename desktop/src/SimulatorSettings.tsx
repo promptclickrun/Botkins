@@ -1,7 +1,7 @@
 // Settings section for live iOS Simulator & Android Emulator viewer + Node Host forwarding + opt-in bot tools.
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw, Smartphone } from "lucide-react";
-import { Switch } from "glisse";
+import { Group, SwitchRow } from "./SettingsRows";
 import type { SimulatorHost, SimulatorStatus } from "./types";
 
 export function DeviceSimulatorsSection({
@@ -11,8 +11,6 @@ export function DeviceSimulatorsSection({
   enabled: boolean;
   agentControl: boolean;
 }) {
-  const enableId = useId();
-  const agentId = useId();
   const [status, setStatus] = useState<SimulatorStatus | null>(null);
   const [hosts, setHosts] = useState<SimulatorHost[]>([]);
   const [busy, setBusy] = useState(false);
@@ -59,48 +57,31 @@ export function DeviceSimulatorsSection({
 
   return (
     <section className="access-cua" aria-label="Device simulators">
-      <div className="switch-row">
-        <label htmlFor={enableId}>
-          <strong>Device simulators (iOS &amp; Android)</strong>
-          <small>
-            Run and interact with local iOS Simulators / Android Emulators or forward them from paired Node Hosts beside the chat and on your phone.
-          </small>
-        </label>
-        <Switch
-          id={enableId}
-          aria-label="Device simulators"
+      <Group>
+        <SwitchRow
+          label="Device simulators"
+          help="Use iOS Simulators and Android Emulators beside the chat and on your phone, on this computer or a paired one."
           checked={enabled}
-          onCheckedChange={(on) =>
-            void window.botkins.setPreferences({ deviceSimulators: on }).catch(() => {})
-          }
+          onChange={(on) => void window.botkins.setPreferences({ deviceSimulators: on }).catch(() => {})}
         />
-      </div>
+        {enabled && (
+          <SwitchRow
+            label="Allow bots to control simulators"
+            help="Bots can list, open, screenshot, tap, swipe, type and close, only in your own chats. Never in flows, background tasks or for team members."
+            checked={agentControl}
+            onChange={(on) => void window.botkins.setPreferences({ deviceSimulatorAgentControl: on }).catch(() => {})}
+          />
+        )}
+      </Group>
 
       {enabled && (
         <>
-          <div className="switch-row">
-            <label htmlFor={agentId}>
-              <strong>Allow bots to control simulators</strong>
-              <small>
-                Opt-in bot tools (list, open, screenshot, tap/swipe/type, close) in attended owner chats only. Never offered to routines, background tasks, or team members.
-              </small>
-            </label>
-            <Switch
-              id={agentId}
-              aria-label="Allow bots to control simulators"
-              checked={agentControl}
-              onCheckedChange={(on) =>
-                void window.botkins.setPreferences({ deviceSimulatorAgentControl: on }).catch(() => {})
-              }
-            />
-          </div>
-
           {status && (
             <div className="access-cua-card">
               <div className="access-cua-head">
                 <span className="access-cua-title">
                   <Smartphone size={14} />
-                  <strong>Simulator runtime &amp; nodes</strong>
+                  <strong>Simulators found</strong>
                 </span>
                 <button type="button" className="ghost-btn" onClick={() => void refresh(true)} disabled={busy || installing}>
                   <RefreshCw size={12} /> Refresh

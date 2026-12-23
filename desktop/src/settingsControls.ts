@@ -32,7 +32,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   github: ["Connection", "Events", "Last delivery", "Default bot", "Extra allowlist (optional)", "Send your gh token to the relay"],
   mcp: ["Background sync"],
   approvals: ["Approval level", "Remembered approvals", "Custom question instructions"],
-  access: ["Built-in browser", "Computer use", "All bots can use every project"],
+  access: ["Computer use on this computer", "All bots can use every project"],
   device: ["AI sharing", "Accessibility", "Screen Recording", "Microphone", "Full Disk Access"],
   computers: ["Version", "Last update", "Install updates automatically", "Updates", "Pair a new device"],
   this: ["Computer in use", "Switch computer", "All computers"],
@@ -40,7 +40,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   storage: ["Workspace size", "Saved runs", "Keep the last", "Prune mode", "Preview", "Auto-prune workspace", "Browser cache", "Saved capability menus", "Estimated space saved"],
   harness: [
     "Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than",
-    "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model",
+    "Built-in browser", "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model",
   ],
   running: ["Keep running when the window is closed", "Run at startup", "Global Quick Chat shortcut", "Shortcut", "Route existing bot-created Review tasks to creator", "Replies at once"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Kind of deployment", "Server address"],
