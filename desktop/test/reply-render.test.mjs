@@ -38,7 +38,7 @@ test("the desktop bubble says the call under way, then one line says what the tu
   assert.doesNotMatch(work, /<img|domains/);
   Object.assign(step, { status: "Done", finished: 15000 });
   const saved = render(WorkStory, { run: { ...run, status: "Completed", finished: 15000 }, updates: [], persons: [] });
-  assert.match(saved, />Completed · 1 action · 15s</);
+  assert.match(saved, />Completed · 1 event · 15s</);
 });
 
 test("live Markdown and the saved answer share gallery and list structure without loading remote markup", () => {

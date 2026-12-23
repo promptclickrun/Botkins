@@ -36,7 +36,7 @@ await build({
           contents: `export default function Stub() { return null; }
 export const BotAvatar = Stub;
 export const activityLabel = Stub; export const botActivity = Stub; export const chatActivity = Stub;
-export const ConnectCard = Stub; export const McpAppCard = Stub; export const RichText = Stub; export const Block = Stub;
+export const ConnectCard = Stub; export const McpAppCard = Stub; export const QuietApp = Stub; export const RichText = Stub; export const Block = Stub;
 export const BackdropPreview = Stub; export const GlassSegmented = Stub; export const tabWidthCss = () => ({}); export const ProviderInstall = Stub;`,
           loader: "js",
         }));
@@ -62,12 +62,12 @@ const line = ({ opened = false, ...props } = {}) => {
 
 test("the standalone disclosure says how the turn ended and what it did, and leaves actions to the reply", () => {
   const html = line({});
-  assert.match(html, />Completed · 1 action · 42s</);
-  assert.match(html, /aria-label="Completed, 1 action, 42 seconds"/);
+  assert.match(html, />Completed · 1 event · 42s</);
+  assert.match(html, /aria-label="Completed, 1 event, 42 seconds"/);
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /msg-footer|msg-actions/);
   assert.doesNotMatch(html, /work-story-list/, "folded: no list");
-  assert.match(line({run: {...run, status: 'Stopped'}}), />Stopped · 1 action · 42s</);
+  assert.match(line({run: {...run, status: 'Stopped'}}), />Stopped · 1 event · 42s</);
 });
 
 test("background counts follow the originating run, prefer worker state, and never count waiting or finished jobs", () => {
@@ -88,7 +88,7 @@ test("background counts follow the originating run, prefer worker state, and nev
 test("expanded work counts only the unrelated command in a mixed reaction turn", () => {
   const mixed = visibleActivity({ ...run, steps: [...run.steps, { id: "s2", name: "react", label: "React", status: "Done", output: "Reaction saved." }] });
   const html = line({ run: mixed, opened: true });
-  assert.match(html, /· 1 action ·/);
+  assert.match(html, /· 1 event ·/);
   assert.match(html, /Ran a command/);
   assert.doesNotMatch(html, /Reaction saved|>React</);
 });
@@ -96,11 +96,11 @@ test("expanded work counts only the unrelated command in a mixed reaction turn",
 test("a call the turn stopped on, and work that waits, stay outside the closed line", () => {
   const failed = { ...run, status: "Failed", ending: "failed", steps: [...run.steps, { id: "s2", name: "bash", label: "npm run deploy", status: "Failed", started: 3000, finished: 4000, output: "error: denied" }] };
   const html = line({ run: failed });
-  assert.match(html, /Needs attention · 2 actions · 42s/);
+  assert.match(html, /Failed · 2 events · 42s/);
   assert.match(html, /class="work-notice" data-status="failed">.*npm run deploy failed/);
   assert.doesNotMatch(line({ run: failed, opened: true }), /class="work-notice"/, "the open log has it already");
   assert.doesNotMatch(line({ run: { ...failed, status: "Completed", ending: undefined } }), /class="work-notice"/);
-  assert.match(line({ jobs: [{ id: "a", label: "Glory", status: "waiting", started: 1 }] }), /Needs attention · 1 action/);
+  assert.match(line({ jobs: [{ id: "a", label: "Glory", status: "waiting", started: 1 }] }), /Needs attention · 2 events/);
 });
 
 test("Opening finished work reveals the list and Log", () => {
