@@ -37,7 +37,7 @@ import { ChatGoalSheet } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ArrowUpLeft, ChevronRight, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
-import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useId, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, I18nManager, Keyboard, Platform, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
@@ -127,6 +127,7 @@ import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRail
 import { LiveTurn, TurnText } from "./LiveTurn";
 // The turn under way: the typing bubble, and its log above it.
 import { McpAppViewport } from "./McpAppCard";
+import { McpAppStage } from "./McpAppStage";
 import { LiveWork, Reconnecting } from "./LiveSegment";
 import { EndedNote, KeptNote, McpAppRow, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
@@ -1681,6 +1682,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const canvasHeight = typing ? typing.transcript : null;
   const room = { top: topBar + banners, dock: canvasHeight === null ? listDock + pillRoom : 0, bottom: canvasHeight === null ? dock + pillRoom : 0 };
   const appRoom = Math.min(visibleChatHeight, Math.max(160, (canvasHeight ?? screenHeight) - room.top - room.bottom));
+  const appStage = "mcp-app" + useId();
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
@@ -1733,7 +1735,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           <ChatDecisionDepth.Provider value={setDepth}>
           <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
-          <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost}>
+          <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost} stage={appStage}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
@@ -1903,6 +1905,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
         resting={project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline /> : bot ? <RestingFace bot={bot} /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />} />
       {placement.bar && <DuoBar key={barLayout} actions={buttons} selected={selected} pick={pickWork} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
+      <McpAppStage name={appStage} />
     </View>
   );
 }

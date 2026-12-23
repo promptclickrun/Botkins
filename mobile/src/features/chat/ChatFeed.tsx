@@ -20,6 +20,7 @@ import { MEASURE } from "@/features/face/layout/geometry";
 import { FeedWidth } from "./feedLook";
 import { ChatMotion } from "@/ui/chatMotion";
 import { continuesPerson, createFeedLanding, FEED, FEED_FOLLOW, FEED_FOLLOW_THRESHOLD, feedFixedSize, feedItemType, type FeedRow, foldShift, fromEnd, holdsCard, keptCardRows, placeAfterFold, wantsEarlierPage } from "./feedModel";
+import { useMcpStage } from "./mcpStage";
 import { FeedTouch } from "./FeedTouch";
 import { Ripple } from "./Ripple";
 import { type ChatPosition, type createChatViewport, FOLLOW_LATEST_SLOP, latestMessageKeys, shouldResumeLatest } from "./scroll";
@@ -295,7 +296,13 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
   // (feedModel.ts). The list is keyed by its chat, so this starts empty for each chat.
   const [touched, setTouched] = useState(NONE_TOUCHED);
   const touch = useCallback((key: string) => setTouched((held) => (held.has(key) ? held : new Set(held).add(key))), []);
-  const keptKey = useMemo(() => keptCardRows(rows, touched).join("\n"), [rows, touched]);
+  // A page that is full screen lives in its row: that row stays mounted however far the chat moves.
+  const full = useMcpStage((state) => Object.values(state.open).filter(Boolean).join(" "));
+  const keptKey = useMemo(() => {
+    const kept = keptCardRows(rows, touched);
+    for (const row of full ? rows : []) if (row.kind === "mcp-app" && full.includes(row.card.id) && !kept.includes(row.key)) kept.push(row.key);
+    return kept.join("\n");
+  }, [rows, touched, full]);
   const always = useMemo(() => (keptKey ? { keys: keptKey.split("\n") } : undefined), [keptKey]);
 
   const extra = useMemo(() => ({ renderRow, activityLine }), [renderRow, activityLine]);

@@ -5315,7 +5315,11 @@ export type ConnectCard = { id: string; toolkit: string; name: string; logo?: st
 export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 
 /** The card of a tool with an MCP App view (desktop/mcp-apps.mjs): what anyone in the chat may see. The view's data stays on the computer. */
-export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
+export type McpAppCard = {
+  id: string; server: string; tool: string; title: string; summary: string; at: number;
+  /** A lookup the bot made for itself: one line that opens the app, not a card. Older computers never say. */
+  quiet?: boolean;
+};
 /** A tool's result as MCP gives it: what the model read is `content`; the view also gets the rest. */
 export type McpToolResult = CallToolResult;
 /** What a view is shown with: the tool, its input and its result as they were, and the origins it may reach. */

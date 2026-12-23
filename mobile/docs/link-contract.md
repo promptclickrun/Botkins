@@ -1058,6 +1058,10 @@ The owner's draft preview can also return `workflowChoices: { events: [{ source,
 
 For a linked button, `chat.a2uiAction` returns `route: "recipeWorkflow"` and `request: { token, name, id }` to the owner. It never starts a run. Show the actual workflow name and ID in a native confirmation. Call `chat.confirmRecipeWorkflow(chatId, token, approved)` on the same host with the owner's decision. The token expires after two minutes and works once. The host rechecks the card, bot access and workflow revision before a manual run. It passes no event data. Older clients cannot start a run.
 
+## Quiet MCP App cards (`mcp-apps-v1`)
+
+`run.mcpApps[]` may carry `quiet: true`: a lookup the bot made for itself. A client draws it as one line with "Open app"; opening reads the saved view and never runs the tool again. The field is additive, left out for a normal card, and a client that predates it draws every card. The host adds the optional `botkins_show_view` argument to view tools in turns that can show a card and takes it out before anything reads the arguments. The rules and cases every host must pass are in [mcp-app-view-v1.json](../../contracts/mcp-app-view-v1.json).
+
 ## Dismissing a Connect card (`connect-dismiss-v1`)
 
 A bot's request to connect a Composio app is a card on its run (`run.connects`). Before it is connected, the owner can dismiss it and the bot that made it can take it back.

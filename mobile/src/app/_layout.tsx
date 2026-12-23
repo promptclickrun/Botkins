@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Appearance, AppState, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
+import { PortalProvider } from "react-native-teleport";
 import { useReducedMotion } from "react-native-reanimated";
 import { loadFaces } from "@/state/faceFiles";
 import { screenNavigation } from "@/state/screenNavigation";
@@ -267,7 +268,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
       {asking && <LaunchConsent onLayout={coverShown} />}
-      {ready && <KeyboardProvider>
+      {ready && <PortalProvider><KeyboardProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <TagFontReady.Provider value={tagFontReady}>
@@ -534,7 +535,7 @@ export default function RootLayout() {
         </ThemeProvider>
         </TagFontReady.Provider>
         </PerfProbe>
-      </KeyboardProvider>}
+      </KeyboardProvider></PortalProvider>}
       {!asking && cover !== "off" && <LaunchCover holding={!ready || cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );
