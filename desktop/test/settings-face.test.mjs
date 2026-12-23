@@ -20,7 +20,6 @@ const RETIRED = {
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Show your spaces": "part of the sidebar",
     "Hide the side column": "part of the sidebar",
-    "Compaction retention floor": "it is Keep newest now",
     "Saved capability menus": "a count with nothing to do about it",
     "Phone geofences": "a note and never a setting; the footer says where places are set",
   },
@@ -33,6 +32,7 @@ const FOLDED = {
 };
 // Still here under a plainer name: what it was called, what it is called now, and the page that holds it.
 const RENAMED = {
+  "Compaction retention floor": ["Keep newest", "defaults"],
   Label: ["Name", "channels"],
   "Bound bot": ["Answers as", "channels"],
   "DM policy": ["Direct messages", "channels"],
