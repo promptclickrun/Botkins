@@ -63,7 +63,7 @@ export function FaceMenu({ visible, close }: { visible: boolean; close: () => vo
     <Tap key={title} accessibilityRole="menuitem" accessibilityLabel={title} onPress={() => go(open)} feel="select"
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.sm, borderRadius: 18 }}>
       <Icon size={22} color={colors.ink} />
-      <T style={{ flex: 1, ...type.display, fontSize: 22, lineHeight: 28 }}>{title}</T>
+      <T style={{ flex: 1, ...type.display, fontSize: 22, lineHeight: 28, letterSpacing: -0.4 }}>{title}</T>
       <ChevronRight size={18} color={colors.muted} />
     </Tap>
   );
