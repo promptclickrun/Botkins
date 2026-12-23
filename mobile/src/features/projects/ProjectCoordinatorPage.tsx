@@ -7,6 +7,7 @@ import { Check, Sparkles } from "lucide-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { canUseProject } from "@/features/bots/projectAccess";
+import { ThinkingField } from "@/features/models/ThinkingSlider";
 import { ChannelFrame, ChannelRoute } from "@/features/channels/ChannelFrame";
 import { ChannelBrief } from "@/features/channels/ChannelGoals";
 import { useChannelHost } from "@/features/channels/data";
@@ -85,14 +86,8 @@ export function CoordinatorContent({ project }: { project: Project }) {
               >
                 <Row title="Model" subtitle={model?.name ?? (current.model ? current.model.model : "The bot's own")} subtitleLines={2} chevron disabled={busy} />
               </MenuView>
-              <MenuView
-                title="Thinking"
-                actions={[{ id: "", title: "Default", state: !current.thinking ? "on" : "off" }, ...efforts.map((level) => ({ id: level, title: thinkingLabel(level), state: current.thinking === level ? ("on" as const) : ("off" as const) }))]}
-                onPressAction={({ nativeEvent }) => void save({ ...current, thinking: (nativeEvent.event || undefined) as CoordinatorSetting["thinking"] })}
-                shouldOpenOnLongPress={false}
-              >
-                <Row title="Thinking" value={thinkingLabel(current.thinking)} chevron disabled={busy} />
-              </MenuView>
+              <ThinkingField title="Thinking" unset="Default" levels={efforts} value={current.thinking ?? ""} usual={model?.defaultEffort} disabled={busy}
+                onChange={(level) => void save({ ...current, thinking: (level || undefined) as CoordinatorSetting["thinking"] })} />
             </Group>
           </View>
         )}

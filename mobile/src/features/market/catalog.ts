@@ -152,6 +152,10 @@ export function landingResults(query: string, { agents, entries }: { agents: Mar
   return { bots: searchTemplates(agents, query), apps: searchEntries(entries, query) };
 }
 
+/** The Apps row to the long tail through Composio, which a search finds by what it says. */
+export const COMPOSIO_ROW = { title: "More apps through Composio", subtitle: "Gmail, Google Workspace, Slack and more" };
+export const findsComposio = (query: string) => matches(query, [COMPOSIO_ROW.title, COMPOSIO_ROW.subtitle]);
+
 // ---- The shelves ----
 
 const rank = (agent: MarketAgent) => (agent.starter ? 0 : agent.builtIn ? (agent.group === "builder" ? 2 : 1) : 3);

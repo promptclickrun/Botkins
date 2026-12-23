@@ -1,35 +1,36 @@
-// The model picker's rows and provider headings are adapted from T3 Code (MIT):
-// apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx, ThreadSettingsRows.tsx and the
-// ProviderHeader in ThreadSettingsSheet.tsx. See THIRD-PARTY-NOTICES.txt.
+// The model picker: a card with the model, its plan and the thinking slider, then one filter per
+// provider over a list that changes in place, and a search of everything. The frame is ModelSheet.tsx;
+// the desktop's picker is desktop/src/ModelPicker.tsx, and what both decide is in shared/modelPicker.ts.
+// The rows are adapted from T3 Code (MIT): apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx
+// and ThreadSettingsRows.tsx. See THIRD-PARTY-NOTICES.txt.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, Info, RefreshCw, Search, Star, Undo2 } from "lucide-react-native";
-import { createContext, memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { TextInput, useWindowDimensions, View } from "react-native";
+import { Check, ChevronDown, ChevronUp, Search, Star, Undo2, Zap } from "lucide-react-native";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, TextInput, View } from "react-native";
 import type { Bot, FastMode, ModelChoice, ModelInfo } from "@/link/types";
 import { refreshComputerModels, refreshModels, useBot, useChat, useItemListHost, useListHostMeta, useModelsFor, useProvidersFor } from "@/state/hooks";
 import { unscopeId } from "@/state/unified";
-import { favoriteKey, levelIssue, pickerChange, pickerScopes, pickerTarget, pickerWords, pickModel, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
+import { favoriteKey, levelFrom, levelIssue, olderLabel, olderModels, pickerChange, pickerFilters, pickerScopes, pickerTarget, pickerWords, pickModel, planLine, QUICK, quickPicks, rememberPick, routerAllowed, sameChoice, scopeNames, supports, validSelection, type PickerScope as Scope, type PickerTarget } from "../../../../desktop/src/shared/modelPicker";
 import { usePickerHost } from "./ModelPickerHost";
 import { hostListErrorMessage } from "@/state/hostListError";
 import { attempt, callHost } from "@/state/link";
 import { useApp } from "@/state/store";
 import { setPrefs, usePrefs } from "@/state/prefs";
 import { colorOf, lookOf } from "@/data/botLook";
-import { faceColors, hexToRgb } from "../../../../desktop/src/shared/face";
+import { faceColors, hexToRgb, mix, modelMaker } from "../../../../desktop/src/shared/face";
 import type { FaceRoles } from "../../../../desktop/src/shared/faceTokens";
 import { FACE_TOUCH, useFaceRoles, useFaceType } from "@/features/face/tokens";
 import { chooseModel, effortLabel, findModel, groupModels, type ModelGroup, modelKey } from "@/state/models";
 import { heldMessageModel, releaseMessageModel } from "@/features/projects/projectChat";
 import { heldRoutineModel, releaseRoutineModel } from "@/features/work/routineModel";
 import { useProviderUsage } from "@/state/providerUsage";
-import { Badge, EmptyState, haptic, IconButton, Label, Loading, ProviderIcon, Sheet, space, T, Tap, useTheme } from "@/ui";
+import { EmptyState, HoldMenu, Label, Loading, ProviderIcon, Sheet, space, T, Tap, useTheme } from "@/ui";
 import { contextFact } from "./facts";
 import { isRouterChoice, LEVEL_TEXT } from "./modelRouter";
 import { ModelMark } from "./ModelMark";
 import { ModelSheet } from "./ModelSheet";
-import { ReasoningChoice } from "./ReasoningChoice";
-import { fastCanChange, fastFlip } from "./thinking";
-import { FastSwitch } from "./ThinkingSlider";
+import { fastCanChange, fastFlip, sliderIndex } from "./thinking";
+import { ThinkingSlider } from "./ThinkingSlider";
 import { limitLine, limitTone, primaryLimit } from "./limits";
 import { moreAccessibilityLabel, moreLabel, pageGroups, pageMatches } from "./pages";
 import { defaultProviderOf, describeChoice } from "./shared";
@@ -48,121 +49,70 @@ const INHERIT_HELP: Partial<Record<Scope, string>> = {
   upkeep: "The low-cost model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
 };
 
-/**
- * A model's row (T3 Code's): the maker's mark, the name with a muted line under it, a checkmark when it is
- * the one in force, and buttons to star it and read about it.
- */
-function Choice({
-  title,
-  subtitle,
-  leading,
-  selected,
-  disabled,
-  badge,
-  onPress,
-  onInfo,
-  favorite,
-  onStar,
-}: {
-  title: string;
-  subtitle?: string;
-  leading?: ReactNode;
-  selected: boolean;
-  disabled?: boolean;
-  badge?: string;
-  onPress: () => void;
-  onInfo?: () => void;
-  favorite?: boolean;
-  onStar?: () => void;
-}) {
-  const roles = useRoles();
-  const type = useFaceType();
-  return (
-    <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: roles.hairline }}>
-      <Tap
-        onPress={onPress}
-        disabled={disabled}
-        feel="select"
-        sink={1}
-        hitSlop={0}
-        accessibilityRole="radio"
-        accessibilityLabel={title + (subtitle ? ", " + subtitle : "") + (badge ? ", " + badge : "")}
-        accessibilityState={{ checked: selected, disabled: !!disabled }}
-        style={{ flex: 1, minWidth: 0, minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: 14 }}
-      >
-        {leading}
-        <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
-          <View style={{ alignItems: "flex-start", gap: space.xs }}>
-            <T numberOfLines={2} style={[type.label, { fontSize: 16, lineHeight: 21, color: disabled ? roles.muted : roles.ink }]}>
-              {title}
-            </T>
-            {!!badge && <Badge label={badge} tone="accent" />}
-          </View>
-          {!!subtitle && (
-            <T variant="footnote" color={roles.muted} numberOfLines={1}>
-              {subtitle}
-            </T>
-          )}
-        </View>
-        {selected && <Check size={20} color={roles.ink} strokeWidth={2.4} />}
-      </Tap>
-      {onStar && <Tap onPress={onStar} feel="select" hitSlop={0} accessibilityRole="button" accessibilityLabel={"Favorite " + title} accessibilityState={{ selected: favorite }} style={{ width: FACE_TOUCH, minHeight: FACE_TOUCH, alignItems: "center", justifyContent: "center" }}>
-        <Star size={18} color={favorite ? roles.accent : roles.muted} fill={favorite ? roles.accent : "none"} />
-      </Tap>}
-      {onInfo && (
-        <Tap onPress={onInfo} feel="select" sink={0.9} hitSlop={0} accessibilityRole="button" accessibilityLabel={"About " + title} style={{ width: FACE_TOUCH, minHeight: FACE_TOUCH, alignItems: "center", justifyContent: "center" }}>
-          <Info size={18} color={roles.muted} strokeWidth={2.2} />
-        </Tap>
-      )}
-    </View>
-  );
-}
-
-/** What a model's row says under its name: its window when known, then its description. */
-const modelSubtitle = (model: ModelInfo) => (model.available ? [contextFact(model), model.description].filter(Boolean).join(" · ") || undefined : "Not on this account");
-
 /** Pickers for one bot, chat, routine or message: they list the models of the computer it runs on. */
 const ITEM_SCOPES: ReadonlyArray<Scope> = ["chat", "bot", "botBackup", "routine", "message"];
 const openInfo = (model: ModelInfo, hostId?: string | null) =>
   router.push({ pathname: "/chat/model-info", params: { model: model.id, provider: model.provider ?? "", ...(model.computerDuplex && { computerUse: "1" }), ...(hostId ? { hostId } : {}) } });
 
+/** What a model's row says under its name: its window when known, then its description. */
+const modelSubtitle = (model: ModelInfo) => (model.available ? [contextFact(model), model.description].filter(Boolean).join(" · ") : "Not on this account");
+
 /**
- * One model's row. Memoized, with callbacks that take the model, so a keystroke in the search
- * redraws only the rows that come or go, not every row on screen.
+ * One model's row. A tap picks it; a hold stars it or opens what is known about it. Memoized, so a
+ * keystroke in the search redraws only the rows that come or go.
  */
-const ModelRow = memo(function ModelRow({ model, selected, hostId, onPick }: { model: ModelInfo; selected: boolean; hostId?: string | null; onPick: (model: ModelInfo) => void }) {
+const ModelRow = memo(function ModelRow({ model, selected, hostId, note, byProvider, effort, onPick }: {
+  model: ModelInfo; selected: boolean; hostId?: string | null; note: string;
+  /** Over several providers the mark says who serves the model; over one, who made it. */
+  byProvider?: boolean; effort?: string; onPick: (model: ModelInfo, effort?: string) => void;
+}) {
+  const roles = useRoles();
+  const type = useFaceType();
   const key = favoriteKey(hostId ?? "", model);
-  const favorite = usePrefs((prefs) => prefs.favoriteModels?.includes(key) ?? false);
+  const starred = usePrefs((prefs) => prefs.favoriteModels?.includes(key) ?? false);
+  const star = () => {
+    const keys = usePrefs.getState().favoriteModels ?? [];
+    setPrefs({ favoriteModels: starred ? keys.filter((k) => k !== key) : [...keys, key] });
+  };
+  const starTitle = (starred ? "Remove star from " : "Star ") + model.name;
+  const badge = model.recommended && model.available ? "Recommended" : "";
+  const subtitle = [badge, note].filter(Boolean).join(" · ");
+  const run = (action: string) => (action === "star" ? star() : openInfo(model, hostId));
   return (
-    <Choice
-      leading={<ModelMark model={model.id} name={model.name} provider={model.provider} size={22} />}
-      favorite={favorite}
-      onStar={() => {
-        const keys = usePrefs.getState().favoriteModels ?? [];
-        setPrefs({ favoriteModels: favorite ? keys.filter((k) => k !== key) : [...keys, key] });
-      }}
-      title={model.name}
-      subtitle={modelSubtitle(model)}
-      badge={model.recommended && model.available ? "Recommended" : undefined}
-      selected={selected}
-      disabled={!model.available}
-      onPress={() => onPick(model)}
-      onInfo={() => openInfo(model, hostId)}
-    />
+    <HoldMenu title={model.name} actions={[{ id: "star", title: starred ? "Remove star" : "Star", image: starred ? "star.slash" : "star" }, { id: "info", title: "About this model", image: "info.circle" }]}
+      onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
+      <Tap onPress={() => model.available && onPick(model, effort)} feel="select" sink={1} hitSlop={0}
+        accessibilityRole="radio" accessibilityLabel={[model.name, subtitle, starred ? "Starred" : ""].filter(Boolean).join(", ")}
+        accessibilityState={{ checked: selected, disabled: !model.available }}
+        accessibilityActions={[{ name: "star", label: starTitle }, { name: "info", label: "About " + model.name }]}
+        onAccessibilityAction={({ nativeEvent }) => run(nativeEvent.actionName)}
+        style={{ minHeight: 54, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 18, paddingVertical: 6, backgroundColor: selected ? roles.ink + "12" : "transparent" }}>
+        <View style={{ width: 24, alignItems: "center" }}>
+          {byProvider ? <ProviderIcon provider={model.provider} name={model.providerName} size={22} /> : <ModelMark model={model.id} name={model.name} provider={model.provider} size={22} />}
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <T numberOfLines={2} style={[type.label, { flexShrink: 1, fontSize: 16, lineHeight: 21, color: model.available ? roles.ink : roles.muted }]}>{model.name}</T>
+            {starred && <Star size={11} color={roles.muted} fill={roles.muted} />}
+          </View>
+          {!!subtitle && <T variant="footnote" color={roles.muted} numberOfLines={1}>{subtitle}</T>}
+        </View>
+        {selected && <Check size={18} color={roles.muted} strokeWidth={2.4} />}
+      </Tap>
+    </HoldMenu>
   );
 });
 
-/** The row under a page of models that draws the next page: "Show 25 more", or "Show the last 3". */
-function MoreRow({ rest, providerName, onPress }: { rest: number; providerName?: string; onPress: () => void }) {
+/** A quiet row of the list that does one thing: more models, older ones. */
+function ListAction({ label, spoken, open, onPress }: { label: string; spoken?: string; open?: boolean; onPress: () => void }) {
   const roles = useRoles();
+  const type = useFaceType();
+  const Icon = open ? ChevronUp : ChevronDown;
   return (
-    <Tap onPress={onPress} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={moreAccessibilityLabel(rest, providerName)}>
-      <View style={{ minHeight: 48, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
-        <ChevronDown size={18} color={roles.accent} strokeWidth={2.2} />
-        <T variant="callout" color={roles.accentText} weight="500" style={{ flex: 1 }}>
-          {moreLabel(rest)}
-        </T>
-      </View>
+    <Tap onPress={onPress} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={spoken ?? label} accessibilityState={open === undefined ? undefined : { expanded: open }}
+      style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: 18, paddingVertical: 10 }}>
+      <T style={[type.label, { flexShrink: 1, color: roles.accentText }]}>{label}</T>
+      <Icon size={16} color={roles.accentText} strokeWidth={2.4} />
     </Tap>
   );
 }
@@ -210,9 +160,8 @@ type EditorProps = {
 
 function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close }: EditorProps) {
   const { scope, saved, inherited, source, savedSpeed, inheritedSpeed } = target;
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   const type = useFaceType();
-  const { fontScale, height } = useWindowDimensions();
   const owner = bot && ITEM_SCOPES.includes(scope) ? bot : undefined;
   const tint = useMemo(() => owner ? faceColors(lookOf(owner), colorOf(owner)) : faceColors({ head: "", palette: "" }, hexToRgb(colors.accent) ? colors.accent : "#6f6f78"), [owner, colors.accent]);
   const roles = useFaceRoles(tint);
@@ -241,12 +190,16 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
 
   const [edit, setChoice] = useState<ModelChoice | null>();
   const choice = edit === undefined ? saved : edit;
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const favorites = usePrefs((prefs) => prefs.favoriteModels);
+  const picks = usePrefs((prefs) => prefs.modelPicks);
   const [refreshing, setRefreshing] = useState(false);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [query, setQuery] = useState("");
+  // The filter tapped, the one the picker opened on, and the providers whose older models are open.
+  const [tapped, setTapped] = useState<string>();
+  const [opened, setOpened] = useState<string>();
+  const [expanded, setExpanded] = useState<string[]>([]);
   // How many pages of models each provider shows, and a search's matches: one each when the
   // picker opens, and a new search starts its matches at one.
   const [pages, setPages] = useState<Record<string, number>>({});
@@ -260,43 +213,44 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
   const chosen = findModel(models ?? [], choice ?? undefined, defaultProvider);
   const inheritedModel = findModel(models ?? [], inherited, defaultProvider);
   const activeModel = choice ? chosen : inheritedModel;
+  const effective = choice ?? inherited;
   const speeds = activeModel?.fastModes;
   const savedMissing = !!saved && !!models && !findModel(models, saved, defaultProvider);
-  const groups = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const shown = (models ?? []).filter((m) => (!favoritesOnly || favorites?.includes(favoriteKey(host.id ?? "", m))) &&
-      (!needle || [m.name, m.id, m.providerName, m.group, m.description].some((text) => text?.toLowerCase().includes(needle))));
-    return groupModels(shown);
-  }, [models, query, favoritesOnly, favorites, host.id]);
 
-  // A provider folds shut to get its models out of the way. A search opens them all while it lasts.
-  const folded = usePrefs((prefs) => prefs.foldedProviders);
-  // What is left of each provider's plan, shown under its name while a model is chosen.
-  const limits = useProviderUsage(listHost ?? undefined);
-  const searching = !!query.trim() || favoritesOnly;
-  // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one is
-  // always among them. A search pages its matches across every provider.
-  const pinned = activeModel;
+  const older = useMemo(() => olderModels(models ?? []), [models]);
+  const filters = useMemo(() => pickerFilters(models ?? [], (id) => providers?.find((p) => p.id === id)?.name ?? id), [models, providers]);
+  const quick = useMemo(() => quickPicks(models ?? [], favorites ?? [], picks, host.id ?? ""), [models, favorites, picks, host.id]);
+  // It opens on the quick picks, or else the current model's provider, and stays put as stars change.
+  const home = quick.length ? QUICK : activeModel?.provider ?? filters[0]?.provider ?? QUICK;
+  if (opened === undefined && models?.length) setOpened(home);
+  const wanted = tapped ?? opened ?? home;
+  // A list that was replaced may not have that provider any more.
+  const filter = wanted === QUICK || filters.some((f) => f.provider === wanted) ? wanted : home;
+  const searching = !!query.trim();
+  const inList = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle) return (models ?? []).filter((m) => [m.name, m.id, m.providerName, m.group, m.description].some((text) => text?.toLowerCase().includes(needle)));
+    return filter === QUICK ? [] : (models ?? []).filter((m) => (m.provider ?? "") === filter);
+  }, [models, query, filter]);
+  const open = expanded.includes(filter);
+  // Older versions wait behind a row, but never the one in use.
+  const behind = searching ? [] : inList.filter((m) => older.has(m) && m !== activeModel);
+  const hasOlder = !searching && (open ? inList.some((m) => older.has(m)) : behind.length > 0);
+  const groups = useMemo(() => groupModels(searching ? inList
+    : [...inList.filter((m) => !older.has(m) || (!open && m === activeModel)), ...(open ? inList.filter((m) => older.has(m)) : [])]),
+    [inList, searching, older, open, activeModel]);
+  // Only a page of a long list is drawn (a provider can list hundreds); the chosen one is always among
+  // them. A search pages its matches across every provider.
   const paged = useMemo(() => {
-    const isChosen = (model: ModelInfo) => !!pinned && model === pinned;
+    const isChosen = (model: ModelInfo) => !!activeModel && model === activeModel;
     return searching
       ? pageMatches<ModelInfo, Section, ModelGroup>(groups, searchPages, isChosen)
       : { groups: pageGroups<ModelInfo, Section, ModelGroup>(groups, pages, isChosen), rest: 0 };
-  }, [groups, searching, searchPages, pages, pinned]);
-  const more = (provider: string) => setPages((all) => ({ ...all, [provider]: (all[provider] ?? 1) + 1 }));
-  const isFolded = (provider: string) => !searching && folded.includes(provider);
-  const fold = (provider: string) => {
-    haptic.select();
-    setPrefs({ foldedProviders: folded.includes(provider) ? folded.filter((id) => id !== provider) : [...folded, provider] });
-  };
-  const allFolded = groups.length > 0 && groups.every((group) => folded.includes(group.provider));
-  const foldAll = () => {
-    haptic.select();
-    setPrefs({ foldedProviders: allFolded ? [] : groups.map((group) => group.provider) });
-  };
+  }, [groups, searching, searchPages, pages, activeModel]);
 
-  const pick = (model?: ModelInfo) => {
-    setChoice(model ? pickModel(model, (choice ?? inherited)?.reasoningEffort, activeModel?.provider) : null);
+  const pick = (model?: ModelInfo, effort?: string) => {
+    // A quick pick comes back at the level it was last set at.
+    setChoice(model ? pickModel(model, effort ?? effective?.reasoningEffort, activeModel?.provider) : null);
     if (speedEdit && speedEdit !== "off" && !(model ?? inheritedModel)?.fastModes?.[speedEdit]) setSpeedEdit(undefined);
   };
   const fast = speedAllowed && !!models?.length && !isRouterChoice(activeModel);
@@ -310,11 +264,15 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
     else await attempt(refreshModels({ hostId: host.id }));
     setRefreshing(false);
   };
+  const keep = () => {
+    if (choice && chosen) setPrefs({ modelPicks: rememberPick(usePrefs.getState().modelPicks, favoriteKey(host.id ?? "", chosen), choice.reasoningEffort ?? chosen.defaultEffort, Date.now()) });
+  };
   const save = async () => {
     if (!canApply || !patch || !host.id) return;
     if (scope === "routine" || scope === "message") {
       if (!held || held !== (scope === "routine" ? heldRoutineModel() : heldMessageModel())) return;
       held.set(choice);
+      keep();
       close();
       return;
     }
@@ -322,15 +280,17 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
     const id = host.unified && patch.id ? unscopeId(patch.id) : patch.id;
     const request = callHost(host.id, "setModel", scope, id, choice, ...(patch.fastMode === undefined ? [] : [patch.fastMode]));
     const done = await attempt(request.then(() => true));
+    if (done) keep();
     if (!mounted.current) return;
     setBusy(false);
     if (done) close();
   };
 
   const levels = activeModel?.available ? activeModel.efforts : [];
-  const level = (choice ?? inherited)?.reasoningEffort ?? "";
+  const level = effective?.reasoningEffort ?? "";
+  const shownLevel = levels[sliderIndex(levels, level, activeModel?.defaultEffort)];
   const routed = isRouterChoice(activeModel);
-  const issue = levelIssue(choice ?? inherited, activeModel, effortLabel);
+  const issue = levelIssue(effective, activeModel, effortLabel);
   const pickLevel = (next: string) => {
     if (!activeModel || !levels.includes(next)) return;
     const made = chooseModel(activeModel, next === activeModel.defaultEffort ? undefined : next);
@@ -341,50 +301,121 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
   const inheritHelp = inherited ? describeChoice(inherited, models, defaultProvider).label + " · " + source : scope === "botBackup" && !settings?.backupModel ? "None set in Models" : INHERIT_HELP[scope];
   const fastOn = effectiveSpeed !== "off";
   const savedEffective = savedSpeed ?? (scope === "global" ? "off" : inheritedSpeed);
-  const heading = (text: string) => <T accessibilityRole="header" style={[type.title, { flex: 1, fontSize: 18, lineHeight: 23, letterSpacing: -0.2, color: roles.ink }]}>{text}</T>;
-  const reasoning = !!models?.length && (
-    <View style={{ gap: space.sm }}>
-      <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        {heading(routed ? "Level" : "Reasoning")}
-        {fast && <FastSwitch on={fastOn} name={effortLabel(effectiveSpeed)} disabled={!fastCanChange(speeds, effectiveSpeed)} onChange={(on) => setSpeedEdit(fastFlip(on, speeds, savedEffective))} />}
+  // Every scope but the global default can go back to what it follows. A named mode (Automatic, No
+  // backup model) is a choice of its own, so it stays on show; a default shows only once it can be reset.
+  const clears = scope !== "global" && (!!choice || !["chat", "bot", "message", "routine"].includes(scope));
+
+  // The card: the model in force, who serves it and what is left, the level and where it comes from.
+  const limits = useProviderUsage(listHost ?? undefined);
+  const cardProvider = activeModel?.provider ?? (effective ? effective.provider ?? defaultProvider : undefined);
+  const usage = cardProvider ? limits.of(cardProvider) : undefined;
+  const status = providers?.find((p) => p.id === cardProvider);
+  const left = primaryLimit(usage)?.percentRemaining;
+  const described = effective ? describeChoice(effective, models, defaultProvider) : undefined;
+  const cardName = described?.name ?? (words.clear || "No model chosen");
+  const cardNote = cardProvider
+    ? planLine(activeModel?.providerName ?? status?.name ?? described?.providerLabel ?? cardProvider, status?.plan ?? usage?.plan, left, usage?.account === "api-key")
+    : INHERIT_HELP[scope] ?? "";
+  const lowTone = left === undefined ? "ok" : limitTone(left);
+  const whiteMark = !dark || modelMaker(effective?.model, cardProvider)?.mark === "claude";
+  // The card says where the level comes from. A model without levels says where it comes from here.
+  const origin = levels.length ? (target.kept ? words.own : "") : choice || scope === "global" ? words.own : inherited ? words.inherited : "";
+
+  const card = !!models?.length && (
+    <View style={{ gap: space.sm, paddingBottom: 4 }}>
+      <View style={{ borderRadius: 24, backgroundColor: roles.surface, padding: 12, gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: whiteMark ? "#ffffff" : roles.base, alignItems: "center", justifyContent: "center" }}>
+            {!!effective && <ModelMark model={effective.model} name={cardName} provider={cardProvider} size={20} />}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }} accessible accessibilityLabel={[cardName, cardNote].filter(Boolean).join(", ")}>
+            <T numberOfLines={2} style={[type.title, { fontSize: 20, lineHeight: 24, letterSpacing: -0.2, color: roles.ink }]}>{cardName}</T>
+            {!!cardNote && <T variant="footnote" numberOfLines={2} color={lowTone === "out" ? "danger" : lowTone === "low" ? "warning" : roles.muted}>{cardNote}</T>}
+          </View>
+          {fast && (!!speeds?.fast || !!speeds?.ultrafast || fastOn) && (
+            <Tap onPress={() => setSpeedEdit(fastFlip(!fastOn, speeds, savedEffective))} disabled={busy || !fastCanChange(speeds, effectiveSpeed)} feel="select" hitSlop={4}
+              accessibilityRole="switch" accessibilityLabel="Fast mode" accessibilityState={{ checked: fastOn, disabled: busy || !fastCanChange(speeds, effectiveSpeed) }}
+              accessibilityValue={{ text: fastOn ? effortLabel(effectiveSpeed) : "Off" }}
+              style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: fastOn ? roles.solid : roles.boundary, backgroundColor: fastOn ? roles.solid : "transparent" }}>
+              <Zap size={17} color={fastOn ? roles.inverse : roles.ink} fill={fastOn ? roles.inverse : "transparent"} strokeWidth={2.2} />
+            </Tap>
+          )}
+          {shownLevel !== undefined && (
+            <View style={{ maxWidth: "40%", alignItems: "flex-end" }} accessible accessibilityLabel={issue ? "Choose a level" : effortLabel(shownLevel) + ", " + levelFrom(target, bot?.name, choice)}>
+              <T style={[type.label, { fontSize: 16, color: roles.ink, textAlign: "right" }]}>{issue ? "Choose a level" : effortLabel(shownLevel)}</T>
+              {!issue && <T variant="footnote" color={roles.muted} numberOfLines={2} style={{ textAlign: "right" }}>{levelFrom(target, bot?.name, choice)}</T>}
+            </View>
+          )}
+        </View>
+        {levels.length > 0 ? (
+          <ThinkingSlider label={routed ? "Level" : "Reasoning"} levels={levels} value={level} usual={activeModel?.defaultEffort} disabled={busy} onChange={pickLevel}
+            colors={{ track: roles.base, line: mix(roles.surface, roles.ink, 0.17), dot: mix(roles.base, roles.ink, 0.25), ball: dark ? "#ffffff" : "#66756f" }} />
+        ) : !!activeModel && <T variant="footnote" color={roles.muted}>This model sets its own reasoning.</T>}
+        {!!issue && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite" accessibilityRole="alert">{issue}</T>}
+        {routed && !issue && level in LEVEL_TEXT && <T variant="footnote" color={roles.muted}>{LEVEL_TEXT[level as keyof typeof LEVEL_TEXT].about}</T>}
+        {fast && fastOn && <T variant="footnote" color={roles.muted}>
+          {speeds?.[effectiveSpeed] ? effortLabel(effectiveSpeed) + " uses your plan allowance much faster."
+            : effortLabel(effectiveSpeed) + " is unavailable for this model. Turns use standard speed."}
+        </T>}
       </View>
-      {levels.length > 0 ? <ReasoningChoice label={routed ? "Level" : "Reasoning"} levels={levels} value={level} defaultEffort={activeModel?.defaultEffort} roles={roles} disabled={busy} onChange={pickLevel} />
-        : <T variant="subhead" color={roles.muted}>{activeModel ? "This model sets its own reasoning." : "Choose a model first."}</T>}
-      {!!issue && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite" accessibilityRole="alert">{issue}</T>}
-      {routed && !issue && level in LEVEL_TEXT && <T variant="footnote" color={roles.muted}>{LEVEL_TEXT[level as keyof typeof LEVEL_TEXT].about}</T>}
-      {fast && fastOn && <T variant="footnote" color={roles.muted}>
-        {speeds?.[effectiveSpeed] ? effortLabel(effectiveSpeed) + " uses your plan allowance much faster."
-          : effortLabel(effectiveSpeed) + " is unavailable for this model. Turns use standard speed."}
-      </T>}
-      {scope !== "global" && (
+      {clears && (
         <Tap onPress={() => pick()} disabled={busy} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={[words.clear, inheritHelp].filter(Boolean).join(", ")} accessibilityState={{ selected: !choice, disabled: busy }}
-          style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 14 }}>
-          <Undo2 size={20} color={roles.ink} strokeWidth={2.2} />
+          style={{ minHeight: 48, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 16, backgroundColor: roles.ink + "0f", flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Undo2 size={18} color={roles.ink} strokeWidth={2.2} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <T style={[type.label, { fontSize: 16, lineHeight: 21, color: roles.ink }]}>{words.clear}</T>
+            <T style={[type.label, { color: roles.ink }]}>{words.clear}</T>
             {!!inheritHelp && <T variant="footnote" color={roles.muted} numberOfLines={2}>{inheritHelp}</T>}
           </View>
-          {!choice && <Check size={20} color={roles.ink} strokeWidth={2.4} />}
+          {!choice && <Check size={18} color={roles.ink} strokeWidth={2.4} />}
         </Tap>
       )}
+      {scope === "bot" && <T variant="footnote" color={roles.muted}>For new chats. Chats you already have keep their model.</T>}
+      {replying && <T variant="footnote" color={roles.muted}>The reply under way keeps its model. A change starts with your next message.</T>}
+      {!!choice && !issue && !valid && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite">{describeChoice(choice, models, defaultProvider).name + " isn\u2019t available now. Choose another model."}</T>}
     </View>
   );
-  // Reasoning stays in view beside a long list. A short window or large text scrolls it with the rest.
-  const docked = height >= 640 && fontScale <= 1.35;
+
+  const chip = (value: string, name: string, mark: boolean) => {
+    const on = !searching && filter === value;
+    return (
+      <Tap key={value} onPress={() => { setTapped(value); search(""); }} feel="select" hitSlop={{ top: 4, bottom: 4 }}
+        accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected: on }}
+        style={{ minHeight: 40, minWidth: mark ? undefined : 44, paddingHorizontal: mark ? 13 : 0, borderRadius: 999, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, backgroundColor: on ? tint.fill : roles.ink + "12" }}>
+        {mark ? <ProviderIcon provider={value} name={name} size={15} /> : <Star size={17} color={on ? tint.ink : roles.ink} fill={on ? tint.ink : roles.ink} />}
+        {mark && <T style={[type.label, { color: on ? tint.ink : roles.ink }]}>{name}</T>}
+      </Tap>
+    );
+  };
+  const chips = filters.length > 0 && (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}
+      contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+      {chip(QUICK, "Quick picks", false)}
+      {filters.map((f) => chip(f.provider, f.name || "Other models", true))}
+    </ScrollView>
+  );
+
+  // What is left of another provider's plan, when it says: "62% of weekly left · resets Mon".
+  const listUsage = !searching && filter !== QUICK && filter !== cardProvider ? limits.of(filter) : undefined;
+  const listLeft = limitLine(listUsage);
+  const listPercent = primaryLimit(listUsage)?.percentRemaining;
+  const listTone = listPercent === undefined ? "ok" : limitTone(listPercent);
+  const enabled = providers?.filter((p) => p.enabled) ?? [];
+  const notes = [
+    names(enabled.filter((p) => !p.connected && !p.starting).map((p) => p.name), "not connected."),
+    names(enabled.filter((p) => p.starting).map((p) => p.name), "starting…"),
+  ].filter(Boolean).join(" ");
+  const row = (model: ModelInfo, note: string, byProvider?: boolean, effort?: string) => (
+    <ModelRow key={modelKey(model)} model={model} note={note} byProvider={byProvider} effort={effort} selected={activeModel === model} hostId={host.id} onPick={pick} />
+  );
+  const hint = (text: string) => <T variant="footnote" color={roles.muted} center style={{ paddingHorizontal: 18, paddingVertical: space.xl }}>{text}</T>;
+
   return (
     <Roles.Provider value={roles}>
-    <ModelSheet title={words.title} roles={roles} apply={words.apply} onApply={() => void save()} disabled={!canApply} busy={busy} footer={docked ? reasoning : undefined}>
-      <View style={{ gap: 4 }} accessibilityLiveRegion="polite">
-        <T accessibilityRole="header" style={[type.title, { color: roles.ink }]}>Intelligence</T>
-        <T variant="subhead" color={roles.muted}>{[choice && patch ? "Not applied yet" : choice || scope === "global" ? words.own : words.inherited, hostMeta.name].filter(Boolean).join(" · ")}</T>
-        {scope === "bot" && <T variant="footnote" color={roles.muted}>For new chats. Chats you already have keep their model.</T>}
-        {replying && <T variant="footnote" color={roles.muted}>The reply under way keeps its model. A change starts with your next message.</T>}
-      </View>
-      <View style={{ minHeight: FACE_TOUCH, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-        {heading("Model")}
-        <IconButton icon={RefreshCw} label={refreshing ? "Refreshing models" : "Refresh models"} disabled={refreshing || !host.live || busy} size={FACE_TOUCH} onPress={() => void refresh()} />
-      </View>
-      {!!models?.length && !!choice && !issue && !valid && <T variant="footnote" color={roles.ink} accessibilityLiveRegion="polite">{describeChoice(choice, models, defaultProvider).name + " isn\u2019t available now. Choose another model."}</T>}
+    <ModelSheet title={words.title} roles={roles} note={[choice && patch ? "Not applied yet" : origin, hostMeta.name].filter(Boolean).join(" · ")}
+      refresh={{ busy: refreshing, disabled: refreshing || !host.live || busy, run: () => void refresh() }}
+      card={card} filters={chips} listKey={searching ? "search" : filter}
+      search={!!models?.length && <SearchField value={query} onChange={search} close={close} />}
+      apply={words.apply} onApply={() => void save()} dirty={!!patch} disabled={!canApply} busy={busy}>
       {!models ? (
         modelsState.error && !modelsState.loading ? (
           <EmptyState {...hostListErrorMessage(modelsState.error, hostMeta.name, hostMeta.disconnected)} action="Retry" onAction={retry} />
@@ -394,107 +425,70 @@ function Editor({ target, host, itemHost, itemHostName, bot, held, chatId, close
       ) : models.length === 0 && !saved ? (
         <EmptyState title="No models yet" action="Model providers" onAction={() => router.dismissTo("/models")} />
       ) : (
-        <>
-          {models.length > 0 && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-              <View style={{ flex: 1 }}>
-                <SearchField value={query} onChange={search} close={close} />
-              </View>
-              <IconButton icon={Star} label="Favorites only" variant={favoritesOnly ? "accent" : "soft"} accessibilityState={{ selected: favoritesOnly }} size={44} onPress={() => { setFavoritesOnly(!favoritesOnly); setSearchPages(1); }} />
-              {groups.length > 1 && !searching && <IconButton icon={allFolded ? ChevronsUpDown : ChevronsDownUp} label={allFolded ? "Open every provider" : "Fold every provider"} size={44} onPress={foldAll} />}
-            </View>
-          )}
-
+        <View accessibilityRole="radiogroup" accessibilityLabel="Models">
+          {!!listLeft && <T variant="footnote" color={listTone === "out" ? "danger" : listTone === "low" ? "warning" : roles.muted} style={{ paddingHorizontal: 18, paddingVertical: 4 }}>{listLeft}</T>}
           {savedMissing && saved && !searching && (
-            <Choice leading={<ModelMark model={saved.model} provider={saved.provider} size={22} />} title={saved.model} subtitle="Unavailable" selected={sameChoice(choice, saved)} disabled onPress={() => setChoice(saved)} />
-          )}
-
-          {paged.groups.map(({ group, sections, rest }) => {
-            const shut = isFolded(group.provider);
-            const count = group.sections.reduce((sum, section) => sum + section.models.length, 0);
-            // A folded provider still says which of its models is chosen.
-            const holds = !!activeModel && group.sections.some((section) => section.models.includes(activeModel));
-            const Fold = shut ? ChevronDown : ChevronUp;
-            const usage = limits.of(group.provider);
-            const left = limitLine(usage);
-            const leftPercent = primaryLimit(usage)?.percentRemaining;
-            const leftTone = leftPercent === undefined ? "ok" : limitTone(leftPercent);
-            return (
-              <View key={group.provider} style={{ gap: space.xs }}>
-                <Tap
-                  onPress={() => !searching && fold(group.provider)}
-                  sink={1}
-                  hitSlop={0}
-                  accessibilityRole="button"
-                  accessibilityLabel={group.name + ", " + count + (count === 1 ? " model" : " models") + (holds ? ", holds the chosen model" : "") + (left ? ", " + left : "")}
-                  accessibilityState={{ expanded: !shut }}
-                  style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.xs, paddingTop: space.sm }}
-                >
-                  {/* T3 Code's section heading: the provider's mark, its name muted, the count while folded. */}
-                  <ProviderIcon provider={group.provider} name={group.name} size={15} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                      <T variant="subhead" weight="500" color={roles.muted} numberOfLines={1} style={{ flexShrink: 1 }}>
-                        {group.name}
-                      </T>
-                      <T variant="footnote" color={shut && holds ? roles.accentText : roles.muted} weight={shut && holds ? "600" : "500"} numberOfLines={1} style={{ flex: 1, textAlign: "right" }}>
-                        {shut ? (holds && activeModel ? activeModel.name : String(count)) : ""}
-                      </T>
-                    </View>
-                    {/* What is left of the provider's plan, when it says: "62% of weekly left · resets Mon". */}
-                    {!!left && (
-                      <T variant="footnote" color={leftTone === "out" ? "danger" : leftTone === "low" ? "warning" : roles.muted} numberOfLines={1}>
-                        {left}
-                      </T>
-                    )}
-                  </View>
-                  {!searching && <Fold size={14} color={roles.muted} strokeWidth={2.6} />}
-                </Tap>
-                {!shut && sections.map((section, at) => (
-                  <View key={section.title ?? ""}>
-                    {!!section.title && group.sections.length > 1 && <Label style={{ marginTop: space.xs }}>{section.title}</Label>}
-                    <View>
-                      {section.models.map((model) => (
-                        <ModelRow key={modelKey(model)} model={model} selected={activeModel === model} hostId={host.id} onPick={pick} />
-                      ))}
-                      {at === sections.length - 1 && rest > 0 && <MoreRow key="more" rest={rest} providerName={group.name} onPress={() => more(group.provider)} />}
-                    </View>
-                  </View>
-                ))}
+            <Tap onPress={() => setChoice(saved)} disabled sink={1} hitSlop={0} accessibilityRole="radio" accessibilityLabel={saved.model + ", Unavailable"} accessibilityState={{ checked: sameChoice(choice, saved), disabled: true }}
+              style={{ minHeight: 54, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 18 }}>
+              <ModelMark model={saved.model} provider={saved.provider} size={22} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T numberOfLines={2} style={[type.label, { color: roles.muted }]}>{saved.model}</T>
+                <T variant="footnote" color={roles.muted}>Unavailable</T>
               </View>
-            );
-          })}
-          {paged.rest > 0 && (
-            <MoreRow rest={paged.rest} onPress={() => setSearchPages((n) => n + 1)} />
+            </Tap>
           )}
-          {groups.length === 0 && (
-            <T variant="subhead" color="muted" center style={{ paddingVertical: space.xl }}>
-              {favoritesOnly && !query.trim() ? "Star a model to see it here." : "No models match"}
-            </T>
+          {!searching && filter === QUICK ? (
+            quick.length ? quick.map(({ model, effort }) => row(model, [model.providerName, effort && effortLabel(effort)].filter(Boolean).join(" · "), true, effort))
+              : hint("Star a model to see it here. Hold a model to star it.")
+          ) : (
+            <>
+              {paged.groups.map(({ group, sections, rest }) => (
+                <View key={group.provider}>
+                  {searching && <Label style={{ marginTop: space.sm, marginBottom: 2, paddingHorizontal: 18 }}>{group.name}</Label>}
+                  {sections.map((section) => (
+                    <View key={section.title ?? ""}>
+                      {!!section.title && group.sections.length > 1 && <Label style={{ marginTop: space.xs, marginBottom: 2, paddingHorizontal: 18 }}>{section.title}</Label>}
+                      {section.models.map((model) => row(model, modelSubtitle(model), searching))}
+                    </View>
+                  ))}
+                  {rest > 0 && <ListAction label={moreLabel(rest)} spoken={moreAccessibilityLabel(rest, group.name)} onPress={() => setPages((all) => ({ ...all, [group.provider]: (all[group.provider] ?? 1) + 1 }))} />}
+                </View>
+              ))}
+              {paged.rest > 0 && <ListAction label={moreLabel(paged.rest)} spoken={moreAccessibilityLabel(paged.rest)} onPress={() => setSearchPages((n) => n + 1)} />}
+              {hasOlder && <ListAction label={open ? "Hide older models" : olderLabel(behind.length)} open={open}
+                onPress={() => setExpanded(open ? expanded.filter((id) => id !== filter) : [...expanded, filter])} />}
+              {searching && !inList.length && hint("No models match")}
+            </>
           )}
-
-          <Tap onPress={() => router.dismissTo("/models")} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel="Model providers" style={{ minHeight: FACE_TOUCH, justifyContent: "center" }}>
-            <T variant="subhead" weight="600" color={roles.accentText}>Model providers</T>
-          </Tap>
-        </>
+          {!searching && (
+            <Tap onPress={() => router.dismissTo("/models")} feel="select" sink={1} hitSlop={0} accessibilityRole="button" accessibilityLabel={[notes, "Model providers"].filter(Boolean).join(" ")}
+              style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 18, paddingVertical: 8 }}>
+              {!!notes && <T variant="footnote" color={roles.muted}>{notes}</T>}
+              <T variant="subhead" weight="600" color={roles.accentText}>Model providers</T>
+            </Tap>
+          )}
+        </View>
       )}
-      {!docked && reasoning}
     </ModelSheet>
     </Roles.Provider>
   );
 }
 
+/** "Claude and Kiro not connected.", or nothing for none. */
+const names = (list: string[], rest: string) =>
+  list.length ? (list.length < 2 ? list[0] : list.slice(0, -1).join(", ") + " and " + list.at(-1)) + " " + rest : "";
+
 function SearchField({ value, onChange, close }: { value: string; onChange: (text: string) => void; close: () => void }) {
   const { dark, type } = useTheme();
   const roles = useRoles();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: FACE_TOUCH, paddingHorizontal: 14, borderRadius: FACE_TOUCH / 2, borderWidth: 1, borderColor: roles.boundary, backgroundColor: roles.surface }}>
-      <Search size={17} color={roles.muted} strokeWidth={2.2} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: FACE_TOUCH, paddingHorizontal: 16, borderRadius: 999, backgroundColor: roles.ink + "12" }}>
+      <Search size={17} color={roles.muted} strokeWidth={2.4} />
       <TextInput
         value={value}
         onChangeText={onChange}
         onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === "Escape") close(); }}
-        placeholder="Search"
+        placeholder="Search all models"
         placeholderTextColor={roles.muted}
         keyboardAppearance={dark ? "dark" : "light"}
         selectionColor={roles.accent}
@@ -503,7 +497,7 @@ function SearchField({ value, onChange, close }: { value: string; onChange: (tex
         clearButtonMode="while-editing"
         returnKeyType="search"
         maxFontSizeMultiplier={1.3}
-        accessibilityLabel="Search models"
+        accessibilityLabel="Search all models"
         style={[type.callout, { flex: 1, color: roles.ink, paddingVertical: 0 }]}
       />
     </View>

@@ -91,6 +91,14 @@ test("a quiet bot shows only its doors", async (t) => {
   assert.ok(!page.texts.some((text) => /%|Unknown/.test(text)));
 });
 
+test("the name is one heading that shrinks to fit, whole for a screen reader", async (t) => {
+  for (const name of ["Al", "Gordiehausen", "Mary Jane Watson-Parker", "Donaudampfschifffahrtsgesellschaft"]) {
+    const page = await open(t, { bots: [{ ...orbit, name }] });
+    const heading = page.all("T").find((node) => node.props.accessibilityRole === "header")!;
+    assert.deepEqual([heading.props.children, heading.props.fit, heading.props.numberOfLines], [name, true, undefined]);
+  }
+});
+
 test("from Home it offers Main chat; from the chat it doesn't", async (t) => {
   const home = await open(t, { from: "home" });
   assert.deepEqual(await home.press("Main chat"), ["back", "main b"], "the profile closes before the chat opens");

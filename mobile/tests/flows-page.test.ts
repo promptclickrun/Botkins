@@ -29,7 +29,7 @@ function load({ perms, params = {}, member, chats: own = chats }: { perms?: Perm
     "@/state/hooks": { useBots: () => [bot, other], useChats: () => own, usePart: (k: string) => (k === "chats" ? own : k === "panels" || k === "runs" ? [] : undefined), useWorkflows: () => [workflow], useWorkflowRuns: () => [], useCan: (s: string, a: string) => can(null, s, a), useReady: () => true, useSettings: () => ({}) },
     "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#ff8800" },
     "@/features/chat/navigate": { openChat: (id: string) => routes.push("chat " + id) },
-    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {}, label: {} }) },
+    "@/features/face/tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: { at: () => ({}) }, label: {} }) },
     "@/features/face/FacePage": { leaveFacePage: () => routes.push("back"), FacePage: ({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) => el("Page", { title }, actions, children) },
   };
   const flowKit = phoneModule("../src/features/workflows/flowKit", common);

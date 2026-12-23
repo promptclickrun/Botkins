@@ -19,7 +19,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   chats: [
     "Work in chat", "When sending during a reply", "When a reply finishes", "Default project", "Updates", "Thinking", "Tool calls", "Show usage under replies", "Usage shows", "Show link previews", "Show routine chats",
     "Learn as you go", "Show learning updates", "Learning history", "Bots learn from chats",
-    "Real-time emoji reactions", "Send bot alerts to", "Name chats automatically", "Background upkeep", "Changes per review", "Use what bots know about you",
+    "Real-time emoji reactions", "Animate replies", "Send bot alerts to", "Name chats automatically", "Background upkeep", "Changes per review", "Use what bots know about you",
   ],
   notifications: ["Replies", "Questions and approvals", "Routines", "Reminders", "Goal Briefing Letters", "Muted bots", "Test notification"],
   quiet: ["Silence notifications"],

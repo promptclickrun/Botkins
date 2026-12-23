@@ -90,7 +90,7 @@ function Way({ icon: Icon, title, text, onPress }: { icon?: typeof CalendarClock
     <Tap onPress={onPress} accessibilityRole="button" accessibilityLabel={title + ". " + text} style={[line, { flexDirection: "row", gap: space.md, paddingVertical: space.lg }]}>
       {Icon && <Icon size={22} color={colors.ink} />}
       <View style={{ flex: 1, gap: 2 }}>
-        <T style={[type.title, { fontSize: 17, lineHeight: 22, letterSpacing: -0.2 }]}>{title}</T>
+        <T style={type.title.at(17, 22)}>{title}</T>
         <T variant="subhead" color="muted">{text}</T>
       </View>
     </Tap>

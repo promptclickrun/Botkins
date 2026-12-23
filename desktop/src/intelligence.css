@@ -6,13 +6,6 @@
   flex-direction: column;
   gap: 18px;
 }
-.intelligence .ts-stop {
-  padding-inline: 0;
-  min-height: 36px;
-  max-width: 7em;
-  text-overflow: clip;
-  white-space: normal;
-}
 .intelligence .set-row.stacked > small {
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));

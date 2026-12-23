@@ -750,6 +750,8 @@ let saving: Promise<void> = Promise.resolve();
 // A burst of changes is one write. The file is for the next cold start, and leaving the app writes
 // it at once (onBackground), so a save while the app is in use can wait this long.
 const SAVE_DELAY_MS = 10_000;
+// With no file yet, the first one is written soon: an app closed seconds after it was paired still has a Home.
+const FIRST_SAVE_MS = 1_000;
 /** What the last cache written was made from, each thing by reference: the same again is not written again. */
 let savedFrom: unknown[] | null = null;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -885,7 +887,7 @@ function startBootCacheSaves() {
     }
     // Persist soon when a deleted/revoked chat was evicted; otherwise debounce bursts. Never mid-scroll.
     if (evicted) saveBootCacheWhenIdle();
-    else saveTimer ??= setTimeout(saveBootCacheWhenIdle, SAVE_DELAY_MS);
+    else saveTimer ??= setTimeout(saveBootCacheWhenIdle, lastCache ? SAVE_DELAY_MS : FIRST_SAVE_MS);
   });
 }
 /** Deletes a computer's caches once any write in flight has finished. */
@@ -1440,6 +1442,16 @@ export async function dropProfileBoundPairings(serverIds: ReadonlyArray<string>)
 /** Uses an enrolled profile pairing while leaving any manual pairing for the same computer intact. */
 export function activateProfilePairing(pairing: Pairing) {
   if (activeDemo) throw new LinkError("closed", "End the demo before using a profile.");
+  // The phone's own pairing, which the profile only vouches for, is used as any other: it keeps what the
+  // device holds of that computer. Signing out forgets it all (dropProfileBoundPairings).
+  if (kept.list.some((own) => own.serverId === pairing.serverId && own.secretKey === pairing.secretKey)) {
+    if (!activeProfilePairing && kept.current === pairing.serverId) return;
+    activeProfilePairing = null;
+    kept = using(kept, pairing.serverId);
+    startOver();
+    void saveIndex().catch(() => {});
+    return;
+  }
   if (activeProfilePairing?.serverId === pairing.serverId && activeProfilePairing.secretKey === pairing.secretKey) return;
   stopFollowing();
   activeProfilePairing = pairing;

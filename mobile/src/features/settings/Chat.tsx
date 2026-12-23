@@ -136,6 +136,7 @@ export default function Chat() {
         <Group>
           <Row title="Real-time emoji reactions" subtitle="When off, your bot sees reactions with your next message." toggled={prefs.realtimeReactions} onToggle={(realtimeReactions) => setChatPrefs({ realtimeReactions })} />
           <Row title="Text streaming" subtitle="Show the reply as it's written" toggled={prefs.textStreaming} onToggle={(textStreaming) => setChatPrefs({ textStreaming })} />
+          <Row title="Animate replies" subtitle="Words fade in as a reply is written" toggled={prefs.animateReplies} onToggle={(animateReplies) => setChatPrefs({ animateReplies })} />
           <Row title="Timestamps" toggled={prefs.timestamps} onToggle={(timestamps) => setChatPrefs({ timestamps })} />
           <Row title="Show model used under each turn" titleLines={0} subtitle="Botkins Router always shows its route" subtitleLines={0} toggled={prefs.showModelUsed} onToggle={(showModelUsed) => setChatPrefs({ showModelUsed })} />
           <Row title="Markdown" subtitle="Off shows replies as plain text" toggled={prefs.markdown} onToggle={(markdown) => setChatPrefs({ markdown })} />

@@ -120,7 +120,7 @@
   align-items: center;
   gap: 8px;
   font: 760 calc(23px * var(--text-scale)) / 1.05 var(--face-display);
-  letter-spacing: -.03em;
+  letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
 .bots-who strong svg {
@@ -209,7 +209,7 @@
 .primary-notice h2 {
   margin: 0;
   font: 760 calc(24px * var(--text-scale)) / 1.1 var(--face-display);
-  letter-spacing: -.03em;
+  letter-spacing: -.02em;
 }
 .primary-notice p {
   margin: 0;

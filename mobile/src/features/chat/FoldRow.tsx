@@ -1,7 +1,7 @@
-// A finished turn's work as one muted line directly above its final reply: "Completed · 3 actions ·
-// 1 update" and a small chevron, "· 1 failed" in the danger colour, "· 2 still running" for work the
-// turn started that outlived its reply. A turn that didn't finish leads with "Stopped" or "Needs
-// attention", and the calls it stopped on stay in view under the line. No chip, card or background:
+// A finished turn's work as one muted line directly above its final reply: "Completed · 22 events ·
+// 3m 12s" and a small chevron, "· 2 still running" for work the turn started that outlived its
+// reply. A turn that didn't finish leads with "Stopped" or "Failed", and the calls it stopped on
+// stay in view under the line. No chip, card or background:
 // what floats is glass, finished work is text. A tap opens it in place on a hairline: each thought as
 // one muted line (two lines, then "more"), what the bot said and where the person steered, one line
 // for each group of calls ("Read 3 files, searched files") that opens to the calls themselves, a
@@ -25,7 +25,7 @@ import { commandSheet, helperSheet } from "./HelperRail";
 import { type Item } from "./turn";
 import { openWorker, useChatWorkers } from "./workers";
 import { mostIcon, StepLine } from "./WorkRows";
-import { workCounts, workedLine, type WorkRow, workRows } from "./workTrail";
+import { workedLine, type WorkRow, workRows } from "./workTrail";
 import type { StoryLine } from "../../../../desktop/src/shared/workStory";
 
 /** The folds a person opened or closed, by chat and turn or task message section. */
@@ -274,7 +274,7 @@ export function useAnchoredFold(key: string, byDefault: boolean, hold?: FoldHold
 
 /**
  * A finished turn's line and, opened, its story. One element for a screen reader: "Completed,
- * 3 actions, 42 seconds, 2 still running. Button, collapsed." Drawn above the final reply (Messages.tsx)
+ * 8 events, 42 seconds, 2 still running. Button, collapsed." Drawn above the final reply (Messages.tsx)
  * and on its own for a turn with no reply (FoldRow). The work it started is counted per this turn,
  * also after the turn itself ended; each worker once.
  */
@@ -283,7 +283,7 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
   const { open, line, whole, toggle } = useAnchoredFold(chatId + ":" + item.run.id, false, hold);
   const workers = useChatWorkers(chatId);
   const rows = useMemo(() => item.hideJobs ? [] : workRows(item.run, workers), [item.run, item.hideJobs, workers]);
-  const words = workedLine(item, workCounts(rows));
+  const words = workedLine(item, rows);
   const ended = !!item.ending;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
@@ -302,11 +302,6 @@ export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extrac
           {ended && <TriangleAlert size={14} color={colors.danger} strokeWidth={2.3} />}
           <T variant="subhead" color={ended ? "danger" : "muted"} numberOfLines={2} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] }}>
             {words.lead}
-            {!!words.failed && (
-              <T variant="subhead" color="danger" style={{ fontSize: 15, lineHeight: 20 }}>
-                {" · " + words.failed}
-              </T>
-            )}
             {!!words.running && (
               <T variant="subhead" color="info" style={{ fontSize: 15, lineHeight: 20 }}>
                 {" · " + words.running}

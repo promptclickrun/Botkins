@@ -142,3 +142,114 @@ export function pickerChange(target: PickerTarget, value: Choice | null, speed?:
 }
 
 export const favoriteKey = (host: string, m: { id: string; provider?: string; source?: string }) => JSON.stringify([host, m.provider, m.id, m.source]);
+
+/* ---------------------------------------------------- the list: providers, older models, quick picks */
+
+/** The filter that shows the quick picks: starred models, then recent ones. */
+export const QUICK = "*";
+
+/** Each provider with a model here, once, in the catalog's order: the filters over the list. */
+export function pickerFilters(models: readonly { provider?: string; providerName?: string }[], nameOf: (provider: string) => string) {
+  const out: { provider: string; name: string }[] = [];
+  for (const m of models) {
+    const provider = m.provider ?? "";
+    // The chips are short: "Copilot", not "GitHub Copilot".
+    if (!out.some((entry) => entry.provider === provider)) out.push({ provider, name: (m.providerName ?? nameOf(provider)).replace(/^GitHub (?=Copilot)/, "") });
+  }
+  return out;
+}
+
+/**
+ * A model's line and version, read from its id: "claude-opus-5-6" is 5.6 of "claude-opus", and
+ * "gpt-6.2-sol" is 6.2 of "gpt-sol". Date stamps and preview marks say nothing about either.
+ */
+export function modelLine(id: string): { line: string; version: number[] } {
+  const text = id.toLowerCase().replace(/^.*\//, "").replace(/\[[^\]]*\]$/, "")
+    .replace(/[-_@]20\d\d-?\d\d-?\d\d(?=$|[-_:])/g, "")
+    .replace(/[-_](preview|experimental|exp|latest)(?:[-_]\d\d(?:-?\d\d)?)?(?=$|[-_:])/g, "")
+    .replace(/[-_](?:\d{4}|0\d\d)(?=$|[-_:])/g, "");
+  const line: string[] = [], version: number[] = [];
+  for (const part of text.split(/[-_:\s]+/)) {
+    // "5", "5.6" and "4o" are versions; so is the number stuck to a name, as in "o3", "k2" or "qwen3".
+    const found = /^([a-z]*?)(\d{1,2}(?:\.\d+)*)(o?)$/.exec(part);
+    if (!found) line.push(part);
+    else {
+      if (found[1] && found[1] !== "v") line.push(found[1]);
+      version.push(...found[2].split(".").map(Number));
+    }
+  }
+  return { line: line.join("-"), version };
+}
+
+function newer(a: number[], b: number[]) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+  return 0;
+}
+
+/**
+ * The models a newer one has replaced: same provider, same line, lower version. Only a model this
+ * account is known to have replaces another: not one that is unavailable or an unverified listing.
+ */
+export function olderModels<M extends { id: string; resolvedModel?: string; provider?: string; available: boolean; supplemental?: boolean }>(models: readonly M[]): Set<M> {
+  const read = models.map((model) => {
+    // A family alias ("opus") stands for the model the catalog says it does.
+    const { line, version } = modelLine(model.resolvedModel ?? model.id);
+    return { model, key: (model.provider ?? "") + "\n" + line, version };
+  });
+  const newest = new Map<string, number[]>();
+  for (const { model, key, version } of read) {
+    if (model.available && !model.supplemental && version.length && newer(version, newest.get(key) ?? []) > 0) newest.set(key, version);
+  }
+  return new Set(read.filter(({ key, version }) => version.length && newer(newest.get(key) ?? [], version) > 0).map(({ model }) => model));
+}
+
+export const olderLabel = (count: number) => `Show ${count} older ${count === 1 ? "model" : "models"}`;
+
+/** What this device remembers of the models it has set, by favoriteKey: when, and at which level. */
+export type ModelPicks = Record<string, { at: number; effort?: string }>;
+const RECENT = 5, KEPT = 60;
+
+export function rememberPick(picks: ModelPicks | undefined, key: string, effort: string | undefined, at: number): ModelPicks {
+  const next = Object.entries({ ...picks, [key]: { at, ...(effort && { effort }) } });
+  return Object.fromEntries(next.sort(([, a], [, b]) => b.at - a.at).slice(0, KEPT));
+}
+
+/** Saved picks, without whatever isn't one. */
+export function cleanPicks(value: unknown): ModelPicks {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value as ModelPicks).filter(([key, pick]) =>
+    key.length <= 1024 && Number.isFinite(pick?.at) && (pick.effort === undefined || (typeof pick.effort === "string" && pick.effort.length <= 40))).slice(0, KEPT));
+}
+
+/** Starred models, then the last ones set here, each with its last level. Only models that can be chosen. */
+export function quickPicks<M extends { id: string; provider?: string; source?: string; available: boolean; efforts: string[] }>(
+  models: readonly M[], favorites: readonly string[], picks: ModelPicks | undefined, host: string,
+): { model: M; effort?: string }[] {
+  const rows = models.filter((m) => m.available).map((model) => {
+    const key = favoriteKey(host, model);
+    return { model, starred: favorites.includes(key), pick: picks?.[key] };
+  });
+  const latest = (a: (typeof rows)[number], b: (typeof rows)[number]) => (b.pick?.at ?? 0) - (a.pick?.at ?? 0);
+  return [...rows.filter((r) => r.starred).sort(latest), ...rows.filter((r) => !r.starred && r.pick).sort(latest).slice(0, RECENT)]
+    .map(({ model, pick }) => ({ model, ...(pick?.effort && model.efforts.includes(pick.effort) && { effort: pick.effort }) }));
+}
+
+/* ---------------------------------------------------------------- the card over the list */
+
+/** "Claude Max · 60% left": who serves the model, the plan, and what is left of it when the provider says. */
+export function planLine(name: string, plan?: string, left?: number, billedByUse?: boolean) {
+  const who = !plan ? name : plan.toLowerCase().startsWith(name.toLowerCase()) ? plan : `${name} ${plan}`;
+  if (left !== undefined) return `${who} · ${Math.round(left * 10) / 10}% left`;
+  return billedByUse ? `${who} · billed by use` : who;
+}
+
+/** Where the level on show comes from, in a few words. */
+export function levelFrom({ scope, source, channel, inherited }: PickerTarget, botName: string | undefined, choice: Choice | null | undefined) {
+  const own = `${botName || "Bot"}\u2019s default`;
+  if (choice) {
+    if (!choice.reasoningEffort) return "Model default";
+    return scope === "chat" ? (channel ? "This channel" : "This chat") : scope === "bot" ? own : scope === "global" ? "Global default" : "Set here";
+  }
+  if (!inherited?.reasoningEffort) return "Model default";
+  return source === "Bot default" ? own : source === "Lead's default" ? `${botName || "Lead"}\u2019s default` : source;
+}

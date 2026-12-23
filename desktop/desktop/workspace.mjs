@@ -209,7 +209,7 @@ import {
   validateSelection,
   providersField,
 } from "./preferences.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, usageViewsField } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, chosenChatDisplay, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
@@ -889,7 +889,7 @@ export class Workspace {
       this.state.settings.sidebar = sidebarField();
     }
     try {
-      this.state.settings.chatDisplay = chatDisplayField(this.state.settings.chatDisplay);
+      this.state.settings.chatDisplay = chatDisplayField(chosenChatDisplay(this.state.settings.chatDisplay));
     } catch {
       this.state.settings.chatDisplay = chatDisplayField();
     }

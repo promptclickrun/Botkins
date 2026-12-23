@@ -1,4 +1,4 @@
-import { router, Stack } from "expo-router";
+import { router } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive, ImagePlus,
   Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorCog, MonitorSmartphone, MoonStar, Palette, Puzzle,
@@ -12,6 +12,7 @@ import { locationSettingSummary } from "@/device/geofencesLogic";
 import { useHooksStore } from "@/features/hooks/data";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { hasProviderUpdate } from "@/features/models/providerSummary";
+import { FaceMenuButton } from "@/features/face/FaceMenuButton";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { useBots, usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -114,8 +115,9 @@ export default function Settings() {
     if (searching && first) router.push(hrefOf(first));
   };
   return (
-    <Page keyboard viewKey={query} pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
-      <Stack.Screen options={{ headerTitle: "Settings", headerRight: () => <IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} /> }} />
+    <Page destination title="Settings" leading={<FaceMenuButton variant="soft" />} keyboard viewKey={query}
+      actions={<IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} />}
+      pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
       {!searching && <ComputerInUse />}
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>

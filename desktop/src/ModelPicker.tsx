@@ -1,62 +1,66 @@
+// The model picker (Face spec page 29): a card with the model, its plan and the thinking slider, then
+// one filter per provider over a list that changes in place, and a search of everything. The phone's is
+// mobile/src/features/models/ModelPicker.tsx; what both decide is in shared/modelPicker.ts.
 import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, LayoutGrid, RefreshCw, Search, Star, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, RefreshCw, Search, Star, Undo2, X } from "lucide-react";
 import type { Bot, Chat, FastMode, ModelChoice, ModelInfo, Preferences, ProviderStatus } from "./types";
 import ProviderIcon from "./ProviderIcon";
 import { ModelMark } from "./ModelMark";
-import { ReasoningChoice } from "./ReasoningChoice";
 import { faceVars } from "./face/FaceChat";
 import { colorOf, lookOf } from "./botkins";
 import { faceColors } from "./shared/face";
 import { LEVEL_TEXT, type RouterLevel } from "./shared/modelRouter";
 import { effortLabel, findModel, modelFacts, modelName, plainError, PROVIDER_NAMES, refreshModels, useModelCatalog, useProviders, useProviderUsage } from "./providers";
 import { ModelPickerState, pickerHost } from "./ModelPickerHost";
-import { favoriteKey, levelIssue, pickerChange, pickerScopes, pickerTarget, pickerWords, pickModel, routerAllowed, supports, validSelection, type PickerScope, type PickerTarget } from "./shared/modelPicker";
-import { pickerLine, useNow } from "./ProviderLimits";
+import { cleanPicks, favoriteKey, levelFrom, levelIssue, olderLabel, olderModels, pickerChange, pickerFilters, pickerScopes, pickerTarget, pickerWords, pickModel, planLine, QUICK, quickPicks, rememberPick, routerAllowed, supports, validSelection, type ModelPicks, type PickerScope, type PickerTarget } from "./shared/modelPicker";
 import { moreAccessibilityLabel, moreLabel, PAGE_SIZE, pageGroups, pageMatches } from "./modelPages";
-import { areAllProvidersFolded, isProviderFolded, modelMatchesQuery, readFoldedProviders, toggleAllProvidersFold, toggleProviderFold, writeFoldedProviders } from "./modelFold";
+import { modelMatchesQuery, readFoldedProviders, toggleProviderFold, writeFoldedProviders } from "./modelFold";
 import { storageKey } from "./storage";
-import { railFilter, railProviders, railStep } from "./modelRail";
 import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
-import { FastSwitch } from "./ThinkingSlider";
-import { fastFlip } from "./thinking";
+import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
+import { fastFlip, sliderIndex } from "./thinking";
 import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
 import "./modelSheet.css";
 
-const FOLDED_KEY = storageKey("foldedProviders");
+/* What this window remembers for the picker: the starred models and the ones set lately. */
 const FAVORITES_KEY = storageKey("favoriteModels");
-const foldListeners = new Set<() => void>();
-let foldedCache: string[] | undefined;
-
-function getFoldedSnapshot(): string[] {
-  if (foldedCache === undefined) {
-    foldedCache = readFoldedProviders(typeof localStorage === "undefined" ? null : localStorage, FOLDED_KEY);
-  }
-  return foldedCache;
+const PICKS_KEY = storageKey("modelPicks");
+const listeners = new Set<() => void>();
+const stored = () => (typeof localStorage === "undefined" ? null : localStorage);
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 }
-
-function setFoldedProviders(next: string[]) {
-  foldedCache = next;
-  writeFoldedProviders(next, typeof localStorage === "undefined" ? null : localStorage, FOLDED_KEY);
-  for (const listener of foldListeners) listener();
-}
-
-function subscribeFolded(listener: () => void) {
-  foldListeners.add(listener);
-  return () => {
-    foldListeners.delete(listener);
-  };
-}
-
 let favoritesCache: string[] | undefined;
 function getFavorites() {
-  if (!favoritesCache) favoritesCache = readFoldedProviders(typeof localStorage === "undefined" ? null : localStorage, FAVORITES_KEY);
+  if (!favoritesCache) favoritesCache = readFoldedProviders(stored(), FAVORITES_KEY);
   return favoritesCache;
 }
 function toggleFavorite(key: string) {
   favoritesCache = toggleProviderFold(getFavorites(), key);
-  writeFoldedProviders(favoritesCache, localStorage, FAVORITES_KEY);
-  for (const listener of foldListeners) listener();
+  writeFoldedProviders(favoritesCache, stored(), FAVORITES_KEY);
+  for (const listener of listeners) listener();
+}
+let picksCache: ModelPicks | undefined;
+function getPicks() {
+  if (!picksCache) {
+    try {
+      picksCache = cleanPicks(JSON.parse(stored()?.getItem(PICKS_KEY) ?? "{}"));
+    } catch {
+      picksCache = {};
+    }
+  }
+  return picksCache;
+}
+function keepPick(key: string, effort: string | undefined) {
+  picksCache = rememberPick(getPicks(), key, effort, Date.now());
+  try {
+    stored()?.setItem(PICKS_KEY, JSON.stringify(picksCache));
+  } catch {
+    // Storage may be unavailable; the pick still shows until the window closes.
+  }
+  for (const listener of listeners) listener();
 }
 
 /** A model choice as plain text: "Claude Opus 5.5 · High". Pass the catalog for friendly names. */
@@ -123,48 +127,34 @@ const SAVED = "saved";
 export const names = (list: string[]) =>
   list.length < 2 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
 
-type Row = { m: ModelInfo; index: number };
-type Group = { provider: string; name: string; group?: string; models: Row[] };
-/** A provider's groups (one per service, or just one), for paging the provider as a whole. */
-type ProviderGroups = { provider: string; name: string; sections: Group[] };
+/** A row's model and the line under its name. `effort` is the level a quick pick was last set at. */
+type Row = { m: ModelInfo; note: string; effort?: string };
+type Section = { group?: string; models: Row[] };
+type Group = { provider: string; name: string; sections: Section[] };
 /** The key of a "Show more" row: a provider's, or the search's (MORE alone). */
 const MORE = "more:";
 const isMore = (key: string) => key.startsWith(MORE);
+/** The row that shows a provider's older models, or puts them away. */
+const OLDER = "older";
 
-/** Groups of the same provider, which groupModels keeps side by side, together. */
-function byProvider(groups: Group[]): ProviderGroups[] {
-  const out: ProviderGroups[] = [];
-  for (const g of groups) {
-    const last = out[out.length - 1];
-    if (last?.provider === g.provider) last.sections.push(g);
-    else out.push({ provider: g.provider, name: g.name, sections: [g] });
-  }
-  return out;
-}
-
-/** Models under their provider, in the catalog's order; a provider with services (OpenCode) is split by service. */
-function groupModels(models: ModelInfo[], query: string, include: (model: ModelInfo) => boolean): Group[] {
+/** Rows under their provider, in the order given; a provider with services (OpenCode) is split by service. */
+function groupRows(rows: Row[]): Group[] {
   const groups: Group[] = [];
-  models.forEach((m, index) => {
-    if (!include(m) || !modelMatchesQuery(m, query)) return;
-    const provider = m.provider ?? "";
-    let g = groups.find((g) => g.provider === provider && g.group === m.group);
-    if (!g) {
-      g = { provider, name: m.providerName ?? PROVIDER_NAMES[provider] ?? provider, group: m.group, models: [] };
-      // A provider's services stay together, after the provider's first one.
-      const last = groups.map((x) => x.provider).lastIndexOf(provider);
-      groups.splice(last < 0 ? groups.length : last + 1, 0, g);
-    }
-    g.models.push({ m, index });
-  });
+  for (const row of rows) {
+    const provider = row.m.provider ?? "";
+    let group = groups.find((g) => g.provider === provider);
+    if (!group) groups.push((group = { provider, name: row.m.providerName ?? PROVIDER_NAMES[provider] ?? provider, sections: [] }));
+    let section = group.sections.find((s) => s.group === row.m.group);
+    if (!section) group.sections.push((section = { group: row.m.group, models: [] }));
+    section.models.push(row);
+  }
   return groups;
 }
 
-/** Keeps `el` in view inside the scrolling list, below the sticky provider heading. */
+/** Keeps `el` in view inside the scrolling list. */
 function reveal(list: HTMLElement | null, el: HTMLElement | null) {
   if (!list || !el) return;
-  const head = 30;
-  if (el.offsetTop - head < list.scrollTop) list.scrollTop = Math.max(0, el.offsetTop - head);
+  if (el.offsetTop < list.scrollTop) list.scrollTop = el.offsetTop;
   else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight)
     list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
 }
@@ -191,8 +181,6 @@ type PickerProps = {
   onChange?: (choice: ModelChoice | undefined) => void;
   /** Opens Settings › Model providers. Without it the picker names the providers but offers no link. */
   openProviders?: () => void;
-  /** A rail of provider marks beside the list, to show one provider's models (the chat's model dialog). */
-  rail?: boolean;
   /**
    * The computer the bot, chat, routine or task runs on, in the unified view (listHost): its own models
    * are listed, since its providers run the turn. None: the computer Settings applies to.
@@ -216,39 +204,41 @@ export default function ModelPicker(props: PickerProps) {
   return <Editor key={key} {...props} bot={bot} host={host} target={target} busy={!!chat && state?.streams?.[chat.id] !== undefined} />;
 }
 
-function Editor({ target, host, bot, busy, done, onChange, openProviders, rail = false, hostId, speedSettings: initialSpeed }:
+function Editor({ target, host, bot, busy, done, onChange, openProviders, hostId, speedSettings: initialSpeed }:
   PickerProps & { host: ReturnType<typeof pickerHost>; target: PickerTarget; /** A reply is under way in this chat. */ busy: boolean }) {
   const { scope, inherited, saved: value } = target;
   const speedSettings = ["global", "chat", "bot"].includes(scope) && (initialSpeed || host.settings) && supports(host.access, "fast-mode-v1")
     ? { value: target.savedSpeed, inherited: target.inheritedSpeed } : undefined;
   const catalog = useModelCatalog(hostId, scope === "computerUse");
   const { providers } = useProviders(hostId);
-  // What is left of each provider's plan, for the line under its name.
+  // What is left of each provider's plan, for the card.
   const { usage } = useProviderUsage(hostId);
-  const now = useNow();
   // Botkins Router ("model-router-v1") is a model choice for chats, bots and the defaults, never a backup or compaction model.
   const allowRouter = routerAllowed(scope, host.access);
   const models = useMemo(() => allowRouter ? catalog.models : catalog.models.filter((m) => m.provider !== "botkins-router"), [allowRouter, catalog.models]);
   const fallback = providers?.find((p) => p.default)?.id;
   const [edit, setEdit] = useState<ModelChoice | null>();
   const draft = (edit === undefined ? value : edit) ?? undefined;
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const favorites = useSyncExternalStore(subscribeFolded, getFavorites);
+  const favorites = useSyncExternalStore(subscribe, getFavorites);
+  const picks = useSyncExternalStore(subscribe, getPicks);
   const [refreshing, setRefreshing] = useState(false);
   const [speedEdit, setSpeedEdit] = useState<FastMode | null>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(""),
     [saved, setSaved] = useState(false),
     [query, setQuery] = useState("");
-  // How many pages of models each provider shows, and a search's matches; both start at one when
-  // the picker opens, and a new search starts its matches at one.
+  // The filter the person tapped, the one the picker opened on, and the providers whose older models are open.
+  const [tapped, setTapped] = useState<string>();
+  const [opened, setOpened] = useState<string>();
+  const [expanded, setExpanded] = useState<string[]>([]);
+  // How many pages of models each provider shows, and a search's matches; a new search starts at one.
   const [pages, setPages] = useState<Record<string, number>>({});
   const [searchPages, setSearchPages] = useState(1);
-  // The row the arrow keys are on when it isn't the chosen one: a "Show more" row, or the first
-  // model it revealed. Undefined follows the chosen row.
+  // The row the arrow keys are on when it isn't the chosen one. Undefined follows the chosen row.
   const [cursor, setCursor] = useState<string>();
   const uid = useId();
   const list = useRef<HTMLDivElement>(null);
+  const chips = useRef<(HTMLButtonElement | null)[]>([]);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -268,56 +258,55 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
   const valid = validSelection(draft, speedSettings ? speedEdit : undefined, effectiveInfo);
   const unavailable = models.length > 0 && !pending && !valid;
   const ready = !catalog.loading && !saving && !refreshing;
-  // The list marks the model in force, inherited or not; the line under the title says where it comes from.
+  // The list marks the model in force, inherited or not; the card says where it comes from.
   const selected = effectiveInfo ? keyFor(effectiveInfo) : draft ? SAVED : "";
   const words = pickerWords(target, bot?.name);
   const issue = levelIssue(effective, effectiveInfo, effortLabel);
+  const nameOfProvider = (m: ModelInfo) => m.providerName ?? PROVIDER_NAMES[m.provider ?? ""] ?? m.provider ?? "";
+  const about = (m: ModelInfo) => [modelFacts(m)[0]?.text, m.description].filter(Boolean).join(" · ");
 
-  const groups = useMemo(() => groupModels(models, query, (m) => !favoritesOnly || favorites.includes(favoriteKey(host.key, m))), [models, query, favoritesOnly, favorites, host.key]);
-  const allGroups = useMemo(() => byProvider(groups), [groups]);
-  const searching = !!query.trim() || favoritesOnly;
-  const railList = useMemo(() => railProviders(models, (id) => PROVIDER_NAMES[id] ?? id), [models]);
-  const showRail = rail && railList.length > 1;
-  const [railPick, setRailPick] = useState<string>();
-  const railed = railFilter(allGroups, showRail ? railPick : undefined, searching);
-  const providerGroups = railed.groups;
-  // One provider on its own, or a search, shows every model with no folding.
-  const unfolded = searching || railed.only;
-  const folded = useSyncExternalStore(subscribeFolded, getFoldedSnapshot);
-  const providerIds = useMemo(() => providerGroups.map((p) => p.provider), [providerGroups]);
-  const allFolded = areAllProvidersFolded(folded, providerIds);
-  const canFoldAll = providerGroups.length > 1 && !unfolded;
-  // Only a page of each provider's models is drawn (a provider can list hundreds); the chosen one
-  // is always among them. A search pages its matches across every provider.
-  const chosenInfo = effectiveInfo;
-  const paged = useMemo(() => {
-    const isChosen = (row: Row) => !!chosenInfo && row.m === chosenInfo;
-    return searching
-      ? pageMatches<Row, Group, ProviderGroups>(providerGroups, searchPages, isChosen)
-      : { groups: pageGroups<Row, Group, ProviderGroups>(providerGroups, pages, isChosen), rest: 0 };
-  }, [providerGroups, searching, searchPages, pages, chosenInfo]);
-  const railButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  const railAt = showRail ? Math.max(0, railPick === undefined ? 0 : railList.findIndex((p) => p.provider === railPick) + 1) : 0;
-  function pickRail(provider: string | undefined) {
-    setRailPick(provider);
-    setCursor(undefined);
-    if (list.current) list.current.scrollTop = 0;
-  }
-  // The rows in the order arrow keys move through them: the choices, and the "Show more" rows.
+  const older = useMemo(() => olderModels(models), [models]);
+  const filters = useMemo(() => pickerFilters(models, (id) => PROVIDER_NAMES[id] ?? id), [models]);
+  const quick = useMemo(() => quickPicks(models, favorites, picks, host.key), [models, favorites, picks, host.key]);
+  // It opens on the quick picks, or else the current model's provider, and stays put as stars change.
+  const home = quick.length ? QUICK : effectiveInfo?.provider ?? filters[0]?.provider ?? QUICK;
+  if (opened === undefined && models.length && !catalog.loading) setOpened(home);
+  const wanted = tapped ?? opened ?? home;
+  // A list that was replaced may not have that provider any more.
+  const filter = wanted === QUICK || filters.some((f) => f.provider === wanted) ? wanted : home;
+  const searching = !!query.trim();
+  const inList = searching ? models.filter((m) => modelMatchesQuery(m, query)) : filter === QUICK ? [] : models.filter((m) => (m.provider ?? "") === filter);
+  const open = expanded.includes(filter);
+  // Older versions wait behind a row, but never the one in use.
+  const behind = searching || filter === QUICK ? [] : inList.filter((m) => older.has(m) && m !== effectiveInfo);
+  const rows: Row[] = searching
+    ? inList.map((m) => ({ m, note: [nameOfProvider(m), about(m)].filter(Boolean).join(" · ") }))
+    : filter === QUICK
+      ? quick.map(({ model: m, effort }) => ({ m, effort, note: [nameOfProvider(m), effort && effortLabel(effort)].filter(Boolean).join(" · ") }))
+      : [...inList.filter((m) => !older.has(m) || (!open && m === effectiveInfo)), ...(open ? inList.filter((m) => older.has(m)) : [])].map((m) => ({ m, note: about(m) }));
+  const groups: Group[] = filter === QUICK && !searching
+    ? (rows.length ? [{ provider: QUICK, name: "Quick picks", sections: [{ models: rows }] }] : [])
+    : groupRows(rows);
+  // Only a page of a long list is drawn (a provider can list hundreds); the chosen one is always among them.
+  const isChosen = (row: Row) => !!effectiveInfo && row.m === effectiveInfo;
+  const paged = searching
+    ? pageMatches<Row, Section, Group>(groups, searchPages, isChosen)
+    : { groups: pageGroups<Row, Section, Group>(groups, pages, isChosen), rest: 0 };
+  const hasOlder = !searching && filter !== QUICK && (open ? inList.some((m) => older.has(m)) : behind.length > 0);
+
+  // The rows in the order arrow keys move through them.
   const order = [
     ...(draft && !info && !searching ? [SAVED] : []),
-    ...paged.groups.flatMap((p) =>
-      isProviderFolded(folded, p.group.provider, unfolded)
-        ? []
-        : [
-            ...p.sections.flatMap((g) => g.models.filter(({ m }) => m.available).map(({ m }) => keyFor(m))),
-            ...(p.rest > 0 ? [MORE + p.group.provider] : []),
-          ],
-    ),
+    ...paged.groups.flatMap((p) => [
+      ...p.sections.flatMap((s) => s.models.filter(({ m }) => m.available).map(({ m }) => keyFor(m))),
+      ...(p.rest > 0 ? [MORE + p.group.provider] : []),
+    ]),
     ...(paged.rest > 0 ? [MORE] : []),
+    ...(hasOlder ? [OLDER] : []),
   ];
   const optionId = (key: string) => {
     if (key === SAVED) return uid + "-saved";
+    if (key === OLDER) return uid + "-older";
     if (isMore(key)) return uid + "-more-" + key.slice(MORE.length).replace(/[^\w-]/g, "_");
     return uid + "-m" + models.findIndex((m) => keyFor(m) === key);
   };
@@ -325,24 +314,28 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
   const visible = order.includes(active);
   useEffect(() => {
     if (visible) reveal(list.current, document.getElementById(optionId(active)));
-  }, [active, visible, groups]);
+  }, [active, visible, filter, models]);
 
-  /**
-   * Draws the next page behind a "Show more" row. From the keyboard, the arrow keys go on from the
-   * first model it revealed (or stay on the row when none of them can be chosen).
-   */
+  /** Draws the next page behind a "Show more" row; from the keyboard, the arrows go on into it. */
   function showMore(key: string, fromKeys: boolean) {
     const provider = key.slice(MORE.length);
-    const entry = paged.groups.find((p) => p.group.provider === provider);
-    const rows = key === MORE ? paged.groups.flatMap((p) => p.group.sections) : (entry?.group.sections ?? []);
+    const all = (key === MORE ? groups : groups.filter((g) => g.provider === provider)).flatMap((g) => g.sections.flatMap((s) => s.models));
     const from = (key === MORE ? searchPages : (pages[provider] ?? 1)) * PAGE_SIZE;
     if (key === MORE) setSearchPages((n) => n + 1);
-    else setPages((all) => ({ ...all, [provider]: (all[provider] ?? 1) + 1 }));
+    else setPages((shown) => ({ ...shown, [provider]: (shown[provider] ?? 1) + 1 }));
     if (!fromKeys) return setCursor(undefined);
-    // Under a search, the providers' later matches aren't in paged.groups yet: count them from groups.
-    const flat = key === MORE ? groups.flatMap((g) => g.models) : rows.flatMap((g) => g.models);
-    const next = flat.slice(from, from + PAGE_SIZE).find(({ m }) => m.available);
+    const next = all.slice(from, from + PAGE_SIZE).find(({ m }) => m.available);
     setCursor(next ? keyFor(next.m) : key);
+  }
+  function toggleOlder() {
+    setCursor(undefined);
+    setExpanded(open ? expanded.filter((id) => id !== filter) : [...expanded, filter]);
+  }
+  function show(next: string) {
+    setTapped(next);
+    setQuery("");
+    setCursor(undefined);
+    if (list.current) list.current.scrollTop = 0;
   }
 
   const change = (choice?: ModelChoice) => {
@@ -357,7 +350,8 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
     if (key === SAVED) return;
     const m = models.find((m) => keyFor(m) === key);
     if (!m || !m.available) return;
-    change(pickModel(m, level, effectiveInfo?.provider));
+    // A quick pick comes back at the level it was last set at.
+    change(pickModel(m, rows.find((row) => row.m === m)?.effort ?? level, effectiveInfo?.provider));
   }
   function keys(e: KeyboardEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -375,9 +369,10 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
               : -2;
     if (next === -2) {
       if (e.key === "Enter" && active !== selected && visible) {
-        // On a "Show more" row, or a model the arrow keys reached through one.
+        // On a "Show more" or older row, or a model the arrow keys reached through one.
         e.preventDefault();
         if (isMore(active)) showMore(active, true);
+        else if (active === OLDER) toggleOlder();
         else pick(active);
       } else if (e.key === "Enter" && visible) {
         e.preventDefault();
@@ -388,7 +383,7 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
     e.preventDefault();
     const key = order[next];
     if (key === undefined) return;
-    if (isMore(key)) setCursor(key);
+    if (isMore(key) || key === OLDER) setCursor(key);
     else pick(key);
   }
   function setLevel(effort: string) {
@@ -426,7 +421,6 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
     setSaved(false);
     setError("");
     setQuery("");
-    setFavoritesOnly(false);
     done?.();
   };
   async function apply() {
@@ -440,6 +434,7 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
         if (patch.fastMode !== undefined) await window.botkins.setModel(patch.scope, id, patch.value, patch.fastMode);
         else await window.botkins.setModel(patch.scope, id, patch.value);
       }
+      if (draft && info) keepPick(favoriteKey(host.key, info), draft.reasoningEffort ?? info.defaultEffort);
       if (!mounted.current) return;
       setEdit(undefined);
       setSpeedEdit(undefined);
@@ -463,13 +458,31 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
       setRefreshing(false);
     }
   }
+
+  // The card: the model in force, who serves it and what is left, the level and where it comes from.
+  const cardProvider = effectiveInfo?.provider ?? (effective ? effective.provider ?? fallback : undefined);
+  const plan = usage?.find((u) => u.provider === cardProvider);
+  const limit = plan?.limits.find((l) => l.primary && l.percentRemaining !== undefined) ?? plan?.limits.find((l) => l.percentRemaining !== undefined && !l.model);
+  const status = providers?.find((p) => p.id === cardProvider);
+  const cardName = effective ? modelName(effective, models, fallback) : words.clear || "No model chosen";
+  const cardNote = effective && cardProvider
+    ? planLine(effectiveInfo ? nameOfProvider(effectiveInfo) : status?.name ?? PROVIDER_NAMES[cardProvider] ?? cardProvider, status?.plan ?? plan?.plan, limit?.percentRemaining, plan?.account === "api-key")
+    : INHERIT_HELP[scope] ?? "";
+  const shownLevel = levels[sliderIndex(levels, level, effectiveInfo?.defaultEffort)];
+  // Every scope but the global default can go back to what it follows. A named mode (Automatic, No
+  // backup model) is a choice of its own, so it stays on show; a default shows only once it can be reset.
+  const clears = scope !== "global" && (!!draft || !["chat", "bot", "message", "routine"].includes(scope));
+  // The card says where the level comes from. A model without levels says where it comes from here.
+  const origin = levels.length ? (target.kept ? words.own : "") : draft || scope === "global" ? words.own : inherited ? words.inherited : "";
   // Defaults for everything belong to no bot, so they wear no bot's color.
   // Edit bot's Intelligence page and its Backup model fold already name these two.
   const onBotPage = !done && (scope === "bot" || scope === "botBackup");
   const tint = bot && ["chat", "bot", "botBackup", "message", "routine"].includes(scope) ? faceVars(faceColors(lookOf(bot), colorOf(bot))) : undefined;
+  const chipIds = [QUICK, ...filters.map((f) => f.provider)];
+
   return (
     <div
-      className={"model-picker" + (done ? " mp-sheet" : "") + (tint ? " face-roles" : "")}
+      className={"model-picker" + (done ? " mp-sheet" : " mp-inline") + (tint ? " face-roles" : "")}
       style={tint}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
@@ -478,27 +491,15 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
         cancel();
       }}
     >
-      {done && <div className="mp-top">
-        <h2>{words.title}</h2>
-        <button type="button" className="mp-round" aria-label="Close" title="Close" onClick={cancel}><X size={20} aria-hidden="true" /></button>
-      </div>}
-      <div className="mp-intro">
-        {!done && !onBotPage && <h3>{words.title}</h3>}
-        <p aria-live="polite">{[draft && patch ? "Not applied yet" : draft || scope === "global" ? words.own : words.inherited, host.name, onBotPage && scope === "bot" && "For new chats"].filter(Boolean).join(" · ")}</p>
-        {scope === "bot" && !onBotPage && <p>For new chats. Chats you already have keep their model.</p>}
-        {busy && <p>The reply under way keeps its model. A change starts with your next message.</p>}
-      </div>
-      <div className="mp-head">
-        <h4 id={uid + "-label"}>Model</h4>
+      <div className="mp-top">
+        <div className="mp-title">
+          <h2 id={uid + "-label"} className={onBotPage ? "visually-hidden" : undefined}>{words.title}</h2>
+          <p aria-live="polite">{[draft && patch ? "Not applied yet" : origin, host.name].filter(Boolean).join(" · ")}</p>
+        </div>
         <button type="button" className="mp-round" aria-label="Refresh models" title="Refresh models" disabled={!ready} onClick={() => void refresh()}>
           <RefreshCw className={refreshing ? "mp-refreshing" : ""} size={16} aria-hidden="true" />
         </button>
-        {canFoldAll && (
-          <button type="button" className="mp-round" aria-label={allFolded ? "Open every provider" : "Fold every provider"} title={allFolded ? "Open every provider" : "Fold every provider"}
-            onClick={() => setFoldedProviders(toggleAllProvidersFold(folded, providerIds))}>
-            {allFolded ? <ChevronsUpDown size={16} aria-hidden="true" /> : <ChevronsDownUp size={16} aria-hidden="true" />}
-          </button>
-        )}
+        {done && <button type="button" className="mp-round" aria-label="Close" title="Close" onClick={cancel}><X size={20} aria-hidden="true" /></button>}
       </div>
       {empty ? (
         <div className="mp-empty" role="status">
@@ -506,311 +507,229 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
           {openProviders && <small>{setup("Set up providers")}</small>}
         </div>
       ) : (
-        <div className={"mp-panel" + (showRail ? " has-rail" : "")}>
-          {showRail && (
-            // T3 Code's provider rail: one mark per provider, and All. Arrow keys move along it.
-            <div
-              className="mp-rail"
-              role="toolbar"
-              aria-label="Providers"
-              aria-orientation="vertical"
+        <div className="mp-body">
+          <div className="mp-card">
+            <div className="mp-card-head">
+              <span className="mp-mark" aria-hidden="true">
+                {effective && <ModelMark model={effective.model} name={cardName} provider={cardProvider} size={20} />}
+              </span>
+              <span className="mp-card-name">
+                <strong>{cardName}</strong>
+                {cardNote && <small className={limit && limit.percentRemaining! <= 10 ? "low" : undefined}>{cardNote}</small>}
+              </span>
+              {fast && (supportsFast || effectiveSpeed !== "off") && (
+                <FastSwitch
+                  effective={effectiveSpeed}
+                  supported={supportsFast}
+                  disabled={!ready}
+                  onToggle={() => {
+                    const next = fastFlip(effectiveSpeed, speedSettings.inherited, scope === "chat" || scope === "bot" ? scope : "global", preferredFast);
+                    setSpeedEdit((next ?? target.inheritedSpeed) === (target.savedSpeed ?? target.inheritedSpeed) ? undefined : next);
+                    setSaved(false);
+                    setError("");
+                  }}
+                />
+              )}
+              {shownLevel !== undefined && (
+                <span className="mp-card-level">
+                  <strong>{issue ? "Choose a level" : effortLabel(shownLevel)}</strong>
+                  {!issue && <small>{levelFrom(target, bot?.name, draft ?? null)}</small>}
+                </span>
+              )}
+            </div>
+            {levels.length > 0 && effectiveInfo && (
+              <ThinkingSlider levels={levels} value={level} defaultEffort={effectiveInfo.defaultEffort} label={routed ? "Level" : "Reasoning"}
+                disabled={!ready || !effectiveInfo.available} onChange={setLevel} />
+            )}
+            {effectiveInfo && !levels.length && !catalog.loading && <p className="mp-auto">This model sets its own reasoning.</p>}
+            {issue && <p className="mp-issue" role="alert">{issue}</p>}
+            {routed && !issue && level in LEVEL_TEXT && <p className="mp-auto">{LEVEL_TEXT[level as RouterLevel].about}</p>}
+            {fast && effectiveSpeed !== "off" && (
+              <p role="status" className="mp-auto">{speeds?.[effectiveSpeed] ? "Fast uses plan allowance faster." : "Fast is unavailable for this model."}</p>
+            )}
+          </div>
+          {scope === "bot" && <p className="mp-auto mp-scope-note">For new chats. Chats you already have keep their model.</p>}
+          {busy && <p className="mp-auto mp-scope-note">The reply under way keeps its model. A change starts with your next message.</p>}
+          {clears && (
+            <button type="button" className="mp-inherit" aria-pressed={!draft} disabled={!ready} onClick={() => change(undefined)}>
+              <Undo2 size={18} aria-hidden="true" />
+              <span>
+                <strong>{words.clear}</strong>
+                <small>{inherited ? modelLabel(inherited, models, fallback) + " · " + target.source : INHERIT_HELP[scope]}</small>
+              </span>
+              {!draft && <Check size={18} aria-hidden="true" />}
+            </button>
+          )}
+          <div className="mp-main">
+            <div className="mp-filters" role="toolbar" aria-label="Providers"
               onKeyDown={(e) => {
-                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-                if (e.key === "ArrowRight") {
-                  e.preventDefault();
-                  list.current?.focus();
-                  return;
-                }
-                const at = railButtons.current.indexOf(e.target as HTMLButtonElement);
-                const next = railStep(at < 0 ? railAt : at, railList.length + 1, e.key);
-                if (next < 0) return;
+                const at = chips.current.indexOf(e.target as HTMLButtonElement);
+                const next = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? chipIds.length - 1 : -1;
+                if (at < 0 || next < 0 || next >= chipIds.length) return;
                 e.preventDefault();
-                railButtons.current[next]?.focus();
-              }}
-            >
-              {[undefined, ...railList.map((p) => p.provider)].map((provider, i) => {
-                const entry = railList[i - 1];
-                const label = entry ? entry.name || "Other models" : "All providers";
-                const on = provider === undefined ? !railed.only : railed.only && railPick === provider;
+                chips.current[next]?.focus();
+              }}>
+              {chipIds.map((id, i) => {
+                const entry = filters[i - 1];
+                const on = !searching && filter === id;
+                const label = entry ? entry.name || "Other models" : "Quick picks";
                 return (
-                  <button
-                    key={provider === undefined ? "*" : "p:" + provider}
-                    ref={(el) => {
-                      railButtons.current[i] = el;
-                    }}
-                    type="button"
-                    className="mp-rail-button"
-                    aria-pressed={on}
-                    aria-label={label}
-                    title={label}
-                    tabIndex={i === railAt ? 0 : -1}
-                    onClick={() => pickRail(provider)}
-                  >
-                    {entry ? <ProviderIcon provider={entry.provider} name={entry.name} size={20} /> : <LayoutGrid size={18} strokeWidth={2.2} aria-hidden="true" />}
-                    <span className="mp-rail-label">{label}</span>
+                  <button key={id} ref={(el) => { chips.current[i] = el; }} type="button" className={"mp-chip" + (entry ? "" : " mp-chip-star")}
+                    aria-pressed={on} aria-label={label} title={label} tabIndex={id === filter ? 0 : -1} onClick={() => show(id)}>
+                    {entry ? <ProviderIcon provider={entry.provider} name={entry.name} size={15} /> : <Star size={16} fill="currentColor" aria-hidden="true" />}
+                    {entry && <span>{label}</span>}
                   </button>
                 );
               })}
             </div>
-          )}
-          <div className="mp-column">
-            <div className="mp-find">
-              <span className="mp-find-line">
-                <Search size={16} aria-hidden="true" />
-                <input
-                  type="text"
-                  aria-label="Search models"
-                  aria-controls={uid + "-list"}
-                  placeholder="Search models"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setSearchPages(1);
-                    setCursor(undefined);
-                  }}
-                  onKeyDown={(e) => {
-                    if (!e.nativeEvent.isComposing && (e.key === "ArrowDown" || e.key === "Enter")) {
-                      e.preventDefault();
-                      if (!visible && order.length && !isMore(order[0])) setCursor(order[0]);
-                      list.current?.focus();
-                    }
-                  }}
-                />
-                <button type="button" className="mp-star" aria-label="Favorites only" title="Favorites only" aria-pressed={favoritesOnly} onClick={() => { setFavoritesOnly(!favoritesOnly); setSearchPages(1); }}>
-                  <Star size={17} fill={favoritesOnly ? "currentColor" : "none"} />
-                </button>
-              </span>
-            </div>
-        <div
-          ref={list}
-          id={uid + "-list"}
-          className="mp-list"
-          role="listbox"
-          aria-labelledby={uid + "-label"}
-          aria-activedescendant={visible ? optionId(active) : undefined}
-          aria-busy={catalog.loading || undefined}
-          tabIndex={0}
-          onKeyDown={keys}
-        >
-          {draft && !info && !searching && (
             <div
-              role="option"
-              id={optionId(SAVED)}
-              aria-selected={selected === SAVED}
-              aria-label={modelName(draft, models, fallback)}
-              aria-describedby={uid + "-saved-desc"}
-              className={"mp-option unavailable" + (active === SAVED ? " active" : "")}
+              ref={list}
+              id={uid + "-list"}
+              className="mp-list"
+              role="listbox"
+              aria-labelledby={uid + "-label"}
+              aria-activedescendant={visible ? optionId(active) : undefined}
+              aria-busy={catalog.loading || undefined}
+              tabIndex={0}
+              onKeyDown={keys}
             >
-              <span className="mp-lead" aria-hidden="true" />
-              <span className="mp-text">
-                <span className="mp-name">
-                  <ModelBadge choice={draft} models={models} hostId={hostId} size={13} effort={false} />
-                  <Check size={14} className="mp-check" aria-hidden="true" />
-                </span>
-                <small id={uid + "-saved-desc"}>
-                  {catalog.loading
-                    ? ""
-                    : pending
-                      ? (providerOf(draft)?.name ?? "Its provider") + " is still starting."
-                      : models.length
-                        ? "Not available now"
-                        : ""}
-                </small>
-              </span>
-            </div>
-          )}
-          {catalog.loading && !models.length && (
-            <div className="mp-note mp-loading" role="presentation">
-              <LoadingGrid compact delay={0} label="Loading models" caption="Loading models…" />
-            </div>
-          )}
-          {paged.groups.map((entry) => {
-            const provider = entry.group.provider;
-            const shut = isProviderFolded(folded, provider, unfolded);
-            const count = entry.group.sections.reduce((sum, s) => sum + s.models.length, 0);
-            const holds = !!chosenInfo && entry.group.sections.some((s) => s.models.some((r) => r.m === chosenInfo));
-            const left = pickerLine(usage?.find((u) => u.provider === provider), now);
-            const headLabel = [
-              entry.group.name,
-              `${count} ${count === 1 ? "model" : "models"}`,
-              holds && chosenInfo ? `${chosenInfo.name} selected` : "",
-              left?.text ?? "",
-            ]
-              .filter(Boolean)
-              .join(", ");
-            return (
-              <div
-                key={provider}
-                role="group"
-                aria-label={entry.group.name}
-                aria-describedby={left ? uid + "-left-" + provider : undefined}
-              >
-                <button
-                  type="button"
-                  className={"mp-group-head" + (shut ? " folded" : "") + (unfolded ? " static" : "")}
-                  aria-expanded={unfolded ? undefined : !shut}
-                  aria-label={headLabel}
-                  tabIndex={unfolded ? -1 : 0}
-                  onClick={() => !unfolded && setFoldedProviders(toggleProviderFold(folded, provider))}
+              {draft && !info && !searching && (
+                <div
+                  role="option"
+                  id={optionId(SAVED)}
+                  aria-selected={selected === SAVED}
+                  aria-label={modelName(draft, models, fallback)}
+                  aria-describedby={uid + "-saved-desc"}
+                  className={"mp-option unavailable" + (active === SAVED ? " active" : "")}
                 >
-                  <ProviderIcon provider={provider} name={entry.group.name} size={14} />
-                  <span className="mp-group-name">{entry.group.name}</span>
-                  <span className={"mp-group-count" + (shut && holds ? " chosen" : "")}>
-                    {shut && holds && chosenInfo ? chosenInfo.name : count}
+                  <span className="mp-lead" aria-hidden="true" />
+                  <span className="mp-text">
+                    <span className="mp-name">
+                      <ModelBadge choice={draft} models={models} hostId={hostId} size={13} effort={false} />
+                    </span>
+                    <small id={uid + "-saved-desc"}>
+                      {catalog.loading
+                        ? ""
+                        : pending
+                          ? (providerOf(draft)?.name ?? "Its provider") + " is still starting."
+                          : models.length
+                            ? "Not available now"
+                            : ""}
+                    </small>
                   </span>
-                  {left && (
-                    <span className={"mp-left" + (left.low ? " low" : "")} id={uid + "-left-" + provider}>
-                      {left.text}
-                    </span>
-                  )}
-                  {!unfolded && (
-                    <span className="mp-group-chevron" aria-hidden="true">
-                      {shut ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                    </span>
-                  )}
-                </button>
-                {!shut &&
-                  entry.sections.map((g) => (
-                    <div
-                      key={g.group ?? ""}
-                      role={g.group ? "group" : undefined}
-                      aria-label={g.group ? g.name + ", " + g.group : undefined}
-                    >
-                      {g.group && (
-                        <div className="mp-subhead" aria-hidden="true">
-                          {g.group}
-                        </div>
-                      )}
-                      {g.models.map(({ m, index }) => {
+                  <Check size={16} className="mp-check" aria-hidden="true" />
+                </div>
+              )}
+              {catalog.loading && !models.length && (
+                <div className="mp-note mp-loading" role="presentation">
+                  <LoadingGrid compact delay={0} label="Loading models" caption="Loading models…" />
+                </div>
+              )}
+              {paged.groups.map((entry) => (
+                <div key={entry.group.provider} role="group" aria-label={entry.group.name}>
+                  {entry.sections.map((section) => (
+                    <div key={section.group ?? ""} role={section.group ? "group" : undefined} aria-label={section.group}>
+                      {section.group && <div className="mp-subhead" aria-hidden="true">{section.group}</div>}
+                      {section.models.map(({ m, note }) => {
                         const key = keyFor(m);
+                        const index = models.indexOf(m);
                         const on = selected === key;
-                        const current = active === key;
                         const starKey = favoriteKey(host.key, m);
                         const favorite = favorites.includes(starKey);
-                        const facts = modelFacts(m);
-                        const meta = [facts[0]?.text, m.description].filter(Boolean).join(" · ");
-                        const desc = [
-                          m.recommended && uid + "-r" + index,
-                          meta && uid + "-d" + index,
-                          !m.available && uid + "-u" + index,
-                        ]
-                          .filter(Boolean)
-                          .join(" ");
+                        const desc = [m.recommended && uid + "-r" + index, note && uid + "-d" + index, !m.available && uid + "-u" + index].filter(Boolean).join(" ");
                         return (
-                          <div key={key} className="mp-model-line">
-                          <div
-                            role="option"
-                            id={uid + "-m" + index}
-                            aria-selected={on}
-                            aria-disabled={!m.available || undefined}
-                            aria-label={m.name}
-                            aria-describedby={desc || undefined}
-                            className={"mp-option" + (m.available ? "" : " unavailable") + (current ? " active" : "")}
-                            onClick={() => ready && pick(key)}
-                          >
-                            {/* The maker's mark; the provider that serves it heads the group. */}
-                            <span className="mp-lead" aria-hidden="true">
-                              <ModelMark model={m.id} name={m.name} provider={provider} size={20} />
-                            </span>
-                            <span className="mp-text">
-                              <span className="mp-name">
-                                <span className="mp-name-text">{m.name}</span>
-                                {on && <Check size={14} className="mp-check" aria-hidden="true" />}
-                                {m.recommended && (
-                                  <span className="mp-tag" id={uid + "-r" + index}>
-                                    Recommended
-                                  </span>
-                                )}
+                          <div key={key} className={"mp-model-line" + (on ? " on" : "")}>
+                            <div
+                              role="option"
+                              id={uid + "-m" + index}
+                              aria-selected={on}
+                              aria-disabled={!m.available || undefined}
+                              aria-label={m.name}
+                              aria-describedby={desc || undefined}
+                              className={"mp-option" + (m.available ? "" : " unavailable") + (active === key ? " active" : "")}
+                              onClick={() => ready && pick(key)}
+                            >
+                              {/* Over one provider, the maker's mark; over several, the mark of who serves it. */}
+                              <span className="mp-lead" aria-hidden="true">
+                                {filter === QUICK || searching
+                                  ? <ProviderIcon provider={m.provider ?? ""} name={nameOfProvider(m)} size={22} />
+                                  : <ModelMark model={m.id} name={m.name} provider={m.provider} size={22} />}
                               </span>
-                              {meta && (
-                                <small className="mp-meta" id={uid + "-d" + index} title={meta}>
-                                  {meta}
-                                </small>
-                              )}
-                              {!m.available && <small id={uid + "-u" + index}>Unavailable</small>}
-                            </span>
-                          </div>
-                          <button type="button" className="mp-star" aria-pressed={favorite} aria-label={`Favorite ${m.name} from ${entry.group.name}`} onClick={() => toggleFavorite(starKey)}>
-                            <Star size={16} fill={favorite ? "currentColor" : "none"} />
-                          </button>
+                              <span className="mp-text">
+                                <span className="mp-name">
+                                  <span className="mp-name-text">{m.name}</span>
+                                  {m.recommended && <span className="mp-tag" id={uid + "-r" + index}>Recommended</span>}
+                                </span>
+                                {note && <small className="mp-meta" id={uid + "-d" + index} title={note}>{note}</small>}
+                                {!m.available && <small id={uid + "-u" + index}>Unavailable</small>}
+                              </span>
+                              {on && <Check size={16} className="mp-check" aria-hidden="true" />}
+                            </div>
+                            <button type="button" className="mp-star" aria-pressed={favorite} aria-label={`Favorite ${m.name} from ${nameOfProvider(m)}`} onClick={() => toggleFavorite(starKey)}>
+                              <Star size={16} fill={favorite ? "currentColor" : "none"} />
+                            </button>
                           </div>
                         );
                       })}
                     </div>
                   ))}
-                {!shut && entry.rest > 0 && (
-                  <MoreRow
-                    id={optionId(MORE + provider)}
-                    rest={entry.rest}
-                    providerName={entry.group.name}
-                    active={active === MORE + provider}
-                    onClick={() => showMore(MORE + provider, false)}
-                  />
-                )}
-              </div>
-            );
-          })}
-          {paged.rest > 0 && (
-            <MoreRow id={optionId(MORE)} rest={paged.rest} active={active === MORE} onClick={() => showMore(MORE, false)} />
-          )}
-          {searching && !groups.length && (
-            <div className="mp-note" role="status">
-              {query.trim() ? `No models match “${query.trim()}”.` : "Star a model to see it here."}
+                  {entry.rest > 0 && (
+                    <MoreRow
+                      id={optionId(MORE + entry.group.provider)}
+                      rest={entry.rest}
+                      providerName={entry.group.name}
+                      active={active === MORE + entry.group.provider}
+                      onClick={() => showMore(MORE + entry.group.provider, false)}
+                    />
+                  )}
+                </div>
+              ))}
+              {paged.rest > 0 && (
+                <MoreRow id={optionId(MORE)} rest={paged.rest} active={active === MORE} onClick={() => showMore(MORE, false)} />
+              )}
+              {hasOlder && (
+                <div role="option" id={optionId(OLDER)} aria-selected={false} className={"mp-option mp-older" + (active === OLDER ? " active" : "")} onClick={toggleOlder}>
+                  {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+                  <span>{open ? "Hide older models" : olderLabel(behind.length)}</span>
+                </div>
+              )}
+              {!catalog.loading && !rows.length && (searching || filter === QUICK) && models.length > 0 && (
+                <div className="mp-note" role="status">
+                  {searching ? `No models match “${query.trim()}”.` : "Star a model to see it here."}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-          </div>
-        </div>
-      )}
-      {!empty && (waiting.length > 0 || missing.length > 0) && (
-        <ProvidersNote waiting={waiting} missing={missing} setup={setup("Providers")} />
-      )}
-
-      {!empty && (
-        <div className="mp-dock">
-          <div className="mp-head">
-            <h4>{routed ? "Level" : "Reasoning"}</h4>
-            {level && levels.includes(level) && level !== effectiveInfo?.defaultEffort && (
-              <button type="button" className="set-link" disabled={!ready} onClick={() => setLevel("")}>Use the model&apos;s default</button>
+            {(waiting.length > 0 || missing.length > 0) && (
+              <ProvidersNote waiting={waiting} missing={missing} setup={setup("Providers")} />
             )}
-            {fast && (
-              <FastSwitch
-                effective={effectiveSpeed}
-                supported={supportsFast}
-                disabled={!ready}
-                onToggle={() => {
-                  const next = fastFlip(effectiveSpeed, speedSettings.inherited, scope === "chat" || scope === "bot" ? scope : "global", preferredFast);
-                  setSpeedEdit((next ?? target.inheritedSpeed) === (target.savedSpeed ?? target.inheritedSpeed) ? undefined : next);
-                  setSaved(false);
-                  setError("");
+          </div>
+          <div className="mp-find">
+            <span className="mp-find-line">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search all models"
+                aria-controls={uid + "-list"}
+                placeholder="Search all models"
+                autoComplete="off"
+                spellCheck={false}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSearchPages(1);
+                  setCursor(undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (!e.nativeEvent.isComposing && (e.key === "ArrowDown" || e.key === "Enter")) {
+                    e.preventDefault();
+                    if (!visible && order.length && !isMore(order[0]!) && order[0] !== OLDER) setCursor(order[0]);
+                    list.current?.focus();
+                  }
                 }}
               />
-            )}
+            </span>
           </div>
-          {levels.length > 0 && effectiveInfo ? (
-            <ReasoningChoice levels={levels} value={level} defaultEffort={effectiveInfo.defaultEffort} label={routed ? "Level" : "Reasoning"}
-              describedBy={issue ? uid + "-issue" : undefined} disabled={!ready || !effectiveInfo.available} onChange={setLevel} />
-          ) : (
-            <p className="mp-auto">{catalog.loading ? "Loading…" : effectiveInfo ? "This model sets its own reasoning." : "Choose a model first."}</p>
-          )}
-          {issue && <p className="mp-issue" id={uid + "-issue"} role="alert">{issue}</p>}
-          {routed && !issue && level in LEVEL_TEXT && <p className="mp-auto">{LEVEL_TEXT[level as RouterLevel].about}</p>}
-          {fast && effectiveSpeed !== "off" && (
-            <p role="status" className="mp-auto">{speeds?.[effectiveSpeed] ? "Fast uses plan allowance faster." : "Fast is unavailable for this model."}</p>
-          )}
         </div>
-      )}
-      {scope !== "global" && !empty && (
-        <button type="button" className="mp-inherit" aria-pressed={!draft} disabled={!ready} onClick={() => change(undefined)}>
-          <Undo2 size={20} aria-hidden="true" />
-          <span>
-            <strong>{words.clear}</strong>
-            <small>{inherited ? modelLabel(inherited, models, fallback) + " · " + target.source : INHERIT_HELP[scope]}</small>
-          </span>
-          {!draft && <Check size={18} aria-hidden="true" />}
-        </button>
       )}
       {unavailable && !issue && draft && (
         <p role="alert">{modelName(draft, models, fallback)} isn&apos;t available now. Choose another model.</p>
@@ -823,10 +742,12 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, rail =
           </button>
         </p>
       )}
-      <div className="mp-save">
-        {saved && <small role="status">Saved.</small>}
-        <button type="button" className="mp-apply" onClick={() => void apply()} disabled={!canApply}>{saving ? "Saving…" : words.apply}</button>
-      </div>
+      {(!!patch || saved) && (
+        <div className="mp-save">
+          {saved && !patch && <small role="status">Saved.</small>}
+          {!!patch && <button type="button" className="mp-apply" onClick={() => void apply()} disabled={!canApply}>{saving ? "Saving…" : words.apply}</button>}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,10 +1,10 @@
-// The voice smoke: Settings › Voice, the composer's Live Voice button rule, dictation and reading
+// The voice smoke: Settings › Voice, the chat header's call button, dictation and reading
 // aloud, in the real app on a folder of the test's own.
 //   - Settings › Voice opens with its four sections and saves a choice.
 //   - A key is saved and then shows only as "Saved": its text is nowhere in the page, in what the
 //     page can ask for, or in the workspace file.
-//   - The composer shows Live Voice while the message box is empty, Send once there is text, and
-//     Stop during a turn. With no live voice chosen, Live Voice shows a note that opens Settings › Voice.
+//   - The composer's button is Send, or Stop during a turn. The call button stays in the header. With
+//     no live voice chosen, it shows a note that opens Settings › Voice.
 //   - Dictation through a speech service records from Chromium's stand-in microphone, sends the
 //     recording to a stand-in OpenAI server on 127.0.0.1, and puts the words in the message box
 //     without sending them. Reading aloud gets its audio from the same stand-in.
@@ -172,18 +172,18 @@ try {
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 
-  // ---- The composer in Pip's Main chat: Live Voice while empty, Send once there is text.
+  // ---- Pip's Main chat: the call button stays in the header. The composer's button is only Send or Stop.
   await openBot(page, "Pip");
-  await expect(button("Live voice")).toBeVisible();
-  await expect(button("Send message")).toHaveCount(0);
+  await expect(button("Start voice call")).toBeVisible();
+  await expect(button("Send message")).toBeDisabled();
   await entry().fill("hello");
-  await expect(button("Send message")).toBeVisible();
-  await expect(button("Live voice")).toHaveCount(0);
+  await expect(button("Send message")).toBeEnabled();
+  await expect(button("Start voice call")).toBeVisible();
   await entry().fill("");
-  await expect(button("Live voice")).toBeVisible();
+  await expect(button("Send message")).toBeDisabled();
   // No live voice chosen: a note, and a way to Settings › Voice. No chat is made for it.
   const chatsBefore = (await page.evaluate(() => window.botkins.snapshot())).chats.length;
-  await button("Live voice").click();
+  await button("Start voice call").click();
   await expect(page.getByText("Choose a live voice in Settings › Voice.")).toBeVisible();
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).chats.length, chatsBefore);
   await button("Choose in Settings › Voice").click();
@@ -194,7 +194,7 @@ try {
   await expect.poll(async () => (await voice()).live.provider).toBe("gemini");
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await button("Live voice").click();
+  await button("Start voice call").click();
   await expect(page.getByText("Live voice by Gemini needs a Gemini key. Add it in Settings › Voice.")).toBeVisible();
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).chats.length, chatsBefore);
   await expect(page.getByRole("region", { name: "Live voice" })).toHaveCount(0);
@@ -208,7 +208,7 @@ try {
   // ---- In a chat: Stop during a turn, as before. The window is told the chat works, as the app tells it.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("open-chat", "chat-pip"));
   await expect(page.locator(".messages strong", { hasText: "prune" })).toBeVisible();
-  await expect(button("Live voice")).toBeVisible();
+  await expect(button("Start voice call")).toBeVisible();
   const working = async (on) => {
     const snapshot = await page.evaluate(() => window.botkins.snapshot());
     if (on) snapshot.streams = { ...snapshot.streams, "chat-pip": "" };
@@ -216,7 +216,7 @@ try {
   };
   await working(true);
   await expect(button("Stop reply")).toBeVisible();
-  await expect(button("Live voice")).toHaveCount(0);
+  await expect(button("Start voice call")).toBeEnabled();
   await expect(button("Send message")).toHaveCount(0);
   await entry().fill("and then?");
   await expect(button("Stop reply")).toBeVisible();
@@ -224,7 +224,7 @@ try {
   await expect(button("Other ways to send")).toBeVisible();
   await entry().fill("");
   await working(false);
-  await expect(button("Live voice")).toBeVisible();
+  await expect(button("Send message")).toBeDisabled();
   await expect(button("Stop reply")).toHaveCount(0);
 
   // ---- Dictation through "OpenAI": record, Done, and the words land in the message box, not sent.

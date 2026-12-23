@@ -114,6 +114,8 @@ export type ModelInfo = {
   /** A service inside the provider, when it holds several (OpenCode's "Anthropic", "Google"). */
   group?: string;
   description?: string;
+  /** A listing Botkins adds that this account's access to hasn't been checked. */
+  supplemental?: boolean;
   recommended?: boolean;
   /** The thinking levels the model takes, lowest first. Empty when the provider manages thinking. */
   efforts: string[];
@@ -528,6 +530,8 @@ export type Message = TaskMessageFields & {
   receipt?: boolean;
   /** What the person answered to a request in a turn ("turn-timeline-v1"): `text` is the answer in words, never a secret. */
   answer?: { runId: string; requestId: string; kind: AgentRequest["kind"]; title: string; grouped?: true };
+  /** A routine posted this into the chat ("chat-updates-v1"). */
+  fromRoutine?: { id: string; name: string };
   /** Metadata when this message was posted by a Workflow Output step. */
   fromWorkflow?: { workflowId: string; workflowName: string; runId: string };
   /** Interactive action card attached by a Workflow Output step (dispatch/dismiss + needs-you badge). */
@@ -999,6 +1003,8 @@ export type ChatSummary = {
   /** Set on a group chat: its 2 to 6 members, in answer order. */
   botIds?: string[];
   /** Persistent topic chat ("topic-channel-v1"). The first bot in botIds is the Lead and matches botId. */
+  /** How far this person has seen the chat's updates ("chat-updates-v1"). */
+  updatesSeenAt?: number;
   topicChannel?: { purpose: string };
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: true;
@@ -1201,7 +1207,11 @@ export type ConnectClosed = "dismissed" | "withdrawn";
 export type ConnectCard = { id: string; toolkit: string; name: string; logo?: string; status: ConnectStatus; closed?: ConnectClosed; note?: string; updatedAt: number; resumed?: boolean };
 export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 /** The card of a tool with an MCP App view (the computer's desktop/mcp-apps.mjs): what anyone in the chat may see. */
-export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
+export type McpAppCard = {
+  id: string; server: string; tool: string; title: string; summary: string; at: number;
+  /** A lookup the bot made for itself: one line that opens the app, not a card. Older computers never say. */
+  quiet?: boolean;
+};
 /** A tool's result as MCP gives it: `content` is what the model read; the view also gets the rest. */
 export type McpToolResult = { content: Record<string, unknown>[]; structuredContent?: Record<string, unknown>; _meta?: Record<string, unknown>; isError?: boolean };
 /** What a view is shown with: the tool, its input and its result as they were, the origins it may reach, and its page. */
@@ -2251,7 +2261,7 @@ export type Appearance = {
   textSize?: "small" | "default" | "large" | "larger";
   /** Backdrop behind Liquid Glass surfaces, on computers that support it. */
   backdrop?: "clean" | "mesh" | "botkins" | "grid";
-  thinkingStyle?: "coast" | "current" | "orbit";
+  thinkingStyle?: "bands" | "peek" | "crew" | "juggle" | "melt" | "coast" | "current" | "orbit";
   /** Missing on older computers means the desktop's usual default: on. */
   avatarAnimations?: boolean;
 };
@@ -2386,6 +2396,8 @@ export type Preferences = {
     tools?: boolean;
     foldFinishedSteps?: boolean;
     completionPosition?: "latest" | "beginning";
+    /** Someone chose the position; without it, "latest" was only the old default. */
+    completionPicked?: boolean;
     botTap?: "main" | "latest" | "new";
     busyDelivery?: "steer" | "queue" | "interrupt";
     richCards?: boolean;
@@ -4045,7 +4057,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   createGroupChat(botIds: string[], title?: string): string;
   createTopicChannel(botIds: string[], title: string, purpose: string): string;
   updateTopicChannel(chatId: string, botIds: string[], title: string, purpose: string): string;
-  setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread">>): void;
+  setChatFlags(id: string, flags: Partial<Pick<ChatSummary, "pinned" | "archived" | "unread" | "updatesSeenAt">>): void;
   markChatsRead(ids: string[]): void;
   renameChat(id: string, title: string): void;
   /** Generates and saves a title from the chat's messages ("chat-title-regeneration-v1"). */

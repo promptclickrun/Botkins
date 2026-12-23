@@ -313,7 +313,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "appearance" && (
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} />
           )}
-          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
+          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} />}
           {section === "chats" && <>
             <ChatDisplaySettings
               windowState={windowState}

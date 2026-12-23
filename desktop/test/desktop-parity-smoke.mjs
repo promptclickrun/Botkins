@@ -148,7 +148,7 @@ try {
   await openChat(app, "fold-smoke-chat");
   await expect(restarted.locator("main").getByText("The fixture is ready.", { exact: true })).toBeVisible();
   // A finished turn is one line above its answer, whatever Work in chat says.
-  const line = restarted.getByRole("button", { name: /Completed, 1 action/ });
+  const line = restarted.getByRole("button", { name: /Completed, 1 event/ });
   await expect(line).toBeVisible();
   await line.click();
   await expect(restarted.locator("main").getByText("I checked the fixture files.", { exact: true })).toBeVisible();

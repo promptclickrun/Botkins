@@ -204,7 +204,6 @@
 .work-story-work:focus-visible,
 .work-story-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .work-story-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-story-failed { color: var(--danger); }
 .work-story.ended .work-story-line { color: var(--danger); }
 .work-story-ended { flex: none; color: var(--danger); }
 /* Log follows the line: the far right of the row is where the reply's actions come in on hover. */

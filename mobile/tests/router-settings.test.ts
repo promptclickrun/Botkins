@@ -14,7 +14,7 @@ test("Router effort is a draft until selected, writes only the Settings computer
     "@react-native-menu/menu": {},
     "lucide-react-native": {},
     "expo-router": { router: { push: (route: unknown) => routes.push(route) } },
-    "./ThinkingSlider": { ThinkingSlider: "Slider", useThinkingViewport: () => ({}) },
+    "./ThinkingSlider": { ThinkingSlider: "Slider" },
     "@/ui": { Page: "Page", Row: "Row", T: "T", Loading: "Loading", Group: "Group", Label: "Label", ProviderIcon: "Icon", space: {}, EmptyState: "Empty" },
     "@/state/hooks": {
       useCan: () => true,

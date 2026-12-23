@@ -524,13 +524,13 @@ const HALVES: { id: Mode; name: string }[] = [
   { id: "dark", name: "Dark mode" },
 ];
 
-export function ThinkingStyleSettings({ settings, change, fail, bot }: Props & { bot?: Bot }) {
+export function ThinkingStyleSettings({ settings, change, fail }: Props) {
   const [effort, setEffort] = useState("medium");
   const style = thinkingStyleOf(settings.appearance?.thinkingStyle);
   return <Group footer="The slider is only a preview. It doesn't change how much your model thinks.">
     <div className="set-row stacked ts-preview">
       <Choices label="Thinking style" options={thinkingStyles} value={style} onChange={(thinkingStyle) => void change({ appearance: { thinkingStyle } }).catch(fail)} />
-      <ThinkingSlider preview={style} label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} bot={bot} />
+      <ThinkingSlider preview={style} note="" label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} />
     </div>
   </Group>;
 }
@@ -918,12 +918,12 @@ export function ChatDisplaySettings({
         )}
       </Row>
       <Row label="When a reply finishes">
-        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "latest"} onChange={e => {
+        {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "beginning"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";
-          syncDisplay({ completionPosition }, { completionPosition });
+          syncDisplay({ completionPosition, completionPicked: true }, { completionPosition });
         }}>
-          <option value="latest">Stay at the end</option>
           <option value="beginning">Go to its start</option>
+          <option value="latest">Stay at the end</option>
         </select>}
       </Row>
       <Row label="Default project">
@@ -1107,6 +1107,12 @@ export function ChatMoreSettings({ settings, change, fail, chatMode, learning, o
           help="When off, your bot sees reactions with your next message."
           checked={settings.chatDisplay?.realtimeReactions !== false}
           onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
+        />
+        <SwitchRow
+          label="Animate replies"
+          help="Words fade in as a reply is written."
+          checked={settings.animateReplies !== false}
+          onChange={(animateReplies) => saveChatDisplay({ animateReplies })}
         />
         {chatMode && <Row label="Send bot alerts to">
           {id => <select id={id} value={chatMode} onChange={e => void window.botkins.setProactiveChatMode(e.target.value === "new" ? "new" : "main").catch(fail)}>

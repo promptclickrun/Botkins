@@ -1,0 +1,7 @@
+{
+  "name": "botkins-reveal",
+  "description": "Fades in the newest letters of a reply, on the device's own compositor.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true
+}

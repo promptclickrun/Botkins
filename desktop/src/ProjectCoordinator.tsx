@@ -5,7 +5,8 @@ import { BotAvatar } from "./Avatar";
 import { canUseProject } from "./access";
 import { listHost, useModelCatalog } from "./providers";
 import { CoordinatorRoutingSettings, hasDecisionRouting } from "./DecisionRouting";
-import { coordinatorSummary, THINKING_LEVELS, thinkingLabel, type CoordinatorSetting } from "./shared/projectCoordinator";
+import { ThinkingField } from "./ThinkingSlider";
+import { coordinatorSummary, THINKING_LEVELS, type CoordinatorSetting } from "./shared/projectCoordinator";
 import type { Project, State } from "./types";
 import "./jobs.css";
 import "./project-workspace.css";
@@ -75,19 +76,9 @@ export function CoordinatorSettings({ state, project }: { state: State; project:
                 ))}
             </select>
           </label>
-          <label className="field">
-            Thinking
-            <select className="record-select" value={current.thinking ?? ""} disabled={busy} onChange={(e) => void save({ ...current, thinking: (e.target.value || undefined) as CoordinatorSetting["thinking"] })}>
-              <option value="">Default</option>
-              {efforts
-                .filter((level) => (THINKING_LEVELS as readonly string[]).includes(level))
-                .map((level) => (
-                  <option key={level} value={level}>
-                    {thinkingLabel(level)}
-                  </option>
-                ))}
-            </select>
-          </label>
+          <ThinkingField title="Thinking" unset="Default" levels={efforts.filter((level) => (THINKING_LEVELS as readonly string[]).includes(level))}
+            value={current.thinking ?? ""} defaultEffort={model?.defaultEffort} disabled={busy}
+            onChange={(level) => void save({ ...current, thinking: (level || undefined) as CoordinatorSetting["thinking"] })} />
         </div>
       )}
       {current && hasDecisionRouting(state) && <CoordinatorRoutingSettings state={state} project={project} current={current} save={save} busy={busy} />}

@@ -14,7 +14,7 @@ import { type Prefs, usePrefs } from "@/state/prefs";
 import { changeAppearance as setPrefs } from "./changes";
 import { AppIconPicker } from "./AppIconPicker";
 import { ChoiceRow } from "./shared";
-import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
+import { ThinkingSlider } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
 import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
@@ -403,10 +403,8 @@ function FontMenu() {
 export function ThinkingStyle() {
   const thinkingStyle = usePrefs(prefs => prefs.thinkingStyle);
   const [effort, setEffort] = useState("medium");
-  const viewport = useThinkingViewport();
-  return <Page title="Thinking style" onScroll={viewport.measure} onViewportChange={viewport.measure}>
-    <ThinkingSlider label="Thinking preview" viewport={viewport} levels={["none", "low", "medium", "high", "xhigh"]} value={effort}
-      bot={{ id: "preview", look: { head: "dune", palette: "original" } }} onChange={setEffort} />
+  return <Page title="Thinking style">
+    <ThinkingSlider label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} note="" onChange={setEffort} />
     <Group>{thinkingStyles.map(({ id, name }) => <ChoiceRow key={id} title={name} selected={thinkingStyle === id} onPress={() => setPrefs({ thinkingStyle: id })} />)}</Group>
     <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>The slider is only a preview. It doesn't change how much your model thinks.</T>
   </Page>;

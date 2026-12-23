@@ -308,6 +308,12 @@ export class Agents {
     const chat = this.ws.chat(id);
     const next = {};
     for (const [key, value] of Object.entries(patch ?? {})) {
+      // How far the person has seen the chat's updates ("chat-updates-v1"): a time, which only moves forward.
+      if (key === "updatesSeenAt") {
+        if (!Number.isFinite(value) || value < 0) throw new Error("Invalid chat flag");
+        next[key] = Math.max(value, chat.updatesSeenAt ?? 0);
+        continue;
+      }
       if (!["pinned", "archived", "unread"].includes(key)) throw new Error("Unknown chat flag");
       if (typeof value !== "boolean") throw new Error("Invalid chat flag");
       next[key] = value;

@@ -98,7 +98,7 @@ export default function BotsPage() {
   };
   const insets = useFaceInsets();
   return (
-    <FacePage title="Bots" scroll={false} actions={<>
+    <FacePage title="Bots" back={false} scroll={false} actions={<>
       {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
       {canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
     </>}>
@@ -223,7 +223,7 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
         <BotAvatar bot={bot} size={AVATAR - 8} state={pose} still />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T variant="headline" numberOfLines={2}>{bot.name}</T>
+        <T variant="headline" fit minimumFontScale={0.75}>{bot.name}</T>
         <T variant="footnote" color={status.tone === "needs" ? "warning" : "muted"} numberOfLines={2}>{line || status.label}</T>
       </View>
     </>

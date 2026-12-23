@@ -23,7 +23,6 @@ import {
   isAgentMessage,
   isAnswerReceipt,
 } from "../src/features/chat/agentRailModel";
-import { finishedCrewLine, crewOf } from "../src/features/chat/activityStory";
 import { formatFeedWork, isStepCoveredByRail } from "../src/features/chat/activityModel";
 import { baseParts } from "../link-host/parts.mjs";
 import { continuingKeys } from "../src/features/chat/chatSides";
@@ -456,24 +455,6 @@ test("isAnswerReceipt recognizes receipt marker and legacy receipt after a reque
     0,
   );
   assert.equal(cont.size, 0);
-
-  // finishedCrewLine formats helpers and commands cleanly.
-  const crew = crewOf({
-    id: "r-crew",
-    chatId: "c1",
-    title: "Crew",
-    time: T0,
-    status: "Completed",
-    agents: [
-      { id: "a1", label: "h1", status: "Done", started: T0, finished: T0 + 1000 },
-      { id: "a2", label: "h2", status: "Done", started: T0, finished: T0 + 1000 },
-    ],
-    steps: [
-      { id: "s1", name: "bash", label: "cmd", status: "Done", background: true, started: T0, finished: T0 + 1000 },
-    ],
-  });
-  assert.ok(crew);
-  assert.equal(finishedCrewLine(crew), "2 agents finished · 1 command");
 });
 
 const nodeAsk = (id: string, status: "working" | "answered" | "failed", host = "Mac Studio") => ({

@@ -28,7 +28,7 @@ import {
   type RouterSetting,
   type RouterStatus,
 } from "./modelRouter";
-import { ThinkingSlider, useThinkingViewport } from "./ThinkingSlider";
+import { ThinkingSlider } from "./ThinkingSlider";
 import { modelCountLabel } from "./providerSummary";
 
 /** A pool model's roles, in words. */
@@ -173,7 +173,6 @@ function useRouterStatus() {
 export default function Router() {
   const { gate, status, busy, settings, failed, retry, targetHostId, save, saveDefault } = useRouterStatus();
   const [draft, setDraft] = useState<{ host: string | null; level: string }>();
-  const viewport = useThinkingViewport();
   if (gate)
     return (
       <Page title="Botkins Router">
@@ -192,7 +191,7 @@ export default function Router() {
     ]);
   };
   return (
-    <Page title="Botkins Router" onViewportChange={viewport.measure}>
+    <Page title="Botkins Router">
       <Group>
         <Row
           title="Use Botkins Router"
@@ -231,7 +230,6 @@ export default function Router() {
               <View style={{ padding: space.lg, gap: space.sm }}>
                 <ThinkingSlider
                   label="Router effort"
-                  viewport={viewport}
                   levels={levels}
                   value={level}
                   usual="balanced"

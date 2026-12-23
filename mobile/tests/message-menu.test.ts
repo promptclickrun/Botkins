@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { act, createElement as el, type ReactElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
-import { MORE_REACTIONS, messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuActions } from "../src/features/chat/messageMenu";
+import { messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuActions } from "../src/features/chat/messageMenu";
 import { buildMessageReminderInput, reminderPresets, validateReminderDateTime } from "../src/features/chat/messageReminder";
 
 const nothing = () => {};
@@ -16,8 +16,8 @@ const label = (actions: MessageMenuActions, id: string, extra: object = {}) =>
 
 test("two rows of six: eleven reactions and the place that opens more", () => {
   assert.deepEqual([...QUICK_REACTIONS], ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"]);
-  assert.equal(new Set([...QUICK_REACTIONS, ...MORE_REACTIONS]).size, QUICK_REACTIONS.length + MORE_REACTIONS.length, "no emoji twice");
-  for (const emoji of [...QUICK_REACTIONS, ...MORE_REACTIONS]) assert.match(emoji, /^\p{Extended_Pictographic}/u, emoji + " is one emoji");
+  assert.equal(new Set(QUICK_REACTIONS).size, QUICK_REACTIONS.length, "no emoji twice");
+  for (const emoji of QUICK_REACTIONS) assert.match(emoji, /^\p{Extended_Pictographic}/u, emoji + " is one emoji");
 });
 
 test("a bot's reply: the chat's group, then the words' group", () => {
@@ -94,14 +94,13 @@ test("when it was sent, as the drawer's foot says it", () => {
   assert.match(line, /11:53/);
 });
 
-test("the computer's drawer offers the same reactions", { skip: !existsSync(new URL("../../desktop/src/messageMenu.ts", import.meta.url)) }, () => {
+test("the computer's drawer offers the same quick reactions", { skip: !existsSync(new URL("../../desktop/src/messageMenu.ts", import.meta.url)) }, () => {
   const desktop = readFileSync(new URL("../../desktop/src/messageMenu.ts", import.meta.url), "utf8");
   const list = (name: string) => {
     const found = new RegExp("export const " + name + " = (\\[[^\\]]*\\])").exec(desktop)?.[1] ?? "[]";
     return JSON.parse(found.replace(/,\s*\]$/, "]"));
   };
   assert.deepEqual(list("QUICK_REACTIONS"), [...QUICK_REACTIONS]);
-  assert.deepEqual(list("MORE_REACTIONS"), [...MORE_REACTIONS]);
 });
 
 test("Remind me sits right after Reply and builds a self-destructing one-time reminder", () => {

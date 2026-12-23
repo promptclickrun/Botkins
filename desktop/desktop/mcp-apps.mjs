@@ -197,6 +197,32 @@ function batchEvidence(raw, items, meta, sourcePreferences) {
   return parts;
 }
 
+/**
+ * The one optional argument Botkins adds to a tool with a view, so the model can say whether the chat
+ * should show it. It is taken out before anything else reads the arguments; the server never sees it.
+ * A server with an argument of that name keeps its own. The same rules for every host are in
+ * contracts/mcp-app-view-v1.json.
+ */
+export const SHOW_VIEW = "botkins_show_view";
+const SHOW_VIEW_SCHEMA = { type: "boolean", description: "True when the person asked to see this app's view or needs to interact with it. Leave it out for a lookup you make for yourself." };
+const LOOKS = new Set(["search", "get", "list", "find", "read", "fetch", "query", "lookup"]);
+const ACTS = new Set(["add", "approve", "book", "build", "buy", "cancel", "compose", "configure", "connect", "copy", "create", "delete", "design", "display", "draw", "edit", "export", "generate", "import", "insert", "make", "manage", "move", "open", "order", "pay", "plan", "play", "post", "publish", "remove", "render", "reply", "run", "schedule", "send", "set", "show", "start", "stop", "submit", "update", "upload", "view", "visualize", "write"]);
+
+/**
+ * Whether a tool looks something up: its hints say, and only a tool with neither is judged by the first
+ * verb in its name. For how its card shows, never for approvals or retries (`safeToRepeat`).
+ */
+export function isLookup(tool) {
+  const { readOnlyHint, destructiveHint } = tool?.annotations ?? {};
+  if (destructiveHint === true || readOnlyHint === false) return false;
+  if (readOnlyHint === true) return true;
+  const words = String(tool?.name ?? "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[\s_.-]+/);
+  return LOOKS.has(words.find((word) => LOOKS.has(word) || ACTS.has(word)));
+}
+
+/** Whether a call's card is one quiet line: the model's word first, else a lookup the bot made for itself. */
+export const quietView = (tool, show) => show === false || (show !== true && isLookup(tool));
+
 /** What a result says, as text for the model: never `_meta`. */
 export function resultText(result) {
   const parts = [];
@@ -1675,6 +1701,14 @@ export class McpApps {
           const why = this.blocked(bot, chat, run, task, server, tool);
           if (why) throw new Error(server.name + " / " + tool.name + " " + why + ", so it wasn't run.");
         };
+        // Only where a card can be shown, and never over a server's own argument of that name.
+        const asksToShow = !!viewOf(tool) && !!chat && !!run && !run.proactive && !run.noViews && !tool.inputSchema?.properties?.[SHOW_VIEW];
+        const schema = tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
+        const split = (given) => {
+          if (!asksToShow || !given || !Object.hasOwn(given, SHOW_VIEW)) return { args: given };
+          const { [SHOW_VIEW]: show, ...args } = given;
+          return { args, show: typeof show === "boolean" ? show : show === "true" ? true : show === "false" ? false : undefined };
+        };
         const defined = defineTool(name, {
           interactionScope: !mailSend && !isComposio && tool.annotations?.readOnlyHint !== true && !background ? `mcp:${server.id}` : undefined,
           family: isComposio ? "composio" : ident.family,
@@ -1682,14 +1716,15 @@ export class McpApps {
           ...(tool.annotations && typeof tool.annotations === "object" && { annotations: tool.annotations }),
           sourceMeta,
           description: clip(str(tool.description) || str(tool.title) || tool.name, 2000) + " (" + server.name + ")",
-          parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+          parameters: asksToShow ? { ...schema, properties: { ...schema.properties, [SHOW_VIEW]: SHOW_VIEW_SCHEMA } } : schema,
           // Botkins asks itself (in `invoke`), the same way on every harness: some never ask for a Botkins tool.
           skipPermission: true,
-          handler: async (args = {}, invocation) => {
+          handler: async (given = {}, invocation) => {
+            const { args, show } = split(given);
             // Asked again after every wait in `invoke`, right before the call goes out.
             alive();
             // The connection is found when the tool is called: a server closed since (idle) or never opened connects now.
-            return this.invoke({ bot, chat, run, task, alive, prepare: invocation?.[PREPARE_INTERACTION] === true }, server, tool, args);
+            return this.invoke({ bot, chat, run, task, alive, show, prepare: invocation?.[PREPARE_INTERACTION] === true }, server, tool, args);
           },
         });
         if (run?.proactive || run?.widgetId) {
@@ -1998,7 +2033,7 @@ export class McpApps {
    * change something asks first, as the harness asked for the server's tools before: by the chat's
    * approvals, with the same "Always allow" (desktop/interactions.mjs).
    */
-  async invoke({ bot, chat, run, task, alive = () => {}, onResult = null, prepare = false }, server, stored, args) {
+  async invoke({ bot, chat, run, task, alive = () => {}, onResult = null, prepare = false, show }, server, stored, args) {
     if (agentOriginOf(task) || agentOriginOf(run)) throw new Error("External agent requests cannot use connected apps.");
     this.checkHimalayaSend(server, stored, args);
     const ident = this.identity(server);
@@ -2131,7 +2166,7 @@ export class McpApps {
       }
       const text = resultText(result);
       const uri = viewOf(tool);
-      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, task, alive: checkSend, server, upstream, tool, uri, args, result }).catch(() => {});
+      if (uri && run && !run.proactive && !run.noViews && chat && !result?.isError) await this.card({ chat, run, task, alive: checkSend, server, upstream, tool, uri, args, result, show }).catch(() => {});
       checkSend();
       if (result?.isError) throw new Error(text || "The tool failed.");
       onResult?.(result, tool);
@@ -2247,10 +2282,13 @@ export class McpApps {
   }
 
   /** Reads the tool's view through the same connection and puts its card on the turn. */
-  async card({ chat, run, task, alive = () => {}, server, upstream, tool, uri, args, result }) {
-    // Counted before the view is read, so calls side by side can't pass the limit together.
-    const started = (this.started.get(run) ?? run.mcpApps?.length ?? 0) + 1;
-    this.started.set(run, started);
+  async card({ chat, run, task, alive = () => {}, server, upstream, tool, uri, args, result, show }) {
+    const quiet = quietView(tool, show);
+    // Counted before the view is read, so calls side by side can't pass the limit together. Quiet lines
+    // have their own, so a few lookups never leave no room for the view the bot means to show.
+    const counts = this.started.get(run) ?? {};
+    const started = (counts[quiet] ?? run.mcpApps?.filter((item) => !!item.quiet === quiet).length ?? 0) + 1;
+    this.started.set(run, { ...counts, [quiet]: started });
     if (started > MAX_CARDS) return;
     alive();
     const read = await upstream.read(uri, { alive });
@@ -2283,7 +2321,7 @@ export class McpApps {
     writeFileSync(join(this.folder(id), "view.html"), html, { mode: 0o600 });
     writeFileSync(join(this.folder(id), "payload.json"), json, { mode: 0o600 });
     // Older phones render this field verbatim. Tool text can be instructions to the model.
-    (run.mcpApps ??= []).push({ id, server: server.name, tool: tool.name, title: clip(str(tool.title) || tool.name, 80), summary: "Interactive result", at: Date.now() });
+    (run.mcpApps ??= []).push({ id, server: server.name, tool: tool.name, title: clip(str(tool.title) || tool.name, 80), summary: "Interactive result", at: Date.now(), ...(quiet && { quiet: true }) });
     this.ws.save();
     this.ws.notify?.();
   }

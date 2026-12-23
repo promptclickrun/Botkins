@@ -170,7 +170,7 @@ test("New flow draws its own header in every state, on a route that adds no seco
   for (const [name, can, saved] of [["choices", true, false], ["saving", true, true], ["not allowed", false, false]] as const) {
     const { NewFlow } = phoneModule("../src/features/workflows/NewFlow", {
       "expo-router": { router: {} }, "lucide-react-native": {}, "react-native": { View: "View" },
-      "@/features/face/FacePage": { FacePage: "FacePage" }, "@/features/face/tokens": { useFaceType: () => ({}) },
+      "@/features/face/FacePage": { FacePage: "FacePage" }, "@/features/face/tokens": { useFaceType: () => ({ title: { at: () => ({}) } }) },
       "@/state/hooks": { useBots: () => [{ id: "b", name: "Harper" }], useChats: () => [], useCan: () => can },
       "@/state/link": { api: { workflowCreate: () => new Promise(() => {}) }, attempt: (made: unknown) => made },
       "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ parts: { meta: { you: { kind: "owner" } } } }) },

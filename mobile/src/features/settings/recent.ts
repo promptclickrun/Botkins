@@ -11,7 +11,7 @@ const labels = {
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {
     realtimeReactions: "Real-time emoji reactions",
-    work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming",
+    work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming", animateReplies: "Animate replies",
     timestamps: "Timestamps", showModelUsed: "Show model used under each turn", usageLine: "Show usage under replies", usageLineShows: "Usage shows",
     completionPosition: "When a reply finishes", markdown: "Markdown", highlight: "Color code", wrapCode: "Wrap code", composerStyle: "Composer style",
     busyDelivery: "Send during a reply", enterSends: "Return sends", keepKeyboardOpenAfterSend: "Keep keyboard open",

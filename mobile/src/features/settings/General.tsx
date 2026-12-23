@@ -6,7 +6,7 @@ import { isRouterChoice } from "@/features/models/modelRouter";
 import { modelCountLabel } from "@/features/models/providerSummary";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type SliderTarget, sliderTarget } from "@/features/models/thinking";
-import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
+import { ThinkingSlider } from "@/features/models/ThinkingSlider";
 import { HeldModels } from "@/features/models/Holds";
 import { DecisionEntryRow } from "@/features/models/Router";
 import type { ModelChoice, ModelInfo, Preferences } from "@/link/types";
@@ -19,7 +19,7 @@ import { ChoiceMenu } from "./Chat";
 import { modelPicker, modelScopes, offersScope } from "./directory";
 import { useSettingsAccess } from "./SettingsGate";
 
-function Effort({ slider, viewport }: { slider: SliderTarget & { model: ModelInfo }; viewport: ReturnType<typeof useThinkingViewport> }) {
+function Effort({ slider }: { slider: SliderTarget & { model: ModelInfo } }) {
   const [level, setLevel] = useState(slider.level);
   const [saving, setSaving] = useState(false);
   const routed = isRouterChoice(slider.model);
@@ -32,7 +32,7 @@ function Effort({ slider, viewport }: { slider: SliderTarget & { model: ModelInf
     setSaving(false);
   };
   return <View style={{ gap: space.md }}>
-    <ThinkingSlider viewport={viewport} label={routed ? "Routing level" : "Thinking"} levels={slider.levels} value={level} usual={slider.model.defaultEffort} onChange={next => { if (!saving) setLevel(next); }} />
+    <ThinkingSlider label={routed ? "Routing level" : "Thinking"} levels={slider.levels} value={level} usual={slider.model.defaultEffort} onChange={next => { if (!saving) setLevel(next); }} />
     {level !== slider.level && <Button title={routed ? "Save level" : "Save thinking"} loading={saving} onPress={() => void save()} />}
   </View>;
 }
@@ -92,12 +92,11 @@ function LoadProblem({ error, retry }: { error: string; retry: () => void }) {
 
 /** Settings › Models & thinking: the default model and its thinking. */
 export default function General() {
-  const viewport = useThinkingViewport();
   const { access, meta, settings, online, error, retry, choice, current, slider, bots, editable } = useDefaults();
   const overrides = bots.filter(bot => bot.model);
   const routed = access.owner && access.capabilities.includes("model-router-v1");
   return (
-    <Page title="Models & thinking" caption={meta?.name} onScroll={viewport.measure} onViewportChange={viewport.measure}>
+    <Page title="Models & thinking" caption={meta?.name}>
       {error && <LoadProblem error={error} retry={retry} />}
       {!settings && online && <Loading />}
       <View style={{ gap: space.md }}>
@@ -108,7 +107,7 @@ export default function General() {
             subtitle={choice ? [current.providerLabel, slider && effortLabel(slider.level)].filter(Boolean).join(" · ") : undefined}
             subtitleLines={0} chevron={editable} onPress={editable ? () => router.push(modelPicker("global")) : undefined} />
         </Group>
-        {slider && slider.levels.length > 1 && editable && <Effort key={JSON.stringify([choice, slider.levels, slider.level])} slider={slider} viewport={viewport} />}
+        {slider && slider.levels.length > 1 && editable && <Effort key={JSON.stringify([choice, slider.levels, slider.level])} slider={slider} />}
         <T variant="footnote" color="muted">Bots and chats with their own model keep it.</T>
       </View>
       <Group>

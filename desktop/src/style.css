@@ -378,12 +378,11 @@ section + section,
   pointer-events: auto;
 }
 /* The top 24px fade the messages out under the header, with as much room above the first message.
-   At the end, room for the floating composer, and --reply-scroll-room: what a short finished reply
-   needs below it to be scrolled to the top (ChatView, Settings › Chat › Position). */
+   At the end, room for the floating composer. */
 .messages {
   flex: 1;
   overflow: auto;
-  padding: 28px max(16px, 3%) calc(28px + var(--compose-room, 0px) + var(--reply-scroll-room, 0px));
+  padding: 28px max(16px, 3%) calc(28px + var(--compose-room, 0px));
   -webkit-mask-image: linear-gradient(transparent, #000 24px);
   mask-image: linear-gradient(transparent, #000 24px);
 }

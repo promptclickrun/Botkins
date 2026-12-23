@@ -298,6 +298,8 @@ test("liveProviderFor, canTalk and startChatVoice use target host data while kee
   const liveCalls: { chatId: string; botId: string }[] = [];
   const apiMod = phoneModule("../src/features/voice/api", {
     "expo-router": env.routerStub,
+    "react-native": { Keyboard: { dismiss() {} } },
+    "@/state/hooks": { useCan: () => true },
     "@/state/store": env.storeStub,
     "./dictation": dictationMod,
     "./native": env.nativeStub,

@@ -1,4 +1,4 @@
-/* Voice: Settings › Voice, the composer's microphone and Live Voice button, and the voice dock.
+/* Voice: Settings › Voice, the composer's microphone, and the voice dock.
    Theme tokens only (src/tokens.css), so it reads in every theme, light and dark. */
 
 /* ------------------------------------------------------------ Settings › Voice */
@@ -416,6 +416,9 @@
 .voice-round[aria-pressed="true"] {
   background: var(--warning-soft);
   color: var(--warning);
+}
+.set-button.voice-stop-reply {
+  align-self: center;
 }
 .set-button.voice-end {
   display: inline-flex;

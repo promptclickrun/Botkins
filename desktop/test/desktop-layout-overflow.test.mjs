@@ -63,8 +63,9 @@ test("Settings pane reserves clearance for floating close button and wraps narro
   assert.match(teamCss, /\.team-name-row\s*\{[\s\S]*?flex-wrap:\s*wrap/);
 });
 
-test("ModelPicker numeric counts do not shrink and Wiki footer actions wrap cleanly", () => {
-  assert.match(modelsCss, /\.mp-group-count\s*\{[\s\S]*?flex:\s*none/);
-  assert.match(modelsCss, /\.mp-group-count\.chosen\s*\{[\s\S]*?flex:\s*0 1 auto/);
+test("ModelPicker filters scroll without shrinking and Wiki footer actions wrap cleanly", () => {
+  const sheetCss = readFileSync(new URL("../src/modelSheet.css", import.meta.url), "utf8");
+  assert.match(sheetCss, /\.mp-filters\s*\{[\s\S]*?overflow-x:\s*auto/);
+  assert.match(sheetCss, /\.mp-chip\s*\{[\s\S]*?flex:\s*none/);
   assert.match(wikiCss, /\.wiki-nav-foot\s*\{[\s\S]*?flex-wrap:\s*wrap/);
 });

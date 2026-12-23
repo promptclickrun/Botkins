@@ -85,7 +85,7 @@ function Space({ bot }: { bot: Bot }) {
   // The words its band on Home uses.
   const { status } = attentionStatus(activity, useAttentionCount(bot.id), last, Date.now());
   return (
-    <FacePage title={bot.name} accent={accentOf(bot)} scroll={false}
+    <FacePage title={bot.name} fitTitle accent={accentOf(bot)} scroll={false}
       actions={<IconButton icon={canManage ? Pencil : Settings2} label={canManage ? "Edit bot" : "Bot settings"} variant="soft" size={48} onPress={() => router.push(botHref(bot.id, "edit"))} />}>
       <FaceScroll>
         <View style={{ alignItems: "center", gap: space.lg }}>

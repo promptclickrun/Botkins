@@ -3,11 +3,11 @@
 // ComposerAttachmentButton.tsx. See THIRD-PARTY-NOTICES.txt.
 //
 // Where a person writes: cards above one glass pill. Compact, the pill is one row: Attach,
-// the field and the main button (Send with text or a file, Stop while the bot
-// works, else Live voice). Once the text wraps it expands: the text on top, and the controls in a
-// row under it. The model is in the chat's header. "/", "@" and "#" at the caret open a list of suggestions above it.
+// the field and the main button (Send, or Stop while the bot works). Once the
+// text wraps it expands: the text on top, and the controls in a
+// row under it. The call button and the model are in the chat's header. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
-import { ArrowUp, AtSign, AudioLines, Check, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AtSign, Check, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -28,7 +28,7 @@ import { api, attempt } from "@/state/link";
 import { showToast } from "@/state/store";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { brand, Glass, haptic, HoldMenu, radius, space, T, Tap, tint, useTheme } from "@/ui";
-import { endTalk, startChatVoice, useDictation, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
+import { useDictation, useLiveVoiceReady, useTalk, useTalkReady } from "../voice/api";
 import { boardKindLabel, findSlashParent, insertSlashTag, joinDictation, resolveCommandOptions, stripSlashRange, teammates, toInput } from "./compose";
 import { catalogWithOptions, insertTag, parseSlashInput, slashArgumentHint, slashMenu } from "../../../../desktop/src/shared/composerSlash";
 import { useTagIcon } from "@/ui/inlineTags";
@@ -113,7 +113,8 @@ function SendButton({
   chrome: Chrome;
   onPress: () => void;
   disabled: boolean;
-  tone: "primary" | "danger";
+  /** Stop is the theme's ink with the canvas on it: white with black in dark, black with white in light. */
+  tone: "primary" | "stop";
   /** Inside a menu that opens on a hold: the hold must not also send. */
   held?: boolean;
   testID: string;
@@ -126,8 +127,8 @@ function SendButton({
   const { colors } = useTheme();
   const pressed = useSharedValue(0);
   const visual = useAnimatedStyle(() => ({ opacity: 1 - pressed.value * 0.3 }));
-  const fill = tone === "danger" ? colors.danger : disabled ? tint(colors.ink, 0.12) : colors.primary;
-  const fade = disabled && tone !== "danger";
+  const fill = tone === "stop" ? colors.ink : disabled ? tint(colors.ink, 0.12) : colors.primary;
+  const fade = disabled && tone !== "stop";
   const box = chrome.slot === SEND_SLOT ? SEND_HIT_BOX : sendHitBox(chrome.slot);
   return (
     <Touchable
@@ -542,8 +543,7 @@ export function Composer({
   const mayStop = useCan("chats", "control");
   const canUpload = uploadAllowed && !!capabilities?.includes("uploads-v1");
   const canListPulls = !!here?.projectId && meta?.you?.kind !== "member" && !!capabilities?.includes("prs-v1");
-  // One voice button. Live voice takes it when it is on (Settings › Voice); otherwise it talks by
-  // turns: the phone listens, sends what was said, and reads the reply aloud. Neither is for a group chat.
+  // Dictation goes with voice: live voice or talk by turns is set up, and it is not a group chat.
   const liveReady = useLiveVoiceReady(botId);
   const talkReady = useTalkReady(botId);
   const canVoice = useCan("chats", "voice") && !group && !!botId && (liveReady || talkReady);
@@ -947,17 +947,10 @@ export function Composer({
   const uploading = files.some((file) => file.status === "uploading");
   const ready = files.filter((file) => file.status === "done" && file.path);
   const empty = !value.trim() && ready.length === 0 && !pinned;
-  // The main button: Stop while a turn is under way and nothing is written, Live voice when nothing
-  // is written and the computer can talk, else Send.
+  // The main button is Stop while a turn is under way and nothing is written, else Send. Calls have
+  // their own button in the header, and stopping a reply leaves a call on.
   const stop = mayStop && (working || !!pendingStop) && empty && files.length === 0;
-  const voice = !stop && !working && empty && files.length === 0 && canVoice;
-  // While a talk is under way and the bot is not working, the button ends the talk.
-  const endVoice = voice && talking;
-  const sendDisabled = !stop && !voice && (empty || uploading);
-  const startVoice = () => {
-    if (!botId) return;
-    startChatVoice(chatId, botId);
-  };
+  const sendDisabled = !stop && (empty || uploading);
   // While a reply runs, a tap sends the way Settings › Chat says; a hold on Send offers the others.
   const preferred = useChatPrefs((prefs) => prefs.busyDelivery ?? "steer");
   const activeBusyDelivery = !mayStop && preferred === "interrupt" ? "queue" : preferred;
@@ -996,7 +989,7 @@ export function Composer({
   };
 
   const busyModeLabel = activeBusyDelivery === "queue" ? "Queue message" : activeBusyDelivery === "interrupt" ? "Interrupt and send" : "Steer reply";
-  const mainLabel = stop ? "Stop" : endVoice ? "End voice" : voice ? (liveReady ? "Live voice" : "Talk") : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
+  const mainLabel = stop ? "Stop" : uploading ? "Send, waiting for files" : working ? busyModeLabel : "Send";
   // While a reply runs and there is something to send, a hold on Send offers the other ways to send it.
   const offersDelivery = working && !stop && !sendDisabled;
 
@@ -1047,7 +1040,7 @@ export function Composer({
   const compactThumbs = !focused && files.length > 0 && !files.some(file => isGif(file) || file.name === "Sketch.png" || file.paused || file.status === "failed");
   const measureWidth = rowWidth - 2 * EXPANDED_EDITOR_INSET;
 
-  // At rest, put dictation next to voice. Focusing the field hides it.
+  // At rest, put dictation next to Send. Focusing the field hides it.
   const showMic = canDictate && !focused && !value && !files.length;
   const plus = (
     <View accessible accessibilityRole="button" accessibilityLabel="Attach" style={{ width: ROW, height: ROW, borderRadius: ROW / 2, alignItems: "center", justifyContent: "center" }}>
@@ -1058,33 +1051,17 @@ export function Composer({
     <SendButton
       chrome={chrome}
       held={offersDelivery}
-      onPress={
-        stop
-          ? () => {
-              // Stopping the bot also ends a talk: the person took over.
-              if (talking && !pendingStop) endTalk();
-              onStop(pendingStop);
-            }
-          : endVoice
-            ? endTalk
-            : voice
-              ? startVoice
-              : () => void submit()
-      }
+      onPress={stop ? () => onStop(pendingStop) : () => void submit()}
       disabled={sendDisabled}
-      tone={stop ? "danger" : "primary"}
-      testID={voice ? "composer-voice" : "composer-send"}
+      tone={stop ? "stop" : "primary"}
+      testID="composer-send"
       accessibilityLabel={mainLabel}
-      accessibilityHint={voice && !endVoice ? (liveReady ? "Starts live voice in this chat" : "Listens, sends what you say, and reads the reply aloud") : offersDelivery ? "Hold for other ways to send" : undefined}
+      accessibilityHint={offersDelivery ? "Hold for other ways to send" : undefined}
       accessibilityActions={offersDelivery ? deliveries.map((choice) => ({ name: choice.id, label: choice.title })) : undefined}
       onAccessibilityAction={offersDelivery ? (name) => void submit(name as Delivery) : undefined}
     >
       {stop ? (
         <Square size={chrome.icon - 4} color={colors.canvas} fill={colors.canvas} strokeWidth={2} />
-      ) : endVoice ? (
-        <X size={chrome.icon} color={colors.onPrimary} strokeWidth={2.6} />
-      ) : voice ? (
-        <AudioLines size={chrome.icon} color={colors.onPrimary} strokeWidth={2.4} />
       ) : (
         <ArrowUp size={chrome.icon} color={sendDisabled ? colors.ink : colors.onPrimary} strokeWidth={2.6} />
       )}

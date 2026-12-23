@@ -1,0 +1,25 @@
+{
+  "$comment": "MCP App views in chat: when a call's card is one quiet line, and the argument a host adds and takes out. The JavaScript host (desktop/desktop/mcp-apps.mjs) and the Rust host must both pass every case. The guess is for display only: never for approvals, retries or repeats.",
+  "argument": "botkins_show_view",
+  "argumentRule": "Add it to a view tool's input schema only in a chat turn that can show a card, and not when the server already has an argument of that name. Take it out before validation, approval text and the server call. Accept a boolean, or the strings \"true\" and \"false\".",
+  "card": "McpAppCard.quiet is true when the card is one line. Leave the field out otherwise.",
+  "limit": "At most 6 shown cards and, separately, 6 quiet cards in a turn.",
+  "cases": [
+    { "name": "brave_web_search", "quiet": true },
+    { "name": "brave_web_search", "show": true, "quiet": false },
+    { "name": "brave_web_search", "show": false, "quiet": true },
+    { "name": "get-time", "quiet": true },
+    { "name": "listRoutes", "quiet": true },
+    { "name": "notes.lookup", "quiet": true },
+    { "name": "budget_create", "quiet": false },
+    { "name": "create_list", "quiet": false },
+    { "name": "create_view", "quiet": false },
+    { "name": "create_view", "show": false, "quiet": true },
+    { "name": "getaway_planner", "quiet": false },
+    { "name": "weather", "quiet": false },
+    { "name": "draw_map", "annotations": { "readOnlyHint": true }, "quiet": true },
+    { "name": "search_flights", "annotations": { "readOnlyHint": false }, "quiet": false },
+    { "name": "search_and_archive", "annotations": { "destructiveHint": true }, "quiet": false },
+    { "name": "read_board", "annotations": { "readOnlyHint": true, "destructiveHint": true }, "quiet": false }
+  ]
+}

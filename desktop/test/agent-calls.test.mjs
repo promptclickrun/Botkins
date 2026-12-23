@@ -9,7 +9,7 @@ import { Workspace } from "./starter.mjs";
 import { fakeClient, tempDir, tick } from "./fake-copilot.mjs";
 import { childWorkList } from "../desktop/child-work.mjs";
 import { beginCall, endCall } from "../desktop/groups.mjs";
-import { callDividers, dividerSlot, incomingCallLine } from "../src/shared/agentCalls.ts";
+import { callDividers, dividerSlot, incomingCallLine, sharedChat } from "../src/shared/agentCalls.ts";
 import { workingCount } from "../src/shared/childWork.ts";
 import { baseParts } from "../desktop/link/parts.mjs";
 
@@ -261,7 +261,7 @@ test("desktop keeps call dividers, work in the transcript, and only unrelated co
   const { readFileSync } = await import("node:fs");
   const view = readFileSync(new URL("../src/ChatView.tsx", import.meta.url), "utf8");
   assert.equal(/AgentMessageRail|IncomingAgentRail|buildTurnDispatches/.test(view), false, "no agent rail in ChatView");
-  assert.match(view, /callDividers\(run, state\.bots\)/, "agent calls are dividers");
+  assert.match(view, /callDividers\(run, state\.bots, "You", shown\)/, "agent calls are dividers, except in shared chats");
   assert.match(view, /<ChatDivider key=\{"call-"/, "drawn with the shared ChatDivider");
   assert.doesNotMatch(view, /<WorkerLedger\b/);
   assert.match(view, /<ComposerDockContext\.Provider value=\{[^]*?<ContextRail[^]*?own=\{\[\]\}/);
@@ -364,4 +364,24 @@ test("a call's model shows on its row while the bot works, and stays when the tu
   assert.equal(failed.status, "failed");
   assert.match(failed.model, /model-x$/, "a failed call keeps the model it ran on");
   assert.equal(failed.reasoningEffort, "high");
+});
+
+test("in a shared chat no line says who called whom; a failed or stopped bot without a reply still has one, by name", () => {
+  const run = {
+    id: "s", botId: "alfie",
+    calls: [
+      { id: "c1", botId: "glory", via: "mention", status: "done", started: 1, finished: 5 },
+      { id: "c2", botId: "scout", via: "mention", status: "failed", started: 2, finished: 6 },
+    ],
+    teamwork: [{ id: "a1", botId: "glory", fromBotId: "alfie", status: "stopped", started: 3, finished: 4 }],
+  };
+  assert.deepEqual(callDividers(run, bots, "You", new Set()).map((d) => d.text), ["Glory stopped", "Scout failed"]);
+  // Already shown by a reply, or by the failure said under the turn: nothing more.
+  assert.deepEqual(callDividers(run, bots, "You", new Set(["glory", "scout"])), []);
+  // A one-bot chat is as it was.
+  assert.equal(callDividers(run, bots).length, 6);
+  assert.deepEqual(
+    [{ botIds: ["a", "b"] }, { botIds: ["a"], topicChannel: {} }, { projectChat: true }, { thread: { by: "person" } }, { botIds: ["a"] }, {}].map(sharedChat),
+    [true, true, true, true, false, false],
+  );
 });

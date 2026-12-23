@@ -138,6 +138,20 @@ test("a cache over the size cap drops whole rows until it fits, or isn't written
   assert.equal(serializeBootCache(cache, 1000), null);
 });
 
+test("a busy board, or big channels and spaces, never cost the next launch its bots", () => {
+  const big = "x".repeat(2500);
+  const rows = (id: string, more = {}) => Array.from({ length: 300 }, (_, i) => ({ id: id + i, name: "N", title: "T", body: big, createdAt: 1, updatedAt: 1, ...more }));
+  const kept = (parts: object) => {
+    const cache = buildBootCache({ topology: "single:a", primaryId: null, now: NOW, live: [{ serverId: "a", parts: { ...hostParts("a"), ...parts } }], activeChat: { chatId: "chat-a", view: view(80) } })!;
+    return parseBootCache(serializeBootCache(cache) ?? undefined, "single:a", NOW);
+  };
+  const busy = kept({ tasks: rows("t", { status: "ready" }) })!;
+  assert.ok(busy.hosts[0]!.parts.bots!.length > 0);
+  assert.equal(busy.hosts[0]!.parts.tasks, undefined, "asked for again, not shown as none");
+  assert.ok(busy.activeChat, "the Home chat stays");
+  assert.ok(kept({ projects: rows("p"), spaces: rows("s") })!.hosts[0]!.parts.bots!.length > 0);
+});
+
 test("corrupt, stale, future, wrong-version and other-topology files are ignored without throwing", () => {
   const good = serializeBootCache(singleCache())!;
   assert.equal(parseBootCache("{not json", "single:a", NOW), null);

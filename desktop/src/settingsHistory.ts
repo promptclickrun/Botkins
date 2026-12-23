@@ -31,7 +31,7 @@ function value(key: string, input: unknown): input is Value {
   if (key === "bubble" || key === "agentBubble") return typeof input === "string" && /^(?:theme|#[0-9a-f]{6})$/i.test(input);
   const options: Record<string, string[]> = {
     theme: ["system", "light", "dark"], textSize: ["small", "default", "large", "larger"],
-    backdrop: ["clean", "mesh", "botkins", "grid"], thinkingStyle: ["coast", "current", "orbit"],
+    backdrop: ["clean", "mesh", "botkins", "grid"], thinkingStyle: ["bands", "peek", "crew", "juggle", "melt"],
     agentMessages: ["canvas", "bubbles"], usageLineShows: ["cost", "tokens"],
   };
   return options[key] ? typeof input === "string" && options[key].includes(input) : typeof input === "boolean";

@@ -8,6 +8,7 @@ import { Alert, Switch, View } from "react-native";
 import { useBots, useCapability, useMember, useModels, useOnline, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ChoiceMenu } from "@/features/settings/Chat";
+import { ThinkingField } from "./ThinkingSlider";
 import { Button, Chip, EmptyState, Field, Group, IconTile, Label, Page, Row, T, space, switchColors, useTheme } from "@/ui";
 import {
   canDelegate, cleanRule, editorProblem, effortOptions, effortWord, matchedModels, newRuleId, ORCHESTRATION_RULES_CAP, previewLine, removeRule, ROLE_LABELS, RULE_ROLES,
@@ -148,8 +149,7 @@ export function OrchestrationRuleEditor() {
             options={[any("The model it asks for"), ...models.filter((m) => m.provider && canDelegate(m)).map((m) => ({ value: m.provider + "/" + m.id, label: m.name, subtitle: m.providerName }))]}
             onChange={(preferredModel) => set({ preferredModel: preferredModel || undefined, defaultEffort: undefined, allowedEfforts: undefined })} />
           {levels.length ? (
-            <ChoiceMenu title="Default thinking" subtitle="When the work names no level" value={draft.defaultEffort ?? ""}
-              options={[any("No default"), ...levels.map((level) => ({ value: level, label: effortWord(level) }))]}
+            <ThinkingField title="Default thinking" subtitle="When the work names no level" unset="No default" levels={levels} value={draft.defaultEffort ?? ""}
               onChange={(defaultEffort) => set({ defaultEffort: defaultEffort || undefined })} />
           ) : <Row title="Default thinking" value="Provider manages it" />}
           <Row title="Rule is on" trailing={<Switch value={draft.enabled !== false} onValueChange={(on) => set({ enabled: on ? undefined : false })} {...switchColors(colors, draft.enabled !== false)} accessibilityLabel="Rule is on" />} />

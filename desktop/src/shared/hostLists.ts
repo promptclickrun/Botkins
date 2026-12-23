@@ -142,6 +142,22 @@ export function createHostLists<T>(
     return done;
   }
 
+  /** Asks again without showing that it does: a failure leaves what is shown as it was. */
+  function revalidate(key: string): Promise<void> {
+    const pending = running.get(key);
+    if (pending) {
+      again.set(key, again.get(key) ?? false);
+      return pending;
+    }
+    const gen = generation.get(key) ?? 0;
+    return load(key || undefined, false).then(
+      (value) => {
+        if ((generation.get(key) ?? 0) === gen && !running.has(key)) set(key, { value, loading: false });
+      },
+      () => {},
+    );
+  }
+
   /** Forgets a key's list and any load under way for it; asks again at once when a picker shows it. */
   function reset(key: string) {
     generation.set(key, (generation.get(key) ?? 0) + 1);
@@ -183,6 +199,7 @@ export function createHostLists<T>(
   return {
     get,
     reload,
+    revalidate,
     reset,
     replace,
     update,
@@ -193,6 +210,9 @@ export function createHostLists<T>(
     /** Forgets every list (another computer was paired, or the phone left the unified view). */
     resetAll() {
       for (const key of new Set([...entries.keys(), ...running.keys()])) reset(key);
+    },
+    revalidateLoaded() {
+      for (const [key, entry] of entries) if (entry.value !== undefined) void revalidate(key);
     },
     /** Asks every loaded key again. */
     reloadLoaded() {

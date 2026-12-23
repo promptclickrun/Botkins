@@ -6,14 +6,15 @@
 import type { CopyFormat } from "./messageExport";
 import type { ReminderWhen } from "./messageReminder";
 
-/** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the rest. */
+/** The eleven reactions in the drawer's first rows, in order. The twelfth place opens the emoji keyboard. */
 export const QUICK_REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🔥", "👏", "🙏", "🤔", "👀"] as const;
-/** The rest, behind the twelfth place. */
-export const MORE_REACTIONS = [
-  "😀", "😊", "😍", "🥰", "😎", "🤩", "🥳", "😅", "😭", "😢", "😤", "😡",
-  "🤯", "😴", "🙌", "💪", "🤝", "👌", "✌️", "🫡", "💯", "✅", "❌", "⚠️",
-  "💡", "🚀", "⭐", "✨", "🎯", "📌", "📝", "🐛", "☕", "🍕", "🌮", "🎂",
-] as const;
+
+/**
+ * The first whole emoji in typed text, or nothing: a flag, a keycap, or a pictograph with its tones,
+ * selectors and joins. For Android's keyboard; the iPhone reads it natively. Hermes has no Intl.Segmenter.
+ */
+export const firstEmoji = (text: string): string | null =>
+  /[\u{1F1E6}-\u{1F1FF}]{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]*)*/u.exec(text)?.[0] ?? null;
 
 /** What the chat can do with a held message. Each is left out where it can't be done. */
 export type MessageMenuActions = {
