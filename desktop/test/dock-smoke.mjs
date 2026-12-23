@@ -147,6 +147,19 @@ try {
   await until("it stays exactly there", async () => near(await glass(), put, 3));
   assert.ok(saved.x > 0 && saved.y > 0, JSON.stringify(saved));
 
+  // ---- Another style in the middle of a drag, from a phone say, waits until the dock is let go.
+  const box = await dock.locator(".dock-drop").boundingBox();
+  await dock.mouse.move(box.x + 40, box.y + 40);
+  await dock.mouse.down();
+  await dock.mouse.move(box.x + 60, box.y + 50, { steps: 4 });
+  await until("it is being dragged", () => dock.locator(".dock-stage[data-dragging]").count());
+  await set({ style: "composer" });
+  await dock.mouse.up();
+  await until("it has the other style, and is let go", async () => (await dock.locator(".dock-stand").count()) === 1 && (await dock.locator(".dock-stage[data-dragging]").count()) === 0);
+  await set({ style: "droplet", spot: saved });
+  await until("the droplet is on its spot again", async () => (await state()).style === "droplet" && near(await glass(), put, 3));
+  await dock.mouse.move(2, 2);
+
   // ---- Nothing is drawn at rest.
   await wait(1200);
   const frames = await dock.evaluate(() => new Promise((done) => {
@@ -234,7 +247,9 @@ try {
     ipcMain.removeHandler("voiceSettings");
     ipcMain.handle("voiceSettings", () => ({ ready: true, live: { provider: "elevenlabs" }, providers: { codex: {}, openai: {}, azure: {}, gemini: {}, elevenlabs: { hasKey: true } } }));
     ipcMain.removeHandler("startLiveVoice");
-    ipcMain.handle("startLiveVoice", () => new Promise(() => {}));
+    // Held on to: Electron answers for a promise that was collected, with "reply was never sent", and the call would fail.
+    globalThis.__unanswered = [];
+    ipcMain.handle("startLiveVoice", () => new Promise((resolve) => globalThis.__unanswered.push(resolve)));
   });
   await dock.evaluate(() => {
     navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
