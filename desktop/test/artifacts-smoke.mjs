@@ -117,8 +117,16 @@ try {
   await expect(page.getByRole("menuitem", { name: "Add to a project…" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   const projectId = await page.evaluate(() => window.botkins.createProject({ name: "Field notes" }));
-  await more.click();
-  await page.getByRole("menuitem", { name: "Add to a project…" }).click();
+  // A menu keeps the choices it opened with, so it is opened again until the window has heard of the project.
+  const addToProject = page.getByRole("menuitem", { name: "Add to a project…" });
+  await expect(async () => {
+    await more.click();
+    if (await addToProject.waitFor({ timeout: 500 }).then(() => false, () => true)) {
+      await page.keyboard.press("Escape");
+      throw new Error("Add to a project… isn't offered yet");
+    }
+  }).toPass({ timeout: 10000 });
+  await addToProject.click();
   const toProject = page.getByRole("dialog", { name: "Add to a project" });
   await expect(toProject).toContainText("artifact-preview.txt");
   await expect(toProject.getByRole("list", { name: "Projects" }).getByRole("listitem")).toHaveText([/Field notes.*Nothing attached yet\./]);
