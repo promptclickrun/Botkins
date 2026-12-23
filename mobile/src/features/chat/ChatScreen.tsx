@@ -52,6 +52,7 @@ import { useBot, useBots, useCan, useCapability, useChat, useChatAvatarState, us
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
 import { StopExternalTask } from "@/features/work/StopExternalTask";
+import { stillThere } from "@/state/launch";
 import { parseScopedId } from "@/state/unified";
 import { ScreenHelp, useScreenAction } from './ScreenHelp';
 import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
@@ -905,6 +906,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
     ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
     : state.link === "online"));
+  // Back in the app, or after one slow answer, the computer is still there: only one that can't be reached says Reconnecting.
+  const catchingUp = useApp(state => state.synced && stillThere(state.unified && chat?.hostId
+    ? state.unifiedHosts.find(host => host.id === chat.hostId && host.included)?.state
+    : state.link));
   const shown = useOnShow();
   const foreground = useAppActive(focused && shown && (sheet?.live ?? true));
   const [windowFocused, setWindowFocused] = useState(true);
@@ -1738,7 +1743,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
               at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined}
-              ripple={showingTurn ? (!online ? "offline" : chatVisible ? "active" : "still") : undefined}
+              ripple={showingTurn ? (!online && !catchingUp ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <BotSwipe style={{ flex: 1 }}><Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings}

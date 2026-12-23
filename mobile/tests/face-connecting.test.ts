@@ -1,0 +1,109 @@
+// Face Home for a phone that is paired but holds nothing of its computer (#1416): what it says for each
+// state of the link, what it offers, and that it gives way once a sync arrives, however late.
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { act, createElement as el } from "react";
+import { create } from "zustand";
+import type { LinkState } from "../src/link/client";
+import { LAUNCH_TIMEOUT_MS, LINK_BANNER_GRACE_MS, launchHolds, linkBanner } from "../src/state/launch";
+import { mount, phoneModule } from "./render-phone";
+
+type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number };
+
+async function open(t: TestContext, start: Partial<App>) {
+  const calls: string[] = [];
+  const useApp = create<App>(() => ({ link: "connecting", synced: false, hydrated: false, pairing: { name: "Studio Mac" }, hostedDemo: false, bots: [], connectingForMs: 0, ...start }));
+  const colors = new Proxy({}, { get: (_, key) => String(key) });
+  const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
+  const useTheme = () => ({ colors, dark: true });
+  const useShape = () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34, left: 0, right: 0 } } });
+  const router = { push: (path: string) => calls.push(path) };
+  const native = { View: "View", ScrollView: "ScrollView", ActivityIndicator: "Spinner", RefreshControl: "Refresh", useWindowDimensions: () => ({ width: 390, height: 844 }) };
+  // The banner every page has, drawn for real.
+  const { LinkBanner, Loading } = phoneModule("../src/ui/Screen", {
+    "expo-router": { router, Stack: { Screen: "Screen" } }, "expo-router/react-navigation": { HeaderHeightContext: {} },
+    "lucide-react-native": { CloudOff: "CloudOff", RefreshCw: "RefreshCw", X: "X" }, "react-native": native,
+    "react-native-keyboard-controller": {}, "react-native-safe-area-context": {}, "@/features/face/navigation": {},
+    "./useShape": { useShape }, "./FaceHeader": {}, "./List": {}, "./Backdrop": {}, "./backHandler": {}, "./Glass": {}, "./LoadingGrid": { LoadingGrid: "LoadingGrid" },
+    "./Tap": { Tap: "Tap" }, "./Text": { T: "T" }, "./theme": { radius: { md: 12 }, space, useTheme, slopFor: () => 0 },
+    "@/state/appUpdate": { useRestarting: () => null }, "@/state/link": { wake: () => calls.push("wake") }, "@/state/prefs": {}, "@/state/store": { useApp },
+    "@/state/launch": { LINK_BANNER_GRACE_MS, linkBanner }, "@/state/useLaunchTiming": { useConnectingFor: () => useApp((s) => s.connectingForMs) },
+  });
+  const connecting = phoneModule("../src/features/face/FaceConnecting", {
+    "expo-router": { router, Stack: { Screen: "Screen" } }, "lucide-react-native": { QrCode: "QrCode" }, "react-native": native,
+    "@/features/bots/FaceScroll": { useFaceInsets: () => ({ paddingLeft: 20, paddingRight: 20, paddingBottom: 58 }) },
+    "@/state/appUpdate": { useRestarting: () => null }, "@/state/store": { useApp },
+    "@/ui": { Button: "Button", LinkBanner, Loading, radius: { md: 12 }, space, T: "T", useShape, useTheme }, "./FacePage": { FacePage: "FacePage" },
+  });
+  const { default: Face } = phoneModule("../src/app/face", {
+    "@/features/face/FaceConnecting": connecting, "@/features/face/FaceHome": { default: "FaceHome", __esModule: true }, "@/features/home/Home": { default: "Home", __esModule: true },
+    "@/features/home/homeBot": { homeBots: (bots: unknown[]) => bots }, "@/features/home/useWorkAccess": { useWorkAccess: () => undefined },
+    "@/state/hooks": { useBots: () => useApp((s) => s.bots), useReady: () => useApp((s) => s.synced || s.hydrated) },
+  });
+  const screen = await mount(el(Face));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  const all = (type: string) => root.findAllByType(type as never);
+  return {
+    calls, all, set: (next: Partial<App>) => act(async () => useApp.setState(next)),
+    text: () => all("T").flatMap((node) => node.props.children).join(" | "),
+    press: (label: RegExp) => act(async () => {
+      const button = [...all("Button"), ...all("Tap")].find((node) => label.test(node.props.title ?? node.findAllByType("T" as never).map((line) => line.props.children).join(" ")));
+      assert.ok(button, "no button " + label);
+      button.props.onPress();
+    }),
+  };
+}
+
+test("while it connects, the page has its menu and a centered loader, and says so once it is slow", async (t) => {
+  const page = await open(t, {});
+  const frame = page.all("FacePage")[0]!;
+  assert.equal(frame.props.back, false, "the menu, not Back");
+  assert.equal(page.all("LoadingGrid").length, 1);
+  const body = page.all("ScrollView")[0]!.props.contentContainerStyle;
+  assert.deepEqual([body.flexGrow, body.justifyContent, body.paddingBottom], [1, "center", 58], "centered, clear of the safe area");
+  assert.equal(page.text(), "");
+  await page.set({ connectingForMs: LINK_BANNER_GRACE_MS });
+  assert.match(page.text(), /Connecting to Studio Mac…/);
+  await page.press(/Connecting/);
+  assert.deepEqual(page.calls, ["wake"]);
+});
+
+test("a computer that can't be reached: why that may be, Retry, and pairing again", async (t) => {
+  const page = await open(t, { link: "offline" });
+  assert.match(page.text(), /Can't reach Studio Mac/);
+  assert.match(page.text(), /asleep or offline/);
+  assert.equal(page.all("LoadingGrid").length, 0);
+  await page.press(/Retry/);
+  await page.press(/^Pair again$/);
+  assert.deepEqual(page.calls, ["wake", "/pair/scan"]);
+});
+
+test("a phone that was removed is told, and can pair again", async (t) => {
+  const page = await open(t, { link: "revoked" });
+  assert.match(page.text(), /This phone was removed from Studio Mac/);
+  assert.equal(page.all("LoadingGrid").length, 0);
+  await page.press(/^Pair again$/);
+  assert.deepEqual(page.calls, ["/pair/scan"]);
+});
+
+test("a sync that arrives after the launch cover gave up takes the page away", async (t) => {
+  assert.equal(launchHolds({ paired: true, hydrated: false, synced: false, link: "connecting", elapsedMs: LAUNCH_TIMEOUT_MS }), false);
+  const page = await open(t, { link: "offline" });
+  await page.set({ link: "online", synced: true, bots: [{ id: "a" }] });
+  assert.equal(page.all("FacePage").length, 0);
+  assert.equal(page.all("FaceHome").length, 1);
+  assert.equal(page.text(), "", "nothing over Home while the computer is there");
+  await page.set({ bots: [] });
+  assert.equal(page.all("Home").length, 1, "synced without bots: the first steps");
+});
+
+test("Home from the last session says when the computer can't be reached, with Retry", async (t) => {
+  const page = await open(t, { hydrated: true, bots: [{ id: "a" }] });
+  assert.equal(page.text(), "");
+  await page.set({ link: "offline" });
+  assert.equal(page.all("FaceHome").length, 1);
+  assert.match(page.text(), /Can't reach Studio Mac/);
+  await page.press(/Retry/);
+  assert.deepEqual(page.calls, ["wake"]);
+});
