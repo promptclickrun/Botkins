@@ -1,9 +1,11 @@
 // Plan checks from filenames only. Dispatch without "full" runs both apps and
-// the relay. Nightly and full dispatch also run every platform integration.
+// the relay. A full dispatch also runs every platform integration. The nightly run leaves out what
+// packages or installs the JavaScript host: its last release was 0.18.2.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
-export function plan(files, { full = false, manual = false, title = "" } = {}) {
+export function plan(files, { full = false, manual = false, nightly = false, title = "" } = {}) {
+  if (nightly) return { ...plan([], { full: true }), terminal: false, update: false, docker: false, runtime: false, full: false };
   const code = files.filter(path => !/^(?:docs\/|LICENSE$)|\.md$/i.test(path));
   const release = /^Release \d+\.\d+\.\d+/.test(title) && code.every(path => /^desktop\/package(-lock)?\.json$/.test(path));
   const touches = pattern => full || (!release && code.some(path => pattern.test(path)));
@@ -33,13 +35,14 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
 if (import.meta.main) {
   const { GITHUB_EVENT_NAME, GITHUB_OUTPUT, FULL, PR_TITLE } = process.env;
   const manual = GITHUB_EVENT_NAME === "workflow_dispatch";
-  const full = GITHUB_EVENT_NAME === "schedule" || (manual && FULL === "true");
+  const nightly = GITHUB_EVENT_NAME === "schedule";
+  const full = manual && FULL === "true";
   // A pull_request checkout is GitHub's test merge. Its first parent is
   // the base tested by this run. Include both sides of cross-package moves.
-  const files = manual || full ? [] : execFileSync("git", [
+  const files = manual || nightly ? [] : execFileSync("git", [
     "diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD",
   ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0").filter(Boolean);
-  const checks = plan(files, { full, manual, title: PR_TITLE });
+  const checks = plan(files, { full, manual, nightly, title: PR_TITLE });
   if (GITHUB_EVENT_NAME === "pull_request") {
     const { cardChange } = await import("./card-review.mjs");
     if (cardChange(files)) {
