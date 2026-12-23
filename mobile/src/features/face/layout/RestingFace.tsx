@@ -23,7 +23,7 @@ export function RestingFace({ bot }: { bot: Bot }) {
       </View>}
       <View pointerEvents="none" style={{ position: "absolute", left: 24, right: 24, bottom: 24 }}>
         <T numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.3}
-          style={{ ...type.display, color: colors.ink, fontSize: name, lineHeight: name * 1.06, letterSpacing: -name * 0.045 }}>{bot.name}</T>
+          style={[type.display.at(name, name * 1.06), { color: colors.ink }]}>{bot.name}</T>
         <T variant="footnote" numberOfLines={1} style={{ color: colors.ink, opacity: 0.86 }}>{status.label}</T>
       </View>
     </Tap>

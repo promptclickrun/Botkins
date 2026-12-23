@@ -22,7 +22,7 @@ import { haptic, IconButton, T, Tap, useMotion, useTheme } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, FACE_MOTION, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
 import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
-import { bandInk } from "../../../../desktop/src/shared/faceTokens";
+import { bandInk, FACE_TYPE, faceTracking } from "../../../../desktop/src/shared/faceTokens";
 import { BandFace } from "./BandFace";
 import { flyToChat, openingChat, revealBand, takeLeft, useFlightBand } from "./FaceFlight";
 import { FACE_FONT, FaceMenu } from "./FaceMenu";
@@ -251,6 +251,8 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
   const size = Math.min(under, fitName(bot.name, art.name, room, scale));
   // Two lines only for a name that can wrap between words, each of which fits: the phone would break a word to fill them.
   const wraps = WRAPS.test(bot.name.trim()) && wordEms(bot.name) * 18 <= room;
+  // Tight only where the type is large. A name its size can't hold is spaced for the smallest it shrinks to.
+  const tracking = faceTracking(wordEms(bot.name) * (size - 0.5) <= room ? size : size * 0.6, FACE_TYPE.display.tracking);
   const lines = wraps && size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
   const moving = useAnimatedStyle(() => move ? {
     transform: [{ translateX: move.x * fold.value }, { translateY: move.y * fold.value }],
@@ -272,7 +274,7 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
           </View>
           <View pointerEvents="none" style={{ position: "absolute", left: safe.x - paint.x + inset, width: room, bottom: foot + pad }}>
             <T numberOfLines={lines} allowFontScaling={false} adjustsFontSizeToFit minimumFontScale={0.6}
-              style={{ color: ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: size, lineHeight: size * 1.08, letterSpacing: -size * 0.045 }}>{bot.name}</T>
+              style={{ color: ink, fontFamily: font, fontWeight: font ? undefined : "800", fontSize: size, lineHeight: size * 1.08, letterSpacing: tracking }}>{bot.name}</T>
             {/* Full strength: a custom color's ink only just reaches 4.5:1. */}
             <T variant="footnote" weight="600" numberOfLines={1} maxFontSizeMultiplier={2} style={{ color: ink, marginTop: 2 }}>
               {status.tone === "needs" ? "● " : ""}{status.label}

@@ -6,7 +6,7 @@ import { mount, phoneModule } from "./render-phone";
 
 test("fitted text is one shrinking line with an ellipsis, at any text size", async (t) => {
   const { T } = phoneModule("../src/ui/Text", {
-    "react-native": { Text: "Text" },
+    "react-native": { Text: "Text", StyleSheet: { flatten: (styles: unknown[]) => Object.assign({}, ...styles.flat(3).filter(Boolean)) } },
     "./fonts": { NO_MEDIUM: new Set() },
     "./theme": { BODY_FONT: "body", DISPLAY_FONT: "display", useTheme: () => ({ colors: {}, type: { body: {}, headline: {} } }) },
   });
