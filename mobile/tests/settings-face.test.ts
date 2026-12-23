@@ -24,10 +24,13 @@ const RETIRED = {
     "When you select a bot": "choosing a bot always opens its Main chat",
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Threads side menu": "the side menu is gone; threads are on the bot's page",
+    "Harness and tool loading": "a second link to Runtime, which is under Advanced",
     "Your spaces": "part of the computer's side menu",
     "Hide the side column": "part of the computer's side menu",
   } as Record<string, string>,
 };
+/** Pages that go by another name now, the same one as on the desktop. */
+const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access" };
 /** Rows that are not a setting, by page. Every other row has to be found by search. */
 const NOT_SETTINGS: Record<string, string[]> = {
   // What a page says when there is nothing to list, or when something has to happen first.
@@ -76,7 +79,7 @@ test("every page from before Face is still listed, or retired for a reason", () 
   const gone = Object.keys(before.destinations).filter((key) => !now.has(key));
   assert.deepEqual(gone.filter((key) => !RETIRED.destinations[key]), []);
   assert.deepEqual(Object.keys(RETIRED.destinations).filter((key) => now.has(key)), []);
-  for (const [key, title] of Object.entries(before.destinations)) if (now.has(key)) assert.equal(now.get(key), title);
+  for (const [key, title] of Object.entries(before.destinations)) if (now.has(key)) assert.equal(now.get(key), RENAMED[key] ?? title);
 });
 
 test("every settings link from before Face still opens", () => {
@@ -86,7 +89,8 @@ test("every settings link from before Face still opens", () => {
 });
 
 test("every control from before Face is still here, or retired for a reason", () => {
-  const now = new Set(Object.values(controlsNow()).flat());
+  // A row that only led to a page is still here while Settings lists that page.
+  const now = new Set([...Object.values(controlsNow()).flat(), ...rows().map((row) => row.title)]);
   const missing = [...new Set(Object.values(before.controls).flat())].filter((title) => !now.has(title));
   assert.deepEqual(missing.sort(), Object.keys(RETIRED.controls).sort());
   const appearance = readFileSync(here("src/features/settings/Appearance.tsx"), "utf8");

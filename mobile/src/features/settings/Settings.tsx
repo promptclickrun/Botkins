@@ -1,7 +1,7 @@
 import { router, Stack } from "expo-router";
 import {
-  AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive,
-  Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorSmartphone, MoonStar, Palette, Puzzle,
+  AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive, ImagePlus,
+  Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorCog, MonitorSmartphone, MoonStar, Palette, Puzzle,
   Radio, Route, ShieldCheck, SlidersHorizontal, Smartphone, Store, UserRound, Users, UsersRound, Watch, Webhook, Wrench,
   type LucideIcon,
 } from "lucide-react-native";
@@ -21,7 +21,7 @@ import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
 import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, themeById, useShape, useTheme } from "@/ui";
 import { ComputerInUse } from "./ComputerInUse";
-import { type Destination, destinations, directory, settingsResults } from "./directory";
+import { type Destination, destinations, directory, hrefOf, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
 import { useSettingsAccess } from "./SettingsGate";
@@ -33,7 +33,7 @@ const icons: Record<string, LucideIcon> = {
   models: BrainCircuit, providers: Boxes, router: Route, usage: ChartColumn, appearance: Palette, chat: MessageCircle,
   voice: AudioLines, notifications: Bell, peopleHub: UsersRound, connections: Puzzle, security: ShieldCheck,
   devices: MonitorSmartphone, advanced: SlidersHorizontal, profile: UserRound, team: UsersRound, people: Users, personalities: UserRound,
-  computers: Layers, tools: Wrench, added: Store, skills: LibraryBig, hooks: Webhook, github: GitBranch, channels: Radio, wiki: BookOpen, runtime: Cpu,
+  computers: Layers, tools: Wrench, added: Store, skills: LibraryBig, hooks: Webhook, github: GitBranch, channels: Radio, wiki: BookOpen, harness: Cpu, runtime: MonitorCog, images: ImagePlus, artifacts: LibraryBig,
   location: MapPin, watch: Watch, device: Smartphone, quiet: MoonStar, style: Palette, storage: HardDrive,
   about: Info, experimental: FlaskConical, feedback: Bug, history: Clock3, credentials: KeyRound, approvals: ShieldCheck,
 };
@@ -55,7 +55,7 @@ export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; s
         const inline = value && !row.subtitle && (title.length + value.length) * type.callout.fontSize * fontScale * 0.6 < width - 175;
         return <Row key={row.key} title={title} titleLines={0} subtitleLines={0} subtitle={row.subtitle ?? (inline ? undefined : value)}
           leading={<Icon size={20} color={colors.muted} strokeWidth={1.9} />}
-          value={inline ? value : undefined} chevron onPress={() => router.push(row.href)} />;
+          value={inline ? value : undefined} chevron onPress={() => router.push(hrefOf(row))} />;
       })}
     </Group>
   );
@@ -68,7 +68,7 @@ function MigrationNotice() {
   return <Group><View style={{ padding: space.lg, gap: space.md }}>
     <T variant="subhead">{migrated ? OMP_MIGRATED_NOTICE : HARNESS_MIGRATION_NOTICE_TEXT}</T>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-      <Button title="Harness" variant="secondary" size="sm" onPress={() => router.push("/settings/harness")} />
+      <Button title="Runtime" variant="secondary" size="sm" onPress={() => router.push("/settings/harness")} />
       <Button title="Dismiss" variant="ghost" size="sm" onPress={() => void attempt(api.setPreferences(migrated ? { ompMigrated: null } : { harnessMigrationNotice: null }))} />
     </View>
   </View></Group>;
@@ -111,7 +111,7 @@ export default function Settings() {
   };
   const submit = () => {
     const first = found[0]?.rows[0];
-    if (searching && first) router.push(first.href);
+    if (searching && first) router.push(hrefOf(first));
   };
   return (
     <Page keyboard viewKey={query} pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
@@ -169,9 +169,7 @@ export function TeamAndPeople() {
   const teamwork = useSettings()?.teamwork;
   const bots = useBots().filter(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const access = useSettingsAccess();
-  const pages = directory(access);
   return <Hub id="peopleHub" summaries={{ teamwork: teamwork === undefined ? undefined : teamwork ? "On" : "Off" }}>
-    <DirectoryRows rows={pages.filter(page => page.label === "Account").flatMap(page => page.rows)} />
     {member && meta && <Group>
       <Row title={member.team.name} subtitle={`${member.me.group.name} · ${member.me.role.name}`} chevron titleLines={0} subtitleLines={0}
         onPress={() => router.push({ pathname: "/settings/host/[id]", params: { id: meta.serverId } })} />
@@ -187,7 +185,5 @@ export function SettingsDevices() {
   const geo = useGeofencePrefs();
   const settings = useSettings();
   const access = useSettingsAccess();
-  return <Hub id="devices" summaries={{ computers: devices, location: locationSettingSummary(geo, access.owner ? settings?.timezones?.home : null) }}>
-    <DirectoryRows rows={directory(access).flatMap(page => page.rows).filter(row => row.key === "device")} />
-  </Hub>;
+  return <Hub id="devices" summaries={{ computers: devices, location: locationSettingSummary(geo, access.owner ? settings?.timezones?.home : null) }} />;
 }

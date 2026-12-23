@@ -51,6 +51,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
   const bots = useBots().filter(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const overrides = bots.filter(bot => bot.model);
   const supported = modelScopes.filter(entry => offersScope(entry, access.capabilities, access.owner));
+  const routed = access.owner && access.capabilities.includes("model-router-v1");
   const editable = access.manage && online && !!settings;
   const error = catalog.error || providers.error;
   return (
@@ -58,7 +59,7 @@ function Models({ defaults = false }: { defaults?: boolean }) {
       {error && <Group><Row title="Couldn't load models" subtitle={error} subtitleLines={0} onPress={() => { void catalog.reload(); void providers.reload(); }} trailing={<T color="accentText">Retry</T>} /></Group>}
       {!settings && online && <Loading />}
       {!defaults && <View style={{ gap: space.md }}>
-        <Label style={{ marginBottom: 0 }}>Team default</Label>
+        <Label style={{ marginBottom: 0 }}>Default model</Label>
         <Group>
           <Row leading={choice ? <ProviderIcon provider={current.provider} name={current.providerLabel} size={36} tile /> : undefined}
             title={choice ? current.name : "Default model"} titleLines={0}
@@ -69,11 +70,12 @@ function Models({ defaults = false }: { defaults?: boolean }) {
         <T variant="footnote" color="muted">Bots and chats with their own model keep it.</T>
       </View>}
       {!defaults && <Group>
-        <Row title="Model defaults" subtitle={overrides.length ? `${overrides.length} of ${bots.length} bots use their own model` : "Overrides and inheritance"} titleLines={0} subtitleLines={0} chevron onPress={() => router.push("/settings/defaults")} />
-        {access.owner && access.capabilities.includes("model-router-v1") && <Row title="Botkins Router" value={settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off"} chevron onPress={() => router.push("/models/router")} />}
+        <Row title="Model defaults" value={overrides.length ? `${overrides.length} of ${bots.length} bots differ` : undefined} titleLines={0} chevron onPress={() => router.push("/settings/defaults")} />
+        {routed ? <Row title="Botkins Router" value={settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off"} chevron onPress={() => router.push("/models/router")} />
+          : access.owner && access.manage && access.capabilities.includes("decision-routing-v1") && <DecisionEntryRow />}
       </Group>}
-      {!!supported.length && <View>
-        <Label>{defaults ? "By task" : "Overrides"}</Label>
+      {defaults && !!supported.length && <View>
+        <Label>By task</Label>
         <Group>
           {supported.map(({ scope, title, field, inherit }) => {
             const own = settings?.[field];
@@ -83,18 +85,12 @@ function Models({ defaults = false }: { defaults?: boolean }) {
           {access.owner && access.capabilities.includes("model-failover-v1") && <Row title="On hold" chevron onPress={() => router.push("/models/holds")} />}
         </Group>
       </View>}
-      {defaults && access.owner && access.manage && access.capabilities.includes("decision-routing-v1") && <Group><DecisionEntryRow /></Group>}
       {defaults && !!bots.length && <View>
         <Label>By bot</Label>
         <Group>{bots.map(bot => <Row key={bot.id} title={bot.name} titleLines={0} leading={<BotAvatar bot={bot} size={36} still badge={false} />}
           subtitle={bot.model ? describe(bot.model).label : choice ? `Team default · ${current.name}` : "Team default"} subtitleLines={0}
           chevron={editable} onPress={editable ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined} />)}</Group>
       </View>}
-      <Group>
-        <Row title="Model providers" subtitle="Accounts and compaction settings" titleLines={0} subtitleLines={0} chevron onPress={() => router.push("/models")} />
-        {access.owner && <Row title="Plans & limits" titleLines={0} chevron onPress={() => router.push("/settings/limits")} />}
-        {!defaults && access.owner && <Row title="Harness and tool loading" titleLines={0} chevron onPress={() => router.push("/settings/harness")} />}
-      </Group>
     </Page>
   );
 }

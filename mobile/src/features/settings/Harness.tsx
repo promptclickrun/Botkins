@@ -12,6 +12,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Button, EmptyState, Group, Label, Loading, Page, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { ChoiceMenu } from "./Chat";
+import { destinations, directory } from "./directory";
 import { InstalledPi } from "./InstalledPi";
 import {
   CACHE_WARMING_HELP,
@@ -29,6 +30,8 @@ import {
   programAction,
   visibleHarnessPrograms,
 } from "./harnessChoices";
+import { DirectoryRows } from "./Settings";
+import { useSettingsAccess } from "./SettingsGate";
 import { ChoiceRow, useHeld } from "./shared";
 
 export { HARNESSES, harnessName } from "./harnessChoices";
@@ -58,9 +61,10 @@ const MODEL_METER_HELP: Record<"auto" | "on" | "off", string> = {
 // The Botkins harness's engines, as Settings › Harness has them on the computer (shared/harnessEngine.ts).
 // An older computer reports and accepts "next" and "standard": the screen shows the new names and answers in its own.
 
-/** Settings › Harness: what runs a bot's turn around the model. The choice is the computer's. */
+/** Settings › Advanced › Runtime: what runs a bot's turn around the model. The choice is the computer's. */
 export default function HarnessSettings() {
   const settings = useSettings();
+  const pages = directory(useSettingsAccess());
   const { colors } = useTheme();
   const shown = useOnShow();
   const revision = useApp((state) => state.parts.revs?.providers);
@@ -91,13 +95,13 @@ export default function HarnessSettings() {
       .catch(() => {});
   if (!settings)
     return (
-      <Page title="Harness">
+      <Page title="Runtime">
         <Loading />
       </Page>
     );
   if (!settings.harness)
     return (
-      <Page title="Harness">
+      <Page title="Runtime">
         <EmptyState title="Not on this computer yet" text="Update the app on your computer." />
       </Page>
     );
@@ -122,7 +126,7 @@ export default function HarnessSettings() {
     />
   );
   return (
-    <Page title="Harness">
+    <Page title="Runtime">
       {settings.ompMigrated ? (
         <Group>
           <View style={{ padding: space.lg, gap: space.md }}>
@@ -269,6 +273,7 @@ export default function HarnessSettings() {
         <ProgramSetup key={program.id} program={program} capable={capable} reload={reload} />
       ))}
       <InstalledPi />
+      <DirectoryRows rows={destinations(pages, "harness")} />
     </Page>
   );
 }

@@ -15,7 +15,6 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   quiet: ["Silence notifications"],
   approvals: ["Forget remembered approvals"],
   about: ["Your computer", "Electron", "Chromium", "Platform", "Share usage and diagnostics", "Object ID", "Device ID", "Computer's Device ID", "Energy readout", "Diagnostics"],
-  models: ["Harness and tool loading"],
   global: ["Default model", "Thinking level"],
   window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color", "Show link previews"],
   computers: [
@@ -42,7 +41,6 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
 /** Settings that only the computer's owner sees, on a page that others can open too. */
 const OWNER_ONLY: Readonly<Record<string, readonly string[]>> = {
   notifications: ["Goal Briefing Letters", "A Botkins update is out", "Replies", "Routines", "Questions and approvals", "Reminders", "Send test"],
-  models: ["Harness and tool loading"],
   computers: ["Pair a new device", "Check for updates", "Last update", "Install updates automatically", "Preview builds",
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…"],
   location: ["Home time zone", "Work time zone", "Use this phone's time zone", "Add place", "Delete place", "When arriving (enter)", "When leaving (exit)", "Active"],

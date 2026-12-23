@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowsRoute, directory, destinations, settingsResults } from "../src/features/settings/directory";
+import { allowsRoute, directory, destinations, hrefOf, settingsResults } from "../src/features/settings/directory";
 import { act, createElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
@@ -25,8 +25,15 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   const routines = settingsResults(pages, "routines")[0].rows;
   assert.equal(new Set(routines.map(item => item.key)).size, routines.length);
   const home = settingsResults(pages, " ");
-  assert.deepEqual(home.map(group => group.label), ["Preferences", "Workspace", "Intelligence", "Account"]);
-  assert.deepEqual(home[0].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+  assert.deepEqual(home.map(group => group.label), ["Intelligence", "You", "Bots and people", "System"]);
+  assert.deepEqual(home[1].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+});
+
+test("a search that names a setting opens its page with More unfolded", () => {
+  const row = (q: string) => settingsResults(directory(owner), q)[0].rows[0];
+  assert.deepEqual(hrefOf(row("Keep prompt cache longer")), { pathname: "/settings/harness", params: { more: "1" } });
+  assert.equal(hrefOf(row("Storage")), "/settings/storage");
+  assert.deepEqual(hrefOf(row("Backup model")), { pathname: "/chat/model", params: { scope: "backup" } });
 });
 
 test("everyday words lead to the right settings, with the same visibility rules as the full list", () => {
