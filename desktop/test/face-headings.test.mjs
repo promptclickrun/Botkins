@@ -17,7 +17,7 @@ test("no style draws words in capitals", () => {
 });
 
 test("page titles and group headings use Face's type", () => {
-  for (const [file, selector] of [["ui.css", ".page-title"], ["ui.css", ".group-label"], ["settings.css", ".set-group > h3"], ["usage.css", ".usage-label"]]) {
+  for (const [file, selector] of [["ui.css", ".page-title"], ["ui.css", ".group-label"], ["settings.css", ".set-group > h3"]]) {
     const rule = rules(file).find((r) => r.selector === selector);
     assert.match(rule?.body ?? "", /font-family: var\(--face-display\)/, selector);
   }

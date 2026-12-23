@@ -3,7 +3,7 @@ import { projectRef, threadProjects } from "./threadProject";
 import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP, harnessEngineForHost, harnessEngineOf } from "./shared/harnessEngine";
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
@@ -16,7 +16,7 @@ import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
 import { ProviderTool } from "./ProviderCommand";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
 import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, fontShown, fontsHere, themeFor, themeOf } from "./themes";
 
@@ -59,7 +59,7 @@ const autoCompactLabel = (pct: number) => (pct === 50 ? "50% (default)" : pct + 
 const COMPACT_KEEP_CHOICES = [10, 15, 20, 25, 30, 40];
 const compactKeepLabel = (pct: number) => (pct === 20 ? "20% (default)" : pct + "%");
 
-/** Settings › General: Compact on resume + auto-compaction trigger & retention floor, shown under Models alongside Default compaction model. */
+/** Settings › General: Compact on resume + auto-compaction trigger & retention floor, shown under Compaction model in Model defaults. */
 export function CompactOnResumeSettings({ settings, change, fail }: Props) {
   const value = settings.compactOnResumeMinutes ?? 60;
   const choices = COMPACT_RESUME_CHOICES.includes(value)
@@ -79,7 +79,7 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
     <>
       <Row
         label="Auto-compact at"
-        help="Starts auto-compaction once a chat reaches this share of the model's context window."
+        help="When a chat fills this share of the model's context."
       >
         {(id, d) => (
           <select
@@ -97,8 +97,8 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
         )}
       </Row>
       <Row
-        label="Compaction retention floor"
-        help="Minimum share of the context window kept verbatim from the newest turns when compacting."
+        label="Keep newest"
+        help="Share of the context left word for word."
       >
         {(id, d) => (
           <select
@@ -117,7 +117,7 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
       </Row>
       <Row
         label="Compact on resume"
-        help="Compacts a large chat before your next message after sitting idle this long. Small chats are skipped."
+        help="Shortens a large chat left idle this long, before your next message."
       >
         {(id, d) => (
           <select
@@ -144,9 +144,9 @@ const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: stri
   { id: "deferred", name: "Deferred" },
 ];
 const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
-  auto: "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front.",
-  always: "Loads every allowed tool up front. Tools you turned off stay off.",
-  deferred: "Loads extra tools only when a bot searches for them.",
+  auto: "Loads extra tools when a bot searches for them.",
+  always: "Loads every allowed tool up front.",
+  deferred: "Loads extra tools when a bot searches for them.",
 };
 
 export { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP };
@@ -156,13 +156,16 @@ const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string
   { id: "on", name: "On" },
   { id: "off", name: "Off" },
 ];
-const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
-  auto: "With the Botkins harness, frontier models see their context, tokens and API price after each tool round. You never see it.",
-  on: "With the Botkins harness, every model sees its context, tokens and API price after each tool round. You never see it.",
-  off: "Models don't see their own usage.",
+const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string | undefined> = {
+  auto: "Frontier models see their own context, tokens and price.",
+  on: "Every model sees its own context, tokens and price.",
+  off: undefined,
 };
 
-/** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
+/**
+ * Settings › Runtime: what runs the bots, then `children` (the browser and Claude artifacts), then the
+ * harness's own controls under More with `more` after them. The harness in use asks for help outside More.
+ */
 export function HarnessSettings({
   settings,
   change,
@@ -173,7 +176,9 @@ export function HarnessSettings({
   computer = "This computer",
   hostId = "local",
   olderHost,
-}: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string } }) {
+  children,
+  more,
+}: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string }; children?: ReactNode; more?: ReactNode }) {
   const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
   // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
   const engine = harnessEngineOf(settings.harnessEngine);
@@ -204,13 +209,33 @@ export function HarnessSettings({
       </span>
     </label>
   );
+  // The program behind the harness in use is dealt with beside the choice when it is missing or failing. It stays
+  // there after an install, and one being used under More stays where it is: moving it would stop its install.
+  const failing = shownPrograms.find((program) => program.id === harness && (!program.installed || program.message));
+  const [beside, setBeside] = useState<string[]>([]);
+  const using = useRef(false);
+  useLayoutEffect(() => {
+    if (failing && !using.current) setBeside((ids) => (ids.includes(failing.id) ? ids : [...ids, failing.id]));
+  }, [failing?.id]);
+  // Kept mounted after an install, so each result stays. With "provider-cli-setup-v1" it also shows the command's selected copy.
+  const tool = (program: HarnessStatus) => (
+    <ProviderTool
+      key={program.id}
+      hostId={hostId}
+      provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}
+      supported={cliSetup}
+      available={setup}
+      windows={windows}
+      computer={computer}
+      olderHost={olderHost}
+      onChanged={load}
+    />
+  );
   return (
-    <Group title="Harness">
+    <>
+    <Group title="What runs your bots">
       <div className="set-row stacked">
-        <div className="set-label">
-          <span className="set-name" id="harness-label">What runs your bots</span>
-        </div>
-        <div className="harness-list" role="radiogroup" aria-labelledby="harness-label">
+        <div className="harness-list" role="radiogroup" aria-label="What runs your bots">
           {option(BOTKINS_HARNESS)}
           <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
             <summary>
@@ -221,6 +246,13 @@ export function HarnessSettings({
           </details>
         </div>
       </div>
+      {failing && !beside.includes(failing.id) && <p className="set-row" role="status">{failing.message || failing.name + " isn't on this computer. Install it under More."}</p>}
+      {shownPrograms.filter((program) => beside.includes(program.id)).map(tool)}
+    </Group>
+    {children}
+    <div onClickCapture={() => { using.current = true; }}>
+    <More>
+    <Group>
       {harness === "botkins" && engine !== undefined && (
         <div className="set-row">
           <div className="set-label">
@@ -251,7 +283,7 @@ export function HarnessSettings({
       <div className="set-row">
         <div className="set-label">
           <span className="set-name">Tool loading</span>
-          <small>{TOOL_LOADING_HELP[toolLoading]}</small>
+          <small>{TOOL_LOADING_HELP[toolLoading === "auto" && harness !== "botkins" ? "always" : toolLoading]}</small>
         </div>
         <div className="set-control">
           <Choices
@@ -266,7 +298,7 @@ export function HarnessSettings({
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">Model meter</span>
-            <small>{MODEL_METER_HELP[settings.modelMeter]}</small>
+            {MODEL_METER_HELP[settings.modelMeter] && <small>{harness === "botkins" ? MODEL_METER_HELP[settings.modelMeter] : "Only with the Botkins harness."}</small>}
           </div>
           <div className="set-control">
             <Choices label="Model meter" value={settings.modelMeter} options={MODEL_METER_CHOICES} onChange={(modelMeter) => void change({ modelMeter }).catch(fail)} />
@@ -275,13 +307,13 @@ export function HarnessSettings({
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help="With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
+        help={harness === "botkins" || harness === "pi" ? "An hour, where the provider allows it." : "Only with Botkins or Pi."}
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
       <Row
         label="Stop a tool that runs longer than"
-        help="Stops a tool that sits idle this long. Busy ones keep going."
+        help="Only when it makes no progress. Busy tools keep going."
       >
         {(id, d) => (
           <select
@@ -301,21 +333,12 @@ export function HarnessSettings({
       {shownPrograms.filter((program) => program.installed).map((program) => (
         <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
       ))}
-      {/* Kept mounted after an install, so each result stays. With "provider-cli-setup-v1" it also shows the command's selected copy. */}
-      {shownPrograms.map((program) => (
-        <ProviderTool
-          key={program.id}
-          hostId={hostId}
-          provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}
-          supported={cliSetup}
-          available={setup}
-          windows={windows}
-          computer={computer}
-          olderHost={olderHost}
-          onChanged={load}
-        />
-      ))}
+      {shownPrograms.filter((program) => !beside.includes(program.id)).map(tool)}
     </Group>
+    {more}
+    </More>
+    </div>
+    </>
   );
 }
 

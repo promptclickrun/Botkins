@@ -66,47 +66,6 @@ const parse = (v: string): DecisionModel | null => {
   return model ? ({ provider, model } as DecisionModel) : null;
 };
 
-/** Settings › Models › Decision model: off by default. */
-export function DecisionModelSetting({ state, fail }: { state: State; fail: (message: string) => void }) {
-  const settings = state.settings;
-  const { list, error } = useDecisionModels();
-  const [busy, setBusy] = useState(false);
-  async function run(task: () => Promise<unknown>) {
-    setBusy(true);
-    try {
-      await task();
-    } catch (e) {
-      fail(clean(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const current = settings.decisionModel ? key(settings.decisionModel) : "";
-  return (
-    <>
-      <div className="set-row stacked set-picker">
-        <DecisionSelect label="Decision model" value={current} list={list} busy={busy} extra={[{ value: "", label: "Off" }]} onChange={(v) => void run(() => api.setModel("decision", null, parse(v)))} />
-        {list && !list.length && <small className="pw-muted">{error || "No decision models yet. Switch on OpenRouter, Azure Foundry or an OpenAI endpoint in Model providers."}</small>}
-      </div>
-      {settings.decisionModel && (
-        <div className="set-row">
-          <span className="set-label">
-            <span className="set-name">Sensitivity</span>
-            <small>{SENSITIVITY_OPTIONS.find((o) => o.id === (settings.decisionSensitivity ?? "conservative"))?.detail}</small>
-          </span>
-          <select className="record-select" aria-label="Sensitivity" value={settings.decisionSensitivity ?? "conservative"} disabled={busy} onChange={(e) => void run(() => api.setPreferences({ decisionSensitivity: e.target.value as DecisionSensitivity }))}>
-            {SENSITIVITY_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Project › Coordinator › Routing: inherit, a model of its own, or off; sensitivity; wake gating; Test routing. */
 export function CoordinatorRoutingSettings({ state, project, current, save, busy }: { state: State; project: Project; current: CoordinatorSetting; save: (next: CoordinatorSetting) => Promise<void>; busy: boolean }) {
   const { list } = useDecisionModels();

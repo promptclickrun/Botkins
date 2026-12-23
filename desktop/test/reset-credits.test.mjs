@@ -108,6 +108,7 @@ await build({
             export const ProviderToken = () => null;
             export const ProviderKeyed = () => null;
             export const Group = ({ children }) => React.createElement("div", null, children);
+            export const More = ({ children }) => React.createElement("details", null, children);
             export const ValueRow = ({ label, value }) => React.createElement("div", null, label, value);
             export const SwitchRow = ({ label }) => React.createElement("div", null, label);
             export const COPILOT_PLANS = "https://github.com/features/copilot/plans";
@@ -334,6 +335,7 @@ test("Desktop ProviderLimits and ProviderSettings keep outcome feedback visible 
               export const ProviderToken = () => null;
               export const ProviderKeyed = () => null;
               export const Group = ({ children }) => ({ type: "div", props: { children } });
+              export const More = ({ children }) => ({ type: "details", props: { children } });
               export const ValueRow = ({ label, value }) => ({ type: "div", props: { children: [label, value] } });
               export const SwitchRow = ({ label, checked, onChange }) => ({ type: "SwitchRow", props: { label, checked, onChange, children: label } });
               export const COPILOT_PLANS = "https://github.com/features/copilot/plans";

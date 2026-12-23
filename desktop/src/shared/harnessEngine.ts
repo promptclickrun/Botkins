@@ -61,14 +61,14 @@ export function harnessEngineName(value: unknown): string | undefined {
 }
 
 export const CODE_MODE_HELP =
-  "Lets bots use execute to combine allowed Botkins tools in a short JavaScript program and send only the result to the model. This can save tokens on multi-step tasks.";
+  "Bots combine allowed tools in a short program. Can save tokens.";
 
 export const CACHE_WARMING_HELP =
-  "Sends a request every 5 minutes for up to an hour after a chat goes quiet. This can speed up replies, but uses tokens and may cost extra.";
+  "Asks the model every 5 minutes for an hour after a chat goes quiet. Uses tokens and may cost extra.";
 
 export const HARNESS_ENGINE_HELP: Record<HarnessEngine, string> = {
-  botkins: "Default. Runs the Botkins harness, installed on first use. A chat's next reply uses it.",
-  legacy: "Runs the Botkins legacy harness, the earlier Pi-based engine. A chat's next reply uses it.",
+  botkins: "Installs on first use. A chat's next reply uses it.",
+  legacy: "The earlier engine, based on Pi. A chat's next reply uses it.",
 };
 
 /** Whether a settings snapshot carries an active Botkins-default migration notice. */

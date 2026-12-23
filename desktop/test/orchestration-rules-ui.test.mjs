@@ -1,4 +1,4 @@
-// Settings › All defaults › Orchestration rules ("orchestration-rules-v1") on the computer: the list with who
+// Settings › Model defaults › Orchestration rules ("orchestration-rules-v1") on the computer: the list with who
 // saved each rule, the editor's catalog choices, the computer's preview of a draft, saving the whole list,
 // removing with a confirmation, and the Update line on an older computer.
 import assert from "node:assert/strict";

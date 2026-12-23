@@ -95,7 +95,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   overview: { label: "Overview", words: "home quick settings" },
   history: { label: "Recent changes", words: "history undo clock restore" },
   general: { label: "Models & thinking", words: "general default model fast mode effort reasoning" },
-  defaults: { label: "Model defaults", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction compact on resume upkeep background decision classifier routing avatar generation bot studio drawing" },
+  defaults: { label: "Model defaults", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction compact on resume upkeep background decision classifier routing avatar generation bot studio drawing default computer-use" },
   sliders: { label: "Thinking style", words: "slider scene coast current orbit animation" },
   quiet: { label: "Quiet hours", words: "notifications schedule silence start end overnight" },
   roster: { label: "Team & people", words: "roster" },

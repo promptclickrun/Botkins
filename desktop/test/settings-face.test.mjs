@@ -20,6 +20,8 @@ const RETIRED = {
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Show your spaces": "part of the sidebar",
     "Hide the side column": "part of the sidebar",
+    "Compaction retention floor": "it is Keep newest now",
+    "No bot yet": "Experimental lists bots only once one has a Proactive agent",
   },
 };
 // An empty list says so in a row; that is not a setting.

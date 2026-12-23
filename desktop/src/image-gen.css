@@ -169,6 +169,3 @@
 .image-gen-test-failed {
   color: var(--danger);
 }
-.image-gen-needs {
-  color: var(--warning);
-}
