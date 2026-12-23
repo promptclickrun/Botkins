@@ -160,13 +160,16 @@ try {
     document.addEventListener("visibilitychange", () => window.__hid++);
   });
   await dock.keyboard.press("Escape");
+  await until("it is closed", async () => !(await state()).open && !(await seen()).focused);
+  // The window hasn't the keyboard any more. Typed at its page all the same, the words go nowhere.
   await dock.keyboard.insertText(" and a password");
   await dock.keyboard.press("Enter");
-  await until("it is closed", async () => !(await state()).open);
-  await dock.keyboard.press("Enter");
-  await wait(400);
+  await wait(500);
   console.log("hidden and shown while it gave the keyboard back:", await dock.evaluate(() => window.__hid));
-  assert.deepEqual([await field.inputValue(), await written(), (await seen()).focused], ["Half a thought", before, false]);
+  assert.deepEqual([await field.inputValue(), await written()], ["Half a thought", before]);
+  // On a Mac the page's focus is on the bot now, and Enter opened it: a test's keys reach a window that has no keyboard.
+  if ((await state()).open) await dock.keyboard.press("Escape");
+  await until("it is at rest", async () => !(await state()).open);
 
   // ---- Another style keeps the chat and the draft.
   await field.click();
@@ -260,6 +263,9 @@ try {
     const other = await desk.other();
     await until(other + " is in front", async () => (await desk.front()).app.toLowerCase() === other.toLowerCase(), 25_000);
     const at = await box();
+    // The pointer of the steps before still lies on the glass, where the window is whole.
+    await dock.mouse.move(2, 2);
+    await wait(300);
     if (desk.at) {
       // The corner of the resting window is the other app's, or the desktop's. The glass is the dock's.
       assert.equal((await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title, "Botkins dock");
