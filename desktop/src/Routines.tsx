@@ -378,7 +378,7 @@ export function RoutineEditor({
     const t = setTimeout(() => {
       api
         .previewCadence(cadence, zone)
-        .then((p) => live && setPreview({ text: "Next run " + whenLabel(p.nextAt) }))
+        .then((p) => live && setPreview({ text: "Next run " + whenLabel(p.nextAt).replace(/^To/, "to") }))
         .catch((e) => live && setPreview({ text: String(e.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), error: true }));
     }, 150);
     return () => {
