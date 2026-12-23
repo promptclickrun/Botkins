@@ -67,6 +67,12 @@ test("Market keeps categories and search in reach, with separate details and set
   assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), [writer.name, "Email report"]);
   await search("report email");
   assert.ok(root.findAllByType("Row").some(row => row.props.title === "Email report"));
+  // Composio is at the bottom of Apps: a search brings it up, under Apps, with no "No matches".
+  await search("Composio");
+  assert.deepEqual(root.findAllByType("Row").map(row => row.props.title), ["More apps through Composio"]);
+  assert.deepEqual([root.findAllByType("EmptyState").length, root.findAll(node => node.props.title === "Apps" && node.type !== "Row").length > 0], [0, true]);
+  root.findByType("Row").props.onPress();
+  assert.equal(opened.pop(), "/market/composio");
   await search("");
   assert.equal(root.findAllByType("BotArt").length, 2);
 

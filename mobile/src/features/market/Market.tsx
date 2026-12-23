@@ -14,10 +14,10 @@ import { BotAvatar, Button, Dot, EmptyState, Glass, Group, IconTile, Loading, Pa
 import { SearchDock } from "@/ui/SearchDock";
 import { agentHref } from "./agents/logic";
 import { BotArt, useBotCover } from "./art";
-import { cardLine, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
+import { cardLine, findsComposio, landingResults, landingShelves, marketCategories, matches, type MarketCategories, type MarketCategoryId } from "./catalog";
 import { needsPerson } from "../../../../desktop/src/shared/addons";
 import { itemHref, useAdded } from "./addons";
-import { addTemplate, BotCard, CatalogRow, SectionHead, Shelf, TileGrid } from "./catalogParts";
+import { addTemplate, BotCard, CatalogRow, ComposioRow, SectionHead, Shelf, TileGrid } from "./catalogParts";
 import { loadMcpCatalog, useMcpCatalog, useRecipes, useTemplates } from "./data";
 import { TileSkeleton } from "./parts";
 import { RecipeCard, recipeHref, recipesHref } from "./Recipes";
@@ -134,7 +134,9 @@ export default function Market() {
 
   const more = [...categories.primary.filter((item) => item.id === "plugins" || item.id === "flows"), ...categories.more];
   const loading = templates.loading || recipesFeed.loading || (showApps && !apps.catalog && !apps.error);
-  const noMatches = results && !results.bots.length && !results.apps.length && !matchingRecipes.length;
+  // The Composio row is in Apps whether or not the computer has a catalog of its own.
+  const composio = searching && findsComposio(deferredQuery);
+  const noMatches = results && !results.bots.length && !results.apps.length && !composio && !matchingRecipes.length;
   const footer = ready && (
     <SearchDock
       enabled={active}
@@ -171,13 +173,14 @@ export default function Market() {
               </Group>
             </View>
           )}
-          {results.apps.length > 0 && (
+          {(results.apps.length > 0 || composio) && (
             <View>
               <SectionHead title="Apps" />
               <Group>
                 {results.apps.map((entry) => (
                   <CatalogRow key={entry.id} entry={entry} />
                 ))}
+                {composio && <ComposioRow />}
               </Group>
             </View>
           )}
