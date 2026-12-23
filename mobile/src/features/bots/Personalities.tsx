@@ -9,7 +9,7 @@ import { useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Field, Group, Label, Loading, Page, Row, T, space } from "@/ui";
 import { useHostView } from "../settings/useFleet";
-import { assignmentPrompt, clearPrompt, currentPersonality, personalityCredit, personalityPanel, removePrompt, type PersonalityDraft } from "../../../../desktop/src/shared/personalities";
+import { assignmentPrompt, clearPrompt, personalityCredit, personalityInUse, personalityPanel, removePrompt, type PersonalityDraft } from "../../../../desktop/src/shared/personalities";
 
 type Prompt = { title: string; body: string; confirm: string; danger?: boolean };
 const discard = (done: () => void) => Alert.alert("Discard your changes?", undefined, [
@@ -103,7 +103,7 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
       <Button title="Save personality" disabled={locked || !draft.name.trim() || !draft.text.trim()} onPress={() => change({ op: "save", ...draft }, "Saved to your library.")} />
       <Button title="Cancel" disabled={saving} variant="ghost" onPress={() => dirty ? discard(() => setDraft(undefined)) : setDraft(undefined)} />
     </> : <>
-      {bot && <Group><Row title={bot.name} titleLines={0} subtitle={!market && library ? "Using " + currentPersonality(library) : "Install for this bot"}
+      {bot && <Group><Row title={bot.name} titleLines={0} subtitle={!market && library ? personalityInUse(library) : "Install for this bot"}
         leading={<BotAvatar bot={bot} size={42} />} chevron={!!chooseBot} onPress={chooseBot} disabled={saving} /></Group>}
       {detail ? <>
         <Button title={market ? "All personalities" : "Your library"} size="sm" variant="ghost" disabled={saving} onPress={() => { setDetail(false); void panel.select(); }} />

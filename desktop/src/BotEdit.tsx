@@ -313,7 +313,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
           <div className="profile-bubble-field">
             <div className="profile-bubble-head">
               <span>Message bubble color</span>
-              {!bubbles && <small>Shows when Agent message style is Bubbles, in Settings › Appearance.</small>}
+              {!bubbles && <small>Shows when Bot replies is Bubbles, in Settings › Appearance.</small>}
             </div>
             <div className="bubble-swatches">
               <button

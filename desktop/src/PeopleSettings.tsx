@@ -258,7 +258,7 @@ export default function PeopleSettings({
       });
       setEditingFactId(null);
       setEditingFactText("");
-      setNote("Fact updated with history preserved.");
+      setNote("Saved. The earlier version is under Why.");
       await Promise.all([loadPage(selected.kind, selected.slug), loadList()]);
     } catch (e) {
       setError(errorText(e));
@@ -289,7 +289,7 @@ export default function PeopleSettings({
     if (!selected) return;
     const ok = await dialogs.ask({
       title: "Forget this fact?",
-      body: `Remove "${fact.text.slice(0, 140)}" from this page and future prompts.`,
+      body: `"${fact.text.slice(0, 140)}" goes from this page and from what your bots read.`,
       confirm: "Forget",
       danger: true,
     });
@@ -313,7 +313,7 @@ export default function PeopleSettings({
     const targetItem = list?.items.find((i) => i.kind === selected.kind && i.slug === mergeTarget);
     const ok = await dialogs.ask({
       title: `Merge ${page.name} into ${targetItem?.name ?? mergeTarget}?`,
-      body: `All facts and aliases from ${page.name} will move into ${targetItem?.name ?? mergeTarget}, and ${page.name} will become an alias.`,
+      body: `Everything about ${page.name} moves to ${targetItem?.name ?? mergeTarget}, and ${page.name} becomes one of its other names.`,
       confirm: "Merge",
     });
     if (!ok) return;
@@ -336,7 +336,7 @@ export default function PeopleSettings({
     if (!selected || !page?.found) return;
     const ok = await dialogs.ask({
       title: `Delete ${page.name}?`,
-      body: `Remove ${page.name} from your People index and bot prompts immediately.`,
+      body: `${page.name} goes from People and from what your bots read, right away.`,
       confirm: "Delete",
       danger: true,
     });
@@ -360,7 +360,7 @@ export default function PeopleSettings({
     if (!selected || !page?.found) return;
     const ok = await dialogs.ask({
       title: `Erase ${page.name} permanently?`,
-      body: `Permanently scrub ${page.name} from all pages, daily logs, prompts, and undo copies. Affected open chats will restart, and background upkeep will not re-learn these facts.`,
+      body: `Every copy goes from pages, daily logs, prompts and undo history. Open chats that used it restart, and bots don't learn it again. You can't undo this.`,
       confirm: "Erase permanently",
       danger: true,
     });
@@ -420,7 +420,7 @@ export default function PeopleSettings({
                   {page.isChild && " · Child (name and relation only in prompts)"}
                 </p>
                 {!!page.aliases?.length && (
-                  <p className="muted" style={{ margin: 0 }}>Aliases: {page.aliases.join(", ")}</p>
+                  <p className="muted" style={{ margin: 0 }}>Also called {page.aliases.join(", ")}</p>
                 )}
                 {page.summary && <p style={{ margin: 0 }}>{page.summary}</p>}
                 <p className="muted" style={{ margin: 0 }}>
@@ -437,15 +437,15 @@ export default function PeopleSettings({
                     <input value={editName} onChange={(e) => setEditName(e.target.value)} />
                   </label>
                   <label className="field-label">
-                    Aliases (comma-separated)
-                    <input value={editAliases} onChange={(e) => setEditAliases(e.target.value)} placeholder="Nicknames or short names" />
+                    Other names
+                    <input value={editAliases} onChange={(e) => setEditAliases(e.target.value)} placeholder="Separate with commas" />
                   </label>
                   <label className="field-label">
-                    Relation
-                    <input value={editRelation} onChange={(e) => setEditRelation(e.target.value)} placeholder="partner, coworker, friend, book club" />
+                    {selected.kind === "group" ? "What kind of group" : "How you know them"}
+                    <input value={editRelation} onChange={(e) => setEditRelation(e.target.value)} placeholder={selected.kind === "group" ? "Book club, team" : "Partner, coworker, friend"} />
                   </label>
                   <label className="field-label">
-                    One-line summary (up to 80 chars)
+                    In a few words
                     <input value={editSummary} maxLength={80} onChange={(e) => setEditSummary(e.target.value)} />
                   </label>
                   {selected.kind === "person" && (
@@ -472,7 +472,8 @@ export default function PeopleSettings({
                   style={{ flex: 1 }}
                   value={addFactText}
                   onChange={(e) => setAddFactText(e.target.value)}
-                  placeholder={`Add a fact about ${page.name}…`}
+                  placeholder={`Add a fact about ${page.name}`}
+                  aria-label="Add a fact"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -498,6 +499,7 @@ export default function PeopleSettings({
                       <div style={{ display: "flex", gap: 8, width: "100%" }}>
                         <input
                           style={{ flex: 1 }}
+                          aria-label="Edit fact"
                           value={editingFactText}
                           onChange={(e) => setEditingFactText(e.target.value)}
                         />
@@ -589,7 +591,7 @@ export default function PeopleSettings({
                 </Row>
                 <Row
                   label="Erase permanently"
-                  help="Scrubs every copy across pages, daily logs, prompts, and undo history, and prevents re-learning."
+                  help="Also clears every copy in pages, daily logs, prompts and undo history, and bots don't learn it again."
                 >
                   {(id, describedBy) => (
                     <button
@@ -629,7 +631,7 @@ export default function PeopleSettings({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search people, aliases, or groups"
+                placeholder="Search people"
                 aria-label="Search people and groups"
               />
             </label>
@@ -661,7 +663,7 @@ export default function PeopleSettings({
         <Group title="Add person or group">
           <div className="set-row stacked" style={{ gap: 8 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <select value={newKind} onChange={(e) => setNewKind(e.target.value as PeopleEntityKind)}>
+              <select aria-label="Person or group" value={newKind} onChange={(e) => setNewKind(e.target.value as PeopleEntityKind)}>
                 <option value="person">Person</option>
                 <option value="group">Group</option>
               </select>
@@ -675,17 +677,17 @@ export default function PeopleSettings({
             <input
               value={newAliases}
               onChange={(e) => setNewAliases(e.target.value)}
-              placeholder="Aliases or nicknames (comma-separated)"
+              placeholder="Other names, separated with commas"
             />
             <input
               value={newRelation}
               onChange={(e) => setNewRelation(e.target.value)}
-              placeholder={newKind === "group" ? "Group type (book club, team…)" : "Relation (partner, coworker, friend…)"}
+              placeholder={newKind === "group" ? "What kind of group: book club, team" : "How you know them: partner, coworker, friend"}
             />
             <input
               value={newFact}
               onChange={(e) => setNewFact(e.target.value)}
-              placeholder="Optional first fact to remember"
+              placeholder="First fact, optional"
             />
             {newKind === "person" && (
               <label style={{ display: "flex", alignItems: "center", gap: 8 }}>

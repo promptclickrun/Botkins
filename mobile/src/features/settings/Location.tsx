@@ -144,7 +144,7 @@ export default function LocationSettings() {
               />
             )}
           </Group>
-          <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
             {phoneZone
               ? `This phone is in ${phoneZone.replace(/_/g, " ")}. Your messages use its time zone first, then your home one.`
               : "Your messages use this phone's time zone first, then your home one."}
@@ -204,7 +204,7 @@ export default function LocationSettings() {
                 />
               )}
             </Group>
-            <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
               Where a place is stays on this phone. Your computer hears only its name, and that you arrived or left. Your phone watches for this without constant GPS, so it uses little battery.
             </T>
           </>
@@ -246,7 +246,7 @@ export default function LocationSettings() {
             )}
           </Group>
           {places.length >= MAX_GEOFENCE_PLACES && (
-            <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
               {`You reached the ${MAX_GEOFENCE_PLACES}-place OS monitoring limit. Delete a place to add another.`}
             </T>
           )}

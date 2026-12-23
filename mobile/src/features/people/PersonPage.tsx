@@ -222,7 +222,7 @@ export default function PersonPage() {
 
   return (
     <Page title={page.name ?? String(slug)}>
-            <Group>
+      <Group>
         <View style={{ padding: space.md, gap: space.sm }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
             {kind === "group" && <Badge label="Group" tone="neutral" />}
@@ -245,7 +245,7 @@ export default function PersonPage() {
           <View style={{ padding: space.md, gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line }}>
             <Field label="Name" value={editName} onChangeText={setEditName} />
             <Field label="Other names" value={editAliases} onChangeText={setEditAliases} placeholder="Separate with commas" />
-            <Field label="How you know them" value={editRelation} onChangeText={setEditRelation} />
+            <Field label={kind === "group" ? "What kind of group" : "How you know them"} value={editRelation} onChangeText={setEditRelation} />
             <Field label="In a few words" value={editSummary} onChangeText={setEditSummary} />
             <Button title="Save" disabled={busy} onPress={() => void saveMetadata()} />
           </View>

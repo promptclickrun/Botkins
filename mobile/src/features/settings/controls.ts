@@ -1,7 +1,7 @@
 // The settings each page holds, by the words on the screen, for Settings' search. Keyed as in
 // directory.ts. tests/settings-face.test.ts fails when a control on a page is missing here.
 export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
-  appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Bot replies", "Default bubble color", "Controls", "Avatar animations", "Haptics"],
+  appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Bot replies", "Default bubble color", "Controls", "Animations", "Haptics"],
   chat: [
     "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Timestamps", "Show model used under each turn", "Show usage under replies", "Usage shows",
     "Default project", "Send bot alerts to", "Show link previews", "Show routine chats", "When a reply finishes", "Markdown", "Color code", "Wrap code", "Composer style",
@@ -25,7 +25,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…",
   ],
   runtime: [
-    "Keep running with its window closed", "Start when the computer starts", "Computer use on this computer", "Mode", "Built-in browser",
+    "Keep running when the window is closed", "Run at startup", "Computer use on this computer", "Mode", "Built-in browser",
     "Keep cookies and logins", "Built-in browser display", "Clear built-in browser data",
   ],
   harness: ["Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than", "Other harnesses"],

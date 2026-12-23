@@ -270,8 +270,8 @@ export default function VoiceSettings() {
             const playing = speakingId === `engine-preview:${engine.id}`;
             const canPreviewEngine = engine.id === "device" || engine.id === "local" || (!!voice && readiness.ready);
             const setUp = !readiness.ready && (!!engine.keyProvider || localModelsCap);
-            // Set up opens the key's sheet, so only an engine without one says what it is waiting for.
-            const hint = !readiness.ready && (!engine.keyProvider || !voice) ? readiness.setupHint?.replace("Advanced › ", "") : undefined;
+            // Set up opens the key's sheet, so only an engine without one says what it is waiting for, or which half it still lacks.
+            const hint = !engine.keyProvider || !voice ? readiness.setupHint?.replace(/Advanced › | under Advanced/, "") : undefined;
             return (
               <View key={engine.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md }}>
                 <ProviderMark provider={engine.tts} />
@@ -279,13 +279,16 @@ export default function VoiceSettings() {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexWrap: "wrap" }}>
                     <T variant="callout" weight="500">{engine.name}</T>
                     {/* A badge is for what is missing. Ready needs nothing from the person. */}
-                    {!readiness.ready && <Badge label={readiness.badge} tone="warning" />}
+                    {(!readiness.ready || !!readiness.setupHint) && <Badge label={readiness.badge} tone="warning" />}
                   </View>
                   <T variant="footnote" color="muted">{engine.tagline}</T>
                   {!!hint && <T variant="caption" color={colors.warning}>{hint}</T>}
                 </View>
                 <IconButton icon={playing ? Square : Play} label={(playing ? "Stop " : "Preview ") + engine.name} size={36} color={colors.ink2} disabled={!canPreviewEngine && !engine.keyProvider} onPress={() => previewEngine(engine)} />
-                {active ? <InUse /> : <Button title={setUp ? "Set up" : "Use"} accessibilityLabel={(setUp ? "Set up " : "Use ") + engine.name} variant="secondary" size="sm" disabled={!canUse} onPress={() => chooseEngine(engine)} />}
+                {/* The same width for each, so the play buttons line up. */}
+                <View style={{ minWidth: 72, alignItems: "flex-end" }}>
+                  {active ? <InUse /> : <Button title={setUp ? "Set up" : "Use"} accessibilityLabel={(setUp ? "Set up " : "Use ") + engine.name} variant="secondary" size="sm" style={{ alignSelf: "flex-end" }} disabled={!canUse} onPress={() => chooseEngine(engine)} />}
+                </View>
               </View>
             );
           })}

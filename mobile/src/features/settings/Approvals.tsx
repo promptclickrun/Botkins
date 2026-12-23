@@ -8,16 +8,16 @@ import { brand, Button, Field, Group, IconTile, Label, Loading, Page, Row, space
 import { ChoiceRow } from "./shared";
 
 const MODES: { value: Preferences["approval"]; title: string; subtitle: string }[] = [
-  { value: "ask", title: "Ask every time", subtitle: "Bots check with you before they act" },
-  { value: "read", title: "Allow reading", subtitle: "Reading is fine, changes need a yes" },
-  { value: "assisted", title: "Let the model decide", subtitle: "It asks when something looks risky" },
-  { value: "all", title: "Allow everything", subtitle: "Bots never ask. Use with care" },
+  { value: "ask", title: "Ask every time", subtitle: "You review each request in the chat" },
+  { value: "read", title: "Allow reading", subtitle: "File reads and read-only tools run. Everything else asks." },
+  { value: "assisted", title: "Let the model decide", subtitle: "Your model provider asks you only when it needs a decision" },
+  { value: "all", title: "Allow everything", subtitle: "Runs commands and changes files without asking. Managed policies still apply." },
 ];
 
 const CLARIFY = [
   { value: "missing", title: "Something is missing", icon: CircleHelp },
-  { value: "choices", title: "There are choices", icon: ListChecks },
-  { value: "changes", title: "It would change things", icon: GitPullRequestArrow },
+  { value: "choices", title: "There are choices to make", icon: ListChecks },
+  { value: "changes", title: "It would be hard to undo", icon: GitPullRequestArrow },
 ] as const;
 
 const MAX_INSTRUCTIONS = 4000;
