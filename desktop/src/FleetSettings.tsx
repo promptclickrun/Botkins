@@ -232,7 +232,7 @@ function HostPage({ host, view, back, changed, refresh, openPage }: { host: Flee
       <Group>
         <ValueRow label="Version" value={<>{update?.current ?? host.version ?? "Unknown"} {badge && !["Current", "Update ready"].includes(badge.label) && <Badge {...badge} />}</>} help={failed || update?.message} />
         {!reachable ? (
-          <ValueRow label="Updates" value={host.member ? "Updated by the team's owner" : "When it reconnects"} />
+          <ValueRow label="Updates" value={host.member ? "Updated by the team's owner" : host.state === "revoked" ? "After you pair again" : "When it reconnects"} />
         ) : (
           <ValueRow label="Updates" help={badge?.label === "Current" ? "Up to date." : update?.status === "available" && !update.canInstall ? "Version " + update.latest + " is available." : undefined}
             value={

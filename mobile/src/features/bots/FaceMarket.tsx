@@ -125,12 +125,12 @@ export function FaceMarket({ supported, select }: { supported: boolean; select: 
 
 export function DownloadStorage() {
   const count = [...useFaces().values()].filter(face => !face.generated).length;
+  if (!count) return null;
   return (
     <Group>
       <Row
         title="Remove downloaded faces"
-        subtitle={count ? count + (count === 1 ? " face on this phone" : " faces on this phone") : "None on this phone"}
-        disabled={!count}
+        subtitle={count + (count === 1 ? " face on this phone" : " faces on this phone")}
         onPress={() =>
           Alert.alert("Remove all downloaded faces?", "Bots using a removed face show a built-in face until you download it again.", [
             { text: "Cancel", style: "cancel" },

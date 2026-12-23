@@ -225,7 +225,7 @@ export const EXTERNAL_RESOURCE_KINDS: readonly {
   { id: "wiki", label: "Wiki", actions: ["read", "write"], help: "Selected wiki pages or folders (ending with /)." },
   { id: "tasks", label: "Tasks", actions: ["read", "write"], help: "Tasks on the Task Board." },
   { id: "attachments", label: "Attachments", actions: ["read", "write"], help: "File uploads and downloads in authorized threads." },
-  { id: "workflows", label: "Workflows", actions: ["read", "run"], help: "View or start selected workflows." },
+  { id: "workflows", label: "Flows", actions: ["read", "run"], help: "View or start selected flows." },
 ];
 
 export const EXTERNAL_RESOURCE_ACTION_LABELS: Record<string, string> = {

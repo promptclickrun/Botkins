@@ -157,7 +157,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
       <Group>
         <Row leading={<IconTile icon={Users} />} title="Group" subtitle={roleSummary(roles.find((role) => role.id === group?.roleId))} subtitleLines={3} value={group?.name} chevron onPress={() => pickGroup(groups, "Invite group", groupId, setGroupId)} />
         <View style={{ padding: space.lg, gap: space.md }}>
-          <T variant="label" color="muted">Expiry</T>
+          <T variant="label" color="muted">Expires</T>
           <Segmented options={[{ value: "1", label: "1 day" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }]} value={days} onChange={setDays} />
           <T variant="label" color="muted">Uses</T>
           <Segmented options={[{ value: "1", label: "1" }, { value: "5", label: "5" }, { value: "25", label: "25" }]} value={uses} onChange={setUses} />
@@ -189,7 +189,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
                 key={invite.id}
                 leading={<IconTile icon={Link} />}
                 title={formatCode(invite.code)}
-                subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + " uses left"].filter(Boolean).join(" · ")}
+                subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + (invite.maxUses - invite.uses === 1 ? " use left" : " uses left")].filter(Boolean).join(" · ")}
                 // A tap shows this invite's code and QR again, above.
                 onPress={() => setCreated(invite)}
                 action={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => Alert.alert("Revoke invite?", "This code will stop working.", [

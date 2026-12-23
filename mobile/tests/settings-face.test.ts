@@ -50,6 +50,8 @@ const RENAMED_CONTROLS: Record<string, string> = {
   "Keep running with its window closed": "Keep running when the window is closed",
   "Start when the computer starts": "Run at startup",
   "Auto-prune workspace": "Clean up automatically",
+  "Keep running with its window closed": "Keep running when the window is closed",
+  "Start when the computer starts": "Run at startup",
   "Show": "Usage shows",
   "Position after response completes": "When a reply finishes",
   "Proactive signals": "Send bot alerts to",

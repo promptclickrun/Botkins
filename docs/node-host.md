@@ -87,7 +87,7 @@ Another computer signed in to the **same owner profile** can inspect and manage 
 
 | Existing component | Role in Node Host mode |
 | --- | --- |
-| Desktop welcome screen (`desktop/src/SetupChoice.tsx`, `desktop/src/app.tsx`) | Adds the fourth setup choice (**Set Up as Node Host**) and finishes without creating a bot. Persists the role so an empty node does not return to first-run setup. |
+| Desktop welcome screen (`desktop/src/SetupChoice.tsx`, `desktop/src/app.tsx`) | Adds the fourth setup choice (**Set up as a node host**) and finishes without creating a bot. Persists the role so an empty node does not return to first-run setup. |
 | `ProfileManager.ensureLocalHost` (`desktop/desktop/profile.mjs`) | Publishes a configured node host even when its workspace has no bots or chats, while keeping existing disconnect and sign-out behavior. |
 | `botkins serve` and `botkins service install` | Runs the terminal runtime and protected key storage with systemd (Linux) or launchd (macOS). |
 | Link transport and same-owner Teamwork (`desktop/desktop/teamwork-peers.mjs`, `desktop/desktop/remote-teamwork.mjs`, `desktop/desktop/teamwork.mjs`) | Carries versioned node capabilities, `job.*`, owner-only `control.*`, and chunked `migrate.*` alongside cross-host conversations. Verifies both computers and keeps job and control approvals separate. |
@@ -96,7 +96,7 @@ Another computer signed in to the **same owner profile** can inspect and manage 
 
 ## Still future work
 
-- Dedicated QR/short-code node enrollment flow directly inside the **Set Up as Node Host** wizard (today a node enrolls through the existing profile / phone-link pairing flow).
+- Dedicated QR/short-code node enrollment flow directly inside the **Set up as a node host** wizard (today a node enrolls through the existing profile / phone-link pairing flow).
 - Offering OS startup / background service installation directly inside the desktop Node Host setup step.
 - Encrypted cross-host vault secret migration (currently vault entries stay encrypted on the original computer with a clear note).
 - Cross-host Task Board creation & creator-bot identity: today's `teamwork-peers` RPC supports `ask_teammate` conversations and `node_*` operations, not remote `task_create`. When a task is dispatched onto a remote host via local CLI/SSH, the local board records `createdBy: "person"` rather than the remote orchestrator bot ID; carrying cross-host creator bot identity (`{ hostId, botId }`) awaits a dedicated cross-host task RPC.

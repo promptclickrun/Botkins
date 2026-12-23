@@ -103,7 +103,7 @@ test("the screen grant goes over the chosen computer's link, ticket then signatu
 
 test("the computer's page has every section of the old Running page, in order, and /settings/desktop is that page", () => {
   const page = readFileSync(new URL("../src/features/settings/Host.tsx", import.meta.url), "utf8");
-  const order = ["<Label>Status</Label>", 'title="Name"', "<HostConnection", "<ScreenAccess", "<HostRunning", 'title="Storage"', "<Devices", "icon={Unplug}"].map((piece) => page.indexOf(piece));
+  const order = ['accessibilityLabel={"Status: " + stateText}', 'title="Name"', "<HostConnection", "<ScreenAccess", "<HostRunning", 'title="Storage"', "<Devices", "icon={Unplug}"].map((piece) => page.indexOf(piece));
   assert.ok(order.every((at) => at > 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((x, y) => x - y), order, "status, updates, name and addresses, Screen, Running, Storage, Devices, Unpair");
   assert.equal(page.includes('title="Running"'), false, "no row opens a second page for the same settings");

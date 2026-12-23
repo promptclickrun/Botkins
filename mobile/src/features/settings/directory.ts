@@ -97,8 +97,8 @@ export function directory(a: Access): Section[] {
   speech("local", "Local voice models", "/settings/voice/models", "speech downloads", voice && has("local-voice-models-v1"));
   const team = group("Team & people");
   team("team", "Team", "/settings/team", "members invite requests roles groups admin mode external agents inbox principals templates revoke", owner && has("teams-v1"));
-  team("teamwork", "Teamwork", "/settings/teamwork", "handoff delegate help other computer", owner);
   team("people", "People", "/people", "groups relationships aliases closeness contacts family", owner);
+  team("teamwork", "Teamwork", "/settings/teamwork", "handoff delegate help other computer", owner);
   team("personalities", "Personalities", "/settings/personalities", "personality tone style voice bot profile library", owner && has("personalities-v1"));
   const connections = group("Apps & skills");
   connections("added", "Added from the Marketplace", "/market/added", "marketplace plugins installed remove uninstall sign in resume", a.agents);
@@ -128,8 +128,8 @@ export function directory(a: Access): Section[] {
   advanced("runtime", "Running", "/settings/runtime", "background startup computer use built-in browser native headless node host", owner);
   advanced("images", "Image generation", "/settings/images", "pictures", owner);
   advanced("experimental", "Experimental", "/settings/experimental", "proactive beta", owner && has("proactive-agent-v2"));
-  advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
+  advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   group("Runtime")("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   group("Settings")("history", "Recent changes", "/settings/history", "undo");
   const about = group("About");

@@ -246,7 +246,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             </Group>
           ) : section === "history" && <p className="set-foot">No changes yet. What you change in Settings can be undone here until this window reloads.</p>)}
           {section === "roster" && <>
-            {links(undefined, ["profile", "team", "people", "teamwork", "personalities", "zones"])}
+            {links(undefined, ["team", "people", "teamwork", "personalities", "zones"])}
             <Group title="Bots">
               {roster.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
                 <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
@@ -416,7 +416,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               busy={busy}
               onClearCache={() =>
                 act(async () => {
-                  if (!await dialogs.ask({ title: "Clear cache on " + (settingsRemote?.name ?? "this computer") + "?", body: "Your chats, bots, panels and routines will stay.", confirm: "Clear cache", danger: true })) return;
+                  if (!await dialogs.ask({ title: "Clear cache on " + (settingsRemote?.name ?? "this computer") + "?", body: "Your chats, bots, panels and flows will stay.", confirm: "Clear cache", danger: true })) return;
                   await api.clearCache({ host });
                   setCache(await api.cacheInfo());
                   setMessage("Cache cleared.");

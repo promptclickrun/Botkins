@@ -873,7 +873,7 @@ function App() {
     const openJoin = (url: string) => {
       void api.takeTeamJoin().catch(() => {});
       setTeamJoinUrl(url);
-      // On a first launch the link opens the Join a team step; otherwise Settings › Computers and teams.
+      // On a first launch the link opens the Join a team step; otherwise Settings › Computers.
       setSetupPath("team");
       settingsRef.current("Computers");
     };

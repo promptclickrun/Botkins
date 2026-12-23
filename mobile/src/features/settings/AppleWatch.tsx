@@ -38,7 +38,7 @@ export default function AppleWatch() {
               />
             ))}
           </Group>
-          <T variant="caption" color={colors.ink2} style={{ paddingHorizontal: space.sm }}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.sm }}>
             It shows in the Watch app and on your watch face. Swipe up on your Watch for recent chats with every bot.
           </T>
         </View>

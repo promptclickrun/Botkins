@@ -11,6 +11,11 @@
   margin: -14px 2px 0;
   color: var(--muted);
 }
+/* Quiet, or it reads as a heading with nothing under it. */
+.fleet-foot .set-link {
+  color: inherit;
+  font-weight: 500;
+}
 .fleet-dot {
   display: inline-block;
   width: 8px;

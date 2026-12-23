@@ -438,8 +438,8 @@ test("ExternalAgentDetail edits resources via shared editor and exposes desktop 
   const resScreen = await mount(el(ExternalAgentDetail));
   t.after(resScreen.unmount);
   const resRoot = resScreen.root.root;
-  await act(async () => resRoot.findByProps({ accessibilityLabel: "Workflows" }).props.onValueChange(true));
-  await act(async () => resRoot.findByProps({ accessibilityLabel: "Workflows: Run" }).props.onValueChange(true));
+  await act(async () => resRoot.findByProps({ accessibilityLabel: "Flows" }).props.onValueChange(true));
+  await act(async () => resRoot.findByProps({ accessibilityLabel: "Flows: Run" }).props.onValueChange(true));
   await act(async () => resRoot.findByProps({ title: "Release check" }).props.onPress());
   await act(async () => resRoot.findByProps({ title: "Save access" }).props.onPress());
   assert.equal(overrideCalls.length, 1);
