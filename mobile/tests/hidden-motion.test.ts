@@ -304,3 +304,52 @@ test("the chat under a page over it rests", async (t) => {
   assert.deepEqual(owners(), []);
   assert.equal(running(), 0);
 });
+
+test("a live call, its working sound and picture in picture carry on in the background and under a modal", async (t) => {
+  const heard: string[] = [];
+  const meter: number[] = [];
+  let emit: (value: object) => void;
+  class Controller {
+    subscribe(send: typeof emit) { emit = send; return () => {}; }
+    start() { heard.push("call starts"); }
+    end() { heard.push("call ends"); }
+  }
+  const { useLiveSession } = phoneModule("../src/features/voice/useLiveSession", {
+    "react-native": { Platform: { OS: "ios" }, Animated: {
+      Value: class { stopAnimation() {} },
+      timing: (_: unknown, to: { toValue: number }) => ({ start: () => void meter.push(to.toValue) }),
+    } },
+    "@/state/hooks": { useCapability: () => true }, "@/data/botLook": { colorsOf: () => [], lookOf: () => ({}) },
+    "@/ui": theme, "@/ui/useMotion": motion, "@/state/useAppActive": appActive,
+    "./liveCall": {}, "./live/session": { LiveSessionController: Controller, phoneLiveKit: () => ({}) },
+    "./workingSound": { phoneWorkingLevel() {}, liveWorkingSound: { start: () => void heard.push("sound"), stop: () => void heard.push("quiet"), onSound: () => () => {} } },
+    "./botVoice": { effectiveLive: () => ({ provider: "openai" }) },
+    "./pip": { createVoicePiPBridge: () => ({ start() {}, stop() {}, update: (value: { status: string }) => void heard.push("pip " + value.status) }), resolveBotPiPColors: () => [] },
+    "../../../modules/botkins-audio": {}, "./native": { audioModule() {}, keepAwakeModule: () => null },
+    "./state": { useVoiceSupported: () => true, useVoiceSettings: () => ({}) },
+  });
+  const { Modal } = phoneModule("../src/ui/Modal", { "react-native": { Modal: ({ children }: { children: ReactNode }) => children } });
+  function Call() {
+    useLiveSession({ callId: 1, chatId: "c", botId: "b", computer: "pc", typing: false });
+    return null;
+  }
+  const tree = (covered: boolean) => el(Screen, null, el(Call), el(Modal, { visible: covered }));
+  routes = routes.slice(0, 1);
+  AppState.currentState = "active";
+  const screen = await mount(tree(false));
+  t.after(screen.unmount);
+  const say = async (status: string, level: number) => {
+    heard.length = 0;
+    await act(async () => emit({ started: true, status, input: "conversation", metered: true, captions: [], muted: false, level }));
+    return [...heard];
+  };
+  assert.deepEqual(await say("listening", 0.25), ["quiet", "pip listening"]);
+  assert.deepEqual(meter, [0.75]);
+  await foreground(false);
+  assert.deepEqual(await say("thinking", 0.36), ["sound", "pip thinking"], "in the background");
+  await foreground(true);
+  await act(async () => screen.root.update(tree(true)));
+  assert.deepEqual(await say("thinking", 0.49), ["sound", "pip thinking"], "under a modal");
+  assert.deepEqual(await say("speaking", 0.64), ["quiet", "pip speaking"]);
+  assert.deepEqual(meter, [0.75], "only the drawing rested");
+});
