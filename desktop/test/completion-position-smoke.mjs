@@ -48,6 +48,8 @@ try {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Chat", exact: true }).click();
   const picker = settings.getByLabel("When a reply finishes", { exact: true });
+  await expect(picker).toHaveValue("beginning");
+  await picker.selectOption("latest");
   await expect(picker).toHaveValue("latest");
   await picker.selectOption("beginning");
   await expect(picker).toHaveValue("beginning");

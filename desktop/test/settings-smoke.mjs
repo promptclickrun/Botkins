@@ -262,7 +262,9 @@ try {
   await go("Overview");
   await page.getByText("Default for 1 bot", { exact: true }).waitFor();
   await page.locator(".set-default").click();
-  await reasoning.getByRole("radio", { name: "Low" }).click();
+  await reasoning.press("Home");
+  await reasoning.press("ArrowRight");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "Low");
   await defaults.getByRole("button", { name: "Apply everywhere" }).click();
   await defaults.waitFor({ state: "detached" });
   await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "low");

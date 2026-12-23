@@ -86,6 +86,8 @@ try {
   await expect(sheet.getByRole("option", { name: /Gemini 3 Pro/ })).toHaveAttribute("aria-selected", "true");
   assert.equal(await sheet.getByRole("button", { name: /^(Bot default|Default model)$/ }).count(), 0, "one target per sheet");
   await expect(sheet).not.toContainText(/% of .* left/);
+  // The title and the model's card sit at the top; the rest is for the list.
+  assert.ok(await sheet.evaluate((el) => el.querySelector(".mp-card").getBoundingClientRect().top - el.getBoundingClientRect().top < 80));
   // Dark: the provider marks and the Fast switch stay readable on the sheet.
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
   await page.locator('html[data-mode="dark"]').waitFor();
@@ -117,7 +119,7 @@ try {
   await expect.poll(() => sheet.evaluate((el) => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)).toBe(true);
   await shoot("narrow");
   await resize(1280, 860);
-  await sheet.getByRole("button", { name: "Copilot" }).click();
+  await sheet.getByRole("button", { name: "Copilot", exact: true }).click();
   await sheet.getByRole("option", { name: /Claude Opus 5.5/ }).click();
   await levels.press("End");
   await expect(levels).toHaveAttribute("aria-valuetext", "High");

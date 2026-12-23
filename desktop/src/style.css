@@ -867,11 +867,6 @@ article.user a {
 .preference-section .secondary {
   justify-self: start;
 }
-.model-picker {
-  display: grid;
-  gap: 14px;
-  margin: 7px 0;
-}
 .thinking-control {
   background: var(--rail);
   padding: 13px 15px;

@@ -111,7 +111,7 @@ try {
   await written.click();
   await expect(preview("artifact-preview.txt")).toContainText("Artifacts preview fixture");
   // "Add to a project…" is offered once there is a project, and puts the artifact on that project's list.
-  const more = page.locator(".work-pane").getByRole("button", { name: "Options for artifact-preview.txt" });
+  const more = page.locator(".work-pane").getByRole("button", { name: "More for artifact-preview.txt" });
   await more.click();
   await expect(page.getByRole("menuitem", { name: /^Show in/ })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Add to a project…" })).toHaveCount(0);
