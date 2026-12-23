@@ -37,10 +37,10 @@ const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
   { id: "pi", name: "Pi" },
 ];
 const HARNESS_HELP: Record<HarnessId, string> = {
-  copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
+  copilot: "Every model on the Copilot SDK, with shared tools and skills.",
   provider: "Each model uses its provider's own command-line tools.",
-  pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' default harness for every model and plan (Copilot Auto uses Copilot SDK).",
+  pi: "Every model on its own plan. Copilot Auto uses the Copilot SDK.",
+  botkins: "The default, for every model and plan. Copilot Auto uses the Copilot SDK.",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -308,7 +308,7 @@ export function HarnessSettings({
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help={harness === "botkins" || harness === "pi" ? "An hour, where the provider allows it." : "Only with Botkins or Pi."}
+        help={harness === "botkins" || harness === "pi" ? "An hour, where the provider allows it. Free on a plan." : "Only with Botkins or Pi."}
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />

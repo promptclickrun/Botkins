@@ -174,7 +174,7 @@ function RouterPage({ state, open, fail, poolOnly }: RouterProps) {
         />
         <SwitchRow
           label="Prefer plan models"
-          help="When two models tie"
+          help="When two models tie."
           checked={status.preferPlan}
           disabled={busy}
           onChange={(preferPlan) => void save({ preferPlan })}
@@ -204,7 +204,7 @@ function RouterPage({ state, open, fail, poolOnly }: RouterProps) {
           )}
           {selected ? (
             <button className="set-row set-row-link" type="button" onClick={() => open("general")}>
-              <span className="set-label"><span>Default model for new chats</span></span>
+              <span className="set-label"><span>Default model</span></span>
               <span className="set-value">Botkins Router</span>
               <ChevronRight size={16} aria-hidden="true" className="set-chevron" />
             </button>
@@ -337,7 +337,7 @@ function DecisionChoices({ state, open, fail }: SettingsProps) {
   return (
     <div className="set-stack intelligence">
       <Group footer={models.length ? "Judges the work for Router and project coordinators. Off keeps each turn on one model." : <>
-        Needs OpenRouter, Azure Foundry or an OpenAI endpoint. <button type="button" className="set-link" onClick={() => open("account")}>Model providers</button>
+        Needs OpenRouter, Azure Foundry or an OpenAI endpoint. Set one up in <button type="button" className="set-link" onClick={() => open("account")}>Model providers</button>.
       </>}>
         <button className="set-row set-row-link" type="button" aria-pressed={!current} disabled={busy} onClick={() => void save(api.setModel("decision", null, null))}>
           Off{!current && <Check size={17} aria-hidden="true" />}

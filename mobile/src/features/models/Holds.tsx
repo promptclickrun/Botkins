@@ -92,7 +92,7 @@ export function HeldModels() {
   const names = holds?.map((hold) => holdTitle(hold, models ?? [])).join(", ");
   return (
     <Group>
-      <Row title="On hold" titleLines={0} subtitle={names} subtitleLines={0} chevron onPress={() => router.push("/models/holds")} />
+      <Row title="On hold" titleLines={0} subtitle={names ?? "Couldn't check. Open to try again."} subtitleLines={0} chevron onPress={() => router.push("/models/holds")} />
     </Group>
   );
 }

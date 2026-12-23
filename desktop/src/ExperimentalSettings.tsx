@@ -41,7 +41,7 @@ export default function ExperimentalSettings({ state, bots, settings, change }: 
   });
   return (
     <>
-      <Group footer={"For this computer. Only its owner can change it." + (on && !proactive.length ? " Set it up on a bot's page." : "")}>
+      <Group footer={"New, and can use more of your model than you expect. Only this computer's owner can change it." + (on && !proactive.length ? " Set it up on a bot's page." : "")}>
         <SwitchRow
           label="Proactive agent"
           help="Bots you set up wake on their own and draft offers. They never send or delete without asking you."

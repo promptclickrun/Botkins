@@ -77,7 +77,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const speed = settings.fastMode ?? "off";
   const fast = info?.fastModes;
   const connected = error ? "Unavailable" : providers ? providers.filter(isConnected).length + " connected" : "Loading…";
-  const global: Target = { scope: "global", title: "Default model", value: choice };
+  const global: Target = { scope: "global", title: "Default model", value: choice, unset: "Not set" };
   const overrides: Target[] = [
     { scope: "backup", title: "Backup model", value: settings.backupModel, unset: "Off", capability: "model-failover-v1", help: "Takes over at a usage limit or sign-out." },
     { scope: "routines", title: "Routines model", value: settings.routineModel, inherited: choice, unset: "Bot's model", capability: "routine-models-v1" },
@@ -107,7 +107,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
     [providerName, info.contextWindow && tokenCount(info.contextWindow) + " context"].filter(Boolean).join(" · ");
   return <>
     {page === "defaults" && supports("model-failover-v1") && <ModelHolds holds={readHolds ? holds : state.modelHolds ?? []} models={catalog.models} onClear={setHolds} canClear fail={fail} />}
-    {page !== "defaults" ? <Group title={"Default for " + count + (count === 1 ? " bot" : " bots")}>
+    {page !== "defaults" ? <Group title={"Default for " + count + (count === 1 ? " bot" : " bots")} footer={page === "general" ? "Bots and chats with their own model keep it." : undefined}>
       <button type="button" className="set-row set-row-link set-default" onClick={() => edit(global)}>
         <span className="set-model-mark"><ModelMark model={choice?.model} name={info?.name} provider={provider} size={26} /></span>
         <span className="set-label"><strong>{choice ? modelName(choice, catalog.models, fallback) : "Choose a model"}</strong><small>{modelDetail}</small></span>

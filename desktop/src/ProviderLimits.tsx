@@ -247,7 +247,7 @@ function Plans({ canRedeemResetCredits = false, hostId, provider }: LimitsProps)
     <section className="limits" aria-label="Plans and limits">
       <div className="limits-top">
         {provider && <h3>Plans &amp; limits</h3>}
-        <small role="status">{loading ? "Reading your plans from each provider…" : latest ? "Updated " + ago(latest, now) : ""}</small>
+        <small role={loading ? "status" : undefined}>{loading ? "Reading your plans from each provider…" : latest ? "Updated " + ago(latest, now) : ""}</small>
         <button type="button" className="icon-btn" aria-label="Refresh limits" title="Refresh limits" disabled={refreshing} onClick={() => void refresh()}>
           <RefreshCw size={16} className={refreshing ? "spin" : undefined} aria-hidden="true" />
         </button>

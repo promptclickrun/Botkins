@@ -30,15 +30,12 @@ export default function Experimental() {
   const listed = proactiveBots(part, bots);
   return (
     <Page title="Experimental">
-      <T variant="footnote" color="muted">
-        New and may change. They can use more of your model than you expect.
-      </T>
       <View>
         <Group>
           <Row title="Proactive agent" subtitle="Bots you set up wake on their own and draft offers. They never send or delete without asking you." subtitleLines={0} toggled={on} onToggle={turnOn} />
         </Group>
         <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
-          {"For this computer. Only its owner can change it." + (on && !listed.length ? " Set it up on a bot's page." : "")}
+          {"New, and can use more of your model than you expect. Only this computer's owner can change it." + (on && !listed.length ? " Set it up on a bot's page." : "")}
         </T>
       </View>
       {listed.length > 0 && (

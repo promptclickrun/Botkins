@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { isRouterChoice } from "@/features/models/modelRouter";
+import { modelCountLabel } from "@/features/models/providerSummary";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { type SliderTarget, sliderTarget } from "@/features/models/thinking";
 import { ThinkingSlider, useThinkingViewport } from "@/features/models/ThinkingSlider";
@@ -112,7 +113,7 @@ export default function General() {
       </View>
       <Group>
         <Row title="Model defaults" value={overrides.length ? `${overrides.length} of ${bots.length} bots differ` : undefined} titleLines={0} chevron onPress={() => router.push("/settings/defaults")} />
-        {routed ? <Row title="Botkins Router" value={settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off"} chevron onPress={() => router.push("/models/router")} />
+        {routed ? <Row title="Botkins Router" value={settings?.router?.enabled && settings.router.pool?.length ? modelCountLabel(settings.router.pool.length) : "Off"} chevron onPress={() => router.push("/models/router")} />
           : access.owner && access.manage && access.capabilities.includes("decision-routing-v1") && <DecisionEntryRow />}
       </Group>
     </Page>
@@ -142,7 +143,7 @@ export function ModelDefaults() {
       {!settings && online && <Loading />}
       {access.owner && has("model-failover-v1") && <HeldModels />}
       <Group>
-        <Row title="Default model" titleLines={0} subtitle={choice ? current.label : undefined} subtitleLines={0} chevron={editable} onPress={editable ? () => router.push(modelPicker("global")) : undefined} />
+        <Row title="Default model" titleLines={0} subtitle={choice ? current.label : settings ? "Not set" : undefined} subtitleLines={0} chevron={editable} onPress={editable ? () => router.push(modelPicker("global")) : undefined} />
         {backup && row(backup, "Off · Takes over at a usage limit or sign-out")}
       </Group>
       {!!bots.length && <View>
@@ -153,7 +154,7 @@ export function ModelDefaults() {
       </View>}
       {!!byTask.length && <View>
         <Label>By task</Label>
-        <Group>{byTask.map(entry => row(entry))}</Group>
+        <Group>{byTask.map(entry => row(entry, entry.scope === "upkeep" ? entry.inherit + " · Also decides proactive alerts" : undefined))}</Group>
       </View>}
       {(compact.length > 0 || delegation) && <More>
         {compact.length > 0 && <View>

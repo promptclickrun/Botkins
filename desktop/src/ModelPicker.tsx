@@ -173,7 +173,7 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 const INHERIT_HELP: Partial<Record<PickerScope, string>> = {
   routines: "Each routine runs on its bot's model", subagents: "Whichever model the chat that starts it runs on", computerUse: "Whichever model the chat that asks for computer use runs on",
   avatar: "A faster model with Low reasoning on your default model's plan, else the default model", compaction: "Whichever model the chat runs on",
-  upkeep: "The cheap model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
+  upkeep: "The low-cost model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
 };
 
 type PickerProps = {

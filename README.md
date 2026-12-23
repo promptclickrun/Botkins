@@ -142,7 +142,7 @@ For the full trust model, read the [link host notes](mobile/link-host/README.md)
 
 For your phone, join the [iOS or Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
 
-You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and select **Check for updates**. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
+You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and refresh the list. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
 
 ## Build from source
 

@@ -44,13 +44,13 @@ export const HARNESS_ENGINE_OPTIONS = HARNESS_ENGINE_CHOICES.map((choice) => ({
 }));
 export type Harness = NonNullable<Preferences["harness"]>;
 
-// The same choices, names and words as Settings › General › Harness on the computer: Botkins on its
+// The same choices, names and words as Settings › Advanced › Runtime on the computer: Botkins on its
 // own, then the rest under "Other harnesses" in this order.
 export const HARNESSES: { value: Harness; title: string; subtitle: string }[] = [
-  { value: "botkins", title: "Botkins", subtitle: "Default harness for every model and plan" },
-  { value: "provider", title: "Provider default", subtitle: "Codex for ChatGPT, Claude Code for Claude" },
-  { value: "copilot", title: "Copilot", subtitle: "One harness for every model and plan" },
-  { value: "pi", title: "Pi", subtitle: "Pi for every model and plan" },
+  { value: "botkins", title: "Botkins", subtitle: "The default, for every model and plan. Copilot Auto uses the Copilot SDK." },
+  { value: "provider", title: "Provider default", subtitle: "Each model uses its provider's own command-line tools." },
+  { value: "copilot", title: "Copilot", subtitle: "Every model on the Copilot SDK, with shared tools and skills." },
+  { value: "pi", title: "Pi", subtitle: "Every model on its own plan. Copilot Auto uses the Copilot SDK." },
 ];
 /** The harness Settings shows first, outside the "Other harnesses" section. */
 export const FEATURED_HARNESS: Harness = "botkins";
