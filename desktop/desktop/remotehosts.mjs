@@ -246,6 +246,13 @@ export async function syncRemotePreferences(bound, patch) {
   }
 }
 
+/**
+ * Live text by chat. A computer can say only whether there is some (`quietLive`, link/parts.mjs), and the
+ * window reads text: a running reply is there without its words, and no thinking is left out.
+ */
+const liveText = (map, keepEmpty) => Object.fromEntries(Object.entries(map ?? {}).flatMap(([id, value]) =>
+  typeof value === "string" ? [[id, value]] : keepEmpty || value === true ? [[id, ""]] : []));
+
 const text = (value, most = 60) => (typeof value === "string" && value.trim() ? value.trim().slice(0, most) : "");
 
 /**
@@ -296,9 +303,9 @@ export function snapshotOf(parts, own = {}) {
     ...(Array.isArray(parts.chatSections) && { chatSections: parts.chatSections }),
     chats,
     runs,
-    streams: live.streams ?? {},
+    streams: liveText(live.streams, true),
     intents: live.intents ?? {},
-    thinking: live.thinking ?? {},
+    thinking: liveText(live.thinking, false),
     speakers: live.speakers ?? {},
     typing: live.typing ?? {},
     compactions: live.compactions ?? {},
