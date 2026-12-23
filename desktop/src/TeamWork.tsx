@@ -33,7 +33,7 @@ export function TeamWork({ state, work, tab, openChat, projectId, bot }: Props) 
   const allowed = tab === "Projects" || teamCan(state, "tasks");
   return (
     <div className="page work-page team-settings">
-      <WorkBar lede={tab === "Tasks" ? "Tasks shared with your role." : "Channels shared with your role."} />
+      <WorkBar lede={projects.length === 1 ? "From " + project.name + ", shared with your role." : tab === "Tasks" ? "Tasks shared with your role." : "Channels shared with your role."} />
       {allowed && project ? (
         <>
           {(projects.length > 1 || project.description) && <Group>

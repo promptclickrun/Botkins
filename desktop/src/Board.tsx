@@ -145,36 +145,32 @@ function FeedBriefBar({ state, fail }: { state: State; fail: (e: unknown) => voi
 
   return (
     <div className="feed-brief" role="group" aria-label="Topics important to you">
-      <div className="feed-brief-head">
-        <label htmlFor="desktop-feed-brief" className="feed-brief-label">
-          Topics important to you
-        </label>
-        {status && (
-          <span className="feed-brief-status" role="status">
-            {status}
-          </span>
-        )}
-      </div>
-      <div className="feed-brief-row">
-        <textarea
-          id="desktop-feed-brief"
-          className="feed-brief-input"
-          rows={2}
-          maxLength={2000}
-          disabled={!canEdit || saving}
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            if (status) setStatus("");
-          }}
-          placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
-        />
-        {canEdit && (dirty || saving) && (
-          <button type="button" className="primary feed-brief-save" disabled={saving} onClick={() => void save()}>
-            {saving ? "Saving…" : "Save"}
-          </button>
-        )}
-      </div>
+      <label htmlFor="desktop-feed-brief" className="feed-brief-label">
+        Topics important to you
+      </label>
+      {status && (
+        <span className="feed-brief-status" role="status">
+          {status}
+        </span>
+      )}
+      <textarea
+        id="desktop-feed-brief"
+        className="feed-brief-input"
+        rows={2}
+        maxLength={2000}
+        disabled={!canEdit || saving}
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          if (status) setStatus("");
+        }}
+        placeholder="Add to what your bots know. For example, more space news, less celebrity coverage."
+      />
+      {canEdit && (dirty || saving) && (
+        <button type="button" className="btn primary small feed-brief-save" disabled={saving} onClick={() => void save()}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+      )}
     </div>
   );
 }

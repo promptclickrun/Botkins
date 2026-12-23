@@ -197,7 +197,7 @@ try {
   await expect(related().getByRole("region", { name: "Linked from" }).getByRole("button")).toHaveText(["Q3 growth", "Round trip"]);
   await expect(related().getByRole("region", { name: "Links to" }).getByRole("button")).toHaveText(["Q3 growth"]);
   await expect(related().getByRole("region", { name: "Not created yet" }).getByRole("button")).toHaveText(["Dana Lee"]);
-  await expect(related().getByRole("region", { name: "Record" })).toContainText("Acme Corp");
+  await expect(related().getByRole("region", { name: "Channel" })).toContainText("Acme Corp");
   await shot("page");
   console.log("Acme Corp shows its breadcrumb, heading, table and Related: linked from Q3 growth and Round trip, links to Q3 growth, Dana Lee not created, the project record.");
 

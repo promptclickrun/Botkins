@@ -468,7 +468,7 @@ export function SpacePage({
   const [openedItems, setOpenedItems] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [hidden, showHidden] = useState(false);
+  const [wantHidden, showHidden] = useState(false);
   const [highlightedPanelId, setHighlightedPanelId] = useState<string | null>(null);
   const handledFocusRef = useRef<string>("");
   /** The panel currently opened as a full-screen app, or null. */
@@ -627,6 +627,8 @@ export function SpacePage({
   const changedSub = content && seenAt.current ? changedLine(changedPanels(panels, seenAt.current, me, openedItems), seenAt.current) : changedLine(Math.max(space.changed, changedAtOpen.current), seenAt.current);
   const offlineNote = offlineComputersNote(content?.offlineCount ?? space.merged?.offlineCount);
   const line = [changedSub, offlineNote].filter(Boolean).join(" · ") || null;
+  // Showing the last hidden panel again goes back to the space.
+  const hidden = wantHidden && panels.some((p) => p.hidden);
   const shown = panels.filter((p) => p.hidden === hidden);
 
   // Scroll to and highlight a panel targeted by openSpace({ space, panel }) or botkins://space/<id>?panel=<key>.
@@ -750,6 +752,11 @@ export function SpacePage({
         <button className="btn primary" onClick={() => setAdding(true)}>
           New panel…
         </button>
+        {hiddenCount > 0 && (
+          <button className="btn small quiet" onClick={() => showHidden(true)}>
+            Show hidden panels ({hiddenCount})
+          </button>
+        )}
       </div>
     ) : null;
   else if (shown.length)
