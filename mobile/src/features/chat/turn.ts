@@ -152,6 +152,8 @@ export type TimelineInput = {
   visibleRequests?: ReadonlySet<string>;
   /** The bots, by id and name, for the agent-call dividers' words. */
   bots?: ReadonlyArray<{ id: string; name: string }>;
+  /** Set in a group, a channel or a thread (`sharedChat`), to the chat's own bot: no lines say who called whom there. */
+  shared?: string;
   /**
    * Set by feedTimeline.ts when `messages` is one stretch of the chat built by itself: what the
    * whole chat would have told this stretch. `tail` is the stretch that ends the chat (it has the
@@ -412,7 +414,15 @@ const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) =>
 const FAILOVER_NOTE = "botkins-note-failover-";
 const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 /** A turn's agent calls as dividers in the chat: where each was sent and where it answered. */
-const callEntries = (run: Run, bots: TimelineInput["bots"]): Entry[] => callDividers(run, bots ?? []).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
+/** `said` are the turn's messages: in a shared chat, a bot with a reply among them needs no line. */
+function callEntries(run: Run, input: TimelineInput, said: readonly number[]): Entry[] {
+  const lead = input.shared;
+  const shown = lead === undefined ? undefined : new Set(said.flatMap((i) => {
+    const message = input.messages[i];
+    return message.role === "assistant" && !message.interim && !isSilentMessage(message) ? [message.botId ?? lead] : [];
+  }));
+  return callDividers(run, input.bots ?? [], "You", shown).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
+}
 const callItem = (run: Run, divider: CallDivider): Item => ({ kind: "call", key: "cd" + run.id + ":" + divider.id, text: divider.text, live: divider.live });
 
 /** The turn the person can try again: the run of their last message that started one. */
@@ -577,7 +587,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
     }
     for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
-    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
+    entries.push(...handoffEntries(run), ...callEntries(run, input, ownership.byRun.get(run.id) ?? []));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
@@ -660,7 +670,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
     for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
-    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
+    entries.push(...handoffEntries(run), ...callEntries(run, input, ownership.byRun.get(run.id) ?? []));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn (an older computer only), cut where things came.

@@ -6,7 +6,7 @@ import { dropRecipe } from "./recipeStudio";
 import { handoffSlot, routerDetail, routerLabel } from "./shared/modelRouter";
 import { ChatDivider, HandoffDivider, TurnTag, handoffDividers } from "./TurnRoute";
 import { isModelSwitch, modelSwitchLine, modelSwitchNote, modelSwitchSpoken } from "./shared/modelSwitch";
-import { callDividers, dividerSlot } from "./shared/agentCalls";
+import { callDividers, dividerSlot, sharedChat } from "./shared/agentCalls";
 import { ImageGenItem } from "./ImageGenItem"; // Image generation mount
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { supersededTaskCards, taskChatCard } from "./shared/taskChatCard";
@@ -2015,7 +2015,10 @@ function ChatViewBody({
       const divider = <HandoffDivider key={"handoff-" + step.id} step={step} name={routeName} />;
       events.splice(handoffSlot(events, step.started), 0, { kind: "handoff", at: step.started, order: 0, key: "handoff-" + run.id + "-" + step.id, body: divider, fold: null, details: null });
     }
-    for (const call of callDividers(run, state.bots)) {
+    // A group, a channel or a thread shows who answered by each reply's face: only a bot that failed or
+    // stopped without one, and without a failure said under the turn, gets a line.
+    const shown = sharedChat(chat) ? new Set([...reply.map(({ message }) => message.botId ?? chat.botId), ...(run.failures ?? []).map((failure) => failure.botId)]) : undefined;
+    for (const call of callDividers(run, state.bots, "You", shown)) {
       // A failed background job already has an actionable notice beside its reply.
       if (call.edge === "ended" && jobs.some(job => job.id === call.callId && job.status === "failed")) continue;
       const divider = <ChatDivider key={"call-" + call.id} text={call.text} live={call.live} />;

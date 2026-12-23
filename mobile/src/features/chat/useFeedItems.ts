@@ -14,6 +14,7 @@ import { createFeedTimeline, visibleTaskRows } from "./feedTimeline";
 import { type FeedRow, feedRows } from "./feedModel";
 import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
 import { useChatWorkers } from "./workers";
+import { sharedChat } from "../../../../desktop/src/shared/agentCalls";
 import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
 
 export type FeedItems = {
@@ -55,8 +56,12 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);
   const workerRuns = useMemo(() => new Set(chatWorkers.filter(worker => worker.kind !== "agent").map(worker => worker.runId)), [chatWorkers]);
-  // The names in the agent-call dividers ("Alfie called Glory").
+  // The names in the agent-call dividers ("Alfie called Glory"), which a shared chat doesn't draw.
   const bots = useBots();
+  const shared = useApp((state) => {
+    const chat = state.parts.chats?.find((one) => one.id === chatId);
+    return chat && sharedChat(chat) ? chat.botId : undefined;
+  });
   const [feed] = useState(createFeedTimeline);
   const { messages, from, runs } = view;
   const panels = view.pane?.panels;
@@ -79,10 +84,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off" && prefs.showThinking !== false),
       ledgerWorkerIds, workerRuns, alertWorkers, visibleRequests,
-      bots,
+      bots, shared,
     });
     return visibleTaskRows(items, messages, from);
-  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, bots, alertWorkers, visibleRequests]);
+  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, bots, shared, alertWorkers, visibleRequests]);
   // The live row is near the end: found from there, not by reading the chat.
   const liveItem = useMemo(() => {
     for (let index = structural.length - 1; index >= 0 && index >= structural.length - 6; index--) {

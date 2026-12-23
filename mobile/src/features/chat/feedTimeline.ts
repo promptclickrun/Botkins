@@ -91,7 +91,7 @@ export function createFeedTimeline() {
   const stats: FeedTimelineStats = { stretches: 0, built: 0, scanned: false, whole: false };
 
   const sameEnv = (a: TimelineInput, b: TimelineInput) =>
-    a.timeline === b.timeline && a.group === b.group && a.prefs === b.prefs && a.bots === b.bots && sameLedger(a.ledgerWorkerIds, b.ledgerWorkerIds) && sameLedger(a.workerRuns, b.workerRuns) &&
+    a.timeline === b.timeline && a.group === b.group && a.prefs === b.prefs && a.bots === b.bots && a.shared === b.shared && sameLedger(a.ledgerWorkerIds, b.ledgerWorkerIds) && sameLedger(a.workerRuns, b.workerRuns) &&
     a.alertWorkers === b.alertWorkers && sameLedger(a.visibleRequests, b.visibleRequests) &&
     (a.screens?.length ?? 0) === 0 && (b.screens?.length ?? 0) === 0;
 
