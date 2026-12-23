@@ -538,6 +538,7 @@
   margin-left: -10px;
 }
 .channel-panel .task-pipeline-picker {
+  flex: 1 1 100%;
   gap: 8px;
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
