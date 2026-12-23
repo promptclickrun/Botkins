@@ -23,10 +23,11 @@ Edit shared logic in `../desktop/src/shared/`, not the phone's re-exports. Keep 
 
 ## Screens and interaction
 
-- Keep routes in `src/app/` and screens in `src/features/`. Use `openPlace` for configurable tabs. Register sheets in `SHEETS` in `src/ui/onShow.ts`. Preserve saved start screens and tab order.
+- Keep routes in `src/app/` and screens in `src/features/`. The app opens on Home (`/face`), with five places in the menu and no tab bar. Use `openPlace` for a place and `goFaceHome` to return. Register sheets in `SHEETS` in `src/ui/onShow.ts`. Keep old routes and links opening their exact item.
 - Call hooks unconditionally. Name component-facing stores `use...` for the React Compiler. Never disable hook rules.
-- Use `@/ui`, `T` and `useTheme()` for scalable controls, text and colors. Keep touch targets at least 44 points and label icon buttons. Use `HoldMenu` for long presses. Respond on press and show `Skeleton` or `LoadingGrid` if data takes time.
-- Follow [design rule 10](DEVELOPMENT.md#design-rules) for Bloubs. Lists stay still. Do not expand avatar motion without approval. Respect `useOnShow`, app activity and Reduce Motion.
+- Use `@/ui`, `T` and `useTheme()` for scalable controls, text and colors. Color a bot's or channel's surface with `useFaceRoles` and set its names, titles and labels with `useFaceType`. Keep touch targets at least 44 points on Apple and 48 dp on Android, and label icon buttons. Use `HoldMenu` for long presses. Respond on press and show `Skeleton` or `LoadingGrid` if data takes time.
+- Follow [design rule 10](DEVELOPMENT.md#design-rules) for faces. A face visible on Home makes small `calm` movements. Other lists stay still. Do not expand avatar motion without approval. Respect `useOnShow`, app activity and Reduce Motion.
+- Lay out from the window, never a device name. Use `useFaceWindow` and `faceLayout`, and follow the [adaptive layout](../DESIGN.md#6-adaptive-layout). A fold or a turn never mounts a second chat or composer.
 - For work tied to a view, check `useOnShow`, `useAppActive` and whether the row is in the viewport. Use the [energy checks](../ENERGY.md#check-a-change) to verify that hidden work stops, active replies keep streaming and typing stays responsive.
 - **Row props.** Keep callbacks and unchanged items stable. Preserve native composer text and scroll position. For feed changes, run the [chat simulator checks](DEVELOPMENT.md#chat-composer-pickers-attachments-and-requests), including gestures after leaving and returning mid-touch.
 
