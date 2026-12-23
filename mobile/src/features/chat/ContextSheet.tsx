@@ -1,6 +1,6 @@
-// The chat's context window, opened from the meter in the chat's header: how full it is and what
-// fills it, the replies' tokens, the model's window, what is loaded for the chat, and Compact. It
-// shows what the desktop's panel shows (src/ContextDetails.tsx), plus what the phone also knows.
+// The chat's details, opened from its options and the bot's profile: how full the context window is and
+// what fills it, with Compact, then the model, the cost and what is loaded for the chat. The numbers few
+// people need are under More details, as in the desktop's popup (src/ContextDetails.tsx).
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { router, useLocalSearchParams } from "expo-router";
 import { CircleHelp } from "lucide-react-native";
@@ -13,7 +13,7 @@ import { api } from "@/state/link";
 import { effectiveModel, findModel, modelName } from "@/state/models";
 import { chatContext, useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, Button, EmptyState, Group, Label, Loading, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Group, Label, Loading, More, ProviderIcon, radius, Row, Sheet, space, T, useTheme } from "@/ui";
 import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { BILLING_LABELS, BILLING_TONES, billingNote, chatCost, type CostRun, deltaText, kindRow, percentText, pointText, tokensShort, usd } from "./costMeter";
 import { defaultProviderOf } from "../models/shared";
@@ -76,7 +76,7 @@ export default function ContextSheet() {
 
   if (!chat)
     return (
-      <Sheet title="Context">
+      <Sheet title="Details and model">
         <EmptyState icon={CircleHelp} title="This chat is gone" action="Back" onAction={() => router.back()} />
       </Sheet>
     );
@@ -102,100 +102,71 @@ export default function ContextSheet() {
   const choices = loaded.catalog?.choices ?? [];
   const count = (kind: "Tool" | "Skill" | "Command") => choices.filter((choice) => choice.kind === kind).length;
 
+  const ofWindow = (tokens: number) => {
+    const share = budget?.limit ? (tokens / budget.limit) * 100 : 0;
+    return share > 0 && share < 1 ? "<1%" : Math.round(share) + "%";
+  };
+  const cost = chatCost(runs as CostRun[], { includeWorking: true });
+
   const subParts = budget && context
     ? [
         formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit),
         formatContextTokens(budget.free) + " free",
-        ...(budget.messages !== undefined ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
+        // The Conversation row counts them where there is one.
+        ...(budget.messages !== undefined && !budget.hasBreakdown ? [budget.messages.toLocaleString() + (budget.messages === 1 ? " msg" : " msgs")] : []),
         ...(context.updatedAt ? ["updated " + (ago(context.updatedAt) === "now" ? "just now" : ago(context.updatedAt))] : []),
       ]
     : [];
-  const visibleSegments = budget ? budget.segments.filter((seg) => seg.tokens > 0) : [];
 
   return (
-    <Sheet title="Context">
+    <Sheet title="Details and model">
       {budget && context ? (
         <View style={{ gap: space.md }}>
           <View style={{ gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-              <T variant="display" color={tone === "success" ? "ink" : tone} accessibilityLabel={"Context " + percent + "% used"}>
+            <View accessible accessibilityLabel={percent + "% of context used"} style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: space.sm }}>
+              <T variant="display" color={tone === "success" ? "ink" : tone}>
                 {percent + "%"}
               </T>
-              {ttft.count > 0 && <Badge label={"Avg TTFT " + formatTtft(ttft.avgMs)} tone="info" />}
+              <T color="muted">of context used</T>
             </View>
             <T variant="subhead" color="muted">
               {subParts.join(" · ")}
             </T>
           </View>
-          {/* Bar 1: overall context window fill. */}
           <View
             accessible
-            accessibilityLabel={"Context fill " + percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"}
+            accessibilityLabel={"Context fill " + percent + "% (" + formatContextTokens(budget.current) + " of " + formatContextTokens(budget.limit) + ")"
+              + (budget.hasBreakdown ? ": " + budget.segments.map((seg) => seg.label + " " + ofWindow(seg.tokens)).join(", ") : "")}
             style={{ height: 10, borderRadius: radius.pill, backgroundColor: colors.sunken, overflow: "hidden", flexDirection: "row" }}
           >
-            <View style={{ width: percent + "%", backgroundColor: tone === "success" ? colors.accent : colors[tone] }} />
+            {budget.hasBreakdown
+              ? budget.segments.filter((seg) => seg.tokens > 0).map((seg) => <View key={seg.key} style={{ width: (seg.tokens / budget.limit) * 100 + "%", backgroundColor: budgetColor(seg.tone) }} />)
+              : <View style={{ width: percent + "%", backgroundColor: tone === "success" ? colors.accent : colors[tone] }} />}
           </View>
-          {budget.hasBreakdown ? (
+          {budget.hasBreakdown && (
             <View style={{ gap: space.sm }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Label>{"Inside " + formatContextTokens(budget.current) + " used"}</Label>
-                <T variant="caption" color="muted">
-                  {budget.rows.length + (budget.rows.length === 1 ? " part" : " parts")}
-                </T>
-              </View>
-              {/* Bar 2: 100%-normalized breakdown of used context so small slices remain legible. */}
-              <View
-                accessible
-                accessibilityLabel={budget.segments.map((seg) => seg.label + " " + seg.percent + "%").join(", ")}
-                style={{ height: 10, borderRadius: radius.pill, backgroundColor: colors.sunken, overflow: "hidden", flexDirection: "row", gap: 2 }}
-              >
-                {visibleSegments.map((seg) => (
-                  <View key={seg.key} style={{ flex: seg.tokens, minWidth: 4, backgroundColor: budgetColor(seg.tone) }} />
-                ))}
-              </View>
-              <Group>
-                <View style={{ paddingHorizontal: space.md, paddingVertical: space.md, gap: space.md }}>
-                  {budget.rows.map((row) => {
-                    const color = budgetColor(row.tone);
-                    return (
-                      <View key={row.key} style={{ gap: 6 }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1, minWidth: 0 }}>
-                            <Swatch color={color} />
-                            <T variant="body" numberOfLines={1} style={{ flexShrink: 1 }}>
-                              {row.label}
-                            </T>
-                            {!!row.subcount && (
-                              <T variant="footnote" color="muted" numberOfLines={1}>
-                                {row.subcount}
-                              </T>
-                            )}
-                          </View>
-                          <View style={{ flexDirection: "row", alignItems: "baseline", gap: space.xs }}>
-                            <T variant="body" weight="600" style={{ fontVariant: ["tabular-nums"] }}>
-                              {formatContextTokens(row.tokens)}
-                            </T>
-                            <T variant="footnote" color="muted" style={{ fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "right" }}>
-                              {row.percent + "%"}
-                            </T>
-                          </View>
-                        </View>
-                        <View style={{ height: 4, borderRadius: radius.pill, backgroundColor: colors.line, overflow: "hidden" }}>
-                          <View style={{ width: (row.tokens > 0 ? Math.max(2, row.share * 100) : 0) + "%", height: "100%", borderRadius: radius.pill, backgroundColor: color }} />
-                        </View>
-                      </View>
-                    );
-                  })}
+              {budget.rows.map((row) => (
+                <View key={row.key} accessible style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                  <Swatch color={budgetColor(row.tone)} />
+                  <T numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {row.label}
+                  </T>
+                  {!!row.subcount && (
+                    <T variant="footnote" color="muted" numberOfLines={1}>
+                      {row.subcount}
+                    </T>
+                  )}
+                  <T weight="600" style={{ marginLeft: "auto", fontVariant: ["tabular-nums"] }}>
+                    {formatContextTokens(row.tokens)}
+                  </T>
+                  <T variant="footnote" color="muted" style={{ fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "right" }}>
+                    {ofWindow(row.tokens)}
+                  </T>
                 </View>
-              </Group>
+              ))}
             </View>
-          ) : (
-            <Group>
-              <Row title="In use" value={formatContextTokens(budget.current)} leading={<Swatch color={tone === "success" ? colors.accent : colors[tone]} />} />
-              <Row title="Free" value={formatContextTokens(budget.free)} leading={<Swatch color={colors.sunken} outline={colors.lineStrong} />} />
-              {budget.messages !== undefined && <Row title="Messages in context" value={String(budget.messages)} />}
-            </Group>
           )}
+          <CacheWarning cache={context.cache} />
         </View>
       ) : (
         <T variant="subhead" color="muted">
@@ -203,8 +174,15 @@ export default function ContextSheet() {
         </T>
       )}
 
-      <CacheSection cache={context?.cache} />
-      <TtftSection ttft={ttft} />
+      {/* Compacting a chat is its starter's (and the owner's), not someone's who was invited to it. */}
+      {mine && (
+        <View style={{ gap: space.sm }}>
+          <Button title={compacting ? "Compacting…" : working ? "Compact after this turn" : "Compact"} variant="secondary" onPress={compact} loading={compacting} disabled={working || compacting} wide />
+          <T variant="footnote" color="muted">
+            Summarizes earlier turns to free room. The chat stays.
+          </T>
+        </View>
+      )}
 
       {model && (
         <View>
@@ -230,7 +208,7 @@ export default function ContextSheet() {
         </View>
       )}
 
-      <CostSection runs={runs as CostRun[]} />
+      <CostSection cost={cost} />
 
       {!!chat.botId && (
         <View>
@@ -241,7 +219,7 @@ export default function ContextSheet() {
               <Row title="Skills" value={String(count("Skill"))} />
               <Row title="Commands" value={String(count("Command"))} />
               {loaded.catalog.servers.map((server) => (
-                <Row key={server.name} title={server.name} subtitle="Tool server (MCP)" value={server.status} />
+                <Row key={server.name} title={server.name} value={server.status} />
               ))}
             </Group>
           ) : loaded.error ? (
@@ -254,20 +232,28 @@ export default function ContextSheet() {
         </View>
       )}
 
-      {/* Compacting a chat is its starter's (and the owner's), not someone's who was invited to it. */}
-      {mine && (
-        <View style={{ gap: space.sm }}>
-          <T variant="footnote" color="muted">
-            Compact summarizes earlier turns to free room. The chat stays.
-          </T>
-          <Button title={compacting ? "Compacting…" : working ? "Compact after this turn" : "Compact"} onPress={compact} loading={compacting} disabled={working || compacting} wide />
-        </View>
+      {(cost.turns > 0 || !!context?.cache || ttft.count > 0) && (
+        <More title="More details">
+          <CostParts cost={cost} />
+          <CacheSection cache={context?.cache} />
+          <TtftSection ttft={ttft} />
+        </More>
       )}
     </Sheet>
   );
 }
 
-/** Prompt cache window details: live countdown, requested vs observed TTL, break reason, and 1h->5m mismatch notice. */
+/** A 1h cache was asked for but only 5m writes came back: said in sight, not under More details. */
+function CacheWarning({ cache }: { cache?: ChatCacheState | null }) {
+  if (!cache || !resolveCacheState(cache, Date.now()).ttlMismatch) return null;
+  return (
+    <T variant="footnote" color="warning">
+      1h cache was requested, but only 5m writes were observed in this session.
+    </T>
+  );
+}
+
+/** Prompt cache window details: live countdown, requested vs observed TTL and break reason. */
 function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
   const { colors } = useTheme();
   const now = useCacheClock(cache, useCacheVisible());
@@ -292,13 +278,6 @@ function CacheSection({ cache }: { cache?: ChatCacheState | null }) {
       </View>
       <Group>
         <Row title="Window" subtitle={detail} value={resolved.coldMisses > 0 ? resolved.coldMisses + (resolved.coldMisses === 1 ? " cold miss" : " cold misses") : undefined} />
-        {resolved.ttlMismatch && (
-          <View style={{ paddingHorizontal: space.md, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: colors.warning }}>
-            <T variant="footnote" color="warning">
-              1h cache was requested, but only 5m writes were observed in this session.
-            </T>
-          </View>
-        )}
       </Group>
     </View>
   );
@@ -309,6 +288,8 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
   const { colors } = useTheme();
   const [picked, setPicked] = useState<number | null>(null);
   if (!ttft.count) return null;
+  // One turn has nothing to compare: the row says it all.
+  if (ttft.points.length < 2) return <Group><Row title="Time to first token" value={formatTtft(ttft.avgMs)} /></Group>;
   const shown = picked !== null ? ttft.points[picked] : null;
   const barHeight = 44;
   return (
@@ -331,7 +312,7 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
               </T>
             </View>
             <T variant="footnote" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
-              {"p50 " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
+              {"typical " + formatTtft(ttft.p50Ms) + " · latest " + formatTtft(ttft.latestMs)}
             </T>
           </View>
           <View style={{ height: barHeight, position: "relative" }}>
@@ -371,11 +352,7 @@ function TtftSection({ ttft }: { ttft: ChatTtft }) {
             </View>
           </View>
           <T variant="footnote" color="muted">
-            {shown
-              ? ttftPointText(shown)
-              : ttft.points.length > 1
-                ? "Tap a bar for that turn's TTFT · dashed line is chat avg"
-                : "Dashed line is chat avg"}
+            {shown ? ttftPointText(shown) : "Tap a bar for its time. Dashed line is the average."}
           </T>
         </View>
       </Group>
@@ -390,20 +367,20 @@ const SPLIT = [
   { key: "output", label: "Output", tone: "ink" },
 ] as const;
 
+type ChatCost = ReturnType<typeof chatCost>;
+
 /**
  * The chat's cost at API prices, layout B (as the computer's src/ContextDetails.tsx draws it, from
  * the same src/shared/costMeter.ts): the billing badge, this turn and this chat, a sparkline of the
- * turns (tap a bar for its numbers), where the cost went, the cache, and a footnote by billing kind.
+ * turns (tap a bar for its numbers), and a footnote by billing kind. CostParts has the rest.
  */
-function CostSection({ runs }: { runs: CostRun[] }) {
+function CostSection({ cost }: { cost: ChatCost }) {
   const { colors } = useTheme();
-  const cost = chatCost(runs, { includeWorking: true });
   const [picked, setPicked] = useState<number | null>(null);
   if (!cost.turns) return null;
   const kind = cost.billing ?? "unknown";
   const shown = picked !== null ? cost.points[picked] : null;
   const live = cost.latest?.status === "Working";
-  const tone = (t: (typeof SPLIT)[number]["tone"]) => (t === "ink" ? colors.ink : colors[t]);
   return (
     <View style={{ gap: space.md }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -440,6 +417,20 @@ function CostSection({ runs }: { runs: CostRun[] }) {
           </T>
         </View>
       )}
+      <T variant="footnote" color="muted">
+        {billingNote(cost.billing)}
+      </T>
+    </View>
+  );
+}
+
+/** Where the chat's cost went, its tokens and what the cache saved. */
+function CostParts({ cost }: { cost: ChatCost }) {
+  const { colors } = useTheme();
+  if (!cost.turns) return null;
+  const tone = (t: (typeof SPLIT)[number]["tone"]) => (t === "ink" ? colors.ink : colors[t]);
+  return (
+    <View style={{ gap: space.md }}>
       {cost.split && (
         <View style={{ gap: space.xs }}>
           <Label>{"Where this chat's cost went"}</Label>
@@ -463,9 +454,6 @@ function CostSection({ runs }: { runs: CostRun[] }) {
         {cost.cacheHitRate !== null && <Row title="Cache hit rate" value={percentText(cost.cacheHitRate)} />}
         {cost.savedKnown && <Row title="Saved by the cache" value={usd(cost.saved)} />}
       </Group>
-      <T variant="footnote" color="muted">
-        {billingNote(cost.billing)}
-      </T>
     </View>
   );
 }

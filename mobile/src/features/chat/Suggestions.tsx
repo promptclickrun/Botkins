@@ -4,7 +4,7 @@
 // group chat's members and "everyone", or a one-bot chat's teammates) and then the records too, so
 // either key finds everything. The trigger is the word that ends at the caret (compose.ts).
 import { BookOpen, CheckSquare, Cpu, FileText, FolderKanban, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Layers, Shrink, Sparkles, SquareSlash, User, Users, Wrench } from "lucide-react-native";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { ScrollView, Touchable } from "react-native-gesture-handler";
 import type { Bot, Capability, CommandOption, Mentionables, PullRequest } from "@/link/types";
@@ -287,6 +287,7 @@ const ROW = 44;
 /** The list scrolls past this height. */
 const LIST_MAX = 250;
 
+/** Said for each row. Only where a command comes from is also written: the heading over the rows has the rest. */
 function optionType({ capability, option, group }: Option) {
   if (option) return "Option";
   if (capability?.source === "Script") return "Script";
@@ -303,12 +304,19 @@ export function SuggestionList({ options, onPick, loading, note, label, argument
     <View accessibilityLabel={label} style={{ borderRadius: 17, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }}>
       <Glass glassEffectStyle="clear" tintColor={tint(colors.surface, 0.88)} style={{ borderRadius: 17 }}>
         <ScrollView accessibilityRole="list" keyboardShouldPersistTaps="always" keyboardDismissMode="none" showsVerticalScrollIndicator={false} style={{ maxHeight: LIST_MAX }} contentContainerStyle={{ padding: 6 }}>
-          {options.map((option, index) => (
+          {options.map((option, index) => {
+            const type = optionType(option);
+            return (
+              <Fragment key={option.key}>
+                {option.group !== options[index - 1]?.group && (
+                  <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ paddingHorizontal: space.sm, paddingTop: space.sm, paddingBottom: 2 }}>
+                    <T variant="footnote" weight="600" color="muted">{option.group}</T>
+                  </View>
+                )}
                 <Touchable
-                  key={option.key}
                   accessible
                   accessibilityRole="button"
-                  accessibilityLabel={[option.title, optionType(option), option.option?.hint, option.subtitle].filter(Boolean).join(", ")}
+                  accessibilityLabel={[option.title, type, option.option?.hint, option.subtitle].filter(Boolean).join(", ")}
                   underlayColor={colors.sunken}
                   activeUnderlayOpacity={0.6}
                   onPress={() => {
@@ -320,11 +328,13 @@ export function SuggestionList({ options, onPick, loading, note, label, argument
                   <View pointerEvents="none" style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}>{option.leading}</View>
                   <View pointerEvents="none" style={{ flex: 1, gap: 2 }}>
                     <T variant="body">{option.title.replace(/^\//, "")}</T>
-                    {!!(option.subtitle || option.option?.hint) && <T variant="footnote" color="muted">{option.subtitle || option.option?.hint}</T>}
+                    {!!(option.subtitle || option.option?.hint) && <T variant="footnote" color="muted" numberOfLines={1}>{option.subtitle || option.option?.hint}</T>}
                   </View>
-                  <T pointerEvents="none" variant="footnote" color="muted" style={{ maxWidth: "32%" }}>{optionType(option)}</T>
+                  {(type === "Script" || type === "Plugin") && <T pointerEvents="none" variant="footnote" color="muted" style={{ maxWidth: "32%" }}>{type}</T>}
                 </Touchable>
-          ))}
+              </Fragment>
+            );
+          })}
           {!!argument && quiet(<><SquareSlash size={18} color={colors.muted} /><T variant="body" style={{ flex: 1 }}>{argument}</T><T variant="footnote" color="muted">Argument</T></>)}
           {loading &&
             quiet(

@@ -231,7 +231,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
             {spec}
           </T>
           {node.children > 0 && (
-            <View accessibilityLabel={node.children === 1 ? "started 1 worker" : `started ${node.children} workers`} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+            <View accessibilityLabel={node.children === 1 ? "started 1 agent" : `started ${node.children} agents`} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               <GitFork size={11} color={colors.muted} strokeWidth={2.2} />
               <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"] }}>
                 {String(node.children)}

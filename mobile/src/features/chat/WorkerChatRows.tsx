@@ -210,7 +210,7 @@ export function WorkerMessageBox({ row, working, send }: { row: ChildWorkRow; wo
         feel="select"
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={working ? "Guide reply" : "Send message"}
+        accessibilityLabel={working ? "Steer reply" : "Send message"}
         accessibilityState={{ disabled: !ready, busy: sending }}
         style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
       >

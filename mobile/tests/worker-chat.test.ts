@@ -117,7 +117,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     const input = () => screen.root.root.findByType("Input");
     assert.equal(input().props.placeholder, "Steer Test runner…");
     await act(async () => input().props.onChangeText("  **Relay** only  "));
-    await act(async () => screen.root.root.find((node) => node.type === "Tap" && node.props.accessibilityLabel === "Guide reply").props.onPress());
+    await act(async () => screen.root.root.find((node) => node.type === "Tap" && node.props.accessibilityLabel === "Steer reply").props.onPress());
     assert.deepEqual(sent, [["chat", "sub-1", "  **Relay** only  "]]);
     assert.equal(input().props.value, "");
     // The tool calls open from the header and lead back to the conversation.

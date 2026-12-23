@@ -66,7 +66,6 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
   };
   const icon = { size: 20, color: colors.ink };
   const divider = { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginHorizontal: space.lg, marginVertical: space.sm };
-  const hasWork = !!(onViews || todos || agents || onWork || goal);
   const hasMore = !!(more.length || clear || compact || reset);
   return (
     <Modal visible={!afterDismiss} onDismiss={afterDismiss} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
@@ -74,7 +73,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss chat options" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
         <Glass tintColor={tint(colors.surface, dark ? 0.55 : 0.72)} style={{ borderRadius: radius.xl, overflow: "hidden", maxHeight: "100%", width: "100%", maxWidth: 540, alignSelf: "center", flexShrink: 1 }}>
           <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, paddingTop: space.sm }}>
-            <View style={{ flex: 1, paddingLeft: space.sm }}>{!pending && <T variant="footnote" numberOfLines={1} weight="600" color="muted" accessibilityRole="header">{showMore ? "More options" : "Chat"}</T>}</View>
+            <View style={{ flex: 1, paddingLeft: space.sm }}>{!pending && <T variant="footnote" numberOfLines={1} weight="600" color="muted" accessibilityRole="header">{showMore ? "More" : "Chat"}</T>}</View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close chat options" onPress={onClose}
               style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.sunken, alignItems: "center", justifyContent: "center" }}><X {...icon} /></Pressable>
           </View>
@@ -98,7 +97,7 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
                 ))}
                 {!choices && <>
                   {(compact || clear || reset) && <View style={divider} />}
-                  {compact && <Row title={compact.title} titleLines={0} subtitle="Summarize earlier messages to make room for more." subtitleLines={0}
+                  {compact && <Row title={compact.title} titleLines={0} subtitle="Summarizes earlier turns to free room." subtitleLines={0}
                     disabled={compact.attributes?.disabled} leading={<Minimize2 {...icon} />} onPress={() => onPick("compact")} />}
                   {clear && <Row title={clear.title} subtitle="Hide messages. The bot can still use them." subtitleLines={0}
                     leading={<Eraser {...icon} />} onPress={() => setPending("clearCanvas")} />}
@@ -110,21 +109,20 @@ export function ChatOptions({ main, started, contextSummary, actions, onClose, o
               <>
                 {newThread && <Row title={newThread.title} titleLines={0} subtitle={newThread.subtitle} disabled={newThread.attributes?.disabled}
                   leading={<SquarePen {...icon} />} onPress={() => openSheet("new")} />}
-                {channel && <Row title={channel.title} leading={<Pencil {...icon} />} onPress={() => openSheet("channel")} />}
                 {started && <Row title="Find in chat" leading={<Search {...icon} />} onPress={() => onPick("find")} />}
                 <Row title="Threads" leading={<MessagesSquare {...icon} />} onPress={() => onPick("threads")} />
-                {hasWork && <View style={divider} />}
                 {onViews && <Row title="Chat views" leading={<PanelsTopLeft {...icon} />} onPress={onViews} />}
                 {todos && <Row title={todos.title} leading={<ListChecks {...icon} />} onPress={() => openSheet("todos")} />}
                 {agents && <Row title={agents.title} leading={<Users {...icon} />} onPress={() => openSheet("agents")} />}
                 {onWork && <Row title="Chat work" leading={<ListChecks {...icon} />} onPress={() => setAfterDismiss(() => onWork)} />}
                 {goal && <Row title={goal.title} leading={<Target {...icon} />} onPress={() => onPick("goal")} />}
                 <View style={divider} />
-                {pin && <Row title={pin.title} leading={<PinIcon {...icon} />} onPress={() => onPick("pin")} />}
-                {rename && <Row title={rename.title} leading={<Pencil {...icon} />} onPress={() => openSheet("rename")} />}
-                {archive && <Row title={archive.title} subtitle="Move this chat out of your list." subtitleLines={0} leading={<Archive {...icon} />} onPress={() => setPending("archive")} />}
-                {restore && <Row title={restore.title} leading={<ArchiveRestore {...icon} />} onPress={() => onPick("restore")} />}
                 <Row title="Details and model" titleLines={0} subtitle={contextSummary} subtitleLines={0} leading={<Info {...icon} />} onPress={() => onPick("context")} />
+                {pin && <Row title={pin.title} leading={<PinIcon {...icon} />} onPress={() => onPick("pin")} />}
+                {channel && <Row title={channel.title} leading={<Pencil {...icon} />} onPress={() => openSheet("channel")} />}
+                {rename && <Row title={rename.title} leading={<Pencil {...icon} />} onPress={() => openSheet("rename")} />}
+                {archive && <Row title={archive.title} leading={<Archive {...icon} />} onPress={() => setPending("archive")} />}
+                {restore && <Row title={restore.title} leading={<ArchiveRestore {...icon} />} onPress={() => onPick("restore")} />}
                 {hasMore && <Row title="More" leading={<Ellipsis {...icon} />} chevron onPress={() => setShowMore(true)} />}
               </>
             )}
