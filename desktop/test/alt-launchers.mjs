@@ -436,9 +436,15 @@ const openAtlas = async (p) => {
   await p.getByRole("tab", { name: "About", exact: true }).waitFor();
 };
 const channelNeeds = (p) => p.locator('section[aria-labelledby="channel-needs"]');
-/** Main's list of what waits, and one of its rows, opened. */
-const waiting = (p) => p.locator(".messages-wrap > .face-attention");
+/** What waits outside Main, in the panel of the pill under the face, and one of its rows, opened. */
+const waiting = (p) => p.locator(".updates-panel .face-attention");
+const openPill = async (p) => {
+  await expect(p.locator(".messages-wrap > .face-attention"), "nothing over the messages").toHaveCount(0);
+  if (!(await p.locator(".updates-panel").isVisible())) await p.locator(".face-updates").click();
+  await waiting(p).waitFor();
+};
 const openWait = async (p, title) => {
+  await openPill(p);
   const row = waiting(p).locator(".face-wait", { has: p.locator(".face-wait-head strong", { hasText: title }) });
   const head = row.locator(".face-wait-head");
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
@@ -1382,7 +1388,7 @@ try {
         state.chats = withInboxActions(chats, [{ id: "run", chatId: chats[1].id, status: "Working", a2uiSurfaces: surfaces }]);
         await pushState();
       };
-      const list = p.locator(".messages-wrap > .face-attention");
+      const list = waiting(p);
       const band = p.locator(".face-band");
       await p.goto("http://localhost/index.html");
       await goHome(p);
@@ -1394,6 +1400,7 @@ try {
       await deliver(notice, approval);
       await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
       await openBot(p, "Scout");
+      await openPill(p);
       await expect(list.locator(".face-wait")).toHaveCount(1);
       await expect(list.locator('.face-wait[data-group="decision"] .face-wait-head')).toBeVisible();
       await expect(list).toContainText("Review a decision");
@@ -1468,7 +1475,8 @@ try {
       const band = p.locator(".face-band");
       await expect(band).toHaveAccessibleName("Scout, Planner, Needs you");
       await openBot(p, "Scout");
-      const list = p.locator(".messages-wrap > .face-attention");
+      const list = waiting(p);
+      await openPill(p);
       await expect(list.locator(".face-wait")).toHaveCount(3);
       await list.getByRole("button", { name: "Show 1 more", exact: true }).click();
       await expect(list.locator(".face-wait")).toHaveCount(4);

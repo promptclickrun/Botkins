@@ -28,6 +28,7 @@ import { triggerCompaction, useCompactionPill } from "./compactionStore";
 import { randomUUID } from "expo-crypto";
 import { canUseChat, homeBots } from "@/features/home/homeBot";
 import { FaceAttention } from "@/features/face/FaceAttention";
+import { useMainWaiting } from "@/features/face/useFaceAttention";
 import { openFace } from "@/features/face/FaceHome";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import { openPlace } from "@/features/all/open";
@@ -90,7 +91,7 @@ import { ChatFeed, type ChatFeedHandle, type FeedPlace, type ChatFeedProps } fro
 import { FeedLookContext, useFeedLook } from "./feedLook";
 import { useChatLook } from "./useChatLook";
 import { updatesPanel, type UpdatesAnchor, useChatUpdates } from "./Updates";
-import { updatesLabel } from "../../../../desktop/src/shared/chatUpdates";
+import { updatesLabel, waitingHere } from "../../../../desktop/src/shared/chatUpdates";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
@@ -312,15 +313,6 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     />}
     {trigger(() => toggle(true))}
     </>
-  );
-}
-
-/** What waits outside this Main chat, over its messages. It scrolls, so the messages keep more than half of the chat's page (`height`). */
-function MainAttention({ bot, chatId, height, hidden }: { bot: Bot; chatId: string; height: number; /** No room beside the message box. It keeps what was entered in it. */ hidden: boolean }) {
-  return (
-    <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.42, display: hidden ? "none" : "flex" }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingVertical: space.xs }} keyboardShouldPersistTaps="handled">
-      <FaceAttention key={bot.id} bot={bot} mainId={chatId} openBot={openFace} />
-    </ScrollView>
   );
 }
 
@@ -919,6 +911,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   // Updates kept out of the conversation: the pill under the face counts them, and its panel draws
   // their cards with what the chat's own rows have around them.
   const updates = useChatUpdates(chatId, view);
+  // What waits outside this Main is in the pill too, never over the messages.
+  const mainOf = chat?.main && !sheet ? bot?.id : undefined;
+  const waits = useMainWaiting(mainOf, chatId);
   const look = useChatLook(chat?.botId, !!chat?.projectChat);
   const accent = useContext(ChatAccent);
   const access = useWorkAccess();
@@ -1713,10 +1708,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
-  const updatesPill = updates.unseen.length ? {
-    ...updatesLabel(updates.unseen, updates.needsYou), needsYou: updates.needsYou,
+  const needs = waits.needs + waitingHere(updates.waiting, waits.tasks).length;
+  const updatesPill = updates.unseen.length || waits.needs || waits.news ? {
+    ...updatesLabel(updates.unseen, needs, waits.news), needsYou: needs > 0,
     panel: (at: UpdatesAnchor) => updatesPanel(at, {
-      chatId, since: updates.since, jump: (index) => setJumpAt(String(index)),
+      chatId, mainOf, outside: mainOf && bot ? (room, close) => <FaceAttention key={bot.id} bot={bot} mainId={chatId} room={room} openBot={openFace} leave={close} /> : undefined,
+      since: updates.since, jump: (index) => setJumpAt(String(index)),
       // The panel is drawn over the screen, outside the chat: what a card opens closes it first.
       card: (one, close) => <MessageRow item={{ kind: "message", key: "m" + one.index, message: one.message, index: one.index, end: false, latest: false }} chatId={chatId} group={group} bots={bots}
         onSend={(text) => close(() => sendText(text))} onDraft={(text) => close(() => draftText(text))} onOpenChat={(id) => close(() => openChat(id))} actions={messageActions} />,
@@ -1846,7 +1843,6 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           )}
           <RoutineBanner chat={chat} />
           <ChatFindBar chatId={chatId} />
-          {chat.main && !sheet && !viewsOpen && !!bot && <MainAttention bot={bot} chatId={chatId} height={screenHeight} hidden={editing && typingHere} />}
           <View style={{ paddingHorizontal: space.lg }}>
             <LinkBanner />
           </View>

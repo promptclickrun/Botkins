@@ -96,7 +96,10 @@ try {
   await page.reload();
   await page.locator(".face-home").waitFor();
   const band = (name) => page.locator(".face-band", { has: page.locator(".face-name", { hasText: new RegExp("^" + name + "$") }) });
-  const list = page.locator(".messages-wrap > .face-attention");
+  const list = page.locator(".updates-panel .face-attention");
+  // What waits is behind the pill under the face, and never over the messages.
+  const pill = page.locator(".face-updates");
+  const openList = async () => { await pill.click(); await list.waitFor(); };
   const heads = () => list.locator(".face-wait-head strong").allTextContents();
 
   await expect(band("Alfie")).toHaveAttribute("aria-label", "Alfie, Reviewer, Needs you");
@@ -105,7 +108,10 @@ try {
 
   // The band opens Main, which lists what waits in the threads. Listing it reads nothing.
   await band("Alfie").click({ position: { x: 60, y: 60 } });
-  await list.waitFor();
+  await expect(pill).toHaveText("2 need you · 1 update");
+  await expect(page.locator(".face-attention")).toHaveCount(0);
+  await shot("attention-pill");
+  await openList();
   assert.deepEqual(await heads(), ["Publish the ferry post?", "Which cover photo?", "Island sources"]);
   await expect(page.locator(".face-chat article", { hasText: "Nearly there." })).toBeVisible();
   await expect(list.locator(".face-wait-head").first()).toHaveAttribute("aria-expanded", "true");
@@ -120,6 +126,11 @@ try {
   assert.deepEqual(answered.slice(0, 2), ["respond", "publish"]);
   await expect(list.locator(".face-wait-head").first()).toHaveAttribute("aria-expanded", "false");
 
+  // Closed and opened again, the same list is there.
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(pill).toHaveText("1 needs you · 1 update");
+
   // The profile shows the same rest.
   await page.locator(".face-head-avatar").click();
   const profile = page.locator(".work-pane");
@@ -131,6 +142,7 @@ try {
   // Dismiss puts a request aside for today, everywhere at once. Undo and Restore dismissed bring it back.
   const photo = (from) => from.locator(".face-wait-head", { hasText: "Which cover photo?" });
   const putAside = () => list.getByRole("button", { name: "Dismiss Which cover photo? for today" }).click();
+  await openList();
   await putAside();
   await expect(photo(list)).toHaveCount(0);
   await list.getByRole("button", { name: "Undo", exact: true }).click();
@@ -142,13 +154,16 @@ try {
   await goHome(page);
   await expect(band("Alfie")).not.toHaveAttribute("aria-label", /Needs you/);
   await band("Alfie").click({ position: { x: 60, y: 60 } });
+  await openList();
   await expect(restore(list)).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.locator(".face-head-avatar").click();
   await expect(photo(profile)).toHaveCount(0);
   await restore(profile).click();
   await expect(photo(profile)).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(profile).toHaveCount(0);
+  await openList();
   await expect(photo(list)).toHaveCount(1);
   assert.equal((await calls()).length, 1, "putting a request aside answers nothing");
 
@@ -173,6 +188,8 @@ try {
 
   // The other bot's row opens its Main. A narrow window keeps everything inside.
   await list.locator(".face-wait-head", { hasText: "Alfie needs you" }).click();
+  await expect(list).toBeHidden();
+  await openList();
   await expect(list.locator(".face-wait-head").first()).toContainText("Which cover photo?");
   await resize(480, 760);
   const [box, width] = [await list.boundingBox(), await page.evaluate(() => innerWidth)];
