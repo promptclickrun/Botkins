@@ -105,6 +105,7 @@ import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { openChat as openChatRoute } from "./navigate";
+import { threadTitle } from "@/features/face/faceChat";
 import { FaceChatHeader, FaceChatPage, useFaceLead } from "@/features/face/FaceChatHeader";
 import { BotSwipe } from "@/features/face/BotSwipe";
 import { canPickModel, neighbor } from "@/features/face/faceChat";
@@ -1677,7 +1678,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
   const faceHeader = (leading?: ReactNode) => (
-    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={individual && !chat.main ? chat.title : undefined}
+    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
       call={call} inBar={placement.native} menu={{ open: menuOpen, show: setMenuOpen }}

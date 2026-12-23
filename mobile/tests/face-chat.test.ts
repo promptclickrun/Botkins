@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { act, createContext, createElement as el, type ReactNode } from "react";
 import { FACE_BANDS, faceColors, mix } from "../../desktop/src/shared/face";
-import { canPickModel, faceChatColors, GLOW, neighbor } from "../src/features/face/faceChat";
+import { canPickModel, faceChatColors, GLOW, neighbor, threadTitle } from "../src/features/face/faceChat";
 import { turnRelease } from "../src/features/chat/messageSwipe";
 import { contrast, THEMES } from "../src/ui/themes";
 import { screenSwipeOptions } from "../src/ui/edgeSwipe";
@@ -326,4 +326,43 @@ test("with the Touch Bar the header leaves the menu, call and model picker to it
   // Someone who can't change the model has no button for it in the bar: the mark stays.
   await act(async () => screen.root.update(header({ inBar: true, onModel: undefined })));
   assert.equal(tree.findByProps({ testID: "face-model" }).props.accessibilityRole, "image");
+});
+
+test("any chat but a bot's main one shows its title in a pill under the face, once", async t => {
+  const { FaceChatHeader } = load();
+  const did: string[] = [];
+  const long = "Deploy checklist for the next release, with every platform";
+  const header = (about?: string, title?: string) => el(FaceChatHeader, { bot, about, title, options: (_: unknown, face: (open: () => void) => unknown) => face(() => did.push("options")) as never });
+  const screen = await mount(header(undefined));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const pills = () => tree.findAllByProps({ testID: "face-thread" });
+  const label = () => tree.findByProps({ testID: "face-avatar" }).props.accessibilityLabel;
+  const heldPlace = () => tree.findAllByProps({ testID: "face-thread-space" }).length;
+  assert.deepEqual([pills().length, heldPlace()], [0, 0], "the main chat");
+
+  // No title yet: nothing to see, and its place is kept so the conversation doesn't move when it comes.
+  await act(async () => screen.root.update(header("")));
+  assert.deepEqual([pills().length, heldPlace()], [0, 1]);
+  await act(async () => screen.root.update(header("Release notes")));
+  assert.equal(heldPlace(), 0);
+  const pill = () => pills()[0]!;
+  assert.equal(pill().props.accessibilityLabel, "Release notes");
+  assert.equal(pill().findByType("T").props.numberOfLines, 1);
+  assert.equal(pill().findByType("Glass").props.style.borderRadius !== undefined, true);
+  assert.equal(label(), "Glory, profile", "the title is read once, on the pill");
+  await act(async () => pill().props.onPress());
+  assert.deepEqual(did, ["options"]);
+  await act(async () => screen.root.update(header(long)));
+  assert.equal(pill().findByType("T").children.join(""), long, "a rename shows; a long one is cut by the line");
+  // A channel, a group or a project's chat names itself beside the face.
+  await act(async () => screen.root.update(header(undefined, "Fieldnotes")));
+  assert.deepEqual([pills().length, tree.findAllByProps({ testID: "face-title" }).length > 0], [0, true]);
+});
+
+test("which chats have a thread title: every one-bot chat but the main one, however it was opened", () => {
+  assert.equal(threadTitle({ main: true, title: "Main chat" }, true), undefined);
+  assert.equal(threadTitle({ title: " Release notes " }, true), "Release notes", "a side thread, a task's chat, or one a needs-you notification opened");
+  assert.equal(threadTitle({ title: "" }, true), "", "no title yet");
+  assert.equal(threadTitle({ title: "Fieldnotes" }, false), undefined, "a channel");
 });

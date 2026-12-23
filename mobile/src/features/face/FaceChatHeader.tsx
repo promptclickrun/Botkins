@@ -1,7 +1,8 @@
 // The one header of every chat on the phone (Face spec pages 18 and 27): the menu, the bot's live face
 // in the middle, then the call and its model's mark float over the text, and the bot's color washes the
 // page. There is no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or
-// a project's chat shows its Lead and its name. Hold the face, or tap a name, for the chat's options.
+// a project's chat shows its Lead and its name; a chat beside the main one, its title in a small pill
+// under the face. Hold the face, or tap a name, for the chat's options.
 // On a Duo with the Touch Bar, the menu, the call and the model picker are in the bar instead.
 import { LinearGradient } from "expo-linear-gradient";
 import { ListChecks, Menu, Phone, PhoneOff, Sparkles, Users } from "lucide-react-native";
@@ -29,6 +30,9 @@ import { FACE_TOUCH as SIDE, useFaceType } from "./tokens";
 
 /** What a name keeps beside its face before the chat's work takes room in the row. */
 const NAME = 104;
+/** The thread's title under the face, and the gap above it. */
+const PILL = 24;
+const PILL_GAP = 2;
 
 /** Whose face and color a chat has: its bot, a channel's Lead, or a project's coordinator. */
 export function useFaceLead(chatId: string): Bot | undefined {
@@ -92,7 +96,7 @@ export type FaceChatHeaderProps = {
   title?: string;
   /** What a tap on that name does, such as opening the channel's page. The chat's options without it. */
   onTitle?: () => void;
-  /** What else this chat is, for a screen reader: a thread's own title. */
+  /** The title of a bot's chat that isn't its main one, shown under the face. Empty until it has one, which keeps its place. */
   about?: string;
   state?: AvatarState;
   /** The chat is in front with nothing over it: only then does the face move. */
@@ -133,6 +137,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
   const live = useFaceMotion(avatar, active && !open && !docked);
   // A reaction or an outcome is played in full, once. Whatever goes on is one small movement at a time.
   const reacting = !!state && avatarMotion[state] === "once";
+  const thread = about !== undefined && !title;
   const flight = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
   const type = useFaceType();
   const dial = inBar ? undefined : call;
@@ -150,12 +155,12 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
     ];
     const act = (name: string) => name === "options" ? open?.() : turn?.step(name === "next" ? 1 : -1);
     return (
-      <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, follow]}>
+      <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, thread && { alignItems: "center" }, follow]}>
         <BotSwipe style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
           <Tap feel="select" sink={0.94} testID="face-avatar" disabled={!bot} preserveOpacity
             onPress={() => { if (active && bot) openFaceProfile(bot.id); }}
             onLongPress={open}
-            accessibilityLabel={[bot?.name ?? "Bot", title && "Lead of " + title, about, "profile"].filter(Boolean).join(", ")}
+            accessibilityLabel={[bot?.name ?? "Bot", title && "Lead of " + title, "profile"].filter(Boolean).join(", ")}
             accessibilityHint={open ? "Hold for chat options" : undefined}
             accessibilityActions={actions} onAccessibilityAction={({ nativeEvent }) => act(nativeEvent.actionName)}>
             <View ref={avatar} collapsable={false}>
@@ -175,6 +180,15 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
             </Tap>
           )}
         </BotSwipe>
+        {thread && (about ? (
+          <Tap feel="select" sink={0.96} testID="face-thread" onPress={open} disabled={!open} preserveOpacity hitSlop={{ top: PILL_GAP, bottom: 10, left: 8, right: 8 }}
+            accessibilityLabel={about} accessibilityHint={open ? "Opens the chat's options" : undefined}
+            style={{ marginTop: PILL_GAP, maxWidth: "100%" }}>
+            <Glass interactive={!!open} style={{ minHeight: PILL, borderRadius: radius.pill, justifyContent: "center", paddingHorizontal: space.md }}>
+              <T variant="footnote" weight="600" color={colors.ink} numberOfLines={1}>{about}</T>
+            </Glass>
+          </Tap>
+        ) : <View testID="face-thread-space" style={{ height: PILL + PILL_GAP }} />)}
       </Animated.View>
     );
   };
@@ -187,11 +201,12 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
     </Glass>
   );
   // Both sides are as wide as the wider one, so what is in the middle is centered.
-  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs } as const;
+  // With a pill under the face, the buttons stay level with the face.
+  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs, height: thread ? Math.max(size, SIDE) : undefined } as const;
   return (
     <View pointerEvents="box-none"
       onLayout={({ nativeEvent: { layout } }) => { setWidth(Math.floor(layout.width)); onHeight?.(Math.ceil(layout.height)); }}
-      style={{ flexDirection: "row", alignItems: "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
+      style={{ flexDirection: "row", alignItems: thread ? "flex-start" : "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
       <View pointerEvents="box-none" style={side}>
         {(!!leading || !inBar) && (
           <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>
