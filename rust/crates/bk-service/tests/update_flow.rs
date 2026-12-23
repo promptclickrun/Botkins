@@ -376,10 +376,13 @@ fn a_program_starts_through_current_while_it_is_switched() {
     // was started then, and the next try starts: launchd tries again too. (An update restarts its service after the rename.)
     let start = || {
         let run = || std::process::Command::new(current.join("bin/botkins")).output();
-        match run() {
-            Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EINVAL) => run(),
-            started => started,
-        }
+        let first = run();
+        // The system hears it when it starts the script, or the shell does when it opens it: that is status 126.
+        let missed = match &first {
+            Err(error) => error.raw_os_error() == Some(libc::EINVAL),
+            Ok(out) => out.status.code() == Some(126) && String::from_utf8_lossy(&out.stderr).trim_end().ends_with(": Invalid argument"),
+        };
+        if cfg!(target_os = "macos") && missed { run() } else { first }
     };
     for _ in 0..150 {
         let out = start().expect("it starts");

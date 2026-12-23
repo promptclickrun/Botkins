@@ -2,7 +2,12 @@
 //! starts anything outside it, and nothing reaches the network.
 #![cfg(unix)]
 
-use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use bk_base::{Json, Value, json};
 use bk_compute::{
@@ -10,7 +15,7 @@ use bk_compute::{
     runner::Env,
     session::{Execution, Session},
     supervise, supervised_run,
-    system::Sample,
+    system::{self, Sample},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +26,7 @@ fn helper() -> Helper {
 }
 
 fn open(dir: &Path, sample: Sample) -> Arc<Compute> {
+    let _ = tracing::subscriber::set_global_default(Notes);
     Compute::open(dir, Options { sample: Arc::new(move || sample.clone()), helper: helper(), ..Options::default() }).expect("opens")
 }
 
@@ -33,6 +39,78 @@ async fn until(mut check: impl FnMut() -> bool) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("condition did not settle");
+}
+
+/// What the supervisor says of looks at the processes that it could not use, from every test of this file.
+static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Notes;
+
+impl tracing::Subscriber for Notes {
+    fn enabled(&self, about: &tracing::Metadata<'_>) -> bool {
+        about.target().starts_with("bk_compute")
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Text(String);
+        impl tracing::field::Visit for Text {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        let mut text = Text(String::new());
+        event.record(&mut text);
+        NOTES.lock().expect("the notes").push(text.0);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// The computer's processes as the supervisor asks for them, and what of them belongs to `job`.
+async fn look(job: &Value) -> String {
+    let began = std::time::Instant::now();
+    let listed = tokio::time::timeout(Duration::from_secs(20), system::processes(None)).await;
+    let took = began.elapsed();
+    match listed {
+        Err(_) => format!("the process list took more than {took:?}"),
+        Ok(Err(error)) => format!("the process list failed after {took:?}: {error}"),
+        Ok(Ok(rows)) => {
+            let guard = job.whole("group");
+            let ours: Vec<String> = rows
+                .iter()
+                .filter(|row| row.group == guard || Some(row.pid) == guard || Some(row.parent) == guard)
+                .map(|row| row.to_value().to_string())
+                .collect();
+            format!("{} processes after {took:?}, of the group {guard:?}: {ours:?}", rows.len())
+        }
+    }
+}
+
+/// [`until`] for the first job. A failure says what the job and the supervisor said, and how the processes looked.
+async fn until_job(host: &Compute, mut check: impl FnMut(&Value) -> bool) {
+    let mut early = None;
+    for turn in 0..1600 {
+        let job = first_job(host);
+        if check(&job) {
+            return;
+        }
+        // While the command still runs.
+        if turn == 200 {
+            early = Some(format!("{job}\n  {}", look(&job).await));
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let job = first_job(host);
+    let now = look(&job).await;
+    panic!(
+        "the job did not get there.\nafter 5 s: {}\nnow: {job}\n  {now}\nthe supervisor: {:#?}",
+        early.unwrap_or_default(),
+        NOTES.lock().expect("the notes")
+    );
 }
 
 fn first_job(host: &Compute) -> Value {
@@ -66,7 +144,7 @@ async fn a_command_that_hangs_is_stopped_and_nothing_of_it_is_left() {
         async move { supervise(&host, options).await }
     });
     let child = dir.path().join("child");
-    until(|| child.exists() && first_job(&host).whole("descendants").unwrap_or(0) >= 1).await;
+    until_job(&host, |job| child.exists() && job.whole("descendants").unwrap_or(0) >= 1).await;
     let pid: i64 = std::fs::read_to_string(&child).expect("a pid").trim().parse().expect("a number");
     assert!(pid > 1 && alive(pid));
     // The quiet descendant stays charged to the lease until the group is drained.
@@ -186,7 +264,7 @@ async fn a_lost_guard_leaves_a_lease_that_says_so_and_does_not_hang() {
         let host = host.clone();
         async move { supervise(&host, options).await }
     });
-    until(|| first_job(&host).whole("group").is_some() && first_job(&host).whole("descendants").unwrap_or(0) >= 1).await;
+    until_job(&host, |job| job.whole("group").is_some() && job.whole("descendants").unwrap_or(0) >= 1).await;
     let group = first_job(&host).whole("group").expect("a group");
     // SAFETY: the guard is a process of this test's own making.
     unsafe { libc::kill(group as i32, libc::SIGKILL) };
