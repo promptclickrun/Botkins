@@ -2,12 +2,13 @@
 import { router, Stack } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import { CloudOff, RefreshCw, X } from "lucide-react-native";
-import { type ComponentRef, type ReactNode, type RefObject, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { type ComponentRef, type ReactNode, type RefObject, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
+import { ActivityIndicator, RefreshControl, ScrollView, type StyleProp, useWindowDimensions, View, type ViewInstance, type ViewStyle } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { goFaceHome, leaveFacePage } from "@/features/face/navigation";
 import { useShape } from "./useShape";
+import { FaceViewport } from "./faceMotion";
 import { FaceHeader } from "./FaceHeader";
 import { useHeadingFace, WrapRows } from "./List";
 import { useRestarting } from "@/state/appUpdate";
@@ -129,6 +130,10 @@ export function Page({ title, caption, actions, pinned, viewKey, children, desti
   const hasBackdrop = backdrop !== "clean";
   const headerHeight = useContext(HeaderHeightContext) ?? 0;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const holdScroller = useCallback((view: ComponentRef<typeof ScrollView> | null) => {
+    scrollRef.current = view;
+    if (externalScrollRef) externalScrollRef.current = view;
+  }, [externalScrollRef]);
   const previousView = useRef(viewKey);
   useLayoutEffect(() => {
     if (previousView.current !== viewKey) scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -203,32 +208,36 @@ export function Page({ title, caption, actions, pinned, viewKey, children, desti
     <View onAccessibilityEscape={onEscape} style={{ flex: 1, ...(destination ? shape.margins : {}), backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {fixed}
-      <Scroller
-        ref={
-          externalScrollRef || viewKey !== undefined
-            ? (view: ComponentRef<typeof ScrollView> | null) => {
-                scrollRef.current = view;
-                if (externalScrollRef) externalScrollRef.current = view;
-              }
-            : undefined
-        }
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={[padding, contentStyle]}
-        contentInsetAdjustmentBehavior="never"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        showsVerticalScrollIndicator={false}
-        {...(onScroll && { onScroll, scrollEventThrottle: 200, onMomentumScrollEnd: onScroll })}
-        {...(onViewportChange && {
-          onScrollEndDrag: onViewportChange,
-          onMomentumScrollEnd: () => { onScroll?.(); onViewportChange(); },
-          onContentSizeChange: onViewportChange,
-        })}
-        {...(keyboard && { bottomOffset: 24 })}
-        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.muted} /> : undefined}
-      >
-        {body}
-      </Scroller>
+      {/* What animates inside rests once it is scrolled away (faceMotion.tsx). */}
+      <FaceViewport frame={scrollRef as unknown as RefObject<ViewInstance | null>}>{(seen) => {
+        const moved = () => {
+          onViewportChange?.();
+          seen.onScroll();
+        };
+        return (
+          <Scroller
+            ref={holdScroller}
+            style={{ flex: 1, backgroundColor: "transparent" }}
+            contentContainerStyle={[padding, contentStyle]}
+            contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            showsVerticalScrollIndicator={false}
+            {...(onScroll && { onScroll, scrollEventThrottle: 200 })}
+            onScrollEndDrag={moved}
+            onMomentumScrollEnd={() => {
+              onScroll?.();
+              moved();
+            }}
+            onContentSizeChange={moved}
+            onLayout={seen.onLayout}
+            {...(keyboard && { bottomOffset: 24 })}
+            refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.muted} /> : undefined}
+          >
+            {body}
+          </Scroller>
+        );
+      }}</FaceViewport>
       {footer}
     </View>
   );
@@ -265,6 +274,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
   const hasBackdrop = backdrop !== "clean";
   const button = control.sheetButton;
   const insets = useSafeAreaInsets();
+  const scroller = useRef<ViewInstance>(null);
   const close = onClose ?? page ?? leaveFacePage;
   // The native sheet lays out its direct children itself, so these views must not be flattened away.
   const closeIcon = <X size={18} color={colors.ink2} strokeWidth={2.4} />;
@@ -313,10 +323,13 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
       {header}
       {stacked && !scroll && <T variant="title3" numberOfLines={1} style={[{ paddingHorizontal: space.xl, paddingBottom: space.sm }, face]} accessibilityRole="header">{title}</T>}
       {scroll ? (
-        <KeyboardAwareScrollView style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}>
-          {stacked && <T variant="title3" style={face} accessibilityRole="header">{title}</T>}
-          {children}
-        </KeyboardAwareScrollView>
+        <FaceViewport frame={scroller}>{(seen) => (
+          <KeyboardAwareScrollView ref={scroller as never} style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}
+            onScrollEndDrag={seen.onScroll} onMomentumScrollEnd={seen.onScroll} onContentSizeChange={seen.onContentSizeChange} onLayout={seen.onLayout}>
+            {stacked && <T variant="title3" style={face} accessibilityRole="header">{title}</T>}
+            {children}
+          </KeyboardAwareScrollView>
+        )}</FaceViewport>
       ) : (
         <View style={[{ flex: 1 }, padding, contentStyle]}>{children}</View>
       )}

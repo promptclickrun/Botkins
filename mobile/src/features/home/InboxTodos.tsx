@@ -1,7 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { CheckCircle2, Circle, LockKeyhole, Plus, Users, ListChecks } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Modal, StyleSheet, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
 import { useHostView } from "@/features/settings/useFleet";
 import type { InboxTodo, InboxTodoRequest, InboxTodoView } from "@/link/types";
@@ -10,6 +10,7 @@ import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { useAppActive } from "@/state/useAppActive";
 import { Button, Field, IconButton, Segmented, Sheet, space, T, Tap, useOnShow, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   ACCESS_LINES, TITLE_MAX, accessOf, assignWords, completeRequest, createLatest, draftOf, previewItems,
   removedSharing, saveRequest, todoError, todoGate, type Access, type Reminder, type TodoDraft, type TodoGate,

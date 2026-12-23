@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { schemeMeta } from "../link-host/frame-look.mjs";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
@@ -336,4 +337,48 @@ test("panel SQLite bridge messages parse safely and shared relay frames expose n
   // Relay shared space frame script must never expose live database bridge methods.
   const relayFrame = readFileSync(new URL("../relay/src/space-frame.js.txt", import.meta.url), "utf8");
   assert.doesNotMatch(relayFrame, /\bdbQuery\b|\bdbExec\b|\.db\b|spaces\.db/);
+});
+
+test("a hidden view rests its animations, frames and silent video, keeps its sound, and carries on when shown", () => {
+  const page = framePage("<p>x</p>", null, theme);
+  const bridge = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)][1]![1]!;
+  const queued = new Map<number, (time: number) => void>();
+  let handle = 0;
+  const styles: string[] = [];
+  const video = (muted: boolean) => ({ muted, volume: 1, paused: false, tagName: "VIDEO", pause() { this.paused = true; }, play() { this.paused = false; return Promise.resolve(); } });
+  const silent = video(true), heard = video(false);
+  const animation = { playState: "running", pause() { this.playState = "paused"; }, play() { this.playState = "running"; } };
+  const head = { appendChild: (style: { textContent: string; remove?: () => void }) => { styles.push(style.textContent); style.remove = () => void styles.pop(); } };
+  const window: Record<string, any> = {
+    ReactNativeWebView: { postMessage() {} },
+    requestAnimationFrame: (fn: (time: number) => void) => { queued.set(++handle, fn); return handle; },
+    cancelAnimationFrame: (id: number) => void queued.delete(id),
+  };
+  const document = {
+    documentElement: { dataset: {}, style: { setProperty() {} } }, head,
+    createElement: () => ({ textContent: "" }),
+    querySelectorAll: (name: string) => (name === "video" ? [silent, heard] : []),
+    getAnimations: () => [animation],
+  };
+  runInNewContext(bridge, { window, document, addEventListener() {}, Promise });
+  const tell = (shown: boolean) => runInNewContext(frameScript({ type: "shown", shown }), { window });
+  const ran: string[] = [];
+  const draw = () => { for (const [id, fn] of [...queued]) { queued.delete(id); fn(1); } };
+  window.requestAnimationFrame(() => ran.push("asked before"));
+  tell(false);
+  window.requestAnimationFrame(() => ran.push("asked while hidden"));
+  window.cancelAnimationFrame(window.requestAnimationFrame(() => ran.push("cancelled")));
+  draw();
+  assert.deepEqual(ran, []);
+  assert.deepEqual(styles, ["*,*::before,*::after{animation-play-state:paused!important}"]);
+  assert.deepEqual([silent.paused, heard.paused, animation.playState], [true, false, "paused"]);
+  tell(false);
+  tell(true);
+  draw();
+  assert.deepEqual(ran, ["asked before", "asked while hidden"]);
+  assert.deepEqual(styles, []);
+  assert.deepEqual([silent.paused, heard.paused, animation.playState], [false, false, "running"]);
+  window.cancelAnimationFrame(window.requestAnimationFrame(() => ran.push("cancelled later")));
+  draw();
+  assert.equal(ran.length, 2);
 });

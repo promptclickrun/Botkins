@@ -5,7 +5,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Check, Ellipsis, KeyRound, Trash2 } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, Modal, Platform, View } from "react-native";
+import { Alert, Platform, View } from "react-native";
 import type {
   ChannelBindOptions,
   ChannelDmPolicy,
@@ -34,6 +34,7 @@ import {
   T,
   useTheme,
 } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import {
   CHANNEL_KIND_SPECS,
   channelStatusMeta,

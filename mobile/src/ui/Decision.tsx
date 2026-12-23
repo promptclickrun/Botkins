@@ -1,10 +1,11 @@
 import { BlurTargetView, BlurView } from "expo-blur";
 import { ChevronRight, CircleAlert, X } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
-import { AccessibilityInfo, I18nManager, Keyboard, KeyboardAvoidingView, type LayoutChangeEvent, Modal, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
+import { AccessibilityInfo, I18nManager, Keyboard, KeyboardAvoidingView, type LayoutChangeEvent, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WindowRegion } from "./windowRegion";
 import { useReduceTransparency } from "./Glass";
+import { Modal } from "./Modal";
 import { Tap } from "./Tap";
 import { T } from "./Text";
 import { radius, space, useTheme } from "./theme";

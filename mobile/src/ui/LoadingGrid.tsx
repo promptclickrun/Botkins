@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Animated, Easing, Image, useAnimatedValue, View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Easing, Image, useAnimatedValue, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { useFaceMotion } from "./faceMotion";
 import { useTheme } from "./theme";
-import { useLoopLedger, useMotion } from "./useMotion";
+import { useLoopLedger } from "./useMotion";
 
 export const LOADING_GRID_DELAY_MS = 120;
 
@@ -18,7 +19,8 @@ export function LoadingGrid({ delay = LOADING_GRID_DELAY_MS, cellSize = 15, gap 
   size = 3 * cellSize + 2 * gap, label = "Loading", style }: LoadingGridProps) {
   const [shown, setShown] = useState(delay <= 0);
   const { dark } = useTheme();
-  const moving = useMotion(shown);
+  const frame = useRef<ViewInstance>(null);
+  const moving = useFaceMotion(frame, shown);
   useLoopLedger("LoadingGrid", moving);
   const clock = useAnimatedValue(0, { useNativeDriver: true });
   useEffect(() => {
@@ -45,7 +47,7 @@ export function LoadingGrid({ delay = LOADING_GRID_DELAY_MS, cellSize = 15, gap 
   const d = size * .9;
   const dot = Math.max(3, size * .04);
   return (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel={label} accessibilityLiveRegion="polite" style={style}>
+    <View ref={frame} collapsable={false} accessible accessibilityRole="progressbar" accessibilityLabel={label} accessibilityLiveRegion="polite" style={style}>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
         <View style={{ width: d, height: d, borderRadius: d / 2, overflow: "hidden" }}>
           <Image source={dark ? require("../../assets/cove/beacon-night.jpg") : require("../../assets/cove/beacon-day.jpg")} fadeDuration={0} style={{ width: d, height: d }} />

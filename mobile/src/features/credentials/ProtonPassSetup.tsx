@@ -1,10 +1,11 @@
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Modal, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import { PROTON_DISCONNECT, PROTON_GUIDE, protonAction, protonConsent, protonDate, sendProtonPassword, useProtonSetup, type ProtonCalls } from "@/link/proton-pass";
 import type { PasswordManagerStatus } from "@/link/types";
 import { api } from "@/state/link";
 import { Button, Group, Row, Sheet, T, radius, space, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 
 export const protonCalls: ProtonCalls = {
   plan: () => api["link.credentials.protonPassInstallPlan"](),

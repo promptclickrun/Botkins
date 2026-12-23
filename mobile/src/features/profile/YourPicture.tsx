@@ -4,7 +4,7 @@
 // (avatarImage.ts), so the computer is sent at most 96 KB.
 import { Camera, ImageIcon, Trash2 } from "lucide-react-native";
 import { useState } from "react";
-import { Alert, Linking, Modal, Pressable, View } from "react-native";
+import { Alert, Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { manipulatorModule } from "@/device/native";
 import { OWNER, myself } from "@/features/chat/people";
@@ -17,6 +17,7 @@ import { usePrefs } from "@/state/prefs";
 import { useProfile } from "@/state/profile";
 import { showToast, useApp } from "@/state/store";
 import { Glass, Group, IconTile, Label, radius, Row, space, T, tint, useTheme } from "@/ui";
+import { Modal } from "@/ui/Modal";
 import { AvatarError, type Manipulator, makeAvatar } from "./avatarImage";
 import { requestRemovePhoto } from "./profileLogic";
 
