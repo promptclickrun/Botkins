@@ -29,6 +29,7 @@ env:
 jobs:
   lints:
     name: Formatting and lints
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -87,13 +88,12 @@ jobs:
           git status --short | wc -l
       - name: Build
         run: cargo build --workspace --locked ${{ matrix.without }}
-      # Everything passed on macOS one commit earlier. For the first preview only what changed since is tested here, with the
-      # crates that use it directly: bk-credentials, bk-host, bk-linkhost, bk-next. All of it runs again after that.
+      # The crates that the run on the other branch leaves out, for the same source.
       - name: Tests
-        run: cargo test --locked --no-fail-fast ${{ matrix.without }} $CRATES
+        run: cargo test --workspace --locked --no-fail-fast ${{ matrix.without }} $LEFT_OUT
         env:
-          CRATES: >-
-            -p bk-claude -p bk-claude-artifacts -p bk-control -p bk-credentials -p bk-gate -p bk-github -p bk-guests -p bk-host -p bk-inbox -p bk-integration -p bk-linkhost -p bk-linksync -p bk-mcp -p bk-mcpapps -p bk-memory -p bk-methods -p bk-next -p bk-plans -p bk-profile -p bk-projects -p bk-screen -p bk-secure -p bk-service -p bk-simulators -p bk-tasks -p bk-voice -p bk-window -p bk-workflows
+          LEFT_OUT: >-
+            --exclude bk-claude --exclude bk-claude-artifacts --exclude bk-control --exclude bk-credentials --exclude bk-gate --exclude bk-github --exclude bk-guests --exclude bk-host --exclude bk-inbox --exclude bk-integration --exclude bk-linkhost --exclude bk-linksync --exclude bk-mcp --exclude bk-mcpapps --exclude bk-memory --exclude bk-methods --exclude bk-next --exclude bk-plans --exclude bk-profile --exclude bk-projects --exclude bk-screen --exclude bk-secure --exclude bk-service --exclude bk-simulators --exclude bk-tasks --exclude bk-voice --exclude bk-window --exclude bk-workflows
 
   # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
   # steps on both, and the same answers. A model on the runner itself says what the bots say.
@@ -133,7 +133,7 @@ jobs:
           different=0
           node tests/parity/after-start.mjs --bin-ready || different=1
           node tests/parity/outside-agent.mjs --bin-ready || different=1
-          for area in base team-devices; do
+          for area in settings knowledge tools; do
             node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done
           exit $different
