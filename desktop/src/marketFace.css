@@ -23,6 +23,7 @@
 .market-face .addon-more { padding: 2px 16px 16px 64px; }
 .market-face .addon-more dl { display: grid; gap: 8px; margin: 0 0 14px; }
 .market-face .addon-more dl > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
+.market-face .addon-more dl > .addon-who-row { display: none; }
 .market-face .addon-more dt { color: var(--muted); }
 .market-face .addon-more dd { margin: 0; overflow-wrap: anywhere; }
 .market-face .addon-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -63,6 +64,7 @@
 .market-page.market-face .market-added .set-card .addon-icon { background: var(--sunken); }
 @media (max-width: 640px) {
   .market-face .addon-who { display: none; }
+  .market-face .addon-more dl > .addon-who-row { display: grid; }
   .market-face .addon-line > .set-button { margin: 0 0 12px 64px; }
   .market-face .addon-more { padding-left: 16px; }
 }

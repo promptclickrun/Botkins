@@ -474,6 +474,7 @@ export default function Wiki({
       <NewPageDialog
         folders={tree.folders}
         folder={folder}
+        templated={(where) => !!where && !!templateOf(tree, where.split("/")[0])}
         close={() => setDialog(null)}
         created={async (path) => {
           setDialog(null);
@@ -654,7 +655,7 @@ export default function Wiki({
         open={openPage}
         openSection={(folder) => void go({ kind: "section", folder })}
         newPage={(folder) => newPage(folder ?? "")}
-        exportWiki={() => exportFrom()}
+        options={(e) => menu.show(e, "Wiki options", [{ label: "Export…", icon: FileDown, run: () => exportFrom() }])}
         addSuggested={addSuggested}
         startChat={startChat}
       />
@@ -735,7 +736,7 @@ export default function Wiki({
         {page.template && !edit && (
           <p className="wiki-banner">
             <LayoutTemplate size={15} aria-hidden="true" />
-            New pages in {humanize(sectionOf(page.path))} start from this outline. Lines in italics are prompts to replace.
+            New pages in {humanize(sectionOf(page.path))} start from this template. Lines in italics are prompts to replace.
           </p>
         )}
         {edit?.conflict ? (
@@ -780,11 +781,7 @@ export default function Wiki({
               {!page.generated && (
                 <p className="wiki-meta">
                   <span className="wiki-updated">Updated {when(page.updatedAt)}</span>
-                  {page.template ? (
-                    <span>Template for {humanize(section)}</span>
-                  ) : (
-                    section && <span>{humanize(section)}</span>
-                  )}
+                  {page.template && <span>Template for {humanize(section)}</span>}
                 </p>
               )}
               <RichText text={body} link={link} />
@@ -1001,16 +998,6 @@ function WikiNav({
         {item("Home", <House size={15} />, view.kind === "home" && !query, () => go({ kind: "home" }))}
         <div className="wiki-nav-label">
           <span id="wiki-sections-label">Sections</span>
-          <button
-            type="button"
-            className="icon-btn wiki-icon-button small"
-            aria-label="New section"
-            title="New section"
-            onClick={newSection}
-            disabled={!tree}
-          >
-            <FolderPlus size={14} />
-          </button>
         </div>
         {tree ? (
           <ul className="wiki-nav-list" aria-labelledby="wiki-sections-label">
@@ -1086,7 +1073,7 @@ function Home({
   open,
   openSection,
   newPage,
-  exportWiki,
+  options,
   addSuggested,
   startChat,
 }: {
@@ -1095,7 +1082,7 @@ function Home({
   open: (path: string) => void;
   openSection: (folder: string) => void;
   newPage: (folder?: string) => void;
-  exportWiki: () => void;
+  options: (e: React.MouseEvent<HTMLElement>) => void;
   addSuggested: () => Promise<void>;
   startChat: (text: string) => void;
 }) {
@@ -1116,16 +1103,14 @@ function Home({
       <div className="page-head wiki-home-head">
         <div className="page-heading">
           <h1 className="page-title">Wiki</h1>
-          <p className="page-sub">What your team knows, kept current by you and your bots.</p>
         </div>
         <span className="page-actions wiki-home-actions">
-          <button type="button" className="btn" onClick={exportWiki}>
-            <FileDown size={15} />
-            Export…
-          </button>
           <button type="button" className="btn primary" onClick={() => newPage("")}>
             <Plus size={15} />
             New page
+          </button>
+          <button type="button" className="icon-btn menu-button" aria-label="Wiki options" aria-haspopup="menu" onClick={options}>
+            <Ellipsis size={17} />
           </button>
         </span>
       </div>
@@ -1495,17 +1480,18 @@ function Related({
   openProject: (id: string) => void;
 }) {
   const info = (path: string) => tree.pages.find((p) => p.path === path);
-  // Each row's button holds only the page's title (what it is called); its section shows beside it.
-  const list = (title: string, paths: string[], empty: string) => {
+  const here = humanize(sectionOf(page.path) || "Wiki");
+  // Each row's button holds only the page's title (what it is called); a section other than this page's shows beside it.
+  const list = (title: string, paths: string[]) => {
     const items = paths
       .map(info)
       .filter((p): p is WikiPageInfo => !!p)
       .map((p) => ({ page: p, section: p.path === GUIDE ? "Guide" : humanize(sectionOf(p.path) || "Wiki") }))
       .sort((a, b) => a.section.localeCompare(b.section) || byTitle(a.page, b.page));
+    if (!items.length) return null;
     return (
       <section className="page-section wiki-related-block" aria-label={title}>
         <h3 className="group-label">{title}</h3>
-        {items.length ? (
           <ul className="group">
             {items.map(({ page: p, section }) => (
               <li key={p.path} className="group-row wiki-related-row">
@@ -1521,22 +1507,20 @@ function Related({
                     {p.title}
                   </button>
                 </span>
-                <span className="row-value wiki-related-section">{section}</span>
+                {section !== here && <span className="row-value wiki-related-section">{section}</span>}
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="group-foot">{empty}</p>
-        )}
       </section>
     );
   };
-  if (page.template) return <aside className="wiki-related" aria-label="Related" />;
+  // A template relates to nothing, and a page with no links needs no empty column.
+  if (page.template || (!page.record && !page.missing.length && ![...page.backlinks, ...page.links].some(info))) return null;
   return (
     <aside className="wiki-related" aria-label="Related">
       {page.record && (
-        <section className="page-section wiki-related-block" aria-label="Record">
-          <h3 className="group-label">Project record</h3>
+        <section className="page-section wiki-related-block" aria-label="Channel">
+          <h3 className="group-label">Channel</h3>
           <div className="group">
             <button type="button" className="group-row wiki-record" onClick={() => openProject(page.record!.id)}>
               <span className="icon-tile clay" aria-hidden="true">
@@ -1550,8 +1534,8 @@ function Related({
           </div>
         </section>
       )}
-      {list("Linked from", page.backlinks, "No other pages link here yet.")}
-      {list("Links to", page.links, "This page doesn't link to other pages.")}
+      {list("Linked from", page.backlinks)}
+      {list("Links to", page.links)}
       {page.missing.length > 0 && (
         <section className="page-section wiki-related-block" aria-label="Not created yet">
           <h3 className="group-label">Not created yet</h3>

@@ -551,10 +551,6 @@
   min-height: 34px;
   border-radius: 99px;
 }
-.flow-steps .wf-state-pill.active {
-  color: var(--ink);
-  background: var(--flow-fill);
-}
 .flow-steps .wf-canvas-shell,
 .flow-steps .wf-steps-shell {
   background-color: var(--flow-fill);

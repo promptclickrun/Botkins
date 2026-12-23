@@ -51,6 +51,7 @@ import {
   WORKFLOW_GITHUB_ACTION_OPTIONS,
   workflowStepStatusLabel,
 } from "./shared/workflowGithub";
+import { stepKindLabel, triggerMeta } from "./WorkflowStepsList";
 import { estimateNodeHeight, workflowCredentialBadgeText, WORKFLOW_NODE_W } from "./workflowGraph";
 
 const NODE_W = WORKFLOW_NODE_W;
@@ -78,30 +79,8 @@ interface Props {
   ) => void;
   onDeleteNode: (nodeId: string) => void;
   onAutoLayout: (measuredHeights?: Record<string, number>) => void;
-  onResume: () => void;
-}
-
-function triggerMeta(kind?: WorkflowTriggerKind) {
-  switch (kind) {
-    case "task":
-      return { label: "Task Board", icon: ClipboardCheck };
-    case "schedule":
-      return { label: "Schedule", icon: CalendarClock };
-    case "manual":
-      return { label: "Manual", icon: Hand };
-    case "routine":
-      return { label: "Routine", icon: Clock };
-    case "chat":
-      return { label: "Chat message", icon: MessageSquare };
-    case "webhook":
-      return { label: "Webhook", icon: Globe };
-    case "github":
-      return { label: "GitHub", icon: GitPullRequest };
-    case "channel":
-      return { label: "Channel", icon: MessageSquare };
-    default:
-      return { label: "Trigger", icon: Zap };
-  }
+  /** Left out for someone who may not turn it on. */
+  onResume?: () => void;
 }
 
 function nodePorts(node: WorkflowNode): Array<{ branch: string; label: string; yOffset: number; tone?: string }> {
@@ -220,7 +199,7 @@ function nodePreview(node: WorkflowNode, bots: Bot[], analysis?: NodeFieldAnalys
           <div className="wf-node-meta-lines">
             {credBadge && (
               <span className="wf-pill wf-pill-cred" title={credTitle}>
-                🔑 {credBadge}
+                <KeyRound size={11} aria-hidden="true" /> {credBadge}
               </span>
             )}
             {quiet && (
@@ -466,13 +445,25 @@ export function WorkflowCanvas({
   return (
     <div className="wf-canvas-shell">
       {/* Add-step palette */}
-      <div className="wf-palette" role="toolbar" aria-label="Add workflow step">
+      <div className="wf-palette" role="toolbar" aria-label="Add a step">
         <span className="wf-palette-label">Add step</span>
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("trigger", "task")} title="Add trigger node">
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("trigger", "task")} title="Add a trigger">
           <Zap size={13} /> Trigger
         </button>
         <button type="button" className="wf-palette-btn" onClick={() => onAddNode("agent")} title="Hand off to a Botkins bot">
-          <BotIcon size={13} /> Agent
+          <BotIcon size={13} /> Ask a bot
+        </button>
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("output")} title="Post to chat, Feed, Ideas, Goals, or Notification">
+          <Send size={13} /> Send a result
+        </button>
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("condition")} title="Branch on fields without a model">
+          <GitBranch size={13} /> Check a condition
+        </button>
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("approval")} title="Pause until you approve or reject">
+          <ShieldCheck size={13} /> Wait for approval
+        </button>
+        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("model")} title="Extract fields with a model">
+          <Sparkles size={13} /> Ask a model
         </button>
         {isOwner && (
           <button
@@ -484,18 +475,6 @@ export function WorkflowCanvas({
             <KeyRound size={13} /> Use Credentials
           </button>
         )}
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("model")} title="Extract fields with a model">
-          <Sparkles size={13} /> Model
-        </button>
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("condition")} title="Branch on fields without a model">
-          <GitBranch size={13} /> Condition
-        </button>
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("approval")} title="Pause until you approve or reject">
-          <ShieldCheck size={13} /> Approval
-        </button>
-        <button type="button" className="wf-palette-btn" onClick={() => onAddNode("output")} title="Post to chat, Feed, Ideas, Goals, or Notification">
-          <Send size={13} /> Output
-        </button>
       </div>
 
       {/* Paused banner */}
@@ -503,11 +482,11 @@ export function WorkflowCanvas({
         <div className="wf-paused-banner" role="status">
           <PauseCircle size={15} />
           <span>
-            <strong>Paused.</strong> Events and schedules won't run it. Manual runs still work.
+            <strong>Paused.</strong> Only Run now works.
           </span>
-          <button type="button" className="wf-banner-btn" onClick={onResume}>
+          {onResume && <button type="button" className="wf-banner-btn" onClick={onResume}>
             <Play size={12} /> Resume
-          </button>
+          </button>}
         </div>
       )}
 
@@ -658,7 +637,7 @@ export function WorkflowCanvas({
                     {node.kind === "condition" && <GitBranch size={12} />}
                     {node.kind === "approval" && <ShieldCheck size={12} />}
                     {node.kind === "output" && (node.config?.destination === "notification" ? <Bell size={12} /> : <Send size={12} />)}
-                    <span>{node.kind === "trigger" ? TrigMeta.label : node.kind}</span>
+                    <span>{stepKindLabel(node)}</span>
                   </span>
 
                   <div className="wf-node-head-right">
@@ -674,8 +653,8 @@ export function WorkflowCanvas({
                       <button
                         type="button"
                         className="wf-node-del"
-                        title="Delete step"
-                        aria-label={`Delete ${node.label}`}
+                        title={"Remove " + node.label}
+                        aria-label={`Remove ${node.label}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteNode(node.id);

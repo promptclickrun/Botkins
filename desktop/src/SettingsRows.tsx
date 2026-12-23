@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
 import { ChevronRight } from "lucide-react";
@@ -170,9 +170,10 @@ export function SwitchRow({
  * The settings few people change, one step away at the end of a page. Closed each time the page opens.
  * A page has one at most. Search opens it when it holds the setting that was looked for (`showControl`).
  */
-export function More({ label = "More", value, children }: { label?: string; /** What the folded setting is now. */ value?: string; children: ReactNode }) {
+export function More({ label = "More", value, open, children }: { label?: string; /** What the folded setting is now. */ value?: string; /** Starts open, for when something in it is already set. */ open?: boolean; children: ReactNode }) {
+  const [start] = useState(!!open);
   return (
-    <details className="set-more">
+    <details className="set-more" open={start}>
       <summary><span>{label}</span>{value && <small>{value}</small>}<ChevronRight size={16} aria-hidden="true" /></summary>
       <div className="set-more-body">{children}</div>
     </details>

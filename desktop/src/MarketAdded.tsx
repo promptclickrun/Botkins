@@ -149,8 +149,8 @@ export default function MarketAdded({ state, plugins, pluginActions, refreshed, 
       {!shut && <div className="addon-more">
         <dl>
           <div><dt>Adds</dt><dd>{item.adds}</dd></div>
-          <div><dt>For</dt><dd>{item.who}</dd></div>
-          <div><dt>Now</dt><dd>{item.state}</dd></div>
+          {/* A narrow window has no room for it on the row. */}
+          <div className="addon-who-row"><dt>For</dt><dd>{item.who}</dd></div>
         </dl>
         <div className="addon-actions">
           {item.on !== undefined && can.manage && <label className="addon-switch"><Switch checked={item.on} disabled={busy === item.key} aria-label={item.name} onCheckedChange={(on) => toggle(item, on)} />{item.on ? "On" : "Off"}</label>}
@@ -173,7 +173,7 @@ export default function MarketAdded({ state, plugins, pluginActions, refreshed, 
       {kinds.map((entry) => <button type="button" key={entry.id} className={kind === entry.id ? "selected" : ""} aria-pressed={kind === entry.id} onClick={() => setKind(entry.id)}>{entry.label}</button>)}
     </div>}
     {!!waiting.length && <Group title="Needs you">{waiting.map(row)}</Group>}
-    {!!rest.length && <Group title="Added">{rest.map(row)}</Group>}
+    {!!rest.length && <Group title={waiting.length ? "Added" : undefined}>{rest.map(row)}</Group>}
     {!shown.length && <Group><div className="int-empty"><strong>Nothing added yet</strong><p>Bots, apps, plugins and flows you add are listed here.</p><button type="button" className="set-button primary" onClick={browse}>Browse the Marketplace</button></div></Group>}
     {dialogs.node}
     {choosing && <ChooseBots item={choosing} state={state} plugin={choosing.kind === "plugin" ? plugin(choosing) : undefined} close={() => setChoosing(undefined)} save={(scope) => void give(choosing, scope)} />}

@@ -56,7 +56,7 @@ import { PluginContentsView } from "./PluginRuns";
 import { PLUGIN_STARTS, decisionText, heldBack, linkedError, onOffLabel, readTold, sentToLines, startQuestion, switchedOffNotice, writeTold, type Step, type Where } from "./pluginStarts";
 import MarketAdded, { addedAllowed, type PluginActions } from "./MarketAdded";
 import MarketFlows from "./MarketFlows";
-import FacePage, { FaceAction } from "./face/FacePage";
+import FacePage from "./face/FacePage";
 import { addonsOf, needsPerson } from "./shared/addons";
 import "./plugins.css";
 import "./marketFace.css";
@@ -396,7 +396,7 @@ export default function PluginsSettings({ state, bots, open, createBot, openHook
     {installOpen && preview && <PluginConfigSheet key={preview.id + ":install"} title="Install plugin" fields={preview.config} bots={bots} submit={(values, selectedBots) => void install({ config: values, bots: selectedBots })} close={() => setInstallOpen(false)} busy={busy} />}
     {configPlugin && <PluginConfigSheet key={configPlugin.id + ":configure"} title={"Settings · " + configPlugin.name} fields={configPlugin.config} bots={[]} submit={(values) => void configure(configPlugin.id, values)} close={() => setConfigPlugin(undefined)} busy={busy} existing />}
   </div>;
-  return page ? <FacePage title="Marketplace" actions={<FaceAction aria-label="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refreshMarket()}><RefreshCw size={16} aria-hidden="true" className={refreshing ? "spin" : undefined} />Refresh</FaceAction>}>{body}</FacePage> : body;
+  return page ? <FacePage title="Marketplace" actions={<button type="button" className="face-round" aria-label="Refresh" title="Refresh" aria-busy={refreshing} disabled={refreshing} onClick={() => void refreshMarket()}><RefreshCw size={18} aria-hidden="true" className={refreshing ? "spin" : undefined} /></button>}>{body}</FacePage> : body;
 }
 
 function MarketMoreMenu({ items, active, onSelect }: { items: MarketCategoryTab[]; active: View; onSelect: (view: View) => void }) {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAsk } from "./Pages";
 import { ProjectArtifacts } from "./ProjectExtras";
-import { Group, Row, errorText } from "./SettingsRows";
+import { Group, More, Row, errorText } from "./SettingsRows";
 import { WorkBar, type WorkNav } from "./WorkBar";
 import { taskOwner } from "./shared/botSpace";
 import { teamCan } from "./teamAccess";
@@ -33,17 +33,17 @@ export function TeamWork({ state, work, tab, openChat, projectId, bot }: Props) 
   const allowed = tab === "Projects" || teamCan(state, "tasks");
   return (
     <div className="page work-page team-settings">
-      <WorkBar lede={tab === "Tasks" ? "Proposed tasks wait in Later until the owner starts them." : "Channels shared with your role."} />
+      <WorkBar lede={projects.length === 1 ? "From " + project.name + ", shared with your role." : tab === "Tasks" ? "Tasks shared with your role." : "Channels shared with your role."} />
       {allowed && project ? (
         <>
-          <Group title="Shared channels">
-            <Row label="Channel">{(id) => (
+          {(projects.length > 1 || project.description) && <Group>
+            {projects.length > 1 && <Row label="Channel">{(id) => (
               <select id={id} value={project.id} onChange={(event) => pick(event.target.value)}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-            )}</Row>
+            )}</Row>}
             {project.description && <div className="set-row">{project.description}</div>}
-          </Group>
+          </Group>}
           <SharedProject key={project.id} state={state} project={project} tab={tab} openChat={openChat} bot={bot} />
         </>
       ) : <p className="muted">No {tab.toLowerCase()} shared with your role.</p>}
@@ -101,21 +101,6 @@ function SharedProject({ state, project, tab, openChat, bot }: Omit<Props, "work
         </>
       ) : (
         <>
-          {teamCan(state, "tasks", "create") && (
-            <Group title="Propose a task">
-              <Row label="Task">{(id) => <input id={id} value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} />}</Row>
-              <Row label="Bot">{(id) => (
-                <select id={id} value={botId} onChange={(event) => setBot(event.target.value)}>
-                  <option value="">Unassigned</option>
-                  {state.bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-                </select>
-              )}</Row>
-              <div className="set-actions"><button className="set-button primary" disabled={busy || !title.trim()} onClick={() => void run(async () => {
-                await api.saveTask({ projectId: project.id, title: title.trim(), botId: botId || null, status: "later" });
-                setTitle("");
-              })}>Propose task</button></div>
-            </Group>
-          )}
           <Group title="Tasks">
             {!tasks.length && <div className="set-row muted">No tasks yet.</div>}
             {tasks.map((task) => (
@@ -123,7 +108,7 @@ function SharedProject({ state, project, tab, openChat, bot }: Omit<Props, "work
                 <div className="set-label">
                   <strong>{task.title}</strong>
                   {task.proposedBy && <small>Proposed by {task.proposedBy}</small>}
-                  <small>{state.bots.find((bot) => bot.id === task.botId)?.name ?? "Unassigned"} · {task.status}</small>
+                  <small>{state.bots.find((bot) => bot.id === task.botId)?.name ?? "Unassigned"} · {task.status[0].toUpperCase() + task.status.slice(1)}</small>
                   {task.body && <p>{task.body}</p>}
                   {task.result && <p>{task.result}</p>}
                   {task.chatId && <button className="set-link" onClick={() => openChat(task.chatId!)}>Open chat</button>}
@@ -140,6 +125,21 @@ function SharedProject({ state, project, tab, openChat, bot }: Omit<Props, "work
               </div>
             ))}
           </Group>
+          {teamCan(state, "tasks", "create") && (
+            <More label="Propose a task"><Group footer="Proposed tasks wait in Later until the owner starts them.">
+              <Row label="Task">{(id) => <input id={id} value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} />}</Row>
+              <Row label="Bot">{(id) => (
+                <select id={id} value={botId} onChange={(event) => setBot(event.target.value)}>
+                  <option value="">Unassigned</option>
+                  {state.bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+                </select>
+              )}</Row>
+              <div className="set-actions"><button className="set-button primary" disabled={busy || !title.trim()} onClick={() => void run(async () => {
+                await api.saveTask({ projectId: project.id, title: title.trim(), botId: botId || null, status: "later" });
+                setTitle("");
+              })}>Propose task</button></div>
+            </Group></More>
+          )}
         </>
       )}
     </>

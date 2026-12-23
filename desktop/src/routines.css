@@ -528,9 +528,6 @@
   display: block;
   margin-top: 8px;
 }
-.routine-notify-fieldset:disabled {
-  opacity: 0.65;
-}
 .routine-target-picker {
   margin-top: 12px;
   padding: 10px 12px;

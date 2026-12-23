@@ -336,19 +336,17 @@
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
 }
+/* The first line keeps the height of its Save button, so the box doesn't move when the button appears. */
 .feed-brief {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(32px, auto) auto;
+  align-items: center;
+  gap: 4px 8px;
   margin-top: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px 12px;
   border-radius: var(--radius);
   background: var(--sunken);
-}
-.feed-brief-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 .feed-brief-label {
   font-size: calc(12px * var(--text-scale));
@@ -359,13 +357,8 @@
   font-size: calc(12px * var(--text-scale));
   color: var(--accent-text);
 }
-.feed-brief-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
 .feed-brief-input {
-  flex: 1;
+  grid-column: 1 / -1;
   min-width: 0;
   resize: vertical;
   min-height: 44px;
@@ -380,7 +373,7 @@
   line-height: 1.4;
 }
 .feed-brief-save {
-  flex-shrink: 0;
+  grid-area: 1 / 2;
 }
 .board-deadline {
   display: inline-flex;

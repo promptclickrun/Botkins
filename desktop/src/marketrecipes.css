@@ -44,6 +44,11 @@
   align-items: center;
   gap: 10px;
 }
+.market-recipes-make {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 .market-recipes-grid {
   display: grid;
@@ -110,19 +115,7 @@
   color: var(--muted);
 }
 
-.market-recipe-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
 
-.market-recipe-tag {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--sunken, rgba(127, 127, 127, 0.12));
-  color: var(--muted);
-}
 
 .market-recipe-badge {
   font-size: 11px;
