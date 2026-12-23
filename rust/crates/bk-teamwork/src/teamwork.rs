@@ -224,7 +224,7 @@ impl Hub {
     /// Whether the message is written to an outside agent: "@external:name", or "@name" in a private
     /// chat when no local bot has that name.
     pub fn external_address(&self, ws: &Workspace, state: &State, chat: &Chat, text: &str, options: &Value) -> bool {
-        if text.len() >= 10 && text[..10].eq_ignore_ascii_case("@external:") {
+        if js::after(text, "@external:").is_some() {
             return true;
         }
         if !text.starts_with('@')
@@ -267,7 +267,8 @@ impl Hub {
     /// Writes to an outside agent as a run of its own that finishes at once.
     pub fn mention(&self, state: &State, chat: &Chat, bots: &[Bot], prompt: &str) -> Result<Run> {
         let candidates: Vec<&Bot> = bots.iter().filter(|bot| bot.extra.flag("teamwork") != Some(false)).collect();
-        let stripped = if prompt.len() >= 10 && prompt[..10].eq_ignore_ascii_case("@external:") { format!("@{}", &prompt[10..]) } else { prompt.to_owned() };
+        let addressed = js::after(prompt, "@external:");
+        let stripped = addressed.map_or_else(|| prompt.to_owned(), |rest| format!("@{rest}"));
         let text = (self.ports.scrub)(&stripped);
         let principals: Vec<Principal> = if self.ports.outside.enabled() && teamwork_enabled(state) {
             self.ports.outside.principals().into_iter().filter(|principal| mentioned(&text, &principal.name)).collect()
@@ -282,7 +283,7 @@ impl Hub {
                 }
             }
         }
-        let long = prompt.len() >= 10 && prompt[..10].eq_ignore_ascii_case("@external:");
+        let long = addressed.is_some();
         let mut route = if pairs.len() == 1 { Some(pairs[0]) } else { None };
         // A group can reach the same agent through multiple bots. Use its primary bot only for the short form.
         if pairs.len() > 1 && !long && pairs.iter().all(|pair| pair.1.id == pairs[0].1.id) {

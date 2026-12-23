@@ -459,7 +459,11 @@ pub async fn listen(options: ListenOptions) -> Done<Listener> {
             tokio::select! {
                 () = signal.cancelled() => break,
                 accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else { continue };
+                    let Ok((stream, _)) = accepted else {
+                        // Out of files for a moment: it would be tried again at once, over and over.
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        continue;
+                    };
                     tokio::spawn(serve(stream, state.clone(), signal.clone()));
                 }
             }

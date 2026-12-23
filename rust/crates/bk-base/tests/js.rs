@@ -74,3 +74,12 @@ fn times_are_written_and_read_back() {
     assert_eq!(time::with_now(5, time::now_ms), 5);
     assert!(time::now_ms() > 1_700_000_000_000);
 }
+
+#[test]
+fn a_prefix_is_found_in_any_letter_case_and_no_letter_is_cut() {
+    assert_eq!(js::after("@External:Scout", "@external:"), Some("Scout"));
+    assert_eq!(js::after("@external:", "@external:"), Some(""));
+    for text in ["", "@extern", "@external ", "Wednesda\u{2019}s", "Wednesday\u{1F331}", "Wednesday\u{e9}"] {
+        assert_eq!(js::after(text, "@external:"), None, "{text}");
+    }
+}

@@ -259,6 +259,34 @@ async fn what_was_saved_before_a_crash_is_answered_after_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_that_comes_before_cut_off_turns_go_on_waits_for_its_chat() {
+    let (folder, after) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let never = Arc::new(Semaphore::new(0));
+    let first = start(folder.path(), &["c", "d"], move |_, _| {
+        says("never").after(vec![("assistant.message_delta", json!({"messageId": "1", "deltaContent": "I was about to"}))]).when(&never)
+    });
+    first.send("c", "Book the table");
+    first.until("it writes", |host| host.ws.active.get("c").is_some_and(|turn| !turn.state().live.stream.is_empty())).await;
+    first.ws.store().flush().await.unwrap();
+    cut_off(&first, after.path());
+
+    // What a feature's start finds comes in while the features start: a message from a channel, or a routine that is due.
+    let harness = Scripted::new(|_, prompt| if prompt.starts_with("Continue the unfinished reply") { says("Booked.") } else { says("Four it is.") });
+    let second = open(after.path(), &harness);
+    second.engine.hold_drains();
+    assert!(second.send_with("c", "For four", json!({"delivery": "queue"})).queued);
+    assert!(!second.send_with("d", "In the other chat", json!({"delivery": "queue"})).queued, "a chat that nothing holds is free");
+    assert_eq!(second.engine.resume(&second.ws), 1);
+    second.quiet().await;
+    let said = second.said("c");
+    assert_eq!(
+        said.iter().map(|(role, text)| (role.as_str(), text.as_str())).collect::<Vec<_>>(),
+        [("user", "Book the table"), ("assistant", "Booked."), ("user", "For four"), ("assistant", "Four it is.")]
+    );
+    assert!(second.ws.read().runs().iter().all(|run| !run.is_working()), "no run is left at work");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_at_the_end_of_a_long_chat_leaves_its_beginning_on_disk() {
     const LONG: usize = 100_000;
     const SHORTER: usize = 10_000;

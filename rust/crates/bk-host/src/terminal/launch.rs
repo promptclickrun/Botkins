@@ -24,6 +24,7 @@ use bk_service::{
     serve::{STOP_WAIT, own_config_file, providers_env, watchdog_wanted},
     watchdog::{self, Watchdog},
 };
+use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use super::updates::beside;
@@ -202,15 +203,19 @@ pub fn quiet_logging() {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).with_ansi(false).log_internal_errors(false).try_init();
 }
 
-/// Whether the host works, asked from a thread that is none of the host's own.
+/// Whether the host works, asked from a thread that is none of the host's own. It is asked every second for as long as the
+/// host runs, on one connection: another is made only when that one ended or had no answer.
 fn asks_itself(hub: bk_rt::Paths, boot: String) -> impl Fn() -> bool {
     let runtime = tokio::runtime::Handle::current();
     let answered = AtomicBool::new(false);
+    let kept: Mutex<Option<bk_ipc::Peer>> = Mutex::default();
     move || {
-        // The limit is made inside the runtime: its timer needs one.
-        let asked = runtime.block_on(async { tokio::time::timeout(ANSWER_WAIT, ask(&hub, &boot, bk_proto::ctl::STATUS, json!({}))).await });
+        let held = kept.lock().take().filter(|peer| !peer.is_closed());
+        // The limit is made inside the runtime: its timer needs one. What has no answer in time is dropped, and closed by that.
+        let asked = runtime.block_on(async { tokio::time::timeout(ANSWER_WAIT, ask(held, &hub, &boot, bk_proto::ctl::STATUS, json!({}))).await });
         match asked {
-            Ok(Ok(())) => {
+            Ok(Ok(peer)) => {
+                *kept.lock() = Some(peer);
                 answered.store(true, Ordering::Relaxed);
                 true
             }
@@ -222,9 +227,15 @@ fn asks_itself(hub: bk_rt::Paths, boot: String) -> impl Fn() -> bool {
     }
 }
 
-async fn ask(hub: &bk_rt::Paths, boot: &str, method: &str, params: Value) -> Result<(), ()> {
-    let (peer, _) = bk_rt::hub::connect(&bk_rt::hub::address(hub, boot), Role::Cli, boot, bk_ipc::Mute).await.map_err(drop)?;
-    peer.request::<_, Value>(method, &params).await.map(drop).map_err(drop)
+/// Asks on a connection that is there already, or on a new one. Gives the connection back when it was answered; it is closed
+/// in every other case.
+async fn ask(held: Option<bk_ipc::Peer>, hub: &bk_rt::Paths, boot: &str, method: &str, params: Value) -> Result<bk_ipc::Peer, ()> {
+    let peer = match held {
+        Some(peer) => peer,
+        None => bk_rt::hub::connect(&bk_rt::hub::address(hub, boot), Role::Cli, boot, bk_ipc::Mute).await.map_err(drop)?.0,
+    };
+    peer.request::<_, Value>(method, &params).await.map_err(drop)?;
+    Ok(peer)
 }
 
 /// Ends the host with the first signal that asks for it: the workspace is told why, and stops in
@@ -241,8 +252,8 @@ pub async fn until_asked(hub: bk_rt::Paths, boot: String, stop: CancellationToke
         futures_util::future::select_all(waits).await.0
     };
     let reason = heard.unwrap_or("stopping");
-    let told = tokio::time::timeout(ANSWER_WAIT, ask(&hub, &boot, bk_proto::ctl::SHUTDOWN, json!({"reason": reason}))).await;
-    if !matches!(told, Ok(Ok(()))) {
+    let told = tokio::time::timeout(ANSWER_WAIT, ask(None, &hub, &boot, bk_proto::ctl::SHUTDOWN, json!({"reason": reason}))).await;
+    if !matches!(told, Ok(Ok(_))) {
         stop.cancel();
     }
     let again = async {
@@ -334,5 +345,64 @@ mod tests {
         });
         assert!(asked(&probe).await, "it answers");
         assert!(!asked(&probe).await, "it takes the question and says nothing");
+    }
+
+    /// Answers what it is asked.
+    struct Answers;
+
+    impl crate::hub::Serves for Answers {
+        fn handler(&self, _number: u64) -> Arc<dyn Handler> {
+            struct Yes;
+            impl Handler for Yes {
+                fn request(&self, _call: Incoming, _cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
+                    Box::pin(async { Ok(to_raw_value(&json!({}))?) })
+                }
+
+                fn event(&self, _event: Incoming) -> BoxFuture<()> {
+                    Box::pin(async {})
+                }
+            }
+            Arc::new(Yes)
+        }
+
+        fn arrived(&self, _peer: Peer, _number: u64) -> BoxFuture<()> {
+            Box::pin(async {})
+        }
+    }
+
+    /// Both ends of each connection are in this process, and so are the files of the tests beside this one: they are a few.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn asking_for_as_long_as_the_host_runs_leaves_no_connection_open() {
+        const BEATS: usize = 300;
+        let files = || std::fs::read_dir("/dev/fd").expect("the open files").count();
+        let folder = tempfile::Builder::new().prefix("bk").tempdir_in("/tmp").expect("a folder");
+        let paths = bk_rt::Paths::new(folder.path());
+        paths.ensure().expect("the folders");
+        let hub = crate::hub::Hub::new("secret", "1", folder.path());
+        hub.serve(Role::Cli, Arc::new(Answers));
+        let closing = CancellationToken::new();
+        let listener = bk_rt::hub::listen(&bk_rt::hub::address(&paths, "secret")).expect("the hub's socket");
+        let listening = tokio::spawn(hub.clone().listen(listener, closing.clone()));
+
+        let probe = Arc::new(asks_itself(paths.clone(), "secret".into()));
+        assert!(asked(&probe).await);
+        let before = files();
+        for _ in 0..BEATS {
+            assert!(asked(&probe).await);
+        }
+        assert!(files() < before + BEATS / 2, "the watchdog: {before} files, then {}", files());
+        // Whoever asks once and lets go leaves nothing open either.
+        for _ in 0..BEATS {
+            ask(None, &paths, "secret", bk_proto::ctl::STATUS, json!({})).await.expect("an answer");
+        }
+        for _ in 0..100 {
+            if files() < before + BEATS / 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(files() < before + BEATS / 2, "asked once each: {before} files, then {}", files());
+        closing.cancel();
+        listening.await.expect("it ended");
     }
 }

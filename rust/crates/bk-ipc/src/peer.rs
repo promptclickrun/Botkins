@@ -163,6 +163,13 @@ struct Frame {
     _room: Option<OwnedSemaphorePermit>,
 }
 
+/// What the writer is given.
+enum Out {
+    Frame(Frame),
+    /// Nobody here holds the connection any more: it ends once what was sent before is written.
+    Last,
+}
+
 /// What the reader hands on, in wire order.
 enum Ordered {
     Event(Incoming),
@@ -171,7 +178,7 @@ enum Ordered {
 }
 
 struct Shared {
-    out: mpsc::Sender<Frame>,
+    out: mpsc::Sender<Out>,
     room: Room,
     pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
     running: Mutex<HashMap<u64, CancellationToken>>,
@@ -200,7 +207,7 @@ impl Shared {
         };
         let sent = async {
             let room = self.room.take(body.len()).await;
-            self.out.send(Frame { body, _room: room }).await.is_ok()
+            self.out.send(Out::Frame(Frame { body, _room: room })).await.is_ok()
         };
         tokio::select! {
             sent = sent => sent,
@@ -218,9 +225,25 @@ impl Shared {
     }
 }
 
+/// The connection, for whoever sends on it. It ends with [`Peer::close`], when the stream ends, or when the last clone is
+/// dropped: its own tasks hold the stream, so one that is only let go of would stay open for ever. What was sent before is
+/// still written. A handler that is to be asked for longer than anybody sends holds a clone.
 #[derive(Clone)]
 pub struct Peer {
     shared: Arc<Shared>,
+    _held: Arc<Held>,
+}
+
+/// Closes the connection when the last clone of a [`Peer`] goes.
+struct Held(Arc<Shared>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The other side doesn't read when there is no room: it isn't waited for.
+        if self.0.out.try_send(Out::Last).is_err() {
+            self.0.close();
+        }
+    }
 }
 
 /// Removes a request that is no longer awaited and tells the other side to stop it.
@@ -252,7 +275,7 @@ impl Peer {
         W: AsyncWrite + Unpin + Send + 'static,
         H: Handler,
     {
-        let (out, mut outbox) = mpsc::channel::<Frame>(options.outbox);
+        let (out, mut outbox) = mpsc::channel::<Out>(options.outbox);
         let (closed, _) = watch::channel(false);
         let shared = Arc::new(Shared {
             out,
@@ -276,8 +299,14 @@ impl Peer {
                     biased;
                     _ = writer_shared.root.cancelled() => break,
                     next = outbox.recv() => {
-                        let Some(frame) = next else { break };
-                        if let Err(error) = write_frame(&mut writer, &frame.body, options.max_frame).await {
+                        let Some(Out::Frame(frame)) = next else { break };
+                        // The other side may never read it: a peer that is closed doesn't wait for that.
+                        let written = tokio::select! {
+                            biased;
+                            _ = writer_shared.root.cancelled() => break,
+                            written = write_frame(&mut writer, &frame.body, options.max_frame) => written,
+                        };
+                        if let Err(error) = written {
                             tracing::debug!(%error, "ipc write ended");
                             break;
                         }
@@ -389,7 +418,7 @@ impl Peer {
             reader_shared.close();
         });
 
-        Peer { shared }
+        Peer { _held: Arc::new(Held(shared.clone())), shared }
     }
 
     /// Calls `tell` with a request's method when it has waited for its reply for `after`, once for each request. It goes on
@@ -643,6 +672,43 @@ mod tests {
             },
             event: |_event: Incoming| -> BoxFuture<()> { Box::pin(async {}) },
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_nobody_holds_ends_after_what_was_sent() {
+        let (told, mut hear) = mpsc::unbounded_channel();
+        let far = FnHandler {
+            request: |_call: Incoming, _cancel: CancellationToken| -> BoxFuture<Raw> { Box::pin(std::future::pending()) },
+            event: move |event: Incoming| -> BoxFuture<()> {
+                let _ = told.send(event.method);
+                Box::pin(async {})
+            },
+        };
+        let (near, far) = pair(Mute, far);
+        let other = near.clone();
+        drop(near);
+        other.event("one", &json!({})).await.unwrap();
+        assert!(!far.is_closed(), "somebody still holds it");
+        // A question that is given up is the usual end of one that takes too long.
+        assert!(tokio::time::timeout(Duration::from_millis(20), other.request::<_, bool>("wait", &json!({}))).await.is_err());
+        other.event("two", &json!({})).await.unwrap();
+        drop(other);
+        tokio::time::timeout(Duration::from_secs(5), far.closed()).await.expect("the other side hears that it ended");
+        assert_eq!((hear.recv().await.as_deref(), hear.recv().await.as_deref()), (Some("one"), Some("two")));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_nobody_reads_ends_when_it_is_closed() {
+        let (left, right) = tokio::io::duplex(64);
+        let (lr, lw) = tokio::io::split(left);
+        let near = Peer::connect(lr, lw, Mute, Options::default());
+        near.event("long", &"x".repeat(1000)).await.unwrap();
+        tokio::task::yield_now().await;
+        near.close();
+        // Its tasks let go of the stream, so the other end reads what came and then the end of it.
+        let mut right = right;
+        let mut read = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), tokio::io::AsyncReadExt::read_to_end(&mut right, &mut read)).await.expect("the end").unwrap();
     }
 
     #[tokio::test]

@@ -266,6 +266,11 @@ pub fn uid() -> Option<u32> {
 /// The heap gives large pieces back by itself here.
 pub const FRUGAL: &[(&str, &str)] = &[];
 pub fn frugal() {}
+/// There is no such limit here.
+pub fn more_files() {}
+pub fn most_files() -> Option<u64> {
+    None
+}
 pub fn give_back_memory() {}
 
 /// Node's `chmod`: all it can do here is make a file read-only, or not.

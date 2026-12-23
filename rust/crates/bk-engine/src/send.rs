@@ -559,7 +559,7 @@ impl TurnEngine {
         // turn that ends takes what waits then with it in a change of its own: nothing is left over.
         let (item, delivery, running) = {
             let mut state = ws.write();
-            if !self.is_busy(ws, id) {
+            if !self.is_taken(ws, &state, id) {
                 let begun = self.publish(ws, &mut state, id, &prompt, &options, inside)?;
                 drop(state);
                 return Ok(self.go(ws, id, begun));

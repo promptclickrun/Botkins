@@ -175,7 +175,7 @@ pub fn paths_from_file_urls(text: &str) -> Vec<String> {
     LINES
         .split(text)
         .map(js::trim)
-        .filter(|address| address.len() >= 7 && address[..7].eq_ignore_ascii_case("file://"))
+        .filter(|address| js::after(address, "file://").is_some())
         .filter_map(|address| file_path(&url::Url::parse(address).ok()?))
         .collect()
 }

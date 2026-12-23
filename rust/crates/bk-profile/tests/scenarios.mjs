@@ -170,17 +170,19 @@ export const scenarios = [
     local: local({ status: { serverId: "" } }),
     steps: [...signedIn, { call: "disconnectLocal" }],
   }),
+  // Each computer answers with the name its pairing has. JavaScript binds one whose answer differs from its pairing again at every look,
+  // so two hosts that bind each other never come to rest; this host binds it once (`two_hosts.rs`).
   make("binding: paired computers are bound once and retried when they fail", {
-    remote: { ids: ["r1", "r2", "r3"], descriptors: { r1: host("r1"), r2: host("r2", { member: true }), r3: host("r3") }, bind: { r1: { seq: [{ throw: { message: "r1 can't be reached right now." } }, host("r1", { name: "Renamed" })] }, r2: host("r2", { member: true }) } },
+    remote: { ids: ["r1", "r2", "r3"], descriptors: { r1: host("r1"), r2: host("r2", { member: true }), r3: host("r3") }, bind: { r1: { seq: [{ throw: { message: "r1 can't be reached right now." } }, host("r1")] }, r2: host("r2", { member: true }) } },
     api: { proof: { seq: ["t-1", "t-2", { throw: { message: "service busy" } }, "t-4", "t-5", "t-6"] } },
-    steps: [...signedIn, { call: "status" }, { call: "bindAll" }, { call: "bindAll" }, { call: "refresh" }, { call: "set", path: ["remote", "descriptors", "r2", "name"], value: "Other" }, { call: "bindAll" }, { call: "bindAll" }, { call: "reopen" }, { call: "status" }],
+    steps: [...signedIn, { call: "status" }, { call: "bindAll" }, { call: "bindAll" }, { call: "refresh" }, { call: "set", path: ["remote", "descriptors", "r2", "name"], value: "Other" }, { call: "set", path: ["remote", "bind", "r2", "name"], value: "Other" }, { call: "bindAll" }, { call: "bindAll" }, { call: "reopen" }, { call: "status" }],
   }),
   make("binding: a paired computer that is no longer paired, and answers without an identity", {
     remote: { ids: ["gone", "empty"], descriptors: { empty: host("empty") }, bind: { empty: {} } },
     steps: [...signedIn, { call: "bindAll" }, { call: "bindAll" }, { call: "bindRemote", args: ["gone"] }, { call: "bindRemote", args: ["empty"] }],
   }),
   make("binding: this computer is not up yet, and its bind is refused", {
-    local: local({ status: { enabled: false, listening: false }, rest: { bind: { seq: [{ throw: { message: "That profile ticket is invalid." } }, { serverId: "server-1", serverKey: "key-x", name: "Mac", hosts: ["h:1"] }] } } }),
+    local: local({ status: { enabled: false, listening: false }, rest: { bind: { seq: [{ throw: { message: "That profile ticket is invalid." } }, { serverId: "server-1", serverKey: "store-key-1", name: "Mac", hosts: ["192.0.2.4:47610", "relay!room@relay.example"] }] } } }),
     steps: [...signedIn, { call: "bindAll" }, { call: "set", path: ["local", "status", "enabled"], value: true }, { call: "set", path: ["local", "status", "listening"], value: true }, { call: "bindAll" }, { call: "bindAll" }, { call: "status" }],
   }),
   make("binding: this computer returns no identity", {

@@ -14,6 +14,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, json::truthy, refuse};
@@ -21,6 +22,7 @@ use bk_credentials::keystore::KeyStore;
 use bk_linkclient::{keys::PairDevice, profile::ProfileAttempt, profile::ProfileError};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use parking_lot::Mutex;
+use tokio::time::Instant;
 
 use crate::{
     service::{Local, ProfileService, Remote},
@@ -50,6 +52,26 @@ struct Connecting {
     promise: Connected,
 }
 
+/// How long a computer that couldn't be bound is left alone by events after the first failure, and at most.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
+const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// Why the computers are bound now.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Cause {
+    /// Something changed. What failed a moment ago is left for later: the profile service may be refusing because it is asked
+    /// too often, and an event may be what a failed try itself brought about.
+    Event,
+    /// The person or a start asked for it: everything is tried at once.
+    Asked,
+}
+
+/// When events may try a computer again.
+struct Wait {
+    until: Instant,
+    length: Duration,
+}
+
 #[derive(Default)]
 struct Inner {
     session: Option<Value>,
@@ -63,9 +85,12 @@ struct Inner {
     local_published: bool,
     local_disconnected: bool,
     pending_bindings: Vec<String>,
+    /// What each computer was known as when it was bound: the name, key and routes its pairing had here, not those it answered
+    /// with. An old pairing may differ from the answer for good, and would be bound again at every look.
     bound_hosts: Map,
+    waits: HashMap<String, Wait>,
     binding: bool,
-    bind_again: bool,
+    bind_again: Option<Cause>,
     binding_promise: Option<Bound>,
     local_bind: Option<Published>,
     connecting: HashMap<String, Connecting>,
@@ -393,6 +418,7 @@ impl ProfileManager {
             inner.pending_serial += 1;
             inner.pending_bindings.clear();
             inner.bound_hosts.clear();
+            inner.waits.clear();
             inner.local_published = false;
             self.remote.clone()
         };
@@ -743,6 +769,7 @@ impl ProfileManager {
             let mut inner = self.state.lock();
             inner.bound_hosts.shift_remove(&server_id);
             inner.pending_bindings.retain(|id| *id != server_id);
+            inner.waits.remove(&server_id);
             if let Some(directory) = inner.directory.as_mut() {
                 directory.hosts.retain(|host| host.server_id != server_id);
             }
@@ -849,35 +876,44 @@ impl ProfileManager {
     /// Binds this computer and every paired one that isn't bound as it is now, or whose binding failed before. One run at
     /// a time: a call that comes while one runs asks for another right after it, and waits for the one that runs.
     pub fn bind_all(self: &Arc<Self>) -> BoxFuture<'static, Result<Vec<String>>> {
-        self.clone().bind_all_now().boxed()
+        self.bind_because(Cause::Asked)
     }
 
-    async fn bind_all_now(self: Arc<Self>) -> Result<Vec<String>> {
+    /// [`Self::bind_all`] because something changed: a computer whose binding failed is left alone for a while.
+    pub fn bind_after_event(self: &Arc<Self>) -> BoxFuture<'static, Result<Vec<String>>> {
+        self.bind_because(Cause::Event)
+    }
+
+    fn bind_because(self: &Arc<Self>, cause: Cause) -> BoxFuture<'static, Result<Vec<String>>> {
+        self.clone().bind_now(cause).boxed()
+    }
+
+    async fn bind_now(self: Arc<Self>, cause: Cause) -> Result<Vec<String>> {
         let work = {
             let mut inner = self.state.lock();
             if inner.binding {
-                inner.bind_again = true;
+                inner.bind_again = inner.bind_again.max(Some(cause));
                 match &inner.binding_promise {
                     Some(work) => work.clone(),
                     None => return Ok(Vec::new()),
                 }
             } else {
                 inner.binding = true;
-                inner.bind_again = false;
+                inner.bind_again = None;
                 let me = self.clone();
                 let work = spawn_shared(
                     async move {
-                        let done = me.bind_pass().await;
+                        let done = me.bind_pass(cause).await;
                         let again = {
                             let mut inner = me.state.lock();
                             inner.binding = false;
                             inner.binding_promise = None;
                             std::mem::take(&mut inner.bind_again)
                         };
-                        if again && me.token().is_some() {
+                        if let Some(cause) = again.filter(|_| me.token().is_some()) {
                             let retry = me.clone();
                             tokio::spawn(async move {
-                                if let Err(error) = retry.bind_all().await {
+                                if let Err(error) = retry.bind_because(cause).await {
                                     retry.log(&format!("Profile bind retry: {error}"));
                                 }
                             });
@@ -893,7 +929,7 @@ impl ProfileManager {
         work.await
     }
 
-    async fn bind_pass(self: &Arc<Self>) -> Result<Vec<String>> {
+    async fn bind_pass(self: &Arc<Self>, cause: Cause) -> Result<Vec<String>> {
         let (Some(token), epoch) = (self.token(), self.generation()) else { return Ok(Vec::new()) };
         let local = self.local_descriptor();
         let mut ids: Vec<String> = Vec::new();
@@ -928,16 +964,21 @@ impl ProfileManager {
                     (_, Some(remote)) => remote.profile_descriptor(&id)?,
                     _ => return Ok(()),
                 };
+                let known = before.fingerprint();
                 {
                     let inner = self.state.lock();
-                    if inner.bound_hosts.text(&id) == Some(before.fingerprint().as_str()) && !inner.pending_bindings.contains(&id) {
+                    if inner.bound_hosts.text(&id) == Some(known.as_str()) && !inner.pending_bindings.contains(&id) {
+                        return Ok(());
+                    }
+                    if cause == Cause::Event && inner.waits.get(&id).is_some_and(|wait| Instant::now() < wait.until) {
                         return Ok(());
                     }
                 }
                 let descriptor = if is_local { self.bind_local(epoch).await? } else { self.bind_remote(&id, Some(epoch)).await? };
                 if let Some(descriptor) = descriptor {
                     let mut inner = self.state.lock();
-                    inner.bound_hosts.put(&id, descriptor.fingerprint());
+                    inner.bound_hosts.put(&id, known);
+                    inner.waits.remove(&id);
                     done.push(descriptor.server_id.clone());
                     inner.pending_bindings.retain(|value| *value != id);
                     dirty = true;
@@ -951,6 +992,8 @@ impl ProfileManager {
                 }
                 {
                     let mut inner = self.state.lock();
+                    let length = inner.waits.get(&id).map_or(FIRST_WAIT, |wait| (wait.length * 2).min(LONGEST_WAIT));
+                    inner.waits.insert(id.clone(), Wait { until: Instant::now() + length, length });
                     if !inner.pending_bindings.contains(&id) {
                         inner.pending_bindings.push(id.clone());
                         dirty = true;

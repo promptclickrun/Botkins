@@ -335,7 +335,7 @@ pub fn apply(
             record.put("sqlite", true);
         }
         if live_out.is_some()
-            && let Some(number) = frame.text("liveVersion").and_then(|live| live[1..].parse::<i64>().ok()).filter(|number| *number > 0)
+            && let Some(number) = frame.text("liveVersion").and_then(|live| live.get(1..)?.parse::<i64>().ok()).filter(|number| *number > 0)
         {
             record.put("liveVersion", number);
         }

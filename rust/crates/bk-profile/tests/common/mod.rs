@@ -8,19 +8,21 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use base64::Engine;
 use bk_base::{Error, Json, Result, Value, js, json};
-use bk_core::{BoxFuture, Headless, Opening, Workspace};
+use bk_core::{BoxFuture, Headless, Opening, Registry, Workspace};
 use bk_credentials::{keystore::KeyStore, secret::Secret};
 use bk_gate::gate::{Teamwork, TeamworkRefusal};
 use bk_link::crypto::{KeyPair, b64u, boxed, hkdf32, unb64u, unbox};
+use bk_linkclient::{keys::Pairing, wire::Fetch};
 use bk_linkhost::{Edge, LinkHost, LinkStore};
 use bk_profile::{
-    Options, ProfileManager,
+    HostView, Options, ProfileManager, Remote, Wiring,
     peer_http::PeerHttp,
     peers::{Answers, PeerLink},
 };
@@ -145,10 +147,20 @@ pub struct Service {
     pub rows: Mutex<Vec<(String, Value)>>,
     /// The status the service answers every call with, when it is set.
     pub broken: Mutex<Option<u16>>,
+    /// Whether it gives no more tickets for now, as it does to an address that asks more than sixty times a minute.
+    pub limited: AtomicBool,
+    /// How many tickets it was asked for, those it refused included.
+    pub asked: AtomicUsize,
 }
 
 impl Service {
     pub fn handle(&self, path: &str, token: Option<&str>, body: &Value) -> (u16, Value) {
+        if path == "proofs/issue" {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.limited.load(Ordering::SeqCst) {
+                return (429, json!({"error": "Too many attempts. Try again in a minute."}));
+            }
+        }
         if let Some(status) = *self.broken.lock() {
             return (status, json!({"error": "down"}));
         }
@@ -172,11 +184,12 @@ impl Service {
                 self.rows.lock().retain(|(owner, row)| !(*owner == profile && row.text("serverId") == body.text("serverId")));
                 json!({})
             }),
-            "proofs/issue" => signed(profile).map(|profile| json!({"ticket": format!("{profile}|{}", body.text("serverId").unwrap_or_default())})),
+            // A ticket is of the device that asked for it, whichever computer it is for.
+            "proofs/issue" => signed(profile).map(|profile| json!({"ticket": format!("{profile}|{}", token.unwrap_or_default())})),
             "proofs/redeem" => {
                 let ticket = body.text("ticket").unwrap_or_default();
-                let (profile, server) = ticket.split_once('|').unwrap_or_default();
-                Ok(json!({"profileId": profile, "deviceId": format!("device-{server}"), "name": "Test Person", "statusKey": format!("status-{server}")}))
+                let (profile, device) = ticket.split_once('|').unwrap_or_default();
+                Ok(json!({"profileId": profile, "deviceId": format!("device-{device}"), "name": "Test Person", "statusKey": format!("status-{device}")}))
             }
             "devices/status" => Ok(json!({"active": true})),
             _ => Err((404, json!({"error": "unknown"}))),
@@ -284,8 +297,78 @@ impl Edge for Up {
     }
 }
 
+/// A computer with a window.
+struct Desktop;
+
+impl bk_core::Host for Desktop {
+    fn kind(&self) -> &'static str {
+        "desktop"
+    }
+
+    fn headless(&self) -> bool {
+        false
+    }
+}
+
+/// The computers a host is paired to: what each pairing says of the computer, which may be old, and its Link.
+#[derive(Default)]
+pub struct Paired(Mutex<Vec<(HostView, Arc<LinkHost>)>>);
+
+impl Paired {
+    pub fn add(&self, other: &Host, name: &str, hosts: &[&str]) {
+        let view = HostView {
+            server_id: other.id.clone(),
+            server_key: other.key.clone(),
+            name: name.to_owned(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            member: false,
+        };
+        self.0.lock().push((view, other.link.clone()));
+    }
+
+    /// The name this side gives a paired computer.
+    pub fn rename(&self, id: &str, name: &str) {
+        for (view, _) in self.0.lock().iter_mut().filter(|(view, _)| view.server_id == id) {
+            view.name = name.to_owned();
+        }
+    }
+
+    fn find(&self, id: &str) -> Result<(HostView, Arc<LinkHost>)> {
+        self.0.lock().iter().find(|(view, _)| view.server_id == id).cloned().ok_or_else(|| Error::new("That computer isn't paired."))
+    }
+}
+
+#[async_trait::async_trait]
+impl Remote for Paired {
+    fn list(&self) -> Vec<String> {
+        self.0.lock().iter().map(|(view, _)| view.server_id.clone()).collect()
+    }
+
+    fn profile_descriptor(&self, id: &str) -> Result<HostView> {
+        Ok(self.find(id)?.0)
+    }
+
+    async fn bind_profile(&self, id: &str, ticket: &str) -> Result<Value> {
+        let (_, link) = self.find(id)?;
+        link.bind_profile_for(&json!({"kind": "owner"}), &Value::from(ticket), None).await
+    }
+
+    fn drop_profile_bound(&self) -> usize {
+        0
+    }
+
+    fn transport(&self) -> Arc<dyn Fetch> {
+        unreachable!("no test connects through the directory")
+    }
+
+    fn adopt_pairing(&self, _pairing: Pairing, _name: &str, _member: bool) -> Result<Value> {
+        unreachable!("no test connects through the directory")
+    }
+}
+
 pub struct Host {
     pub link: Arc<LinkHost>,
+    pub paired: Arc<Paired>,
     pub profile: Arc<ProfileManager>,
     pub peers: Arc<PeerLink>,
     pub answers: Recorder,
@@ -300,18 +383,16 @@ pub struct Host {
 impl Host {
     /// A computer of the profile `profile_id`, signed in with `token`, that is a host of it and answers on a port of its own.
     pub async fn new(service: &Arc<Service>, service_addr: SocketAddr, profile_id: &str, token: &str) -> Self {
+        Self::of_kind(service, service_addr, profile_id, token, Arc::new(Headless::default())).await
+    }
+
+    async fn of_kind(service: &Arc<Service>, service_addr: SocketAddr, profile_id: &str, token: &str, kind: Arc<dyn bk_core::Host>) -> Self {
         service.tokens.lock().insert(token.to_owned(), profile_id.to_owned());
         let dir = tempfile::tempdir().expect("a folder");
         std::fs::create_dir_all(dir.path().join("app")).expect("a folder");
         std::fs::create_dir_all(dir.path().join("link")).expect("a folder");
-        let ws = Workspace::open(Opening {
-            dir: dir.path().join("app"),
-            version: "test".into(),
-            host: Arc::new(Headless::default()),
-            scrub: None,
-            closing: CancellationToken::new(),
-        })
-        .expect("a workspace");
+        let ws = Workspace::open(Opening { dir: dir.path().join("app"), version: "test".into(), host: kind, scrub: None, closing: CancellationToken::new() })
+            .expect("a workspace");
         let (listener, addr) = bind().await;
         let link = LinkHost::new(&ws, LinkStore::open(&dir.path().join("link"), Some(Arc::new(Keys))));
         link.set_edge(Arc::new(Up(addr.to_string())));
@@ -319,13 +400,14 @@ impl Host {
         let state = json!({"version": 1, "session": {"token": token, "profileId": profile_id, "name": "Test Person"}});
         let wrapped = Keys.wrap(&js::stringify(&state)).expect("wrapped");
         std::fs::write(dir.path().join("profile.json"), js::stringify(&json!({"protected": wrapped}))).expect("a file");
+        let paired = Arc::new(Paired::default());
         let api = Arc::new(bk_linkclient::profile::ProfileApi::new(&format!("http://{service_addr}")).expect("a client"));
         let profile = ProfileManager::open(Options {
             file: Some(dir.path().join("profile.json")),
             protect: Some(Arc::new(Keys)),
             api: api.clone(),
             local: Some(Arc::new(link.clone())),
-            remote: None,
+            remote: Some(paired.clone()),
             workspace: Box::new(|| true),
             device: serde_json::from_value(json!({"name": "Test", "platform": "macos", "kind": "desktop"})).expect("a device"),
             changed: Box::new(|| {}),
@@ -361,11 +443,18 @@ impl Host {
             }
         });
         let keys = link.store.identity();
-        let host = Self { link, profile, peers, answers, addr, id, key, keys, dir, ws };
+        let host = Self { link, paired, profile, peers, answers, addr, id, key, keys, dir, ws };
         // Phone access on and bound, and listed in the directory: what the window does for a computer in use.
         host.profile.ensure_local_host(Some(true)).await.expect("a host");
         assert!(service.rows.lock().iter().any(|(owner, row)| owner == profile_id && row.text("serverId") == Some(host.id.as_str())));
         host
+    }
+
+    /// Puts the profile calls in, as the host does, and says that this computer started.
+    pub fn start(&self) {
+        let (link, paired) = (self.link.clone(), self.paired.clone());
+        let wiring = Wiring { profile: self.profile.clone(), link, node_enabled: Arc::new(|| false), paired: Arc::new(move || paired.list().len()) };
+        bk_profile::install(&self.ws, &mut Registry::default(), wiring).started(!self.ws.host.headless());
     }
 
     pub fn pin_for(&self, other: &Host, profile: &str) -> String {
@@ -382,6 +471,10 @@ pub struct Pair {
 
 impl Pair {
     pub async fn new() -> Self {
+        Self::of(Kind::Terminal, Kind::Terminal).await
+    }
+
+    pub async fn of(a: Kind, b: Kind) -> Self {
         let service = Arc::new(Service::default());
         let (listener, service_addr) = bind().await;
         let serving = service.clone();
@@ -394,9 +487,42 @@ impl Pair {
                 Reply2::json(status, &value)
             }
         });
-        let a = Host::new(&service, service_addr, "profile-1", "token-a").await;
-        let b = Host::new(&service, service_addr, "profile-1", "token-b").await;
+        let a = Host::of_kind(&service, service_addr, "profile-1", "token-a", a.host()).await;
+        let b = Host::of_kind(&service, service_addr, "profile-1", "token-b", b.host()).await;
         Self { service, service_addr, a, b }
+    }
+
+    /// How many tickets were asked for once nobody asks any more. Fails when the hosts go on asking.
+    pub async fn settled(&self) -> usize {
+        let mut last = self.service.asked.load(Ordering::SeqCst);
+        let mut quiet = 0;
+        for _ in 0..400 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let now = self.service.asked.load(Ordering::SeqCst);
+            quiet = if now == last { quiet + 1 } else { 0 };
+            last = now;
+            if quiet == 20 {
+                return now;
+            }
+            assert!(now < 100, "the two hosts go on asking for tickets: {now}");
+        }
+        panic!("the two hosts never came to rest: {last} tickets");
+    }
+}
+
+/// Which kind of host a computer runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Desktop,
+    Terminal,
+}
+
+impl Kind {
+    fn host(self) -> Arc<dyn bk_core::Host> {
+        match self {
+            Self::Desktop => Arc::new(Desktop),
+            Self::Terminal => Arc::new(Headless::default()),
+        }
     }
 }
 

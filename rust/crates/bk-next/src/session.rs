@@ -695,8 +695,8 @@ impl Session {
                 .filter(|value| !value.is_empty())
             {
                 secrets.push(value.to_owned());
-                if value.len() > 7 && value[..7].eq_ignore_ascii_case("bearer ") {
-                    secrets.push(value[7..].to_owned());
+                if let Some(token) = bk_base::js::after(value, "bearer ").filter(|token| !token.is_empty()) {
+                    secrets.push(token.to_owned());
                 }
             }
             for value in server

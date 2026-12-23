@@ -15,6 +15,7 @@ use bk_proto::{role::Role, shell::APP_CHANGED};
 use bk_rt::RoleContext;
 use bk_state::Doc;
 use serde_json::value::RawValue;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -74,10 +75,13 @@ impl Opening {
             tracing::warn!("running without: {}", missing.join(", "));
         }
         hub.serve(Role::Harness, Arc::new(ForHarness(assembly.clone())));
-        hub.serve(Role::Link, Arc::new(ForEdge(assembly.linked.gate.clone())));
-        hub.serve(Role::Cli, Arc::new(ForCommands { assembly: assembly.clone(), stop, started: Instant::now() }));
+        // A command line hears how the workspace is from now on. What it asks the workspace to do waits, and so does a phone,
+        // until the turns that a restart cut off go on: a message that came first would take its chat from such a turn, and
+        // the turn would stay at work for ever.
+        hub.serve(Role::Cli, Arc::new(ForCommands { assembly: assembly.clone(), stop, started: Instant::now(), opened: hub.opened() }));
         assembly.configure();
         assembly.start().await;
+        hub.serve(Role::Link, Arc::new(ForEdge(assembly.linked.gate.clone())));
         hub.open();
         Ok(Running { assembly, hub, listening, closing })
     }
@@ -256,11 +260,12 @@ struct ForCommands {
     assembly: Arc<Assembly>,
     stop: CancellationToken,
     started: Instant,
+    opened: watch::Receiver<bool>,
 }
 
 impl Serves for ForCommands {
     fn handler(&self, _number: u64) -> Arc<dyn Handler> {
-        Arc::new(Commands { assembly: self.assembly.clone(), stop: self.stop.clone(), started: self.started })
+        Arc::new(Commands { assembly: self.assembly.clone(), stop: self.stop.clone(), started: self.started, opened: self.opened.clone() })
     }
 
     fn arrived(&self, _peer: Peer, _number: u64) -> BoxFuture<()> {
@@ -272,15 +277,19 @@ struct Commands {
     assembly: Arc<Assembly>,
     stop: CancellationToken,
     started: Instant,
+    opened: watch::Receiver<bool>,
 }
 
 impl Handler for Commands {
     fn request(&self, asked: Incoming, cancel: CancellationToken) -> BoxFuture<std::result::Result<Box<RawValue>, RpcError>> {
-        let (assembly, stop, started) = (self.assembly.clone(), self.stop.clone(), self.started);
+        let (assembly, stop, started, mut opened) = (self.assembly.clone(), self.stop.clone(), self.started, self.opened.clone());
         Box::pin(async move {
             let given: Value = asked.parse()?;
             match asked.method.as_str() {
                 CALL => {
+                    if opened.wait_for(|opened| *opened).await.is_err() {
+                        return Err(RpcError::coded("CLOSED", "Botkins is closing."));
+                    }
                     let args = given.at("args").as_array().cloned().unwrap_or_default().into();
                     let caller = Caller { person: OWNER.into(), device: None };
                     let call = Call { ws: assembly.ws.clone(), method: given.text("method").unwrap_or_default().into(), args, caller, cancel };
@@ -332,6 +341,9 @@ impl Handler for Commands {
                     status.insert("bots".into(), state.bots().len().into());
                     status.insert("chats".into(), state.chats().len().into());
                     status.insert("working".into(), assembly.ws.active.all().len().into());
+                    if let Some(most) = bk_base::os::most_files() {
+                        status.insert("fileLimit".into(), most.into());
+                    }
                     reply(&status)
                 }
                 // Two parts that wait for each other, for a test: this never lets go of the state.

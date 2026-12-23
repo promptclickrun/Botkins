@@ -134,6 +134,30 @@ fn nothing_is_left_when_the_supervisor_is_killed() {
     host.until("they are gone", |_| roles.iter().all(|pid| !runs(*pid)));
 }
 
+/// A service begins with few: 1024 on Linux, 256 on a Mac.
+#[test]
+#[cfg(unix)]
+fn it_takes_as_many_open_files_as_it_may() {
+    use std::os::unix::process::CommandExt as _;
+    const FEW: u64 = 1024;
+    let host = Host::with(|command| {
+        // SAFETY: the call between fork and exec touches nothing but the structure of numbers it is given.
+        unsafe {
+            command.pre_exec(|| {
+                let mut limit: libc::rlimit = std::mem::zeroed();
+                libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit);
+                limit.rlim_cur = FEW.min(limit.rlim_max);
+                libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit);
+                Ok(())
+            })
+        }
+    });
+    let said = program(host.root.path()).arg("status").stdout(Stdio::piped()).output().unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&said.stdout).unwrap();
+    let limit = status["fileLimit"].as_u64().unwrap();
+    assert!(limit > FEW, "the workspace may open {limit} files");
+}
+
 #[test]
 fn a_role_that_is_killed_comes_back() {
     let host = Host::start();

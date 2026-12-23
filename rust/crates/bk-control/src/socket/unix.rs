@@ -92,7 +92,11 @@ async fn accept(listener: UnixListener, dispatch: Arc<dyn Dispatch>, info: Info,
         tokio::select! {
             () = stop.cancelled() => break,
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                let Ok((stream, _)) = accepted else {
+                    // Out of files for a moment: it would be tried again at once, over and over.
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    continue;
+                };
                 let (dispatch, info, stop) = (dispatch.clone(), info.clone(), stop.clone());
                 connections.spawn(async move {
                     let service = service_fn(move |request| answer(request, dispatch.clone(), info.clone()));

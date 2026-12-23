@@ -88,6 +88,15 @@ try {
   console.log("a message and a task reached the agent, and both answers came back");
   assert.ok((await text()).includes("You said: "), "the chat is still there");
 
+  // From the phone, whose keyboard writes ’ for ': a letter of several bytes anywhere at the start is no reason not to take a message.
+  const [{ id: main }] = [h.parts.chats.find((one) => one.main && one.botId === bot)];
+  for (const where of [main, chat]) for (const letter of ["’", "🌱", "é"]) for (const before of [6, 7, 8, 9, 10]) {
+    const said = "Wednesdays".slice(0, before) + letter + "s " + (where === main ? "main" : "own") + " chat";
+    await h.raw("send", where, said);
+    await h.until(async () => (await h.raw("link.messages", where, 1e6, 100)).messages.some((line) => line.role === "user" && line.text?.includes(said)), "the message " + said, 20000);
+  }
+  console.log("the phone's messages are taken whatever letters they begin with");
+
   const was = host.pid("workspace");
   await rounds(bot, "second");
   assert.equal(host.pid("workspace"), was, "the workspace was started again on the way");

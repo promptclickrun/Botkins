@@ -65,6 +65,8 @@ jobs:
         env:
           # The bundled driver's release is looked up at GitHub, which answers nobody for long without a token.
           GITHUB_TOKEN: ${{ github.token }}
+          # What is built for a release is left running for longer.
+          BOTKINS_E2E_MINUTES: ${{ startsWith(github.ref_name, 'rust-ci-') && '20' || '2' }}
         run: bash test/terminal-e2e/run.sh --no-relay
 
       - name: Package the desktop app

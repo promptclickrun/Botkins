@@ -414,11 +414,7 @@ impl Cards {
         };
         let _ = frame;
         let url = match call.args.at(1) {
-            Value::String(url)
-                if url.len() >= 7 && (url[..7].eq_ignore_ascii_case("http://") || url.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("https://"))) =>
-            {
-                url.as_str()
-            }
+            Value::String(url) if bk_base::js::after(url, "http://").or_else(|| bk_base::js::after(url, "https://")).is_some() => url.as_str(),
             _ => refuse!("Only web links can be opened."),
         };
         // What is shown is exactly what is opened.

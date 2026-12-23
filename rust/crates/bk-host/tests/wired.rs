@@ -681,6 +681,37 @@ fn an_outside_agent_is_offered_and_written_to_from_a_chat() {
     });
 }
 
+// In 0.18.1-preview.2 a message with a phone's own apostrophe as its ninth letter was never taken.
+#[test]
+fn a_message_is_taken_whatever_letters_it_has() {
+    alone("a_message_is_taken_whatever_letters_it_has", |dir| {
+        runtime().block_on(async {
+            let mut at = with_scout(dir, Vec::new()).await;
+            let ordinary = call(&at.host.ws, "createChat", vec![json!("pip")]).await;
+            let main = at.chat.clone();
+            for chat in [main.clone(), ordinary["id"].as_str().or(ordinary.as_str()).expect("a chat").to_owned()] {
+                at.chat = chat;
+                for letter in ["\u{2019}", "\u{1F331}", "\u{e9}"] {
+                    // Each place where the letter has a byte before the tenth and one after it, and the ones beside those.
+                    for before in 10 - letter.len()..=10 {
+                        let text = format!("{}{letter}s {} to say", &"Wednesdays"[..before], at.chat.len());
+                        let run = at.says(&text).await;
+                        assert_eq!((run.status.as_str(), run.detail.as_deref()), ("Completed", Some("")), "{text}: {run:?}");
+                    }
+                }
+            }
+            // The long way to write to an outside agent, in any letter case.
+            at.chat = main;
+            for (said, name) in ["@external:Scout", "@External:scout", "@EXTERNAL:SCOUT"].into_iter().zip(["one", "two", "three"]) {
+                call(&at.host.ws, "send", vec![json!(at.chat), json!(format!("{said} look at number {name}\u{2019}s side"))]).await;
+                let run = at.over(&format!("number {name}\u{2019}s side")).await;
+                assert_eq!(run.extra["teamwork"][0]["botId"], json!(at.scout), "{said}: {run:?}");
+            }
+            assert_eq!(at.open().len(), 3);
+        });
+    });
+}
+
 #[test]
 fn a_bot_asks_an_outside_agent_with_its_tools() {
     alone("a_bot_asks_an_outside_agent_with_its_tools", |dir| {

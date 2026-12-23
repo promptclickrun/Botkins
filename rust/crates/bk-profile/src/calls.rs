@@ -36,8 +36,8 @@ fn spawn(work: impl Future<Output = ()> + Send + 'static) {
     }
 }
 
-/// Registers the window's calls and listens to the Link, so that a change of this computer's routes or name reaches the
-/// directory. Answers the hooks for the calls that belong to other features.
+/// Registers the window's calls. On a desktop it also listens to the Link, so that a change of this computer's routes or name
+/// reaches the directory. Answers the hooks for the calls that belong to other features.
 pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, wiring: Wiring) -> Arc<Hooks> {
     let Wiring { profile, link, node_enabled, paired } = wiring;
     let existing = {
@@ -124,18 +124,23 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, wiring: Wiring) -> 
     let p = profile.clone();
     registry.answer("profileMarkMigrationPrompted", move |_| p.mark_migration_prompted());
 
-    // A change of this computer's routes, name or switches reaches the directory (`link.on("status")` and `"renamed"`).
-    let p = profile.clone();
-    link.on_event(Arc::new(move |event| {
-        if matches!(event, LinkEvent::Status | LinkEvent::Renamed(_)) && p.token().is_some() {
-            let p = p.clone();
-            spawn(async move {
-                if let Err(error) = p.bind_all().await {
-                    p.log(&format!("Profile bind: {error}"));
-                }
-            });
-        }
-    }));
+    // A change of this computer's routes, name or switches reaches the directory (`link.on("status")` in `main.mjs`; a new
+    // name is a status too). A terminal host doesn't listen: it binds as it starts, when its settings are saved and when it is
+    // renamed (`terminal/serve.mjs`). Being bound by another computer is a status as well, so two hosts that both listened and
+    // both bound again would go on answering each other.
+    if !ws.host.headless() {
+        let p = profile.clone();
+        link.on_event(Arc::new(move |event| {
+            if matches!(event, LinkEvent::Status) && p.token().is_some() {
+                let p = p.clone();
+                spawn(async move {
+                    if let Err(error) = p.bind_after_event().await {
+                        p.log(&format!("Profile bind: {error}"));
+                    }
+                });
+            }
+        }));
+    }
     Arc::new(Hooks { profile, existing })
 }
 

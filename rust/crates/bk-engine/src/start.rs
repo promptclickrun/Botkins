@@ -160,6 +160,12 @@ impl TurnEngine {
         ws.active.has(id) || self.is_compacting(id)
     }
 
+    /// Whether a message to this chat has to wait. Until [`Self::resume`] it waits for a turn that a restart cut off too: that
+    /// one goes on first, and would stay at work for ever if the message took its chat.
+    pub(crate) fn is_taken(&self, ws: &Workspace, state: &State, id: &str) -> bool {
+        self.is_busy(ws, id) || (self.held_drains.lock().is_some() && state.runs().iter().any(|run| run.chat_id == id && run.is_working()))
+    }
+
     /// Takes the chat for a run that is in the state, in the same change, and makes its turn. The
     /// chat is this turn's from here on: it has to be run ([`TurnEngine::go`]).
     pub(crate) fn begin(&self, ws: &Arc<Workspace>, state: &mut State, run_id: &str, message: Message, attempt: Attempt<'_>) -> Result<Arc<Turn>> {

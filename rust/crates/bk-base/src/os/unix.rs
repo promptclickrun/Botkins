@@ -45,6 +45,41 @@ pub fn frugal() {
     }
 }
 
+/// Takes as many open files as the system lets this person have, as Node does when it starts. A service begins with 1024 on
+/// Linux and with 256 on a Mac, which a busy host needs more than. What the host starts has the same limit, as it has from Node.
+pub fn more_files() {
+    // SAFETY: both calls read or write the structure they are given, which is plain numbers.
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 || limit.rlim_cur == limit.rlim_max {
+            return;
+        }
+        let (mut low, mut high) = (limit.rlim_cur, limit.rlim_max.min(1 << 20));
+        limit.rlim_cur = limit.rlim_max;
+        if limit.rlim_max != libc::RLIM_INFINITY && libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) == 0 {
+            return;
+        }
+        // A Mac names no upper bound, or one it refuses: the most that it takes is looked for.
+        while low + 1 < high {
+            limit.rlim_cur = low + (high - low) / 2;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) == 0 {
+                low = limit.rlim_cur;
+            } else {
+                high = limit.rlim_cur;
+            }
+        }
+    }
+}
+
+/// How many files this process may have open.
+pub fn most_files() -> Option<u64> {
+    // SAFETY: the call writes the structure it is given, which is plain numbers.
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        (libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) == 0).then_some(limit.rlim_cur)
+    }
+}
+
 /// Gives memory that was freed back to the system where the allocator keeps it: glibc's, after a busy moment.
 pub fn give_back_memory() {
     // SAFETY: it only lets go of what nobody uses.

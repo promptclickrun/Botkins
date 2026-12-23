@@ -63,7 +63,7 @@ fn offset_ms(zone: &str) -> Option<i64> {
         return Some(0);
     }
     let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
+    let digits: String = zone.chars().skip(1).filter(char::is_ascii_digit).collect();
     let (hours, minutes) = match digits.len() {
         2 => (digits.parse::<i64>().ok()?, 0),
         4 => (digits[..2].parse::<i64>().ok()?, digits[2..].parse::<i64>().ok()?),
@@ -186,4 +186,17 @@ pub fn parse(text: &str) -> Option<i64> {
 /// `new Date(ms).toISOString()`.
 pub fn iso_string(ms: i64) -> String {
     bk_base::time::iso(ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_written_with_another_dash_does_not_end_the_program() {
+        for text in ["Dec 25, 2024 10:00 gmt\u{2212}5", "Dec 25, 2024 10:00 utc\u{2013}0500", "Dec 25, 2024 10:00 gmt\u{1f331}"] {
+            let _ = parse(text);
+        }
+        assert!(parse("Dec 25, 2024 10:00 gmt-0500").is_some());
+    }
 }

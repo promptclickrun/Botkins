@@ -18,7 +18,8 @@
 # --arch installs the release for that processor, in a container of it, when Docker can run one
 # that is not its own (an x64 container on an arm64 computer, with Rosetta or QEMU). Without it,
 # Docker's own. BOTKINS_E2E_NAME starts the names of the container and the image this makes, where
-# several people share one Docker.
+# several people share one Docker. BOTKINS_E2E_MINUTES is how long the service is left alone while its
+# open files are counted (1 minute without it): it asks itself every second whether it still works.
 #
 # Needs Docker, Node.js 24, GnuPG and python3 on this computer, and what scripts/build-host.mjs says
 # that a host for Linux is built with (or BOTKINS_HOST_BIN, a host that is built). Everything it makes
@@ -214,8 +215,24 @@ box 'grep -o "\"by\":\"[a-z]*\"" /var/lib/botkins/data/vault.json; grep -o "\"wr
 box 'botkins logs -n 400 > /tmp/log.txt; wc -l < /tmp/log.txt; grep -c "botkins://\|STAND-1234\|confirmation-from-another-device\|sk-\|Bearer " /tmp/log.txt || true'
 [ "$(in_box sh -c 'journalctl -u botkins --no-pager | grep -c "botkins://pair\|STAND-1234\|confirmation-from-another-device" || true')" = 0 ] || fail "A secret is in the journal."
 
-step "Idle memory after all of that, a minute later"
-sleep 60
+# Each process of the service with how many files it has open, and the most it may have.
+files='for pid in $(pgrep -u botkins); do echo "$(ls /proc/$pid/fd 2>/dev/null | wc -l) open of $(awk "/^Max open files/ { print \$4 \" (hard \" \$5 \")\" }" /proc/$pid/limits)  pid $pid  $(tr "\0" " " < /proc/$pid/cmdline | cut -c 1-70)"; done'
+minutes=${BOTKINS_E2E_MINUTES:-1}
+step "Open files: as many after $minutes minutes as before, with the watchdog asking every second"
+sleep 10
+in_box sh -c "$files" | tee "$work/files-before.txt"
+sleep $((minutes * 60))
+echo "after $minutes minutes:"
+in_box sh -c "$files" | tee "$work/files-after.txt"
+before=$(awk '{ all += $1 } END { print all }' "$work/files-before.txt")
+after=$(awk '{ all += $1 } END { print all }' "$work/files-after.txt")
+echo "open files of the service: $before, then $after"
+[ "$after" -lt $((before + 40)) ] || fail "The service keeps more and more files open."
+if [ -z "$js" ]; then
+  awk '/ [^ ]*botkins/ && $4 "" != substr($6, 1, length($6) - 1) "" { low = 1 } END { exit low }' "$work/files-after.txt" || fail "A process of the service did not raise its limit of open files."
+fi
+
+step "Idle memory after all of that"
 box 'pid=$(systemctl show botkins -p MainPID --value); echo "RSS $(( $(ps -o rss= -p $pid) / 1024 )) MB (pid $pid); cgroup $(( $(systemctl show botkins -p MemoryCurrent --value) / 1048576 )) MB; tasks $(systemctl show botkins -p TasksCurrent --value)"'
 
 step "Doctor, logs, and updates (the real release list: this run's version has no published terminal build)"

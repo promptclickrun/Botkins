@@ -142,10 +142,11 @@ pub fn is_local_host(hostname: &str) -> bool {
         let (a, b): (u32, u32) = (parts[0].parse().unwrap_or(0), parts[1].parse().unwrap_or(0));
         return a == 127 || a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168) || (a == 169 && b == 254);
     }
-    let hex = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let hex = |byte: &u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte);
+    // fc00::/7 and fe80::/10, by bytes: a name that was typed can hold any letter.
     host == "::1"
-        || (host.len() > 4 && matches!(&host[..2], "fc" | "fd") && hex(&host[2..4]) && host.as_bytes()[4] == b':')
-        || (host.len() > 4 && &host[..2] == "fe" && matches!(host.as_bytes()[2], b'8'..=b'b') && hex(&host[3..4]) && host.as_bytes()[4] == b':')
+        || matches!(host.as_bytes(), [b'f', b'c' | b'd', a, b, b':', ..] if hex(a) && hex(b))
+        || matches!(host.as_bytes(), [b'f', b'e', b'8'..=b'b', a, b':', ..] if hex(a))
 }
 
 /// True when an address names this computer or the private network (a server there needs no key).
@@ -794,5 +795,20 @@ fn entry(model: &Value, config: &Value) -> KeyedModel {
         context_window: tokens(model.at("contextWindow")),
         max_output: tokens(model.at("maxOutput")),
         vision: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_read_by_its_bytes() {
+        for local in ["fd12:3456::1", "[fc00::1]", "fe80::1", "febf::1"] {
+            assert!(is_local_host(local), "{local}");
+        }
+        for not in ["f\u{e9}12:3456::1", "fe8\u{2019}::1", "\u{1f331}.example", "fdgg:1::1", "fec0::1", "fd12"] {
+            assert!(!is_local_host(not), "{not}");
+        }
     }
 }

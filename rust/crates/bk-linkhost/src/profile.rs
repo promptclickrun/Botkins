@@ -208,6 +208,7 @@ impl LinkHost {
         if current.as_ref().is_some_and(|current| current.at("profileId") != proof.at("profileId")) {
             refuse!("This person already has a different Botkins profile bound.");
         }
+        let mut changed = false;
         if let Some(device) = caller {
             let still = self.principal(device);
             let same_person = still.as_ref().is_some_and(|still| {
@@ -218,11 +219,24 @@ impl LinkHost {
             }
             // An explicitly bound legacy connection becomes subject to the same profile status key; untouched QR and team
             // pairings stay legacy-trusted until this call is made.
-            self.store.change_device(device, |held| held.put("profile", proof.clone()))?;
+            changed = self.store.device(device).is_some_and(|held| held.at("profile") != proof);
+            if changed {
+                self.store.change_device(device, |held| held.put("profile", proof.clone()))?;
+            }
         }
         let mut binding = proof.clone();
-        if let Some(current) = current.filter(|current| current.at("profileId") == proof.at("profileId") && !current.list("revokedDeviceIds").is_empty()) {
+        if let Some(current) =
+            current.as_ref().filter(|current| current.at("profileId") == proof.at("profileId") && !current.list("revokedDeviceIds").is_empty())
+        {
             binding.put("revokedDeviceIds", current.at("revokedDeviceIds").clone());
+        }
+        // A binding that is what it was tells nobody: whoever hears of it may bind in turn, and two hosts that are paired with
+        // each other would never come to rest.
+        let named =
+            |member: &String| self.store.team().list("members").iter().any(|held| held.text("id") == Some(member) && held.at("name") == proof.at("name"));
+        changed |= current.as_ref() != Some(&binding) || member.as_ref().is_some_and(|member| !named(member));
+        if !changed {
+            return self.profile_descriptor(principal);
         }
         match &member {
             Some(member) => {

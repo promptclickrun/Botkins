@@ -905,26 +905,34 @@ fn routines_schedule(context: &mut Context) -> Result<i32> {
 
 // ── Workflows ───────────────────────────────────────────────────────────────────────────────────
 
+/// The workflows of an answer: the host gives them beside their runs. An older one gave the bare list.
+fn workflows_of(answer: &Value) -> &[Value] {
+    if answer.is_array() { items(Some(answer)) } else { items(get(answer, "workflows")) }
+}
+
+fn workflows_text(answer: &Value) -> String {
+    let flows = workflows_of(answer);
+    if flows.is_empty() {
+        return "No workflows yet.".to_owned();
+    }
+    let rows: Vec<Vec<String>> = flows
+        .iter()
+        .map(|w| {
+            vec![
+                safe(get(w, "name")),
+                (if yes(get(w, "enabled")) { "Active" } else { "Paused" }).to_owned(),
+                jsv::length(get(w, "nodes")).to_string(),
+                jsv::cell(get(w, "id")),
+            ]
+        })
+        .collect();
+    table(&["NAME", "STATE", "STEPS", "ID"], &rows)
+}
+
 fn workflows_list(context: &mut Context) -> Result<i32> {
-    let list = context.call("workflows.list", [])?;
-    let flows = items(Some(&list));
-    let text = if flows.is_empty() {
-        "No workflows yet.".to_owned()
-    } else {
-        let rows: Vec<Vec<String>> = flows
-            .iter()
-            .map(|w| {
-                vec![
-                    safe(get(w, "name")),
-                    (if yes(get(w, "enabled")) { "Active" } else { "Paused" }).to_owned(),
-                    jsv::length(get(w, "nodes")).to_string(),
-                    jsv::cell(get(w, "id")),
-                ]
-            })
-            .collect();
-        table(&["NAME", "STATE", "STEPS", "ID"], &rows)
-    };
-    context.print(&list, text);
+    let answer = context.call("workflows.list", [])?;
+    let text = workflows_text(&answer);
+    context.print(&answer, text);
     Ok(Exit::OK)
 }
 
@@ -1145,14 +1153,7 @@ fn workflows_webhook(context: &mut Context) -> Result<i32> {
     let wants_secret = context.flag("set-secret");
     if auth.is_none() && !wants_secret {
         let listed = context.call("workflows.list", [])?;
-        let workflows: &[Value] = match &listed {
-            Value::Array(list) => list,
-            other => match get(other, "workflows") {
-                Some(Value::Array(list)) => list,
-                _ => &[],
-            },
-        };
-        let Some(wf) = workflows.iter().find(|w| get(w, "id").and_then(Value::as_str) == Some(id.as_str())) else {
+        let Some(wf) = workflows_of(&listed).iter().find(|w| get(w, "id").and_then(Value::as_str) == Some(id.as_str())) else {
             return Err(CliError::new("Workflow not found."));
         };
         let triggers: Vec<&Value> =

@@ -6,11 +6,15 @@
 
 mod common;
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use bk_base::{Error, Json, JsonMut, Value, js, json, now_ms};
 use bk_gate::gate::Teamwork;
 use bk_link::crypto::{KeyPair, b64u, boxed, hkdf32, unb64u};
+use bk_linkhost::LinkEvent;
 use bk_teamwork::peers::Peers;
 
 use common::*;
@@ -293,4 +297,156 @@ fn the_boot_nonce_is_in_the_hello_and_is_a_nonce() {
         assert_eq!(hello.text("serverId"), Some(pair.a.id.as_str()));
         assert_ne!(boot_of(&pair.a), boot_of(&pair.b));
     });
+}
+
+// ── binding each other ──────────────────────────────────────────────────────────────────────────
+
+/// Whose pairing holds an old name and an old address of the other computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Old {
+    Both,
+    OnlyA,
+    OnlyB,
+    Neither,
+}
+
+/// Two hosts that are paired with each other.
+async fn paired(a: Kind, b: Kind, old: Old) -> Pair {
+    let pair = Pair::of(a, b).await;
+    for (host, other, is_old) in [(&pair.a, &pair.b, matches!(old, Old::Both | Old::OnlyA)), (&pair.b, &pair.a, matches!(old, Old::Both | Old::OnlyB))] {
+        if is_old {
+            host.paired.add(other, "Old name", &["10.0.0.2:4000"]);
+        } else {
+            host.paired.add(other, &other.link.store.name(), &[&other.addr.to_string()]);
+        }
+    }
+    pair
+}
+
+/// Something about the Link of this computer changed that has nothing to do with its name, key or routes.
+fn event(host: &Host) {
+    let next = if host.link.store.read(|data| data.screen == "view") { "off" } else { "view" };
+    host.link.set_screen_mode(next).expect("a screen mode");
+}
+
+async fn two_hosts_come_to_rest(a: Kind, b: Kind) {
+    for old in [Old::Both, Old::OnlyA, Old::OnlyB, Old::Neither] {
+        come_to_rest(a, b, old).await;
+    }
+}
+
+async fn come_to_rest(a: Kind, b: Kind, old: Old) {
+    let pair = paired(a, b, old).await;
+    pair.a.start();
+    pair.b.start();
+    // Each binds itself and the other. Being bound by the other is an event, and brings about nothing more.
+    let started = pair.settled().await;
+    let before = 2;
+    assert!((before + 2..=before + 6).contains(&started), "{a:?} with {b:?}, old: {old:?}: {started} tickets");
+
+    // The directory has each computer by the name it gives itself, not by an old pairing's.
+    for host in [&pair.a, &pair.b] {
+        let rows = pair.service.rows.lock();
+        let row = rows.iter().map(|(_, row)| row).find(|row| row.text("serverId") == Some(host.id.as_str())).expect("a row");
+        assert_eq!(row.text("name"), Some(host.link.store.name().as_str()), "{a:?} with {b:?}, old: {old:?}");
+    }
+
+    // Nothing is asked for while they only run, nor for an event that changes none of what the directory holds.
+    for _ in 0..5 {
+        event(&pair.a);
+        event(&pair.b);
+        assert_eq!(pair.settled().await, started, "{a:?} with {b:?}, old: {old:?}");
+    }
+    // An explicit look finds everything as it is.
+    pair.a.profile.bind_all().await.expect("a look");
+    pair.b.profile.bind_all().await.expect("a look");
+    assert_eq!(pair.settled().await, started, "{a:?} with {b:?}, old: {old:?}");
+
+    // A real change binds that computer again, once: what a pairing says of the other, and this computer's own name.
+    pair.a.paired.rename(&pair.b.id, "Studio");
+    pair.a.profile.bind_all().await.expect("bound");
+    assert_eq!(pair.settled().await, started + 1, "{a:?} with {b:?}, old: {old:?}");
+    pair.a.link.set_name(&Value::from("Desk")).expect("a name");
+    pair.a.profile.bind_all().await.expect("bound");
+    assert_eq!(pair.settled().await, started + 2, "{a:?} with {b:?}, old: {old:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desktop_and_a_terminal_host_come_to_rest() {
+    two_hosts_come_to_rest(Kind::Desktop, Kind::Terminal).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_desktops_come_to_rest() {
+    two_hosts_come_to_rest(Kind::Desktop, Kind::Desktop).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_terminal_hosts_come_to_rest() {
+    two_hosts_come_to_rest(Kind::Terminal, Kind::Terminal).await;
+}
+
+/// Lets time pass for whatever waits, without waiting for it.
+async fn pass(seconds: u64) {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(seconds)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_computer_that_could_not_be_bound_is_left_alone_for_a_while() {
+    let pair = Pair::of(Kind::Desktop, Kind::Terminal).await;
+    pair.a.start();
+    let start = pair.settled().await;
+    pair.a.paired.add(&pair.b, "Old name of B", &["10.0.0.2:4000"]);
+    pair.service.limited.store(true, Ordering::SeqCst);
+
+    // The service refuses because it is asked too often. Events don't ask again before the wait is over, and each refusal
+    // doubles it: 30 seconds, then 60.
+    for _ in 0..5 {
+        event(&pair.a);
+        assert_eq!(pair.settled().await, start + 1);
+    }
+    pass(15).await;
+    event(&pair.a);
+    assert_eq!(pair.settled().await, start + 1);
+    pass(16).await;
+    event(&pair.a);
+    assert_eq!(pair.settled().await, start + 2);
+    pass(40).await;
+    event(&pair.a);
+    assert_eq!(pair.settled().await, start + 2);
+    pass(21).await;
+    event(&pair.a);
+    assert_eq!(pair.settled().await, start + 3);
+
+    // The person asks for it: at once, whatever the wait. It works again now, and nothing more is asked for.
+    pair.service.limited.store(false, Ordering::SeqCst);
+    assert_eq!(pair.a.profile.bind_all().await.expect("bound"), vec![pair.b.id.clone()]);
+    assert_eq!(pair.settled().await, start + 4);
+    event(&pair.a);
+    assert_eq!(pair.settled().await, start + 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binding_that_stays_as_it_was_is_no_event() {
+    let pair = Pair::new().await;
+    let link = &pair.b.link;
+    let events = std::sync::Arc::new(AtomicUsize::new(0));
+    let heard = events.clone();
+    link.on_event(std::sync::Arc::new(move |event| {
+        if matches!(event, LinkEvent::Status) {
+            heard.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let owner = json!({"kind": "owner"});
+    // The other computer binds this one with its own device: that is another binding than this computer's own.
+    let first = link.bind_profile_for(&owner, &json!("profile-1|token-a"), None).await.expect("bound");
+    assert_eq!(events.load(Ordering::SeqCst), 1);
+    assert_eq!(link.profile_binding(&owner).expect("a binding").text("deviceId"), Some("device-token-a"));
+    // Again the same: it is answered as before, and nobody is told.
+    assert_eq!(link.bind_profile_for(&owner, &json!("profile-1|token-a"), None).await.expect("bound"), first);
+    assert_eq!(events.load(Ordering::SeqCst), 1);
+    link.bind_profile_for(&owner, &json!("profile-1|token-b"), None).await.expect("bound");
+    assert_eq!(events.load(Ordering::SeqCst), 2);
 }

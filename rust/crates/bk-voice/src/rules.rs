@@ -375,11 +375,7 @@ pub fn is_word_id(text: &str) -> bool {
 
 /// A language as the OpenAI routes want it: "en-US" is "en" (the page only keeps regional codes for Chinese).
 pub fn iso(language: &str) -> String {
-    if language.len() >= 3 && language[..3].eq_ignore_ascii_case("zh-") {
-        language.to_lowercase()
-    } else {
-        language.split('-').next().unwrap_or("").to_lowercase()
-    }
+    if js::after(language, "zh-").is_some() { language.to_lowercase() } else { language.split('-').next().unwrap_or("").to_lowercase() }
 }
 
 // ── Azure voices ────────────────────────────────────────────────────────────────────────────────

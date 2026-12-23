@@ -44,6 +44,9 @@ struct Connections {
     held: HashMap<Role, Connected>,
 }
 
+/// How long a listener that takes no connection is quiet about it before it says so again.
+const SAY_AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct Hub {
     boot: String,
     epoch: String,
@@ -76,6 +79,11 @@ impl Hub {
     /// Everybody is served who can be. A role that nobody serves is refused from now on.
     pub fn open(&self) {
         self.open.send_replace(true);
+    }
+
+    /// Whether [`Self::open`] was called: who answers some of its calls earlier waits here with the others.
+    pub fn opened(&self) -> watch::Receiver<bool> {
+        self.open.subscribe()
     }
 
     /// Who serves a role, as soon as that is known.
@@ -117,13 +125,18 @@ impl Hub {
 
     /// Takes connections until the host stops. Then the others are told, so that they end quietly.
     pub async fn listen(self: Arc<Self>, mut listener: Listener, closing: CancellationToken) {
+        // A host that has no file left for a connection stays so for a while: it is said every few seconds, not at each try.
+        let mut said: Option<tokio::time::Instant> = None;
         loop {
             let (reader, writer) = tokio::select! {
                 () = closing.cancelled() => break,
                 accepted = bk_rt::hub::accept(&mut listener) => match accepted {
                     Ok(taken) => taken,
                     Err(error) => {
-                        tracing::warn!("a connection could not be taken: {error}");
+                        if said.is_none_or(|said| said.elapsed() >= SAY_AGAIN) {
+                            tracing::warn!("a connection could not be taken: {error}");
+                            said = Some(tokio::time::Instant::now());
+                        }
                         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                         continue;
                     }

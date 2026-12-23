@@ -355,8 +355,8 @@ fn legacy_date(text: &str) -> Option<i64> {
         None => None,
         Some(zone) if matches!(zone.as_str(), "GMT" | "UTC" | "UT" | "Z") => Some(0),
         Some(zone) if zone.len() == 5 && (zone.starts_with('+') || zone.starts_with('-')) => {
-            let hours: i32 = zone[1..3].parse().ok()?;
-            let minutes: i32 = zone[3..5].parse().ok()?;
+            let hours: i32 = zone.get(1..3)?.parse().ok()?;
+            let minutes: i32 = zone.get(3..5)?.parse().ok()?;
             let seconds = hours * 3600 + minutes * 60;
             Some(if zone.starts_with('-') { -seconds } else { seconds })
         }
@@ -710,4 +710,15 @@ pub async fn fetch_headlines(fetch: Arc<dyn Fetch>, options: Options, cancel: &C
     }
     let taken = std::mem::take(&mut *buckets.lock());
     Ok(balanced(taken, usize::try_from(limit).unwrap_or(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_with_a_letter_in_it_is_no_date() {
+        assert!(date_parse("Wed, Dec 25, 2024 10:00:00 +0100").is_some());
+        assert_eq!(date_parse("Wed, Dec 25, 2024 10:00:00 +1\u{e9}2"), None);
+    }
 }

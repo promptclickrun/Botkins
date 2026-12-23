@@ -91,6 +91,13 @@ pub fn ellipsis(text: &str, limit: usize) -> String {
     if len(text) <= limit { text.to_owned() } else { format!("{}…", head(text, limit.saturating_sub(1))) }
 }
 
+/// What follows `prefix`, which may be written in any letter case. (A slice at the prefix's length ends the program where a
+/// character lies across that place: an apostrophe a phone types has three bytes.)
+pub fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
 /// `String(number)`.
 pub fn number(value: f64) -> String {
     if value.is_finite() {

@@ -227,7 +227,7 @@ impl Service {
                     {
                         let (manager, log) = (linked.profile.manager.clone(), service.log());
                         tokio::spawn(async move {
-                            if let Err(error) = manager.bind_all().await {
+                            if let Err(error) = manager.bind_after_event().await {
                                 log.error(&format!("Profile bind: {}", error.message()));
                             }
                         });

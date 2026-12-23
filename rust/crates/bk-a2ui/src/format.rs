@@ -261,7 +261,7 @@ fn zone_offset(text: &str) -> Option<i64> {
         return Some(0);
     }
     let sign = if text.starts_with('-') { -1 } else { 1 };
-    let digits: String = text[1..].chars().filter(char::is_ascii_digit).collect();
+    let digits: String = text.chars().skip(1).filter(char::is_ascii_digit).collect();
     let (hours, minutes) = (digits.get(..2)?.parse::<i64>().ok()?, digits.get(2..4)?.parse::<i64>().ok()?);
     (hours <= 23 && minutes <= 59).then_some(sign * (hours * 60 + minutes))
 }
@@ -394,4 +394,21 @@ fn parse_loose(text: &str) -> Option<i64> {
 fn parse_date(text: &str) -> Option<i64> {
     let trimmed = js::trim(text);
     parse_iso(trimmed).or_else(|| parse_loose(trimmed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_written_with_another_dash_is_no_date() {
+        for dash in ["\u{2212}", "\u{2013}"] {
+            assert_eq!(
+                parse_date(&format!("Dec 25, 2024 10:00 GMT{dash}0500")),
+                parse_date("Dec 25, 2024 10:00 GMT+0500"),
+                "read as JavaScript does, by its digits"
+            );
+            assert_eq!(parse_date(&format!("Dec 25, 2024 10:00 GMT{dash}5")), None);
+        }
+    }
 }
