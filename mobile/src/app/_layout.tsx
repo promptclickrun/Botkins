@@ -279,7 +279,7 @@ export default function RootLayout() {
           <Stack screenOptions={page} screenLayout={screenLayout} UNSTABLE_router={screenNavigation}>
             {/* Each guard names where it leads. Without it, a phone with no computer was sent to the first open route by file name, which is the team join sheet. */}
             <Stack.Protected guard={!paired} redirectTo="/">
-              <Stack.Screen name="welcome" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade", statusBarStyle: "dark" }} />
+              <Stack.Screen name="welcome" options={{ headerShown: false, contentStyle: { backgroundColor: screenBg }, gestureEnabled: false, fullScreenGestureEnabled: false, animation: "fade" }} />
               <Stack.Screen name="demo" options={half} />
             </Stack.Protected>
             <Stack.Protected guard={paired} redirectTo="/welcome">

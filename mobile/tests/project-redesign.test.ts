@@ -464,7 +464,7 @@ test("phone ProjectChatsPage confirms before removing a chat (both hold menu and
       env.getLastPan()?.onDeactivate({ translationX: -50 });
     });
     const row = mounted.root.root.findByType("Row" as any);
-    const swipeRemoveBtn = row.props.trailing;
+    const swipeRemoveBtn = row.props.action;
     assert.equal(swipeRemoveBtn.props.title, "Remove");
     await act(async () => {
       swipeRemoveBtn.props.onPress();

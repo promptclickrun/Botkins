@@ -595,21 +595,21 @@ function AgentDetailBody({
                     title={cred.id}
                     subtitle={`Created ${ago(cred.createdAt)}${cred.endedAt ? ` · Ended ${ago(cred.endedAt)}` : ""}`}
                     trailing={
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Badge
-                          label={cred.status}
-                          tone={cred.status === "active" ? "success" : cred.status === "revoked" ? "danger" : "neutral"}
+                      <Badge
+                        label={cred.status}
+                        tone={cred.status === "active" ? "success" : cred.status === "revoked" ? "danger" : "neutral"}
+                      />
+                    }
+                    action={
+                      cred.status === "active" && !revoked && (
+                        <IconButton
+                          icon={Trash2}
+                          label={`Revoke credential ${cred.id}`}
+                          color={colors.danger}
+                          disabled={!online}
+                          onPress={() => askRevokeCredential(cred.id)}
                         />
-                        {cred.status === "active" && !revoked && (
-                          <IconButton
-                            icon={Trash2}
-                            label={`Revoke credential ${cred.id}`}
-                            color={colors.danger}
-                            disabled={!online}
-                            onPress={() => askRevokeCredential(cred.id)}
-                          />
-                        )}
-                      </View>
+                      )
                     }
                     onPress={
                       cred.status === "active" && !revoked && online
