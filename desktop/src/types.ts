@@ -1319,7 +1319,8 @@ export type RemoteHost = {
   /** The one the window shows now. */
   current: boolean;
   pausedUpload?: string;
-  state?: "idle" | "connecting" | "online" | "offline" | "revoked";
+  /** "locked": the keychain can't open its pairing now. The host keeps the pairing and tries again; `id` is a stand-in until then. */
+  state?: "idle" | "connecting" | "online" | "offline" | "revoked" | "locked";
   route?: "direct" | "relay" | null;
   version?: string;
   capabilities?: string[];

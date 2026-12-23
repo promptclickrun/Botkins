@@ -333,9 +333,9 @@ test("pairing with a code makes this app a desktop device of the host, and the c
   assert.ok(secret.length > 20 && !kept.includes(secret), "the secret key is not in the file as it is");
   assert.ok(!JSON.stringify(b.remote.list()).includes(secret));
   assert.deepEqual(Object.keys(b.remote.list()[0]).sort(), ["addedAt", "current", "id", "included", "name"]);
-  // The app opened again later knows the host; with another key for the credentials it knows none.
+  // The app opened again later knows the host; with another key for the credentials it can't use it.
   assert.deepEqual(b.make().list().map((h) => h.id), [paired.id]);
-  assert.deepEqual(new RemoteHosts({ file: b.file, protect: { wrap: (x) => x, unwrap: () => null }, lib }).list(), []);
+  assert.deepEqual(new RemoteHosts({ file: b.file, protect: { wrap: (x) => x, unwrap: () => null }, lib }).list().map((h) => [h.name, h.state]), [[paired.name, "locked"]]);
   // The pairing link the host shows works too, and pairing again replaces this app's entry on both sides.
   // (The link lists this computer's network addresses; the test keeps to the loopback one.)
   const shown = new URL(a.link.startPairing().url);
@@ -344,6 +344,67 @@ test("pairing with a code makes this app a desktop device of the host, and the c
   assert.equal(again.id, paired.id);
   assert.equal(b.remote.list().length, 1);
   assert.equal(a.link.status().devices.length, 1);
+});
+
+// A start without the keychain (or a trial on the person's folder) once wrote the list without the computers it couldn't open.
+test("a pairing that doesn't open stays in the file, is shown as locked and comes back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const file = join(tempDir(t), "remote-hosts.json");
+  const lib = { LinkClient: class { start() {} stop() {} watch() {} } };
+  let answers = false;
+  const seal = (value) => ({ wrapped: "sealed:" + Buffer.from(JSON.stringify(value)).toString("base64") });
+  const keychain = { wrap: (text) => seal(JSON.parse(text)).wrapped, unwrap: (kept) => answers ? Buffer.from(kept.slice(7), "base64").toString() : null };
+  const pairing = (id) => ({ serverId: id, serverKey: "public", secretKey: "secret of " + id, hosts: ["127.0.0.1:9"], name: id });
+  const before = {
+    current: null, unified: true, excludedHosts: ["studio"],
+    hosts: [
+      { name: "Studio", addedAt: 5, pairing: seal(pairing("studio")) },
+      { name: "Cloud", addedAt: 6, team: "Us", profileBound: true, pairing: seal(pairing("cloud")) },
+    ],
+    joins: [{ id: "join", team: "Them", createdAt: 7, attempt: seal({ keys: {}, target: {} }) }],
+  };
+  writeFileSync(file, JSON.stringify(before));
+  const saved = () => JSON.parse(readFileSync(file, "utf8"));
+  const open = (protect, changed) => new RemoteHosts({ file, protect, persistProfileKeys: !!protect, lib, changed });
+  for (const protect of [keychain, null]) {
+    const remote = open(protect);
+    assert.deepEqual(remote.list().map((h) => [h.name, h.state, h.included]), [["Studio", "locked", false], ["Cloud", "locked", false]]);
+    // Going back to the one view saves, before the person does anything.
+    remote.resume();
+    remote.setUnified(false);
+    remote.setUnified(true);
+    assert.throws(() => remote.use(remote.list()[0].id), { message: "The keychain can't open the pairing with Studio right now. Botkins keeps the pairing and tries again." });
+    assert.equal(remote.unifiedEnabled(), true, "and nothing else changed");
+    assert.deepEqual(saved(), before);
+  }
+  // The keychain answers a while after the start: both are back, in their places.
+  let changes = 0;
+  const remote = open(keychain, () => changes++);
+  t.mock.timers.tick(15_000);
+  assert.equal(remote.list()[0].state, "locked");
+  answers = true;
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(remote.list().map((h) => h.id), ["studio", "cloud"]);
+  assert.equal(changes, 1, "the window hears of it");
+  assert.deepEqual(open(keychain).list().map((h) => h.id), ["studio", "cloud"], "and at the next start");
+  // One that never opens can be unpaired. Signing out of the profile lets go of what came through it.
+  answers = false;
+  const later = open(keychain);
+  await later.forget(later.list()[0].id);
+  assert.deepEqual(saved().hosts, [before.hosts[1]]);
+  later.dropProfileBound();
+  assert.deepEqual(later.list(), []);
+});
+
+test("a file of pairings that can't be read is kept beside the new one", (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, "remote-hosts.json");
+  writeFileSync(file, '{"hosts":[{"name":"Stu');
+  const remote = new RemoteHosts({ file, lib: { LinkClient: class {} } });
+  remote.setUnified(true);
+  const kept = readdirSync(dir).find((name) => name.includes("unreadable"));
+  assert.equal(readFileSync(join(dir, kept), "utf8"), '{"hosts":[{"name":"Stu');
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).hosts, []);
 });
 
 test("a profile computer without a vault stays in memory and never writes its private key", (t) => {

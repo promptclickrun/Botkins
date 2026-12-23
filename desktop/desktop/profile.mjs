@@ -98,10 +98,13 @@ export class ProfileManager {
     try {
       const saved = JSON.parse(readFileSync(this.file, "utf8"));
       let value = saved?.protected;
+      // Until it opens, only the person's next sign-in takes its place (`save`).
+      this.locked = !!value;
       if (value && this.protect?.unwrap) value = this.protect.unwrap(value);
       else if (saved?.plain && !this.protect) value = saved.plain;
       if (typeof value !== "string") return;
       const state = JSON.parse(value);
+      this.locked = false;
       if (!this.protect?.wrap || !this.protect?.unwrap) {
         // A development/trial folder may not have a keychain. It can remember the person's
         // local-only choice, but never resurrect a token, verifier or profile-bound retry.
@@ -129,6 +132,8 @@ export class ProfileManager {
 
   save() {
     if (!this.file) return;
+    if (this.locked && !(this.session && this.protect?.wrap && this.protect?.unwrap)) return;
+    this.locked = false;
     const state = JSON.stringify({
       version: VERSION,
       // This object contains the session token and browser verifier.  Keep the whole object under
@@ -565,7 +570,7 @@ export class ProfileManager {
       const local = this.localDescriptor();
       const ids = new Set(this.pendingBindings.filter((id) => !(this.localDisconnected && local?.serverId === id)));
       if (local && !this.localDisconnected) ids.add(local.serverId);
-      for (const host of this.remoteHosts()?.list?.() ?? []) ids.add(host.id);
+      for (const host of this.remoteHosts()?.list?.() ?? []) if (host.state !== "locked") ids.add(host.id);
       const done = [];
       let dirty = false;
       for (const id of ids) {

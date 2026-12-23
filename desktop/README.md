@@ -194,7 +194,7 @@ The checks use a scripted model on loopback and a temporary home, without an acc
 
 **Trial runs.** To try the app without touching the installed one, start it on a data folder of its own with `BOTKINS_DATA_DIR=<folder>`. The tests and smokes do. These variables set up such a run:
 
-- `BOTKINS_DATA_DIR` names the data folder. The data folder rename of **Upgrading from an earlier build** never runs when it is set.
+- `BOTKINS_DATA_DIR` names the data folder. The data folder rename of **Upgrading from an earlier build** never runs when it is set. Naming the app's own folder starts the app as usual, not a trial.
 - `BOTKINS_LINK_PORT` is the port the phone link listens on, so a trial run never takes the installed app's.
 - `BOTKINS_PUSH=1` lets a trial run send notifications to phones through the Botkins relay. Without it, a run on a data folder of its own sends nothing to the relay for that (the link refuses the request), so a test can't ping a real phone.
 - `BOTKINS_NEARBY=1` lets a trial run announce itself on the local network. Without it, such a run stays quiet, so it doesn't appear in a phone's list of computers.
