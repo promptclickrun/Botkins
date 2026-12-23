@@ -21,8 +21,8 @@ import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { McpAppCard, Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
 import { ROUTER_PROVIDER, turnTag, type RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
-import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
-import { stuckSteps, updateWords, workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { crewOf, isBackground } from "./activityStory";
+import { stuckSteps, updateWords, workDuration, workEvents, type WorkHeld, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger, type ChildWorkRow } from "./childWork";
@@ -108,18 +108,15 @@ export type Item =
       run: Run;
       entries: FoldEntry[];
       hideJobs?: true;
-      /** The whole line as shown: "Completed · 8 actions · 1 update · 2m 14s · 1 failed". */
+      /** The line before its rows are counted: "Completed · 8 events · 2m 14s". */
       line: string;
-      /** What VoiceOver says for it. */
-      spoken: string;
-      /** The line without its failures and extra: "Stopped · 14 actions · 3m 10s". */
-      lead: string;
+      /** What its folder holds (`WorkHeld`, flat so an unchanged row is kept), and how long the turn took: the line is said from them (workTrail.ts). */
+      calls: WorkHeld["calls"];
+      updates: WorkHeld["updates"];
+      older?: number;
+      took?: number;
       /** The failed calls the turn stopped on. They show outside the line. */
       stuck?: Step[];
-      /** "1 failed", or empty: drawn in the danger colour. */
-      failed: string;
-      /** Said after it: "2 helpers finished", or empty. */
-      extra: string;
       /** How the turn ended when it didn't finish (endingOf): the line says so, never "Completed". */
       ending?: Ending["kind"];
     };
@@ -748,32 +745,30 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     if (group) items.push(...kept());
     const inlineRun = inlineRunOf(run);
-    // Helpers and background commands are rows in the opened line (FoldRow.tsx); a finished crew is said for a screen reader.
+    // Helpers and background commands are rows in the opened line (FoldRow.tsx).
     const crew = showTools ? crewOf(inlineRun) : null;
-    const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
     const shownOwn = showTools ? own : [];
     const hasVisibleTools = showTools && (shownOwn.length > 0 || !!input.workerRuns?.has(run.id) || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
     const stuck = stuckSteps(own, ending?.kind);
     const lined = fold.some((entry) => entry.kind !== "person") || hasVisibleTools || stuck.length > 0;
     if (lined) {
-      const said = workLine({
-        took: workDuration(run, shownOwn), extra, ending: ending?.kind,
-        // An ask to another bot is an action too, though its divider draws it.
-        actions: shownOwn.length + (showTools ? (run.steps ?? []).filter((step) => isStepCoveredByRail(step, run)).length : 0),
-        updates: fold.filter((entry) => entry.kind === "text").length,
-        failed: shownOwn.filter((step) => step.status === "Failed").length,
-      });
+      const took = workDuration(run, shownOwn);
+      const held: WorkHeld = {
+        calls: shownOwn.map((step) => step.id),
+        updates: fold.flatMap((entry) => (entry.kind === "text" ? [entry.text] : [])),
+        older: showTools && !run.steps?.length ? run.stepCount ?? run.usedTools?.filter((name) => toolKind(name) !== null).length ?? 0 : 0,
+      };
+      // The rows of helpers and background commands join the count where they are known (FoldRow.tsx).
+      const said = workLine({ took, ending: ending?.kind, events: workEvents(held) });
       items.push({
         kind: "fold",
         key: "f:" + run.id,
         run: inlineRun,
         entries: fold,
         ...(!showTools && { hideJobs: true as const }),
-        line: said.text,
-        spoken: said.spoken,
-        lead: said.lead,
-        failed: said.failed,
-        extra,
+        line: said.lead,
+        ...held,
+        took,
         ...(stuck.length > 0 && { stuck }),
         ...(ending && { ending: ending.kind }),
       });

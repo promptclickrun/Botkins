@@ -96,7 +96,7 @@ import {
   RunCards,
 } from "./ChatActivity";
 import { stuckSteps, updateWords } from "./shared/workStory";
-import { runEnding, WorkStory, type StoryNote } from "./WorkStory";
+import { lineSteps, runEnding, WorkStory, type StoryNote } from "./WorkStory";
 import { backgroundWork, WorkNotices, type WorkJob } from "./WorkJobs";
 import { LiveSegment, Reconnecting } from "./LiveSegment";
 import { KeepPlace } from "./KeepPlace";
@@ -2038,7 +2038,7 @@ function ChatViewBody({
       if (event.kind !== "person" || isAgentMessage(event.value) || event.value.taskUpdate || event.value.taskResult) continue;
       persons.push({ key: event.key, at: event.at, text: (event.value.answer?.title ? event.value.answer.title + ": " : "") + event.value.text });
     }
-    const visibleSteps = folded && showTools ? storySteps(allSteps, run).length : 0;
+    const visibleSteps = folded && showTools ? lineSteps(run).length : 0;
     const visibleOlderWork = showTools ? olderWork : null;
     const visibleThoughts = showThinking && !!run.reasoning?.some((thought) => /\S/.test(thought.text));
     const visibleUpdates = showUpdates && receiptUpdates.length > 0;

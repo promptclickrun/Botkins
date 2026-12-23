@@ -144,7 +144,7 @@ const r1: Run = { id: "r1", chatId: "c1", title: "Check the deploy", time: 0, st
 
 test("folded, a finished turn is the person's message, their steers and answers, the reply, and one fold line under it", () => {
   const items = chatTimeline(input({ timeline: true, messages: worked, runs: { r1 } }));
-  assert.deepEqual(shape(items), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "user:Yes", "assistant:Restarted. Staging is healthy again.", "fold:Completed · 5 actions · 2 updates · 52s"]);
+  assert.deepEqual(shape(items), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "user:Yes", "assistant:Restarted. Staging is healthy again.", "fold:Completed · 7 events · 52s"]);
   // The fold holds everything else, in the order it happened; a helper's own step stays in its sheet.
   assert.deepEqual(inside(items), [
     "thought:Read the deploy log before anything.",
@@ -161,14 +161,14 @@ test("folded, a finished turn is the person's message, their steers and answers,
   const reply = items.at(-2);
   assert.ok(reply?.kind === "message" && reply.end, "the reply ends the turn; its cards stay with it");
   const fold = items.at(-1);
-  assert.ok(fold?.kind === "fold" && fold.key === "f:r1" && fold.lead === "Completed · 5 actions · 2 updates · 52s", "how it ended, what it did, and the time");
+  assert.ok(fold?.kind === "fold" && fold.key === "f:r1" && fold.line === "Completed · 7 events · 52s", "how it ended, what it did, and the time");
 });
 
 test("folded, from an older computer: the steps and the steer's place are in the fold, the reply in the chat", () => {
   const older = [worked[0], worked[2], { role: "assistant", text: "Restarted. Staging is healthy again.", runId: "r1" } as Message];
   const plain = { ...r1, reasoning: undefined, steps: workedSteps.map(({ agentId: _agentId, ...rest }) => rest) };
   const items = chatTimeline(input({ messages: older, runs: { r1: plain } }));
-  assert.deepEqual(shape(items), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "assistant:Restarted. Staging is healthy again.", "fold:Completed · 5 actions · 52s"]);
+  assert.deepEqual(shape(items), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "assistant:Restarted. Staging is healthy again.", "fold:Completed · 5 events · 52s"]);
   assert.deepEqual(inside(items), ["step:s1", "step:h1", "step:s2", "you:Only staging, please", "step:s3", "step:s4"]);
 });
 
@@ -181,26 +181,26 @@ test("the line's story holds the thoughts, whatever Work in chat is", () => {
   assert.deepEqual(inside(off), inside(lines));
 });
 
-test("the line holds every call, and calls a failure out", () => {
+test("the line counts every call and update, a failed one too, and says no more about it", () => {
   const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
   const failed = chatTimeline(input({ timeline: true, messages: worked, runs: { r1: failedRun } }));
-  assert.deepEqual(shape(failed).at(-1), "fold:Completed · 5 actions · 2 updates · 52s · 1 failed");
+  assert.deepEqual(shape(failed).at(-1), "fold:Completed · 7 events · 52s");
   assert.deepEqual(inside(failed), ["thought:Read the deploy log before anything.", "text:I'll look at the last deploy first.", "step:s1", "step:h1", "step:s2", "you:Only staging, please", "text:Staging only, then. One question first.", "step:s3", "you:Restart the staging server?: Yes", "step:s4"]);
   // A single call still has a line.
   const quiet = chatTimeline(input({ messages: [ask, { role: "assistant", text: "Done.", runId: "r1" }], runs: { r1: run({ status: "Completed", steps: [step("a", 1)] }) } }));
-  assert.deepEqual(shape(quiet), ["user:Do the thing", "assistant:Done.", "fold:Completed · 1 action"]);
+  assert.deepEqual(shape(quiet), ["user:Do the thing", "assistant:Done.", "fold:Completed · 1 event"]);
 });
 
 test("a turn that ended with no reply: its line says how it ended, then the reason with Try again; what it wrote is in the line", () => {
   const stalled = run({ status: "Needs you", finished: at(700), detail: "Copilot session stalled without an event for 600 seconds.", steps: [step("a", 1), step("b", 2, { status: "Interrupted" })] });
   const items = chatTimeline(input({ messages: [ask], runs: { r1: stalled }, running: stalled, marks: { r1: { marks: { "s:a": 0, "s:b": 0 }, text: "I found three files and" } } }));
-  assert.deepEqual(shape(items), ["user:Do the thing", "fold:Needs attention · 2 actions · 1 update · 11m 40s", "ended:Timed out (try again)"]);
+  assert.deepEqual(shape(items), ["user:Do the thing", "fold:Failed · 3 events · 11m 40s", "ended:Timed out (try again)"]);
   assert.deepEqual(inside(items), ["step:a", "step:b", "text:I found three files and"]);
   const ended = items.at(-1);
   assert.ok(ended?.kind === "ended" && ended.lined, "the line already says how it ended: the note gives the reason");
   // Only tools, no reply, finished: the line and nothing after it.
   const tools = chatTimeline(input({ messages: [ask], runs: { r1: run({ status: "Completed", finished: at(4), steps: [step("a", 1)] }) } }));
-  assert.deepEqual(shape(tools), ["user:Do the thing", "fold:Completed · 1 action · 4s"]);
+  assert.deepEqual(shape(tools), ["user:Do the thing", "fold:Completed · 1 event · 4s"]);
 });
 
 test("a call the turn stopped on is kept outside its line; one it worked around is only counted", () => {
@@ -236,7 +236,7 @@ test("from live to finished the reply keeps its place and the line appears under
   const done = run({ status: "Completed", finished: at(3), steps });
   const finished = chatTimeline(input({ timeline: true, messages: [ask, { role: "assistant", text: "All done.", runId: "r1", time: at(2) }], runs: { r1: done }, running: null }));
   assert.deepEqual(shape(working), ["user:Do the thing", "live:All done."]);
-  assert.deepEqual(shape(finished), ["user:Do the thing", "assistant:All done.", "fold:Completed · 1 action · 3s"]);
+  assert.deepEqual(shape(finished), ["user:Do the thing", "assistant:All done.", "fold:Completed · 1 event · 3s"]);
   // Before anything has come there is no row: the rail's live segment says the bot is working.
   const quiet = chatTimeline(input({ timeline: true, messages: [ask], running: run({ steps: [] }), live: { stream: "" } }));
   assert.deepEqual(shape(quiet), ["user:Do the thing"]);
@@ -281,7 +281,7 @@ test("a group chat keeps each member's reply in turn, with interim texts in the 
   const second: Message = { role: "assistant", text: "Otto here.", runId: "r1", botId: "otto", time: at(6) };
   const done = run({ status: "Completed", finished: at(8), steps: [step("a", 2)] });
   const items = chatTimeline(input({ group: true, timeline: true, messages: [ask, note, first, second], runs: { r1: done } }));
-  assert.deepEqual(shape(items), ["user:Do the thing", "assistant:Mira here.", "assistant:Otto here.", "fold:Completed · 1 action · 1 update · 8s"]);
+  assert.deepEqual(shape(items), ["user:Do the thing", "assistant:Mira here.", "assistant:Otto here.", "fold:Completed · 2 events · 8s"]);
   assert.deepEqual(inside(items), ["text:Mira: checking the calendar.", "step:a"]);
   const last = items.at(-2);
   assert.ok(last?.kind === "message" && last.end);
@@ -301,17 +301,17 @@ test("inlineFinishedFolds puts a finished line on its final reply while a reply-
   assert.deepEqual(shape(inlined), ["user:Check the deploy and fix what's broken", "user:Only staging, please", "user:Yes", "assistant:Restarted. Staging is healthy again."]);
   const reply = inlined.at(-1);
   assert.ok(reply?.kind === "message" && reply.fold?.kind === "fold" && reply.fold.run.id === "r1");
-  assert.equal(reply.fold.line, "Completed · 5 actions · 2 updates · 52s");
+  assert.equal(reply.fold.line, "Completed · 7 events · 52s");
 
-  // A failed step is said in the line, in the danger colour.
+  // A failed step is counted like any other: it shows as failed inside.
   const failedRun = { ...r1, steps: workedSteps.map((s) => (s.id === "s4" ? { ...s, status: "Failed" } : s)) };
   const failedReply = inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: worked, runs: { r1: failedRun } }))).at(-1);
   assert.ok(failedReply?.kind === "message" && failedReply.fold);
-  assert.equal(failedReply.fold.failed, "1 failed");
+  assert.equal(failedReply.fold.line, "Completed · 7 events · 52s");
 
   // Reply-less turn keeps its standalone line row.
   const toolsOnly = inlineFinishedFolds(chatTimeline(input({ messages: [ask], runs: { r1: run({ status: "Completed", finished: at(4), steps: [step("a", 1)] }) } })));
-  assert.deepEqual(shape(toolsOnly), ["user:Do the thing", "fold:Completed · 1 action · 4s"]);
+  assert.deepEqual(shape(toolsOnly), ["user:Do the thing", "fold:Completed · 1 event · 4s"]);
 
   // reuseItems keeps the message when its line is unchanged, and replaces it when the line changes.
   const firstPass = reuseItems(new Map(), inlined);
