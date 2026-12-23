@@ -76,7 +76,7 @@ try {
   await b.page.getByRole("button", { name: /^Computers/ }).click();
   const block = b.page.getByRole("dialog").locator("#set-pane");
   // This computer is listed under its own name, with what it is below.
-  await block.getByText(/^This computer · \d+ bots?$/).first().waitFor({ timeout: 30000 });
+  await block.getByText(/^This computer · \d+ bots?( · \d[\d.]*)?$/).first().waitFor({ timeout: 30000 });
   await b.shot("1-b-settings-computers-empty.png");
   await block.getByRole("button", { name: "Connect another computer", exact: true }).click();
   await block.getByLabel("Pairing link").fill(url);
