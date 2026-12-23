@@ -250,7 +250,7 @@ export async function runScriptCommand(ws, { chat, bot, run, task, command, args
   // Botkins is quitting: the run is picked up again when it opens (and says it can't be run again).
   if (ws.closing) return;
   run.script = { exitCode: result.exitCode };
-  const reply = scriptReply(command.name, result).slice(0, 128000);
+  const reply = ws.scrubOutput(scriptReply(command.name, result)).slice(0, 128000);
   if (run.scheduleId == null && run.taskId == null) {
     chat.messages.push({ role: "command", plain: true, time: Date.now(), runId: run.id, text: reply });
     return;

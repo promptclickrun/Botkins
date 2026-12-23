@@ -22,6 +22,7 @@ import { bundledPi, PiProvider } from "../desktop/providers/pi/index.mjs";
 import { cliEnv } from "../desktop/providers/cli.mjs";
 import { ToolBridge } from "../desktop/providers/toolbridge.mjs";
 import { recordActivity } from "../desktop/activity.mjs";
+import { Credentials } from "../desktop/link/credentials.mjs";
 import { main as cliMain } from "../cli/main.mjs";
 import { terminalPaths } from "../desktop/terminal/paths.mjs";
 import { startService } from "../desktop/terminal/serve.mjs";
@@ -202,6 +203,7 @@ test("bundled Pi: host-side redaction scrubs known secrets before model context,
 
   const vaultSecret = "vault-super-secret-token-ABCDEF123456";
   const gatewaySecret = "gateway-secret-token-XYZ987654";
+  const savedLogin = "made-up-Login-7431!";
   const bridge = new ToolBridge();
   const provider = new PiProvider({ dataDir: join(root, "pi-data"), binary, bridge, env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root } });
   t.after(async () => {
@@ -238,11 +240,16 @@ test("bundled Pi: host-side redaction scrubs known secrets before model context,
     headers: { Authorization: "Bearer " + vaultSecret },
   });
 
+  // A login saved in Settings, in its own store beside the tool servers' vault.
+  const credentials = new Credentials({ dir: join(root, "link"), searchPath: [] });
+  await credentials.save({ name: "Example", kind: "login", value: savedLogin });
+  ws.secureInputs.credentials = () => credentials;
+
   const leakTool = {
     name: "leak_tool",
     description: "Returns sensitive output",
     parameters: { type: "object", properties: {} },
-    handler: async () => `leaked vault=${vaultSecret} gw=${gatewaySecret}`,
+    handler: async () => `leaked vault=${vaultSecret} gw=${gatewaySecret} login=${savedLogin}`,
   };
 
   const session = await provider.openSession({
@@ -285,6 +292,7 @@ test("bundled Pi: host-side redaction scrubs known secrets before model context,
   const secondReqText = JSON.stringify(modelRequests[1]);
   assert.equal(secondReqText.includes(vaultSecret), false, "vault secret must be scrubbed before reaching the model");
   assert.equal(secondReqText.includes(gatewaySecret), false, "gateway secret must be scrubbed before reaching the model");
+  assert.equal(secondReqText.includes(savedLogin), false, "a saved login must be scrubbed before reaching the model");
   assert.ok(secondReqText.includes("•••"), "redaction marker should appear in scrubbed tool result");
 
   // Pi's persisted session jsonl must not contain the secrets.
@@ -295,10 +303,11 @@ test("bundled Pi: host-side redaction scrubs known secrets before model context,
     const content = readFileSync(join(sessionsDir, file), "utf8");
     assert.equal(content.includes(vaultSecret), false, `vault secret leaked into ${file}`);
     assert.equal(content.includes(gatewaySecret), false, `gateway secret leaked into ${file}`);
+    assert.equal(content.includes(savedLogin), false, `saved login leaked into ${file}`);
   }
 
   // Persist to workspace.db (including a synthetic unscrubbed step to verify the SQLite layer backstop too).
-  run.steps.push({ id: "direct-step", name: "bash", status: "Done", output: `raw=${vaultSecret}` });
+  run.steps.push({ id: "direct-step", name: "bash", status: "Done", output: `raw=${vaultSecret} login=${savedLogin}` });
   ws.save();
   assert.ok(ws.sqlite, "workspace should be backed by SQLite");
   const rows = ws.sqlite.db.prepare("SELECT id, output FROM run_steps WHERE run_id = ?").all(run.id);
@@ -306,6 +315,7 @@ test("bundled Pi: host-side redaction scrubs known secrets before model context,
   for (const row of rows) {
     assert.equal(String(row.output ?? "").includes(vaultSecret), false, `vault secret persisted in workspace.db step ${row.id}`);
     assert.equal(String(row.output ?? "").includes(gatewaySecret), false, `gateway secret persisted in workspace.db step ${row.id}`);
+    assert.equal(String(row.output ?? "").includes(savedLogin), false, `saved login persisted in workspace.db step ${row.id}`);
   }
 
   await session.close();

@@ -454,6 +454,34 @@ export function scrub(value, secrets, depth = 0) {
   return scrubWith(value, replace, depth);
 }
 
+/** A saved record's own secret fields, when its value is JSON (a sign-in, a service account). */
+const SECRET_FIELDS = ["accessToken", "refreshToken", "access_token", "refresh_token", "id_token", "idToken", "clientSecret", "client_secret", "private_key", "privateKey", "apiKey", "api_key", "token", "password", "secret"];
+/** A saved value and the parts of it that are secret by themselves: a Bearer token without its scheme, a JSON record's fields. */
+export function secretParts(value) {
+  if (typeof value !== "string") return [];
+  const out = [value];
+  const bearer = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1];
+  if (bearer) out.push(bearer);
+  if (value.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value);
+      out.push(...SECRET_FIELDS.map((field) => parsed?.[field]), parsed?.registration?.clientSecret, parsed?.registration?.client_secret);
+    } catch {}
+  }
+  return out.filter((part) => typeof part === "string");
+}
+/** A card number as it is printed: its digits alone, and in groups with spaces or dashes. */
+export function cardNumberForms(digits) {
+  const groups = [digits.match(/.{1,4}/g) ?? []];
+  if (digits.length === 15) groups.push([digits.slice(0, 4), digits.slice(4, 10), digits.slice(10)]);
+  return [...new Set([digits, ...groups.flatMap((group) => [group.join(" "), group.join("-")])])];
+}
+// What a saved login may be that ordinary text holds too: one plain word of up to 15 letters, up to
+// 7 digits, or one character repeated. Hiding it would blank out that text. Under MIN_SCRUB nothing is hidden.
+const ORDINARY = /^(?:[A-Za-z]?[a-z]{0,14}|[A-Z]{0,15}|\d{0,7}|(.)\1*)$/s;
+const MAX_USED = 200;
+const ONE_TIME_CODE = /^\s*\d{6,10}\s*$/; // a manager gave the code, not its seed: it is gone in seconds
+
 export class Credentials {
   /**
    * @param options.dir         Folder for credentials.json.
@@ -489,6 +517,8 @@ export class Credentials {
       return protonDemo ?? this.proton;
     } }).map((driver) => [driver.id, driver]));
     this.statuses = null;
+    this.used = new Set(); // values read from a password manager since Botkins opened: in memory only
+    this.hidden = null;
   }
 
   protonPass(method, input) {
@@ -773,6 +803,63 @@ export class Credentials {
     };
   }
 
+  /**
+   * The saved values to hide in what a tool prints: { values, unread }. For the scrub in this
+   * process only: never sent, written or logged. `unread` is true when the store, or a value in it,
+   * can't be opened. Never throws, and gives the same object until something changes.
+   *
+   * A password manager is not asked: its values are here only once one was read to be used.
+   */
+  secretsToHide() {
+    const { entries, proton, locked } = this.vault;
+    const known = this.hidden;
+    if (known && known.entries === entries && known.proton === proton) return known.result;
+    const values = new Set();
+    let unread = !!locked;
+    const add = (value) => {
+      for (const part of secretParts(value)) {
+        for (const text of [part, part.trim()]) if (text.length >= MIN_SCRUB && !ORDINARY.test(text)) values.add(text);
+      }
+    };
+    const open = (id, sealed, use) => {
+      if (locked || !sealed) return;
+      try {
+        use(this.vault.openCiphertext(id, sealed));
+      } catch {
+        unread = true;
+      }
+    };
+    const seed = (value) => {
+      add(value);
+      try {
+        const { secret } = parseTotpSpec(value);
+        add(secret);
+        add(secret.toUpperCase().replace(/[\s=-]+/g, ""));
+      } catch {}
+    };
+    const card = (value) => cardNumberForms(value).forEach(add);
+    for (const entry of entries) {
+      open(entry.id, entry.secret, entry.kind === "totp" ? seed : entry.kind === "payment-card" ? card : add);
+      open(entry.id + ":totp", entry.totpSecret, seed);
+      // A card's number is the entry's own value too (save() writes both).
+      for (const [field, sealed] of Object.entries(entry.sealedFields ?? {})) if (field !== "number") open(entry.id + ":field:" + field, sealed, add);
+    }
+    open("proton-pass-agent", proton?.secret, (value) => {
+      add(value);
+      add(JSON.parse(value).key);
+    });
+    for (const value of this.used) (/^otpauth:/i.test(value) ? seed : add)(value);
+    this.hidden = { entries, proton, result: { values: [...values], unread } };
+    return this.hidden.result;
+  }
+  /** Keeps a value read from a password manager, so that a tool that prints it later has it hidden. */
+  keepHidden(value) {
+    if (typeof value !== "string" || !value || this.used.has(value)) return;
+    this.used.add(value);
+    if (this.used.size > MAX_USED) this.used.delete(this.used.values().next().value);
+    this.hidden = null;
+  }
+
   // ── Reading (on the computer only) ─────────────────────────────────────────────────────────
 
   /** The value of a credential, read now. Only LinkHost's own code calls this; no answer to a phone holds it. */
@@ -785,6 +872,7 @@ export class Credentials {
       );
       if (typeof value !== "string" || !value) throw new Failure("The value is empty.");
       if (value.length > MAX_READ) throw new Failure("The value is too long to use.");
+      this.keepHidden(value);
       return value;
     }
     const entry = this.find(id);
@@ -793,6 +881,7 @@ export class Credentials {
       : await this.driver(entry.source).read(entry.ref ?? {});
     if (typeof value !== "string" || !value) throw new Failure("The value is empty.");
     if (value.length > MAX_READ) throw new Failure("The value is too long to use.");
+    if (entry.source !== "vault" && !entry.ref?.totp) this.keepHidden(value);
     return value;
   }
   /**
@@ -878,6 +967,7 @@ export class Credentials {
       const raw = await this.guard(this.driver(resolved.ref.manager), (d) =>
         d.read({ vaultId: resolved.ref.vaultId, itemId: resolved.ref.itemId, fieldId: resolved.totpField.id, totp: true }),
       );
+      if (!ONE_TIME_CODE.test(raw)) this.keepHidden(raw);
       return generateTotp(raw, { now, allowCodePassthrough: true });
     }
     const entry = this.find(id);
@@ -888,6 +978,7 @@ export class Credentials {
     }
     const ref = entry.ref ?? {};
     const raw = await this.driver(entry.source).read({ ...ref, totp: true });
+    if (!ONE_TIME_CODE.test(raw)) this.keepHidden(raw);
     return generateTotp(raw, { now, allowCodePassthrough: true });
   }
   /**

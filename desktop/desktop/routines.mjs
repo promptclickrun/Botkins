@@ -1674,8 +1674,10 @@ function runScriptRoutine(ws, chat, entry, trigger, extra = {}) {
       ws.agentWork.release(task);
     }
   };
-  task.done = execute().then((result) => {
+  task.done = execute().then((ran) => {
     if (task.forceFinalized) return;
+    // The run's step, the reply and the follow-up's prompt all take the output from here.
+    const result = { ...ran, output: ws.scrubOutput(ran.output) };
     // An audience change invalidated this script's command environment. The process was stopped,
     // and bytes it printed before Stop belonged to the prior audience, not the newly shared chat.
     const output = task.discardPrivateOutput ? "" : result.output;
