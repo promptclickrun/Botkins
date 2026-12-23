@@ -62,7 +62,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
     darkTheme: "ink",
     themePicked: false,
     backdrop: "clean" as const,
-    thinkingStyle: "coast",
+    thinkingStyle: "bands",
     textSize: 16,
     font: "system" as const,
     fontPicked: false,
@@ -147,7 +147,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
           darkColorTheme: "bluebell",
           themePicked: true,
           backdrop: "mesh",
-          thinkingStyle: "orbit",
+          thinkingStyle: "crew",
           font: "lora",
           fontPicked: true,
           textSize: "large",
@@ -191,7 +191,7 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   assert.equal(prefsStore.getState().lightTheme, "fern");
   assert.equal(prefsStore.getState().darkTheme, "bluebell");
   assert.equal(prefsStore.getState().backdrop, "mesh");
-  assert.equal(prefsStore.getState().thinkingStyle, "orbit");
+  assert.equal(prefsStore.getState().thinkingStyle, "crew");
   assert.equal(prefsStore.getState().textSize, 18);
   assert.equal(prefsStore.getState().agentMessages, "bubbles");
   assert.equal(prefsStore.getState().agentBubbleColor, "#2563eb");
@@ -210,10 +210,10 @@ test("mobile settingsSync reconciles incoming host settings, auto-downloads miss
   // User changes on mobile push back to the host.
   chatStub.setChatPrefs({ defaultProject: "rh~work~p" });
   assert.equal(pushed.length, 0, "the default project stays on this phone");
-  prefsStub.setPrefs({ mode: "light", backdrop: "grid", thinkingStyle: "current", avatarAnimations: false });
+  prefsStub.setPrefs({ mode: "light", backdrop: "grid", thinkingStyle: "juggle", avatarAnimations: false });
   chatStub.setChatPrefs({ work: "off", updates: true, realtimeReactions: true });
   assert.equal(pushed.length, 2);
-  assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid", thinkingStyle: "current" } }, "the phone's Animations switch is not sent");
+  assert.deepEqual(pushed[0], { appearance: { theme: "light", backdrop: "grid", thinkingStyle: "juggle" } }, "the phone's Animations switch is not sent");
   assert.deepEqual(pushed[1], { chatDisplay: { steps: "folded", thinking: "hidden", updates: true, realtimeReactions: true }, showUpdates: true }, "a computer from before Work in chat gets the old pair");
 
   // That computer sends the pair back: Off has no pair of its own, and the phone keeps it.
@@ -447,7 +447,7 @@ test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOr
 
   // Phone changes appearance, menu sidebar, chatDisplay, and carouselOrder -> desktop receives all four.
   await phone.call("setPreferences", {
-    appearance: { theme: "dark", colorTheme: "fern", backdrop: "mesh", thinkingStyle: "current" },
+    appearance: { theme: "dark", colorTheme: "fern", backdrop: "mesh", thinkingStyle: "juggle" },
     sidebar: { order: ["Home", "Market", "Work", "Chats", "Today", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"], hidden: ["Today", "Chats", "Projects", "Tasks", "Routines", "Spaces", "Wiki", "Activity", "Usage"] },
     chatDisplay: { steps: "folded", thinking: "hidden", botTap: "latest", timestamps: true, realtimeReactions: false },
     carouselOrder: [canonicalBotRef("srv1", "scout"), canonicalBotRef("srv1", "pip")],
@@ -458,7 +458,7 @@ test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOr
     return (
       s?.appearance?.theme === "dark" &&
       s?.appearance?.colorTheme === "fern" &&
-      s?.appearance?.thinkingStyle === "current" &&
+      s?.appearance?.thinkingStyle === "juggle" &&
       s?.sidebar?.order?.[1] === "Market" &&
       s?.chatDisplay?.steps === "folded" &&
       s?.chatDisplay?.botTap === "latest" &&
@@ -471,6 +471,8 @@ test("end-to-end LinkHost syncs appearance, sidebar, chatDisplay, and carouselOr
   assert.ok(Array.isArray(missingDownloadedFaceIds([], new Set())));
   assert.ok(hostAppearanceToMobilePrefs({ theme: "dark" })?.mode === "dark");
   assert.ok(mobilePrefsToHostAppearance({ mode: "light" })?.theme === "light");
+  // A computer from before these styles keeps an old one, which the phone leaves alone.
+  assert.equal(hostAppearanceToMobilePrefs({ theme: "dark", thinkingStyle: "orbit" })?.thinkingStyle, undefined);
   assert.ok(sidebarToMobileMenu({ order: ["Home", "Work"], hidden: [] })?.bar.includes("work"));
   assert.ok(mobileMenuToSidebar({ bar: ["work"], allOrder: ["work"] }).order.includes("Work"));
   assert.deepEqual(applyCanonicalCarouselOrder(["a", "b"], ["b", "a"], (x) => [x]), ["b", "a"]);

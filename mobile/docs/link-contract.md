@@ -1171,7 +1171,7 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 
 ## Thinking style
 
-`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `bands`, `peek`, `crew`, `juggle` or `melt`. Missing, invalid and earlier saved values (`coast`, `current`, `orbit`) use `bands`. An earlier style sent by an older app is accepted and leaves the computer's style as it was. An app that reads an earlier style from the computer keeps its own and doesn't send `thinkingStyle` to it. `avatarAnimations` remains local to each device.
 
 ## Orchestration rules (`orchestration-rules-v1`)
 

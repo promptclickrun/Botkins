@@ -165,7 +165,6 @@
   & .set-default strong { font-size: calc(17px * var(--text-scale)); letter-spacing: -.03em; }
   & .set-model-mark { display: grid; place-items: center; flex: none; width: 43px; height: 43px; border: 1px solid var(--set-edge); border-radius: 13px; }
   & .set-change { font-size: var(--set-size); font-weight: 600; color: var(--accent-text); }
-  & .ts-preview .ts-track { height: clamp(80px, 19cqw, 122px); }
   & .set-control select { min-width: min(150px, 100%); max-width: min(260px, 100%); }
   & .set-page > .set-foot { margin: -12px 4px 0; }
   & .set-day { height: 32px; position: relative; border-radius: 10px; overflow: hidden; background: var(--sunken); }

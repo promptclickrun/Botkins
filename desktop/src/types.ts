@@ -4119,6 +4119,8 @@ export type ModelInfo = {
   group?: string;
   /** One line about the model, when the provider gives one. */
   description?: string;
+  /** A listing Botkins adds that this account's access to hasn't been checked. */
+  supplemental?: boolean;
   /** The provider's own pick. */
   recommended?: boolean;
   /** The thinking levels the model takes, lowest first. Empty when the provider manages thinking itself. */
