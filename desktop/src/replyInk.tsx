@@ -11,9 +11,9 @@ type Run = { from: number; to: number; start: number; pace: number };
 
 /** What comes in whole, without a fade. */
 const WHOLE = new Set(["pre", "table"]);
-/** What fades as one word: code, a file, a person's tag. */
 /** Words that start within one frame of each other share a span. */
 const FRAME_MS = 16;
+/** What fades as one word: code, a file, a person's tag. */
 const oneWord = (node: Node) => node.tagName === "code" || (node.tagName === "span" && !!node.properties && Object.keys(node.properties).some((key) => key.startsWith("data")));
 const words = (node: Node): string => node.value ?? (node.children ?? []).map(words).join("");
 /** A block's rendered text, without what comes in whole. */
