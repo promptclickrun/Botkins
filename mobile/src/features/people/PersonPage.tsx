@@ -17,6 +17,8 @@ function formatSource(source: PersonFact["source"] | undefined): string {
   return source.note || source.type;
 }
 
+const sure = (confidence: number | undefined) => Math.round((confidence ?? 0) * 100) + "% sure";
+
 export default function PersonPage() {
   const { slug = "", kind: rawKind = "person" } = useLocalSearchParams<{ slug: string; kind?: string }>();
   const kind: PeopleEntityKind = rawKind === "group" ? "group" : "person";
@@ -309,7 +311,7 @@ export default function PersonPage() {
                 {explained && (
                   <View style={{ padding: space.sm, borderRadius: radius.sm, backgroundColor: colors.sunken, gap: space.xs }}>
                     {explained.length === 0 ? (
-                      <T variant="caption" color="ink2">No source was saved for this.</T>
+                      <T variant="caption" color="ink2">No source was saved for this. {sure(fact.confidence)}</T>
                     ) : (
                       explained.map((entry) => (
                         <View key={entry.id} style={{ gap: 2 }}>
@@ -318,11 +320,11 @@ export default function PersonPage() {
                             {entry.source?.excerpt ? `: "${entry.source.excerpt}"` : ""}
                           </T>
                           <T variant="caption" color="ink2">
-                            {Math.round(entry.confidence * 100)}% sure{entry.by ? " · saved by " + (entry.by === "you" ? "you" : entry.by) : ""}
+                            {[sure(entry.confidence), entry.by === "owner" ? "saved by you" : entry.by === "bot" ? "saved by a bot" : entry.by].filter(Boolean).join(" · ")}
                           </T>
                           {entry.chain?.length > 1 && (
                             <T variant="caption" color="ink2">
-                              Before: {entry.chain.map((s) => s.text).join(", then ")}
+                              Earlier: {entry.chain.map((s) => s.text).join(", then ")}
                             </T>
                           )}
                         </View>

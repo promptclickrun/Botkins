@@ -4,7 +4,7 @@ import { View } from "react-native";
 import type { PeopleEntityKind, PeopleListView, PersonSummary } from "@/link/types";
 import { useCapability, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, space } from "@/ui";
+import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, space, T } from "@/ui";
 import { ChoiceMenu } from "@/features/settings/Chat";
 import { SHARE_ITEMS, type ShareMode, SHARING_HELP } from "./sharing";
 
@@ -180,9 +180,12 @@ export default function PeopleList() {
         </View>
       ))}
 
-      <Group>
-        <ChoiceMenu stacked title="Share across your bots" subtitle={SHARING_HELP} subtitleLines={4} value={shareMode} options={SHARE_ITEMS} onChange={(next) => void onShareChange(next)} />
-      </Group>
+      <View style={{ gap: space.sm }}>
+        <Group>
+          <ChoiceMenu stacked title="Share across your bots" value={shareMode} options={SHARE_ITEMS} onChange={(next) => void onShareChange(next)} />
+        </Group>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>{SHARING_HELP}</T>
+      </View>
     </Page>
   );
 }

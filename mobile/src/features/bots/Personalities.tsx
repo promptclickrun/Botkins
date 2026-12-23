@@ -99,7 +99,7 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
     {draft ? <>
       <Field label="Name" value={draft.name} editable={!saving} onChangeText={name => setDraft({ ...draft, name })} />
       <Field area label="Personality" value={draft.text} editable={!saving} style={{ height: 230 }} onChangeText={text => setDraft({ ...draft, text })} />
-      <T variant="footnote" color="muted">Saved to your library. A bot uses it when you choose it.</T>
+      <T variant="footnote" color="muted">Saves to your library. A bot uses it when you choose it.</T>
       <Button title="Save personality" disabled={locked || !draft.name.trim() || !draft.text.trim()} onPress={() => change({ op: "save", ...draft }, "Saved to your library.")} />
       <Button title="Cancel" disabled={saving} variant="ghost" onPress={() => dirty ? discard(() => setDraft(undefined)) : setDraft(undefined)} />
     </> : <>
