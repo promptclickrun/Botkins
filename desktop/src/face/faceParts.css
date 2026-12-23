@@ -105,13 +105,13 @@
     color: var(--ink);
     font-size: calc(14px * var(--text-scale));
   }
-  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"]), textarea, select) {
+  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"], .mp-find input), textarea, select) {
     border: 0;
     border-radius: 16px;
     background: color-mix(in srgb, var(--ink) 6%, transparent);
     font-size: calc(16px * var(--text-scale));
   }
-  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"]), select) {
+  & :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="search"], .mp-find input), select) {
     min-height: 44px;
   }
   & label:not(.face-row, .bots-search) {

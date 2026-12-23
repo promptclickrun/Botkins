@@ -750,8 +750,8 @@ try {
   await expect(linkSwitch).toBeChecked();
   await settings.getByRole("tab", { name: "Roles", exact: true }).click();
   await settings.getByRole("button", { name: "Edit", exact: true }).first().click();
-  await expect(settings.locator(".team-scope strong")).toContainText(["Agents", "Spaces"]);
-  await expect(settings.locator(".team-scope strong", { hasText: "Today" })).toHaveCount(0);
+  await expect(settings.locator(".team-scope summary > span")).toContainText(["Bots", "Spaces"]);
+  await expect(settings.locator(".team-scope summary > span", { hasText: "Today" })).toHaveCount(0);
   await settings.getByRole("button", { name: "Close dialog" }).click();
   await expect(settings).toBeHidden();
   console.log("Team settings show Spaces for the scope Today, and the switch Members may share by link.");

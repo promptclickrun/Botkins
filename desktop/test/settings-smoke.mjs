@@ -328,11 +328,12 @@ try {
   const saved = ["b0", { voice: { live: { provider: "azure", model: "my-voice-prod" } } }];
   assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved]);
   await page.evaluate(() => { window.voiceProfile = true; window.render(); });
+  await page.locator(".bot-profile summary", { hasText: /knows in voice/ }).click();
   await page.locator(".bot-profile .bot-voice-digest-section").waitFor();
   assert.equal(await deployment.inputValue(), "my-voice-prod");
   await deployment.fill("");
   await deployment.blur();
-  await card.getByText("Same as Settings", { exact: true }).filter({ visible: true }).first().waitFor();
+  await page.waitForFunction(() => window.voiceWrites.length > 1);
   assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved, ["b0", { voice: null }]]);
   assert.deepEqual(errors, []);
 } finally {
