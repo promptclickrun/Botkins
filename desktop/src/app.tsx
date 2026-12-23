@@ -59,6 +59,7 @@ import { ModelPickerState, pickerHost } from "./ModelPickerHost";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
+import { ScreenGuard } from "./ScreenGuard";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
@@ -1774,6 +1775,7 @@ function App() {
           </div>
         )}
         <FaceFrame.Provider value={faceFrame}>
+        <ScreenGuard place={[host, deferredPage, deferredChat?.id, openWorkerRow?.id, deferredProfileBot?.id].join(":")} home={faceGoHome}>
         {hostDown ? (
           <FacePage title={using.name} back={false} fill quiet>
             <HostUnreachable state={state} pairAgain={() => settings("Computers")} />
@@ -1815,6 +1817,7 @@ function App() {
             }}
           />
         ) : pageView()}
+        </ScreenGuard>
         </FaceFrame.Provider>
       </main>
       {!hostDown && canViewAgents && <PrimaryNotice key={primaryKey(state)} storageKey={primaryKey(state)} state={state} show={!deferredChat && !deferredProfileBot && (deferredPage === "Home" || deferredPage === "Bots")} fail={fail} />}
@@ -1962,9 +1965,9 @@ if (windowMode === "dictation-capture") {
   createRoot(document.getElementById("root")!).render(<DictationCapture />);
 } else if (windowMode === "quick-chat") {
   void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
-  createRoot(document.getElementById("root")!).render(<QuickChat />);
+  createRoot(document.getElementById("root")!).render(<ScreenGuard><QuickChat /></ScreenGuard>);
 } else {
   // Read local artwork at boot. The catalog is opened explicitly from Bot Studio.
   void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
-  createRoot(document.getElementById("root")!).render(<App />);
+  createRoot(document.getElementById("root")!).render(<ScreenGuard><App /></ScreenGuard>);
 }
