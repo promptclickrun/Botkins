@@ -1,4 +1,4 @@
-// The phone's real-time computer use and Default computer-use model ("computer-use-model-v1"):
+// The phone's real-time computer use and Computer use model ("computer-use-model-v1"):
 // the computer's own page shows what runs and changes only that computer; Settings search and the
 // defaults picker offer the model only to the owner of a computer that supports it.
 import assert from "node:assert/strict";
@@ -71,10 +71,10 @@ test("without a Decision model real-time can't turn on, says why and links to it
   assert.equal(live.props.toggled, false);
   assert.equal(live.props.disabled, true);
   assert.equal(live.props.subtitle, "Choose a Decision model first.");
-  assert.equal(shown.row("Default computer-use model")!.props.subtitle, "Current chat's model", "no default: it says it inherits");
+  assert.equal(shown.row("Computer use model")!.props.subtitle, "Current chat's model", "no default: it says it inherits");
   assert.match(shown.text(), /current chat's model when none is set/);
   await act(async () => shown.row("Choose a Decision model")!.props.onPress());
-  await act(async () => shown.row("Default computer-use model")!.props.onPress());
+  await act(async () => shown.row("Computer use model")!.props.onPress());
   assert.deepEqual(opened, ["decision", "model"]);
   assert.deepEqual(calls, []);
 });
@@ -84,7 +84,7 @@ test("with a Decision model it turns on over that computer's link, then names th
   const calls: unknown[][] = [];
   const shown = await page("b", calls);
   t.after(shown.unmount);
-  assert.match(shown.row("Default computer-use model")!.props.subtitle, /^Vision One/);
+  assert.match(shown.row("Computer use model")!.props.subtitle, /^Vision One/);
   await act(async () => shown.row("Real-time computer use")!.props.onToggle(true));
   assert.deepEqual(calls, [["b", "setPreferences", { realtimeComputerUse: true }]]);
   views.c = view({ computerUse: true, realtimeComputerUse: true, decisionModel: decision });
@@ -99,7 +99,7 @@ test("an unavailable saved model stays saved and says computer use stops rather 
   views.d = view({ computerUse: true, decisionModel: decision, computerUseModel: { model: "retired", provider: "copilot" } });
   const shown = await page("d", [], [], [vision]);
   t.after(shown.unmount);
-  assert.match(shown.row("Default computer-use model")!.props.subtitle, /^retired · Unavailable\. Computer use stops instead of switching models\./);
+  assert.match(shown.row("Computer use model")!.props.subtitle, /^retired · Unavailable\. Computer use stops instead of switching models\./);
   assert.equal(shown.row("Real-time computer use")!.props.disabled, true);
 });
 
