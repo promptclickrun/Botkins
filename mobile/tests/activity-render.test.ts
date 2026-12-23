@@ -308,6 +308,7 @@ test("the phone pins current work separately from newest-first history until the
   assert.equal(pin.parent, log.parent);
   assert.ok(pin.props.style.maxHeight);
   assert.equal(pin.findByType("Label").props.children, "Working now");
+  assert.deepEqual(log.findAllByType("Label").map((node) => node.props.children).slice(0, 2), ["Recent activity", "Agents"]);
   const rows = pin.findAllByType("Tap");
   assert.deepEqual(rows.map((row) => row.findAllByType("T").map((text) => text.props.children)), [
     ["Testing", "Alfie", "4s"], ["Checking logs", "Glory", "8s"], ["Watching", "Alfie", "3s"],
@@ -327,7 +328,7 @@ test("the phone pins current work separately from newest-first history until the
   const worker = { id: "h", runId: "r", chatId: "c", status: "done" };
   await act(async () => workers.setState([worker], true));
   await act(async () => log.findByProps({ title: "Glory" }).props.onPress());
-  assert.equal(pushed.at(-1), worker, "Crew opens the matching worker even after it leaves Working now");
+  assert.equal(pushed.at(-1), worker, "Agents opens the matching worker even after it leaves Working now");
   const idle = { ...run, steps: [], agents: [] };
   await act(async () => state.setState({ running: { c: { ...idle, reasoning: [{ id: "t", text: "**Reading results**\nDetails", started: 10_000 }] } } }));
   assert.equal(pin.findAllByType("T").some((node) => node.props.children === "Reading results"), true);
@@ -341,6 +342,7 @@ test("the phone pins current work separately from newest-first history until the
   await act(async () => state.setState({ running: { c: { ...run, finished: 12_000 } } }));
   assert.equal(scrollers().length, 1, "even a stale Working snapshot with an end time has no pin");
   assert.equal(scrollers()[0].findByType("Command").props.step.id, "old");
+  assert.ok(!scrollers()[0].findAllByType("Label").some((node) => node.props.children === "Recent activity"), "a finished turn is one list, so nothing names it");
 });
 
 test("a covered conversation releases its reasoning and the focused sheet can read its own", async (t) => {

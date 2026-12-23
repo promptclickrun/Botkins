@@ -1,5 +1,5 @@
 // One helper (route /chat/helper, a sheet), read as a small chat: what the bot asked it, its steps
-// as they happen (oldest first), what it is doing now, and its answer as its reply. "Stop helper"
+// as they happen (oldest first), what it is doing now, and its answer as its reply. "Stop agent"
 // shows while it runs, when the computer can stop it on its own ("stop-helper-v1"). It follows the
 // turn live. An older computer doesn't say which steps were a helper's; the sheet says where to get that.
 import { useLocalSearchParams } from "expo-router";
@@ -34,7 +34,7 @@ export default function HelperActivity() {
 
   if (!run || !detail)
     return (
-      <Sheet title="Helper">
+      <Sheet title="Agent">
         <EmptyState icon={CircleDashed} title="Nothing to show" />
       </Sheet>
     );
@@ -57,7 +57,7 @@ export default function HelperActivity() {
       footer={
         stoppable ? (
           <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-            <Button title="Stop helper" variant="danger" wide onPress={() => confirmStop(chatId, helper.id, helper.name, "helper")} />
+            <Button title="Stop agent" variant="danger" wide onPress={() => confirmStop(chatId, helper.id, helper.name, "helper")} />
           </View>
         ) : undefined
       }
@@ -68,7 +68,7 @@ export default function HelperActivity() {
           <Elapsed started={helper.started} finished={helper.finished} on={onShow && live} />
         </View>
         <T variant="footnote" color="muted" numberOfLines={2}>
-          {"Helper of " + botName + " · started at " + clockOffset(helper.started - run.time)}
+          {"Agent of " + botName + " · started at " + clockOffset(helper.started - run.time)}
         </T>
       </View>
 
@@ -93,7 +93,7 @@ export default function HelperActivity() {
         <Label>{steps ? (steps.length === 1 ? "1 step" : steps.length + " steps") : "Steps"}</Label>
         {steps === null ? (
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            Update the app on your computer to see this helper's steps.
+            Update the app on your computer to see this agent's steps.
           </T>
         ) : steps.length ? (
           <Group>

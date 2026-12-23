@@ -184,7 +184,7 @@ export function BotActivity({ bot, item }: { bot: Bot; item?: string }) {
     <>
       {!!item && !!runs && !named && <T variant="callout" color="muted">This run isn’t here any more. The latest ones are below.</T>}
       {workers && (
-        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
+        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Agents · " + workingCount(workers) : "Agents" }]} value={view} onChange={setView} />
       )}
       {workers && view === "workers" ? <WorkersList list={workers} /> : (
         <>

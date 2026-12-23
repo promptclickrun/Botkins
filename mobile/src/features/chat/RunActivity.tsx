@@ -421,7 +421,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
   const facts = [took, !live && stepCount, model, run.usage ? compactNumber(run.usage.input) + " in · " + compactNumber(run.usage.output) + " out" : undefined].filter(Boolean).join(" · ");
   // Which chapters start open: each reads it once, when it first shows.
   const opened = openChapters(chapters, stepId);
-  // A step tapped elsewhere that belongs to a helper or the background: it opens at the top of Crew.
+  // A step tapped elsewhere that belongs to a helper or the background: it opens at the top of Agents.
   const outside = stepId && !chapters.some((chapter) => chapter.steps.some((step) => step.id === stepId)) ? run.steps?.find((step) => step.id === stepId) : undefined;
 
   const summary = (
@@ -486,8 +486,9 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
         {!live && summary}
         {recent.length > 0 && (
           <View>
-            <Label>Recent activity</Label>
-            <View style={{ paddingTop: space.xs }}>
+            {/* While the turn runs this parts it from Working now. A finished one has only this list. */}
+            {live && <Label>Recent activity</Label>}
+            <View style={live && { paddingTop: space.xs }}>
               {recent.map((chapter, i) => (
                 <ChapterView key={chapter.key} chapter={chapter} start={run.time} startOpen={opened.has(chapter.key)} stepId={stepId} chatId={chatId} runId={runId} thinking={thinking} markdown={markdown} last={i === recent.length - 1} />
               ))}
@@ -497,7 +498,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
 
         {(!!crew || !!outside) && (
           <View>
-            <Label>Crew</Label>
+            <Label>Agents</Label>
             <Group>
               {outside && <StepRow step={outside} chatId={chatId} runId={runId} startOpen helperName={run.agents?.find((agent) => agent.id === outside.agentId)?.name} />}
               {crew?.members.map((member) => {
