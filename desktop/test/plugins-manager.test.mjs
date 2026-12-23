@@ -46,7 +46,7 @@ test("a copied folder arrives switched on, and its settings survive restart behi
   assert.ok(readFileSync(join(source, "plugin.json"), "utf8").includes("memory-fixture"));
 });
 
-test("a bot in an approve-all chat still needs the person's approval and secure input", async (t) => {
+test("a bot's plugin change asks the person, not in an approve-all chat, and a key always comes from secure input", async (t) => {
   const { pluginTools } = await import("../desktop/plugin-tools.mjs");
   const dir = mkdtempSync(join(tmpdir(), "botkins-propose-plugin-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,7 +68,7 @@ test("a bot in an approve-all chat still needs the person's approval and secure 
     chat = ws.chat(ws.createChat(bot.id)),
     task = {},
     run = { id: "fixture" };
-  chat.approval = "all";
+  chat.approval = "ask";
   ws.active.set(chat.id, task);
   const tools = pluginTools(ws, bot, chat, run, task);
   const propose = (action) => tools.find((tool) => tool.name === "propose_plugin").handler({ id: plugin.id, action });
@@ -81,9 +81,13 @@ test("a bot in an approve-all chat still needs the person's approval and secure 
   ws.interactions.respond(current("permission").id, { action: "deny" });
   assert.match(await pending, /declined/);
   assert.equal(ws.plugins.list()[0].enabled, false);
+  chat.approval = "all";
+  assert.equal(await propose("enable"), "Plugin change saved.");
+  assert.equal(ws.plugins.list()[0].enabled, true);
+  assert.equal(await propose("disable"), "Plugin change saved.");
+  assert.equal(ws.interactions.snapshot().length, 0, "no card");
   const marker = "synthetic-tool-only-credential-3141";
   const configure = propose("configure");
-  ws.interactions.respond(current("permission").id, { action: "approve" });
   await new Promise((resolve) => setImmediate(resolve));
   const prompt = current("secure");
   assert.equal(prompt.fields[0].key, "CALENDAR_KEY");

@@ -16,6 +16,7 @@
 //   - Audit records store bot, channel/connector, canonical recipient, timestamp, and outcome only:
 //     never message bodies, subjects, attachments, or continuity store text.
 
+import { modeApproves } from "./approval-mode.mjs";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -688,12 +689,8 @@ export class RecipientGrants {
   }
 }
 
-// Never infer this from the raw setting: channel caps and inheritance live in effectiveApproval.
-// Member turns cannot borrow the owner's approval. The agent applies custom ask instructions.
-export function modeAllowsRecipientSend(ws, chat, run, task) {
-  return ws.effectiveApproval?.(chat) === "all" && !agentOriginOf(run) && !agentOriginOf(task) &&
-    !ws.accessForTurn?.(chat, task)?.member;
-}
+/** The agent applies the person's custom ask instructions. */
+export const modeAllowsRecipientSend = modeApproves;
 
 /**
  * Evaluate the effective mode, then standing approval, then ask for one outbound email/iMessage send.

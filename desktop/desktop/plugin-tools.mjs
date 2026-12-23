@@ -1,5 +1,6 @@
-// Bots may suggest a change. Only the person can authorize its reviewed revision, even in
-// approve-all chats. Values from a secure settings prompt go from Interactions to the vault.
+// Bots may suggest a change. The person authorizes its reviewed revision, on a card or with approvals
+// set to Approve all (approval-mode.mjs). Values from a secure settings prompt go from Interactions to the vault.
+import { approval } from "./approval-mode.mjs";
 import { defineTool } from "./providers/provider.mjs";
 import { pluginCard, shownCut } from "./plugin-card.mjs";
 import { turnLive } from "./child-work.mjs";
@@ -65,7 +66,7 @@ export function pluginTools(ws, bot, chat, run, task) {
         // Text from the plugin that goes outside the card is made safe and bounded. A key that
         // sends a value back stays exact; only what is shown is changed.
         const name = shownCut(card.name || id, 80, false);
-        const decision = await ws.interactions.request(chat, task, {
+        const decision = await approval(ws, chat, task, {
           botId: bot.id,
           kind: "permission",
           title: "Allow plugin change?",
