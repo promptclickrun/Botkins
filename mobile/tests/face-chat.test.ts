@@ -283,3 +283,26 @@ test("no chat has another header: not a page, a pane, a sheet or one that is sti
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]);
   for (const file of files(resolve(__dirname, "../src"))) if (/\.tsx?$/.test(file)) assert.doesNotMatch(readFileSync(file, "utf8"), /BotChatHeader|BotRail|composer-model/, file);
 });
+
+test("with the Touch Bar the header leaves the menu and model picker to it", async t => {
+  const { FaceChatHeader } = load();
+  const shown: boolean[] = [];
+  const header = (props: object) => el(FaceChatHeader, { bot, model, onModel() {}, ...props });
+  const screen = await mount(header({ inBar: true, menu: { open: false, show: (open: boolean) => shown.push(open) } }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const count = (testID: string) => tree.findAllByProps({ testID }).length;
+  const menus = () => tree.findAllByProps({ label: "Menu" }).length;
+  assert.deepEqual([menus(), count("face-model")], [0, 0]);
+  assert.equal(tree.findAllByType("Glass").length, 0, "no empty pill where they were");
+  assert.ok(count("face-avatar"), "the face stays");
+  // The bar opens the menu through the chat, and it stays open through a fold.
+  await act(async () => screen.root.update(header({ inBar: true, menu: { open: true, show() {} } })));
+  assert.equal(tree.findByType("FaceMenu").props.visible, true);
+  await act(async () => screen.root.update(header({ inBar: false, menu: { open: true, show() {} } })));
+  assert.equal(tree.findByType("FaceMenu").props.visible, true);
+  assert.deepEqual([menus(), !!count("face-model")], [1, true]);
+  // Someone who can't change the model has no button for it in the bar: the mark stays.
+  await act(async () => screen.root.update(header({ inBar: true, onModel: undefined })));
+  assert.equal(tree.findByProps({ testID: "face-model" }).props.accessibilityRole, "image");
+});

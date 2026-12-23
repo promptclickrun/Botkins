@@ -11,7 +11,7 @@ import { faceColors } from "../../../../desktop/src/shared/face";
 import { RestingFace } from "@/features/face/layout/RestingFace";
 import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { Sheet } from "@/ui/Screen";
-import { workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
+import { chatButtons, type ChatKey, workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
 import { DuoBar, useWorkPicker, WorkChoices } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
 import { PullRequestSheet } from "../pane/PullRequestSheet";
@@ -1503,17 +1503,27 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const pullMessages = canChat && !docked && !chat?.hostDispatch && showPulls ? view?.messages : undefined;
   const pullPill = usePullRequestPill(chatId, workEnabled ? undefined : pullMessages);
   const pulls = useMemo(() => chatPullRequests(workEnabled ? pullMessages : undefined), [workEnabled, pullMessages]);
+  // The mark in the header and "/model" open the same sheet. In a project chat the pick is for the next message.
+  const pickModel = projectChat
+    ? agentBot && picker.live && picker.access.chat ? () => {
+      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }), coordinatorChoice);
+      router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
+    } : undefined
+    : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
+  const [menuOpen, setMenuOpen] = useState(false);
   const slots = shape.hasWorkRail ? workSlots(windowHeight) : 0;
   const placement = workPlacement({
-    duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
+    duo: shape.duo, tablet: tabletWork, active: focused && shown && !docked,
     sheet: !!sheet, rail: slots > 0, ready: readyLayout === barLayout,
   });
+  // Menu and the model picker move into the Touch Bar, under whatever work there is.
+  const chatKeys = placement.bar && slots > 0 ? chatButtons({ model: pickModel ? model : undefined }) : [];
   const actions = workEnabled ? workActions({
     todos: hasTodos ? progress?.fraction : undefined,
     panes: pane.tabs, agents: agentCount, activity: working ? "" : undefined,
     pulls: pulls.length, queued: canControl ? queued?.length ?? 0 : 0,
   }) : [];
-  const { buttons, choices } = workMenu(actions, slots, placement.native);
+  const { buttons, choices } = workMenu(actions, slots, placement.native, chatKeys.length);
   // A log stays open when its turn ends, and a side pane also in a window that became a phone's.
   const currentWork = work?.chat === chatId && (work.key === "activity" || (work.key === "panes" && pane.tabs > 0) ? true
     : work.key === "todos" ? !!progress
@@ -1536,6 +1546,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
   });
   const pickWork = (key: WorkKey) => openPage && key === selected ? setPage(undefined) : toWork(key);
+  const pickBar = (key: WorkKey | ChatKey) => {
+    if (key === "menu") { Keyboard.dismiss(); setMenuOpen(true); }
+    else if (key === "model") pickModel?.();
+    else pickWork(key);
+  };
   // Beside the Threads list the chat has part of the window, so its pages go over it.
   const safeWidth = Math.max(0, screenWidth - insets.left - insets.right);
   const whole = !sheet && !beside && (shape.duo || !paneId || !!home || !workWidth || workWidth >= safeWidth - 1);
@@ -1650,17 +1665,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
-  // The mark in the header and "/model" open the same sheet. In a project chat the pick is for the next message.
-  const pickModel = projectChat
-    ? agentBot && picker.live && picker.access.chat ? () => {
-      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }), coordinatorChoice);
-      router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
-    } : undefined
-    : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
   const faceHeader = (leading?: ReactNode) => (
     <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={individual && !chat.main ? chat.title : undefined}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
+      inBar={placement.native} menu={{ open: menuOpen, show: setMenuOpen }}
       todos={todoButton} agents={agentsButton} options={chatMenu} />
   );
   const header = placeHeader(sheet ? sheet.header(undefined, (close, expand) => faceHeader(<>{close}{expand}</>)) : faceHeader());
@@ -1901,7 +1910,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       <ChatPages box={box} layout={layout} typing={!!typing} inside={!!sheet || !whole} active={focused && shown} hidden={pageHidden} pages={pages} chat={column}
         restingFill={!project?.folder && bot ? faceColors(lookOf(bot), colorOf(bot)).fill : undefined}
         resting={project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline /> : bot ? <RestingFace bot={bot} /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />} />
-      {placement.bar && <DuoBar key={barLayout} actions={buttons} selected={selected} pick={pickWork} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
+      {placement.bar && <DuoBar key={barLayout} actions={[...buttons, ...chatKeys]} mark={chat && modelFamily(choice?.model, model.provider)} selected={selected} pick={pickBar} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
     </View>
   );

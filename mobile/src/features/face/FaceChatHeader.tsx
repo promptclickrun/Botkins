@@ -1,13 +1,14 @@
 // The one header of every chat on the phone (Face spec pages 18 and 27): the menu, the bot's live face
-// in the middle and its model's mark float over the text, and the bot's color washes the page. There is
-// no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or a project's
-// chat shows its Lead and its name. Hold the face, or tap a name, for the chat's options.
+// in the middle and its model's mark float over the text, and the bot's color washes the
+// page. There is no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or
+// a project's chat shows its Lead and its name. Hold the face, or tap a name, for the chat's options.
+// On a Duo with the Touch Bar, the menu and the model picker are in the bar instead.
 import { LinearGradient } from "expo-linear-gradient";
 import { ListChecks, Menu, Sparkles, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, View, type ViewInstance } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
-import { fitHeaderWork, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
+import { fitHeaderWork, modelLabel, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { colorOf, lookOf } from "@/data/botLook";
 import type { Bot } from "@/link/types";
@@ -102,6 +103,10 @@ export type FaceChatHeaderProps = {
   model?: { family?: string; name: string; effort?: string };
   /** Opens the chat's model and thinking. Left out for someone who may not change them. */
   onModel?: () => void;
+  /** The Touch Bar has the menu and the model picker: the header doesn't repeat them. */
+  inBar?: boolean;
+  /** The menu, held by the chat so the Touch Bar can open it too. */
+  menu?: { open: boolean; show: (open: boolean) => void };
   /** The chat's work, while there is some and no Touch Bar has it. What doesn't fit is in the options. */
   todos?: Todos;
   agents?: Agents;
@@ -112,17 +117,18 @@ export type FaceChatHeaderProps = {
   onHeight?: (height: number) => void;
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, state, active = true, docked, model, onModel, inBar, menu, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
   const still = !!useReducedMotion();
-  const [menu, setMenu] = useState(false);
+  const own = useState(false);
+  const open = menu?.open ?? own[0], show = menu?.show ?? own[1];
   const [width, setWidth] = useState(0);
   // A name beside the face, or a phone on its side, leaves no height for the large one.
   const size = title || viewport.height < 500 ? SIDE : 60;
   const avatar = useRef<ViewInstance>(null);
-  const live = useFaceMotion(avatar, active && !menu && !docked);
+  const live = useFaceMotion(avatar, active && !open && !docked);
   // A reaction or an outcome is played in full, once. Whatever goes on is one small movement at a time.
   const reacting = !!state && avatarMotion[state] === "once";
   const flight = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
@@ -168,9 +174,11 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
       </Animated.View>
     );
   };
-  const label = model && "Model, " + model.name + (model.effort ? ", " + model.effort : "");
-  const mark = model && (
-    <Glass interactive={!!onModel} style={{ width: SIDE, height: SIDE, borderRadius: SIDE / 2, alignItems: "center", justifyContent: "center" }}>
+  const round = { width: SIDE, height: SIDE, borderRadius: SIDE / 2, alignItems: "center", justifyContent: "center" } as const;
+  const label = model && modelLabel(model);
+  // Someone who can't change the model has no button for it in the bar, so the mark stays here.
+  const mark = model && !(inBar && onModel) && (
+    <Glass interactive={!!onModel} style={round}>
       {model.family ? <ProviderIcon provider={model.family} name={model.name} size={20} /> : <Sparkles size={20} color={colors.ink} strokeWidth={2.2} />}
     </Glass>
   );
@@ -181,9 +189,11 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
       onLayout={({ nativeEvent: { layout } }) => { setWidth(Math.floor(layout.width)); onHeight?.(Math.ceil(layout.height)); }}
       style={{ flexDirection: "row", alignItems: "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
       <View pointerEvents="box-none" style={side}>
-        <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>
-          {leading ?? <IconButton icon={Menu} size={SIDE} label="Menu" onPress={() => { Keyboard.dismiss(); setMenu(true); }} />}
-        </Glass>
+        {(!!leading || !inBar) && (
+          <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>
+            {leading ?? <IconButton icon={Menu} size={SIDE} label="Menu" onPress={() => { Keyboard.dismiss(); show(true); }} />}
+          </Glass>
+        )}
       </View>
       {options ? options(work.overflow, face) : face()}
       <View pointerEvents="box-none" style={[side, { justifyContent: "flex-end" }]}>
@@ -197,7 +207,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, state, active = tru
           <Tap onPress={onModel} feel="select" sink={0.9} hitSlop={0} testID="face-model" accessibilityLabel={label} accessibilityHint="Changes the model and thinking">{mark}</Tap>
         ) : <View accessible accessibilityRole="image" accessibilityLabel={label} testID="face-model">{mark}</View>)}
       </View>
-      {!leading && <FaceMenu visible={menu} close={() => setMenu(false)} />}
+      {!leading && <FaceMenu visible={open} close={() => show(false)} />}
     </View>
   );
 }
