@@ -54,6 +54,26 @@
     {"reply": "CI is still running.", "commands": ["until gh run view 7 | grep -q completed; do sleep 30; done"], "waits": true},
     {"reply": "I'll merge once CI passes.", "commands": ["npm run dev"], "waits": false},
     {"reply": "The tests are still running on CI.", "commands": ["npm run dev"], "waits": false},
-    {"reply": "Waiting on the tests in CI.", "commands": ["npm run dev"], "waits": false}
+    {"reply": "Waiting on the tests in CI.", "commands": ["npm run dev"], "waits": false},
+    {"reply": "The tests are still running in watch mode.", "commands": ["vitest --watch"], "waits": false},
+    {"reply": "The tests are still running, in watch mode.", "commands": ["npm run test:unit"], "waits": false},
+    {"reply": "The tests are still running.", "commands": ["vitest --watch"], "waits": false},
+    {"reply": "The tests are still running.", "commands": ["npm run test:watch"], "waits": false},
+    {"reply": "Waiting on the full suite.", "commands": ["npm test -- --watch=false"], "waits": true},
+    {"reply": "Waiting on the full suite.", "commands": ["node --test test/watch.test.mjs"], "waits": true},
+    {"reply": "The tests are running in watch mode. Waiting on the full suite.", "commands": ["vitest --watch", "npm test"], "waits": true},
+    {"reply": "The full suite is still running beside the tests in watch mode.", "commands": ["vitest --watch", "npm test"], "waits": true},
+    {"reply": "The full suite passed. The tests are still running in watch mode.", "commands": ["vitest --watch", "npm run dev"], "waits": false},
+    {"reply": "The local checks are still running.", "commands": ["npm run check"], "waits": true},
+    {"reply": "The checks are still running locally.", "commands": ["npm run gates"], "waits": true},
+    {"reply": "The checks are still running.", "commands": ["npm run check"], "waits": true},
+    {"reply": "The local checks are still running before I open the PR.", "commands": ["npm run check"], "waits": true},
+    {"reply": "The CI checks are still running.", "commands": ["npm run check"], "waits": false},
+    {"reply": "The PR checks are still running.", "commands": ["npm run check"], "waits": false},
+    {"reply": "The local checks passed. The checks on the PR are still running.", "commands": ["npm run dev"], "waits": false},
+    {"reply": "The CI checks are still running.", "commands": ["gh pr checks 12 --watch"], "waits": true},
+    {"reply": "Waiting on CI.", "commands": ["gh run watch 7"], "waits": true},
+    {"reply": "Waiting on CI.", "commands": ["sleep 2 && npm run dev"], "waits": false},
+    {"reply": "The tests are still running in watch mode.", "commands": ["vitest --watch", "gh pr checks 12 --watch"], "waits": false}
   ]
 }
