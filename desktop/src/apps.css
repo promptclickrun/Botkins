@@ -108,6 +108,25 @@
   background: var(--canvas);
   color: var(--ink);
 }
+/* A lookup the bot made for itself: one line, not a card. */
+.mcp-app-quiet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.mcp-app-quiet span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-app-quiet .link-button {
+  flex: none;
+}
 .mcp-app-bar {
   display: flex;
   align-items: center;

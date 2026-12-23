@@ -8,7 +8,7 @@
 // the person first, in the card. Showing the card again never runs the tool again. The view's own
 // full screen takes the card to the top layer (a popover): the frame is never moved or loaded again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PanelRight, PanelRightClose, X } from "lucide-react";
+import { AppWindow, PanelRight, PanelRightClose, X } from "lucide-react";
 import A2uiSurface from "./A2uiSurface";
 import { appSurface, repeatsName } from "./shared/statusSurface";
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
@@ -32,6 +32,20 @@ type Ask = { text: string; yes: string; answer: (yes: boolean) => void };
 // MCP Apps calls a view alongside the conversation "pip". The host owns the
 // destination; an app can only request a mode, never supply a card or URL.
 export type AppMode = "inline" | "pip";
+/** A lookup the bot made for itself (`quiet`): one line of the turn's work, which opens its app. */
+export function QuietApp({ chatId, card, open, expanded }: { chatId: string; card: Card; open?: () => void; expanded?: boolean }) {
+  const [own, setOwn] = useState(false);
+  const name = card.title || card.tool;
+  return (
+    <div className="mcp-app-quiet">
+      <AppWindow size={14} aria-hidden="true" />
+      <span>{name}</span>
+      <button type="button" className="link-button" aria-label={"Open " + name} aria-haspopup="dialog" aria-expanded={open ? !!expanded : own} onClick={open ?? (() => setOwn(true))}>Open app</button>
+      {own && <FrostSheet title={name} close={() => setOwn(false)}><McpAppCard chatId={chatId} card={card} /></FrostSheet>}
+    </div>
+  );
+}
+
 export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
   chatId: string; card: Card; mode?: AppMode; changeMode?: (mode: AppMode) => void;
 }) {

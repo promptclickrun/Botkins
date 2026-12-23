@@ -26,17 +26,17 @@ document.getElementById("full").onclick = () => post({ id: ++asked, method: "ui/
 post({ id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26", appInfo: { name: "atlas", version: "1" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } } });
 </script>`;
 
-test("a view's full screen fills the window and returns without loading the page again", async (t) => {
+async function open(t, hash = "") {
   const dir = mkdtempSync(join(tmpdir(), "botkins-mcp-card-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const outfile = join(dir, "card.js");
   await build({
     stdin: {
       contents: `import { createRoot } from "react-dom/client";
-        import { McpAppCard } from "./McpAppCard";
+        import { McpAppCard, QuietApp } from "./McpAppCard";
         import { FrostSheet } from "./FrostSheet";
         const card = { id: "a", server: "atlas", tool: "map", title: "Transit map", summary: "", at: 1 };
-        createRoot(document.getElementById("root")).render(
+        createRoot(document.getElementById("root")).render(location.hash === "#quiet" ? <QuietApp chatId="chat" card={{ ...card, quiet: true }} /> :
           <FrostSheet title={card.title} close={() => { document.body.dataset.closed = "1"; }}><McpAppCard chatId="chat" card={card} /></FrostSheet>);`,
       resolveDir: src,
       loader: "tsx",
@@ -64,17 +64,32 @@ test("a view's full screen fills the window and returns without loading the page
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   await page.addInitScript((app) => {
-    window.botkins = { "mcpApps.view": async () => ({ id: "a", server: "atlas", tool: { name: "map", inputSchema: {} }, input: {}, result: { content: [] }, csp: { resourceDomains: [], connectDomains: [] } }) };
+    window.views = 0;
+    window.botkins = { "mcpApps.view": async () => (window.views++, { id: "a", server: "atlas", tool: { name: "map", inputSchema: {} }, input: {}, result: { content: [] }, csp: { resourceDomains: [], connectDomains: [] } }) };
     // The app's own protocol serves the page in Botkins; here the frame takes it as it is added.
     new MutationObserver(() => {
       for (const frame of document.querySelectorAll('iframe[src^="botkins-app:"]')) if (!frame.srcdoc) frame.srcdoc = app;
     }).observe(document, { childList: true, subtree: true });
   }, APP);
-  await page.route("http://card.test/", (route) => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
-  await page.goto("http://card.test/");
+  await page.route("http://card.test/**", (route) => route.fulfill({ contentType: "text/html", body: '<!doctype html><div id="root"></div>' }));
+  await page.goto("http://card.test/" + hash);
   await page.addStyleTag({ content: readFileSync(join(src, "frost.css"), "utf8") + readFileSync(join(src, "apps.css"), "utf8") });
   await page.addScriptTag({ path: outfile });
+  return page;
+}
 
+test("a quiet lookup is one line that loads nothing until it is opened", async (t) => {
+  const page = await open(t, "#quiet");
+  await page.getByRole("button", { name: "Open Transit map" }).waitFor();
+  assert.equal(await page.locator("iframe").count(), 0);
+  assert.equal(await page.evaluate(() => window.views), 0);
+  await page.getByRole("button", { name: "Open Transit map" }).click();
+  await page.locator("dialog[open] iframe").waitFor();
+  assert.equal(await page.evaluate(() => window.views), 1);
+});
+
+test("a view's full screen fills the window and returns without loading the page again", async (t) => {
+  const page = await open(t);
   const view = page.frameLocator("iframe");
   const context = async () => JSON.parse((await view.locator("body").getAttribute("data-context")) || "{}");
   const until = async (check) => {
