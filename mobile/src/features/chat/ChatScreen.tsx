@@ -131,6 +131,7 @@ import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
+import { useReplyArrivals } from "./replyReveal";
 // The turn under way: the typing bubble, and its log above it.
 import { McpAppViewport } from "./McpAppCard";
 import { McpAppStage } from "./McpAppStage";
@@ -900,6 +901,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const selectRun = useMemo(createTimelineRunSelector, [chatId]);
   const runPart = useApp((state) => selectRun(state.running[chatId]));
   const turnRun = underWay(runPart);
+  useReplyArrivals(chatId, turnRun?.id);
   const liveRequests = useApp((state) => state.parts.live?.requests);
   const requests = useMemo(() => liveRequests?.filter((request) => request.chatId === chatId) ?? [], [liveRequests, chatId]);
   const queued = useApp((state) => state.parts.live?.queued[chatId]);

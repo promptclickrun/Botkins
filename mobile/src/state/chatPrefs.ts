@@ -64,6 +64,8 @@ export type ChatPrefs = {
   readAloudPicked?: boolean;
   /** Show the latest reply text as the host sends each batch. */
   textStreaming: boolean;
+  /** A reply's words fade in as it is written. */
+  animateReplies: boolean;
 };
 
 /** The host paces batches by route so painting a long reply leaves time to scroll. */
@@ -108,6 +110,7 @@ export const chatPrefDefaults: ChatPrefs = {
   keepKeyboardOpenAfterSend: false,
   readAloud: false,
   textStreaming: true,
+  animateReplies: true,
 };
 
 export const useChatPrefs = create<ChatPrefs>(() => chatPrefDefaults);
@@ -145,6 +148,7 @@ export function loadChatPrefs(): Promise<void> {
           composerStyle: read.composerStyle === "compressed" ? "compressed" : chatPrefDefaults.composerStyle,
           keepKeyboardOpenAfterSend: read.keepKeyboardOpenAfterSend === true,
           textStreaming: typeof read.textStreaming === "boolean" ? read.textStreaming : chatPrefDefaults.textStreaming,
+          animateReplies: read.animateReplies !== false,
         });
       }
     } catch {

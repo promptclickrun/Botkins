@@ -28,6 +28,8 @@ export type ChatDisplay = {
   inboxPinView: "half" | "full";
   /** What sending a message while a reply is running does by default. Steer is the default. */
   busyDelivery: "steer" | "queue" | "interrupt";
+  /** Settings › Chat › Animate replies: a reply's words fade in as it is written. On this device only. */
+  animateReplies: boolean;
 };
 type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking" | "work" | "showThinking" | "tools"> & {
   work?: unknown;
@@ -84,6 +86,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     defaultProjectRef: typeof saved?.defaultProjectRef === "string" ? saved.defaultProjectRef : undefined,
     inboxPinView: "half",
     busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
+    animateReplies: saved?.animateReplies !== false,
   };
 }
 export function readChatDisplay(): Saved {

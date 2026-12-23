@@ -44,6 +44,10 @@ const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/features/face/FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }), "./FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }),
   // So does pulling a panel open (tests/pull-panel.test.ts).
   "@/ui/PullPanel": () => ({ Pull: ({ panel, onPress, children }: { panel?: () => unknown; onPress?: () => void; children: (press: () => void) => unknown }) => children(() => (panel ? panel() : onPress?.())), usePullOpen: () => undefined, railButton: () => ({ x: 0, y: 0 }) }),
+  // The native fade shows its text as it is.
+  "./Reveal": () => ({ Reveal: ({ children }: { children?: unknown }) => children }),
+  // Text as it comes. tests/reply-reveal.test.ts has the pace.
+  "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}), partRelease() {} }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,
   "./faceMotion": faceMotion, "../faceMotion": faceMotion,
   "./reducedMotion": (imports) => phoneModule("../src/ui/reducedMotion", { "react-native": imports["react-native"] }),
