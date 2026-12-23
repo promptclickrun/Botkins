@@ -271,6 +271,12 @@ export default function GoalWorkspace({
     }
   }
 
+  // Not said again when the letter above it says the same.
+  const studyStep = study?.nextStep && study.nextStep !== activeBrief?.nextStep ? study.nextStep : undefined;
+  // Where a first entry can be added, the field says so by itself.
+  const progressTotal = detail?.progress?.total ?? goal.progressCount ?? 0;
+  const canAddHere = canEdit && supportsWorkspaces;
+
   return (
     <div className="goal-ws" aria-label={`Goal workspace: ${goal.title}`}>
       <div className="goal-ws-nav">
@@ -341,46 +347,15 @@ export default function GoalWorkspace({
             <RotateCcw size={14} /> Reopen
           </button>
         )}
-        {canEdit && (
-          <button
-            type="button"
-            className="goal-delete-btn"
-            onClick={() => setConfirmDeleteGoal(true)}
-            disabled={deletingGoal}
-          >
-            <Trash2 size={14} /> Delete
-          </button>
-        )}
       </div>
-
-      {confirmDeleteGoal && (
-        <div className="goal-confirm" role="alertdialog" aria-label="Confirm goal deletion">
-          <p>
-            Delete <strong>{goal.title}</strong>?{" "}
-            {subgoals.length > 0
-              ? `This also removes ${subgoals.length} ${subgoals.length === 1 ? "subgoal" : "subgoals"}, its workspace folder, progress log, and briefing letters.`
-              : "This removes its workspace folder, progress log, and briefing letters."}
-          </p>
-          <div className="goal-confirm-actions">
-            <button type="button" onClick={() => setConfirmDeleteGoal(false)} disabled={deletingGoal}>
-              Cancel
-            </button>
-            <button type="button" className="goal-danger-btn" onClick={() => void handleDeleteGoal()} disabled={deletingGoal}>
-              {deletingGoal ? "Deleting…" : "Delete goal"}
-            </button>
-          </div>
-        </div>
-      )}
 
       {activeBrief && (
         <article className={"goal-letter-card" + (activeBrief.read ? "" : " unread")} aria-label="Goal Briefing Letter">
           <div className="goal-letter-head">
             <span className="goal-letter-eyebrow">
               <Mail size={14} />
-              <span>Goal Briefing Letter · {activeBrief.date}</span>
-            </span>
-            <span className={"goal-letter-badge" + (activeBrief.read ? " read" : " unread")}>
-              {activeBrief.read ? "Read" : "Unread"}
+              <span>Briefing · {activeBrief.date}</span>
+              {!activeBrief.read && <i className="goal-chip-dot" role="img" aria-label="Unread" />}
             </span>
           </div>
           {activeBrief.title && activeBrief.title !== goal.title && (
@@ -425,7 +400,7 @@ export default function GoalWorkspace({
         </article>
       )}
 
-      {study && (study.standing || study.nextStep) && (
+      {study && (study.standing || studyStep) && (
         <section className="goal-section goal-study-card" aria-label="Overnight study state">
           <div className="goal-section-head">
             <h4>
@@ -434,9 +409,9 @@ export default function GoalWorkspace({
             {study.nextReviewAt && <small>Next review {formatShortDate(study.nextReviewAt)}</small>}
           </div>
           {study.standing && <p className="goal-study-text">{study.standing}</p>}
-          {study.nextStep && (
+          {studyStep && (
             <p className="goal-study-step">
-              <strong>Next step:</strong> {study.nextStep}
+              <strong>Next step:</strong> {studyStep}
             </p>
           )}
           {(study.mode || study.focus) && (
@@ -450,7 +425,7 @@ export default function GoalWorkspace({
       {!goal.parentGoalId && (
         <section className="goal-section" aria-label="Subgoals">
           <div className="goal-section-head">
-            <h4>Subgoals ({subgoals.length})</h4>
+            <h4>Subgoals{subgoals.length > 0 && ` (${subgoals.length})`}</h4>
           </div>
           {subgoals.length > 0 ? (
             <ul className="goal-sublist">
@@ -503,7 +478,7 @@ export default function GoalWorkspace({
                 );
               })}
             </ul>
-          ) : (
+          ) : !(canAddHere && goal.status === "open") && (
             <p className="goal-empty-note">No subgoals yet.</p>
           )}
           {canEdit && supportsWorkspaces && goal.status === "open" && (
@@ -526,7 +501,7 @@ export default function GoalWorkspace({
 
       <section className="goal-section" aria-label="Progress log">
         <div className="goal-section-head">
-          <h4>Progress log ({detail?.progress?.total ?? goal.progressCount ?? 0})</h4>
+          <h4>Progress log{progressTotal > 0 && ` (${progressTotal})`}</h4>
           {loading && <small>Loading…</small>}
         </div>
         {canEdit && supportsWorkspaces && (
@@ -554,7 +529,7 @@ export default function GoalWorkspace({
             ))}
           </ul>
         ) : (
-          !loading && <p className="goal-empty-note">No progress logged yet.</p>
+          !loading && !canAddHere && <p className="goal-empty-note">No progress logged yet.</p>
         )}
       </section>
 
@@ -569,8 +544,8 @@ export default function GoalWorkspace({
             {filesOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             <FileText size={14} />
             <span>
-              Workspace notes &amp; files
-              {detail ? ` (${detail.notes.files.length} notes, ${detail.files.files.length} files)` : ""}
+              Notes and files
+              {detail && detail.notes.files.length + detail.files.files.length > 0 ? ` (${detail.notes.files.length + detail.files.files.length})` : ""}
             </span>
           </button>
 
@@ -674,6 +649,29 @@ export default function GoalWorkspace({
             </div>
           )}
         </section>
+      )}
+
+      {confirmDeleteGoal ? (
+        <div className="goal-confirm" role="alertdialog" aria-label="Confirm goal deletion">
+          <p>
+            Delete <strong>{goal.title}</strong>?{" "}
+            {subgoals.length > 0
+              ? `This also removes ${subgoals.length} ${subgoals.length === 1 ? "subgoal" : "subgoals"}, its workspace folder, progress log, and briefing letters.`
+              : "This removes its workspace folder, progress log, and briefing letters."}
+          </p>
+          <div className="goal-confirm-actions">
+            <button type="button" onClick={() => setConfirmDeleteGoal(false)} disabled={deletingGoal}>
+              Cancel
+            </button>
+            <button type="button" className="goal-danger-btn" onClick={() => void handleDeleteGoal()} disabled={deletingGoal}>
+              {deletingGoal ? "Deleting…" : "Delete goal"}
+            </button>
+          </div>
+        </div>
+      ) : canEdit && (
+        <button type="button" className="goal-delete-btn" onClick={() => setConfirmDeleteGoal(true)} disabled={deletingGoal}>
+          <Trash2 size={14} /> Delete goal…
+        </button>
       )}
     </div>
   );

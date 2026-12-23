@@ -24,7 +24,7 @@ await build({
   stdin: {
     contents: `
       export { chatArchiveOption, runChatArchive, runChatRestore, confirmChatAction } from "./chatOptions";
-      export { ChatOptions } from "./ChatView";
+      export { ChatOptions, chatOptionGroups } from "./ChatView";
       export { rowMenuItems } from "./Pages";
     `,
     resolveDir: srcDir,
@@ -105,7 +105,7 @@ try {
   try { unlinkSync(outFile); } catch {}
 }
 
-const { chatArchiveOption, runChatArchive, runChatRestore, ChatOptions, rowMenuItems } = mod;
+const { chatArchiveOption, runChatArchive, runChatRestore, ChatOptions, chatOptionGroups, rowMenuItems } = mod;
 
 function makeState(overrides = {}) {
   return {
@@ -206,11 +206,24 @@ test("desktop in-chat ChatOptions offers Archive/Restore and never Delete for Ma
 
 test("grouped menu keeps Main actions gated and Reset last", () => {
   const run = () => {};
-  const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run, files: run, artifacts: run,
-    controls: { clearCanvas: run, compact: run, reset: run } };
+  const props = { state: makeState(), fail: run, onArchive: run, find: run, threads: run, details: run, files: run, artifacts: run, pin: run,
+    context: { percent: 38, open: run }, exportMarkdown: run, controls: { clearCanvas: run, compact: run, reset: run } };
   const labels = main => renderChatOptions({ ...props, chat: makeChat({main}) }).menu.items.map(i => i.label ?? i);
-  assert.deepEqual(labels(true), ["Find in chat", "All threads", "Clear chat", "Archive", "separator", "Details and model", "Files", "Artifacts", "Compact context", "More", "separator", "Reset context"]);
-  assert.deepEqual(labels(false), ["Find in chat", "All threads", "Archive", "separator", "Details and model", "Files", "Artifacts", "Compact context", "More"]);
+  const first = ["Find in chat", "Threads", "separator", "Files", "Artifacts", "separator", "Details and model", "Pin", "Archive", "More"];
+  assert.deepEqual(labels(true), first);
+  assert.deepEqual(labels(false), first);
+  // The page behind More: what a person does now and then, and Reset by itself at the end.
+  const more = (main, extra) => chatOptionGroups({ ...props, ...extra, chat: makeChat({main}) }).more.map(group => group.rows.map(row => row.label));
+  const exports = ["Export as Markdown (.md)…", "Export as Plain text (.txt)…", "Export as CSV (.csv)…"];
+  assert.deepEqual(more(true), [exports, ["Context window", "Compact context", "Clear chat"], ["Reset context"]]);
+  assert.deepEqual(more(false), [["Regenerate title", ...exports], ["Context window", "Compact context"]]);
+  const reset = chatOptionGroups({ ...props, chat: makeChat({main: true}) }).more.at(-1).rows[0];
+  assert.equal(reset.danger, true);
+  assert.equal(reset.hint, "Start fresh. Keep messages visible.");
+  // How full the window is stays in sight, and a chat without details still has its context window on the first page.
+  const about = extra => chatOptionGroups({ ...props, ...extra, chat: makeChat() }).first.at(-1).rows;
+  assert.equal(about().find(row => row.label === "Details and model").hint, "38% of context used");
+  assert.deepEqual(about({ details: undefined }).map(row => row.label), ["Context window", "Pin", "Archive"]);
 });
 
 test("Clear, Archive and Reset wait for approval; only Reset is destructive", async () => {

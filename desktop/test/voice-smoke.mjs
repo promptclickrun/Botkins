@@ -217,7 +217,8 @@ try {
   await expect(button("Send message")).toHaveCount(0);
   await entry().fill("and then?");
   await expect(button("Stop reply")).toBeVisible();
-  await expect(button("Queue message")).toBeVisible();
+  await expect(button("Steer reply")).toBeVisible();
+  await expect(button("Other ways to send")).toBeVisible();
   await entry().fill("");
   await working(false);
   await expect(button("Live voice")).toBeVisible();

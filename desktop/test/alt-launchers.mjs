@@ -419,10 +419,10 @@ const goTo = async (p, name) => {
   await search(p, name);
 };
 
-/** A worker's own chat, from Activity's Workers view. */
+/** A worker's own chat, from Activity's Agents view. */
 const openWorker = async (p, label) => {
   await goTo(p, "Activity");
-  await p.getByRole("tab", { name: /^Workers/ }).click();
+  await p.getByRole("tab", { name: /^Agents/ }).click();
   await p.locator("tr.cw-row", { hasText: label }).getByRole("button", { name: "Open", exact: true }).click();
 };
 

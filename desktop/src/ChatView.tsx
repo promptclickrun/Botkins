@@ -2542,7 +2542,7 @@ function ChatViewBody({
           {chat.messages.length === 0 && !timelineBusy && !pending.length && chat.projectChat && (
             <div className="emptychat group-empty">
               <h2>{"Talk about " + (project?.name ?? "this project")}</h2>
-              <p>Pick the agent and model for each message below. Everyone here works from the same conversation.</p>
+              <p>Pick the agent and model below. Everyone shares this conversation.</p>
             </div>
           )}
           {chat.messages.length === 0 && !timelineBusy && !pending.length && group && !chat.projectChat && (
@@ -2557,11 +2557,11 @@ function ChatViewBody({
                 <p>
                   {chat.topicChannel.purpose && <>{chat.topicChannel.purpose}<br /></>}
                   {members.length > 1
-                    ? bot.name + " is the Lead and answers when it’s unclear who should reply. Type @ to ask one or more agents, or @everyone."
-                    : "Start a conversation with " + bot.name + ". You can pick it up here anytime."}
+                    ? bot.name + " answers unless you @ someone. Use @everyone to ask them all."
+                    : bot.name + " replies here."}
                 </p>
               ) : (
-                <p>{members.map((m) => m.name).join(", ")} answer in turn. Type @ to ask one bot, or @everyone.</p>
+                <p>{members.map((m) => m.name).join(", ")} answer in turn. Use @ to ask one, or @everyone.</p>
               )}
             </div>
           )}
@@ -2892,9 +2892,12 @@ function ChatViewBody({
           <div className="access-blocked" role="alert">
             <ShieldAlert size={16} />
             <span>
-              {blocked.map((b) => b.name).join(", ")} {blocked.length === 1 ? "doesn't" : "don't"} have access to the project “{project.name}”, so
-              this chat can't take new messages. Nothing was deleted. Grant access on the bot's page, or turn on access for all bots in Settings › Access.
+              {blocked.map((b) => b.name).join(", ")} {blocked.length === 1 ? "doesn’t" : "don’t"} have access to the project “{project.name}”, so this chat is paused. Nothing was deleted.
+              {!teamCan(state, "settings", "manage") && " Access is given in Settings › Bot access."}
             </span>
+            {teamCan(state, "settings", "manage") && (
+              <button type="button" className="btn soft small" onClick={() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Access" }))}>Bot access</button>
+            )}
           </div>
         )}
         {project?.folder && showChanges && (

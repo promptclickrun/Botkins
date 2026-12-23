@@ -121,6 +121,8 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
   const dispatchInfo = useMemo(() => buildTurnDispatches(run, { bots, tasks }), [run, bots, tasks]);
   const chips = useMemo(() => filterChips(chapters), [chapters]);
   const [filter, setFilter] = useState<Filter>("all");
+  // One kind of step needs no filter. A failure always has its own.
+  const showChips = chips.length > 2 || chips.some((chip) => chip.filter === "failed");
   const [picked, setPicked] = useState<string | undefined>(() => target?.select);
   // Narrow, the list and the detail take turns: a row opens the detail, Back returns.
   const [showing, setShowing] = useState<"list" | "detail">(() => (target?.select ? "detail" : "list"));
@@ -131,7 +133,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
     setFilter("all");
     if (target.select) setShowing("detail");
   }, [target?.seq, run.id]);
-  const rows = useMemo(() => storyRows(recent, filter), [recent, filter]);
+  const rows = useMemo(() => storyRows(recent, showChips ? filter : "all"), [recent, filter, showChips]);
   const selectable = useMemo(() => rows.filter((row) => !(row.kind === "item" && row.item.kind === "update")), [rows]);
   const chosen = picked ? pickSelection(chapters, picked) : undefined;
   const selected = rows.find((row) => row.key === chosen) ?? rows.find((row) => row.kind === "item" && row.item.kind === "step") ?? selectable[0] ?? rows[0];
@@ -201,9 +203,9 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
             open={onCrew && (() => onCrew(member.id))} />)}
         </section>
       )}
-      <div className="insp-history">
-        <strong>Recent activity</strong>
-        {chips.length > 1 && (
+      {(live || showChips) && <div className="insp-history">
+        {live && <strong>Recent activity</strong>}
+        {showChips && (
           <div className="insp-chips" role="toolbar" aria-label="Show">
             {chips.map(({ filter: f, count }) => (
               <button key={f} type="button" className={"insp-chip" + (f === "failed" ? " bad" : "")} aria-pressed={filter === f} onClick={() => setFilter(f)}>
@@ -213,7 +215,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
             ))}
           </div>
         )}
-      </div>
+      </div>}
       {dispatchInfo && (
         <div className={"insp-dispatches" + (!rows.length ? " only" : "")}>
           <AgentMessageRail run={run} bots={bots} tasks={tasks} openChat={openChat} embedded defaultOpen={!rows.length} />

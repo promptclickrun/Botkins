@@ -303,6 +303,7 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
                       <button
                         type="button"
                         className="md-row md-copy-main"
+                        aria-description="Hold, or use the arrow, for other formats"
                         disabled={item.disabled}
                         onPointerDown={(e) => {
                           if (e.button !== 0 || item.disabled) return;
@@ -321,7 +322,6 @@ export default function MessageDrawer({ target, close }: { target: MessageMenuTa
                       >
                         <Icon size={18} aria-hidden="true" />
                         <span className="md-row-label">{item.label}</span>
-                        {!showFormats && <span className="md-row-hint">Hold for formats</span>}
                       </button>
                       <button
                         type="button"

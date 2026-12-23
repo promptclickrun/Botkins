@@ -182,7 +182,6 @@
   gap: 8px;
   padding: 4px 8px 8px;
 }
-.cw-agents-title { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var(--ink); }
 .cw-agents-stats {
   flex: 1;
   min-width: 0;
@@ -195,16 +194,12 @@
 }
 .cw-agents-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .cw-agents-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  margin: 0;
   padding: 36px 16px;
-  color: var(--muted);
   text-align: center;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
 }
-.cw-agents-empty p { margin: 4px 0 0; color: var(--ink-2); font-weight: 600; font-size: calc(13px * var(--text-scale)); }
-.cw-agents-empty span { font-size: calc(12px * var(--text-scale)); max-width: 260px; }
 
 .cw-agent {
   --indent: 0;

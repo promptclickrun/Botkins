@@ -611,7 +611,9 @@
   gap: 8px;
 }
 .goal-delete-btn {
-  margin-left: auto;
+  justify-self: start;
+  align-self: flex-start;
+  background: transparent;
   color: var(--danger);
   border-color: transparent;
 }
@@ -663,20 +665,6 @@
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--accent-text);
-}
-.goal-letter-badge {
-  padding: 2px 8px;
-  border-radius: 99px;
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 600;
-}
-.goal-letter-badge.unread {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.goal-letter-badge.read {
-  background: var(--surface);
-  color: var(--muted);
 }
 .goal-letter-title {
   margin: 0;

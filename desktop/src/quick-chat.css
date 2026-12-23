@@ -63,8 +63,7 @@
 
 .quick-chat-link-btn,
 .quick-chat-icon-btn,
-.quick-chat-stop-btn,
-.quick-chat-inline-link {
+.quick-chat-stop-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -94,19 +93,6 @@
 .quick-chat-stop-btn:hover,
 .quick-chat-stop-btn:focus-visible {
   background: var(--hover);
-}
-
-.quick-chat-inline-link {
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  padding: 4px 6px;
-  font-weight: 500;
-}
-
-.quick-chat-inline-link:hover,
-.quick-chat-inline-link:focus-visible {
-  text-decoration: underline;
 }
 
 .quick-chat-body {
@@ -260,13 +246,6 @@
   font-size: calc(15px * var(--text-scale));
   font-weight: 600;
   color: var(--ink);
-}
-
-.quick-chat-empty-copy {
-  margin: 0 0 8px;
-  max-width: 340px;
-  font-size: calc(13px * var(--text-scale));
-  color: var(--muted);
 }
 
 /* Global hold-to-dictate compact HUD window */

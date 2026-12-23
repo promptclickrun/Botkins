@@ -93,7 +93,7 @@ try {
   // Activity lists the workers of every chat; one opens as its own chat, over its parent.
   const openWorker = async () => {
     await search(page, "Activity");
-    await page.getByRole("tab", { name: /^Workers/ }).click();
+    await page.getByRole("tab", { name: /^Agents/ }).click();
     await page.locator("tr.cw-row", { hasText: "Test runner" }).getByRole("button", { name: "Open", exact: true }).click();
   };
   await openWorker();
@@ -111,7 +111,7 @@ try {
   const box = chat.getByPlaceholder("Steer Test runner…");
   await box.fill("Skip the **desktop Link** tests. Relay only.");
   await expect(chat.getByRole("button", { name: "Queue message" })).toHaveCount(0);
-  await chat.getByRole("button", { name: "Guide reply" }).click();
+  await chat.getByRole("button", { name: "Steer reply" }).click();
   await expect(column.locator("article.user")).toContainText("Skip the desktop Link tests. Relay only.");
   await expect(column.locator("article.user strong")).toHaveText("desktop Link");
   await expect(column.locator("article.user .message-agent")).toHaveText("Steered");
