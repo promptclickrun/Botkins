@@ -124,3 +124,12 @@ test("weights share the room, and nobody gets less than the least", () => {
   assert.ok(heights.every((h) => h >= 80));
   assert.deepEqual(share([3, 1], 100, 80), [80, 80], "a room too small makes it scroll");
 });
+
+test("in large text the first band has room for the Menu button above its name", () => {
+  const phone = devices.find((d) => d.h > d.w && d.w < 500 && d.hinge == null)!;
+  const b = box(phone.id, undefined, true);
+  for (let n = 2; n <= 5; n++) {
+    const [first, second] = planOf(b, n, 2).areas[0]!.cells;
+    assert.ok(first!.safe.height >= second!.safe.height + MENU - 0.5, n + " bots");
+  }
+});
