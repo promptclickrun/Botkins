@@ -188,6 +188,9 @@ const scrolls = (part: HomeArea) => part.height > part.frame.height + 1;
 export const fitName = (name: string, size: number, room: number, fontScale: number) =>
   Math.round(Math.max(18, Math.min(size * Math.min(TYPE_MOST, Math.max(0.85, fontScale)), room / wordEms(name))));
 
+/** The largest name of one line that fits between the Menu button and a band's state, in `height` of it. */
+export const nameUnder = (height: number, fontScale: number) => Math.max(18, Math.floor((height - 4 - MENU - 20 * Math.min(2, fontScale)) / 1.08));
+
 /** The profile without a hold, in VoiceOver's and TalkBack's list of actions. */
 const PROFILE_ACTION = [{ name: "profile", label: "Open profile" }];
 /** A band already growing into its chat is past holding. */
@@ -240,8 +243,10 @@ const FaceBand = memo(function FaceBand({ bot, cell, hero, index, near, font, sc
   const ink = bandInk(colors, more);
   // The words keep to their side of the face, or under it.
   const room = art.tile ? safe.width - inset * 2 : safe.width * 0.62 - inset;
-  const size = fitName(bot.name, art.name, room, scale);
-  const lines = (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
+  // The first bot's words stay below the Menu button.
+  const under = hero && !art.tile ? nameUnder(safe.height - pad, scale) : Infinity;
+  const size = Math.min(under, fitName(bot.name, art.name, room, scale));
+  const lines = size * 2 <= under && (art.tile ? safe.height * 0.5 : safe.height - pad * 2) >= size * 2.16 + 20 * Math.min(TYPE_MOST, scale) ? 2 : 1;
   const moving = useAnimatedStyle(() => move ? {
     transform: [{ translateX: move.x * fold.value }, { translateY: move.y * fold.value }],
     opacity: move.fade ? 1 - fold.value : 1,

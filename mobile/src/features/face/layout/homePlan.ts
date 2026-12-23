@@ -154,7 +154,10 @@ function planFor(ids: string[], layout: FaceLayout, window: HomeFrame, typeScale
     const top = row > unit ? row * 2 : unit * 2;
     return whole([{ ids: [hero], height: top }, ...rows.map((line) => ({ ids: line, height: row }))]);
   }
-  return whole(stack(ids, height, min));
+  // In large text the first band is taller by the Menu button, so its name keeps the size of the others.
+  const over = typeScale > 1.2 ? MENU : 0;
+  const [first, ...bands] = stack(ids, height - over, min);
+  return whole([{ ...first!, height: first!.height + over }, ...bands]);
 }
 
 /** The first bot showing at scroll offset `y`: what a new arrangement scrolls back to. */
