@@ -24,20 +24,8 @@ fn pids() -> io::Result<Vec<i32>> {
     Ok(pids)
 }
 
-// Preserve the LC_ALL=C ps lstart identity (split_whitespace normalises the day).
-fn birth(start: u64) -> Option<String> {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let seconds = libc::time_t::try_from(start).ok()?;
-    let mut time = MaybeUninit::uninit();
-    // SAFETY: localtime_r writes a complete tm to this stack slot on success.
-    let time = unsafe { libc::localtime_r(&seconds, time.as_mut_ptr()).as_ref()? };
-    let day = DAYS.get(time.tm_wday as usize)?;
-    let month = MONTHS.get(time.tm_mon as usize)?;
-    Some(format!("{day} {month} {} {:02}:{:02}:{:02} {}", time.tm_mday, time.tm_hour, time.tm_min, time.tm_sec, time.tm_year + 1900))
-}
-
-fn row(pid: i32, ms_per_tick: f64) -> Option<Proc> {
+/// `birth` tells a moment as `ps` does: a process has the same identity however it was looked up.
+fn row(pid: i32, ms_per_tick: f64, birth: &impl Fn(i64) -> Option<String>) -> Option<Proc> {
     let mut raw = MaybeUninit::<libc::proc_taskallinfo>::uninit();
     let size = size_of_val(&raw) as i32;
     // SAFETY: PROC_PIDTASKALLINFO fills exactly proc_taskallinfo. Never use a partial result.
@@ -56,7 +44,7 @@ fn row(pid: i32, ms_per_tick: f64) -> Option<Proc> {
         pid: pid.into(),
         parent: bsd.pbi_ppid.into(),
         group: Some(bsd.pbi_pgid.into()),
-        birth: birth(bsd.pbi_start_tvsec)?,
+        birth: birth(i64::try_from(bsd.pbi_start_tvsec).ok()?)?,
         running: task.pti_numrunning > 0,
         cpu_ms: (task.pti_total_user as f64 + task.pti_total_system as f64) * ms_per_tick,
         memory: task.pti_resident_size as f64,
@@ -73,9 +61,10 @@ pub(super) fn processes(pid: Option<i64>) -> io::Result<Vec<Proc>> {
         return Err(io::Error::other("no process timebase"));
     }
     let ms = f64::from(base.numer) / f64::from(base.denom) / 1_000_000.0;
+    let birth = bk_base::time::as_ps_tells();
     Ok(match pid {
-        Some(id) => i32::try_from(id).ok().filter(|id| *id > 0).and_then(|id| row(id, ms)).into_iter().collect(),
-        None => pids()?.into_iter().filter(|id| *id > 0).filter_map(|id| row(id, ms)).collect(),
+        Some(id) => i32::try_from(id).ok().filter(|id| *id > 0).and_then(|id| row(id, ms, &birth)).into_iter().collect(),
+        None => pids()?.into_iter().filter(|id| *id > 0).filter_map(|id| row(id, ms, &birth)).collect(),
     })
 }
 

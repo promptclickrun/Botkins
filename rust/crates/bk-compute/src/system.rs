@@ -496,7 +496,9 @@ pub async fn processes(pid: Option<i64>) -> std::io::Result<Vec<Proc>> {
         Some(pid) => command.args(["-p", &pid.to_string()]),
         None => command.arg("-A"),
     };
-    command.args(["-o", "pid=,ppid=,pgid=,lstart=,state=,time=,rss="]).env("LC_ALL", "C").kill_on_drop(true);
+    // `lstart` is a local time, and it says which process one is. Whoever asks, it has to be the computer's own zone and
+    // not one from their environment (`TZ`): the guard of a command has no environment, its supervisor has the host's.
+    command.args(["-o", "pid=,ppid=,pgid=,lstart=,state=,time=,rss="]).env_clear().env("LC_ALL", "C").kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(3), command.output()).await.map_err(|_| std::io::Error::other("the process list timed out"))?;
     // macOS refuses to execute the privileged ps binary in a sandbox. Ask the kernel
     // for the same accounting fields directly, still requiring an observed process group.
