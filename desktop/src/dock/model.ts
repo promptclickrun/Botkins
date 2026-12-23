@@ -80,6 +80,8 @@ export function useDock(store: WindowState, state: State, at: At) {
     // What is typed from here on is for the app the person goes back to, never for a bot.
     (document.activeElement as HTMLElement | null)?.blur();
     void api.dockLeave();
+    // No ring is left behind: a Mac gives its first button the focus again as the keyboard goes.
+    delete document.documentElement.dataset.keys;
     // With a call going on, the bot it is with is the one that rests here.
     if (latest.current.caller) setPicked(latest.current.caller.bot.id);
     setMode("rest");

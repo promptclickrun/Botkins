@@ -114,8 +114,12 @@ export function createDock({ electron, name, html, preload, platform = process.p
     made.on("show", () => told(true));
     made.on("hide", () => told(false));
     made.showInactive();
-    // Never seen at all: the app started beside an app in full screen.
-    later(() => ((met = true), told(made === speck && made.isVisible())), 1500);
+    // Never seen at all: the dock came up beside an app in full screen. A Mac still calls such a window visible.
+    later(() => {
+      if (met) return;
+      met = true;
+      told(false);
+    }, 1500);
   }
   const under = () => {
     const { window, bar } = layout().rest;

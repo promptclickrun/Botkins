@@ -326,13 +326,23 @@ test("a resting dock is out of the way of an app in full screen on a Mac, and an
   t.set({ enabled: false });
   t.dock.sync();
   assert.equal(speck.gone, true);
-  // Beside an app in full screen from the start.
+  // Beside an app in full screen from the start: the system says nothing about the speck, and still calls it visible.
   const late = lab({ speck: true });
   late.dock.sync();
   late.dock.calls.fit(1);
-  late.world.specks[0].seen = false;
+  assert.equal(late.world.specks[0].isVisible(), true);
   late.pass(2000);
   assert.equal(late.dock.shown(), false);
+  late.world.specks[0].shows(true);
+  assert.equal(late.dock.shown(), true);
+  // Seen and then covered within that first moment, it stays out of the way.
+  const soon = lab({ speck: true });
+  soon.dock.sync();
+  soon.dock.calls.fit(1);
+  soon.world.specks[0].shows(true);
+  soon.world.specks[0].handlers.hide();
+  soon.pass(2000);
+  assert.equal(soon.dock.shown(), false);
 });
 
 test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {

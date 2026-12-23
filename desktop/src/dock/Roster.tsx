@@ -168,7 +168,7 @@ function Pick({ dock, entry, spot, over, pick, press }: { dock: Dock; entry: Ent
   if (!spot) return null;
   return (
     <button type="button" className="dock-pick" data-hit="" style={{ left: spot.x - CELL / 2, top: spot.y - CELL / 2 }} aria-label={callIt(entry, dock)} aria-pressed={dock.mode !== "rest" && entry.bot.id === dock.entry.bot.id}
-      onPointerEnter={() => over(entry)} onFocus={(event) => event.currentTarget.matches(":focus-visible") && over(entry)} onBlur={() => over(null)} {...grip}>
+      onPointerEnter={() => over(entry)} onFocus={(event) => "keys" in document.documentElement.dataset && event.currentTarget.matches(":focus-visible") && over(entry)} onBlur={() => over(null)} {...grip}>
       <Badge entry={entry} />
     </button>
   );

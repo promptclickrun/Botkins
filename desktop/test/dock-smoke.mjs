@@ -125,8 +125,8 @@ try {
     await dock.locator(".dock-field textarea").fill("");
     await dock.keyboard.press("Escape");
     await until(style + " is back at rest", async () => !(await state()).open && (await glass()).right && near(await glass(), want));
-    // The keyboard was used, so the focus that came back is seen.
-    if (style === "droplet") assert.notEqual(await ring(), "rgba(0, 0, 0, 0)");
+    // The keyboard went back with it, so no ring is left on a dock no one is using.
+    assert.equal(await dock.evaluate(() => "keys" in document.documentElement.dataset), false, "a ring after Escape");
   }
 
   // ---- A drag follows the pointer. The pointer is the test's; the window is the system's.
