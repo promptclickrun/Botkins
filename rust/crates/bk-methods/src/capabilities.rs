@@ -150,6 +150,7 @@ const FIRST: &[&str] = &[
     "mcp-catalog-v1",
     "app-accounts-v1",
     "chat-title-regeneration-v1",
+    "chat-updates-v1",
     "chat-export-v1",
     "agent-sender-v1",
     "mark-chats-read-v1",

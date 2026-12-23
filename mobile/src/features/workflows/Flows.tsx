@@ -27,7 +27,7 @@ export function FlowsPage() {
   const groups = flowGroups(bot ? flows.filter((f) => f.botIds.includes(bot)) : flows);
   const create = canRoutine || canWorkflow ? () => router.push({ pathname: "/routine/[id]", params: { id: "new", ...(bot && { botId: bot }) } }) : undefined;
   return (
-    <FacePage title="Flows" actions={create && <IconButton icon={Plus} label="New flow" variant="primary" size={48} onPress={create} />}>
+    <FacePage title="Flows" back={false} actions={create && <IconButton icon={Plus} label="New flow" variant="primary" size={48} onPress={create} />}>
       {!ready ? <Loading /> : (
         <>
           {owners.length > 1 && <BotPicker bots={owners} value={bot} onChange={setBot} all label="Show flows of" />}
@@ -39,7 +39,7 @@ export function FlowsPage() {
           ))}
           {!groups.length && (
             <View style={{ alignItems: "flex-start", gap: space.md }}>
-              <T style={[type.title, { fontSize: 24, lineHeight: 29, letterSpacing: -0.4 }]}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
+              <T style={type.title.at(24, 29)}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
               <T color="muted">A flow is something a bot does on a schedule, or when something happens.</T>
               {create && <Pill title="New flow" icon={Plus} onPress={create} />}
             </View>
@@ -68,7 +68,7 @@ const FlowRow = memo(function FlowRow({ flow, bot }: { flow: Flow; bot?: Bot }) 
           {bot ? <BotAvatar bot={bot} size={44} still badge={false} /> : <WorkflowIcon size={24} color={colors.ink} />}
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T style={[type.title, { fontSize: 18, lineHeight: 23, letterSpacing: -0.2 }]} numberOfLines={flow.kind === "schedule" ? 3 : undefined}>{flow.name}</T>
+          <T style={type.title.at(18, 23)} numberOfLines={flow.kind === "schedule" ? 3 : undefined}>{flow.name}</T>
           <T variant="subhead">{triggerLine(flow)}</T>
           {!!who && <T variant="footnote" color="muted">{who}</T>}
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.sm, rowGap: 2, marginTop: 4 }}>

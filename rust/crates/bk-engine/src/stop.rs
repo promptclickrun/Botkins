@@ -270,6 +270,7 @@ impl TurnEngine {
                 () = tokio::time::sleep(WATCH) => {}
             }
             self.look_after(&ws, &mut orphans, now_ms());
+            self.note_seen(&ws, now_ms());
         }
     }
 

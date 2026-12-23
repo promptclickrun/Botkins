@@ -1,4 +1,4 @@
-// A detail that belongs to the window (a bot's profile, the model sheet) borrows the open chat's work
+// A detail that belongs to the window (a bot's profile) borrows the open chat's work
 // pane (src/SidePane.tsx). It lies over the item there, and closing it gives that item back as it
 // was. With no chat on screen (a face held on Home) it shows as its owner draws it alone.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -28,9 +28,6 @@ export function useDetailHost(open: Host["open"], drop: Host["drop"]) {
     };
   }, []);
 }
-
-/** Whether a chat's pane would take a detail now. */
-export const useHasDetailHost = () => useSyncExternalStore(subscribe, () => !!host);
 
 /** Where the pane puts the hosted detail. */
 export function DetailSlot() {

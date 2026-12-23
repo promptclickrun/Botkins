@@ -115,7 +115,9 @@ export function startupProfilePairing(primary: string | null, last: string | nul
   if (local.some(host => host.serverId === primary)) return undefined;
   const current = primary && Object.hasOwn(profile, primary) ? primary : last;
   if (!current) return undefined;
-  return profile[current] ?? (bound.includes(current) ? local.find(host => host.serverId === current) : undefined);
+  // A computer paired again by its code has a newer key than the profile's. The phone's own is used, as when it is chosen.
+  const own = local.find(host => host.serverId === current);
+  return own && (bound.includes(current) || Object.hasOwn(profile, current)) ? own : profile[current];
 }
 
 export function computerActions(list: Pairing[], current: string | null | undefined, directory: ReadonlyArray<ProfileHost> = [], order: readonly string[] = [], unified = false): { id: string; title: string; state?: "on" | "off"; image?: string }[] {

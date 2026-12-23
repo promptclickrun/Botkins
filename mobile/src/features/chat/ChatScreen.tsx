@@ -11,7 +11,7 @@ import { faceColors } from "../../../../desktop/src/shared/face";
 import { RestingFace } from "@/features/face/layout/RestingFace";
 import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { Sheet } from "@/ui/Screen";
-import { workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
+import { chatButtons, type ChatKey, workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
 import { DuoBar, useWorkPicker, WorkChoices } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
 import { PullRequestSheet } from "../pane/PullRequestSheet";
@@ -37,7 +37,7 @@ import { ChatGoalSheet } from "./ChatGoalSheet";
 import { type Href, router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ArrowUpLeft, ChevronRight, Repeat, X } from "lucide-react-native";
 import { ChatViews } from "./ChatViews";
-import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useId, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, I18nManager, Keyboard, Platform, ScrollView, StyleSheet, type TextInput, useWindowDimensions, View } from "react-native";
 import { BlurTargetView } from "expo-blur";
 import { shownText } from "@/ui/shownText";
@@ -45,13 +45,13 @@ import { canvasPage, clearedLabel } from "../../../../desktop/src/shared/chatCan
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { useStore } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 import type { Bot, ChatContext, ChatSummary, Message, MessagePin, Preferences, Project, QueuedMessage, Run } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { useBot, useBots, useCan, useCapability, useChat, useChatAvatarState, useModelsFor, usePart, useSettings, useWatchedChat } from "@/state/hooks";
 import { usePickerHost } from "@/features/models/ModelPickerHost";
 import { api, attempt, hostView, loadEarlier, primeChat, reactToMessage, startBotThread } from "@/state/link";
 import { StopExternalTask } from "@/features/work/StopExternalTask";
+import { stillThere } from "@/state/launch";
 import { parseScopedId } from "@/state/unified";
 import { ScreenHelp, useScreenAction } from './ScreenHelp';
 import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
@@ -74,10 +74,10 @@ import { contextPercent, formatCacheStatus } from "./contextMath";
 import { useCacheClock, useCacheVisible } from "./useCacheClock";
 import { chatDockRoom, isTablet } from "@/ui/shape";
 import { AvatarMotion, BotAvatar, Button, EmptyState, Group, Frost, Glass, LinkBanner, Loading, radius, space, T, Tap, triggerAccessibilityEscape, useOnShow, useShape, useTextPrompt, useTheme } from "@/ui";
-import { VeiledChat } from "@/ui/theme";
+import { ChatAccent, VeiledChat } from "@/ui/theme";
 import { backdropVeil } from "../../../../desktop/src/shared/backdropVeil";
 import { speakText, stopSpeech } from "@/features/voice/tts";
-import { endTalk, TalkBar, useTalk } from "../voice/api";
+import { endTalk, TalkBar, useChatCall, useTalk } from "../voice/api";
 import { useLiveCall } from "../voice/liveCall";
 import { GreetingPortrait, VoiceAvatarTransition } from "../voice/VoiceAvatarTransition";
 import { VoiceDock } from "../voice/VoiceDock";
@@ -87,12 +87,16 @@ import { type ChatPosition, createChatViewport, restingDockHeight } from "./scro
 import { ChatPullRequestsSheet, usePullRequestPill } from "./PullRequestCard";
 import { QueuedHandoff } from "./IncomingAgentMessage";
 import { ChatFeed, type ChatFeedHandle, type FeedPlace, type ChatFeedProps } from "./ChatFeed";
-import { type FeedLook, FeedLookContext, useFeedLook } from "./feedLook";
+import { FeedLookContext, useFeedLook } from "./feedLook";
+import { useChatLook } from "./useChatLook";
+import { updatesPanel, type UpdatesAnchor, useChatUpdates } from "./Updates";
+import { updatesLabel } from "../../../../desktop/src/shared/chatUpdates";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
 import type { SheetHeader } from "./InboxChatSheet";
 import { ScrollTimeline } from "./ScrollTimeline";
+import { useTimelineStrip } from "./useTimelineStrip";
 import type { MobileTimelineAnchor } from "./scrollTimelineModel";
 import { GroupFace } from "./bits";
 import { ImageGenRow } from "./ImageGenRow"; // Image generation mount
@@ -104,6 +108,10 @@ import { useMessagePins } from "./useMessagePins";
 import { keptUnread } from "./unread";
 import { ChatPeopleLook } from "./ChatPeopleLook";
 import { openChat as openChatRoute } from "./navigate";
+import { threadTitle } from "@/features/face/faceChat";
+import { menuPanel } from "@/features/face/FaceMenu";
+import { modelPanel } from "@/features/models/ModelPanel";
+import { railButton, usePullOpen } from "@/ui/PullPanel";
 import { FaceChatHeader, FaceChatPage, useFaceLead } from "@/features/face/FaceChatHeader";
 import { BotSwipe } from "@/features/face/BotSwipe";
 import { canPickModel, neighbor } from "@/features/face/faceChat";
@@ -125,8 +133,10 @@ import { openTodoSheet } from "./todoSheetOpen";
 import { latestTurn } from "./helpers";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
 import { LiveTurn, TurnText } from "./LiveTurn";
+import { useReplyArrivals } from "./replyReveal";
 // The turn under way: the typing bubble, and its log above it.
 import { McpAppViewport } from "./McpAppCard";
+import { McpAppStage } from "./McpAppStage";
 import { LiveWork, Reconnecting } from "./LiveSegment";
 import { EndedNote, KeptNote, McpAppRow, type MessageActions, MessageRow, UserBubble } from "./Messages";
 import { ChatDivider, HandoffDivider } from "./TurnRoute";
@@ -554,9 +564,11 @@ function RowOnScreen({ rows, id, children }: { rows: ReturnType<typeof createCha
 }
 
 /** Keep text and legacy turn marks at the list that orders them with messages and steps. */
-function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, resume, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail }: RowProps & {
+function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, resume, group, bot, bots, chatBotId, projectChat, at, pin, finishJump, feed, position, setPosition, resumeLatest, followLatest, sendText, draftText, messageActions, openPanel, openChat, emptyView, room, viewport, dismissRail, stripOk }: RowProps & {
   ripple?: ChatFeedProps["ripple"];
   resume?: ChatFeedProps["resume"];
+  /** The scroll timeline may stand in the Duo's Touch Bar strip: not in a sheet, nor in a clipped transcript. */
+  stripOk: boolean;
   dismissRail: RefObject<(() => void) | null>;
   /** Which rows are on screen: the screen reads it too, to show the capsule only while the island is away. */
   viewport: ReturnType<typeof createChatViewport>;
@@ -609,21 +621,22 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
   const inspecting = marker && target !== undefined && target < marker.before;
   useEffect(() => { if (inspecting) reveal(marker.at); }, [inspecting, marker?.at]);
   const clear = findQuery || inspecting || revealed === marker?.at ? undefined : marker;
+  // An update a search or a link went to stays in the chat for as long as it is open.
+  const [landed, land] = useState<number>();
+  useEffect(() => {
+    if (target !== undefined) land(target);
+  }, [target]);
   const canvas = useMemo(() => {
     if (!clear || clear.before <= view.from) return view;
     const { messages, from } = canvasPage(view.messages, view.from, clear.before);
     return { ...view, messages, from };
   }, [view, clear?.before]);
-  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending, statusInFooter: !!ripple });
+  const rowsOf = useFeedItems({ chatId, view: canvas, runPart, streaming, group, pending, statusInFooter: !!ripple, keep: target ?? landed, finding: !!findQuery });
   const data = rowsOf.items;
   const liveThinking = rowsOf.prefs.work !== "off" && rowsOf.prefs.showThinking !== false;
   // What every row needs from the chat's settings and the chat itself, read once here (feedLook.ts).
-  const chatLook = useChatPrefs(useShallow((prefs) => ({ rich: true, markdown: prefs.markdown, timestamps: prefs.timestamps, highlight: prefs.highlight, wrapCode: prefs.wrapCode, usageLine: prefs.usageLine, showModelUsed: prefs.showModelUsed })));
-  const agentMessages = usePrefs((prefs) => prefs.agentMessages);
-  const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
-  const me = myself(usePart("meta"));
-  const look = useMemo<FeedLook>(() => ({ ...chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat }), [chatLook, agentMessages, agentBubbleColor, me, chatBotId, projectChat]);
-  const { timestamps } = chatLook;
+  const look = useChatLook(chatBotId, projectChat);
+  const { timestamps, me } = look;
 
   // Going to one message: earlier pages are loaded until it is there, then the list scrolls to it.
   const still = useReducedMotion();
@@ -766,9 +779,11 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
   ), [chatId, group, bot, bots, sendText, draftText, messageActions, openPanel, openChat, holdFold, viewport, live]);
   // The footer reads the growing thought directly so streaming it never redraws the list.
   const work = useCallback((dots: ReactNode) => ripple === "offline" ? <Reconnecting /> : <LiveWork chatId={chatId} ripple={dots} status={rowsOf.status} />, [chatId, ripple, rowsOf.status]);
+  // Beside the Duo's Touch Bar the timeline stands in that strip, and the text takes the message box's margins.
+  const timeline = useTimelineStrip(stripOk);
   if (emptyView) return emptyView;
   const transcript = (
-    <View style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
+    <View ref={timeline.ref} onLayout={timeline.onLayout} collapsable={false} style={{ flex: 1 }} {...selectionEnds} onTouchStartCapture={() => dismissRail.current?.()}>
       <FeedLookContext.Provider value={look}>
         <ChatFeed
           key={chatId}
@@ -780,6 +795,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
           me={me}
           viewport={viewport}
           room={room}
+          gutter={timeline.strip ? space.md : undefined}
           position={position}
           onPosition={onPosition}
           earlier={from > (clear?.before ?? 0)}
@@ -799,6 +815,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
         viewport={viewport}
         top={room.top}
         bottom={room.bottom + LATEST_TARGET}
+        strip={timeline.strip}
         atLatest={!awayNow && position === "latest"}
         onJump={jumpToTimelineAnchor}
       />
@@ -825,7 +842,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const target = useChatSplit(state => paneId && !home && state.target?.id === paneId ? state.target : undefined);
   const { draft, board, at } = paneId ? target ?? {} : params;
   const requestedPin = paneId ? panePin : params.pin;
+  // Where the updates panel sent the chat: a message waiting on the person.
+  const [jumpAt, setJumpAt] = useState<string>();
   const finishJump = useCallback(() => {
+    setJumpAt(undefined);
     if (paneId) clearThreadTarget(paneId, "at");
     else router.setParams({ at: undefined, pin: undefined });
   }, [paneId]);
@@ -887,6 +907,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const selectRun = useMemo(createTimelineRunSelector, [chatId]);
   const runPart = useApp((state) => selectRun(state.running[chatId]));
   const turnRun = underWay(runPart);
+  useReplyArrivals(chatId, turnRun?.id);
   const liveRequests = useApp((state) => state.parts.live?.requests);
   const requests = useMemo(() => liveRequests?.filter((request) => request.chatId === chatId) ?? [], [liveRequests, chatId]);
   const queued = useApp((state) => state.parts.live?.queued[chatId]);
@@ -895,6 +916,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const [viewport] = useState(createChatViewport);
   useEffect(() => () => viewport.dispose(), [viewport]);
   const group = !!chat?.topicChannel || (!!chat?.botIds && chat.botIds.length > 1);
+  // Updates kept out of the conversation: the pill under the face counts them, and its panel draws
+  // their cards with what the chat's own rows have around them.
+  const updates = useChatUpdates(chatId, view);
+  const look = useChatLook(chat?.botId, !!chat?.projectChat);
+  const accent = useContext(ChatAccent);
   const access = useWorkAccess();
   const canEditChannel = useCanEditTopicChannel(chat);
   // A reply from the computer may arrive after a swipe or a tab change.
@@ -905,6 +931,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
     ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
     : state.link === "online"));
+  // Back in the app, or after one slow answer, the computer is still there: only one that can't be reached says Reconnecting.
+  const catchingUp = useApp(state => state.synced && stillThere(state.unified && chat?.hostId
+    ? state.unifiedHosts.find(host => host.id === chat.hostId && host.included)?.state
+    : state.link));
   const shown = useOnShow();
   const foreground = useAppActive(focused && shown && (sheet?.live ?? true));
   const [windowFocused, setWindowFocused] = useState(true);
@@ -1477,6 +1507,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const calling = useLiveCall(state => !!state.call);
   const talking = useTalk(state => state.phase !== "off");
   const docked = useLiveCall((state) => state.call?.chatId === chatId && !state.call.typing);
+  // The message box stays mounted under the dock, so its uploads go on. Its keyboard doesn't.
+  useEffect(() => { if (docked) Keyboard.dismiss(); }, [docked]);
   // The dock's keyboard button puts the message box back with the keyboard up.
   const typingInCall = useLiveCall((state) => state.call?.chatId === chatId && state.call.typing);
   useEffect(() => {
@@ -1503,17 +1535,27 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const pullMessages = canChat && !docked && !chat?.hostDispatch && showPulls ? view?.messages : undefined;
   const pullPill = usePullRequestPill(chatId, workEnabled ? undefined : pullMessages);
   const pulls = useMemo(() => chatPullRequests(workEnabled ? pullMessages : undefined), [workEnabled, pullMessages]);
+  // The mark in the header and "/model" open the same sheet. In a project chat the pick is for the next message.
+  const pickModel = projectChat
+    ? agentBot && picker.live && picker.access.chat ? () => {
+      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }), coordinatorChoice);
+      router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
+    } : undefined
+    : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
+  const call = useChatCall(chatId, canChat && !chat?.hostDispatch && !group && !projectChat ? chat?.botId : undefined);
   const slots = shape.hasWorkRail ? workSlots(windowHeight) : 0;
   const placement = workPlacement({
-    duo: workEnabled, tablet: tabletWork, active: focused && shown && !docked,
+    duo: shape.duo, tablet: tabletWork, active: focused && shown, docked,
     sheet: !!sheet, rail: slots > 0, ready: readyLayout === barLayout,
   });
+  // Menu, the call and the model picker move into the Touch Bar, under whatever work there is.
+  const chatKeys = placement.bar && slots > 0 ? chatButtons({ call, model: pickModel ? model : undefined }) : [];
   const actions = workEnabled ? workActions({
     todos: hasTodos ? progress?.fraction : undefined,
     panes: pane.tabs, agents: agentCount, activity: working ? "" : undefined,
     pulls: pulls.length, queued: canControl ? queued?.length ?? 0 : 0,
   }) : [];
-  const { buttons, choices } = workMenu(actions, slots, placement.native);
+  const { buttons, choices } = workMenu(actions, slots, placement.native, chatKeys.length);
   // A log stays open when its turn ends, and a side pane also in a window that became a phone's.
   const currentWork = work?.chat === chatId && (work.key === "activity" || (work.key === "panes" && pane.tabs > 0) ? true
     : work.key === "todos" ? !!progress
@@ -1536,10 +1578,26 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
   });
   const pickWork = (key: WorkKey) => openPage && key === selected ? setPage(undefined) : toWork(key);
+  const pickBar = (key: WorkKey | ChatKey) => {
+    // The system's bar takes taps only: the panels grow from the buttons' places there.
+    if (key === "menu") openPanel?.(menuPanel(), railButton(shape, 0));
+    else if (key === "model") {
+      if (pulledModel && openPanel) openPanel(pulledModel(), railButton(shape, 1));
+      else pickModel?.();
+    }
+    else if (key === "call") call?.onPress();
+    else pickWork(key);
+  };
   // Beside the Threads list the chat has part of the window, so its pages go over it.
   const safeWidth = Math.max(0, screenWidth - insets.left - insets.right);
   const whole = !sheet && !beside && (shape.duo || !paneId || !!home || !workWidth || workWidth >= safeWidth - 1);
   const splits = whole && inlineWork && faceLayout(box, "inspector").work !== null;
+  // Where the picker is a sheet, the mark opens it as a panel that can also be pulled down. Beside the chat it stays a tap.
+  const modelTarget: Parameters<typeof modelPanel> | undefined = !pickModel || splits ? undefined
+    : projectChat ? [{ scope: "message", id: agentBot!.id }, () => holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot!.id, model: picked ?? undefined }), coordinatorChoice)]
+    : [{ scope: "chat", id: chatId }];
+  const pulledModel = modelTarget && (() => modelPanel(...modelTarget));
+  const openPanel = usePullOpen();
   const openTodos = () => {
     dismissRail.current?.();
     if (shape.duo || splits || selected === "todos") pickWork("todos");
@@ -1650,17 +1708,29 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
-  // The mark in the header and "/model" open the same sheet. In a project chat the pick is for the next message.
-  const pickModel = projectChat
-    ? agentBot && picker.live && picker.access.chat ? () => {
-      holdMessageModel(nextAgent?.model ?? null, (picked) => pickAgent(chatId, { botId: agentBot.id, model: picked ?? undefined }), coordinatorChoice);
-      router.push({ pathname: "/chat/model", params: { scope: "message", id: agentBot.id } });
-    } : undefined
-    : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
+  const updatesPill = updates.unseen.length ? {
+    ...updatesLabel(updates.unseen, updates.needsYou), needsYou: updates.needsYou,
+    panel: (at: UpdatesAnchor) => updatesPanel(at, {
+      chatId, since: updates.since, jump: (index) => setJumpAt(String(index)),
+      // The panel is drawn over the screen, outside the chat: what a card opens closes it first.
+      card: (one, close) => <MessageRow item={{ kind: "message", key: "m" + one.index, message: one.message, index: one.index, end: false, latest: false }} chatId={chatId} group={group} bots={bots}
+        onSend={(text) => close(() => sendText(text))} onDraft={(text) => close(() => draftText(text))} onOpenChat={(id) => close(() => openChat(id))} actions={messageActions} />,
+      wrap: (children, close) => (
+        <ChatAccent.Provider value={accent}>
+          <MessageLink.Provider value={(url) => close(() => (showPulls ? openMessageLink : openLink)(url))}>
+            <ChatPeopleLook chat={chat} bots={bots}>
+              <FeedLookContext.Provider value={look}>{children}</FeedLookContext.Provider>
+            </ChatPeopleLook>
+          </MessageLink.Provider>
+        </ChatAccent.Provider>
+      ),
+    }),
+  } : undefined;
   const faceHeader = (leading?: ReactNode) => (
-    <FaceChatHeader bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={individual && !chat.main ? chat.title : undefined}
+    <FaceChatHeader updates={updatesPill} bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={pickModel}
+      call={call} inBar={placement.native} modelPanel={pulledModel}
       todos={todoButton} agents={agentsButton} options={chatMenu} />
   );
   const header = placeHeader(sheet ? sheet.header(undefined, (close, expand) => faceHeader(<>{close}{expand}</>)) : faceHeader());
@@ -1681,6 +1751,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const canvasHeight = typing ? typing.transcript : null;
   const room = { top: topBar + banners, dock: canvasHeight === null ? listDock + pillRoom : 0, bottom: canvasHeight === null ? dock + pillRoom : 0 };
   const appRoom = Math.min(visibleChatHeight, Math.max(160, (canvasHeight ?? screenHeight) - room.top - room.bottom));
+  const appStage = "mcp-app" + useId();
   // Anchor the workers modal just above the composer when the keyboard is down; when the keyboard
   // is up, keep the sheet clear of the keyboard without adding composerDock on top of it (and the
   // trigger also dismisses the keyboard on open). When the composer is hidden (voice call, host
@@ -1733,12 +1804,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           <ChatDecisionDepth.Provider value={setDepth}>
           <LiveCardIds.Provider value={managed}>
           <ChatPeopleLook chat={chat} bots={bots}>
-          <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost}>
+          <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost} stage={appStage}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
-              at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
-              room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined}
-              ripple={showingTurn ? (!online ? "offline" : chatVisible ? "active" : "still") : undefined}
+              at={jumpAt ?? at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined} stripOk={!sheet && canvasHeight === null}
+              ripple={showingTurn ? (!online && !catchingUp ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (
                 <View style={{ flex: 1, paddingTop: room.top, paddingBottom: room.dock }}>
                   <BotSwipe style={{ flex: 1 }}><Hello chat={chat} bot={bot} bots={bots} projects={projects} settings={picker.settings}
@@ -1766,7 +1837,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
                 ? () => router.push({ pathname: "/projects/[id]", params: { id: project.id } })
                 : undefined}
               onFiles={chatFiles.actions.length ? () => chatFiles.run("files") : undefined}
-              onActivity={newest ? () => openActivity(chatId, newest.id) : undefined}
+              onActivity={newest || updates.all.length ? () => openActivity(chatId, newest?.id ?? "") : undefined}
             />
           )}
           <RoutineBanner chat={chat} />
@@ -1832,37 +1903,41 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
                   <AIOffLine />
                   <TalkBar chatId={chatId} botId={chat?.botId} />
                   {!docked && planHost && screenAction?.sharing && <ScreenHelp host={planHost} chatId={chatId} botId={chat.botId}/>}
+                  {/* The dock covers the message box, and Stop with it. */}
+                  {docked && canControl && (working || !!pendingStop) && <Button title="Stop reply" variant="secondary" size="sm" onPress={() => stopComposer(pendingStop)} style={{ alignSelf: "center" }} />}
                   <VoiceDock chatId={chatId} hero={hero} active={focused} visible={chatVisible} screenAction={screenAction} />
                   {!docked && <CompactionPill chatId={chatId} />}
                   {!docked && !!typingLabel && <TypingRow label={typingLabel} />}
-                  {!docked && <ComposerWithDraft
-                    key={chatId}
-                    coveredByDecision={!!openRequest}
-                    dictationHost={focused && shown && (sheet?.live ?? true) && chatClear && (!covering || besidePage === frontPage) && online && canChat && picker.live && picker.voice && !talking && !calling ? planHost : undefined}
-                    chatId={chatId}
-                    botId={chat.botId}
-                    group={group || projectChat}
-                    topicChannel={!!chat.topicChannel}
-                    members={chat.botIds}
-                    bots={bots}
-                    pinned={pinned}
-                    onUnpin={unpin}
-                    quote={quote}
-                    onUnquote={() => setQuote("")}
-                    draft={draftStore}
-                    onSend={(text, options, mentions) => send(text, options, true, mentions)}
-                    onStop={stopComposer}
-                    onGoal={openGoal}
-                    working={working}
-                    pendingStop={pendingStop}
-                    placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
-                    agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
-                    dock={workerDock}
-                    onModel={pickModel}
-                    allowFiles={projectChat}
-                    inputRef={input}
-                    keyboardProgress={keyboard.progress}
-                  />}
+                  <View style={docked ? { display: "none" } : undefined} accessibilityElementsHidden={docked} importantForAccessibility={docked ? "no-hide-descendants" : "auto"}>
+                    <ComposerWithDraft
+                      key={chatId}
+                      coveredByDecision={!!openRequest}
+                      dictationHost={focused && shown && (sheet?.live ?? true) && chatClear && (!covering || besidePage === frontPage) && online && canChat && picker.live && picker.voice && !talking && !calling ? planHost : undefined}
+                      chatId={chatId}
+                      botId={chat.botId}
+                      group={group || projectChat}
+                      topicChannel={!!chat.topicChannel}
+                      members={chat.botIds}
+                      bots={bots}
+                      pinned={pinned}
+                      onUnpin={unpin}
+                      quote={quote}
+                      onUnquote={() => setQuote("")}
+                      draft={draftStore}
+                      onSend={(text, options, mentions) => send(text, options, true, mentions)}
+                      onStop={stopComposer}
+                      onGoal={openGoal}
+                      working={working}
+                      pendingStop={pendingStop}
+                      placeholder={projectChat ? "Message the project…" : "Message " + (group ? chat.title || "the group" : (bot?.name ?? "your bot"))}
+                      agent={projectChat ? <AgentChip agents={agents} value={agentBot} coordinatorId={coordinator?.botId} pick={(botId) => pickAgent(chatId, { botId, model: undefined })} /> : undefined}
+                      dock={workerDock}
+                      onModel={pickModel}
+                      allowFiles={projectChat}
+                      inputRef={input}
+                      keyboardProgress={keyboard.progress}
+                    />
+                  </View>
                 </View>
               ) : (
                 <T variant="footnote" color="muted" center style={{ paddingVertical: space.md }}>
@@ -1901,8 +1976,9 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       <ChatPages box={box} layout={layout} typing={!!typing} inside={!!sheet || !whole} active={focused && shown} hidden={pageHidden} pages={pages} chat={column}
         restingFill={!project?.folder && bot ? faceColors(lookOf(bot), colorOf(bot)).fill : undefined}
         resting={project?.folder ? <ChangesView id={project.id} chatId={chat.id} inline /> : bot ? <RestingFace bot={bot} /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />} />
-      {placement.bar && <DuoBar key={barLayout} actions={buttons} selected={selected} pick={pickWork} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
+      {placement.bar && <DuoBar key={barLayout} actions={[...(docked ? [] : buttons), ...chatKeys]} mark={chat && modelFamily(choice?.model, model.provider)} selected={selected} pick={pickBar} since={working && placement.native && chatVisible ? turnRun?.time : undefined} onReady={reportBar} />}
       {panelAgents && <AgentCount chatId={chatId} run={turnRun?.id ?? view?.messages.at(-1)?.runId} update={setAgentSummary} />}
+      <McpAppStage name={appStage} />
     </View>
   );
 }

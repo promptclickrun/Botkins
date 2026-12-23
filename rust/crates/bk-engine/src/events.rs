@@ -119,7 +119,11 @@ impl TurnEngine {
             }
         }
         checkpoint.drop_field("eventId");
-        turn.change_run(&mut ws.write(), |run| run.extra.put("recovery", checkpoint));
+        checkpoint.put(crate::cut_off::SEEN, now_ms());
+        turn.change_run(&mut ws.write(), |run| {
+            run.extra.shift_remove(crate::cut_off::OPEN_CALLS);
+            run.extra.put("recovery", checkpoint);
+        });
 
         let prompt = self.told_prompt(ws, turn, session, bot, input.text("prompt").unwrap_or_default(), note, recovering);
         input.put("prompt", prompt);
@@ -485,7 +489,9 @@ impl TurnEngine {
         }
         turn.change_run(state, |run| {
             if run.extra.at("recovery").is_object() && (always || !draft.is_empty()) {
-                run.extra.object_mut("recovery").put("draft", draft);
+                let recovery = run.extra.object_mut("recovery");
+                recovery.put("draft", draft);
+                recovery.put(crate::cut_off::SEEN, now_ms());
             }
         });
     }

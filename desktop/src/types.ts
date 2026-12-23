@@ -445,6 +445,8 @@ export type Message = TaskMessageFields & {
   steeredRunId?: string;
   receipt?: boolean;
   answer?: { runId: string; requestId: string; kind: string; title: string; grouped?: true };
+  /** A routine posted this into the chat ("chat-updates-v1"). */
+  fromRoutine?: { id: string; name: string };
   /** A proactive alert the bot sent on its own: the run that made it, and its actions ("proactive-team-v1"). */
   proactiveRunId?: string;
   alert?: ProactiveAlert;
@@ -634,6 +636,8 @@ export type Chat = {
   /** Pending interactive decisions, projected by the host even when the chat is not open. */
   inboxActions?: import("./shared/inboxDecisions").InboxAction[];
   /** Persistent topic chat ("topic-channel-v1"). The first bot in botIds is the Lead and matches botId. */
+  /** How far this person has seen the chat's updates ("chat-updates-v1"). */
+  updatesSeenAt?: number;
   topicChannel?: { purpose: string };
   /** A project's own chat ("project-chat-v1"): the person picks the agent, and its model, per message. */
   projectChat?: boolean;
@@ -1316,7 +1320,8 @@ export type RemoteHost = {
   /** The one the window shows now. */
   current: boolean;
   pausedUpload?: string;
-  state?: "idle" | "connecting" | "online" | "offline" | "revoked";
+  /** "locked": the keychain can't open its pairing now. The host keeps the pairing and tries again; `id` is a stand-in until then. */
+  state?: "idle" | "connecting" | "online" | "offline" | "revoked" | "locked";
   route?: "direct" | "relay" | null;
   version?: string;
   capabilities?: string[];
@@ -2440,7 +2445,7 @@ declare global {
       orderSections(ids: string[]): Promise<void>;
       setChatFlags(
         id: string,
-        patch: Partial<Pick<Chat, "pinned" | "archived" | "unread">>,
+        patch: Partial<Pick<Chat, "pinned" | "archived" | "unread" | "updatesSeenAt">>,
       ): Promise<void>;
       markChatsRead(ids: string[]): Promise<void>;
       renameChat(id: string, title: string): Promise<void>;
@@ -4123,6 +4128,8 @@ export type ModelInfo = {
   group?: string;
   /** One line about the model, when the provider gives one. */
   description?: string;
+  /** A listing Botkins adds that this account's access to hasn't been checked. */
+  supplemental?: boolean;
   /** The provider's own pick. */
   recommended?: boolean;
   /** The thinking levels the model takes, lowest first. Empty when the provider manages thinking itself. */
@@ -4532,6 +4539,8 @@ export type Preferences = {
   defaultProjectRef?: string;
   /** Default action when sending a message while a reply is running: steer (default), queue, or interrupt. */
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
+  /** Settings › Chat › Animate replies, on this device. */
+  animateReplies?: boolean;
   /** Settings › Chat › Work in chat (chatDisplay.ts): how live work appears. */
   work?: import("./shared/workStory").WorkInChat;
   /** Settings › Chat › Tool calls (chatDisplay.ts): show tool calls and code steps in the chat. */
@@ -5321,7 +5330,11 @@ export type ConnectCard = { id: string; toolkit: string; name: string; logo?: st
 export type ConnectCardState = { card: string; app: string; status: ConnectStatus; closed?: ConnectClosed; note?: string };
 
 /** The card of a tool with an MCP App view (desktop/mcp-apps.mjs): what anyone in the chat may see. The view's data stays on the computer. */
-export type McpAppCard = { id: string; server: string; tool: string; title: string; summary: string; at: number };
+export type McpAppCard = {
+  id: string; server: string; tool: string; title: string; summary: string; at: number;
+  /** A lookup the bot made for itself: one line that opens the app, not a card. Older computers never say. */
+  quiet?: boolean;
+};
 /** A tool's result as MCP gives it: what the model read is `content`; the view also gets the rest. */
 export type McpToolResult = CallToolResult;
 /** What a view is shown with: the tool, its input and its result as they were, and the origins it may reach. */

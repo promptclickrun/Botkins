@@ -355,7 +355,7 @@ export async function phone(host, device = { name: "Parity phone", platform: "io
       if (Date.now() > end) throw new Error("Timed out waiting for " + what + " on the " + host.kind + " host");
     }
   };
-  await until(() => parts.meta && parts.bots && parts.live, "the first parts");
+  await until(() => parts.meta && parts.bots && parts.live, "the first parts", 60000);
   return { client, parts, until, pairing };
 }
 

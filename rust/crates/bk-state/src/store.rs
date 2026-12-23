@@ -10,12 +10,14 @@ use std::{
     fmt::Write as _,
     hash::Hasher,
     ops::{Deref, DerefMut},
+    panic::Location,
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json::whole};
@@ -86,12 +88,23 @@ impl Drop for Store {
 }
 
 /// The state, to read.
-pub struct Reading<'a>(RwLockReadGuard<'a, Held>, Holding);
+pub struct Reading<'a> {
+    held: Option<RwLockReadGuard<'a, Held>>,
+    begun: Instant,
+    holding: Holding,
+}
 
 impl Deref for Reading<'_> {
     type Target = State;
     fn deref(&self) -> &State {
-        &self.0.state
+        &self.held.as_ref().expect("held until it is dropped").state
+    }
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        self.holding.over(self.begun);
     }
 }
 
@@ -99,12 +112,23 @@ impl Deref for Reading<'_> {
 pub struct Writing<'a> {
     held: Option<RwLockWriteGuard<'a, Held>>,
     store: &'a Store,
-    _holding: Holding,
+    begun: Instant,
+    holding: Holding,
 }
 
 /// Says that this thread has the state. Asking for it again would wait for itself forever, so that
 /// is a panic with the place it was asked at, in every build.
-struct Holding(std::marker::PhantomData<*const ()>);
+///
+/// It also says in the log who kept everybody waiting: nothing else of the host goes on while the state is held for long.
+struct Holding {
+    place: &'static Location<'static>,
+    since: Instant,
+    /// A thread keeps what it has: the mark is its own.
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+/// How long the state may be held before the log names the place.
+const LONG: Duration = Duration::from_millis(250);
 
 thread_local! {
     static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -116,7 +140,21 @@ impl Holding {
     fn new() -> Self {
         assert!(!INNER.get(), "the state is asked for by who has a lock that comes after it: ask for the state first");
         assert!(!HELD.replace(true), "the state is asked for again by who has it: pass it on");
-        Self(std::marker::PhantomData)
+        Self { place: Location::caller(), since: Instant::now(), _here: std::marker::PhantomData }
+    }
+
+    /// The state is free again. The wait for it is not counted: whoever is waited for says so itself.
+    fn over(&self, begun: Instant) {
+        let took = begun.elapsed();
+        if took >= LONG {
+            let waited = begun.saturating_duration_since(self.since).as_millis();
+            tracing::warn!(
+                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms)",
+                took.as_millis(),
+                self.place.file(),
+                self.place.line()
+            );
+        }
     }
 }
 
@@ -177,6 +215,7 @@ impl Drop for Writing<'_> {
         }
         let changes = self.store.commit(&mut held);
         drop(held);
+        self.holding.over(self.begun);
         // What is told next may read the state.
         HELD.set(false);
         if let (Some(changes), Some(changed)) = (changes, &self.store.options.changed) {
@@ -228,14 +267,16 @@ impl Store {
     #[track_caller]
     pub fn read(&self) -> Reading<'_> {
         let holding = Holding::new();
-        Reading(self.held.read(), holding)
+        let held = Some(self.held.read());
+        Reading { held, begun: Instant::now(), holding }
     }
 
     /// The state, to change.
     #[track_caller]
     pub fn write(&self) -> Writing<'_> {
         let holding = Holding::new();
-        Writing { held: Some(self.held.write()), store: self, _holding: holding }
+        let held = Some(self.held.write());
+        Writing { held, store: self, begun: Instant::now(), holding }
     }
 
     /// Works on the tables that aren't part of the state. The state must not be held.

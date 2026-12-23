@@ -14,6 +14,7 @@ mod chats;
 mod commands;
 mod compact;
 mod costs;
+mod cut_off;
 mod directives;
 mod events;
 mod failures;
@@ -114,7 +115,8 @@ pub struct TurnEngine {
     /// Counts what is shown for a moment, so an old timer never takes a newer one away.
     shown: std::sync::atomic::AtomicU64,
     /// While set, the chats asked to go on before the turns a restart cut off were taken up again.
-    held_drains: Mutex<Option<std::collections::BTreeSet<String>>>,
+    /// What a start goes on with, until every feature is there.
+    held_back: Mutex<Option<crate::cut_off::HeldBack>>,
 }
 
 impl TurnEngine {
@@ -149,7 +151,7 @@ impl TurnEngine {
             answering: Mutex::default(),
             locks: Mutex::default(),
             shown: std::sync::atomic::AtomicU64::new(0),
-            held_drains: Mutex::default(),
+            held_back: Mutex::default(),
         })
     }
 
@@ -223,6 +225,10 @@ impl Engine for TurnEngine {
     fn stop(&self, ws: &Arc<Workspace>, chat: &str, options: Map) -> BoxFuture<Result<()>> {
         let (engine, ws, chat) = (self.me(), ws.clone(), chat.to_owned());
         Box::pin(async move { engine.stop_chat(&ws, &chat, &options).await })
+    }
+
+    fn corrects_display(&self, ws: &Arc<Workspace>, turn: &Arc<bk_core::Turn>, how: Option<bk_core::Corrects>) {
+        self.set_display(ws, turn, how);
     }
 
     fn steer_update(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> BoxFuture<Value> {

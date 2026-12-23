@@ -254,6 +254,7 @@ fn set(value: &Value) -> bool {
 /// Assistant replies, what other bots, routines, tasks, workflows, panels and members wrote, and tool results never count.
 pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> Vec<Candidate> {
     let mut candidates = Vec::new();
+    let review = env.links.hill.review_filter(env.state, bot_id);
     for chat in env.ground.chats() {
         if !chat_includes_bot(chat, bot_id) || chat_id.is_some_and(|id| chat.id != id) {
             continue;
@@ -278,7 +279,6 @@ pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&
         while start > 0 && rows.get(start - 1).is_some_and(|message| is_new(start - 1, message.time.unwrap_or(0))) {
             start -= 1;
         }
-        let review = env.links.hill.review_filter(env.state, bot_id);
         let reviewable = |message: &bk_state::Message| review(chat, message);
         for (offset, message) in rows.since(start).enumerate() {
             let index = start + offset;

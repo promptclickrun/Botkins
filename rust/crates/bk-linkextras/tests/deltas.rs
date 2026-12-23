@@ -7,7 +7,7 @@ mod common;
 use std::sync::Arc;
 
 use bk_base::{Json, Value, json};
-use bk_linkextras::{Delivered, Part, Snapshot, chat_page_for, chat_rows_for, light_part, remember_chat_page_base, run_rows_for};
+use bk_linkextras::{ChatRow, ChatRows, Delivered, Part, Snapshot, chat_page_for, chat_rows_for, light_part, remember_chat_page_base, run_rows_for};
 use common::{check, golden};
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
@@ -123,4 +123,49 @@ fn a_patch_is_made_once_and_forgotten_with_the_snapshot_it_was_made_against() {
     let other = chat_rows_for(&Part::new(1, rows(5).to_string()), None, None).unwrap().snapshot.unwrap();
     let again = chat_rows_for(&next, Some(&other), Some(1)).unwrap().json.unwrap();
     assert!(again.contains(r#""id":"row5""#) && again.contains(r#""id":"row9""#), "{again}");
+}
+
+/// The rows of chats are kept as texts. What is told of them is what was told when each part was read back from its text.
+#[test]
+fn rows_that_are_kept_as_text_are_told_like_the_ones_that_are_read_back() {
+    let mut seed = 7_u64;
+    let mut dice = move |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % below
+    };
+    let row =
+        |n: usize, title: usize| json!({"id": format!("row{n}"), "title": format!("Title “{title}”"), "context": {"used": title}, "last": "words ".repeat(12)});
+    let kept = |rows: &[Value]| Arc::new(ChatRows::new(rows.iter().map(|row| (row.text("id").unwrap().to_owned(), ChatRow::of(row)))).unwrap());
+    let mut rows: Vec<Value> = (0..12).map(|n| row(n, 0)).collect();
+    let mut before: Option<(Arc<Snapshot>, Arc<Snapshot>)> = None;
+    let mut made = 100;
+    for step in 1..400 {
+        for _ in 0..dice(3) {
+            let at = dice(rows.len());
+            match dice(6) {
+                0 => {
+                    made += 1;
+                    rows.insert(at, row(made, 0));
+                }
+                1 if rows.len() > 3 => drop(rows.remove(at)),
+                2 => {
+                    let moved = rows.remove(at);
+                    rows.push(moved);
+                }
+                3 => rows[at]["context"] = json!({"used": step}),
+                _ => rows[at]["title"] = json!(format!("Title “{step}”")),
+            }
+        }
+        let rows_kept = kept(&rows);
+        let text = rows_kept.whole();
+        assert_eq!(text, json!(rows).to_string());
+        let (one, other) = (Part::of_chats(step as i64, text.clone(), rows_kept), Part::new(step as i64, text));
+        let known = (dice(9) > 0).then_some(step as i64 - 1);
+        let (told, read) = match &before {
+            Some((of_kept, of_read)) => (chat_rows_for(&one, Some(of_kept), known).unwrap(), chat_rows_for(&other, Some(of_read), known).unwrap()),
+            None => (chat_rows_for(&one, None, None).unwrap(), chat_rows_for(&other, None, None).unwrap()),
+        };
+        assert_eq!(told.json, read.json, "step {step}");
+        before = Some((told.snapshot.unwrap(), read.snapshot.unwrap()));
+    }
 }

@@ -225,9 +225,10 @@ pub fn open_settings(state: &mut State, opening: &Opening, now: i64) -> Opened {
     // A side menu saved by an earlier version gains the places added since.
     let sidebar = prefs::sidebar_field(held(&settings, "sidebar").as_ref(), None).or_else(|_| prefs::sidebar_field(None, None)).unwrap_or_default();
     settings.put("sidebar", sidebar);
-    let display = bk_team::settings_sync::chat_display_field(held(&settings, "chatDisplay").as_ref(), None)
-        .or_else(|_| bk_team::settings_sync::chat_display_field(None, None))
-        .unwrap_or_default();
+    let kept = held(&settings, "chatDisplay")
+        .map(|kept| kept.as_object().map_or(kept.clone(), |kept| Value::Object(bk_team::settings_sync::chosen_chat_display(kept))));
+    let display =
+        bk_team::settings_sync::chat_display_field(kept.as_ref(), None).or_else(|_| bk_team::settings_sync::chat_display_field(None, None)).unwrap_or_default();
     settings.put("chatDisplay", display);
     let carousel = bk_team::settings_sync::carousel_order_field(held(&settings, "carouselOrder").as_ref()).unwrap_or_default();
     settings.put("carouselOrder", carousel);

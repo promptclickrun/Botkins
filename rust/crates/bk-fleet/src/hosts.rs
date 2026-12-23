@@ -31,6 +31,7 @@ use bk_linkclient::socket::{RelayFetch, RelaySettings};
 use bk_linkclient::wire::Fetch;
 use futures_util::future::{BoxFuture, Shared};
 use parking_lot::Mutex;
+use sha2::Digest;
 use tokio_util::sync::CancellationToken;
 
 use crate::pieces::Pooled;
@@ -150,6 +151,25 @@ pub(crate) struct Join {
     pub request_id: Option<String>,
 }
 
+/// A paired computer in the file that this start can't use: its credential didn't open. It is written back as it is, with every
+/// save, until it opens or the person unpairs it. A keychain that is locked for a moment, or a trial run, must not cost a pairing.
+#[derive(Clone, Debug)]
+pub(crate) struct Resting {
+    /// What the window calls it. The computer's own id is inside the credential.
+    pub id: String,
+    /// Where it was in the list.
+    pub at: usize,
+    pub entry: Value,
+    /// Whether the person is told of it: a credential that a later try can open.
+    pub shown: bool,
+}
+
+/// The beginning of the id of a computer whose credential doesn't open.
+const RESTING: &str = "locked-";
+
+/// How long until a credential that didn't open is tried again: twice as long each time.
+const RETRY: [u64; 6] = [15, 30, 60, 120, 300, 600];
+
 pub(crate) struct Paused {
     pub id: String,
     pub host_id: String,
@@ -187,6 +207,15 @@ pub(crate) struct State {
     pub viewer: Option<Viewer>,
     pub stops: HashMap<String, (u64, Stopping)>,
     pub stop_serial: u64,
+    /// The computers and the joins of the file that this start can't use.
+    pub resting: Vec<Resting>,
+    pub resting_joins: Vec<Value>,
+    /// Which of them was in use when the app was last closed, as far as the file says.
+    pub resting_current: Option<String>,
+    /// A credential's text → how it stands in the file, so that a save asks the keychain only for what changed.
+    pub sealed: HashMap<String, Value>,
+    /// A computer's id → how its credential stood in the file last.
+    pub sealed_of: HashMap<String, Value>,
 }
 
 pub(crate) struct Inner {
@@ -309,6 +338,13 @@ impl State {
         self.hosts.iter().find(|host| host.id == id)
     }
 
+    /// How a computer's credential stands in the file: in `entry`, as it was read.
+    fn stands_as(&mut self, host: &Host, entry: &Value) {
+        let kept = entry.get("pairing").cloned().unwrap_or(Value::Null);
+        self.sealed.insert(serde_json::to_string(&host.pairing).unwrap_or_default(), kept.clone());
+        self.sealed_of.insert(host.id.clone(), kept);
+    }
+
     pub fn host_mut(&mut self, id: &str) -> Option<&mut Host> {
         self.hosts.iter_mut().find(|host| host.id == id)
     }
@@ -340,6 +376,7 @@ impl RemoteHosts {
             hosts.load(&file, &mut state);
         }
         *hosts.inner.state.lock() = state;
+        hosts.try_again_later();
         hosts
     }
 
@@ -356,35 +393,36 @@ impl RemoteHosts {
     }
 
     fn load(&self, file: &std::path::Path, state: &mut State) {
-        // No host paired yet, or a file that can't be read: the person pairs again.
-        let Some(saved) = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return };
-        for entry in saved.get("hosts").and_then(Value::as_array).into_iter().flatten() {
-            // Profile connections are account-bound credentials. A host without a usable vault may still
-            // use one for this process, but must never resurrect a profile private key from the plaintext file.
-            if entry.get("profileBound") == Some(&Value::Bool(true)) && !self.persist_profile_keys() {
-                continue;
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => return self.set_aside(file, &error.to_string()),
+        };
+        let Ok(saved) = serde_json::from_str::<Value>(&text) else { return self.set_aside(file, "it is not whole") };
+        for (at, entry) in saved.get("hosts").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            match self.host_of(entry) {
+                Some(host) => {
+                    state.stands_as(&host, entry);
+                    state.hosts.push(host);
+                }
+                None => {
+                    let wrapped = entry.get("pairing").and_then(|kept| kept.get("wrapped")).is_some_and(truthy);
+                    // Profile connections are account-bound credentials. A host without a usable vault may still
+                    // use one for this process, but must never resurrect a profile private key from the plaintext file.
+                    if entry.get("profileBound") == Some(&Value::Bool(true)) && !wrapped {
+                        continue;
+                    }
+                    let digest = sha2::Sha256::digest(entry.to_string().as_bytes());
+                    let id = digest[..8].iter().fold(RESTING.to_owned(), |id, byte| format!("{id}{byte:02x}"));
+                    state.resting.push(Resting { id, at, entry: entry.clone(), shown: wrapped });
+                }
             }
-            let Some(pairing) = self.open(entry.get("pairing")).and_then(|value| serde_json::from_value::<Pairing>(value).ok()) else { continue };
-            if pairing.server_id.is_empty() || pairing.secret_key.is_empty() {
-                continue;
-            }
-            let name = [text60(entry.get("name").unwrap_or(&Value::Null)), text60(&json!(pairing.name))]
-                .into_iter()
-                .find(|name| !name.is_empty())
-                .unwrap_or_else(|| "Computer".into());
-            let added = entry.get("addedAt").map(js::to_number).filter(|number| *number != 0.0 && !number.is_nan());
-            state.hosts.push(Host {
-                id: pairing.server_id.clone(),
-                name,
-                team: text60(entry.get("team").unwrap_or(&Value::Null)),
-                member: pairing.member == Some(true),
-                profile_bound: entry.get("profileBound") == Some(&Value::Bool(true)),
-                added_at: added.map_or_else(|| json!(now_ms()), number_value),
-                pairing,
-            });
         }
         for entry in saved.get("joins").and_then(Value::as_array).into_iter().flatten() {
-            let Some(attempt) = self.open(entry.get("attempt")).and_then(|value| attempt_of(&value)) else { continue };
+            let Some(attempt) = self.open(entry.get("attempt")).and_then(|value| attempt_of(&value)) else {
+                state.resting_joins.push(entry.clone());
+                continue;
+            };
             let id = [text60(entry.get("id").unwrap_or(&Value::Null)), attempt.keys.public_key.clone(), attempt.target.code.clone()]
                 .into_iter()
                 .find(|id| !id.is_empty())
@@ -412,17 +450,115 @@ impl RemoteHosts {
             }
         }
         state.remembered_unified = saved.get("unified") == Some(&Value::Bool(true));
-        if let Some(current) = saved.get("current").and_then(Value::as_str)
-            && state.hosts.iter().any(|host| host.id == current)
-        {
-            state.remembered = Some(current.to_owned());
+        if let Some(current) = saved.get("current").and_then(Value::as_str) {
+            if state.hosts.iter().any(|host| host.id == current) {
+                state.remembered = Some(current.to_owned());
+            } else if !state.resting.is_empty() {
+                state.resting_current = Some(current.to_owned());
+            }
+        }
+        if !state.resting.is_empty() || !state.resting_joins.is_empty() {
+            tracing::warn!(
+                "{} paired computers and {} joins can't be opened on this start; they are kept as they are",
+                state.resting.len(),
+                state.resting_joins.len()
+            );
         }
     }
 
-    fn seal(&self, text: &str) -> Value {
+    /// A file that is there and can't be read isn't written over: what comes next goes into a new one beside it.
+    fn set_aside(&self, file: &std::path::Path, why: &str) {
+        let aside = file.with_extension(format!("unreadable-{}.json", now_ms()));
+        match std::fs::rename(file, &aside) {
+            Ok(()) => tracing::warn!("The paired computers couldn't be read ({why}). The file is kept as {}.", aside.display()),
+            Err(error) => tracing::warn!("The paired computers couldn't be read ({why}), and the file couldn't be set aside: {error}"),
+        }
+    }
+
+    /// The computer an entry of the file stands for, when its credential opens.
+    fn host_of(&self, entry: &Value) -> Option<Host> {
+        let profile_bound = entry.get("profileBound") == Some(&Value::Bool(true));
+        if profile_bound && !self.persist_profile_keys() {
+            return None;
+        }
+        let pairing: Pairing = serde_json::from_value(self.open(entry.get("pairing"))?).ok()?;
+        if pairing.server_id.is_empty() || pairing.secret_key.is_empty() {
+            return None;
+        }
+        let name = [text60(entry.get("name").unwrap_or(&Value::Null)), text60(&json!(pairing.name))]
+            .into_iter()
+            .find(|name| !name.is_empty())
+            .unwrap_or_else(|| "Computer".into());
+        let added = entry.get("addedAt").map(js::to_number).filter(|number| *number != 0.0 && !number.is_nan());
+        Some(Host {
+            id: pairing.server_id.clone(),
+            name,
+            team: text60(entry.get("team").unwrap_or(&Value::Null)),
+            member: pairing.member == Some(true),
+            profile_bound,
+            added_at: added.map_or_else(|| json!(now_ms()), number_value),
+            pairing,
+        })
+    }
+
+    /// Tries the credentials that didn't open once more. What did: the id each had until then, and the computer's own.
+    ///
+    /// The keychain is asked with nothing held: it answers in its own time, and the window looks at the computers meanwhile.
+    fn open_resting(&self) -> Vec<(String, String)> {
+        let resting: Vec<Resting> = self.inner.state.lock().resting.iter().filter(|rest| rest.shown).cloned().collect();
+        let opened: Vec<(Resting, Host)> = resting.into_iter().filter_map(|rest| self.host_of(&rest.entry).map(|host| (rest, host))).collect();
+        let mut state = self.inner.state.lock();
+        let mut back = Vec::new();
+        for (rest, host) in opened {
+            // Unpaired meanwhile, or opened by another look.
+            let Some(at) = state.resting.iter().position(|held| held.id == rest.id) else { continue };
+            state.resting.remove(at);
+            back.push((rest.id, host.id.clone()));
+            // Paired again meanwhile: the newer pairing is the one that counts.
+            if state.host(&host.id).is_none() {
+                state.stands_as(&host, &rest.entry);
+                let at = rest.at.min(state.hosts.len());
+                state.hosts.insert(at, host);
+            }
+        }
+        back
+    }
+
+    /// Tries what didn't open again, less and less often, as long as there is something and the app runs.
+    fn try_again_later(&self) {
+        let waits = self.inner.options.protect.is_some() && self.inner.state.lock().resting.iter().any(|rest| rest.shown);
+        let (true, Ok(runtime)) = (waits, tokio::runtime::Handle::try_current()) else { return };
+        let inner = self.weak();
+        runtime.spawn(async move {
+            for wait in RETRY.into_iter().chain(std::iter::repeat(600)) {
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let Some(inner) = inner.upgrade() else { return };
+                let hosts = Self::from_inner(inner);
+                let asked = hosts.clone();
+                let opened = tokio::task::spawn_blocking(move || asked.open_resting()).await.unwrap_or_default();
+                if !opened.is_empty() {
+                    hosts.back();
+                }
+                if !hosts.inner.state.lock().resting.iter().any(|rest| rest.shown) {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Computers whose credential opened are here again.
+    fn back(&self) {
+        if self.inner.state.lock().unified {
+            self.sync_pool();
+        }
+        self.changed();
+    }
+
+    /// How a credential stands in the file. Nothing when it can't be wrapped now: it is never written as it is.
+    fn seal(&self, text: &str) -> Option<Value> {
         match &self.inner.options.protect {
-            Some(protect) => json!({ "wrapped": protect.wrap(text) }),
-            None => json!({ "plain": text }),
+            Some(protect) => Some(protect.wrap(text)).filter(|wrapped| !wrapped.is_empty()).map(|wrapped| json!({ "wrapped": wrapped })),
+            None => Some(json!({ "plain": text })),
         }
     }
 
@@ -442,26 +578,27 @@ impl RemoteHosts {
     }
 
     /// Writes the file: the paired computers, the one in use, and the waiting joins.
-    pub(crate) fn save(&self, state: &State) {
+    pub(crate) fn save(&self, state: &mut State) {
         let Some(file) = &self.inner.options.file else { return };
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         // `current` is the host in use (its id, which is no secret), or null for this computer.
-        let current = state.current.as_ref().filter(|id| state.host(id).is_some());
+        let current = state.current.as_ref().filter(|id| state.host(id).is_some()).or(state.resting_current.as_ref());
         let mut out = Map::new();
         out.insert("current".into(), current.map_or(Value::Null, |id| json!(id)));
         out.insert("unified".into(), Value::Bool(state.unified));
-        let excluded: Vec<&String> = state.excluded.iter().filter(|id| state.host(id).is_some()).collect();
+        let excluded: Vec<&String> = state.excluded.iter().filter(|id| !state.resting.is_empty() || state.host(id).is_some()).collect();
         if !excluded.is_empty() {
             out.insert("excludedHosts".into(), json!(excluded));
         }
         // Profile-obtained private keys stay in memory when there is no protected store.
-        let hosts: Vec<Value> = state
+        let (mut sealed, mut sealed_of) = (HashMap::new(), HashMap::new());
+        let mut hosts: Vec<Value> = state
             .hosts
             .iter()
             .filter(|host| !host.profile_bound || self.persist_profile_keys())
-            .map(|host| {
+            .filter_map(|host| {
                 let mut item = Map::new();
                 item.insert("name".into(), json!(host.name));
                 item.insert("addedAt".into(), host.added_at.clone());
@@ -471,28 +608,38 @@ impl RemoteHosts {
                 if host.profile_bound {
                     item.insert("profileBound".into(), Value::Bool(true));
                 }
-                item.insert("pairing".into(), self.seal(&serde_json::to_string(&host.pairing).unwrap_or_default()));
-                Value::Object(item)
+                let text = serde_json::to_string(&host.pairing).unwrap_or_default();
+                // What stood there before is better than nothing: the computer knows the credential still.
+                let kept = state.sealed.get(&text).cloned().or_else(|| self.seal(&text)).or_else(|| state.sealed_of.get(&host.id).cloned());
+                let Some(kept) = kept else {
+                    tracing::warn!("The pairing with {} couldn't be saved: the keychain didn't answer.", host.name);
+                    return None;
+                };
+                sealed.insert(text, kept.clone());
+                sealed_of.insert(host.id.clone(), kept.clone());
+                item.insert("pairing".into(), kept);
+                Some(Value::Object(item))
             })
             .collect();
+        for rest in &state.resting {
+            hosts.insert(rest.at.min(hosts.len()), rest.entry.clone());
+        }
         out.insert("hosts".into(), Value::Array(hosts));
-        let joins: Vec<Value> = state
-            .joins
-            .iter()
-            .map(|entry| {
-                let mut item = Map::new();
-                item.insert("id".into(), json!(entry.id));
-                item.insert("team".into(), json!(entry.team));
-                item.insert("createdAt".into(), entry.created_at.clone());
-                if let Some(request) = &entry.request_id {
-                    item.insert("requestId".into(), json!(request));
-                }
-                item.insert("attempt".into(), self.seal(&serde_json::to_string(&attempt_json(&entry.attempt)).unwrap_or_default()));
-                Value::Object(item)
-            })
-            .collect();
+        let joins = state.joins.iter().filter_map(|entry| {
+            let mut item = Map::new();
+            item.insert("id".into(), json!(entry.id));
+            item.insert("team".into(), json!(entry.team));
+            item.insert("createdAt".into(), entry.created_at.clone());
+            if let Some(request) = &entry.request_id {
+                item.insert("requestId".into(), json!(request));
+            }
+            item.insert("attempt".into(), self.seal(&serde_json::to_string(&attempt_json(&entry.attempt)).unwrap_or_default())?);
+            Some(Value::Object(item))
+        });
+        let joins: Vec<Value> = joins.chain(state.resting_joins.iter().cloned()).collect();
         out.insert("joins".into(), Value::Array(joins));
         write_private(file, &js::stringify_indented(&Value::Object(out), 2));
+        (state.sealed, state.sealed_of) = (sealed, sealed_of);
     }
 
     /// Tells the window, then everyone who listens, that what it shows changed.
@@ -537,7 +684,34 @@ impl RemoteHosts {
 
     /// The paired computer, or the sentence that it no longer is.
     pub(crate) fn find(&self, id: &str) -> Result<Host> {
-        self.inner.state.lock().host(id).cloned().ok_or_else(|| Error::new("That computer is no longer paired."))
+        if let Some(host) = self.inner.state.lock().host(id).cloned() {
+            return Ok(host);
+        }
+        let entry = self.inner.state.lock().resting.iter().find(|rest| rest.id == id).map(|rest| rest.entry.clone());
+        let Some(entry) = entry else { return Err(Error::new("That computer is no longer paired.")) };
+        // The person asks for it: it is tried now.
+        let opened = self.open_resting();
+        if !opened.is_empty() {
+            self.back();
+        }
+        let own = opened.iter().find(|(held, _)| held == id).map(|(_, own)| own);
+        own.and_then(|own| self.inner.state.lock().host(own).cloned()).ok_or_else(|| {
+            let name = text60(entry.get("name").unwrap_or(&Value::Null));
+            let name = if name.is_empty() { "that computer" } else { &name };
+            Error::new(format!("The keychain can't open the pairing with {name} right now. Botkins keeps the pairing and tries again."))
+        })
+    }
+
+    /// Lets go of a computer whose credential doesn't open, because the person unpairs it. Whether there was one.
+    pub(crate) fn forget_resting(&self, id: &str) -> bool {
+        let mut state = self.inner.state.lock();
+        let before = state.resting.len();
+        state.resting.retain(|rest| rest.id != id);
+        let gone = state.resting.len() < before;
+        if gone {
+            self.save(&mut state);
+        }
+        gone
     }
 
     /// Goes back to the host that was in use when the app was last closed, if it is still paired.
@@ -605,7 +779,7 @@ impl RemoteHosts {
         } else {
             self.stop_pool();
         }
-        self.save(&self.inner.state.lock());
+        self.save(&mut self.inner.state.lock());
         self.changed();
         enabled
     }
@@ -625,7 +799,7 @@ impl RemoteHosts {
         if unified {
             self.sync_pool();
         }
-        self.save(&self.inner.state.lock());
+        self.save(&mut self.inner.state.lock());
         self.changed();
         Ok(!self.inner.state.lock().excluded.contains(&host.id))
     }
@@ -669,7 +843,7 @@ impl RemoteHosts {
                     if let Some(host) = state.host_mut(&hosts_id) {
                         host.pairing.hosts = hosts;
                     }
-                    me.save(&state);
+                    me.save(&mut state);
                 }
             }
         });
@@ -760,7 +934,7 @@ impl RemoteHosts {
             return;
         }
         host.name = announced;
-        self.save(&state);
+        self.save(&mut state);
     }
 
     /// Opens/closes pooled connections to match all included hosts when unified mode is on.
@@ -1104,6 +1278,21 @@ impl RemoteHosts {
                 let _ = empty;
                 Value::Object(item)
             })
+            .chain(state.resting.iter().filter(|rest| rest.shown).map(|rest| {
+                let name = text60(rest.entry.get("name").unwrap_or(&Value::Null));
+                let mut item = Map::new();
+                item.insert("id".into(), json!(rest.id));
+                item.insert("name".into(), json!(if name.is_empty() { "Computer" } else { &name }));
+                item.insert("addedAt".into(), rest.entry.get("addedAt").filter(|at| at.is_number()).cloned().unwrap_or(json!(0)));
+                let team = text60(rest.entry.get("team").unwrap_or(&Value::Null));
+                if !team.is_empty() {
+                    item.insert("team".into(), json!(team));
+                }
+                item.insert("current".into(), Value::Bool(false));
+                item.insert("included".into(), Value::Bool(false));
+                item.insert("state".into(), json!("locked"));
+                Value::Object(item)
+            }))
             .collect()
     }
 
@@ -1155,7 +1344,7 @@ impl RemoteHosts {
             if let Some(held) = state.host_mut(id) {
                 held.profile_bound = true;
             }
-            self.save(&state);
+            self.save(&mut state);
         }
         self.changed();
         Ok(descriptor)
@@ -1170,7 +1359,7 @@ impl RemoteHosts {
             if let Some(held) = state.host_mut(id) {
                 held.profile_bound = false;
             }
-            self.save(&state);
+            self.save(&mut state);
         }
         self.changed();
         Ok(())
@@ -1225,6 +1414,7 @@ impl RemoteHosts {
         let mut stopping = None;
         let removed = {
             let mut state = self.inner.state.lock();
+            state.resting.retain(|rest| rest.entry.get("profileBound") != Some(&Value::Bool(true)));
             let removed: Vec<String> = state.hosts.iter().filter(|host| host.profile_bound).map(|host| host.id.clone()).collect();
             if removed.is_empty() {
                 return 0;
@@ -1245,7 +1435,7 @@ impl RemoteHosts {
         if self.inner.state.lock().unified {
             self.sync_pool();
         }
-        self.save(&self.inner.state.lock());
+        self.save(&mut self.inner.state.lock());
         self.changed();
         removed
     }
@@ -1288,15 +1478,24 @@ fn number_value(number: f64) -> Value {
     if number.fract() == 0.0 && number.abs() < 9e15 { json!(number as i64) } else { json!(number) }
 }
 
-/// A file only this user can read, as `writeFileSync(file, text, { mode: 0o600 })` makes it.
+/// A file only this user can read. The new one takes the old one's place whole: what cuts the write off leaves the old one.
 fn write_private(file: &std::path::Path, text: &str) {
     use std::io::Write;
+    let half = file.with_extension("json.new");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    if let Ok(mut out) = options.open(file) {
-        let _ = out.write_all(text.as_bytes());
+    let written = options
+        .open(&half)
+        .and_then(|mut out| {
+            out.write_all(text.as_bytes())?;
+            out.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&half, file));
+    if let Err(error) = written {
+        tracing::warn!("The paired computers couldn't be saved: {error}");
+        let _ = std::fs::remove_file(&half);
     }
 }
 

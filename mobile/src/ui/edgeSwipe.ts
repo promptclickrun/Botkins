@@ -1,5 +1,7 @@
 // Pure edge-swipe geometry, decision rules, and per-route native stack gesture policy.
 // No React Native imports so Node tests run every rule directly, and worklet helpers run on the UI thread.
+// There a default parameter can't read a constant of this file (it is evaluated before the worklet has it,
+// and the app crashes), so a worklet fills it in inside its body. tests/worklet-defaults.test.ts checks it.
 
 /** Width in points of the leading and trailing screen-edge navigation zones. */
 export const EDGE_SWIPE_ZONE = 20;
@@ -91,24 +93,27 @@ export function trailingDirection(rtl: boolean): 1 | -1 {
 }
 
 /** Whether screen-space x falls within the leading edge zone (left in LTR, right in RTL). */
-export function isInLeadingEdge(x: number, width: number, rtl: boolean, zone: number = EDGE_SWIPE_ZONE): boolean {
+export function isInLeadingEdge(x: number, width: number, rtl: boolean, zone?: number): boolean {
   "worklet";
   if (width <= 0) return false;
-  return rtl ? x >= width - zone && x <= width : x >= 0 && x <= zone;
+  const edge = zone ?? EDGE_SWIPE_ZONE;
+  return rtl ? x >= width - edge && x <= width : x >= 0 && x <= edge;
 }
 
 /** Whether screen-space x falls within the trailing edge zone (right in LTR, left in RTL). */
-export function isInTrailingEdge(x: number, width: number, rtl: boolean, zone: number = EDGE_SWIPE_ZONE): boolean {
+export function isInTrailingEdge(x: number, width: number, rtl: boolean, zone?: number): boolean {
   "worklet";
   if (width <= 0) return false;
-  return rtl ? x >= 0 && x <= zone : x >= width - zone && x <= width;
+  const edge = zone ?? EDGE_SWIPE_ZONE;
+  return rtl ? x >= 0 && x <= edge : x >= width - edge && x <= width;
 }
 
 /** Whether screen-space x falls within either the leading or trailing navigation edge zone. */
-export function isInEdgeZone(x: number, width: number, zone: number = EDGE_SWIPE_ZONE): boolean {
+export function isInEdgeZone(x: number, width: number, zone?: number): boolean {
   "worklet";
   if (width <= 0) return false;
-  return x <= zone || x >= width - zone;
+  const edge = zone ?? EDGE_SWIPE_ZONE;
+  return x <= edge || x >= width - edge;
 }
 
 /**
@@ -154,13 +159,15 @@ export function edgeSafeStartsAt(
   x: number,
   width: number,
   rtl: boolean = false,
-  leadingZone: number = EDGE_SWIPE_ZONE,
-  trailingZone: number = EDGE_SWIPE_ZONE,
+  leadingZone?: number,
+  trailingZone?: number,
 ): boolean {
   "worklet";
   if (width <= 0) return false;
-  const leftGuard = rtl ? trailingZone : leadingZone;
-  const rightGuard = rtl ? leadingZone : trailingZone;
+  const leading = leadingZone ?? EDGE_SWIPE_ZONE;
+  const trailing = trailingZone ?? EDGE_SWIPE_ZONE;
+  const leftGuard = rtl ? trailing : leading;
+  const rightGuard = rtl ? leading : trailing;
   return x >= leftGuard && x <= width - rightGuard;
 }
 
@@ -188,15 +195,17 @@ export function isInAndroidInnerBand(
   width: number,
   side: EdgeSide,
   rtl: boolean,
-  edgeInset: number = EDGE_SWIPE.ANDROID_SYSTEM_EDGE,
-  bandWidth: number = EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH,
+  edgeInset?: number,
+  bandWidth?: number,
 ): boolean {
   "worklet";
-  if (width <= (edgeInset + bandWidth) * 2) return false;
+  const inset = edgeInset ?? EDGE_SWIPE.ANDROID_SYSTEM_EDGE;
+  const band = bandWidth ?? EDGE_SWIPE.ANDROID_INTERIOR_BAND_WIDTH;
+  if (width <= (inset + band) * 2) return false;
   const onLeft = (side === "leading" && !rtl) || (side === "trailing" && rtl);
   return onLeft
-    ? x >= edgeInset && x <= edgeInset + bandWidth
-    : x >= width - edgeInset - bandWidth && x <= width - edgeInset;
+    ? x >= inset && x <= inset + band
+    : x >= width - inset - band && x <= width - inset;
 }
 
 /**
@@ -206,11 +215,12 @@ export function isInAndroidInnerBand(
 export function androidInteriorEdgeStart(
   x: number,
   width: number,
-  zone: number = EDGE_SWIPE.ANDROID_SYSTEM_EDGE,
+  zone?: number,
 ): boolean {
   "worklet";
-  if (width <= zone * 2) return false;
-  return x > zone && x < width - zone;
+  const edge = zone ?? EDGE_SWIPE.ANDROID_SYSTEM_EDGE;
+  if (width <= edge * 2) return false;
+  return x > edge && x < width - edge;
 }
 
 /** Whether releasing a directional edge/drawer drag commits the transition or cancels back. */

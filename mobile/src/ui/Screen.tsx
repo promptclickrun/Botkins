@@ -106,6 +106,8 @@ export type PageProps = {
   children: ReactNode;
   /** A place: its route has no header (`destination` in src/app/_layout.tsx), so the page draws its own, with `actions` in it. */
   destination?: boolean;
+  /** In place of the header's Back, on a place: the menu button of a main screen. */
+  leading?: ReactNode;
   scroll?: boolean;
   onRefresh?: () => void | Promise<void>;
   refreshing?: boolean;
@@ -124,7 +126,7 @@ export type PageProps = {
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 };
 
-export function Page({ title, caption, actions, pinned, viewKey, children, destination, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
+export function Page({ title, caption, actions, pinned, viewKey, children, destination, leading, scroll = true, onRefresh, refreshing = false, keyboard, contentStyle, quietLink, footer, onScroll, onViewportChange, scrollRef: externalScrollRef }: PageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -171,7 +173,7 @@ export function Page({ title, caption, actions, pinned, viewKey, children, desti
   };
   const fixed = (
     <>
-      {own ? <FaceHeader title={title} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />
+      {own ? <FaceHeader title={title} leading={leading} actions={actions} top={top} left={sides.paddingLeft} right={sides.paddingRight} />
         : !destination && !!top && <View style={{ height: top }} />}
       {!!pinned && <View style={{ ...sides, paddingTop: destination && !own ? top + space.xs : own ? 0 : space.xs, paddingBottom: space.sm }}>{pinned}</View>}
     </>

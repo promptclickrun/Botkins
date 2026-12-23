@@ -1,12 +1,14 @@
 // What the rest of the app uses from voice: dictation into a field, reading text aloud, and
 // opening live voice. The chat composer and the messages call these; the screens are in this folder.
 import { router } from "expo-router";
+import { Keyboard } from "react-native";
+import { useCan } from "@/state/hooks";
 import { showToast } from "@/state/store";
 import { canRecognize, canRecord } from "./native";
 import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, useBotVoice, useBotVoiceSupported, useSttProvider, useVoiceSettings, useVoiceSupported, voiceSupported } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
-import { startLiveCall } from "./liveCall";
-import { startTalk } from "./talk";
+import { endLiveCall, startLiveCall, useLiveCall } from "./liveCall";
+import { endTalk, startTalk, useTalk } from "./talk";
 
 export { useDictation } from "./dictation";
 
@@ -41,7 +43,31 @@ export function useLiveVoiceReady(botId?: string): boolean {
   return supported && !!voice && !!(ownOn && own?.provider ? own.provider : voice.live.provider);
 }
 
-/** The chat's voice button and the voice shortcut use the same mode. */
+/**
+ * The call button of a chat, at any time, also while a turn runs. Pressing it starts a call, or ends
+ * the one that is on, which never stops the bot's turn. `botId` is left out where nobody can be called.
+ */
+export function useChatCall(chatId: string, botId?: string): { active: boolean; onPress: () => void } | undefined {
+  const liveReady = useLiveVoiceReady(botId);
+  const talkReady = useTalkReady(botId);
+  const mayTalk = useCan("chats", "voice");
+  const talking = useTalk((talk) => talk.chatId === chatId && talk.phase !== "off");
+  const calling = useLiveCall((state) => state.call?.chatId === chatId);
+  const active = talking || calling;
+  // A call that is on can always be ended.
+  if (!active && !(mayTalk && botId && (liveReady || talkReady))) return undefined;
+  return {
+    active,
+    onPress: () => {
+      Keyboard.dismiss();
+      if (calling) endLiveCall();
+      if (talking) endTalk();
+      if (!active && botId) startChatVoice(chatId, botId);
+    },
+  };
+}
+
+/** The chat's call button and the voice shortcut use the same mode. */
 export function startChatVoice(chatId: string, botId: string) {
   const hostId = resolveVoiceHost({ chatId, botId });
   if (!hostId || !isVoiceHostActive(hostId)) {

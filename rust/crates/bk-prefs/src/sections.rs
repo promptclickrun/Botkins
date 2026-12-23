@@ -92,6 +92,14 @@ fn retire_main_chat(chat: &mut bk_state::Chat) {
 pub fn chat_flags(patch: &Value) -> Result<Map> {
     let mut next = Map::new();
     for (key, value) in entries(patch) {
+        // How far the person has seen the chat's updates ("chat-updates-v1"): a time, which only moves forward.
+        if key == "updatesSeenAt" {
+            if value.as_f64().is_none_or(|at| !at.is_finite() || at < 0.0) {
+                refuse!("Invalid chat flag");
+            }
+            next.put(&key, value);
+            continue;
+        }
         if !["pinned", "archived", "unread"].contains(&key.as_str()) {
             refuse!("Unknown chat flag");
         }
@@ -123,6 +131,10 @@ pub fn set_chat_flags(state: &mut State, id: &str, mut next: Map, idle: impl FnO
         match key.as_str() {
             "pinned" => chat.pinned = flag,
             "archived" => chat.archived = flag,
+            "updatesSeenAt" => {
+                let before = chat.extra.number("updatesSeenAt").unwrap_or(0.0);
+                chat.extra.put(key, bk_base::json::number(value.as_f64().unwrap_or(0.0).max(before)));
+            }
             _ => chat.unread = flag,
         }
     }

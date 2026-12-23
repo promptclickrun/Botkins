@@ -259,3 +259,39 @@ fn of_two_that_start_at_once_one_runs() {
     let host = Host { root, child: both.remove(0) };
     host.until("the other answers", |host| program(host.root.path()).arg("status").status().unwrap().success());
 }
+
+/// A script passed `BOTKINS_DATA_DIR` on to the app, and the app made a trial of the person's own folder: the paired computers,
+/// which only the keychain opens, were saved as none.
+#[test]
+fn a_trial_does_not_start_where_a_person_has_their_own_botkins() {
+    // Phone access is off in a new folder, so a host like any other tells nobody of itself.
+    let mut host = Host::with(|command| command.arg("--live"));
+    let folder = host.root.path().join("host");
+    program(host.root.path()).arg("stop").status().unwrap();
+    host.child.wait().unwrap();
+    let pairings = folder.join("data/remote-hosts.json");
+    let saved = r#"{"current":null,"unified":true,"hosts":[{"name":"Studio","addedAt":5,"pairing":{"wrapped":"another key's"}}],"joins":[]}"#;
+    std::fs::write(&pairings, saved).unwrap();
+    for trial in [&["run", "--shell", "--trial", "--incomplete"][..], &["run", "--incomplete"]] {
+        let refused = program(host.root.path()).arg("--root").arg(&folder).args(trial).stderr(Stdio::piped()).output().unwrap();
+        assert!(!refused.status.success());
+        let said = String::from_utf8(refused.stderr).unwrap();
+        assert!(said.contains("has your own Botkins data, so a trial can't run on it"), "{said}");
+    }
+    assert_eq!(std::fs::read_to_string(&pairings).unwrap(), saved);
+    // A start without the key that opens them keeps them, whatever it saves.
+    host.child = program(host.root.path()).args(["run", "--incomplete", "--live"]).spawn().unwrap();
+    host.until("it answers", |host| program(host.root.path()).arg("status").status().unwrap().success());
+    program(host.root.path()).arg("stop").status().unwrap();
+    host.child.wait().unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&pairings).unwrap()).unwrap();
+    assert_eq!(after["hosts"], serde_json::from_str::<serde_json::Value>(saved).unwrap()["hosts"]);
+    // A copy of the folder may be tried.
+    let copy = host.root.path().join("copy");
+    std::fs::create_dir_all(copy.join("data")).unwrap();
+    std::fs::copy(folder.join("data/own-folder.json"), copy.join("data/own-folder.json")).unwrap();
+    let mut tried = program(host.root.path()).arg("--root").arg(&copy).args(["run", "--incomplete"]).spawn().unwrap();
+    host.until("the copy answers", |host| program(host.root.path()).arg("--root").arg(&copy).arg("status").status().unwrap().success());
+    program(host.root.path()).arg("--root").arg(&copy).arg("stop").status().unwrap();
+    tried.wait().unwrap();
+}

@@ -769,7 +769,7 @@ impl TurnEngine {
 
     /// Ends a run that has no turn any more, as Stop does or because the program it ran in is gone.
     pub(crate) fn end_orphan(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, status: &str, ending: &str, detail: &str) {
-        let (chat, next) = {
+        let (chat, next, alone) = {
             let mut state = ws.write();
             let Some(chat) = state.run(id).filter(|run| run.is_working()).map(|run| run.chat_id.clone()) else { return };
             self.settle_plan_turn(&mut state, &chat, id);
@@ -777,7 +777,7 @@ impl TurnEngine {
             let Some((held, run)) = state.chat_and_run_mut(&chat, id) else { return };
             let draft = run.extra.at("recovery").text("draft").unwrap_or_default().to_owned();
             bk_talk::transcript::commit_interim(held, run, &mut bk_talk::Live::kept(draft, None));
-            for key in ["recovery", "stopRequested", "scriptRunning"] {
+            for key in ["recovery", "stopRequested", "scriptRunning", crate::cut_off::OPEN_CALLS] {
                 run.extra.shift_remove(key);
             }
             run.status = status.into();
@@ -794,11 +794,15 @@ impl TurnEngine {
                 held.unread = Some(true);
             }
             self.pause_goal(&mut state, &chat, id);
+            // The chat can have gone on with another turn, whose questions stay.
+            let alone = !self.is_busy(ws, &chat);
             let next = self.next_waiting(ws, &mut state, &chat);
-            (chat, next)
+            (chat, next, alone)
         };
         ws.compute().cancel_run(id);
-        ws.asks.cancel(ws, Some(&chat), false);
+        if alone {
+            ws.asks.cancel(ws, Some(&chat), false);
+        }
         ws.tell(Event::Turn { chat: chat.clone(), run: id.into() });
         self.go_next(ws, &chat, next);
     }

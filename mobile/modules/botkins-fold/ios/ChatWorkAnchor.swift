@@ -9,6 +9,7 @@ final class ChatWorkAnchor: ExpoView {
   private weak var owner: UIViewController?
   private weak var navigation: UINavigationController?
   private var previous: [UIBarButtonItem]?
+  private var priorPinned: UIBarButtonItemGroup?
   private var wasNavigationHidden = true
   private var priorBackHidden = false
   private var priorSupplement = false
@@ -60,9 +61,16 @@ final class ChatWorkAnchor: ExpoView {
     }
   }
 
+  // The work buttons, then the pinned ones, as they stand in the bar.
+  private func shown(_ item: UINavigationItem) -> [UIBarButtonItem] {
+    (item.leftBarButtonItems ?? []) + (item.pinnedTrailingGroup?.barButtonItems ?? [])
+  }
+
   private func detach() {
-    if let owner, let first = installed.first, owner.navigationItem.leftBarButtonItems?.first === first {
+    // Another chat's anchor may hold the bar by now: only take back what is still ours.
+    if let owner, let first = installed.first, shown(owner.navigationItem).first === first {
       owner.navigationItem.setLeftBarButtonItems(previous, animated: false)
+      owner.navigationItem.pinnedTrailingGroup = priorPinned
       owner.navigationItem.hidesBackButton = priorBackHidden
       owner.navigationItem.leftItemsSupplementBackButton = priorSupplement
       if wasNavigationHidden && owner.navigationItem.title == "" { owner.navigationItem.title = priorTitle }
@@ -73,6 +81,7 @@ final class ChatWorkAnchor: ExpoView {
     owner = nil
     navigation = nil
     previous = nil
+    priorPinned = nil
     report(false)
   }
 
@@ -97,6 +106,7 @@ final class ChatWorkAnchor: ExpoView {
       owner = target
       navigation = nav
       previous = target.navigationItem.leftBarButtonItems
+      priorPinned = target.navigationItem.pinnedTrailingGroup
       priorBackHidden = target.navigationItem.hidesBackButton
       priorSupplement = target.navigationItem.leftItemsSupplementBackButton
       priorTitle = target.navigationItem.title
@@ -105,13 +115,13 @@ final class ChatWorkAnchor: ExpoView {
     // Replacing the navigation group restarts UIKit's selection animation. A clock tick
     // is only a value change, even when Activity itself is selected.
     if !nav.isNavigationBarHidden, installed.count == items.count,
-       let current = target.navigationItem.leftBarButtonItems, current.count == installed.count,
-       zip(current, installed).allSatisfy({ $0 === $1 }),
-       zip(rendered, items).allSatisfy({ $0["key"] == $1["key"] && $0["label"] == $1["label"] && $0["symbol"] == $1["symbol"] }) {
+       shown(target.navigationItem).count == installed.count,
+       zip(shown(target.navigationItem), installed).allSatisfy({ $0 === $1 }),
+       zip(rendered, items).allSatisfy({ $0["key"] == $1["key"] && $0["label"] == $1["label"] && $0["symbol"] == $1["symbol"] && $0["pinned"] == $1["pinned"] }) {
       UIView.performWithoutAnimation {
         for (index, item) in installed.enumerated() {
           let info = items[index]
-          if rendered[index]["value"] != info["value"] {
+          if rendered[index]["value"] != info["value"] || rendered[index]["image"] != info["image"] {
             item.image = icon(for: info)
           }
           let selected = info["selected"] == "yes"
@@ -122,6 +132,8 @@ final class ChatWorkAnchor: ExpoView {
       return
     }
     var buttons = [UIBarButtonItem]()
+    var work = [UIBarButtonItem]()
+    var pinned = [UIBarButtonItem]()
     for (index, info) in items.enumerated() {
       guard let key = info["key"], let title = info["label"] else { continue }
       let handler = UIAction(title: title, image: icon(for: info)) { [weak self] _ in
@@ -131,10 +143,16 @@ final class ChatWorkAnchor: ExpoView {
       let item = UIBarButtonItem(primaryAction: handler)
       item.axisBehavior = .verticalPreferred
       item.accessibilityLabel = title
+      item.accessibilityHint = info["hint"]
       item.accessibilityIdentifier = "duo-work-" + key
       item.isSelected = info["selected"] == "yes"
+      if info["live"] == "yes" {
+        item.style = .prominent
+        item.tintColor = .systemRed
+      }
       if index < 2 { item.visibilityPriority = .high }
       buttons.append(item)
+      if info["pinned"] == "yes" { pinned.append(item) } else { work.append(item) }
     }
     installed = buttons
     rendered = items
@@ -146,12 +164,21 @@ final class ChatWorkAnchor: ExpoView {
     } else {
       target.navigationItem.leftItemsSupplementBackButton = true
     }
-    target.navigationItem.setLeftBarButtonItems(buttons, animated: false)
+    target.navigationItem.setLeftBarButtonItems(work, animated: false)
+    // The pinned trailing group holds the end of the bar and never moves into overflow, so
+    // Menu stays where it is as the work buttons come and go.
+    target.navigationItem.pinnedTrailingGroup = pinned.isEmpty ? priorPinned : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     nav.setNavigationBarHidden(false, animated: false)
     report(!buttons.isEmpty && !nav.isNavigationBarHidden)
   }
 
   private func icon(for info: [String: String]) -> UIImage? {
+    // A picture from JavaScript (the model maker's mark), at the size of the symbols beside it.
+    if let data = info["image"].flatMap({ Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }), let image = UIImage(data: data) {
+      let size = CGSize(width: 20, height: 20)
+      return UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        .withRenderingMode(info["template"] == "yes" ? .alwaysTemplate : .alwaysOriginal)
+    }
     // Scale only the glyph. UIKit keeps the item’s full hit area on either rail.
     let symbol = UIImage(systemName: info["symbol"] ?? "circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
     guard let value = info["value"], !value.isEmpty, let symbol else { return symbol }

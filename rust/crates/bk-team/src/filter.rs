@@ -810,7 +810,7 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
         .iter()
         .map(|chat| {
             let chat_d = D::of(chat);
-            let mut rest = spread_without(chat_d, &["pinned", "archived", "folder", "unread", "canGoal", "chatGoal"]);
+            let mut rest = spread_without(chat_d, &["pinned", "archived", "folder", "updatesSeenAt", "unread", "canGoal", "chatGoal"]);
             if D::of(&Value::Object(rest.clone())).g("inboxActions").truthy() {
                 let held = Value::Object(rest.clone());
                 let actions: Vec<Value> = D::of(&held)
@@ -858,6 +858,9 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
             {
                 let cleaned = schedules.iter().map(|entry| Value::Object(spread_without(D::of(entry), &["notifyChannels", "scriptInput"]))).collect();
                 rest.insert("schedules".into(), Value::Array(cleaned));
+            }
+            if own.g("updatesSeenAt").defined() {
+                rest.insert("updatesSeenAt".into(), own.g("updatesSeenAt").0.cloned().unwrap_or(Value::Null));
             }
             if own.g("pinned").truthy() {
                 rest.insert("pinned".into(), true.into());

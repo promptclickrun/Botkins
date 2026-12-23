@@ -96,6 +96,8 @@ pub fn chat_summary(chat: &Chat, shown: &Map, waits: Vec<Value>) -> Value {
     for (key, on) in [("pinned", chat.pinned), ("archived", chat.archived)] {
         row.set(key, (on == Some(true)).then_some(true));
     }
+    // How far the person has seen the chat's updates ("chat-updates-v1").
+    row.set("updatesSeenAt", number(shown.number("updatesSeenAt")));
     row.set("unread", (chat.unread == Some(true) && !rules::is_routine_chat(chat)).then_some(true));
     for key in ["projectId", "folder", "mode"] {
         keep(&mut row, key);

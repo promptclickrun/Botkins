@@ -160,7 +160,7 @@ const PROBES = [null, true, false, 0, 1, -1, 2, 3, 5, 10, 24, 25, 50, 95, 96, 10
       { overrides: { m: { input: 100000, output: 0 } } }, { overrides: {} }, {}, { overrides: [] }, { overrides: null }, { overrides: { " ": { input: 1, output: 1 } } }, { overrides: { " m ": { input: 1, output: 1 } } }, { overrides: { m: null } },
       { overrides: { m: { input: 1, output: 1, cacheRead: null } } }, { overrides: { ["x".repeat(201)]: { input: 1, output: 1 } } }, { overrides: { m: { input: "1", output: 1 } } }, []],
     sidebar: [{ order: ["Chats", "Home"] }, { collapsed: true }, { collapsed: false }, { picked: true }, { order: ["x"] }],
-    chatDisplay: [{ updates: "hidden" }, { updates: "x" }, { thinking: "hidden" }, { thinking: "shown" }, { work: "full" }, { work: "off" }, { showThinking: false }, { foldFinishedSteps: false }, { foldFinishedSteps: "x" }, {}, null, { x: 1 }],
+    chatDisplay: [{ updates: "hidden" }, { updates: "x" }, { thinking: "hidden" }, { thinking: "shown" }, { work: "full" }, { work: "off" }, { showThinking: false }, { completionPosition: "latest" }, { completionPosition: "x" }, { completionPicked: false }, { completionPicked: "x" }, { foldFinishedSteps: false }, { foldFinishedSteps: "x" }, {}, null, { x: 1 }],
     appearance: [{ theme: "dark" }, { theme: "x" }, { colorTheme: "fern" }, { colorTheme: "x" }, { darkColorTheme: "fig" }, { darkColorTheme: null }, { contrast: 50 }, { contrast: 101 }, { textSize: "large" }, { backdrop: "mesh" }, { thinkingStyle: "x" },
       { font: "lora" }, { font: "system" }, { font: "x" }, { bubble: "#aabbcc" }, { bubble: "#abc" }, { avatarAnimations: false }, { avatarAnimations: 1 }, { lightBackground: "paper" }, { darkBackground: "forest" }, { lightBackground: "x" },
       { lightBackground: "paper", colorTheme: "fig" }, { agentMessages: "bubbles" }, { agentBubble: "#000000" }, {}, [], null, "x"],
@@ -462,7 +462,7 @@ const PROBES = [null, true, false, 0, 1, -1, 2, 3, 5, 10, 24, 25, 50, 95, 96, 10
     attempt("backgroundSync", sync.backgroundSyncField, sync.defaultBackgroundSync);
     attempt("sourceRecordTypes", S.sourceRecordTypesField, S.defaultSourceRecordTypes);
     attempt("sidebar", S.sidebarField, () => S.sidebarField());
-    attempt("chatDisplay", settingsSync.chatDisplayField, () => settingsSync.chatDisplayField());
+    attempt("chatDisplay", (value) => settingsSync.chatDisplayField(settingsSync.chosenChatDisplay(value)), () => settingsSync.chatDisplayField());
     attempt("carouselOrder", settingsSync.carouselOrderField, () => []);
     attempt("chatChipOrder", settingsSync.chatChipOrderField, () => []);
     attempt("taskFilters", taskFactory.taskFiltersField, () => []);
@@ -508,6 +508,9 @@ const PROBES = [null, true, false, 0, 1, -1, 2, 3, 5, 10, 24, 25, 50, 95, 96, 10
     "damaged settings": [{ settings: { background: "x", quickChat: { shortcut: "bad" }, holdDictate: 5, backgroundSync: 3, sourceRecordTypes: 4, sidebar: 7, chatDisplay: "x", carouselOrder: 9, chatChipOrder: "x", taskFilters: 1, usageViews: 2, workspacePrune: "x", timezones: "x", toolCallTimeoutMinutes: "x", compactOnResumeMinutes: -3, autoCompactPercent: "x", toolLoading: "x", macTools: 4, providers: 5 }, bots: [bot("a")] }, {}],
     "settings from an earlier version": [{ settings: { sidebar: { order: ["Home", "Chats"], collapsed: true }, toolLoading: "always", modelToolLoading: { m: "always" }, upkeepLimit: 5, upkeepCapUsd: 2, providers: { anthropic: { enabled: false }, "bad id!": { enabled: true }, x: { enabled: "yes" }, "7": { enabled: true } }, autoCompactPercent: 40, compactKeepPercent: 35 }, bots: [bot("a", { learning: { upkeepLimit: 3, upkeepCapUsd: 1, other: 1 } })] }, {}],
     "orchestration rules saved": [{ settings: { orchestrationRules: [{ id: "r1", preferredModel: "a/b", by: { kind: "bot", id: "x", name: "N" }, updatedAt: 9 }] }, bots: [bot("a")] }, {}],
+    "a chat display with the old default position": [{ settings: { chatDisplay: { steps: "open", completionPosition: "latest" } }, bots: [bot("a")] }, {}],
+    "a chat display whose position was picked": [{ settings: { chatDisplay: { completionPosition: "latest", completionPicked: true } }, bots: [bot("a")] }, {}],
+    "an earlier thinking style": [{ settings: { appearance: { thinkingStyle: "orbit" } }, bots: [bot("a")] }, {}],
     "orchestration rules damaged": [{ settings: { orchestrationRules: "x" }, bots: [bot("a")] }, {}],
     "native browser": [{ settings: { nativeBrowser: false }, bots: [bot("a")] }, { nativeBrowserDefault: true }],
     "native browser picked": [{ settings: { nativeBrowser: false, nativeBrowserPicked: true }, bots: [bot("a")] }, { nativeBrowserDefault: true }],

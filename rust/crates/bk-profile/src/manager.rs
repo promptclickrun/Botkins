@@ -74,6 +74,8 @@ struct Wait {
 
 #[derive(Default)]
 struct Inner {
+    /// The file has a sign-in that this start can't open.
+    locked: bool,
     session: Option<Value>,
     pending: Option<Value>,
     /// Which sign-in attempt `pending` is: a new one is a different attempt even when it looks the same.
@@ -168,7 +170,14 @@ impl ProfileManager {
             None if truthy(saved.at("plain")) => saved.at("plain").as_str().map(str::to_owned),
             _ => None,
         };
-        let Some(value) = value else { return Ok(()) };
+        let Some(value) = value else {
+            if truthy(wrapped) {
+                // The keychain may answer at the next start: until then nothing is written over what it can open.
+                self.state.lock().locked = true;
+                tracing::warn!("The profile's sign-in can't be opened on this start. It is kept as it is.");
+            }
+            return Ok(());
+        };
         let Ok(state) = serde_json::from_str::<Value>(&value) else { return Ok(()) };
         if state.is_null() {
             return Ok(());
@@ -201,7 +210,14 @@ impl ProfileManager {
     fn save(&self) -> Result<()> {
         let Some(file) = &self.file else { return Ok(()) };
         let (state, plain) = {
-            let inner = self.state.lock();
+            let mut inner = self.state.lock();
+            if inner.locked {
+                // Only the person's next sign-in takes the place of one that doesn't open.
+                if self.protect.is_none() || inner.session.is_none() {
+                    return Ok(());
+                }
+                inner.locked = false;
+            }
             let state = js::stringify(&json!({
                 "version": VERSION,
                 "session": inner.session.clone().unwrap_or(Value::Null),

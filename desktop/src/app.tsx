@@ -18,7 +18,6 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Menu, UserPlus, X } from "lucide-react";
-import { useHasDetailHost, WorkDetail } from "./desk/WorkDetail";
 import CommandPalette from "./CommandPalette";
 import BotsPage from "./face/BotsPage";
 import ChannelPage, { channelColors } from "./face/ChannelPage";
@@ -43,6 +42,7 @@ import { PLACES, placeLabel, SEARCH_ACTIONS, type Place } from "./places";
 import AIConsent, { AIOffLine } from "./AIConsent";
 import { AccessStep } from "./DeviceAccess";
 import DraftComposer from "./DraftComposer";
+import { CallButton } from "./ComposerVoice";
 import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
 import { MarkdownFileHost } from "./PlanReview";
@@ -239,7 +239,8 @@ function App() {
       thinking: incoming.thinking,
       thinkingPicked: true,
       foldFinishedSteps: incoming.foldFinishedSteps,
-      completionPosition: incoming.completionPosition,
+      // A computer from before the default changed may hold "latest" that nobody chose: it doesn't count.
+      ...((incoming.completionPosition === "beginning" || incoming.completionPicked) && { completionPosition: incoming.completionPosition, completionPicked: incoming.completionPicked }),
       botTap: incoming.botTap,
       busyDelivery: incoming.busyDelivery,
     };
@@ -369,14 +370,6 @@ function App() {
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
   const [requestTarget, setRequestTarget] = useState<{ host: string; chatId: string; id: string }>();
   const [modal, setModal] = useState<Modal>("");
-  // The model for the open chat shows in that chat's work pane (desk/WorkDetail.tsx).
-  const detailHost = useHasDetailHost();
-  const modelBeside = modal === "model" && detailHost;
-  const modelWasBeside = useRef(false);
-  useLayoutEffect(() => {
-    if (modal === "model" && modelWasBeside.current && !detailHost) setModal("");
-    modelWasBeside.current = modelBeside;
-  }, [modal, detailHost, modelBeside]);
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
   const [palette, setPalette] = useState(false);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
@@ -526,8 +519,15 @@ function App() {
   }, [modal]);
   useEffect(() => {
     // Settings is a page over the whole window (below), not this dialog.
-    if (modal && modal !== "settings" && !modelBeside) dialog.current?.showModal();
-    else dialog.current?.close();
+    const box = dialog.current;
+    if (!box || !modal || modal === "settings") return box?.close();
+    if (modal === "model") {
+      // A popover under the model button in the chat's header; the style's own place without one.
+      const button = document.querySelector<HTMLElement>(".face-model")?.getBoundingClientRect();
+      box.style.setProperty("--mp-top", button ? Math.round(button.bottom + 6) + "px" : "");
+      box.style.setProperty("--mp-right", button ? Math.max(8, Math.round(window.innerWidth - button.right)) + "px" : "");
+    }
+    box.showModal();
   }, [modal]);
   const chat = targetChatNow;
   const bot = state?.bots.find((b) => b.id === chat?.botId);
@@ -588,7 +588,8 @@ function App() {
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
   const chatVisible = page === "Channels" || page === "Home";
-  const onScreen = chatVisible && chatId && (!modal || modelBeside) ? chatId : null;
+  // The model popover leaves the chat in view.
+  const onScreen = chatVisible && chatId && (!modal || modal === "model") ? chatId : null;
   const visibleThread = useRef(onScreen);
   visibleThread.current = onScreen;
   useEffect(() => {
@@ -1536,7 +1537,7 @@ function App() {
     tasks: () => openTask(),
   };
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
-  // The model for the open chat: in its work pane when a chat is on screen, else in the dialog below.
+  // The model for the open chat, in the dialog below.
   const modelSheet = () => {
     if (!chat) return null;
     if (chat.projectChat) {
@@ -1546,7 +1547,6 @@ function App() {
           key={chat.id + (agent?.id ?? "")}
           scope="message"
           id={chat.id}
-          rail
           value={agentPicks[chat.id]?.model}
           inherited={chatDefault(state.settings, undefined, agent)}
           coordinator={coordinatorDefault(chat, agent)}
@@ -1563,7 +1563,6 @@ function App() {
         key={chat.id}
         scope="chat"
         id={chat.id}
-        rail
         value={chat.model}
         speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
         inherited={chatDefault(state.settings, chat, bot)}
@@ -1623,7 +1622,8 @@ function App() {
       workspace={host}
       faceHead={{
         menu: menuButton,
-        mark: faceMark(c, b),
+        // The call sits left of the model. Its start runs in the message box, where its checks and notes are.
+        mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
         waiting: c.main ? faceWaiting(b, c.id) : undefined,
       }}
@@ -1860,9 +1860,6 @@ function App() {
         );
       })()}
       {todoSheet && <TodoSheet state={state} close={() => setTodoSheet(false)} />}
-      {modal === "model" && modelBeside && (
-        <WorkDetail title="Model" close={() => setModal("")} alone={(content) => content}>{modelSheet()}</WorkDetail>
-      )}
       {paletteSource && (
         <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} chats={state.chats} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
@@ -1895,7 +1892,7 @@ function App() {
             <X size={19} />
           </button>
         </div>}
-        {modal === "model" && !modelBeside && modelSheet()}
+        {modal === "model" && modelSheet()}
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
             key={inboxSession(state)}

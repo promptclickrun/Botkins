@@ -132,7 +132,7 @@
   overflow: hidden;
   outline: none;
   font: 780 calc(24px * var(--text-scale)) / 1.15 var(--face-display);
-  letter-spacing: -.035em;
+  letter-spacing: -.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

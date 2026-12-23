@@ -53,6 +53,8 @@ function chatSummary(chat) {
     ...(Number.isFinite(chat.completedAt) && { completedAt: chat.completedAt }),
     ...(chat.pinned && { pinned: true }),
     ...(chat.archived && { archived: true }),
+    // How far the person has seen the chat's updates ("chat-updates-v1").
+    ...(Number.isFinite(chat.updatesSeenAt) && { updatesSeenAt: chat.updatesSeenAt }),
     ...(chat.unread && !isRoutineChat(chat) && { unread: true }),
     ...(chat.projectId && { projectId: chat.projectId }),
     ...(chat.folder && { folder: chat.folder }),

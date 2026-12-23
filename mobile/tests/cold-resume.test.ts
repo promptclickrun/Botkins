@@ -65,7 +65,9 @@ function makeHarness(t: TestContext) {
   const sqlite = expoSqliteStandIn();
   const bootFiles = new Map<string, string>();
   const clients: { stop(): void }[] = [];
-  const appState = { currentState: "active", addEventListener: () => ({ remove() {} }) };
+  let appListeners: ((state: string) => void)[] = [];
+  const appState = { currentState: "active", addEventListener: (_: string, run: (state: string) => void) => { appListeners.push(run); return { remove() {} }; } };
+  const setAppState = (state: string) => { appState.currentState = state; for (const run of appListeners) run(state); };
   let prefsState: Record<string, unknown> = {
     primaryHost: null,
     unifiedHosts: false,
@@ -82,6 +84,7 @@ function makeHarness(t: TestContext) {
 
   function launch(saved: Record<string, string>, prefsOverride?: Partial<typeof prefsState>) {
     for (const c of clients.splice(0)) c.stop();
+    appListeners = [];
     for (const key of Object.keys(load.cache)) if (key.startsWith(SRC)) delete load.cache[key];
     const currentPrefs = { ...prefsState, ...prefsOverride };
     prefsState = currentPrefs;
@@ -141,7 +144,7 @@ function makeHarness(t: TestContext) {
     return { link, store };
   }
 
-  return { dir, bootFiles, launch, stopClients: () => { for (const c of clients.splice(0)) c.stop(); } };
+  return { dir, bootFiles, launch, setAppState, stopClients: () => { for (const c of clients.splice(0)) c.stop(); } };
 }
 
 function savedMap(pairings: Pairing[], current = pairings[0]!.serverId): Record<string, string> {
@@ -628,4 +631,86 @@ test("tampered chatSummaryDeltas checkpoint against an older host lacking chat-s
 
   await until(() => received.some((parts) => Array.isArray(parts.chats)), "full snapshot recovery for older host");
   assert.ok(received.some((parts) => Array.isArray(parts.chats) && Array.isArray(parts.bots)), "self-healed with full snapshot");
+});
+
+// ---- After one sync, a cold start with the computer asleep draws Home from the cache (#1416).
+
+async function pairedHost(t: TestContext, dir: string) {
+  const host = new LinkHost({ backend: new MockBackend(), relay: false, port: 0, dir: join(dir, "host") });
+  await host.setEnabled(true);
+  t.after(() => host.stop());
+  const scan = () => pair(fetch, { hosts: ["127.0.0.1:" + host.port], code: host.startPairing().code }, { name: "phone", platform: "ios" });
+  return { host, scan };
+}
+
+test("a short session, then a cold start with the computer asleep, shows Home from the cache", async (t) => {
+  const h = makeHarness(t);
+  const { host, scan } = await pairedHost(t, h.dir);
+  const saved = savedMap([await scan()]);
+  const first = h.launch(saved);
+  await first.link.boot();
+  await until(() => first.store.useApp.getState().synced, "first live sync");
+  const bots = first.store.useApp.getState().parts.bots!.length;
+  h.setAppState("background");
+  await until(() => h.bootFiles.size === 1, "the cache written on leaving", 1000);
+  h.stopClients();
+  await host.stop();
+  h.setAppState("active");
+  const { link, store } = h.launch(saved);
+  await link.boot();
+  await until(() => store.useApp.getState().link === "offline", "the computer to be out of reach");
+  const state = store.useApp.getState();
+  assert.deepEqual([state.hydrated, state.synced, state.parts.bots?.length], [true, false, bots]);
+});
+
+test("the first sync is kept soon, so an app that is closed or crashes in its first seconds still has Home", async (t) => {
+  const h = makeHarness(t);
+  const { scan } = await pairedHost(t, h.dir);
+  const first = h.launch(savedMap([await scan()]));
+  await first.link.boot();
+  await until(() => first.store.useApp.getState().synced, "first live sync");
+  await until(() => h.bootFiles.size === 1, "the first cache", 3000);
+});
+
+test("pairing the same computer again keeps a cache of the new pairing", async (t) => {
+  const h = makeHarness(t);
+  const { host, scan } = await pairedHost(t, h.dir);
+  const saved = savedMap([await scan()]);
+  const first = h.launch(saved);
+  await first.link.boot();
+  await until(() => first.store.useApp.getState().synced, "first live sync");
+  await first.link.flushBootCache();
+  const again = await scan();
+  await first.link.joinWithPairing(again);
+  await until(() => first.store.useApp.getState().synced, "the new pairing's sync");
+  h.setAppState("background");
+  await until(() => [...h.bootFiles.values()].some((text) => text.includes(again.deviceId!)), "the new pairing's cache", 1000);
+  h.stopClients();
+  await host.stop();
+  h.setAppState("active");
+  const { link, store } = h.launch(saved);
+  await link.boot();
+  await until(() => store.useApp.getState().link === "offline", "the computer to be out of reach");
+  assert.equal(store.useApp.getState().hydrated, true);
+  assert.ok(store.useApp.getState().parts.bots!.length > 0);
+});
+
+test("a signed-in phone keeps the cached Home of a computer it paired with itself", async (t) => {
+  const h = makeHarness(t);
+  const { host, scan } = await pairedHost(t, h.dir);
+  const pairing = await scan();
+  const saved = savedMap([pairing]);
+  const first = h.launch(saved);
+  await first.link.boot();
+  await until(() => first.store.useApp.getState().synced, "first live sync");
+  await first.link.flushBootCache();
+  h.stopClients();
+  await host.stop();
+  const { link, store } = h.launch(saved);
+  await link.boot();
+  // What signing in does at launch for the computer used last (src/state/profile.ts).
+  link.activateProfilePairing(pairing);
+  await until(() => store.useApp.getState().link === "offline", "the computer to be out of reach");
+  assert.equal(store.useApp.getState().hydrated, true);
+  assert.ok(store.useApp.getState().parts.bots!.length > 0);
 });

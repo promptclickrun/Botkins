@@ -1,22 +1,38 @@
 // The drawer a held message opens (route `/chat/message`, a sheet from the bottom): two rows of
 // reactions, then the message's groups (messageMenu.ts), then when it was sent. A reaction is one
-// tap: it is sent and the drawer closes. The twelfth place opens more, and a field that takes any
-// emoji from the keyboard and sends it as soon as one is typed.
+// tap: it is sent and the drawer closes. The twelfth place opens the phone's emoji keyboard, and the
+// first emoji picked there is sent the same way.
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { router } from "expo-router";
 import { Activity, AlignLeft, Bell, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, Pencil, PinOff, Reply, Share, SmilePlus, Square, Target, TextCursor, Volume2 } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { Alert, Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
 import { Button, Group, haptic, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { dateToDay, dateToTime, dayLabel, dayToDate, InlinePicker, openAndroidPicker, timeToDate } from "@/features/work/bits";
 import { COPY_FORMATS, type CopyFormat } from "./messageExport";
-import { MORE_REACTIONS, messageMenuGroups, type MessageMenuTarget, QUICK_REACTIONS, sentLine } from "./messageMenu";
+import { firstEmoji, messageMenuGroups, type MessageMenuTarget, QUICK_REACTIONS, sentLine } from "./messageMenu";
 import { defaultCustomReminder, reminderPresets, validateReminderDateTime, type ReminderWhen } from "./messageReminder";
 import { useMessageMenu } from "./messageMenuOpen";
 
 const EmojiField = Platform.OS === "ios" && requireOptionalNativeModule("BotkinsEmoji")
-  ? requireNativeView<ViewProps & { onChange: (event: { nativeEvent: { text: string } }) => void }>("BotkinsEmoji")
+  ? requireNativeView<ViewProps & { onPick: (event: { nativeEvent: { emoji: string } }) => void; onDone: () => void }>("BotkinsEmoji")
   : null;
+// The field that raises the keyboard is never seen.
+const UNSEEN = { position: "absolute", width: 1, height: 1, opacity: 0.02 } as const;
+
+/** The phone's emoji keyboard (Android: its usual one) and nothing else. `done` when it closes without a pick. */
+function EmojiKeyboard({ pick, done }: { pick: (emoji: string) => void; done: () => void }) {
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    const hidden = Keyboard.addListener("keyboardDidHide", done);
+    // A sheet isn't ready to take focus as the field mounts.
+    const focus = EmojiField ? undefined : setTimeout(() => input.current?.focus(), 100);
+    return () => { hidden.remove(); clearTimeout(focus); };
+  }, [done]);
+  if (EmojiField) return <EmojiField style={[UNSEEN, { opacity: 1 }]} onPick={({ nativeEvent }) => pick(nativeEvent.emoji)} onDone={done} />;
+  return <TextInput ref={input} accessibilityLabel="Reaction emoji" style={UNSEEN} caretHidden autoCorrect={false} onBlur={done}
+    onChangeText={(text) => { const emoji = firstEmoji(text); if (emoji) pick(emoji); }} />;
+}
 
 const ICONS: Record<string, LucideIcon> = {
   "link-open": ExternalLink, "link-copy": Copy, "link-share": Link,
@@ -33,13 +49,6 @@ const FORMAT_ICONS: Record<CopyFormat, LucideIcon> = {
   pdf: FileText,
   txt: AlignLeft,
 };
-
-/** One emoji, typed: the first emoji in what the keyboard gave, or nothing. */
-function firstEmoji(text: string): string | null {
-  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.trim());
-  for (const { segment } of segments) if (/\p{Extended_Pictographic}/u.test(segment)) return segment;
-  return null;
-}
 
 const SIZE = 48;
 
@@ -71,9 +80,9 @@ function formatTimeLabel(hhmm: string): string {
 function Drawer({ target }: { target: MessageMenuTarget }) {
   const { colors } = useTheme();
   const [view, setView] = useState<"menu" | "remind">("menu");
-  const [more, setMore] = useState(false);
+  const [keys, setKeys] = useState(false);
+  const closeKeys = useCallback(() => setKeys(false), []);
   const [showFormats, setShowFormats] = useState(false);
-  const [typed, setTyped] = useState("");
   const [customDate, setCustomDate] = useState(() => defaultCustomReminder().date);
   const [customTime, setCustomTime] = useState(() => defaultCustomReminder().time);
   const [picker, setPicker] = useState<"date" | "time" | null>(null);
@@ -134,10 +143,10 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
       ]);
     } else run(() => react(emoji));
   };
-  const take = (text: string) => {
-    setTyped(text);
-    const emoji = firstEmoji(text);
-    if (emoji) send(emoji);
+  const pick = (emoji: string) => {
+    setKeys(false);
+    Keyboard.dismiss();
+    send(emoji);
   };
   if (view === "remind" && remind) {
     const presets = reminderPresets();
@@ -238,42 +247,21 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
   }
   const groups = messageMenuGroups(target);
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xxl, gap: space.md }} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.xxl, gap: space.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode={keys ? "on-drag" : "none"}>
       {react && (
         <View accessibilityRole="radiogroup" accessibilityLabel="React" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: space.md }}>
           {QUICK_REACTIONS.map((emoji) => (
             <Face key={emoji} emoji={emoji} chosen={target.mine === emoji} onPress={() => send(emoji)} />
           ))}
           <Tap
-            onPress={() => setMore(!more)}
-            accessibilityLabel={more ? "Fewer reactions" : "More reactions"}
-            accessibilityState={{ expanded: more }}
-            style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2, alignItems: "center", justifyContent: "center", backgroundColor: more ? colors.ink : colors.sunken }}
+            onPress={() => setKeys(!keys)}
+            accessibilityLabel={keys ? "Close the emoji keyboard" : "More reactions"}
+            accessibilityState={{ expanded: keys }}
+            style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2, alignItems: "center", justifyContent: "center", backgroundColor: keys ? colors.ink : colors.sunken }}
           >
-            <SmilePlus size={22} color={more ? colors.canvas : colors.muted} strokeWidth={2} />
+            <SmilePlus size={22} color={keys ? colors.canvas : colors.muted} strokeWidth={2} />
           </Tap>
-          {more && (
-            <>
-              {MORE_REACTIONS.map((emoji) => (
-                <Face key={emoji} emoji={emoji} chosen={target.mine === emoji} onPress={() => send(emoji)} />
-              ))}
-              <View style={{ width: "100%", gap: 4 }}>
-                <T variant="footnote" color="muted">Or any emoji from your keyboard</T>
-                {EmojiField ? (
-                  <EmojiField style={{ height: 44 }} onChange={({ nativeEvent }) => take(nativeEvent.text)} />
-                ) : (
-                  <TextInput
-                    accessibilityLabel="Any emoji"
-                    value={typed}
-                    onChangeText={take}
-                    maxLength={64}
-                    autoCorrect={false}
-                    style={{ height: 44, fontSize: 24, color: colors.ink, textAlign: "center", borderRadius: 12, backgroundColor: colors.sunken }}
-                  />
-                )}
-              </View>
-            </>
-          )}
+          {keys && <EmojiKeyboard pick={pick} done={closeKeys} />}
         </View>
       )}
       {groups.map((group) => (

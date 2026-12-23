@@ -16,6 +16,8 @@ import { useShape } from "./useShape";
 
 export type FaceHeaderProps = {
   title?: ReactNode;
+  /** The title is a name: it stays on one line and shrinks, where other titles wrap. */
+  fitTitle?: boolean;
   /** `false` leaves the button out. A function replaces going back. */
   back?: boolean | (() => void);
   /** In place of Back: the menu, or an editor's Cancel. */
@@ -31,7 +33,7 @@ export type FaceHeaderProps = {
   bleed?: { left: number; right: number };
 };
 
-export function FaceHeader({ title, back = true, leading, actions, accent, top, left, right, bleed }: FaceHeaderProps) {
+export function FaceHeader({ title, fitTitle, back = true, leading, actions, accent, top, left, right, bleed }: FaceHeaderProps) {
   const { colors, dark } = useTheme();
   const type = useFaceType();
   const wash = accent ?? colors.accent;
@@ -48,7 +50,7 @@ export function FaceHeader({ title, back = true, leading, actions, accent, top, 
               style={I18nManager.isRTL && { transform: [{ scaleX: -1 }] }} />
           ))}
           <View style={{ flex: 1, minWidth: 0 }}>
-            {typeof title === "string" ? <T variant="title1" accessibilityRole="header" style={type.title}>{title}</T> : title}
+            {typeof title === "string" ? <T variant="title1" accessibilityRole="header" fit={fitTitle} style={type.title}>{title}</T> : title}
           </View>
         </View>
         {!!actions && <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, marginLeft: "auto" }}>{actions}</View>}

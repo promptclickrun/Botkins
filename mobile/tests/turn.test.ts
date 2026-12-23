@@ -189,7 +189,7 @@ test("a turn that ended without a reply says how, keeps its work, and only the l
   // The computer still sends the failed run as the chat's run part: the phone must not take it for a turn under way.
   const shown = chatTimeline(input({ messages: [ask], runs: { r1: stalled }, running: stalled }));
   assert.deepEqual(shape(shown), ["user:Do the thing", "fold", "ended:Timed out (try again)"]);
-  assert.equal(shown.find((item) => item.kind === "fold")?.line, "Needs attention · 2 actions · 11m 40s");
+  assert.equal(shown.find((item) => item.kind === "fold")?.line, "Failed · 2 events · 11m 40s");
   assert.deepEqual(inside(shown), ["step:a", "step:b"]);
 
   // What the phone saw written before it stopped is kept (an older computer drops it), in the line.
@@ -241,7 +241,7 @@ test("Settings › Chat › Work in chat still decides what shows", () => {
     assert.deepEqual(shape(items), ["user:Do the thing", "user:Stop at two", "assistant:Done.", "fold"], work);
     const fold = items.at(-1);
     assert.ok(fold?.kind === "fold");
-    assert.equal(fold.line, "Completed · 3 actions · 1 failed", "the failure is said in the line");
+    assert.equal(fold.line, "Completed · 3 events", "the failed call is one of them");
     assert.equal("open" in fold, false);
   }
 });
@@ -274,7 +274,7 @@ test("one-bot and group turns: nothing of the work is a row while it runs or aft
       assert.equal(complete.some((item) => item.kind === "text" || item.kind === "live"), false);
       const fold = complete.find((item) => item.kind === "fold");
       assert.ok(fold?.kind === "fold");
-      assert.equal(fold.line, "Completed · 6 actions · 1 update · 8s · 1 failed");
+      assert.equal(fold.line, "Completed · 7 events · 8s");
       assert.equal(fold.entries.filter((entry) => entry.kind === "step").length, 6);
       assert.equal(fold.entries.some((entry) => entry.kind === "thought"), true);
       assert.equal(fold.entries.some((entry) => entry.kind === "text"), true);
@@ -447,7 +447,7 @@ for (const timeline of [true, false]) {
       assert.ok(note?.kind === "ended" && note.ending.label === "Timed out" && note.retry);
       const fold = items.find((item) => item.kind === "fold");
       assert.ok(fold?.kind === "fold" && fold.entries.some((entry) => entry.kind === "step"), "what it did is still there, in its line");
-      assert.match(fold.line, /^Needs attention/);
+      assert.match(fold.line, /^Failed/);
       // With the capability the computer kept what the bot had written; an older one drops it.
       assert.equal(view.messages.some((m) => m.interim && m.runId === ended.id), timeline);
 
@@ -490,11 +490,11 @@ for (const timeline of [true, false]) {
       const view = mergeChat(undefined, detail());
       const items = chatTimeline({ messages: view.messages, from: view.from, runs: view.runs, running: running(), live: {}, timeline, group: false, prefs: SHOW });
       const kinds = shape(items);
-      // The reply, then its line with the finished helpers said in it.
+      // The reply, then its line.
       assert.ok(kinds.at(-2)?.startsWith("assistant:") && kinds.at(-1) === "fold", kinds.join(" | "));
       const fold = items.at(-1);
       assert.ok(fold?.kind === "fold");
-      assert.match(fold.line, /2 helpers finished/);
+      assert.match(fold.line, /^Completed · \d+ events/);
       // Inside the line, work before the steer and after it.
       const story = inside(items, finished.id);
       const steer = story.indexOf("you:Skip the docs");
