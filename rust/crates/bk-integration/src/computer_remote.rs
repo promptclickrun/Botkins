@@ -77,6 +77,12 @@ impl Remote for PairedComputers {
                     .list("operations")
                     .iter()
                     .any(|op| op.text("id") == Some("screen.live") && op.at("version").as_f64() == Some(1.0)),
+                step: found
+                    .at("capabilities")
+                    .list("operations")
+                    .iter()
+                    .find(|op| op.text("id") == Some("computer.step"))
+                    .map_or(0, |op| op.at("version").as_i64().unwrap_or(1)),
             })
         })
     }

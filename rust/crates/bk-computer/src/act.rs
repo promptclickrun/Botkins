@@ -4,6 +4,8 @@
 
 use bk_base::{Error, Json, Map, Result, Value, js, json};
 
+use crate::tree::format_visible_text;
+
 /// The actions `computer_act` takes.
 pub const ACTIONS: [&str; 9] = ["click", "double_click", "right_click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value"];
 /// How an action reaches the app.
@@ -16,6 +18,8 @@ pub fn summarize_action(args: &Value) -> String {
     let present = |key: &str| args.has(key) && !args.at(key).is_null();
     let target = if json::truthy(args.at("element_token")) {
         format!("element {}", js::string(args.at("element_token")))
+    } else if let (Some(role), Some(_)) = (args.text("role"), args.text("label")) {
+        format!("{role} \"{}\"", format_visible_text(args.at("label"), 80).replace('"', "'"))
     } else if present("x") && present("y") {
         let round = |key: &str| js::number(js::round(js::to_number(args.at(key))));
         format!("({}, {})", round("x"), round("y"))
