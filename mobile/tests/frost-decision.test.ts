@@ -232,3 +232,11 @@ test("Frost affects only the background and a staged choice shares one native re
     await screen.unmount();
   }
 });
+
+test("a sheet over a chat is solid enough to read over the words behind it", async () => {
+  const { FrostLayer } = decisionKit();
+  const screen = await mount(el(FrostLayer));
+  const fill = screen.root.root.findByProps({ testID: "frost-fill" }).props.style;
+  assert.ok(Object.assign({}, ...fill).opacity >= 0.9);
+  await screen.unmount();
+});
