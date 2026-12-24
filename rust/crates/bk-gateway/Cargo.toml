@@ -12,6 +12,7 @@ axum = { version = "0.8.8", default-features = false, features = ["http1", "json
 base64.workspace = true
 bk-base = { path = "../bk-base" }
 bk-rt = { path = "../bk-rt" }
+bk-trust = { path = "../bk-trust" }
 bytes.workspace = true
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 getrandom.workspace = true
@@ -31,6 +32,7 @@ tracing.workspace = true
 url = "2"
 
 [dev-dependencies]
+bk-trust = { path = "../bk-trust", features = ["testing"] }
 tempfile = "3.23"
 tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = "0.1.17"

@@ -20,7 +20,7 @@ pub struct HttpDecisionFetch {
 
 impl HttpDecisionFetch {
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .use_rustls_tls()
             .build()
@@ -46,5 +46,24 @@ impl DecisionFetch for HttpDecisionFetch {
 }
 
 fn failure(error: reqwest::Error) -> FetchFailure {
-    if error.is_timeout() { FetchFailure::Timeout } else { FetchFailure::Network(error.without_url().to_string()) }
+    if error.is_timeout() {
+        return FetchFailure::Timeout;
+    }
+    let why = bk_trust::certificate_failure(&error).map(str::to_owned);
+    FetchFailure::Network(why.unwrap_or_else(|| error.without_url().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_certificate_that_is_not_trusted_is_said_to_be_that() {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let failed = runtime.block_on(async {
+            let url = format!("https://{}/", bk_trust::testing::untrusted_server().await);
+            HttpDecisionFetch::new().expect("a client").post(&url, &Map::new(), "{}", Duration::from_secs(10)).await
+        });
+        assert!(matches!(&failed, Err(FetchFailure::Network(why)) if why == "its certificate isn't trusted on this computer"), "{:?}", failed.err());
+    }
 }

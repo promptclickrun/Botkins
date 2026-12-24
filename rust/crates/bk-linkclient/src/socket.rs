@@ -638,7 +638,7 @@ async fn run(mut conn: Conn, mut commands: mpsc::UnboundedReceiver<Cmd>, own: mp
         return;
     };
     conn.connect_at = Some(after(conn.settings.connect_ms));
-    let mut connecting = Some(Box::pin(tokio_tungstenite::connect_async(request)));
+    let mut connecting = Some(Box::pin(bk_trust::websocket(request)));
     let mut stream: Option<Stream> = None;
     while !conn.dead {
         tokio::select! {

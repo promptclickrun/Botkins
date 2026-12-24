@@ -11,6 +11,7 @@ publish.workspace = true
 async-trait = "0.1"
 bk-base = { path = "../bk-base" }
 bk-link = { path = "../bk-link" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 parking_lot = "0.12"
 regex = "1"

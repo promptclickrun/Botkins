@@ -15,6 +15,7 @@ bk-core = { path = "../bk-core" }
 bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
 bk-team = { path = "../bk-team" }
+bk-trust = { path = "../bk-trust" }
 fancy-regex = "0.14"
 libc = "0.2"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }

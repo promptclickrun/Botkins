@@ -21,6 +21,7 @@ bk-node = { path = "../bk-node" }
 bk-secure = { path = "../bk-secure" }
 bk-state = { path = "../bk-state" }
 bk-teamwork = { path = "../bk-teamwork" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 parking_lot = "0.12"
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }

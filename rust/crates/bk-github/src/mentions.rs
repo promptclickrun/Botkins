@@ -262,7 +262,7 @@ impl GithubFeature {
         let Some(token) = token else { return agent::Permission { allowed: false, reason: "no_token".into() } };
         let login = js::trim(&or_empty(sender)).to_lowercase();
         let url = format!("{}/repos/{repository}/collaborators/{}/permission", self.api_base(), encode_component(&login));
-        let http = reqwest::Client::new();
+        let http = bk_trust::client().build().unwrap_or_default();
         let answer = self.api_headers(http.get(url), token).timeout(PERMISSION_TIMEOUT).send().await;
         match answer {
             Ok(answer) => {
@@ -285,7 +285,7 @@ impl GithubFeature {
         } else {
             return;
         };
-        let http = reqwest::Client::new();
+        let http = bk_trust::client().build().unwrap_or_default();
         let _ = self
             .api_headers(http.post(format!("{}/{endpoint}", self.api_base())), token)
             .json(&json!({"content": "eyes"}))
@@ -296,7 +296,7 @@ impl GithubFeature {
 
     /// Posts the reply as a comment on the item the mention came from, and nowhere else. Gives GitHub's answer (`html_url`).
     async fn post_comment(&self, token: &Token, repository: &str, number: i64, body: &str) -> Result<Value> {
-        let http = reqwest::Client::new();
+        let http = bk_trust::client().build().unwrap_or_default();
         let answer = self
             .api_headers(http.post(format!("{}/repos/{repository}/issues/{number}/comments", self.api_base())), token)
             .json(&json!({"body": body}))

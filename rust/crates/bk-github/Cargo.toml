@@ -12,6 +12,7 @@ bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 bk-credentials = { path = "../bk-credentials" }
 bk-state = { path = "../bk-state" }
+bk-trust = { path = "../bk-trust" }
 bk-workflows = { path = "../bk-workflows" }
 fancy-regex = "0.14"
 hmac = "0.13"

@@ -250,8 +250,11 @@ fn json_error(status: u16, kind: &str, message: &str) -> Response {
         .unwrap_or_default()
 }
 
-/// The word Node gives for why a connection failed, or the error's own words.
+/// The word Node gives for why a connection failed, or the error's own words. A certificate is said in words.
 fn error_code(error: &reqwest::Error) -> String {
+    if let Some(why) = bk_trust::certificate_failure(error) {
+        return why.to_owned();
+    }
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = source {
         if let Some(io) = current.downcast_ref::<std::io::Error>() {
@@ -309,7 +312,7 @@ impl Inner {
             return Ok(client.clone());
         }
         // A redirect is the client's to follow. Nothing is decoded: bytes and headers go through as they are.
-        let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let builder = bk_trust::client().redirect(reqwest::redirect::Policy::none());
         let builder = match proxy {
             Some(proxy) => builder.proxy(reqwest::Proxy::https(proxy).map_err(|error| error.to_string())?),
             None => builder.no_proxy(),

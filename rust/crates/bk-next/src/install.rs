@@ -137,7 +137,7 @@ pub struct HttpDownloader {
 
 impl HttpDownloader {
     pub fn new() -> Outcome<Self> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("botkins-harness")

@@ -60,7 +60,7 @@ impl Isolated {
     }
 
     fn make(program: PathBuf, enabled: Enabled, connect: Connect, system_proxy: bool) -> Result<Self> {
-        let mut builder = Client::builder()
+        let mut builder = bk_trust::client()
             .user_agent(concat!("Botkins/", env!("CARGO_PKG_VERSION")))
             .redirect(Policy::none())
             .connect_timeout(CONNECT_WAIT)

@@ -15,6 +15,7 @@ bk-models = { path = "../bk-models" }
 bk-proactive = { path = "../bk-proactive" }
 bk-recipes = { path = "../bk-recipes" }
 bk-state = { path = "../bk-state" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 image-webp = "0.2"
 parking_lot = "0.12"
@@ -30,5 +31,6 @@ unicode-normalization = "0.1"
 url = "2"
 
 [dev-dependencies]
+bk-trust = { path = "../bk-trust", features = ["testing"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util", "net", "io-util", "time"] }

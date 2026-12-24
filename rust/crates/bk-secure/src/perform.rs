@@ -252,7 +252,7 @@ pub struct Web;
 impl Fetch for Web {
     fn send(&self, call: HttpCall, signal: Signal) -> BoxFuture<Result<HttpAnswer, SecureFailure>> {
         Box::pin(async move {
-            let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|_| SecureFailure::new("fetch failed"))?;
+            let client = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(|_| SecureFailure::new("fetch failed"))?;
             let method = reqwest::Method::from_bytes(call.method.as_bytes()).map_err(|_| SecureFailure::new("fetch failed"))?;
             let mut request = client.request(method, &call.url);
             for (name, value) in &call.headers {

@@ -53,7 +53,7 @@ pub struct NetworkFetcher {
 
 impl NetworkFetcher {
     pub fn new() -> Result<Arc<Self>> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::limited(10))
             .connect_timeout(std::time::Duration::from_secs(30))
             .build()

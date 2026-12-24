@@ -381,7 +381,7 @@ impl RestClient {
     /// A client; fails only when the system's TLS roots cannot be loaded.
     pub fn new(mut options: RestOptions) -> Result<Self, OutputError> {
         options.api_base = options.api_base.trim_end_matches('/').to_owned();
-        let http = reqwest::Client::builder().timeout(HTTP_TIMEOUT).build().map_err(|_| OutputError::plain("GitHub could not be reached."))?;
+        let http = bk_trust::client().timeout(HTTP_TIMEOUT).build().map_err(|_| OutputError::plain("GitHub could not be reached."))?;
         Ok(Self { options, http })
     }
 
