@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parts } from "./rust-parts.mjs";
 
 /** Crates that the workflow may leave out: `"bk-name": "why"`. */
 export const crates = {};
@@ -23,14 +24,22 @@ const step = (workflow, name) => {
   return text.replace(/^ *#.*$/gm, "");
 };
 
-/** The crates that the step "Tests" runs, of all there are. */
+/** The parts that the workflow gives each system: { "ubuntu-latest": ["1/3", …], … }. */
+export function shares(workflow) {
+  const found = {};
+  for (const [, os, part] of workflow.matchAll(/^ +- \{.* os: ([\w.-]+),.* part: (\d+\/\d+)\b.*\}$/gm)) (found[os] ??= []).push(part);
+  return found;
+}
+
+/** The crates that the step "Tests" runs, of all there are: on each system those of its parts, and here those that every system runs. */
 export function tested(workflow, all) {
-  const text = step(workflow, "Tests");
-  const named = (flags) => new Set([...text.matchAll(new RegExp(`(?:^|\\s)(?:${flags})[ =]([\\w-]+)`, "gm"))].map(([, name]) => name));
-  if (!/cargo test\b/.test(text)) return [];
-  if (!/--workspace\b/.test(text)) return all.filter((name) => named("-p|--package").has(name));
-  const without = named("--exclude");
-  return all.filter((name) => !without.has(name));
+  if (!/cargo test\b.*\$\{CRATES\/\/bk-\/-p bk-\}/.test(step(workflow, "Tests"))) return [];
+  const systems = Object.values(shares(workflow));
+  const run = systems.map((given) => new Set(given.flatMap((one) => {
+    const [part, of] = one.split("/").map(Number);
+    return parts(all, of)[part - 1] ?? [];
+  })));
+  return run.length ? all.filter((name) => run.every((names) => names.has(name))) : [];
 }
 
 /** The areas that the parts of the job for both hosts compare: `areas: "…"` of each, which the step "The same answers on both hosts" goes through. */

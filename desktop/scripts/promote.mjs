@@ -72,6 +72,8 @@ export const OTHER_CHECKS = [
   ...["Build the new version", "Terminal, system service", "Desktop app, old helper"].map((name) => ["move-from-0.18.2.yml", name + " (arm64)"]),
   ...["Terminal, one person's service", "Terminal, automatic update", "Terminal, power cuts", "Desktop app, checkout helper", "Desktop app, power cuts", "AppImage by hand"].flatMap((name) =>
     ["x64", "arm64"].map((arch) => ["move-from-0.18.2.yml", name + " (" + arch + ")"])),
+  // "Rust (…)" above is green only when all of these are.
+  ...["Linux 1", "Linux 2", "Linux 3", "macOS 1", "macOS 2", "macOS 3", "Windows 1", "Windows 2", "Windows 3", "Windows 4"].map((on) => ["rust.yml", "Rust tests, " + on]),
 ];
 const WORKFLOW = "release.yml";
 /** The jobs of release.yml, by name: the three that must have passed before, and the three that a promotion starts. */
