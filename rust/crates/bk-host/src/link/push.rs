@@ -72,7 +72,7 @@ fn taken(ws: &Arc<Workspace>, state: &State, open: &HashSet<String>) -> Taken {
             }
             continue;
         }
-        let ended = run.extra.whole("finished").unwrap_or(run.time);
+        let ended = run.finished.unwrap_or(run.time);
         if run.is_working() || now - ended < OVER_MS {
             wanted.insert(&run.chat_id);
         }
@@ -325,5 +325,23 @@ mod tests {
         ws.write().chat_mut("a").expect("the chat").messages.push(doc(json!({"role": "user", "text": "And now?", "time": now})));
         assert_eq!(look(&ws, &tails).list("chats")[0].list("messages")[59].text("text"), Some("And now?"));
         assert_eq!(reads().1, after.1);
+    }
+
+    /// The person is told of a turn when it ends, however long it took.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_that_took_an_hour_is_told_of_when_it_ends() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let ws = workspace(dir.path());
+        let now = now_ms();
+        {
+            let mut state = ws.write();
+            for (chat, ended) in [("long", now), ("yesterday", now - 24 * 60 * 60_000)] {
+                state.push_chat(doc(json!({"id": chat, "botId": "ada", "time": now})));
+                state.add_run(doc(json!({"id": format!("of-{chat}"), "chatId": chat, "status": "Completed", "time": ended - 60 * 60_000, "finished": ended})));
+            }
+        }
+        let shown = look(&ws, &Tails::default());
+        let chats: Vec<_> = shown.list("chats").iter().filter_map(|chat| chat.text("id")).collect();
+        assert_eq!(chats, ["long"]);
     }
 }
