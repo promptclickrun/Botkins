@@ -18,6 +18,7 @@ import { Devices } from "./Devices";
 import { modelPicker } from "./directory";
 import { HostComputerUse } from "./HostComputerUse";
 import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./fleet";
+import { HostDock } from "./HostDock";
 import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
@@ -212,6 +213,8 @@ export function HostPage({ id }: { id: string }) {
       {owner && <ScreenAccess key={"screen:" + host.id} serverId={host.id} />}
 
       {owner && <HostRunning key={"running:" + host.id} serverId={host.id} name={host.name} />}
+
+      {owner && <HostDock key={"dock:" + host.id} serverId={host.id} name={host.name} />}
 
       {owner && host.state !== "away" && <HostComputerUse key={"computer-use:" + host.id} serverId={host.id} name={host.name}
         open={(page) => openFor(page === "model" ? modelPicker("computerUse") : "/models/decision")} />}

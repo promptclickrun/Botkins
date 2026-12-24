@@ -20,6 +20,8 @@ const OLD_APP = "desktop/main.mjs";
 const FOR_THE_HOST = ["desktop/skills", "design/botkins-kit/customize.js", "design/botkins-kit/motion", "design/botkins-kit/avatars"];
 /** The runtime that GitHub ships for the Copilot plan, a program of its own. Its JavaScript is not used. */
 const COPILOT = "@microsoft/copilot-sdk";
+/** Packages that only the Windows shell loads (desktop/dock-win32.mjs): no other system's package carries them. */
+const WINDOWS_ONLY = ["koffi"];
 
 const slashes = (path) => path.split(sep).join("/");
 
@@ -68,18 +70,23 @@ export function appModules(root = ROOT) {
 /** npm packages and all that they need themselves, as folders below `modules`. */
 export function packageFolders(names, modules) {
   const found = new Set();
-  const visit = (name, from) => {
+  const visit = (name, from, optional = false) => {
     // As Node looks for it: in the package's own node_modules, then in each folder above.
     for (let at = from; ; at = dirname(at)) {
       const folder = join(at, "node_modules", name);
       if (existsSync(join(folder, "package.json"))) {
         if (found.has(folder)) return;
         found.add(folder);
-        const { dependencies = {} } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+        const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
         for (const needed of Object.keys(dependencies)) visit(needed, folder);
+        // A package's program for one system is an optional one (koffi's): what is installed for this target comes along.
+        for (const needed of Object.keys(optionalDependencies)) visit(needed, folder, true);
         return;
       }
-      if (at === dirname(modules)) throw new Error(`${name} is not installed. Run npm ci in desktop/.`);
+      if (at === dirname(modules)) {
+        if (optional) return;
+        throw new Error(`${name} is not installed. Run npm ci in desktop/.`);
+      }
     }
   };
   for (const name of names) visit(name, dirname(modules));
@@ -140,7 +147,8 @@ export function stageForHost(folder, root = ROOT) {
 export function stageApp({ stage, modules, build, platform, arch, updates = true, root = ROOT }) {
   if (!existsSync(join(root, "dist", "index.html"))) throw new Error("Build the app's page first: npm run build.");
   cpSync(join(root, "dist"), join(stage, "dist"), { recursive: true });
-  const { files, packages } = appModules(root);
+  const { files, packages: imported } = appModules(root);
+  const packages = platform === "win32" ? imported : imported.filter((name) => !WINDOWS_ONLY.includes(name));
   for (const file of files) {
     mkdirSync(dirname(join(stage, file)), { recursive: true });
     copyFileSync(join(root, file), join(stage, file));

@@ -179,6 +179,21 @@ async fn settings_are_shown_with_the_harness_that_is_used() {
     assert_eq!((made.at("harness"), made.at("harnessEngine"), made.at("harnessOptions")), (&json!("botkins"), &json!("botkins"), &json!(["botkins"])));
 }
 
+/// The dock over other apps: a change names only what changes, and a wrong one saves nothing.
+#[tokio::test]
+async fn the_dock_is_kept_like_the_computers_other_settings() {
+    let w = world(Spy::default(), Window::default());
+    let dock = || w.ws.read().settings().at("dock").clone();
+    w.ask("setPreferences", vec![json!({"dock": {"enabled": true, "style": "roster"}})]).await.expect("saved");
+    assert_eq!(dock(), json!({"enabled": true, "style": "roster", "place": "top", "along": 0.5, "spot": null, "display": null}));
+    w.ask("setPreferences", vec![json!({"dock": {"along": 0.25}})]).await.expect("saved");
+    // Never the bottom center, where the system's own Dock is. What came with it isn't saved either.
+    let refused = w.ask("setPreferences", vec![json!({"foldTools": false, "dock": {"place": "bottom"}})]).await.expect_err("refused");
+    assert_eq!(refused.message(), "Choose where the dock sits: top, left, right, bottom left or bottom right.");
+    assert_eq!((dock().at("along"), dock().at("place")), (&json!(0.25), &json!("top")));
+    assert_ne!(w.ws.read().settings().at("foldTools"), &json!(false));
+}
+
 /// An app from before offers harnesses, and may send any of them, or one that is long gone.
 #[tokio::test]
 async fn a_harness_that_an_older_app_sends_is_heard_and_changes_nothing() {

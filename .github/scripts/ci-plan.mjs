@@ -1,11 +1,12 @@
 // Plan checks from filenames only. Dispatch without "full" runs both apps and the relay. The nightly
-// run and a full dispatch also run the Mac's tests and build the Docker image. The Rust host has
-// workflows of its own (rust.yml, rust-packages.yml), and nothing here packages the JavaScript one.
+// run and a full dispatch also run the Mac's tests and build the Docker image, and a full dispatch
+// the dock's window on a Mac and Windows. The Rust host has workflows of its own (rust.yml,
+// rust-packages.yml), and nothing here packages the JavaScript one.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 export function plan(files, { full = false, manual = false, nightly = false, title = "" } = {}) {
-  if (nightly) return { ...plan([], { full: true }), full: false };
+  if (nightly) return { ...plan([], { full: true }), dock: false, full: false };
   const code = files.filter(path => !/^(?:docs\/|LICENSE$)|\.md$/i.test(path));
   const release = /^Release \d+\.\d+\.\d+/.test(title) && code.every(path => /^desktop\/package(-lock)?\.json$/.test(path));
   const touches = pattern => full || (!release && code.some(path => pattern.test(path)));
@@ -24,7 +25,9 @@ export function plan(files, { full = false, manual = false, nightly = false, tit
     touches(/^desktop\/desktop\/(mactools|terminal\/|service|startup|headless|mac-update|updates)/);
   // The published image holds the Rust host and what scripts/package-terminal.mjs puts beside it.
   const image = touches(/^(rust\/|desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs)|\.github\/scripts\/check-image\.sh$)/);
-  return { packages, desktop, relay, mac, image, full };
+  // The dock is a window over other apps: what a system does with it can only be seen on that system.
+  const dock = touches(/^desktop\/(desktop\/(dock|voice-page|preload|app-window|shell\/(main|windows|own-calls|routes))|src\/dock\/|test\/dock-)|^contracts\/dock-|^rust\/crates\/bk-prefs\/src\/dock\.rs$/);
+  return { packages, desktop, relay, mac, image, dock, full };
 }
 
 if (import.meta.main) {

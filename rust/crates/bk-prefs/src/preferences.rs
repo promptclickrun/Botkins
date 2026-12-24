@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, refuse};
 
 use crate::{
+    dock::{default_dock, dock_field, saved_dock},
     extra_fields::{
         AUTO_SUMMARIZE_DEFAULT, DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, RuleAuthor, auto_summarize_field, default_hold_dictate, default_proactive,
         default_workspace_prune, harness_field, hold_dictate_field, max_changes_field, orchestration_rules, proactive_field, validate_extra_chromium_args,
@@ -615,6 +616,7 @@ pub fn default_settings() -> Value {
         "background": {"keepRunning": true, "runAtStartup": false},
         "quickChat": default_quick_chat(),
         "holdDictate": default_hold_dictate(),
+        "dock": default_dock(),
         "providers": {},
         "proactive": default_proactive(),
         "workspacePrune": default_workspace_prune(),
@@ -1005,6 +1007,7 @@ pub fn change_settings(settings: &Value, patch: &Value, author: Option<&RuleAuth
                 let current = hold_dictate_field(settings.get("holdDictate"), &default_hold_dictate())?;
                 next.put("holdDictate", hold_dictate_field(Some(value), &current)?);
             }
+            "dock" => next.put("dock", dock_field(Some(value), &saved_dock(settings.get("dock")))?),
             "proactive" => next.put("proactive", proactive_field(value, settings.at("proactive"))?),
             "workspacePrune" => next.put("workspacePrune", workspace_prune_field(Some(value), settings.at("workspacePrune"))?),
             "sidebar" => {

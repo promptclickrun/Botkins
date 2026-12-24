@@ -6,7 +6,9 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
-import type { SectionId } from "./settingsLayout";
+import { offersDock } from "./DockSettings";
+import { dockWhere } from "./shared/dock";
+import { SECTION_TEXT, type SectionId } from "./settingsLayout";
 import { Slider } from "glisse";
 import type { Preferences as Values, Appearance, Bot, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
@@ -694,6 +696,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open }: Props 
         <SwitchRow label="Avatar animations" help="Off keeps faces and thinking scenes still." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
         <SettingsLink page="sliders" plain open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
       </Group>
+      {offersDock(settings) && <Group><SettingsLink page="dock" plain open={open} value={dockWhere(settings.dock!)} detail={SECTION_TEXT.dock.about} /></Group>}
     </>
   );
 }

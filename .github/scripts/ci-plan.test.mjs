@@ -22,6 +22,12 @@ test("only affected packages run, including shared source and cross-package move
     ["extension/dom-driver.js", ["desktop"]],
     ["profiles/src/browser.mjs", ["desktop"]],
     ["desktop/desktop/providers/example.mjs", ["desktop"]],
+    ["desktop/desktop/dock-window.mjs", ["desktop", "dock"]],
+    ["desktop/desktop/shell/windows.mjs", ["desktop", "dock"]],
+    ["desktop/src/dock/Droplet.tsx", ["desktop", "dock"]],
+    ["desktop/src/DockSettings.tsx", ["desktop"]],
+    ["contracts/dock-v1.json", ["dock"]],
+    ["rust/crates/bk-prefs/src/dock.rs", ["image", "dock"]],
     ["desktop/Dockerfile", ["desktop", "image"]],
     [".github/scripts/ci-plan.mjs", ["desktop", "mobile", "relay", "mac"]],
     [".github/workflows/tests.yml", ["desktop", "mobile", "relay", "mac"]],
@@ -60,7 +66,7 @@ test("a release title only skips version manifests", () => {
 test("quick dispatch runs core suites, and full dispatch includes all integrations", () => {
   assert.deepEqual(checks([], { manual: true }), ["desktop", "mobile", "relay"]);
   for (const manual of [true, false]) assert.deepEqual(checks([], { manual, full: true }),
-    ["desktop", "mobile", "relay", "mac", "image", "full"]);
+    ["desktop", "mobile", "relay", "mac", "image", "dock", "full"]);
 });
 
 test("the nightly run tests both apps, the relay, the Mac and the Rust host's Docker image", () => {

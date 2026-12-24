@@ -334,6 +334,30 @@
    "type": "boolean",
    "about": "The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"
   },
+  "dock.enabled": {
+   "type": "boolean",
+   "about": "Show the dock over other apps (the desktop app on a Mac or Windows)"
+  },
+  "dock.style": {
+   "type": "choice",
+   "values": [
+    "droplet",
+    "composer",
+    "roster"
+   ],
+   "about": "The dock's shape: droplet (one drop of glass), composer (your primary bot on a message box) or roster (every bot)"
+  },
+  "dock.place": {
+   "type": "choice",
+   "values": [
+    "top",
+    "left",
+    "right",
+    "bottom-left",
+    "bottom-right"
+   ],
+   "about": "Where the dock sits: top, left, right, bottom-left or bottom-right. Choosing one moves it to the middle of that edge"
+  },
   "sidebar.order": {
    "type": "list",
    "values": [

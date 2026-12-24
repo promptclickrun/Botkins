@@ -105,6 +105,8 @@ pub struct About {
     pub local_voice: bool,
     /// Clips can be sent with feedback.
     pub feedback_clips: bool,
+    /// Its app can show the dock over other apps: a Mac or a Windows PC with a window (desktop/dock.mjs).
+    pub dock: bool,
 }
 
 /// Everything a device can be told, by what is answered here.
@@ -113,7 +115,7 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         list.iter().filter(|(_, needs)| needs.iter().all(|call| answers(call))).map(|(name, _)| *name)
     };
     let extra = |name: &&'static str| answers(&format!("link.{name}"));
-    let own: [(bool, &'static str); 9] = [
+    let own: [(bool, &'static str); 10] = [
         (about.feedback_clips, "feedback-clips-v1"),
         (about.peer, "peer-v1"),
         (about.proton, "proton-pass-setup-v1"),
@@ -123,6 +125,7 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         (answers("link.device.geofence"), "geofences-v1"),
         (about.spaces, "space-alerts-v1"),
         (about.local_voice, "local-voice-models-v1"),
+        (about.dock, "dock-v1"),
     ];
     let mut all: Vec<&'static str> = Vec::new();
     let said = EXTRAS
@@ -154,6 +157,7 @@ pub fn said(around: &Around) -> Vec<&'static str> {
         spaces: ws.registry().has("spaces.read"),
         local_voice: around.has_local_voice(),
         feedback_clips: around.answers.publishes_clips(),
+        dock: !ws.host.headless() && cfg!(any(target_os = "macos", windows)),
     };
     let following = ws.services.get::<bk_following::Following>().is_some_and(|following| following.enabled());
     let switches = Switches { following, learning_policy: on("BOTKINS_ENABLE_LEARNING_POLICY") };
@@ -208,6 +212,7 @@ mod tests {
     fn what_is_not_answered_is_not_said() {
         let ours = capabilities(About::default(), &|call| !call.starts_with("link.screen") && call != "routineRuns", Switches::default());
         assert!(!ours.contains(&"screen-v1") && !ours.contains(&"screen-tab-v1") && !ours.contains(&"routine-runs-v1"));
+        assert!(!ours.contains(&"dock-v1") && capabilities(About { dock: true, ..About::default() }, &|_| true, Switches::default()).contains(&"dock-v1"));
         assert!(ours.contains(&"push-v1") && ours.contains(&"main-chat-v1") && !ours.contains(&"peer-v1"));
     }
 }

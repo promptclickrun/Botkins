@@ -197,8 +197,19 @@ async fn a_preference_is_one_of_the_list_and_a_looser_one_needs_the_persons_yes(
     host.call("preferences.set", vec![json!("teamwork"), json!("on"), json!({"agreed": true})]).await.unwrap();
     host.call("preferences.set", vec![json!("appearance.theme"), json!(" DARK ")]).await.unwrap();
     host.call("preferences.set", vec![json!("notifications.quietHours.from"), json!("22:30")]).await.unwrap();
+    let place = host.call("preferences.set", vec![json!("dock.place"), json!("bottom")]).await.unwrap_err();
+    assert_eq!(place.message(), "dock.place takes one of top, left, right, bottom-left, bottom-right.");
+    host.call("preferences.set", vec![json!("dock.place"), json!("bottom-left")]).await.unwrap();
     let patches: Vec<Value> = seen.lock().iter().map(|(_, args)| args[0].clone()).collect();
-    assert_eq!(patches, vec![json!({"teamwork": true}), json!({"appearance": {"theme": "dark"}}), json!({"notifications": {"quietHours": {"from": "22:30"}}})]);
+    assert_eq!(
+        patches,
+        vec![
+            json!({"teamwork": true}),
+            json!({"appearance": {"theme": "dark"}}),
+            json!({"notifications": {"quietHours": {"from": "22:30"}}}),
+            json!({"dock": {"place": "bottom-left"}}),
+        ]
+    );
     let tool = host.call("macTools.set", vec![json!("nothing"), json!("read")]).await.unwrap_err();
     assert_eq!(tool.message(), "There is no Mac tool called nothing. They are: imessage, mail.");
     host.close().await;

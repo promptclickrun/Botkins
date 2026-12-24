@@ -23,7 +23,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color"],
   computers: [
     "Switch computer", "Computer in use", "Operate all bots in one view", "Pair a new device", "Connect a computer", "Join a team", "Set up a new Botkins",
-    "Check for updates", "Last update", "Install updates automatically", "Preview builds", "Name",
+    "Check for updates", "Last update", "Install updates automatically", "Preview builds", "Name", "Show the dock",
     "Volume", "Microphone off", "Brightness", "Dim after", "Turn off after", "Add a network…", "Rename", "Restart", "Firmware", "Remove gadget…",
   ],
   runtime: [

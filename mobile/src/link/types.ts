@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { DockSetting } from "../../../desktop/src/shared/dock";
 import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "../../../desktop/src/shared/learningConsent";
 import type {
   ExternalAgentDetail,
@@ -2386,6 +2387,8 @@ export type Preferences = {
   access?: { allBots: boolean };
   /** The computer's app: keep running when its window is closed, and start with the computer. Missing on an older computer. */
   background?: { keepRunning: boolean; runAtStartup: boolean };
+  /** The dock over that computer's other apps ("dock-v1"): the owner's, on a Mac or Windows PC. */
+  dock?: DockSetting;
   /** The side menu of the computer's own window: the order of its places, hidden places, and icons only. */
   sidebar?: { order: string[]; hidden?: string[]; collapsed: boolean; picked?: boolean };
   /** Synced chat display choices across desktop and mobile ("sync-settings-v1"). */
@@ -3939,7 +3942,7 @@ export type TelemetryStatus = { enabled: boolean; chosen: boolean; locked: "DO_N
 
 /** The desktop's calls a phone may make (link-host/methods.mjs), with their arguments and answers. */
 export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
-  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune">> & { appearance?: Partial<Appearance>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
+  setPreferences(patch: Partial<Omit<Preferences, "model" | "computerUseModel" | "avatarModel" | "appearance" | "sidebar" | "providers" | "proactive" | "workspacePrune" | "dock">> & { appearance?: Partial<Appearance>; dock?: Partial<DockSetting>; sidebar?: Partial<NonNullable<Preferences["sidebar"]>>; proactive?: Partial<ProactiveSettings>; workspacePrune?: Partial<WorkspacePruneSettings> }): void;
   appInfo(): { version: string; electron: string; chrome: string; platform: string };
   // ---- Usage and diagnostics ("telemetry-v1"; the owner's devices only).
   hostResources(): import("../../../desktop/src/shared/hostResources").HostResources;

@@ -558,6 +558,8 @@ export function seed() {
       notifications: { replies: true, routines: true, requests: true, reminders: true, quietHours: { enabled: false, from: "22:00", to: "07:00" }, bots: { mode: "all", ids: [] }, mutedBots: [] },
       access: { allBots: true },
       background: { keepRunning: true, runAtStartup: false },
+      // The dock over the computer's other apps ("dock-v1"; the desktop's desktop/dock.mjs has the whole check).
+      dock: { enabled: false, style: "droplet", place: "top", along: 0.5, spot: null, display: null },
       // Every place in order, and the ones kept off the menu, as tiles on the computer's All page (the desktop's desktop/preferences.mjs).
       sidebar: { order: [...SIDEBAR], hidden: SIDEBAR.filter((place) => !["Home", "Chats", "Work"].includes(place)), collapsed: true },
       chatDisplay: { ...DEFAULT_CHAT_DISPLAY },
@@ -1707,6 +1709,7 @@ export class MockBackend {
     // "project-jobs-v1": BOTKINS_DEV_JOBS=off is a computer from before jobs.
     if (process.env.BOTKINS_DEV_JOBS !== "off") this.capabilities.push("project-jobs-v1");
     this.capabilities.push("host-resources-v1", "telemetry-v1", PROACTIVE_HOURS);
+    if (process.env.BOTKINS_DEV_DOCK !== "off") this.capabilities.push("dock-v1");
     if (process.env.BOTKINS_DEV_TOPIC_CHANNELS !== "off") this.capabilities.push("topic-channel-v1");
     // "channel-work-v1": goals, history and a repository in any channel (mock-channels.mjs). BOTKINS_DEV_CHANNEL_WORK=off is an older computer.
     if (process.env.BOTKINS_DEV_CHANNEL_WORK !== "off") this.capabilities.push("channel-work-v1");
@@ -3344,6 +3347,13 @@ export class MockBackend {
         // BOTKINS_DEV_STARTUP=refuse: the system won't change what starts with the computer, so the choice goes back.
         if (process.env.BOTKINS_DEV_STARTUP === "refuse" && next.runAtStartup !== settings.background.runAtStartup) throw new Error("This computer wouldn't change what starts with it.");
         rest.background = next;
+      }
+      if (rest.dock) {
+        const { enabled, style, place } = rest.dock;
+        if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("Dock enabled must be true or false.");
+        if (style !== undefined && !["droplet", "composer", "roster"].includes(style)) throw new Error("Choose Droplet, Composer or Roster.");
+        if (place !== undefined && !["top", "left", "right", "bottom-left", "bottom-right"].includes(place)) throw new Error("Choose where the dock sits: top, left, right, bottom left or bottom right.");
+        rest.dock = { ...settings.dock, ...(place !== undefined && { along: 0.5, spot: null }), ...rest.dock };
       }
       // The Proactive agent's switch for the computer takes `enabled` only, as the desktop's desktop/proactive-settings.mjs does.
       if (rest.proactive) {

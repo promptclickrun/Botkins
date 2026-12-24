@@ -54,7 +54,7 @@ async fn detail_panels_can_read_an_older_turn_without_receiving_the_others() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_costs_what_it_touches() {
     let world = world(CHATS, MESSAGES);
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let windows = world.windows.clone();
     let sink: Arc<dyn Sink> = world.sink.clone();
     tokio::spawn(async move { windows.run(sink).await });
@@ -149,7 +149,7 @@ async fn nothing_is_made_while_no_window_is_visible_and_nothing_while_nothing_ch
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(world.sink.events.lock().is_empty(), "nothing is sent while no window is visible");
     // Shown: the state, as a whole one, with what changed meanwhile.
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let count = world.sink.next(0).await;
     match &world.sink.events.lock()[count - 1] {
         Event::State { patch, .. } => {
@@ -168,7 +168,7 @@ async fn nothing_is_made_while_no_window_is_visible_and_nothing_while_nothing_ch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_state_is_sent_again_as_a_whole_one() {
     let world = world(3, 3);
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let windows = world.windows.clone();
     let sink: Arc<dyn Sink> = world.sink.clone();
     tokio::spawn(async move { windows.run(sink).await });
@@ -194,7 +194,7 @@ async fn a_refused_state_is_sent_again_as_a_whole_one() {
 async fn a_closed_chat_has_only_its_preview_and_only_the_open_tail_gets_edits() {
     use bk_base::Json;
     let world = world(3, 500);
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let windows = world.windows.clone();
     let sink: Arc<dyn Sink> = world.sink.clone();
     tokio::spawn(async move { windows.run(sink).await });
@@ -237,4 +237,37 @@ async fn a_closed_chat_has_only_its_preview_and_only_the_open_tail_gets_edits() 
     let background = list(count);
     assert!(!background["items"][0].has("edits"));
     assert_eq!(background["items"][0].list("messages").len(), 1);
+}
+
+/// A dock at rest is on the screen all day: it hears of changes at most every two seconds, and of the next one at once when it opens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dock_at_rest_hears_slowly_and_an_open_one_at_once() {
+    let world = world(3, 2);
+    let resting = Seen { visible: true, resting: true, ..Seen::default() };
+    world.windows.seen(resting);
+    let windows = world.windows.clone();
+    let sink: Arc<dyn Sink> = world.sink.clone();
+    tokio::spawn(async move { windows.run(sink).await });
+    let first = world.sink.next(0).await;
+    let say = |text: &str| world.ws.write().chat_mut("chat-2").unwrap().messages.push(Message::new("user", text, 5000));
+    let begun = std::time::Instant::now();
+    for n in 0..30 {
+        say(&format!("change {n}"));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(begun.elapsed().as_millis() < 1900, "the test itself was slow");
+    assert_eq!(world.sink.events.lock().len(), first, "thirty changes in a second and a half, and none of them sent yet");
+    // Nobody looks at the chat that was open last.
+    assert_eq!(world.windows.visible_chat(), None);
+    // It opens: what it missed is there now, not at the end of the two seconds.
+    let opened = std::time::Instant::now();
+    world.windows.seen(Seen { resting: false, ..resting });
+    world.sink.next(first).await;
+    assert!(opened.elapsed().as_millis() < 300, "{:?}", opened.elapsed());
+    // Left at rest again, the changes come together.
+    let before = world.sink.events.lock().len();
+    world.windows.seen(resting);
+    say("one more");
+    world.sink.next(before).await;
+    assert!(world.sink.events.lock().len() <= before + 2);
 }

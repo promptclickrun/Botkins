@@ -5,6 +5,8 @@
 //
 // Nothing of Electron is imported: the app passes in the classes and functions it uses
 // (`electron`), so that Node can run this with fakes.
+import { dockLeftAlone } from "../dock.mjs";
+import { createVoicePage } from "../voice-page.mjs";
 import { pathToFileURL } from "node:url";
 import { titleBarOptions } from "../title-bar.mjs";
 import { RpcError } from "./ipc.mjs";
@@ -37,7 +39,7 @@ export function createWindows(options) {
   const { electron, name, html, preload, trayImages, facts, canvasColor, scheme, viewer, rules, quit, confirmDiscard, onSeen, onShown, ready, platform = process.platform } = options;
   const { BrowserWindow, Tray, Menu, nativeImage, nativeTheme, screen } = electron;
   const htmlUrl = pathToFileURL(html).href;
-  const urls = { main: htmlUrl, quick: htmlUrl + "?mode=quick-chat", dictation: htmlUrl + "?mode=dictation-capture" };
+  const urls = { dock: htmlUrl + "?mode=dock", main: htmlUrl, quick: htmlUrl + "?mode=quick-chat", dictation: htmlUrl + "?mode=dictation-capture" };
   const state = {
     win: null,
     quick: null,
@@ -60,12 +62,23 @@ export function createWindows(options) {
   const quick = () => pageOf(state.quick);
   const dictation = () => pageOf(state.dictation);
   const mainShown = () => !!main() && main().isVisible() && !main().isMinimized();
+  /** Which page a live voice is on, this window's or the dock's (desktop/voice-page.mjs). */
+  const voicePage = createVoicePage({ main: () => main()?.webContents ?? null, end: (id) => options.endVoice?.(id) });
+  /** The dock (desktop/dock-window.mjs), once the app has made it. */
+  let dock = null;
   const quickShown = () => !!quick() && quick().isVisible();
 
   /** How the windows stand: the host sends nothing to windows that nobody sees. */
   function seenNow() {
     const win = main();
-    return { open: !!win, visible: mainShown() || quickShown(), focused: !!win && win.isVisible() && win.isFocused() };
+    const near = mainShown() || quickShown() || !!dock?.live();
+    return {
+      open: !!win, visible: near || !!dock?.shown(), focused: !!win && win.isVisible() && win.isFocused(),
+      // Only a dock at rest: the host tells it of a change at most every two seconds.
+      resting: !near && !!dock?.shown(),
+      // A page holds a live voice, which can be the dock's with no main window.
+      voice: !!voicePage.page(),
+    };
   }
   let mainVisible = false, quickVisible = false;
   function noteSeen() {
@@ -76,7 +89,7 @@ export function createWindows(options) {
     quickVisible = quickShown();
     // The other page may have kept the host visible while this one missed patches.
     if (resumed && before?.visible) onShown();
-    if (before && before.open === now.open && before.visible === now.visible && before.focused === now.focused) return;
+    if (before && Object.keys(now).every((key) => before[key] === now[key])) return;
     state.seen = now;
     onSeen(now, { appeared: now.visible && !before?.visible });
     if (now.visible && !before?.visible) onShown();
@@ -96,6 +109,8 @@ export function createWindows(options) {
       quick().webContents.send("changed", whole);
       sent = true;
     }
+    if (dock?.live()) sent = dock.send("changed", whole) || sent;
+    else dock?.changed(seenNow().resting);
     return sent;
   }
   function sendHot(message) {
@@ -108,10 +123,15 @@ export function createWindows(options) {
       quick().webContents.send("changed-hot", message);
       sent = true;
     }
+    if (dock?.live()) sent = dock.send("changed-hot", message) || sent;
+    else dock?.changed(seenNow().resting);
     return sent;
   }
   /** Told to the main window's page as it is. A page still loading hears it when it has loaded, or never when `evenWhileLoading` is false. */
   function sendMain(channel, value, { evenWhileLoading = true } = {}) {
+    // A call's words go to the page the call is on, which may be the dock's.
+    const speaks = channel === "live-voice" && voicePage.page();
+    if (speaks) return speaks.send(channel, value);
     const win = main();
     if (!win) return;
     if (win.webContents.isLoading() && !evenWhileLoading) return;
@@ -217,6 +237,10 @@ export function createWindows(options) {
       }
     });
     win.on("closed", () => {
+      // A dock doesn't keep the app running: with "Keep running" off, it goes with the last window beside it.
+      const { quitting, updateQuit } = quit();
+      const left = BrowserWindow.getAllWindows?.().filter((one) => one !== win && !one.isDestroyed()) ?? [];
+      if (!quitting && !updateQuit && dockLeftAlone(left, dock?.window() ?? null, [quick(), dictation()])) options.onQuitRequest();
       state.pdfDirty = false;
       state.panelOpen = new Set();
       state.lastKey = null;
@@ -313,16 +337,22 @@ export function createWindows(options) {
     if (mac) icon.setTemplateImage(true);
     const tray = new Tray(icon);
     tray.setToolTip(name);
-    tray.setContextMenu(
+    tray.on("click", showMain);
+    state.tray = tray;
+    syncTrayMenu();
+  }
+  /** The icon's menu, made again when the dock is turned on or off elsewhere. */
+  function syncTrayMenu() {
+    const on = facts().dock?.enabled === true;
+    state.tray?.setContextMenu(
       Menu.buildFromTemplate([
         { label: "Open " + name, click: showMain },
         { label: "Quick Chat", click: toggleQuick },
+        ...(dock?.supported ? [{ label: "Show dock", type: "checkbox", checked: on, click: () => void dock.show(!on) }] : []),
         { type: "separator" },
         { label: "Quit " + name, click: () => options.onQuitRequest() },
       ]),
     );
-    tray.on("click", showMain);
-    state.tray = tray;
   }
   /** The icon is there while Botkins is set to stay on, and whenever it runs with no window to come back to. */
   function syncTray() {
@@ -503,7 +533,13 @@ export function createWindows(options) {
     main,
     quick,
     dictation,
-    windows: () => ({ main: main(), quick: quick(), dictation: dictation() }),
+    windows: () => ({ main: main(), quick: quick(), dictation: dictation(), dock: dock?.window() ?? null }),
+    voicePage,
+    setDock(made) {
+      dock = made;
+    },
+    /** The dock came, went, opened or closed, or a call began or ended. */
+    noteSeen,
     quickShown,
     mainShown,
     guests: () => [...state.guests].filter((guest) => !guest.isDestroyed()),
@@ -529,6 +565,7 @@ export function createWindows(options) {
     hideHud,
     holdEvent,
     syncTray,
+    syncTrayMenu,
     ensureTray,
     visibilityChanged,
     keepInBackground,
@@ -542,7 +579,7 @@ export function createWindows(options) {
     },
     /** Nothing in the window talks peer to peer, except a live voice over WebRTC while it is open. */
     peerToPeer(on) {
-      main()?.webContents.setWebRTCIPHandlingPolicy(on ? "default_public_interface_only" : "disable_non_proxied_udp");
+      voicePage.peerToPeer(on);
     },
     /** A saved credential is typed into the page a chat's website viewer shows, and only there. */
     async fillSecurePage(plan, values, signal) {

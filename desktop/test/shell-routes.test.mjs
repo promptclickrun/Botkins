@@ -12,6 +12,7 @@ test("the preload's list of calls is read as it is", () => {
   assert.ok(names.length > 600);
   assert.ok(names.includes("send") && names.includes("snapshot"));
   assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(callNamesOf(preload.replace(/\r?\n/g, "\r\n")), names, "as Git checks it out on Windows");
   assert.throws(() => callNamesOf("nothing"), /not found/);
 });
 

@@ -12,6 +12,7 @@ use bk_talk::chat_times::backfill_chat_times;
 
 use crate::{
     bots::migrate_main_chats,
+    dock::saved_dock,
     extra_fields::{
         DEFAULT_HARNESS, default_hold_dictate, default_workspace_prune, hold_dictate_field, mac_tools_field, orchestration_rules, workspace_prune_field,
     },
@@ -213,6 +214,8 @@ pub fn open_settings(state: &mut State, opening: &Opening, now: i64) -> Opened {
     settings.put("quickChat", quick);
     let hold = hold_dictate_field(held(&settings, "holdDictate").as_ref(), &default_hold_dictate()).unwrap_or_else(|_| default_hold_dictate());
     settings.put("holdDictate", hold);
+    let dock = saved_dock(settings.get("dock"));
+    settings.put("dock", dock);
     // The iMessage and Mail choice made whole: both tools, Off unless saved as a known level.
     settings.put("macTools", mac_tools_field(settings.get("macTools").unwrap_or(&Value::Null)));
     let sync = bk_tools::background::background_sync_field(settings.at("backgroundSync"), &prefs::default_background_sync())

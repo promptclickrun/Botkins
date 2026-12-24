@@ -1,0 +1,523 @@
+/* The dock over other apps (src/dock/). The window is clear: the glass is drawn on a canvas under
+   these pieces (glass.ts), which only place their content. Colors come from the bot's Face roles. */
+html[data-window="dock"],
+html[data-window="dock"] body,
+html[data-window="dock"] #root {
+  height: 100%;
+  margin: 0;
+  overflow: clip;
+  background: transparent;
+}
+.dock,
+.dock-glass {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.dock-glass {
+  pointer-events: none;
+}
+.dock-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  color: var(--face-ink);
+  font: 480 calc(15px * var(--text-scale, 1)) / 1.4 var(--font-body, system-ui);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dock-stage button {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.dock-stage button:hover {
+  background: none;
+}
+.dock-stage button:disabled {
+  cursor: default;
+}
+.dock-stage * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--face-ink) 34%, transparent) transparent;
+}
+.dock-stage :focus-visible {
+  outline: 2px solid var(--face-focus);
+  outline-offset: 2px;
+}
+html:not([data-keys]) .dock-stage :focus-visible {
+  outline-color: transparent;
+}
+/* No margin either: a page's rules for its sections (style.css) would push the words off their glass. */
+.dock-stage [data-piece] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  pointer-events: none;
+}
+.dock-piece {
+  overflow: clip;
+}
+.dock-stage [data-hit] {
+  pointer-events: auto;
+}
+/* Without WebGL: plain panels in the same places. */
+.dock-stage[data-plain] .dock-piece,
+.dock-stage[data-plain] .dock-drop {
+  background: var(--face-surface);
+  box-shadow: 0 0 0 1px var(--face-boundary), 0 6px 14px rgb(0 0 0 / 0.2);
+}
+
+/* ------------------------------------------------------------------ faces */
+.dock-face {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transform-origin: 50% 94%;
+}
+.dock-drop,
+.dock-stand,
+.dock-pick {
+  touch-action: none;
+}
+.dock-stage[data-dragging],
+.dock-stage[data-dragging] * {
+  cursor: grabbing;
+}
+.dock-drop {
+  border-radius: 50%;
+}
+.dock-stand,
+.dock-pick,
+.dock-more,
+.dock-switch {
+  position: absolute;
+}
+.dock-stand {
+  border-radius: 28px;
+}
+.dock-pick,
+.dock-more {
+  width: 58px;
+  height: 58px;
+  border-radius: 20px;
+}
+.dock-stage .dock-more {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1px;
+  font: 650 13px/1 var(--face-display);
+}
+.dock-switch {
+  width: 32px;
+  height: 44px;
+  border-radius: 12px;
+}
+.dock-badge {
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  z-index: 3;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--face-solid);
+  color: var(--face-inverse);
+  font: 700 12px/20px var(--face-display);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.dock-badge[data-tone="needs"] {
+  background: #b3214f;
+  color: #ffffff;
+}
+.dock-stand .dock-badge {
+  right: 2px;
+  top: 8px;
+}
+
+/* ------------------------------------------------------------------ controls */
+.dock-stage .dock-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  font: 640 15px/20px var(--face-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.dock-stage .dock-action:hover,
+.dock-stage .dock-round:hover:not(.solid, .end) {
+  background: color-mix(in srgb, var(--face-ink) 8%, transparent);
+}
+.dock-action:active,
+.dock-round:active {
+  transform: scale(0.95);
+}
+.dock-stage .dock-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  transition: background 0.14s, transform 0.18s cubic-bezier(0.2, 0.8, 0.22, 1);
+}
+.dock-stage .dock-round.small {
+  width: 32px;
+  height: 32px;
+}
+.dock-stage .dock-round.solid,
+.dock-stage .dock-round.solid:hover {
+  background: var(--face-solid);
+  color: var(--face-inverse);
+}
+.dock-stage .dock-round.end,
+.dock-stage .dock-round.end:hover {
+  background: #b3261e;
+  color: #ffffff;
+}
+/* A call that goes on: small, on the bot it is with, and as red as the button that ends it. */
+.dock-stage .dock-mark {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #b3261e;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--face-surface);
+}
+.dock-stage .dock-mark:hover {
+  background: #98201a;
+}
+.dock-stage .dock-round[aria-pressed="true"],
+.dock-stage .dock-round[aria-expanded="true"] {
+  background: var(--face-selection);
+  color: var(--face-on-selection);
+}
+.dock-stage .dock-pill {
+  flex: none;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 16px;
+  background: var(--face-solid);
+  color: var(--face-inverse);
+  font: 620 14px/18px var(--face-display);
+}
+.dock-stage .dock-pill:hover {
+  background: color-mix(in srgb, var(--face-solid) 88%, var(--face-inverse));
+}
+
+/* The glass between the controls: it takes hold of the dock. */
+.dock-rim {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+/* ------------------------------------------------------------------ writing */
+.dock-field {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  left: 50%;
+  translate: -50%;
+  padding: 8px;
+}
+.dock-bar .dock-field,
+.dock-bar .dock-call {
+  padding: 10px;
+}
+.dock-field textarea {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  field-sizing: content;
+  max-height: 112px;
+  min-height: 40px;
+  padding: 9px 8px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: var(--face-ink);
+  font: 460 calc(16px * var(--text-scale, 1)) / 22px var(--face-display);
+  letter-spacing: -0.01em;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dock-field textarea:first-child {
+  padding-left: 14px;
+}
+.dock-field textarea::placeholder {
+  color: var(--face-muted);
+  opacity: 1;
+}
+.dock-stage .dock-field textarea:focus-visible {
+  outline: 0;
+}
+/* The ring follows the glass the field lies in, so it is never a clipped box. */
+.dock-piece:has(textarea:focus-visible) {
+  box-shadow: inset 0 0 0 1.5px var(--face-boundary);
+}
+/* Along the top and bottom the roster's field is a well in the bar's own glass. */
+.dock-well {
+  background: color-mix(in srgb, var(--face-surface) 82%, transparent);
+}
+.dock-swap {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 0.16s, transform 0.3s cubic-bezier(0.2, 0.8, 0.22, 1);
+}
+.dock-swap > * {
+  pointer-events: none;
+}
+.dock-swap[data-on] {
+  opacity: 1;
+  transform: none;
+}
+.dock-swap[data-on] :is(button, textarea) {
+  pointer-events: auto;
+}
+
+/* ------------------------------------------------------------------ choosing a bot */
+.dock-tray {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  box-sizing: border-box;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  padding: 7px 10px;
+}
+.dock-tray[data-scrolls] {
+  align-content: flex-start;
+  overflow: hidden auto;
+}
+.dock-stage .dock-mini {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 46px;
+  border-radius: 16px;
+}
+.dock-stage .dock-mini:hover {
+  background: color-mix(in srgb, var(--face-ink) 8%, transparent);
+}
+.dock-stage .dock-mini[aria-pressed="true"] {
+  background: var(--face-selection);
+}
+.dock-mini .dock-badge {
+  right: 0;
+  top: 0;
+}
+.dock-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: 500 14px/18px var(--face-display);
+  white-space: nowrap;
+}
+.dock-tip b {
+  font-weight: 720;
+}
+
+/* ------------------------------------------------------------------ the reply */
+.dock-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--most);
+  padding: 8px 8px 12px;
+}
+.dock-card header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 12px;
+}
+.dock-card header strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 720 15px/20px var(--face-display);
+}
+.dock-card header small {
+  display: inline;
+  margin-left: 7px;
+  font: 480 13px/18px var(--face-display);
+  color: var(--face-ink-2, color-mix(in srgb, var(--face-ink) 76%, transparent));
+}
+.dock-said {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 12px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dock-said:empty {
+  display: none;
+}
+.dock-mine {
+  align-self: flex-end;
+  max-width: 82%;
+  margin: 0;
+  padding: 8px 14px 9px;
+  border-radius: 20px 20px 6px 20px;
+  background: var(--face-bubble);
+  color: var(--face-on-bubble);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dock-theirs {
+  overflow-wrap: anywhere;
+}
+.dock-theirs .md > :first-child {
+  margin-top: 0;
+}
+.dock-theirs .md > :last-child {
+  margin-bottom: 0;
+}
+.dock-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 12px 2px;
+}
+.dock-note span {
+  flex: 1;
+}
+.dock-stage [data-error] {
+  color: var(--danger);
+}
+.dock-card .ai-off {
+  margin: 6px 12px 2px;
+}
+.dock-dots {
+  display: flex;
+  gap: 5px;
+  margin: 0;
+  padding: 8px 0;
+}
+.dock-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--face-muted);
+  animation: dock-dot 1.05s infinite ease-in-out;
+}
+.dock-dots i:nth-child(2) {
+  animation-delay: 0.14s;
+}
+.dock-dots i:nth-child(3) {
+  animation-delay: 0.28s;
+}
+@keyframes dock-dot {
+  0%,
+  55%,
+  100% {
+    transform: none;
+    opacity: 0.5;
+  }
+  25% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ a call */
+.dock-call {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  left: 50%;
+  translate: -50%;
+  height: 100%;
+  padding: 8px 12px 8px 18px;
+}
+.dock-lines {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  padding-left: 6px;
+}
+.dock-lines strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 680 15px/20px var(--face-display);
+}
+.dock-lines small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--face-ink);
+  font-size: calc(14px * var(--text-scale, 1));
+  line-height: 18px;
+}
+.dock-bar .dock-lines small,
+.dock-well ~ [data-piece="call"] .dock-lines small {
+  -webkit-line-clamp: 1;
+}
+.dock-lines small:empty {
+  display: none;
+}
+
+.dock-empty {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), 0 6px 14px rgb(0 0 0 / 0.2);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-stage *,
+  .dock-dots i {
+    animation: none;
+    transition: none;
+  }
+}

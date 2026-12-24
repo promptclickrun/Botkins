@@ -11,6 +11,7 @@
 import {
   app,
   autoUpdater,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   desktopCapturer,
@@ -57,6 +58,8 @@ import { createLinks, spaceUrlFrom, teamUrlFrom } from "./links.mjs";
 import { createWindows } from "./windows.mjs";
 import { appCache, createOwnCalls } from "./own-calls.mjs";
 import { appProtocol, frameIdOf, isViewAddress, permissionHandlers, requestFilter, viewIdOf } from "./protocol.mjs";
+import { checkDockCall, savedDock } from "../dock.mjs";
+import { createDock } from "../dock-window.mjs";
 import { allowed, callNamesOf, decodeBytes, encodeBytes, routeOf, senderOf } from "./routes.mjs";
 import { createKeys, createServices } from "./services.mjs";
 import { ShellState } from "./state.mjs";
@@ -86,13 +89,15 @@ const startup = loginItem(app.isPackaged && !own ? { electron: app } : { home: j
 
 const flags = { quitting: false, updateQuit: false, ready: false };
 /** What `shell.facts` last said: what the shell needs to know for its own part. */
-let facts = { version: "", appearance: null, background: null, quickChat: null, holdDictate: null, busy: false, selection: 0 };
+let facts = { version: "", appearance: null, background: null, quickChat: null, holdDictate: null, dock: null, busy: false, selection: 0 };
 const state = new ShellState();
 let hostProcess = null;
 let windows = null;
 let quickChatManager = null;
 let holdDictateManager = null;
 let appWindows = null;
+/** The dock over other apps (desktop/dock-window.mjs). */
+let dock = null;
 const appliedShortcuts = { quickChat: undefined, holdDictate: undefined };
 
 const livePeer = () => {
@@ -154,6 +159,17 @@ function takeFacts(value) {
   if (!flags.ready) return;
   syncShortcuts();
   windows.syncTray();
+  syncDock();
+}
+let dockSaid = "";
+/** Makes the dock and the tray's menu agree with the setting, whoever changed it: this window, a phone or the command line. */
+function syncDock() {
+  const now = JSON.stringify(facts.dock ?? null);
+  if (!dock || now === dockSaid) return;
+  dockSaid = now;
+  dock.sync({ glide: true });
+  windows.noteSeen();
+  windows.syncTrayMenu();
 }
 function syncShortcuts() {
   try {
@@ -240,6 +256,10 @@ else {
     });
 
     windows = createWindows({
+      endVoice: (id) => {
+        windows.noteSeen();
+        return callHost("endLiveVoice", [id]);
+      },
       electron: { BrowserWindow, Tray, Menu, nativeImage, nativeTheme, screen },
       name: APP_NAME,
       html,
@@ -273,6 +293,27 @@ else {
         broadcast.hold();
       },
     });
+    dock = createDock({
+      electron: { BrowserWindow, BaseWindow, screen },
+      name: APP_NAME,
+      html,
+      preload: here("preload.cjs"),
+      forced: env("DOCK") === "on",
+      setting: () => savedDock(facts.dock),
+      calling: () => !!windows.voicePage.page() && windows.voicePage.page() === dock?.window()?.webContents,
+      save: (patch) => callHost("setPreferences", [{ dock: patch }]),
+      ready: () => flags.ready,
+      ending: () => flags.quitting || flags.updateQuit,
+      snapshot: () => state.whole(),
+      onLive: () => {
+        windows.noteSeen();
+        void whole().catch(() => {});
+      },
+      openMain: ({ chat, settings }) => windows.show({ chat, settings }),
+      reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
+      log: (line) => console.error(line),
+    });
+    windows.setDock(dock);
     appWindows = new AppWindows(apps, {
       onAnswer: (appInfo, text) => {
         const fresh = !windows.main();
@@ -358,6 +399,7 @@ else {
     });
 
     const own = createOwnCalls({
+      dock: () => dock,
       host: () => host,
       callHost,
       facts: () => facts,
@@ -428,7 +470,11 @@ else {
       if (!contents) return false;
       const address = String(url ?? "");
       const { main, dictation } = windows.windows();
-      return (!!main && contents === main.webContents && address === windows.urls.main) || (!!dictation && contents === dictation.webContents && address === windows.urls.dictation);
+      return (
+        (!!main && contents === main.webContents && address === windows.urls.main) ||
+        (!!dictation && contents === dictation.webContents && address === windows.urls.dictation) ||
+        (contents === dock?.window()?.webContents && address === windows.urls.dock)
+      );
     };
     const permissions = permissionHandlers({ ownAudioPage });
     session.defaultSession.setPermissionRequestHandler(permissions.request);
@@ -440,10 +486,21 @@ else {
         const from = senderOf(event, windows.windows(), windows.urls);
         const verdict = allowed(from, name);
         if (!verdict.ok) throw new Error(verdict.message);
-        const route = routeOf(name);
-        if (route === "shell") return own.calls[name](...args);
-        if (route === "first") return own.first[name](args, () => callHost(name, args, from));
-        return callHost(name, args, from);
+        if (from === "dock") checkDockCall(name, args);
+        try {
+          return await windows.voicePage.run(event.sender, name, args, async () => {
+            const route = routeOf(name);
+            if (route === "shell") return own.calls[name](...args);
+            // To the host the dock is another small window of this app, like Quick Chat.
+            const as = from === "dock" ? "quick" : from;
+            if (route === "first") return own.first[name](args, () => callHost(name, args, as));
+            return callHost(name, args, as);
+          });
+        } finally {
+          // A dock that stayed in sight for its call may go out of an app's way now.
+          if (name === "endLiveVoice") dock?.sync();
+          if (/LiveVoice$/.test(name) || name === "dockFit") windows.noteSeen();
+        }
       });
     }
     ipcMain.on("frame-gesture", windows.pages.frameGesture);
@@ -499,6 +556,7 @@ else {
           }
           // The managed desktop and login items start quietly. A request that arrived during startup opens the window.
           if (links.hasRecipe || !startedHidden()) windows.openMain();
+          syncDock();
           windowReady.resolve();
           // How long from the process starting to the workspace being ready.
           tellHost("shell.measured", { name: "perf.launch", fields: { ms: Math.max(0, Math.min(Math.round(process.uptime() * 1000), 86_400_000)) } });
@@ -526,13 +584,15 @@ else {
 
     app.on("will-quit", () => cleanup());
     app.on("window-all-closed", () => {
-      if (!flags.updateQuit) app.quit();
+      // After a start with no window, turning the dock off closes the last one there was. The tray icon stays.
+      if (!flags.updateQuit && !(facts.background && windows.keepInBackground())) app.quit();
     });
     app.on("before-quit", (event) => {
       if (flags.quitting) return;
       if (!windows.allowPdfDiscard()) return event.preventDefault();
       flags.quitting = true;
       cleanup();
+      dock?.dispose();
       windows.destroyAll();
       appWindows?.closeAll();
       event.preventDefault();

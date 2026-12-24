@@ -7,6 +7,11 @@ const leaves = (command, path) => [path, ...Object.entries(command.commands ?? {
 const built = Object.entries(COMMANDS).filter(([name]) => name !== "pi");
 const all = built.flatMap(([name, command]) => leaves(command, [name])).filter((path) => path.join(" ") !== "preferences harnesses");
 const KEYS = "[^\\n]*\\n +takes: [^\\n]*\\n";
+const DOCK = [
+  ["dock.enabled", "on | off", "Show the dock over other apps (the desktop app on a Mac or Windows)"],
+  ["dock.style", "droplet | composer | roster", "The dock's shape: one drop of glass, your primary bot on a message box, or every bot"],
+  ["dock.place", "top | left | right | bottom-left | bottom-right", "Where the dock sits; choosing one moves it to the middle of that edge"],
+].map(([key, takes, about]) => "  " + key.padEnd(34) + about + "\n" + " ".repeat(36) + "takes: " + takes + "\n").join("");
 /** What the JavaScript command line says, and what this one says there. */
 const WORDS = [
   ["Checks Node.js, the data folder", "Checks the data folder"],
@@ -28,6 +33,8 @@ const WORDS = [
   ["OpenCode, an agent that speaks ACP, or an endpoint", "OpenCode, or an endpoint"],
   [" [--exposure <direct|deferred|codemode>]", ""],
   [" [--exposure <tool=direct|deferred|codemode|default>]…", ""],
+  // The dock came after that host was frozen.
+  [/(?=  sidebar\.order  )/, DOCK],
   [" --exposure tool=deferred overrides Pi's MCP exposure for this bot (use tool=default to inherit the server default).", ""],
 ];
 const words = (text) => WORDS.reduce((said, [js, here]) => (typeof js === "string" ? said.split(js).join(here) : said.replace(js, here)), text);

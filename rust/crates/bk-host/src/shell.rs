@@ -481,7 +481,8 @@ impl Host for Desktop {
     }
 
     fn window_send(&self, channel: &str, value: Value) -> bool {
-        self.0.seen().open && self.0.tell(shell::TELL, json!({"channel": channel, "value": value}))
+        let seen = self.0.seen();
+        (seen.open || (seen.voice && channel == "live-voice")) && self.0.tell(shell::TELL, json!({"channel": channel, "value": value}))
     }
 
     fn open_chat(&self, chat: &str, request: Option<&str>) {

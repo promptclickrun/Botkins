@@ -45,7 +45,6 @@ const { Markdown } = phoneModule("../src/ui/Markdown", {
   "./theme": { useTheme: () => ({ colors, type }), radius: { md: 14 }, space: { xs: 4, sm: 8, md: 12 } },
   "./LinkHold": { LinkHold: createContext(null), MessageLink: createContext(openLink), openLink, linkPress: (_hold: unknown, _url: string, open: () => void) => ({ onPress: open }) },
 });
-const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
 const lines = (text: string) => text.split("\n").length;
 /** The text a tree shows, in order. */
 function shown(node: unknown): string {
@@ -121,43 +120,53 @@ test("a finished message's Markdown is parsed once across unmount and remount, b
   assert.ok(markdownParseCacheSize().chars <= MARKDOWN_PARSE_LIMIT.chars);
 });
 
-test("a 300-line code block is drawn plain first, colored only as far as it shows, and whole once it is opened", async () => {
+test("a 300-line code block is drawn plain first, colored only as far as it shows, and whole once it is opened", async (t) => {
+  // Async act can yield to highlightLater's zero-delay timer. Hold it until we inspect each frame.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flushHighlight = () => act(async () => t.mock.timers.tick(0));
   const code = Array.from({ length: 300 }, (_, i) => "const value" + i + " = " + i + ";").join("\n");
   const text = "Here it is:\n\n```ts\n" + code + "\n```\n";
+  // Each line has one keyword. Count what the row painted, not just what the highlighter received.
+  const coloredLines = (renderer: ReactTestRenderer) => renderer.root.findAll((node) =>
+    node.type === ("Text" as never) && node.props.style?.color === "accent" && shown(node) === "const"
+  ).length;
   colored.length = 0;
   // Mounted in one go, as a row scrolling into view is: its render, commit and effects, and no later turn.
   let renderer!: ReactTestRenderer;
   act(() => { renderer = create(el(Markdown, { text, cacheKey: "c1:m9" })); });
   const screen = { root: renderer, unmount: () => act(async () => renderer.unmount()) };
   assert.equal(colored.length, 0, "nothing is colored while the row is first drawn");
+  assert.equal(coloredLines(screen.root), 0, "the preview starts plain");
   const first = shown(screen.root.toJSON());
   assert.ok(first.includes("const value29 = 29;") && !first.includes("const value30 = 30;"), "the first 30 lines show, as plain text");
-  await settle();
+  await flushHighlight();
   assert.equal(colored.length, 1, "colored once, after the row was drawn");
   assert.ok(lines(colored[0]) <= 30, "only the lines that show: " + lines(colored[0]));
-  assert.ok(screen.root.root.findAll((node) => node.type === ("Text" as never) && node.props.style?.color === "accent").length > 0, "the shown lines are colored now");
+  assert.equal(coloredLines(screen.root), 30, "the shown lines are colored now");
   assert.ok(!shown(screen.root.toJSON()).includes("const value30 = 30;"));
 
   // Opening it shows every line at once, plain past what was colored, and then colors the whole block.
   const open = screen.root.root.find((node) => node.type === ("Tap" as never) && node.props.accessibilityLabel === "Show all 300 lines");
   await act(async () => open.props.onPress());
-  assert.ok(shown(screen.root.toJSON()).includes("const value299 = 299;"), "every line is there on the press frame");
+  assert.ok(shown(screen.root.toJSON()).includes(code), "every line is there on the press frame");
   assert.equal(colored.length, 1, "and the press did not wait for the coloring");
-  await settle();
+  assert.equal(coloredLines(screen.root), 30, "only the preview is colored on the press frame");
+  await flushHighlight();
   assert.equal(colored.length, 2);
   assert.equal(lines(colored[1]), 300);
+  assert.equal(coloredLines(screen.root), 300, "the whole block is colored after the deferred work");
   await screen.unmount();
 
   // The row comes back: what was colored is kept, so it is colored at once and nothing is asked again.
   const back = await mount(el(Markdown, { text, cacheKey: "c1:m9" }));
-  assert.ok(back.root.root.findAll((node) => node.type === ("Text" as never) && node.props.style?.color === "accent").length > 0, "colored on its first frame");
-  await settle();
+  assert.equal(coloredLines(back.root), 30, "colored on its first frame");
+  await flushHighlight();
   assert.equal(colored.length, 2, "nothing was colored again");
   await back.unmount();
 
   // A block still streaming (its fence open) is never colored.
   const open2 = await mount(el(Markdown, { text: "```ts\nconst a = 1;\nconst b", streaming: true }));
-  await settle();
+  await flushHighlight();
   assert.equal(colored.length, 2);
   await open2.unmount();
 });
