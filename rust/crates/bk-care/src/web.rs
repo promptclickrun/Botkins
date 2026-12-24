@@ -1,9 +1,13 @@
 //! The network, as the care of the host needs it: one request, one answer. Tests give their own
 //! (a listener on this computer); the real one is [`Net`].
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::OnceLock, time::Duration};
 
 use bk_core::BoxFuture;
+use rustls::{
+    CertificateError, RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 
 /// A request. Redirects are followed only when `follow` says so; otherwise the answer is the
 /// redirect itself, as `fetch(url, { redirect: "manual" })` gives it.
@@ -43,7 +47,8 @@ impl WebResponse {
 }
 
 /// Why nothing came: what JavaScript's `error.cause?.code ?? error.name` would say ("ECONNREFUSED",
-/// "TimeoutError"). It is for a person to read in a sentence, and for nothing else.
+/// "TimeoutError"), or in words what is wrong with a certificate. It is for a person to read in a
+/// sentence, and for nothing else.
 pub type WebFailure = String;
 
 /// Sends requests.
@@ -60,7 +65,7 @@ const MOST_REDIRECTS: usize = 20;
 
 impl Net {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("Botkins").build().unwrap_or_default();
+        let client = trusting(reqwest::Client::builder()).redirect(reqwest::redirect::Policy::none()).user_agent("Botkins").build().unwrap_or_default();
         Self { client }
     }
 }
@@ -71,9 +76,61 @@ impl Default for Net {
     }
 }
 
+/// The certificates this computer was told to trust: those of its own store (or of `SSL_CERT_FILE` and
+/// `SSL_CERT_DIR`, as its tools are told) and those of the file `NODE_EXTRA_CA_CERTS` names. Read once.
+fn told() -> &'static [reqwest::Certificate] {
+    static TOLD: OnceLock<Vec<reqwest::Certificate>> = OnceLock::new();
+    TOLD.get_or_init(|| {
+        let mut found = rustls_native_certs::load_native_certs().certs;
+        if let Some(file) = std::env::var_os("NODE_EXTRA_CA_CERTS").filter(|file| !file.is_empty()) {
+            match CertificateDer::pem_file_iter(&file) {
+                Ok(certificates) => found.extend(certificates.filter_map(Result::ok)),
+                Err(error) => tracing::warn!("NODE_EXTRA_CA_CERTS can't be read: {error}"),
+            }
+        }
+        // Stores hold some that can't be used, and one of those would fail the whole client.
+        found
+            .into_iter()
+            .filter(|certificate| RootCertStore::empty().add(certificate.clone()).is_ok())
+            .filter_map(|certificate| reqwest::Certificate::from_der(&certificate).ok())
+            .collect()
+    })
+}
+
+/// A client that trusts those besides the certificates built in. A company's proxy that opens TLS signs with
+/// one of its own, and nothing gets through it otherwise. Every certificate is still checked.
+pub fn trusting(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    told().iter().fold(builder, |builder, certificate| builder.add_root_certificate(certificate.clone()))
+}
+
+/// What is wrong with a certificate, however deep the layers put it. An I/O error hands out what it wraps only here.
+fn certificate<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a CertificateError> {
+    if let Some(rustls::Error::InvalidCertificate(why)) = error.downcast_ref::<rustls::Error>() {
+        return Some(why);
+    }
+    match error.downcast_ref::<std::io::Error>() {
+        Some(io) => io.get_ref().and_then(|inner| certificate(inner)),
+        None => error.source().and_then(certificate),
+    }
+}
+
+/// Why a certificate was refused, when that is why nothing came: in words, since a code sends nobody to the right place.
+pub fn certificate_failure(error: &reqwest::Error) -> Option<&'static str> {
+    Some(match certificate(error)? {
+        CertificateError::Expired | CertificateError::ExpiredContext { .. } => "its certificate has expired",
+        CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => "its certificate isn't valid yet; check this computer's clock",
+        CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => "its certificate is for another address",
+        CertificateError::Revoked => "its certificate has been withdrawn",
+        _ => "its certificate isn't trusted on this computer",
+    })
+}
+
 fn failure(error: &reqwest::Error) -> WebFailure {
     if error.is_timeout() {
         return "TimeoutError".into();
+    }
+    if let Some(why) = certificate_failure(error) {
+        return why.into();
     }
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(next) = source {
