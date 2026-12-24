@@ -1,0 +1,546 @@
+{
+ "counts": {
+  "bots": 4,
+  "chats": 3,
+  "messages": 27,
+  "routines": 3,
+  "runs": 3,
+  "runSteps": 3,
+  "tasks": 0,
+  "notes": 1,
+  "projects": 2,
+  "spaces": 3,
+  "panels": 1,
+  "workflows": 1,
+  "workflowRuns": 2,
+  "kvKeys": 3
+ },
+ "rows": {
+  "kv": [
+   [
+    "__schema_version",
+    "2"
+   ],
+   [
+    "settings",
+    "{\"model\":{\"model\":\"auto\"},\"approval\":\"ask\",\"ratio\":0.5,\"big\":1e+21,\"small\":1e-7,\"nested\":{\"list\":[1,2.5,null,\"x\"],\"empty\":{}},\"realtimeComputerUse\":false,\"computerUseModel\":{\"model\":\"gpt-6\",\"provider\":\"codex\"},\"avatarModel\":{\"model\":\"auto\"}}"
+   ],
+   [
+    "sections",
+    "[{\"id\":\"s1\",\"name\":\"Work\"}]"
+   ],
+   [
+    "pendingMessages",
+    "{\"chat-1\":[{\"text\":\"next\",\"mentions\":[{\"kind\":\"wiki\",\"id\":\"w\"}]}],\"group\":[]}"
+   ],
+   [
+    "__empty_tasks",
+    "1"
+   ]
+  ],
+  "bots": [
+   [
+    "bot-1",
+    0,
+    "Milo",
+    "{\"id\":\"bot-1\",\"name\":\"Milo\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\",\"look\":{\"head\":\"biggie\"},\"learnedSkills\":[\"a\"],\"access\":{\"all\":false,\"projects\":[\"p1\"]}}"
+   ],
+   [
+    "bot-2",
+    1,
+    "Ada",
+    "{\"id\":\"bot-2\",\"name\":\"Ada\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\",\"access\":{\"all\":false,\"projects\":[]}}"
+   ],
+   [
+    "bot-1#2",
+    2,
+    "Twin",
+    "{\"id\":\"bot-1\",\"name\":\"Twin\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\"}"
+   ],
+   [
+    "bot-3",
+    3,
+    "No id",
+    "{\"name\":\"No id\"}"
+   ]
+  ],
+  "chats": [
+   [
+    "chat-2",
+    0,
+    "bot-2",
+    1797885719000,
+    0,
+    "{\"id\":\"chat-2\",\"botId\":\"bot-2\",\"title\":\"New chat\",\"time\":1797885719000,\"createdAt\":1797885715000,\"established\":false}"
+   ],
+   [
+    "chat-1",
+    1,
+    "bot-1",
+    1797885718000,
+    0,
+    "{\"id\":\"chat-1\",\"botId\":\"bot-1\",\"main\":true,\"title\":\"Main chat\",\"time\":1797885718000,\"archived\":false,\"model\":null,\"planning\":{\"on\":true},\"approvals\":[\"k1\"]}"
+   ],
+   [
+    "group",
+    2,
+    null,
+    5,
+    1,
+    "{\"id\":\"group\",\"botIds\":[\"bot-1\",\"bot-2\"],\"title\":\"Group\",\"time\":5,\"group\":true,\"archived\":true}"
+   ]
+  ],
+  "messages": [
+   [
+    "chat-1",
+    0,
+    "run-1",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"Hello Wörld 👩‍👩‍👧   \\u0007 \\\"quoted\\\" \\\\ud800\",\"time\":1797885715193,\"runId\":\"run-1\",\"clientMessageId\":\"c1\",\"mentions\":[{\"kind\":\"file\",\"id\":\"f\"},{\"kind\":\"label\",\"id\":\"1\",\"label\":\"Old\"}]}"
+   ],
+   [
+    "chat-1",
+    1,
+    "run-1",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"cut off \\ud83d\",\"time\":1797885715193,\"runId\":\"run-1\",\"interim\":true}"
+   ],
+   [
+    "chat-1",
+    2,
+    "run-1",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"Done.\",\"time\":1797885715193,\"runId\":\"run-1\",\"botId\":\"bot-1\",\"reactions\":{\"👍\":[\"owner\"]}}"
+   ],
+   [
+    "chat-1",
+    3,
+    null,
+    "command",
+    1797885716000,
+    "{\"role\":\"command\",\"plain\":true,\"time\":1797885716000,\"text\":\"Context cleared.\"}"
+   ],
+   [
+    "chat-1",
+    4,
+    null,
+    "assistant",
+    1797885716001.5,
+    "{\"role\":\"assistant\",\"projectCard\":{\"id\":\"p1\"},\"time\":1797885716001.5,\"text\":\"\"}"
+   ],
+   [
+    "chat-1",
+    5,
+    null,
+    "user",
+    null,
+    "{\"role\":\"user\"}"
+   ],
+   [
+    "chat-1",
+    6,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 0\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    7,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 1\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    8,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 2\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    9,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 3\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    10,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 4\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    11,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 5\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    12,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 6\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    13,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 7\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    14,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 8\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    15,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 9\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    16,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 10\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    17,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 11\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    18,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 12\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    19,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 13\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    20,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 14\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    21,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 15\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    22,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 16\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    23,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 17\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    24,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"message number 18\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-1",
+    25,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"message number 19\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "group",
+    0,
+    null,
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"hi all\",\"time\":1797885715193}"
+   ]
+  ],
+  "routines": [
+   [
+    "r1",
+    "chat-2",
+    0,
+    "Daily",
+    1,
+    1797900000000,
+    "{\"id\":\"r1\",\"name\":\"Daily\",\"enabled\":true,\"nextAt\":1797900000000,\"prompt\":\"Go\"}"
+   ],
+   [
+    "sched-1",
+    "chat-2",
+    1,
+    "No id",
+    0,
+    null,
+    "{\"name\":\"No id\",\"enabled\":false}"
+   ],
+   [
+    "r1#2",
+    "chat-2",
+    2,
+    "Same id",
+    1,
+    null,
+    "{\"id\":\"r1\",\"name\":\"Same id\"}"
+   ]
+  ],
+  "runs": [
+   [
+    "run-2",
+    0,
+    "chat-1",
+    "Stopped",
+    1797885717000,
+    null,
+    "{\"id\":\"run-2\",\"chatId\":\"chat-1\",\"title\":\"message number\",\"time\":1797885717000,\"status\":\"Stopped\",\"detail\":\"\"}"
+   ],
+   [
+    "run-1",
+    1,
+    "chat-1",
+    "Completed",
+    1797885715193,
+    1797885716000,
+    "{\"id\":\"run-1\",\"chatId\":\"chat-1\",\"title\":\"Hello\",\"time\":1797885715193,\"status\":\"Completed\",\"finished\":1797885716000,\"firstTokenMs\":812.5,\"usage\":{\"input\":10,\"output\":2,\"cost\":0.0123},\"model\":{\"model\":\"gpt-6\"}}"
+   ],
+   [
+    "run-2#2",
+    2,
+    "group",
+    "Completed",
+    null,
+    null,
+    "{\"chatId\":\"group\",\"status\":\"Completed\"}"
+   ]
+  ],
+  "run_steps": [
+   [
+    "run-1",
+    "step-a",
+    0,
+    "shell",
+    "Done",
+    1,
+    2,
+    "{\"command\":\"ls\"}",
+    "a\nb",
+    "{\"id\":\"step-a\",\"name\":\"shell\",\"label\":\"ls\",\"status\":\"Done\",\"started\":1,\"finished\":2,\"source\":\"x\"}"
+   ],
+   [
+    "run-1",
+    "step-b",
+    1,
+    "agent",
+    "Failed",
+    3,
+    null,
+    "long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output long output ",
+    "cut off �",
+    "{\"id\":\"step-b\",\"name\":\"agent\",\"label\":\"Helper\",\"status\":\"Failed\",\"started\":3,\"progress\":\"half\"}"
+   ],
+   [
+    "run-1",
+    "step-a#2",
+    2,
+    "read",
+    "Done",
+    4,
+    null,
+    null,
+    null,
+    "{\"id\":\"step-a\",\"name\":\"read\",\"label\":\"again\",\"status\":\"Done\",\"started\":4}"
+   ]
+  ],
+  "tasks": [],
+  "notes": [
+   [
+    "n1",
+    0,
+    null,
+    null,
+    "bot-1",
+    "fact",
+    3,
+    "{\"id\":\"n1\",\"botId\":\"bot-1\",\"kind\":\"fact\",\"at\":3,\"text\":\"x\"}"
+   ]
+  ],
+  "projects": [
+   [
+    "p1",
+    0,
+    "Site",
+    5,
+    "{\"id\":\"p1\",\"name\":\"Site\",\"createdAt\":5,\"folders\":[\"/tmp\"]}"
+   ],
+   [
+    "p2",
+    1,
+    "Plain",
+    null,
+    "{\"id\":\"p2\",\"name\":\"Plain\"}"
+   ]
+  ],
+  "spaces": [
+   [
+    "today",
+    0,
+    "Today",
+    1,
+    null,
+    "{\"id\":\"today\",\"name\":\"Today\",\"builtin\":\"today\"}"
+   ],
+   [
+    "mine",
+    1,
+    "Mine",
+    0,
+    null,
+    "{\"id\":\"mine\",\"name\":\"Mine\"}"
+   ],
+   [
+    "space-2",
+    2,
+    null,
+    0,
+    null,
+    "null"
+   ]
+  ],
+  "panels": [
+   [
+    "panel",
+    0,
+    "mine",
+    "bot-1",
+    "chat-1",
+    7,
+    "{\"id\":\"panel\",\"spaceId\":\"mine\",\"botId\":\"bot-1\",\"chatId\":\"chat-1\",\"updatedAt\":7}"
+   ]
+  ],
+  "workflows": [
+   [
+    "wf",
+    0,
+    "Flow",
+    0,
+    9,
+    "{\"id\":\"wf\",\"name\":\"Flow\",\"enabled\":false,\"createdAt\":9}"
+   ]
+  ],
+  "workflow_runs": [
+   [
+    "wr2",
+    0,
+    "wf",
+    "Done",
+    11,
+    "{\"id\":\"wr2\",\"workflowId\":\"wf\",\"status\":\"Done\",\"startedAt\":11}"
+   ],
+   [
+    "wr1",
+    1,
+    "wf",
+    "Failed",
+    10,
+    "{\"id\":\"wr1\",\"workflowId\":\"wf\",\"status\":\"Failed\",\"startedAt\":10}"
+   ]
+  ],
+  "bot_tool_policy": [
+   [
+    "bot-1",
+    "family",
+    "shell",
+    "off"
+   ],
+   [
+    "bot-1",
+    "tool",
+    "ls",
+    "deferred"
+   ]
+  ],
+  "scope_tool_policy": [
+   [
+    "routine",
+    "r1",
+    "composio:gmail",
+    "write",
+    0
+   ],
+   [
+    "routine",
+    "r1",
+    "mac_mail",
+    "read",
+    5
+   ]
+  ],
+  "tool_usage": [
+   [
+    "bot-1",
+    "cat",
+    9,
+    4
+   ],
+   [
+    "bot-1",
+    "ls",
+    3,
+    12
+   ]
+  ]
+ }
+}

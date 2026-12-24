@@ -3,8 +3,8 @@
  * one goes on at a time. A page hears what its call says, and only the page that asked for a WebRTC
  * connection may make one, and only while it needs it.
  *
- * Nothing of Electron or a host is imported: desktop/main.mjs and the Rust host's shell both pass each
- * voice call of a page through `run` and use the rest from their window.
+ * Nothing of Electron or a host is imported. The shell passes each voice call of a page through `run`
+ * and uses the rest from its windows (desktop/shell/windows.mjs).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 

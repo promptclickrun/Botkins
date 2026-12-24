@@ -1,0 +1,27 @@
+{
+ "start": 1797000000000,
+ "steps": [
+  {"name": "nothing on the board", "now": 1797000000000, "pass": "feed-taste", "trigger": "daily", "force": true},
+  {"name": "ideas retire, a taste is written", "now": 1797004000000, "pass": "ideas-retire", "trigger": "daily", "force": true,
+   "board": [
+    {"id": "b1", "botId": "pip", "kind": "idea", "status": "open", "title": "Garden irrigation timer review", "category": "Home", "rating": "up", "createdAt": 1796000000000, "expiresAt": 1796900000000},
+    {"id": "b2", "botId": "pip", "kind": "idea", "status": "open", "title": "Weekend hiking trail ideas", "category": "Outdoors", "rating": "up", "createdAt": 1796100000000, "updatedAt": 1796200000000, "linkedEventAt": 1796950000000},
+    {"id": "b3", "botId": "pip", "kind": "idea", "status": "open", "title": "Cryptocurrency market noise digest", "category": "Finance", "rating": "down", "reason": "Too frequent", "createdAt": 1796300000000},
+    {"id": "b4", "botId": "pip", "kind": "idea", "status": "open", "title": "Cryptocurrency exchange news roundup", "category": "Finance", "rating": "down", "reason": "Already knew", "createdAt": 1796400000000, "autoRetirePaused": true},
+    {"id": "b5", "botId": "pip", "kind": "idea", "status": "open", "title": "Hiking gear checklist for spring", "category": "Outdoors", "rating": "up", "createdAt": 1796500000000, "answer": "yes"},
+    {"id": "b6", "botId": "pip", "kind": "idea", "status": "open", "title": "Someone else's idea", "category": "Misc", "rating": "up", "createdAt": 1796500000000, "expiresAt": 1796600000000, "botId": "scout"},
+    {"id": "b7", "botId": "pip", "kind": "idea", "status": "open", "title": "Open future idea", "createdAt": 1796700000000, "expiresAt": 1799000000000}
+   ],
+   "chats": [{"id": "chat-a", "messages": [
+     {"role": "user", "text": "Tell me more about b5 please.", "time": 1796990000000, "runId": "r1"},
+     {"role": "user", "text": "What about this one?", "mentions": [{"kind": "board", "id": "b1"}], "time": 1796991000000, "runId": "r2"}
+   ]}]},
+  {"name": "the taste of the owner", "now": 1797005000000, "pass": "feed-taste", "trigger": "daily", "force": true},
+  {"name": "same again", "now": 1797006000000, "pass": "feed-taste", "trigger": "daily", "force": true},
+  {"name": "retire again", "now": 1797090000000, "pass": "ideas-retire", "trigger": "daily", "force": true},
+  {"name": "later taste", "now": 1797091000000, "pass": "feed-taste", "trigger": "daily", "force": true,
+   "board": [{"id": "b8", "botId": "pip", "kind": "idea", "status": "open", "title": "Hiking boots comparison", "category": "Outdoors", "rating": "up", "createdAt": 1797080000000}]},
+  {"name": "undo the retirement", "undo": 1},
+  {"name": "undo the taste", "undo": 5}
+ ]
+}

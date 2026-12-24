@@ -21,6 +21,7 @@ const GRANT: Record<string, { label: string; tone: Tone }> = {
 };
 const OUTCOME: Record<string, { label: string; tone: Tone }> = {
   allowed: { label: "Allowed", tone: "success" },
+  allowed_by_mode: { label: "Allowed by Approvals", tone: "success" },
   used: { label: "Allowed", tone: "success" },
   denied: { label: "Denied", tone: "warning" },
   cancelled: { label: "Cancelled", tone: "neutral" },

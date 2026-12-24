@@ -27,8 +27,11 @@ const chats = bots.map((bot, i) => ({ id: "main-" + bot.id, botId: bot.id, title
 // A thread of Glory's has an answer that nobody has read: her number leads there, not to her Main.
 chats.push({ id: "thread-glory", botId: "glory", title: "Cover proofs", time: now - HOUR / 2, established: false, unread: true,
   messages: [{ role: "user", text: "Send me the proofs.", time: now - HOUR }, { role: "assistant", text: "Three layouts are up.", time: now - HOUR / 2 }] });
-mkdirSync(join(dir, "data"), { recursive: true });
-writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], settings: { onboarded: true, aiSharing: "allow", dock: { enabled: true } } }));
+const seed = (dir) => {
+  mkdirSync(join(dir, "data"), { recursive: true });
+  writeFileSync(join(dir, "data", "workspace.json"), JSON.stringify({ bots, chats, runs: [], settings: { onboarded: true, aiSharing: "allow", dock: { enabled: true } } }));
+};
+seed(dir);
 
 /** Said when something doesn't happen: how the dock stood then. */
 let stands = async () => "";
@@ -354,6 +357,40 @@ try {
   const over = new Promise((resolve) => app.process().once("exit", resolve));
   await app.evaluate(({ BrowserWindow }) => void setTimeout(() => BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().endsWith("index.html")).close(), 50));
   await Promise.race([over, wait(12_000).then(() => assert.fail("the dock alone keeps the app running"))]);
+
+  // ---- Started with the computer, there is no window but the dock. Turning it off leaves the app and its tray icon.
+  const quiet = join(dir, "quiet");
+  seed(quiet);
+  app = await _electron.launch({ args: [".", "--hidden"], env: { ...env, BOTKINS_DATA_DIR: quiet } });
+  const alone = await until("the dock with no other window", () => app.windows().find((one) => one.url().includes("mode=dock")));
+  await until("it is shown", async () => (await seen())?.visible);
+  assert.equal(app.windows().some((one) => one.url().endsWith("index.html")), false);
+  await app.evaluate(({ Tray }) => {
+    const set = Tray.prototype.setContextMenu;
+    Tray.prototype.setContextMenu = function (menu) {
+      globalThis.trayMenu = menu;
+      return set.call(this, menu);
+    };
+  });
+  // The icon's menu is made again after a change to the dock.
+  await alone.evaluate(async () => {
+    await window.botkins.dockDrag("start", { x: 4, y: 4 });
+    await window.botkins.dockDrag("end");
+  });
+  const checked = (click) => app.evaluate((_, click) => {
+    const item = globalThis.trayMenu?.items.find((one) => one.label === "Show dock");
+    const was = item?.checked ?? null;
+    if (click) item.click();
+    return was;
+  }, click);
+  await until("the tray says it is on", async () => (await checked(false)) === true);
+  await checked(true);
+  await until("the tray turned it off", async () => (await seen().catch(() => null)) === null);
+  await wait(1500);
+  assert.equal(app.process().exitCode, null, "turning the dock off quit the app");
+  await until("the tray says it is off", async () => (await checked(false)) === false);
+  await checked(true);
+  await until("the tray turned it on", async () => (await seen())?.visible);
   console.log("dock smoke passed");
 } finally {
   await desk?.close();

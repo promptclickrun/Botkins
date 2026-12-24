@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
+import { canvasColor, DEFAULT_THEME, THEMES } from "./window-color.mjs";
 import { orchestrationRules } from './orchestration.mjs';
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
-import { defaultDock, dockField, savedDock } from "./dock.mjs";
 import { DEFAULT_HARNESS, EARLIER_DEFAULT_HARNESS, HARNESSES, harnessField } from "./harness/index.mjs";
 import { DEFAULT_HARNESS_ENGINE, LEGACY_HARNESS_ENGINE, normalizeHarnessEngine } from "./harness/engines.mjs";
 import { AUTO_SUMMARIZE_DEFAULT, autoSummarizeField } from "./summaries.mjs";
@@ -176,13 +175,8 @@ export function applyHarnessDefaultsMigration(settings, { now = Date.now() } = {
   return moved;
 }
 
-// The app's themes, each in light and dark, and the fonts a person can read it in
-// (desktop/themes.json, written by scripts/build-themes.mjs; the same as the phone app's). The
-// app's page reads the same file (src/themes.ts).
-export const THEMES = JSON.parse(readFileSync(new URL("./themes.json", import.meta.url), "utf8"));
+export { canvasColor, DEFAULT_THEME, THEMES };
 export const THEME_IDS = THEMES.themes.map((theme) => theme.id);
-/** What the app wears until the person picks a theme of their own: Ink. */
-export const DEFAULT_THEME = THEMES.default;
 export const FONT_IDS = THEMES.fonts.map((font) => font.id);
 export const DEFAULT_FONT = THEMES.defaultFont;
 export const TEXT_SIZES = ["small", "default", "large", "larger"];
@@ -244,13 +238,6 @@ export function appearanceField(saved) {
 
 /** How much stronger lines and quiet text are drawn: a whole number from 0 (as the theme draws them) to 100. */
 const isContrast = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
-
-/** The window's color before its page has drawn: the canvas of the theme light or dark mode wears. */
-export function canvasColor(appearance, dark) {
-  const id = (dark && appearance?.darkColorTheme) || appearance?.colorTheme;
-  const theme = THEMES.themes.find((t) => t.id === id) ?? THEMES.themes.find((t) => t.id === DEFAULT_THEME);
-  return theme[dark ? "dark" : "light"].canvas;
-}
 
 /**
  * Every place the side menu can hold, in the usual order. The menu shows the ones a person keeps on
@@ -525,8 +512,6 @@ export const defaultSettings = {
   quickChat: defaultQuickChat(),
   // Global hold-to-dictate into any focused app (macOS first, off by default, computer-local).
   holdDictate: defaultHoldDictate(),
-  // The dock over other apps, computer-local (desktop/dock.mjs). Off until the person turns it on.
-  dock: defaultDock(),
   // Model providers the person switched on or off: { [id]: { enabled } }. A provider that isn't
   // named here is on or off as it comes (desktop/providers). Changed with Workspace.setProviderEnabled.
   providers: {},
@@ -876,9 +861,6 @@ export function changeSettings(settings, patch, { ruleAuthor } = {}) {
         break;
       case "holdDictate":
         next.holdDictate = holdDictateField(value, holdDictateField(settings.holdDictate));
-        break;
-      case "dock":
-        next.dock = dockField(value, savedDock(settings.dock));
         break;
       case "proactive":
         next.proactive = proactiveField(value, settings.proactive);

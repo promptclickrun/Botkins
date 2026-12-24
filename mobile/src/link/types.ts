@@ -1027,6 +1027,8 @@ export type ChatSummary = {
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
+  /** Of a routine's own chat, which is unread only for this: a run of it was cut off. */
+  unreadFor?: "interrupted";
   /** The section the person put it in on their Chats screen ("chat-sections-v1"). Their own: nobody else sees it. */
   sectionId?: string;
   /** Automatic matches for this person (chat-section-filters-v1). */
@@ -1537,6 +1539,8 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** What a choice for today or for always covers, as a sentence. */
+  covers?: string;
   /** True on an outbound single-recipient standing approval card (email or iMessage). */
   recipientGrant?: true;
   recipient?: string;
@@ -2370,6 +2374,8 @@ export type Preferences = {
   showUpdates?: boolean;
   linkPreviews?: boolean;
   readAloud?: boolean;
+  /** Whether AI providers may receive anything from that computer. Its own window decides; missing means nobody was asked. */
+  aiSharing?: "allow" | "deny";
   /** Show routine-owned chats in the chat list (off by default; per person). */
   showRoutineChats?: boolean;
   onboarded?: boolean;
@@ -2465,6 +2471,8 @@ export type Preferences = {
   toolLoading?: "auto" | "always" | "deferred";
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
+  /** The harnesses this computer can run bots on. Only an app from before the harness choice went away reads it. */
+  harnessOptions?: string[];
   /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard. Missing on an older computer. */
   harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
@@ -3567,9 +3575,15 @@ export type AppUpdate = {
   preview?: boolean;
   /** Why no preview is offered, said quietly. */
   previewNote?: string;
-  /** Where on the computer the copy of the data made before the first preview is. */
+  /** `latest` is a preview: published, and not the latest release yet. Left out by a computer whose previews have a name of their own. */
+  latestIsPreview?: boolean;
+  /** The installed version is a preview. */
+  currentIsPreview?: boolean;
+  /** Where on the computer the last copy of the data is, made before a preview or before the release that changed the host. */
   backup?: string;
-  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  /** The copy of the data made once after the release that changed the host. Left out when there is nothing to say of it. */
+  dataCopy?: { state: "saving" | "failed"; message?: string };
+  /** The earlier release that can be gone back to, and what to know before it. */
   back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 /** Where Apple delivers for this phone. `start` is the token that can start a Live Activity (iOS 17.2 or later). */
@@ -3944,8 +3958,10 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   setAppUpdateAuto(on: boolean): AppUpdate;
   /** Preview builds, on or off; on checks right away. Refused where `preview` is absent. */
   setAppUpdatePreview(on: boolean): AppUpdate;
-  /** Installs `back.version` over an installed preview. The data is opened as it is. */
+  /** Installs `back.version` over a newer version. The data is opened as it is. */
   goBackAppUpdate(): AppUpdate;
+  /** The person doesn't need the copy that `dataCopy` says couldn't be saved: it isn't mentioned nor tried again. */
+  dismissAppUpdateCopy(): AppUpdate;
   addBot(bot: BotInput): string;
   updateBot(id: string, patch: Partial<Pick<Bot, "role" | "instructions" | "name" | "clarificationInstructions" | "summary" | "avatar">> & { voice?: BotVoice | null; bubbleColor?: string | null }): void;
   setBotFlags(id: string, flags: Partial<Pick<Bot, "pinned" | "hidden" | "sectionId" | "teamwork">>): void;

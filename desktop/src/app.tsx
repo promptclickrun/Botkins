@@ -59,6 +59,7 @@ import { ModelPickerState, pickerHost } from "./ModelPickerHost";
 import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProviders } from "./providers";
 import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
+import { errorText } from "./SettingsRows";
 import { ScreenGuard } from "./ScreenGuard";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
@@ -172,19 +173,20 @@ function App() {
       box.observe(id, chat?.loaded?.from ?? 0, chat?.messages ?? [], next.queued?.[id] ?? []);
     }
   }
+  function observeState(next: State) {
+    const hostId = next.remote?.unified ? "unified" : (next.remote?.using?.id ?? "local");
+    const scroll = completionByHost.get(hostId) ?? new CompletionScroll();
+    completionByHost.set(hostId, scroll);
+    scroll.observe(next.chats, next.runs, position.current);
+    observeQueue(next);
+  }
   function receiveSnapshot(received: State) {
-    updates.whole(received, next => {
-      const hostId = next.remote?.unified ? "unified" : (next.remote?.using?.id ?? "local");
-      const scroll = completionByHost.get(hostId) ?? new CompletionScroll();
-      completionByHost.set(hostId, scroll);
-      scroll.observe(next.chats, next.runs, position.current);
-      observeQueue(next);
-    });
+    updates.whole(received, observeState);
   }
   // Only one recovery request at a time. A newer delta may arrive before its base's RPC reply.
   const missed = useRef<HotMessage | null>(null);
   function receiveHot(hot: HotMessage) {
-    if (updates.hot(hot, observeQueue)) return;
+    if (updates.hot(hot, observeQueue, observeState)) return;
     if (missed.current) {
       if (hot.seq > missed.current.seq) missed.current = hot;
       return;
@@ -484,8 +486,7 @@ function App() {
     if (modal === "bot" && closeBotForm.current) closeBotForm.current();
     else setModal("");
   }
-  const fail = (e: unknown) =>
-    setError(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setError(errorText(e));
   useEffect(() => {
     const off = api.subscribe(receiveSnapshot);
     const offHot = api.subscribeHot?.(receiveHot);
@@ -1484,7 +1485,7 @@ function App() {
   const paletteSource: PaletteSource | null = palette
     ? {
         bots: canViewAgents ? state.bots : [],
-        chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), main: c.main, messages: c.messages })),
+        chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), main: c.main, from: c.loaded?.from, messages: c.messages })),
         projects: memberHost ? [] : state.projects?.map((p) => ({ id: p.id, name: p.name })),
         places: [
           ...(canViewAgents ? [{ id: "Bots", title: "Bots" }] : []),
@@ -1501,9 +1502,7 @@ function App() {
     : null;
   const pickFromPalette = (item: PaletteItem) => {
     if (item.kind === "thread" || item.kind === "routine" || item.kind === "message") {
-      // Messages are searched in the part of the chat this window holds; the link names its place in the whole chat.
-      const from = state.chats.find(c => c.id === item.target)?.loaded?.from ?? 0;
-      open(item.target, item.messageIndex == null ? undefined : from + item.messageIndex);
+      open(item.target, item.messageIndex);
     } else if (item.kind === "bot") {
       const b = state.bots.find((x) => x.id === item.target);
       if (b) botChat(b);
@@ -1872,7 +1871,7 @@ function App() {
       })()}
       {todoSheet && <TodoSheet state={state} close={() => setTodoSheet(false)} />}
       {paletteSource && (
-        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
+        <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} chats={state.chats} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
       <dialog
         ref={dialog}

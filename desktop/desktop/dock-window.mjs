@@ -4,8 +4,7 @@
  * the window itself and what its page may ask of it.
  *
  * Nothing of Electron is imported and nothing of a host is known. The app passes in the classes it
- * uses and a few functions, so the shell around the JavaScript host (desktop/main.mjs) and the one
- * around the Rust host (desktop/shell/windows.mjs) load this file as it is, and Node runs it with fakes.
+ * uses and a few functions (desktop/shell/main.mjs), and Node runs this file with fakes.
  *
  * What it costs: at rest the window is the size of the glass, nothing in it moves, and it hears of a
  * change at most every two seconds, and only when there was one. While it is open it gets the same

@@ -51,7 +51,7 @@ function withTimeout(promise, ms, message) {
     if (timer) clearTimeout(timer);
   });
 }
-import { isRoutineChat } from "./link/routine-chat.mjs";
+import { isRoutineChat, isUnread } from "./link/routine-chat.mjs";
 import { findHumanMentions } from "./human-mentions.mjs";
 import { stripVTControlCharacters } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -214,7 +214,6 @@ import { taskFiltersField } from "./link/task-factory.mjs";
 import { backgroundField } from "./startup.mjs";
 import { defaultQuickChat, quickChatField } from "./quick-chat.mjs";
 import { defaultHoldDictate, holdDictateField } from "./hold-dictate.mjs";
-import { savedDock } from "./dock.mjs";
 import { BOTKINS, DEFAULT_HARNESS, Harness } from "./harness/index.mjs";
 import { migrateHarnessRow, normalizeHarnessEngine } from "./harness/engines.mjs";
 import { adjustContextToolTokens } from "./harness/claude-defer.mjs";
@@ -871,7 +870,6 @@ export class Workspace {
     } catch {
       this.state.settings.holdDictate = defaultHoldDictate();
     }
-    this.state.settings.dock = savedDock(this.state.settings.dock);
     // The iMessage and Mail choice made whole: both tools, Off unless saved as a known level.
     this.state.settings.macTools = macToolsField(this.state.settings.macTools);
     try {
@@ -973,7 +971,10 @@ export class Workspace {
       }
     }
     for (const chat of this.state.chats) {
-      if (chat.unread && isRoutineChat(chat)) chat.unread = false;
+      if (chat.unread && !isUnread(chat)) {
+        chat.unread = false;
+        delete chat.unreadFor;
+      }
     }
     backfillChatTimes(this.state.chats, this.state.runs);
     migrateAgents(this.state);

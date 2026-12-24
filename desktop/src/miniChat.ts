@@ -1,11 +1,12 @@
 // What the small windows share (Quick Chat and the dock): the workspace as the main process sends it,
 // the live text of one chat, and the chat a message from there goes to. The main window keeps its own.
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { readChatDisplay } from "./chatDisplay";
 import { type HotMessage, WindowState } from "./hotState";
 import { detectClientTimeZone } from "./shared/timezones";
 import { defaultThreadProject } from "./threadProject";
 import type { Bot, Chat, State } from "./types";
+import { pageBefore } from "./windowHistory";
 
 const api = window.botkins;
 
@@ -43,15 +44,32 @@ export function useLiveText(store: WindowState, state: State | undefined, chatId
   return { text, streaming };
 }
 
+const NONE: Chat["messages"] = [];
 /** How many messages a chat has, also when only its end is here. */
 export const lengthOf = (chat: Chat | undefined): number => chat?.loaded?.total ?? chat?.count ?? chat?.messages.length ?? 0;
 
 /** The messages of a chat from number `from` on: what was said since a small window opened on it. */
 export function useSince(chat: Chat | undefined, from: number): Chat["messages"] {
-  return useMemo(() => {
-    const messages = chat?.messages ?? [];
-    return messages.slice(Math.max(0, messages.length - Math.max(0, lengthOf(chat) - from)));
+  // The main window may be reading another chat. Its preview is clipped, so fetch only the
+  // conversation since this window opened, even if a whole response arrived at once.
+  const [held, setHeld] = useState<{ id: string; from: number; messages: Chat["messages"] }>();
+  useEffect(() => {
+    if (!chat?.loaded?.local) return setHeld(undefined);
+    let current = true;
+    void (async () => {
+      const pages: Chat["messages"][] = [];
+      for (let before = chat.loaded!.total; current && before > from;) {
+        const page = await pageBefore(chat, before);
+        pages.push(page.messages.slice(Math.max(0, from - page.from)));
+        before = page.from;
+      }
+      if (current) setHeld({ id: chat.id, from, messages: pages.reverse().flat() });
+    })().catch(() => {});
+    return () => { current = false; };
   }, [chat, from]);
+  if (chat?.loaded?.local) return held?.id === chat.id && held.from === from ? held.messages : NONE;
+  const messages = chat?.messages ?? NONE;
+  return messages.slice(Math.max(0, messages.length - Math.max(0, lengthOf(chat) - from)));
 }
 
 /** The chat a message to this bot goes to: its Main, or a new thread where the person chose that. */

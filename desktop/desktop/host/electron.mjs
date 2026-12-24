@@ -28,13 +28,13 @@ import { pathToFileURL } from "node:url";
 import { env } from "../home.mjs";
 import { hasEarlierKeychain, keyStore, lockedKeys, openWithEarlierKeychain } from "../keychain.mjs";
 import { desktopUpdates } from "../mac-update.mjs";
-import { readClipboardFilePaths } from "../pasted-files.mjs";
+import { readClipboardFilePaths } from "../copied-files.mjs";
 import { screenAdapter } from "../screenshare.mjs";
 import { checkHost } from "./index.mjs";
 import { electronVideoRecorder } from "./electron-video.mjs";
 
 /** Prints a document to PDF in a hidden window that runs no scripts and loads nothing from anywhere. */
-async function pdfOf(html) {
+export async function pdfOf(html) {
   const ses = session.fromPartition("botkins-wiki-export");
   const file = join(app.getPath("temp"), "botkins-export-" + randomUUID() + ".html");
   // The hidden window loads the document being printed and inline data, and nothing else.
@@ -60,7 +60,7 @@ async function pdfOf(html) {
  * A PNG of a self-contained page at a CSS width, its full height, at twice the pixels. The page is
  * loaded in a hidden, sandboxed window with scripts off that may load nothing but the page itself.
  */
-async function snapshotOf(html, { width = 1120, scale = 2 } = {}) {
+export async function snapshotOf(html, { width = 1120, scale = 2 } = {}) {
   const ses = session.fromPartition("botkins-usage-export");
   const file = join(app.getPath("temp"), "botkins-snapshot-" + randomUUID() + ".html");
   const own = pathToFileURL(file).href;
@@ -109,13 +109,12 @@ const own = {
 /**
  * @param options.window          () → the app's window, or nothing when there is none.
  * @param options.showWindow      Opens the window, or brings it to the front.
- * @param options.voicePage       Which page a live voice is on, the window's or the dock's (desktop/voice-page.mjs).
  * @param options.viewing         () → the chat open in the window, or null.
  * @param options.fillSecurePage  (plan, values, signal) → fills the page a chat's viewer shows.
  * @param options.startup         "Run at startup" on this system (desktop/startup.mjs).
  * @param options.syncTray        Makes the tray icon agree with the settings.
  */
-export function electronHost({ window, showWindow, voicePage, viewing, fillSecurePage, startup, syncTray }) {
+export function electronHost({ window, showWindow, viewing, fillSecurePage, startup, syncTray }) {
   const live = () => {
     const win = window();
     return win && !win.isDestroyed() ? win : null;
@@ -253,9 +252,9 @@ export function electronHost({ window, showWindow, voicePage, viewing, fillSecur
       },
       viewing: () => viewing(),
       send(channel, value) {
-        const page = (channel === "live-voice" && voicePage.page()) || live()?.webContents;
-        if (!page) return false;
-        page.send(channel, value);
+        const win = live();
+        if (!win) return false;
+        win.webContents.send(channel, value);
         return true;
       },
       openChat: (chatId, requestId) => tell("open-chat", chatId, requestId),
@@ -271,7 +270,7 @@ export function electronHost({ window, showWindow, voicePage, viewing, fillSecur
       },
       // Nothing in the window talks peer to peer, except a live voice over WebRTC while it is open.
       peerToPeer(on) {
-        voicePage.peerToPeer(on);
+        live()?.webContents.setWebRTCIPHandlingPolicy(on ? "default_public_interface_only" : "disable_non_proxied_udp");
       },
       fillSecurePage: (plan, values, signal) => fillSecurePage(plan, values, signal),
     },

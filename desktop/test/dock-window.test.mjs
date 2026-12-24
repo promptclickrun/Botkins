@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { checkDockCall, DOCK_CALLS, DOCK_PAD, defaultDock, dockField, dockLayout, dockShape } from "../desktop/dock.mjs";
 import { createDock, RESTING_MS } from "../desktop/dock-window.mjs";
+import { allowed } from "../desktop/shell/routes.mjs";
 
 const HOME = { id: 1, workArea: { x: 0, y: 33, width: 1512, height: 889 } };
 const SECOND = { id: 2, workArea: { x: 1512, y: 0, width: 1920, height: 1040 } };
@@ -416,8 +417,10 @@ test("its page makes only the calls it needs, and every one of them is there", (
   const preload = readFileSync(new URL("../desktop/preload.cjs", import.meta.url), "utf8");
   for (const name of DOCK_CALLS) assert.match(preload, new RegExp('"' + name.replace(".", "\\.") + '"'), name);
   for (const never of ["setPreferences", "approve", "saveCredential", "walletProfile.get", "openChatPath", "artifacts.read"]) assert.equal(DOCK_CALLS.has(never), false, never);
-  const main = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
-  assert.match(main, /isDockSender = .*senderUrl === dockUrl;\n\s*if \(isDockSender\) checkDockCall\(name, args\);/);
+  for (const name of DOCK_CALLS) assert.equal(allowed("dock", name).ok, true, name);
+  assert.equal(allowed("dock", "setPreferences").ok, false);
+  const main = readFileSync(new URL("../desktop/shell/main.mjs", import.meta.url), "utf8");
+  assert.match(main, /if \(from === "dock"\) checkDockCall\(name, args\);/);
   checkDockCall("copyText", ["words"]);
   checkDockCall("openLink", ["https://botkins.app/docs"]);
   assert.throws(() => checkDockCall("setPreferences"), /Unknown window/);

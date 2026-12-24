@@ -1,7 +1,6 @@
 import {
   app,
   autoUpdater,
-  BaseWindow,
   BrowserWindow,
   dialog,
   globalShortcut,
@@ -73,9 +72,6 @@ import { installTeamworkPeers } from "./teamwork-peers.mjs";
 import { ProfileManager } from "./profile.mjs";
 import { asPerson } from "./device-call.mjs";
 import { createQuickChatManager, quickChatField } from "./quick-chat.mjs";
-import { checkDockCall, savedDock } from "./dock.mjs";
-import { createDock } from "./dock-window.mjs";
-import { createVoicePage } from "./voice-page.mjs";
 import { createHoldDictateManager, holdDictateField, SYSTEM_SETTINGS_URLS } from "./hold-dictate.mjs";
 import { readHeldKeys } from "./hold-keys.mjs";
 
@@ -85,7 +81,8 @@ const home = dataHome({ appData: app.getPath("appData"), override: env("DATA_DIR
 app.setName(APP_NAME);
 app.setPath("userData", home.dir);
 registerAppScheme();
-app.setAsDefaultProtocolClient("botkins");
+// Links go to the app that the person uses, never to a run on a data folder of its own (the tests).
+if (home.from !== "override") app.setAsDefaultProtocolClient("botkins");
 let appWindows;
 let pendingPrefill = null;
 let pendingTeamJoin = null;
@@ -100,10 +97,6 @@ const filePages = new FilePages();
 let win,
   quickChatWin,
   dictationWin,
-  // The dock over other apps (desktop/dock-window.mjs).
-  dock,
-  // Which page a live voice is on: this window's, or the dock's (desktop/voice-page.mjs).
-  voicePage,
   quickChatManager,
   computerAccess,
   holdDictateManager,
@@ -256,8 +249,7 @@ function frameIdOf(address) {
 const windowPush = createWindowPush({
   visible: () =>
     (!!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) ||
-    (!!quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) ||
-    !!dock?.live(),
+    (!!quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()),
   snapshot: () => appSnapshot(),
   send: (state) => {
     let sent = false;
@@ -269,7 +261,6 @@ const windowPush = createWindowPush({
       quickChatWin.webContents.send("changed", state);
       sent = true;
     }
-    if (dock?.live()) sent = dock.send("changed", state) || sent;
     return sent ? undefined : false;
   },
   sendHot: (message) => {
@@ -282,14 +273,10 @@ const windowPush = createWindowPush({
       quickChatWin.webContents.send("changed-hot", message);
       sent = true;
     }
-    if (dock?.live()) sent = dock.send("changed-hot", message) || sent;
     return sent ? undefined : false;
   },
 });
-const push = (change) => {
-  windowPush.push(change);
-  dock?.changed();
-};
+const push = (change) => windowPush.push(change);
 function openTeamJoin(value) {
   const url = String(value ?? "").trim();
   if (!parseJoinUrl(url)) return false;
@@ -548,31 +535,15 @@ function ensureTray() {
   if (mac) icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip(APP_NAME);
-  syncTrayMenu();
-  tray.on("click", showWindow);
-}
-/** The icon's menu, made again when the dock is turned on or off elsewhere. */
-function syncTrayMenu() {
-  const on = workspace.state.settings.dock?.enabled === true;
-  tray?.setContextMenu(
+  tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open " + APP_NAME, click: showWindow },
       { label: "Quick Chat", click: toggleQuickChat },
-      ...(dock?.supported ? [{ label: "Show dock", type: "checkbox", checked: on, click: () => void dock.show(!on) }] : []),
       { type: "separator" },
       { label: "Quit " + APP_NAME, click: () => app.quit() },
     ]),
   );
-}
-/** Makes the dock and the icon's menu agree with the setting, whoever changed it: this window, a phone or the command line. */
-let dockSaid = "";
-function syncDock() {
-  if (!dock) return;
-  const now = JSON.stringify(workspace.state.settings.dock ?? null);
-  if (now === dockSaid) return;
-  dockSaid = now;
-  dock.sync({ glide: true });
-  syncTrayMenu();
+  tray.on("click", showWindow);
 }
 /** The icon is there while Botkins is set to stay on, and whenever it runs with no window to come back to. */
 function syncTray() {
@@ -661,11 +632,7 @@ function openWindow() {
       win.hide();
     }
   });
-  const closing = win;
   win.on("closed", () => {
-    // A dock doesn't keep the app running: with "Keep running" off, it goes with the last window beside it.
-    const left = BrowserWindow.getAllWindows().filter((one) => one !== closing && !one.isDestroyed());
-    if (!quitting && !updateQuit && left.length && left.every((one) => one === dock?.window())) app.quit();
     pdfDirty = false;
     remote?.stopScreen();
     panelOpenFrames = new Set();
@@ -727,14 +694,9 @@ else
     // anything of the person's in the system keychain, browses a folder of its own and stays quiet
     // on the network (desktop/runtime.mjs says what each environment variable asks for instead).
     const trial = home.from === "override";
-    voicePage = createVoicePage({
-      main: () => (win && !win.isDestroyed() ? win.webContents : null),
-      end: async (id) => (await remoteHere.call("endLiveVoice", [id], LOCAL_HOST_ID)).handled || runtime.handlers.endLiveVoice(id),
-    });
     const host = electronHost({
       window: () => win,
       showWindow,
-      voicePage,
       viewing: () => viewingChat,
       // A saved credential is typed into the page a chat's website viewer shows, and only there.
       fillSecurePage: (plan, values, signal) => {
@@ -765,7 +727,7 @@ else
     remote.resume();
     // Admin mode is each owner device's own. This window's choice is this computer's, off at first.
     adminMode = adminModeStore(join(dataDir, "window.json"));
-    runtime = await createRuntime({ host, dataDir, trial, pushed: (change) => (push(change), syncDock(), control?.changed()) });
+    runtime = await createRuntime({ host, dataDir, trial, pushed: (change) => (push(change), control?.changed()) });
     // Usage and diagnostics: how long from the process starting to the workspace being ready.
     runtime.telemetry.record("perf.launch", { ms: Math.max(0, Math.min(Math.round(process.uptime() * 1000), 86_400_000)) });
     ({ workspace, link } = runtime);
@@ -923,17 +885,16 @@ else
     });
     // A website in the side pane's viewer gets no permission and downloads nothing.
     guardViewerSession(session.fromPartition(VIEWER_PARTITION));
-    // The microphone is for the app's own main page (dictation and Live Voice), the dictation
-    // capture window and the dock (Live Voice), and only for sound: no camera, and never for a frame or guest webview.
+    // The microphone is for the app's own main page (dictation and Live Voice) and the dictation
+    // capture window, and only for sound: no camera, and never for a frame or guest webview.
     const quickChatUrl = htmlUrl + "?mode=quick-chat";
-    const dockUrl = htmlUrl + "?mode=dock";
     const dictationCaptureUrl = htmlUrl + "?mode=dictation-capture";
     const ownAudioPage = (contents, url) => {
       if (!contents) return false;
       const cleanUrl = String(url ?? "");
       if (win && !win.isDestroyed() && contents === win.webContents && cleanUrl === htmlUrl) return true;
       if (dictationWin && !dictationWin.isDestroyed() && contents === dictationWin.webContents && cleanUrl === dictationCaptureUrl) return true;
-      return contents === dock?.window()?.webContents && cleanUrl === dockUrl;
+      return false;
     };
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       // Nothing in this window asks where the computer is.
@@ -1349,7 +1310,6 @@ else
         const state = windowPush.whole();
         if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send("changed", state);
         if (quickChatWin && !quickChatWin.isDestroyed() && quickChatWin.isVisible()) quickChatWin.webContents.send("changed", state);
-        if (dock?.live()) dock.send("changed", state);
         return state;
       },
       setPreferences: async (patch) => {
@@ -1388,13 +1348,6 @@ else
           broadcastHoldDictateStatus();
         }
       },
-      dockState: () => dock.state(),
-      dockFit: (count) => dock.calls.fit(count),
-      dockOpen: (on, options) => dock.calls.open(on, options),
-      dockDrag: (phase, grip) => dock.calls.drag(phase, grip),
-      dockHit: (over) => dock.calls.hit(over),
-      dockLeave: () => dock.calls.leave(),
-      dockOpenInBotkins: (chatId, settings) => dock.openInBotkins(chatId, settings),
       quickChatStatus: () => quickChatManager.status(),
       quickChatHide: () => {
         hideQuickChat();
@@ -1746,8 +1699,26 @@ else
     ]);
     // What this computer answers itself while another computer is in use: file dialogs, live voice, a picked skill file.
     const remoteHere = remoteWindow({ remote, host, local: (name, args) => handlers[name](...asPerson(name, args)) });
-    for (const [name, fn] of Object.entries(handlers)) {
-      const answer = async (args, isMainSender) => {
+    for (const [name, fn] of Object.entries(handlers))
+      ipcMain.handle(name, async (event, ...args) => {
+        const senderUrl = event.senderFrame?.url ?? "";
+        const isMainSender =
+          !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && senderUrl === htmlUrl;
+        const isQuickChatSender =
+          !!quickChatWin &&
+          !quickChatWin.isDestroyed() &&
+          event.sender === quickChatWin.webContents &&
+          event.senderFrame === quickChatWin.webContents.mainFrame &&
+          senderUrl === quickChatUrl;
+        const isDictationSender =
+          !!dictationWin &&
+          !dictationWin.isDestroyed() &&
+          event.sender === dictationWin.webContents &&
+          event.senderFrame === dictationWin.webContents.mainFrame &&
+          senderUrl === dictationCaptureUrl &&
+          DICTATION_IPC_ALLOWLIST.has(name);
+        if (!isMainSender && !isQuickChatSender && !isDictationSender)
+          throw new Error("Unknown window");
         if (!isMainSender && (WALLET_PROFILE_METHODS.includes(name) || SHOP_WALLET_METHODS.includes(name))) throw new Error("Open Wallet in the main window.");
         // Nothing a person writes, says or shares here leaves for an AI provider, on this computer or
         // another, before they allowed it in this window (src/AIConsent.tsx).
@@ -1875,34 +1846,7 @@ else
         }
         // The window is the person: what they send, or send again, may be a script command (desktop/device-call.mjs).
         return fn(...asPerson(name, args));
-      };
-      ipcMain.handle(name, async (event, ...args) => {
-        const senderUrl = event.senderFrame?.url ?? "";
-        const isMainSender =
-          !!win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && senderUrl === htmlUrl;
-        const isQuickChatSender =
-          !!quickChatWin &&
-          !quickChatWin.isDestroyed() &&
-          event.sender === quickChatWin.webContents &&
-          event.senderFrame === quickChatWin.webContents.mainFrame &&
-          senderUrl === quickChatUrl;
-        const isDictationSender =
-          !!dictationWin &&
-          !dictationWin.isDestroyed() &&
-          event.sender === dictationWin.webContents &&
-          event.senderFrame === dictationWin.webContents.mainFrame &&
-          senderUrl === dictationCaptureUrl &&
-          DICTATION_IPC_ALLOWLIST.has(name);
-        const dockPage = dock?.window()?.webContents;
-        const isDockSender = !!dockPage && event.sender === dockPage && event.senderFrame === dockPage.mainFrame && senderUrl === dockUrl;
-        if (isDockSender) checkDockCall(name, args);
-        if (!isMainSender && !isQuickChatSender && !isDictationSender && !isDockSender)
-          throw new Error("Unknown window");
-        if (name !== "endLiveVoice") return voicePage.run(event.sender, name, args, () => answer(args, isMainSender));
-        // A dock that stayed in sight for its call may go out of an app's way now.
-        return voicePage.run(event.sender, name, args, () => answer(args, isMainSender)).finally(() => dock?.sync());
       });
-    }
     // "Run at startup" names this program by its path: said again on every start, so an app that was
     // moved or updated keeps starting. A refusal here is not worth stopping for.
     try {
@@ -1912,26 +1856,7 @@ else
     }
     // The managed desktop and login items start quietly. A menu request that arrived during
     // startup can open the window once the renderer's handlers and the workspace are ready.
-    // Over other apps, on systems that let a window choose its place. BOTKINS_DOCK=on shows it anywhere, for a test.
-    dock = createDock({
-      electron: { BrowserWindow, BaseWindow, screen },
-      name: APP_NAME,
-      html,
-      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
-      forced: env("DOCK") === "on",
-      setting: () => savedDock(workspace.state.settings.dock),
-      save: (patch) => runtime.handlers.setPreferences({ dock: patch }),
-      ending: () => quitting || updateQuit,
-      snapshot: appSnapshot,
-      onLive: () => windowPush.visibilityChanged(),
-      calling: () => !!voicePage.page() && voicePage.page() === dock?.window()?.webContents,
-      openMain: ({ chat, settings }) => (settings ? host.window.openSettings(settings) : openChatInMainWindow(chat)),
-      reducedMotion: () => systemPreferences.getAnimationSettings().prefersReducedMotion,
-      log: (line) => console.error(line),
-    });
     if (pendingRecipe || !startedHidden()) openWindow();
-    // After the main window, which is the app's first.
-    syncDock();
     windowReady.resolve();
     syncTray();
     // The control socket, and the `botkins` command for a bot's shell (desktop/terminal/reach.mjs). A trial
@@ -1979,7 +1904,6 @@ else
       cleanupShortcuts();
       if (quickChatWin && !quickChatWin.isDestroyed()) quickChatWin.destroy();
       if (dictationWin && !dictationWin.isDestroyed()) dictationWin.destroy();
-      dock?.dispose();
       appWindows?.closeAll();
       event.preventDefault();
       const force = setTimeout(() => app.exit(), 5000);

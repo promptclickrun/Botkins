@@ -115,7 +115,7 @@ export class WatchRTCTransport extends LiveBase {
       }),
       this.rtc.onInterrupted((failed, problem) => {
         if (this.ended) return;
-        if (failed) this.fail(problem ?? "The Watch and iPhone lost their connection.");
+        if (failed) this.soundFailed(new Error(problem ?? "The Watch and iPhone lost their connection."));
         else if (!this.muted) this.interrupt();
       }),
     );

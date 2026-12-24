@@ -2,6 +2,26 @@
 
 Apply the [repository guide](../AGENTS.md). Paths below are relative to `desktop/`.
 
+## The JavaScript host is frozen
+
+The host is written in Rust, in [`../rust`](../rust/README.md). Every app, terminal file and Docker image holds that one. 0.18.2 was the last release with the JavaScript host.
+
+- Make every host change in Rust. Don't fix or extend the JavaScript host in `desktop/` and `cli/`: a change there reaches nobody. It stays so that the Rust host can be compared with it (`../rust/tests/parity`).
+- These are in the packages and are changed as before: the page (`src/`), the app's shell (`desktop/shell/` and what it imports, which `node scripts/stage-app.mjs --list` prints), `desktop/skills/`, `desktop/linux-service/`, `docker/desktop/`, `design/`, `install/`, and the tables that the Rust host is built from (`desktop/themes.json`, `desktop/router-policy/`, `desktop/pricing/`, `desktop/providers/supplemental.json`).
+- Many Rust tests compare with answers that the JavaScript host gave (`tests/golden/`). When the behavior is meant to change, change the expected answer by hand and say why in the commit. Never run the generator to make a test pass.
+
+The rules below hold for the Rust host. Where one names a file that is frozen, this is its place in `../rust/crates/`:
+
+| Frozen file | In Rust |
+| --- | --- |
+| `cli/commands/`, `desktop/terminal/` | `bk-cli`, `bk-control` |
+| `desktop/terminal/coverage.mjs` | `bk-control/src/coverage.rs` |
+| `desktop/link/methods.mjs` | `bk-methods` |
+| `desktop/link/team.mjs` | `bk-team` |
+| `desktop/owner-calls.mjs` | `bk-fleet/src/owner_calls.rs` |
+| `desktop/providers/liveness.mjs` | `bk-next/src/liveness.rs` |
+| `desktop/interactions.mjs`, `desktop/tool-policy.mjs` | `bk-core/src/asks.rs`, `bk-core/src/approval_mode.rs` |
+
 ## The command line covers what the window can do
 
 - In the same change, map each new `runtime.handlers` or Link call in `desktop/terminal/coverage.mjs` to a command or an existing `REASONS` entry. Never defer coverage or add a generic `botkins call`.
@@ -48,7 +68,7 @@ Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `sr
 
 ## The dock over other apps
 
-Keep its rules in `desktop/dock.mjs` and its window in `desktop/dock-window.mjs`, with nothing of Electron or a host imported, because the Rust host's shell loads both files as they are. The same goes for `desktop/voice-page.mjs`, which knows whether a live voice is the main window's or the dock's. After a change to the setting or the geometry, update `contracts/dock-v1.json`. Its page (`src/dock/`) makes only the calls in `DOCK_CALLS`. A frame that moves something must not ask for another by itself (`stage.ts`). Run `node test/dock-smoke.mjs` for the real window; CI runs it on a Mac and Windows.
+The host only keeps and checks the setting (`bk-prefs/src/dock.rs`). The app's shell does the rest: the rules are in `desktop/dock.mjs`, the window in `desktop/dock-window.mjs`, and `desktop/voice-page.mjs` knows whether a live voice is the main window's or the dock's. None of them imports anything of Electron or a host. The JavaScript host has no dock. `contracts/dock-v1.json` has the cases that `dock.mjs` and `dock.rs` answer alike: update it after a change to the setting or the geometry. Its page (`src/dock/`) makes only the calls in `DOCK_CALLS`. A frame that moves something must not ask for another by itself (`stage.ts`). Build the host, then run `node test/dock-smoke.mjs` for the real window. CI runs it on a Mac and Windows.
 
 ## Design and style
 

@@ -656,7 +656,7 @@ export type Chat = {
   fastMode?: FastMode;
   /** Latest message count advertised by a paired computer, even before its chat page arrives. */
   count?: number;
-  loaded?: { from: number; total: number } | null;
+  loaded?: { from: number; total: number; local?: boolean; open?: boolean; revision?: number } | null;
   id: string;
   /** Set on a group chat: its 2 to 6 members, in answer order. `botId` is the first. */
   botIds?: string[];
@@ -688,6 +688,8 @@ export type Chat = {
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
+  /** Of a routine's own chat, which is unread only for this: a run of it was cut off. */
+  unreadFor?: "interrupted";
   /** The section of the Chats page the person put this chat in ("chat-sections-v1"); left out for a chat in none. */
   sectionId?: string;
   /** The person's sections whose rules match this chat ("chat-section-filters-v1"). */
@@ -814,6 +816,7 @@ export type SimulatorInputAction =
   | { kind: "text"; text: string }
   | { kind: "key"; key: "home" | "back" | "lock" | "enter" | "backspace" | "volume_up" | "volume_down" };
 export type Run = {
+  windowDetail?: boolean;
   lastProgressAt?: number;
   liveCheck?: { at: number; status: "connected" | "unknown" };
   forkId?: string;
@@ -2391,7 +2394,10 @@ declare global {
       "artifacts.resolve": (input: { chatId: string; paths: string[] }) => Promise<{ items: (Artifact | null)[] }>;
       inspectChatPaths(paths: string[]): Promise<(Pick<Artifact, "path" | "kind" | "name" | "mime" | "size" | "version"> | null)[]>;
       openChatPath(path: string, action: "open" | "reveal"): Promise<void>;
-      artifactMessagePage(chatId: string, index: number): Promise<{ from: number; messages: Message[] } | null>;
+      artifactMessagePage(chatId: string, index: number, options: { runs: string[]; fork?: string }): Promise<{ runs: Run[] }>;
+      artifactMessagePage(chatId: string, index: number, options: { select: "cards" | "recent" | "reply" | "updates"; run?: string; before: number; fork: string }): Promise<{ from: number; messages: (Message & { at: number })[] }>;
+      artifactMessagePage(chatId: string, index: number, options: { search: string; palette: boolean; before: number; fork: string }): Promise<{ from: number; index?: number; text?: string }>;
+      artifactMessagePage(chatId: string, index: number, options?: { before: number; fork: string; projection?: "rail" | "find" }): Promise<{ from: number; messages: Message[] } | null>;
       thumbnailChatPath(path: string, size?: number): Promise<{ data: string; mime: string } | null>;
       artifactMedia(id: string, localPath?: string): Promise<string>;
       closeArtifactMedia(url: string): Promise<void>;
@@ -3176,10 +3182,12 @@ declare global {
       setAppUpdateAuto(on: boolean): Promise<AppUpdate>;
       setAppUpdatePreview(on: boolean): Promise<AppUpdate>;
       goBackAppUpdate(): Promise<AppUpdate>;
+      dismissAppUpdateCopy(): Promise<AppUpdate>;
       appUpdateStatus(): Promise<AppUpdate>;
       checkAppUpdate(): Promise<AppUpdate>;
       installAppUpdate(): Promise<AppUpdate>;
-      openAppRelease(): Promise<void>;
+      /** The offered release's page, or with `true` the one of the earlier release to go back to. */
+      openAppRelease(back?: boolean): Promise<void>;
       appInfo(): Promise<AppInfo>;
       /**
        * A bug report or feature request becomes an issue on the Botkins repo, sent by this computer. `diagnostics`
@@ -4419,9 +4427,15 @@ export type AppUpdate = {
   preview?: boolean;
   /** Why no preview is offered, said quietly. */
   previewNote?: string;
-  /** Where the copy of the data made before the first preview is. */
+  /** `latest` is a preview: published, and not the latest release yet. */
+  latestIsPreview?: boolean;
+  /** The installed version is a preview. */
+  currentIsPreview?: boolean;
+  /** Where the last copy of the data is, made before a preview or before the release that changed the host. */
   backup?: string;
-  /** From a preview with the switch off: the latest stable release, and what to know before going back. */
+  /** The copy of the data made once after the release that changed the host. Left out when there is nothing to say of it. */
+  dataCopy?: { state: "saving" | "failed"; message?: string };
+  /** The earlier release that can be gone back to, and what to know before it. */
   back?: { version: string; canInstall: boolean; message?: string; warning?: string };
 };
 export type AppInfo = { version: string; electron: string; chrome: string; platform: string };
@@ -4588,6 +4602,8 @@ export type Preferences = {
   linkPreviews?: boolean;
   /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
   modelMeter?: "auto" | "on" | "off";
+  /** The harnesses this computer can run bots on. Only an app from before the harness choice went away reads it. */
+  harnessOptions?: string[];
   /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard. Absent from an older computer. */
   harnessEngine?: import("./shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
@@ -4955,6 +4971,8 @@ export type AgentRequest = {
   credentialName?: string;
   credentialSource?: string;
   destination?: string;
+  /** What a choice for today or for always covers, as a sentence. */
+  covers?: string;
   /** True on an outbound single-recipient standing approval card (email or iMessage). */
   recipientGrant?: true;
   recipient?: string;

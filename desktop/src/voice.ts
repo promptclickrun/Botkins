@@ -655,7 +655,7 @@ export function liveOn() {
 export function useLive() {
   return useSyncExternalStore(live.subscribe, live.get);
 }
-// One call at a time in the whole app: a call begun in another of its windows ends the one here (desktop/main.mjs).
+// One call at a time in the whole app: a call begun in another of its windows ends the one here (desktop/voice-page.mjs).
 let watched = false;
 function watchOthers() {
   if (watched) return;

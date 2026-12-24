@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as Dock from "../desktop/dock.mjs";
-import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
 
 const golden = JSON.parse(readFileSync(new URL("../../contracts/dock-v1.json", import.meta.url), "utf8"));
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -30,9 +29,9 @@ test("the contract holds what the code says", () => {
 });
 
 test("a new dock is off, a droplet, and at the top center", () => {
-  assert.deepEqual(defaultSettings.dock, { enabled: false, style: "droplet", place: "top", along: 0.5, spot: null, display: null });
+  assert.deepEqual(Dock.defaultDock(), { enabled: false, style: "droplet", place: "top", along: 0.5, spot: null, display: null });
   for (const area of screens) {
-    const box = Dock.dockBox(defaultSettings.dock, area);
+    const box = Dock.dockBox(Dock.defaultDock(), area);
     assert.ok(Math.abs(box.x + box.width / 2 - (area.x + area.width / 2)) <= 1);
     assert.equal(box.y, area.y + Dock.DOCK_EDGE);
   }
@@ -84,13 +83,6 @@ test("a droplet stays exactly where it is put, and a chosen place takes it back"
     assert.ok(Math.abs(at.x - x) <= 1 && Math.abs(at.y - y) <= 1, JSON.stringify(at));
     assert.equal(Dock.dockField({ place: "right" }, next).spot, null);
   }
-});
-
-test("the setting is kept like the computer's other settings", () => {
-  const settings = { ...defaultSettings };
-  const on = changeSettings(settings, { dock: { enabled: true, style: "roster" } });
-  assert.deepEqual(on.dock, { ...Dock.defaultDock(), enabled: true, style: "roster" });
-  assert.throws(() => changeSettings(settings, { dock: { place: "bottom" } }), /Choose where the dock sits/);
 });
 
 test("with Keep running off, the dock and a hidden helper are nothing to come back to", () => {

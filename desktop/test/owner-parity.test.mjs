@@ -21,6 +21,7 @@ import { drivers } from "../desktop/link/managers.mjs";
 import { DIALOG_CALLS, LIVE_CALLS, LOCAL_ONLY, OWNER_CALLS, SHARED_CALLS, ownerArgs, ownerRoute } from "../desktop/owner-calls.mjs";
 import { HERE, REMOTE_HOSTS, RemoteHosts } from "../desktop/remotehosts.mjs";
 import { trialToolDirs } from "../desktop/savedcredentials.mjs";
+import { SHELL_CALLS } from "../desktop/shell/routes.mjs";
 import * as lib from "../desktop/remote/link-client.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -54,13 +55,16 @@ function bridgeNames() {
 /** What remotehosts.mjs answers itself, from what the other computer already sent (no call there). */
 const ANSWERED_HERE = ["chatPeople", "savedCredentials", "voiceSettings", "speak", "previewLiveVoice", "inviteToChat", "removeFromChat", "voiceOptions", "stepDetail"];
 
+/** The dock came with the Rust host: its calls are the shell's own, and the JavaScript host's tables, which are frozen, don't name them. */
+const DOCK = new Set([...SHELL_CALLS.filter((name) => name.startsWith("dock")), "onDockState"]);
+
 test("every call the window makes is sent to the computer in use, opens its dialog here, or stays here with a reason", () => {
   const bridge = bridgeNames();
   const missing = [];
   for (const [name, where] of windowCalls()) {
     if (!bridge.has(name)) continue; // `api.label` in keyedProviders.ts, an editor's own `api.markdownUpdated`, …
     const sent = name.startsWith("link.") || REMOTE_METHODS.has(name) || !!ownerRoute(name) || ANSWERED_HERE.includes(name);
-    const here = HERE.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LIVE_CALLS, name);
+    const here = HERE.has(name) || DOCK.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LIVE_CALLS, name);
     if (!sent && !here) missing.push(name + " (" + where + ")");
   }
   assert.deepEqual(missing, [], "send each to the computer in use (desktop/owner-calls.mjs) or list it in LOCAL_ONLY with its reason");

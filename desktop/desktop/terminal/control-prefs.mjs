@@ -11,7 +11,6 @@
 //    person gives the mark itself.
 import { MAX_CHANGES } from "../hill-climber.mjs";
 import { backgroundField } from "../startup.mjs";
-import { DOCK_PLACES, DOCK_STYLES, savedDock } from "../dock.mjs";
 import { AGENT_MESSAGE_MODES, AUTO_COMPACT_PERCENT_MAX, AUTO_COMPACT_PERCENT_MIN, COMPACT_KEEP_PERCENT_MAX, COMPACT_KEEP_PERCENT_MIN, CONTINUITY_PARTS_VALUES, DEFAULT_HARNESS_ENGINE, MODEL_METER_VALUES, HARNESS_ENGINE_VALUES, normalizeHarnessEngine, appearanceField, BACKDROPS, clarificationPrompts, COMPACT_ON_RESUME_MAX, COMPACT_ON_RESUME_MIN, defaultSettings, FONT_IDS, sidebarField, SIDEBAR, TEXT_SIZES, THEME_IDS, THINKING_STYLES, TOOL_CALL_TIMEOUT_MAX } from "../preferences.mjs";
 import { HARNESSES } from "../harness/index.mjs";
 import { AUTO_SUMMARIZE_MAX, AUTO_SUMMARIZE_MIN } from "../summaries.mjs";
@@ -105,9 +104,6 @@ export const PREFERENCES = {
   harness: choice(HARNESSES, "What runs a bot's turn: botkins (built into Botkins, the default), provider (each provider's own tool), copilot (one for every plan) or pi (Pi). Deliberate choices stay when defaults update"),
   "background.keepRunning": switches("The desktop app keeps running when its window closes (for the app's window; this host runs as a service)"),
   "background.runAtStartup": switches("The desktop app starts with the computer (for the app's window; this host starts with `botkins service install`)"),
-  "dock.enabled": switches("Show the dock over other apps (the desktop app on a Mac or Windows)"),
-  "dock.style": choice(DOCK_STYLES, "The dock's shape: droplet (one drop of glass), composer (your primary bot on a message box) or roster (every bot)"),
-  "dock.place": choice(DOCK_PLACES, "Where the dock sits: top, left, right, bottom-left or bottom-right. Choosing one moves it to the middle of that edge"),
   "sidebar.order": { type: "list", values: SIDEBAR, about: "The order of the places on the side menu: " + SIDEBAR.join(", ") },
   "sidebar.hidden": { type: "list", values: SIDEBAR, about: "The places kept off the side menu, as tiles on the All page: any of " + SIDEBAR.join(", ") + ", or none" },
   "sidebar.collapsed": switches("The side menu shows icons only"),
@@ -195,7 +191,6 @@ function wholeSettings(settings = {}, replies) {
     },
     access: { ...defaultSettings.access, ...settings.access },
     background: backgroundField(settings.background),
-    dock: savedDock(settings.dock),
     sidebar: sidebarField(settings.sidebar),
     chatDisplay: chatDisplayField(settings.chatDisplay),
     carouselOrder: carouselOrderField(settings.carouselOrder),

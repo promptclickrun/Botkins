@@ -81,7 +81,7 @@ const NOT_SETTINGS: Record<string, string[]> = {
   "Github.tsx": ["No repositories yet"],
   "HostComputerUse.tsx": ["Choose a Decision model"],
   // What a preview build left: where the copy of the data is, and what going back can't promise.
-  "Host.tsx": ["Data copy", "Going back to stable"],
+  "Host.tsx": ["Data copy", "Going back"],
   "Location.tsx": ["Home and work time zones", "The computer for your places isn't paired any more", "Background location is off", "Update your computer", "No places yet"],
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
