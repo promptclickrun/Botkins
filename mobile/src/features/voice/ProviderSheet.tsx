@@ -1,7 +1,7 @@
 // One provider's key and connection details. A key typed here lives only in its field and is
 // cleared the moment it is sent; the computer keeps it, and the phone never gets it back.
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { CredentialPicker } from "@/features/credentials/CredentialPicker";
 import { SecretField } from "@/features/credentials/shared";
 import type { VoiceKeyProvider, VoicePatch, VoiceSettings } from "@/link/types";
@@ -94,6 +94,11 @@ function KeySheet({ provider, voice, onClose }: { provider: VoiceKeyProvider; vo
     await attempt(api["link.voice.key"](provider, value), done);
     setSaving(false);
   };
+  const remove = () =>
+    Alert.alert("Remove the " + (provider === "custom" ? "server" : providerName(provider)) + " key?", "Voices that use it stop working until you add a key again.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => void send(null, "Key removed") },
+    ]);
   return (
     <Sheet title={providerName(provider)} onClose={onClose} action="Save" onAction={() => void send(key.trim(), "Key saved")} actionDisabled={!key.trim()} actionLoading={saving}>
       {/* The address comes first: a key is saved for the address that is set, and a new address removes it (link-host/voice.mjs). */}
@@ -112,7 +117,7 @@ function KeySheet({ provider, voice, onClose }: { provider: VoiceKeyProvider; vo
       </View>
       {hasKey && (
         <View style={{ alignItems: "flex-start" }}>
-          <Button title="Remove key" variant="danger" size="sm" onPress={() => void send(null, "Key removed")} disabled={saving} />
+          <Button title="Remove key…" variant="danger" size="sm" onPress={remove} disabled={saving} />
         </View>
       )}
     </Sheet>

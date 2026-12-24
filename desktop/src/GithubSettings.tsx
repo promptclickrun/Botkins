@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { GithubAgentStatus, State } from "./types";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { useAsk } from "./Pages";
+import { EmptyRow, Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 
 const api = window.botkins;
 
@@ -20,6 +21,9 @@ export default function GithubSettings({ state }: { state: State }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [allowDrafts, setAllowDrafts] = useState<Record<string, string>>({});
+  const dialogs = useAsk();
+  /** GitHub was opened from here: what changed there is read once, when the window is back. */
+  const returning = useRef(false);
 
   const load = useCallback(async (refreshFromRelay = false) => {
     setError(null);
@@ -42,14 +46,26 @@ export default function GithubSettings({ state }: { state: State }) {
 
   useEffect(() => {
     void load(true);
+    const back = () => {
+      if (!returning.current) return;
+      returning.current = false;
+      void load(true);
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
   }, [load]);
+
+  const openGithub = (url: string) => {
+    returning.current = true;
+    return api.openLink(url);
+  };
 
   const handleInstall = async () => {
     setBusy(true);
     setError(null);
     try {
       const { url } = await api.githubAgentInstallUrl();
-      await api.openLink(url);
+      await openGithub(url);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -66,7 +82,14 @@ export default function GithubSettings({ state }: { state: State }) {
     }
   };
 
-  const handleUnbind = async (installationId: number) => {
+  const handleUnbind = async (installationId: number, account: string) => {
+    const ok = await dialogs.ask({
+      title: `Disconnect ${account}?`,
+      body: `GitHub events for ${account} stop reaching this computer. The app stays installed on GitHub.`,
+      confirm: "Disconnect",
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
@@ -108,84 +131,137 @@ export default function GithubSettings({ state }: { state: State }) {
     }
   };
 
-  const hasInstallations = (status?.installations?.length ?? 0) > 0;
+  const installations = status?.installations ?? [];
+  const hasInstallations = installations.length > 0;
   const appSlug = status?.appSlug || "botkins-agent";
+  const offline = !loading && !status?.relayConnected;
+  const refresh = (label: string) => (
+    <button type="button" className="set-button" disabled={busy} onClick={() => void handleRefresh()}>
+      {label}
+    </button>
+  );
+  const fallbackOn = Boolean(status?.relayUserTokenFallback);
+  // On, it sends a token off the computer: it stays in sight. Off, it waits under More.
+  const fallback = (
+    <SwitchRow
+      label="Send your gh token to the relay"
+      help="Only for a self-hosted relay without the app. Your GitHub token goes to the relay."
+      checked={fallbackOn}
+      disabled={busy}
+      onChange={(checked) => void handleRelayTokenFallback(checked)}
+    />
+  );
 
   return (
     <div className="set-stack">
-      <Group
-        title="Botkins Agent on GitHub"
-        footer={`Mention @${appSlug} on an issue or PR to call a bot.`}
-      >
-        <ValueRow
-          label="Connection"
-          value={
-            loading && !status
-              ? "Checking…"
-              : status?.relayConnected
-                ? hasInstallations
-                  ? "Connected"
-                  : "Relay connected · not installed yet"
-                : "Relay disconnected"
-          }
-        />
-        <ValueRow label="Events" value={status?.eventsOn ? "On" : "Off"} />
-        <ValueRow
-          label="Last delivery"
-          value={
-            status?.lastDelivery
-              ? `${status.lastDelivery.event} · ${status.lastDelivery.repository} (${formatTime(status.lastDelivery.receivedAt)})`
-              : "None yet"
-          }
-        />
-        <Row label={hasInstallations ? "Add or manage on GitHub" : "Install Botkins Agent"}>
+      {error && <p className="set-status error-text" role="alert">{error}</p>}
+      <Group>
+        <Row label="Connection" help={`Mention @${appSlug} on an issue or pull request to call a bot.`}>
           {(id) => (
-            <div id={id} className="set-buttons">
-              <button type="button" className="set-button primary" disabled={busy} onClick={() => void handleInstall()}>
-                {hasInstallations ? "Add installation" : "Install Botkins Agent"}
-              </button>
-              {hasInstallations && (
-                <button
-                  type="button"
-                  className="set-button"
-                  disabled={busy}
-                  onClick={() =>
-                    void api.openLink(
-                      status?.installations?.[0]?.manageUrl ||
-                        status?.manageAppUrl ||
-                        `https://github.com/apps/${appSlug}`,
-                    )
-                  }
-                >
-                  Manage on GitHub
-                </button>
+            <>
+              <span id={id} className="set-value" role="status">
+                {loading && !status ? "Checking…" : !status?.relayConnected ? "Offline" : hasInstallations ? "Connected" : "Not installed"}
+              </span>
+              {offline && refresh("Check again")}
+              {hasInstallations ? (
+                <>
+                  <button type="button" className="set-button" disabled={busy} onClick={() => void handleInstall()}>
+                    Add installation
+                  </button>
+                  <button
+                    type="button"
+                    className="set-button"
+                    disabled={busy}
+                    onClick={() => void openGithub(installations[0]?.manageUrl || status?.manageAppUrl || `https://github.com/apps/${appSlug}`)}
+                  >
+                    Manage on GitHub
+                  </button>
+                </>
+              ) : (
+                status && (
+                  <button type="button" className="set-button primary" disabled={busy} onClick={() => void handleInstall()}>
+                    Install Botkins Agent
+                  </button>
+                )
               )}
-              <button type="button" className="set-button" disabled={busy} onClick={() => void handleRefresh()}>
-                Refresh
-              </button>
-            </div>
+            </>
           )}
         </Row>
+        {fallbackOn && fallback}
       </Group>
 
-      {error && (
-        <Group title="Error">
-          <div style={{ padding: "10px 14px", color: "var(--danger, #c43)" }}>{error}</div>
+      {(hasInstallations || !!status?.repos?.length) && (
+        <Group title="Repositories" footer={`The installer and anyone with write access can call @${appSlug}. Add more logins per repository.`}>
+          {!status?.repos?.length ? (
+            <EmptyRow>No repositories yet</EmptyRow>
+          ) : (
+            status!.repos.map((repo) => {
+              const draft = allowDrafts[repo.fullName] ?? (repo.allowlist ?? []).join(", ");
+              return (
+                <div key={repo.fullName} style={{ borderBottom: "1px solid var(--line)", padding: "10px 14px", display: "grid", gap: 8 }}>
+                  <SwitchRow
+                    label={repo.fullName}
+                    help={`Answer @${appSlug} mentions`}
+                    checked={repo.answerMentions}
+                    disabled={busy}
+                    onChange={(answerMentions) => void handleRepoPatch(repo.fullName, { answerMentions })}
+                  />
+                  <Row label="Default bot" help={`Used when @${appSlug} doesn't name a bot.`}>
+                    {(id, describedBy) => (
+                      <select
+                        id={id}
+                        aria-describedby={describedBy}
+                        className="set-select"
+                        disabled={busy}
+                        value={repo.defaultBotId ?? ""}
+                        onChange={(e) => void handleRepoPatch(repo.fullName, { defaultBotId: e.target.value || null })}
+                      >
+                        <option value="">Primary bot</option>
+                        {bots.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Row>
+                  <Row
+                    label="Extra allowlist (optional)"
+                    help="Comma-separated GitHub logins."
+                  >
+                    {(id, describedBy) => (
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <input
+                          id={id}
+                          aria-describedby={describedBy}
+                          type="text"
+                          className="set-input"
+                          placeholder="alice, bob"
+                          value={draft}
+                          disabled={busy}
+                          onChange={(e) => setAllowDrafts((prev) => ({ ...prev, [repo.fullName]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className="set-button"
+                          disabled={busy}
+                          onClick={() => void handleRepoPatch(repo.fullName, { allowlist: draft })}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </Row>
+                </div>
+              );
+            })
+          )}
         </Group>
       )}
 
-      <Group
-        title="Installations"
-        footer="Set up again after you add repos."
-      >
-        {!hasInstallations ? (
-          <ValueRow
-            label="No installations bound"
-            help="Click Install Botkins Agent above."
-            value=""
-          />
-        ) : (
-          status!.installations.map((inst) => (
+      {hasInstallations && (
+        <Group title="Installations" footer="After you add repositories on GitHub, choose Add installation again.">
+          {installations.map((inst) => (
             <Row
               key={inst.installationId}
               label={`${inst.accountLogin || `Installation #${inst.installationId}`} (${inst.accountType})${inst.suspended ? " · Suspended" : ""}`}
@@ -197,113 +273,40 @@ export default function GithubSettings({ state }: { state: State }) {
                     type="button"
                     className="set-button"
                     disabled={busy}
-                    onClick={() =>
-                      void api.openLink(inst.manageUrl || `https://github.com/settings/installations/${inst.installationId}`)
-                    }
+                    onClick={() => void openGithub(inst.manageUrl || `https://github.com/settings/installations/${inst.installationId}`)}
                   >
                     Manage
                   </button>
                   <button
                     type="button"
-                    className="set-button"
+                    className="set-button danger"
                     disabled={busy}
-                    onClick={() => void handleUnbind(inst.installationId)}
+                    onClick={() => void handleUnbind(inst.installationId, inst.accountLogin || `installation #${inst.installationId}`)}
                   >
                     Disconnect
                   </button>
                 </div>
               )}
             </Row>
-          ))
-        )}
-      </Group>
+          ))}
+        </Group>
+      )}
 
-      <Group
-        title="Repositories"
-        footer={`The installer and anyone with write access can call @${appSlug}. Add more logins per repo.`}
-      >
-        {!(status?.repos?.length) ? (
+      <More>
+        <Group actions={!offline && refresh("Refresh")}>
+          <ValueRow label="Events" value={status?.eventsOn ? "On" : "Off"} />
           <ValueRow
-            label="No repositories yet"
-            help="Install Botkins Agent and click Refresh."
-            value=""
+            label="Last delivery"
+            value={
+              status?.lastDelivery
+                ? `${status.lastDelivery.event} · ${status.lastDelivery.repository} (${formatTime(status.lastDelivery.receivedAt)})`
+                : "None yet"
+            }
           />
-        ) : (
-          status!.repos.map((repo) => {
-            const draft = allowDrafts[repo.fullName] ?? (repo.allowlist ?? []).join(", ");
-            return (
-              <div key={repo.fullName} style={{ borderBottom: "1px solid var(--line)", padding: "10px 14px", display: "grid", gap: 8 }}>
-                <SwitchRow
-                  label={repo.fullName}
-                  help={`Answer @${appSlug} mentions`}
-                  checked={repo.answerMentions}
-                  disabled={busy}
-                  onChange={(answerMentions) => void handleRepoPatch(repo.fullName, { answerMentions })}
-                />
-                <Row label="Default bot" help={`Used when @${appSlug} doesn't name a bot.`}>
-                  {(id, describedBy) => (
-                    <select
-                      id={id}
-                      aria-describedby={describedBy}
-                      className="set-select"
-                      disabled={busy}
-                      value={repo.defaultBotId ?? ""}
-                      onChange={(e) => void handleRepoPatch(repo.fullName, { defaultBotId: e.target.value || null })}
-                    >
-                      <option value="">Primary bot</option>
-                      {bots.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </Row>
-                <Row
-                  label="Extra allowlist (optional)"
-                  help="Comma-separated GitHub logins."
-                >
-                  {(id, describedBy) => (
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input
-                        id={id}
-                        aria-describedby={describedBy}
-                        type="text"
-                        className="set-input"
-                        placeholder="alice, bob"
-                        value={draft}
-                        disabled={busy}
-                        onChange={(e) => setAllowDrafts((prev) => ({ ...prev, [repo.fullName]: e.target.value }))}
-                      />
-                      <button
-                        type="button"
-                        className="set-button"
-                        disabled={busy}
-                        onClick={() => void handleRepoPatch(repo.fullName, { allowlist: draft })}
-                      >
-                        Save
-                      </button>
-                    </div>
-                  )}
-                </Row>
-              </div>
-            );
-          })
-        )}
-      </Group>
-
-      <Group
-        title="Fallback without App binding"
-        footer="Only for a self-hosted relay reaching private repos without the app."
-      >
-        <SwitchRow
-          label="Send your gh token to the relay"
-          help="Uses your GitHub CLI token when the app isn't installed."
-          checked={Boolean(status?.relayUserTokenFallback)}
-          disabled={busy}
-          onChange={(checked) => void handleRelayTokenFallback(checked)}
-        />
-      </Group>
+          {!fallbackOn && fallback}
+        </Group>
+      </More>
+      {dialogs.node}
     </div>
   );
 }

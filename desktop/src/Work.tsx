@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { BriefcaseBusiness, CalendarClock, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
+import { CalendarClock, Check, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
 import { formatFeedWork, formatWorkingDuration } from "./activityModel";
 import { storySteps } from "./activityStory";
 import { IconStack, WorkSteps } from "./ChatActivity";
 import { shortTime, type PageActions } from "./Pages";
 import { scheduleSummary, upcomingRuns, whenLabel } from "./Routines";
-import type { Run, State } from "./types";
+import type { Bot, Run, State } from "./types";
 import { Folded } from "./WorkBar";
 import { ActivityViews, showsWorkers, WorkersTable } from "./ChildWork";
 import { workingCount, type ChildWorkRow } from "./shared/childWork";
@@ -33,6 +33,7 @@ export function workCategory(run: Run, state: Pick<State, "requests">, day = inb
 /** A bot's Activity: every request it was given, newest first, and what is scheduled next. `state` holds only that bot's part. */
 export function ActivityPage({
   state,
+  bot: owner,
   actions,
   filter,
   setFilter,
@@ -42,10 +43,12 @@ export function ActivityPage({
   openWorker,
 }: {
   state: State;
+  /** Whose page this is. Its own rows don't repeat its name. */
+  bot?: Bot;
   actions: PageActions;
   filter: string;
   setFilter: (f: string) => void;
-  /** Opens Routines, optionally on one routine. */
+  /** Opens Flows, optionally on one flow. */
   routines: (target?: { id?: string }) => void;
   /** The run open beside the list, kept by the app so it is still open after a visit to its chat. */
   selected?: string;
@@ -79,6 +82,7 @@ export function ActivityPage({
   const shown = state.runs.filter((r) => filter === "All" || category.get(r.id) === filter);
   const upcoming = filter === "All" ? upcomingRuns(state) : [];
   const chatBot = (chatId: string) => state.bots.find((b) => b.id === state.chats.find((c) => c.id === chatId)?.botId);
+  const nameOf = (bot?: Bot) => (bot && bot.id !== owner?.id ? bot.name : undefined);
   const run = selectedId ? state.runs.find((r) => r.id === selectedId) : undefined;
   // A run that left the list (pruned, hidden) closes its pane.
   useEffect(() => {
@@ -155,13 +159,12 @@ export function ActivityPage({
         {FILTERS.map((f) => (
           <button type="button" className="chip" key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
             {f}
-            <span className="count">{counts[f]}</span>
+            {counts[f] > 0 && <span className="count">{counts[f]}</span>}
           </button>
         ))}
       </div>
       {shown.length > 0 && (
         <section className="page-section" aria-label="Requests">
-          <h2 className="group-label">{filter === "All" ? "Requests" : filter} · {shown.length}</h2>
           <div className="group">
             <Folded
               limit={25}
@@ -170,6 +173,7 @@ export function ActivityPage({
                 // The status shows as a small dot and word in its status color.
                 const tone = kind === "Working" ? "working" : kind === "Completed" ? "done" : kind === "Needs you" ? "needs" : "";
                 const work = formatFeedWork(r);
+                const about = [nameOf(chatBot(r.chatId)), r.trigger === "scheduled" ? "Scheduled" : r.scheduleId != null ? "Flow" : "", r.skill && "/" + r.skill].filter((part): part is string => !!part);
                 return (
                   <button
                     type="button"
@@ -181,15 +185,18 @@ export function ActivityPage({
                     tabIndex={r.id === tabRow ? 0 : -1}
                     onClick={() => open(r.id, false)}
                   >
-                    <i className={"work-dot " + tone} aria-hidden="true" />
+                    {kind === "Completed" ? <Check size={14} className="work-check" aria-hidden="true" /> : <i className={"work-dot " + tone} aria-hidden="true" />}
                     <span className="row-main">
                       <span className="row-title">{r.title}</span>
-                      <span className="row-sub">
-                        {chatBot(r.chatId)?.name} ·{" "}
-                        <span className={"status-word " + tone}>{kind === "Needs you" && r.status === "Working" ? "Waiting for you" : r.status}</span>
-                        {r.trigger === "scheduled" ? " · Scheduled" : r.scheduleId != null ? " · Routine" : ""}
-                        {r.skill ? " · /" + r.skill : ""}
-                      </span>
+                      {/* The check says Completed, so only a screen reader hears the word. */}
+                      {kind === "Completed" && <span className="visually-hidden">Completed</span>}
+                      {(kind !== "Completed" || about.length > 0) && (
+                        <span className="row-sub">
+                          {kind !== "Completed" && <span className={"status-word " + tone}>{kind === "Needs you" && r.status === "Working" ? "Waiting for you" : r.status}</span>}
+                          {kind !== "Completed" && about.length > 0 && " · "}
+                          {about.join(" · ")}
+                        </span>
+                      )}
                       {(work.kinds.length > 0 || work.summary) && (
                         <span className={"work-activity" + (tone === "working" ? " live" : "")}>
                           {work.kinds.length > 0 && <IconStack kinds={work.kinds} size={11} />}
@@ -210,19 +217,11 @@ export function ActivityPage({
         </section>
       )}
       {!shown.length && !upcoming.length && (
-        <div className="work-empty">
-          <span className="icon-tile">
-            <BriefcaseBusiness size={16} aria-hidden="true" />
-          </span>
-          <div>
-            <strong>{filter === "All" ? "No activity yet" : "No matching activity"}</strong>
-            <small>Each request you send appears here.</small>
-          </div>
-        </div>
+        <p className="work-empty">{filter === "All" ? "No activity yet." : "Nothing here."}</p>
       )}
       {upcoming.length > 0 && (
         <section className="page-section work-upcoming" aria-label="Upcoming">
-          <h2 className="group-label">Upcoming · {upcoming.length}</h2>
+          <h2 className="group-label">Upcoming</h2>
           <div className="group">
             <Folded
               rows={upcoming.map(({ chat, entry, bot, at }) => (
@@ -237,7 +236,7 @@ export function ActivityPage({
                   <span className="row-main">
                     <span className="row-title">{entry.routine ? entry.name : entry.prompt}</span>
                     <span className="row-sub">
-                      {bot?.name} · {scheduleSummary(entry)} · {entry.routine ? "Routine" : "Chat schedule"}
+                      {[nameOf(bot), scheduleSummary(entry)].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                   <time>{whenLabel(at)}</time>
@@ -257,7 +256,7 @@ export function ActivityPage({
           run={run}
           state={state}
           kind={category.get(run.id)}
-          botName={chatBot(run.chatId)?.name}
+          botName={nameOf(chatBot(run.chatId))}
           narrow={narrow}
           back={() => toList(false)}
           close={() => toList(true)}
@@ -308,7 +307,6 @@ function RunDetail({
     ?.messages.filter((m) => m.role === "assistant" && !m.interim && m.runId === run.id && m.text.trim())
     .at(-1)?.text;
   const metrics: [string, string][] = [
-    ["Steps", String(steps.length)],
     ...(took !== undefined ? [["Time", formatWorkingDuration(took)] as [string, string]] : []),
     ...(tokens ? [["Tokens", tokens.toLocaleString()] as [string, string]] : []),
     ...(run.usage?.cost ? [["Cost", "$" + run.usage.cost.toFixed(2)] as [string, string]] : []),
@@ -337,18 +335,18 @@ function RunDetail({
         {botName ? botName + " · " : ""}
         <span className={"status-word " + tone}>{kind === "Needs you" && live ? "Waiting for you" : run.status}</span>
         {" · " + shortTime(run.time)}
-        {run.trigger === "scheduled" ? " · Scheduled" : run.scheduleId != null ? " · Routine" : ""}
+        {run.trigger === "scheduled" ? " · Scheduled" : run.scheduleId != null ? " · Flow" : ""}
         {run.skill ? " · /" + run.skill : ""}
         {run.model?.model ? " · " + run.model.model : ""}
       </p>
-      <dl className="run-metrics">
+      {metrics.length > 0 && <dl className="run-metrics">
         {metrics.map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd>{value}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
       {asks.length > 0 && (
         <div className="run-asks">
           {asks.map((a) => (
@@ -363,7 +361,7 @@ function RunDetail({
       {steps.length > 0 && (
         <section aria-label="Steps">
           <h3 className="group-label">
-            Steps{failed > 0 ? " · " + failed + " failed" : ""}
+            Steps · {steps.length}{failed > 0 ? " · " + failed + " failed" : ""}
           </h3>
           <WorkSteps steps={steps} live={live} />
         </section>
@@ -374,12 +372,12 @@ function RunDetail({
           <p className="run-reply">{reply.length > 600 ? reply.slice(0, 600).trimEnd() + "…" : reply}</p>
         </section>
       )}
-      <div className="run-detail-actions">
+      {!asks.length && <div className="run-detail-actions">
         <button type="button" className="btn" onClick={openChat}>
           <MessageSquare size={15} aria-hidden="true" />
           Open chat
         </button>
-      </div>
+      </div>}
     </article>
   );
 }

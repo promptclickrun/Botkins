@@ -25,6 +25,7 @@ export { Group, type GroupProps, IconTile, Label, PlainRows, Row, switchColors, 
 export { LOADING_GRID_DELAY_MS, LoadingGrid, type LoadingGridProps } from "./LoadingGrid";
 export { Markdown, type PathLinks } from "./Markdown";
 export { Mascot, MascotPair } from "./Mascot";
+export { More } from "./More";
 export { PipIcon } from "./PipIcon";
 export { ProviderIcon } from "./ProviderIcon";
 export { QrCode } from "./QrCode";

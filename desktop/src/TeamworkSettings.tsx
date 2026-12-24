@@ -18,10 +18,10 @@ export default function TeamworkSettings({
 }) {
   return (
     <div className="int-section">
-      <Group footer="Bots on your linked computers can ask each other directly. Each computer keeps its own tool approvals.">
-        <SwitchRow label="Bots ask each other for help" checked={on} onChange={change} />
+      <Group>
+        <SwitchRow label="Bots ask each other for help" help="Includes bots on your linked computers. Each computer keeps its own tool approvals." checked={on} onChange={change} />
       </Group>
-      <Group title="Bots" footer={on ? undefined : "Turn on Teamwork above to choose participating bots."}>
+      <Group title="Who takes part">
         {state.bots.map((b) => {
           const id = "team-" + b.id;
           return (
@@ -31,12 +31,8 @@ export default function TeamworkSettings({
                 <span className="set-name" id={id}>
                   {b.name}
                 </span>
-                <small className="int-line">{b.role}</small>
               </div>
               <div className="set-control">
-                <span className="int-switch-label" aria-hidden="true">
-                  Takes part
-                </span>
                 <Switch
                   aria-label={b.name + " takes part"}
                   disabled={!on}

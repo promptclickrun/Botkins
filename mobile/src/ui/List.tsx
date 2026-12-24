@@ -134,12 +134,14 @@ export type RowProps = {
   /** Tints the title: an action row such as "Remove". */
   tone?: "accent" | "danger";
   disabled?: boolean;
+  /** For a row that opens something under itself: whether it is open, for VoiceOver. */
+  expanded?: boolean;
   subtitleLines?: number;
   /** Two lines each unless the page says otherwise, so what a row is about isn't cut. */
   titleLines?: number;
 };
 
-export function Row({ title, subtitle, leading, value, trailing, action, leadingAction, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, subtitleLines = 2, titleLines = 2 }: RowProps) {
+export function Row({ title, subtitle, leading, value, trailing, action, leadingAction, chevron, onPress, onLongPress, toggled, onToggle, tone, disabled, expanded, subtitleLines = 2, titleLines = 2 }: RowProps) {
   const { colors, control } = useTheme();
   const isSwitch = toggled !== undefined;
   const wrap = useContext(WrapRows);
@@ -191,6 +193,7 @@ export function Row({ title, subtitle, leading, value, trailing, action, leading
       feel="select"
       hitSlop={0}
       accessibilityLabel={[title, subtitle, value].filter(Boolean).join(", ")}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
     >
       {content}
     </Tap>

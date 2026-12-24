@@ -278,6 +278,7 @@ dialog > p[role="status"] { margin: 0; padding: 32px 24px; background: var(--can
 @media (hover: none) { .mp-model-line .mp-star { opacity: 1; } }
 .mp-more, .mp-older { gap: 8px; min-height: 44px; color: var(--face-accent-text); font: 700 calc(14px * var(--text-scale)) / 1.3 var(--face-display); }
 .mp-older { margin-inline: -14px; }
+.mp-inline .mp-older { margin-inline: 0; }
 .mp-subhead { padding: 8px 0 2px; color: var(--face-muted); font: 700 calc(12px * var(--text-scale)) / 1.3 var(--face-display); }
 .mp-note { padding: 14px 0; color: var(--face-muted); font-size: calc(13px * var(--text-scale)); }
 .mp-empty { display: grid; gap: 3px; padding: 14px 15px; border-radius: 16px; background: var(--mp-fill); font-size: calc(13px * var(--text-scale)); }

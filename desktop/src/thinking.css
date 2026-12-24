@@ -9,6 +9,10 @@
 .ts-preview > .lg-segmented {
   justify-self: start;
 }
+/* Five names in a phone-sized window: each takes a fifth of the card. */
+@media (max-width: 480px) {
+  .ts-preview > .lg-segmented { --lg-tab-width: calc((100vw - 112px) / 5) !important; }
+}
 .ts-wrap {
   --ts-track: color-mix(in srgb, var(--ink) 8%, var(--canvas));
   --ts-line: color-mix(in srgb, var(--ink) 15%, transparent);

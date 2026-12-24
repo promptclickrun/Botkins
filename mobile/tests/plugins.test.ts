@@ -174,7 +174,7 @@ test("a plugin an older computer switched off reads \"Needs review\", and each n
 
 test("chips, the line under a name, the status and the settings' states", () => {
   const markets: PluginMarketplace[] = [{ id: "awesome-copilot", name: "GitHub", source: "github/awesome-copilot", builtIn: true }];
-  assert.deepEqual(pluginChips(markets).map((chip) => chip.label), ["All", "GitHub", "Installed"]);
+  assert.deepEqual(pluginChips(markets).map((chip) => chip.label), ["All", "GitHub", "Added"]);
   assert.equal(pluginChips(markets)[1].marketplace, "awesome-copilot");
   const listing: PluginListing = { id: "opaque-1", name: "x", marketplace: "awesome-copilot" };
   assert.equal(byLine(listing, markets), "GitHub");

@@ -30,14 +30,14 @@ const siblings = [
     "market/personalities", "market/recipes",
   ],
   [
-    "settings/appearance", "settings/chat", "settings/personalities", "settings/voice",
+    "settings/appearance", "settings/chat", "settings/voice",
     "settings/notifications", "settings/general", "settings/people", "settings/connections",
     "settings/safety", "settings/devices", "settings/advanced",
   ],
   ["settings/window", "settings/thinking-style"],
   ["settings/voice/dictation", "settings/voice/reading", "settings/voice/live", "settings/voice/keys", "settings/voice/models/index"],
-  ["settings/computers", "settings/location", "settings/watch"],
-  ["settings/runtime", "settings/storage", "settings/experimental", "settings/feedback", "settings/about"],
+  ["settings/computers", "settings/location", "settings/watch", "settings/storage"],
+  ["settings/harness", "settings/runtime", "settings/images", "settings/experimental", "settings/feedback", "settings/about"],
   ["settings/diagnostics", "settings/energy"],
   ["profile/computers", "profile/devices"],
 ];

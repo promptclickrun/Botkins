@@ -14,7 +14,7 @@ import { clearLastCrash, readLastCrash } from "@/state/lastCrash";
 import { api, attempt, callHost } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { setTelemetryEnabled, useTelemetry } from "@/state/telemetry";
-import { Button, Group, Label, MascotPair, Page, Row, space, T, useTheme } from "@/ui";
+import { Button, Group, Label, MascotPair, More, Page, Row, space, T, useTheme } from "@/ui";
 import { platformName } from "./computer";
 import { capitalize } from "./shared";
 
@@ -30,16 +30,16 @@ function ComputerResources() {
     try { setView(await attempt(api.hostResources())); }
     finally { setPending(false); }
   }
-  return <>
+  return <View>
     <Label>Computer resources</Label>
     <Group>
       <Row title={pending ? "Loading…" : view ? "Refresh" : "Show resources"} disabled={pending}
-        onPress={() => void refresh()} subtitle={rows?.summary || "Commands on this computer"} subtitleLines={4} />
+        onPress={() => void refresh()} subtitle={rows?.summary || "Commands running on this computer"} subtitleLines={4} />
       {rows && !rows.jobs.length && <Row title="No recent commands." />}
       {rows?.jobs.map(job => <Row key={job.id} title={job.title} titleLines={2} value={job.state} subtitle={job.detail} subtitleLines={5} />)}
       {view && <Row title={view.isolation} titleLines={3} />}
     </Group>
-  </>;
+  </View>;
 }
 
 /** The app's name, its version, and the computer's. */
@@ -113,37 +113,8 @@ export default function About() {
       {meta && (
         <Group>
           <Row title="Your computer" value={capitalize(meta.app) + " " + meta.version} />
-          {!!info?.electron && <Row title="Electron" value={info.electron} />}
-          {!!info?.chrome && <Row title="Chromium" value={info.chrome} />}
-          {!!info?.platform && <Row title="Platform" value={platformName(info.platform)} />}
         </Group>
       )}
-      {online && !targetMember && (resources ? <ComputerResources key={target} /> :
-        <T variant="footnote" color="muted">Update the app on your computer to see computer resources.</T>)}
-      {telemetry.loaded && (
-        <>
-          <Label>Privacy</Label>
-          <Group>
-            <Row
-              title="Share usage and diagnostics"
-              subtitle="Features used, time open, errors, crashes and hangs"
-              subtitleLines={2}
-              toggled={telemetry.enabled}
-              onToggle={toggle}
-            />
-            <Row title="Object ID" subtitle={telemetry.objectId} subtitleLines={2} value="Copy" onPress={() => copy("Object ID", telemetry.objectId)} />
-            <Row title="Device ID" subtitle={telemetry.deviceId + " · this phone"} subtitleLines={2} value="Copy" onPress={() => copy("Device ID", telemetry.deviceId)} />
-            {!!hostIds && <Row title="Computer's Device ID" subtitle={hostIds.deviceId + (hostIds.enabled ? "" : " · sharing off")} subtitleLines={2} value="Copy" onPress={() => copy("Device ID", hostIds.deviceId)} />}
-          </Group>
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.lg }}>
-            Botkins sends no personal data: never what you or your bots write, file names, names, emails or addresses. The IDs are random. Tap one to copy it.
-          </T>
-        </>
-      )}
-      <Group>
-        <Row title="Energy readout" subtitle="What the app spends battery on" value={energyOn ? "On" : "Off"} chevron onPress={() => router.push("/settings/energy")} />
-        <Row title="Diagnostics" subtitle="Push keys and Live Activity decryption" chevron onPress={() => router.push("/settings/diagnostics")} />
-      </Group>
       {crash && (
         <>
           <Label>{crash.kind === "error" ? "Last error" : "Last screen that failed"}</Label>
@@ -176,6 +147,50 @@ export default function About() {
           </View>
         </>
       )}
+      {telemetry.loaded && (
+        <View>
+          <Label>Privacy</Label>
+          <Group>
+            <Row
+              title="Share usage and diagnostics"
+              subtitle="Features used, time open, errors, crashes and hangs"
+              subtitleLines={2}
+              toggled={telemetry.enabled}
+              onToggle={toggle}
+            />
+          </Group>
+          <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+            Never what you or your bots write, or names, file names, emails or addresses.
+          </T>
+        </View>
+      )}
+      <More title="Details">
+        {telemetry.loaded && (
+          <View>
+            <Group>
+              <Row title="Object ID" subtitle={telemetry.objectId} subtitleLines={2} value="Copy" onPress={() => copy("Object ID", telemetry.objectId)} />
+              <Row title="Device ID" subtitle={telemetry.deviceId + " · this phone"} subtitleLines={2} value="Copy" onPress={() => copy("Device ID", telemetry.deviceId)} />
+              {!!hostIds && <Row title="Computer's Device ID" subtitle={hostIds.deviceId + (hostIds.enabled ? "" : " · sharing off")} subtitleLines={2} value="Copy" onPress={() => copy("Device ID", hostIds.deviceId)} />}
+            </Group>
+            <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+              The IDs are random. They go with usage and diagnostics.
+            </T>
+          </View>
+        )}
+        {!!(info?.platform || info?.electron || info?.chrome) && (
+          <Group>
+            {!!info.platform && <Row title="Platform" value={platformName(info.platform)} />}
+            {!!info.electron && <Row title="Electron" value={info.electron} />}
+            {!!info.chrome && <Row title="Chromium" value={info.chrome} />}
+          </Group>
+        )}
+        {online && !targetMember && (resources ? <ComputerResources key={target} /> :
+          <T variant="footnote" color="muted">Update the app on your computer to see computer resources.</T>)}
+        <Group>
+          <Row title="Energy readout" value={energyOn ? "On" : "Off"} chevron onPress={() => router.push("/settings/energy")} />
+          <Row title="Diagnostics" subtitle="Push keys and Live Activity decryption" chevron onPress={() => router.push("/settings/diagnostics")} />
+        </Group>
+      </More>
     </Page>
   );
 }

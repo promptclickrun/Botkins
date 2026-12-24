@@ -11,7 +11,7 @@ import { Alert, View } from "react-native";
 import { checkHostUpdate, installHostUpdate, setHostUpdateAuto, setHostUpdatePreview } from "@/state/fleet";
 import { renameComputer, setSettingsHost, unpair, wake } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
-import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
+import { Badge, brand, Button, Dot, Group, IconTile, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 import { switchTo } from "@/features/home/computers";
 import { ScreenAccess } from "@/features/remote/ScreenAccess";
 import { Devices } from "./Devices";
@@ -143,9 +143,9 @@ export function HostPage({ id }: { id: string }) {
             {stateText}
           </T>
         </View>
-        <T variant="footnote" color="muted" center>
+        {!!hostLine(host, update) && <T variant="footnote" color="muted" center>
           {hostLine(host, update)}
-        </T>
+        </T>}
       </View>
 
       <View style={{ gap: space.sm }}>
@@ -160,7 +160,6 @@ export function HostPage({ id }: { id: string }) {
 
       {online && owner && (
         <View>
-          <Label>Status</Label>
           {!capable ? (
             <Group>
               <Row leading={<IconTile icon={RefreshCw} color={colors.ink2} />} title={meta ? "Botkins " + meta.version : "Botkins"} subtitle="Update the app on your computer" subtitleLines={2} />
@@ -179,7 +178,7 @@ export function HostPage({ id }: { id: string }) {
                 />
                 {!!last && update.last && <Row leading={<IconTile icon={History} color={update.last.ok ? colors.ink2 : colors.danger} />} title="Last update" subtitle={last} subtitleLines={0} />}
                 {typeof update.auto === "boolean" && (
-                  <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" subtitle={"Botkins on " + host.name + " installs a new version by itself"} subtitleLines={2} toggled={update.auto} onToggle={setAuto} />
+                  <Row leading={<IconTile icon={Zap} color={colors.ink2} />} title="Install updates automatically" subtitle="Restarts to install when its bots are idle" subtitleLines={2} toggled={update.auto} onToggle={setAuto} />
                 )}
                 {typeof update.preview === "boolean" && (
                   <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Preview builds" subtitle={previewLine(update)} subtitleLines={0} toggled={update.preview} disabled={busy} onToggle={setPreview} />
@@ -212,8 +211,6 @@ export function HostPage({ id }: { id: string }) {
           <Row
             leading={<IconTile icon={HardDrive} color={brand.tide} />}
             title="Storage"
-            subtitle="Workspace size, run pruning, cache"
-            subtitleLines={2}
             chevron
             onPress={() => openFor("/settings/storage")}
           />
@@ -229,7 +226,7 @@ export function HostPage({ id }: { id: string }) {
       )}
       {!inUse && host.state !== "away" && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          To unpair it, turn off the unified view and use it first.
+          To unpair it, turn off “Operate all bots in one view” and use it first.
         </T>
       )}
     </Page>

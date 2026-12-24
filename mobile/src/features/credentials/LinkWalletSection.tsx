@@ -1,4 +1,4 @@
-// Settings › Credentials — Link Agent Wallet section (mobile).
+// Settings › Credential Vault: Link by Stripe, one card in the Wallet.
 // Connects a personal Stripe Link wallet on the computer via OAuth 2.0 device flow.
 // Tokens remain sealed in the computer's vault and never reach the phone or relay.
 import { CreditCard, ExternalLink, History, Link2, Lock, ShieldAlert } from "lucide-react-native";
@@ -9,7 +9,7 @@ import type { BotToolSetting, HostToolFamilyPolicy, LinkPaymentAuditEntry, LinkW
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { onComputerChange } from "@/state/store";
-import { Badge, EmptyState, Group, IconTile, Label, Loading, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
+import { Badge, Group, IconTile, Loading, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
 import { Modal } from "@/ui/Modal";
 
 export const PAYMENTS_CAPABILITY = "payments-v1";
@@ -95,10 +95,8 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
   const meta = usePart("meta");
   const supported = !!meta?.capabilities?.includes(PAYMENTS_CAPABILITY);
   const wallet = useLinkWalletStore((s) => s.wallet);
-  const audit = useLinkWalletStore((s) => s.audit);
   const computerGen = useLinkWalletStore((s) => s.computerGen);
   const [busy, setBusy] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollingId = useRef<string | null>(null);
 
@@ -147,7 +145,6 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
   };
 
   useEffect(() => {
-    setAuditOpen(false);
     stopPolling();
     if (supported) void load(refreshKey > 0);
     return () => stopPolling();
@@ -243,159 +240,123 @@ export function LinkWalletSection({ refreshKey = 0 }: { refreshKey?: number }) {
     : undefined;
   const verif = wallet?.connected ? verificationBadge(wallet.verificationRequirement?.status) : null;
   const verifUrl = wallet?.verificationRequirement?.actionUrl;
-  const auditCount = audit?.length ?? 0;
 
-  return (
-    <>
-      <View>
-        <Label>Agent payments (Link wallet)</Label>
-        {wallet === undefined ? (
-          <Loading />
-        ) : wallet.connected ? (
-          <Group>
-            <Row
-              leading={<IconTile icon={CreditCard} color={colors.accent} size={36} />}
-              title={wallet.email || "Link by Stripe"}
-              subtitle={limitSummary || "Connected on your computer. Tokens never leave the vault."}
-              trailing={<Badge label="Connected" tone="success" />}
-            />
-            {verif ? (
-              <Row
-                leading={<IconTile icon={isAllowedLinkUrl(verifUrl) ? ExternalLink : ShieldAlert} color={colors.warning} size={36} />}
-                title={isAllowedLinkUrl(verifUrl) ? "Complete Link verification" : verif.label}
-                subtitle={wallet.verificationRequirement?.status || "Check Link to verify your wallet"}
-                trailing={<Badge label={verif.label} tone={verif.tone} />}
-                chevron={isAllowedLinkUrl(verifUrl)}
-                onPress={isAllowedLinkUrl(verifUrl) ? () => openAllowedLink(verifUrl) : undefined}
-              />
-            ) : null}
-            {toolPolicy ? (
-              <View
-                style={{
-                  padding: space.md,
-                  gap: space.sm,
-                  borderTopWidth: 1,
-                  borderTopColor: colors.line,
-                }}
-              >
-                <View style={{ gap: 2 }}>
-                  <T variant="callout" weight="600">
-                    Agent payment tools
-                  </T>
-                  <T variant="footnote" color="muted">
-                    {paymentPolicyNote(toolPolicy)}
-                  </T>
-                </View>
-                <Segmented
-                  options={POLICY_CHOICES}
-                  value={toolPolicy.setting}
-                  onChange={(setting) => void updatePaymentPolicy(setting)}
-                />
-              </View>
-            ) : null}
-            <Row
-              leading={<IconTile icon={History} color={colors.ink2} size={36} />}
-              title="Payment audit log"
-              subtitle={auditCount ? `${auditCount} ${auditCount === 1 ? "entry" : "entries"}` : "No payments yet"}
-              chevron
-              onPress={() => setAuditOpen(true)}
-            />
-            <Row
-              title="Disconnect Link"
-              tone="danger"
-              onPress={busy ? undefined : disconnect}
-            />
-          </Group>
-        ) : wallet.vaultLocked ? (
-          <Group>
-            <Row
-              leading={<IconTile icon={Lock} color={colors.warning} size={36} />}
-              title="Vault locked"
-              subtitle="Unlock or reset the credential vault on your computer before connecting Link."
-              trailing={<Badge label="Locked" tone="warning" />}
-            />
-          </Group>
-        ) : wallet.pending ? (
-          <Group>
-            <Row
-              leading={<IconTile icon={Link2} color={colors.accent} size={36} />}
-              title={`Approve code ${wallet.pending.userCode}`}
-              subtitle="Finish signing in with Link in your browser"
-              trailing={<Badge label="Waiting" tone="warning" />}
-              onPress={
-                isAllowedLinkUrl(wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl)
-                  ? () => openAllowedLink(wallet.pending!.verificationUrlComplete || wallet.pending!.verificationUrl)
-                  : undefined
-              }
-            />
-            <Row title="Cancel sign-in" onPress={() => void cancelConnect()} />
-          </Group>
-        ) : (
-          <Group>
-            <Row
-              leading={<IconTile icon={CreditCard} color={colors.accent} size={36} />}
-              title="Connect Link"
-              subtitle="Approve bot purchases in Stripe Link"
-              tone="accent"
-              chevron
-              onPress={busy ? undefined : () => void connect()}
-            />
-            {toolPolicy?.source === "host" ? (
-              <View
-                style={{
-                  padding: space.md,
-                  gap: space.sm,
-                  borderTopWidth: 1,
-                  borderTopColor: colors.line,
-                }}
-              >
-                <View style={{ gap: 2 }}>
-                  <T variant="callout" weight="600">
-                    Agent payment tools
-                  </T>
-                  <T variant="footnote" color="muted">
-                    {paymentPolicyNote(toolPolicy)}
-                  </T>
-                </View>
-                <Segmented
-                  options={POLICY_CHOICES}
-                  value={toolPolicy.setting}
-                  onChange={(setting) => void updatePaymentPolicy(setting)}
-                />
-              </View>
-            ) : null}
-            {auditCount > 0 ? (
-              <Row
-                leading={<IconTile icon={History} color={colors.ink2} size={36} />}
-                title="Payment audit log"
-                subtitle={`${auditCount} ${auditCount === 1 ? "entry" : "entries"}`}
-                chevron
-                onPress={() => setAuditOpen(true)}
-              />
-            ) : null}
-          </Group>
-        )}
+  const paymentTools = toolPolicy ? (
+    <View style={{ padding: space.lg, gap: space.sm }}>
+      <View style={{ gap: 2 }}>
+        <T variant="callout" weight="500">
+          Payment tools
+        </T>
+        <T variant="footnote" color="muted">
+          {paymentPolicyNote(toolPolicy)}
+        </T>
       </View>
+      <Segmented options={POLICY_CHOICES} value={toolPolicy.setting} onChange={(setting) => void updatePaymentPolicy(setting)} />
+    </View>
+  ) : null;
 
-      <Modal visible={auditOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAuditOpen(false)}>
-        <Sheet title="Payment audit log" onClose={() => setAuditOpen(false)}>
-          {!auditCount ? (
-            <EmptyState icon={History} title="No agent payments yet" text="Purchase requests show up here." />
-          ) : (
-            <Group>
-              {audit!.map((entry) => (
-                <Row
-                  key={entry.id}
-                  leading={<IconTile icon={History} color={colors.ink2} size={36} />}
-                  title={`${entry.merchant} · ${formatAmount(entry.amount, entry.currency)}`}
-                  subtitle={`${entry.botName || entry.botId || "Bot"} · ${entry.spendRequestId}`}
-                  trailing={<Badge label={entry.status} tone={statusTone(entry.status)} />}
-                />
-              ))}
-            </Group>
-          )}
+  if (wallet === undefined) return <Loading />;
+  if (wallet.connected)
+    return (
+      <Group>
+        <Row
+          leading={<IconTile icon={CreditCard} color={colors.accent} size={36} />}
+          title="Link by Stripe"
+          subtitle={[wallet.email, limitSummary || "You approve every purchase in Link."].filter(Boolean).join(" · ")}
+          subtitleLines={3}
+          trailing={<Badge label="Connected" tone="success" />}
+        />
+        {verif ? (
+          <Row
+            leading={<IconTile icon={isAllowedLinkUrl(verifUrl) ? ExternalLink : ShieldAlert} color={colors.warning} size={36} />}
+            title={isAllowedLinkUrl(verifUrl) ? "Complete Link verification" : verif.label}
+            subtitle={wallet.verificationRequirement?.status || "Check Link to verify your wallet"}
+            trailing={<Badge label={verif.label} tone={verif.tone} />}
+            chevron={isAllowedLinkUrl(verifUrl)}
+            onPress={isAllowedLinkUrl(verifUrl) ? () => openAllowedLink(verifUrl) : undefined}
+          />
+        ) : null}
+        {paymentTools}
+        <Row title="Disconnect Link" tone="danger" onPress={busy ? undefined : disconnect} />
+      </Group>
+    );
+  if (wallet.vaultLocked)
+    return (
+      <Group>
+        <Row
+          leading={<IconTile icon={Lock} color={colors.warning} size={36} />}
+          title="Link by Stripe"
+          subtitle="Unlock or reset the vault on your computer to use Link."
+          trailing={<Badge label="Vault locked" tone="warning" />}
+        />
+      </Group>
+    );
+  if (wallet.pending) {
+    const url = wallet.pending.verificationUrlComplete || wallet.pending.verificationUrl;
+    return (
+      <Group>
+        <Row
+          leading={<IconTile icon={Link2} color={colors.accent} size={36} />}
+          title={`Approve code ${wallet.pending.userCode}`}
+          subtitle="Finish signing in with Link in your browser"
+          trailing={<Badge label="Waiting" tone="warning" />}
+          onPress={isAllowedLinkUrl(url) ? () => openAllowedLink(url) : undefined}
+        />
+        <Row title="Cancel sign-in" onPress={() => void cancelConnect()} />
+      </Group>
+    );
+  }
+  return (
+    <Group>
+      <Row
+        leading={<IconTile icon={CreditCard} color={colors.accent} size={36} />}
+        title="Connect Link by Stripe"
+        subtitle="Bots can ask to buy things. You approve each one in Link."
+        tone="accent"
+        onPress={busy ? undefined : () => void connect()}
+      />
+      {toolPolicy?.source === "host" ? paymentTools : null}
+    </Group>
+  );
+}
+
+/** Whether there is a payment log to open: Link is connected, or something was bought before. */
+export function usePaymentActivity() {
+  const supported = !!usePart("meta")?.capabilities?.includes(PAYMENTS_CAPABILITY);
+  const known = useLinkWalletStore((s) => !!s.wallet?.connected || !!s.audit?.length);
+  return supported && known;
+}
+
+/** What bots bought or asked to buy, behind the vault's More row. */
+export function PaymentActivityRow() {
+  const { colors } = useTheme();
+  const audit = useLinkWalletStore((s) => s.audit);
+  const [open, setOpen] = useState(false);
+  const count = audit?.length ?? 0;
+  return (
+    <Group>
+      <Row
+        leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+        title="Payment activity"
+        value={count ? String(count) : "Nothing yet"}
+        chevron={count > 0}
+        onPress={count ? () => setOpen(true) : undefined}
+      />
+      <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
+        <Sheet title="Payment activity" onClose={() => setOpen(false)}>
+          <Group>
+            {audit?.map((entry) => (
+              <Row
+                key={entry.id}
+                leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+                title={`${entry.merchant} · ${formatAmount(entry.amount, entry.currency)}`}
+                subtitle={`${entry.botName || entry.botId || "Bot"} · ${entry.spendRequestId}`}
+                trailing={<Badge label={entry.status} tone={statusTone(entry.status)} />}
+              />
+            ))}
+          </Group>
         </Sheet>
       </Modal>
-    </>
+    </Group>
   );
 }

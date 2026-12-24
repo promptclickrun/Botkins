@@ -98,7 +98,7 @@ export function ExternalAgentResourceEditor({
             <Row
               title={kind.label}
               subtitle={on ? resourceSummary(grant) : kind.help}
-              subtitleLines={2}
+              subtitleLines={3}
               trailing={
                 <Switch
                   accessibilityLabel={kind.label}

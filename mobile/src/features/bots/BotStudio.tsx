@@ -73,7 +73,7 @@ export function Studio({ saved, options, busy, save, close, hostId }: {
             <GeneratedCaption flow={flow} />
           ) : (
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm }}>
-              {avatars.available && <Button title="Generate avatar" icon={Sparkles} size="sm" disabled={busy} onPress={flow.begin} accessibilityLabel="Generate avatar" />}
+              {avatars.available && <Button title="Generate avatar" icon={Sparkles} variant="secondary" size="sm" disabled={busy} onPress={flow.begin} accessibilityLabel="Generate avatar" />}
               <Button title="Shuffle" icon={Shuffle} variant="secondary" size="sm" disabled={busy} onPress={() => setLook(randomLook(options))} accessibilityLabel="Shuffle look" />
             </View>
           )}

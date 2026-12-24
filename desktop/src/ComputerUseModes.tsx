@@ -49,7 +49,7 @@ export function computerUseModesShown(host: ComputerUseHost) {
 export function ComputerUseModes({ settings, host, openDefaults, openDecision }: {
   settings: Pick<Preferences, "computerUse" | "realtimeComputerUse" | "decisionModel" | "computerUseModel">;
   host: ComputerUseHost;
-  /** Opens Settings › All defaults, where the Default computer-use model is chosen. */
+  /** Opens Settings › Model defaults, where the Computer use model is chosen. */
   openDefaults?: () => void;
   openDecision?: () => void;
 }) {

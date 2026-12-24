@@ -161,7 +161,7 @@ export function ScreenPanel({ state, localTab, note = "A bot opened this panel. 
   }
   return (
     <div className="int-section pane-screen">
-      <p className="pane-screen-note">{note}</p>
+      {note && <p className="pane-screen-note">{note}</p>}
       {(!state.remote?.unified || localTab) && !state.remote?.using && status && !status.locked && status.screen.mode !== "off" && <BrowserButton />}
       {!status ? (
         error ? (

@@ -1125,7 +1125,7 @@ export function Composer({
             style={{ flexDirection: "row", alignItems: "flex-end", display: preview ? "none" : "flex" }}
           >
             {topicChannel ? (
-              <Tap onPress={mention} feel="select" hitSlop={0} accessibilityLabel="Mention an agent"
+              <Tap onPress={mention} feel="select" hitSlop={0} accessibilityLabel="Mention a bot"
                 style={{ width: ROW, height: ROW, alignItems: "center", justifyContent: "center" }}>
                 <AtSign size={chrome.plusIcon} color={colors.ink2} />
               </Tap>

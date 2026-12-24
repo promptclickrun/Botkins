@@ -7,6 +7,7 @@
 // The layout, its density and the lazy folders are after T3 Code's file browser panel
 // (apps/web/src/components/files/FileBrowserPanel.tsx, MIT; see THIRD-PARTY-NOTICES.txt). The tree
 // is drawn by hand: rows of one height, only those in view.
+import { revealWord } from "./revealWord";
 import { ArrowUp, ChevronDown, ChevronRight, Ellipsis, File, FileCode, FileImage, FileText, Folder, FolderLock, FolderOpen, HardDrive, House, LocateFixed, RefreshCw, Search, X } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -624,8 +625,6 @@ export default function FilesPanel({ state, chat, preview }: { state: State; cha
     </section>
   );
 }
-
-const revealWord = () => (/Mac/i.test(navigator.platform) ? "Show in Finder" : /Win/i.test(navigator.platform) ? "Show in File Explorer" : "Show in folder");
 
 type Item = (label: ReactNode, act: () => void, key?: string) => ReactNode;
 

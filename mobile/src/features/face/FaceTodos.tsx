@@ -13,7 +13,7 @@ export default function FaceTodos() {
     <FacePage title="My to-dos" actions={<IconButton icon={Plus} size={44} label="New to-do" onPress={() => create((n) => n + 1)} />}>
       <InboxTodos newItem={newItem} />
       <InboxAlarms />
-      <T variant="footnote" color="muted">Your to-dos, their reminders and this phone’s alarms show here. Only you see them, unless you share a to-do.</T>
+      <T variant="footnote" color="muted">Only you see these, unless you share a to-do.</T>
     </FacePage>
   );
 }

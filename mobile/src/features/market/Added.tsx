@@ -45,7 +45,7 @@ export default function Added() {
       )}
       <PlainRows.Provider value>
       {waiting.length > 0 && <View><Label>Needs you</Label><Group>{waiting.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
-      {rest.length > 0 && <View><Label>Added</Label><Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
+      {rest.length > 0 && <View>{waiting.length > 0 && <Label>Added</Label>}<Group>{rest.map((item) => <AddonRow key={item.key} item={item} />)}</Group></View>}
       </PlainRows.Provider>
       {!shown.length && <EmptyState icon={Puzzle} title="Nothing added yet" text="Bots, apps, plugins and flows you add are listed here." />}
     </Page>
@@ -87,9 +87,10 @@ function Item({ item }: { item: Addon }) {
     if (item.fix?.kind === "check" || item.fix?.serverId) void run(() => (item.fix?.kind === "check" ? checkConnection(item) : resumeSignIn(item)));
     else fixAddon(item);
   };
-  const remove = () => Alert.alert("Remove " + item.name + "?", item.remove + " This can't be undone.", [
+  const verb = item.kind === "plugin" ? "Uninstall" : "Remove";
+  const remove = () => Alert.alert(verb + " " + item.name + "?", item.remove + " This can't be undone.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Remove", style: "destructive", onPress: () => void run(() => removeAddon(item), "Removed").then((ok) => { if (ok) router.back(); }) },
+    { text: verb, style: "destructive", onPress: () => void run(() => removeAddon(item), verb === "Uninstall" ? "Uninstalled" : "Removed").then((ok) => { if (ok) router.back(); }) },
   ]);
   // Only the owner may change which apps a bot has.
   const chooses = item.kind === "plugin" || (item.kind === "app" && !member);
@@ -122,7 +123,7 @@ function Item({ item }: { item: Addon }) {
         </View>
       )}
       {item.keep && <T variant="footnote" color="muted">{item.keep}</T>}
-      {item.remove && canRemove && <Group><Row title={"Remove " + item.name} titleLines={2} tone="danger" disabled={!online || busy} onPress={remove} /></Group>}
+      {item.remove && canRemove && <Group><Row title={verb + " " + item.name} titleLines={2} tone="danger" disabled={!online || busy} onPress={remove} /></Group>}
     </Page>
   );
 }

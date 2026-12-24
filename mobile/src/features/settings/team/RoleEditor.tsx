@@ -1,11 +1,12 @@
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react-native";
+import { Fragment, useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import type { Role } from "@/link/types";
 import { useBots, useOnline, usePart, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { BotAvatar, Button, EmptyState, Field, Group, Label, Row, Segmented, Sheet, space, T } from "@/ui";
+import { BotAvatar, Button, EmptyState, Field, Group, Label, Row, Segmented, Sheet, space, T, useTheme } from "@/ui";
 import { isolationHelp, reductionHelp, isolate, isolatedActions, changeSelection, actionLabel, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "@/state/team";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -57,6 +58,12 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
   const [projects, setProjects] = useState(original.projects ?? []);
   const [visible, setVisible] = useState<Role["bots"]>(original.bots === "all" ? "all" : [...original.bots]);
   const [busy, setBusy] = useState(false);
+  const { colors } = useTheme();
+  /** The permission whose actions are shown, under its row. */
+  const [open, setOpen] = useState<string>();
+  // What a role gives changes only through these, so a new object means a change to save.
+  const [first] = useState({ perms, limits, projects, visible });
+  const edited = perms !== first.perms || limits !== first.limits || projects !== first.projects || visible !== first.visible;
   const used = !!role && ownerGroups.some((group) => group.roleId === role.id);
 
   const save = async () => {
@@ -79,56 +86,67 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
     <Sheet title={role ? "Edit role" : "New role"} action="Save" onAction={() => void save()} actionDisabled={!name.trim() || !online} actionLoading={busy}>
       <Field label="Name" value={name} onChangeText={setName} maxLength={40} autoCapitalize="words" autoFocus={!role} />
       <View style={{ gap: space.xs }}>
-        <Label>Access preview</Label>
         <T variant="subhead">{roleSummary({ name, perms, bots: visible, projects, ...limits })}</T>
         <T variant="footnote" color="muted">{affected} {affected === 1 ? "member" : "members"} · {groups.map((g) => g.name).join(", ") || "No groups"}</T>
-        <T variant="footnote" color="muted">{ownerOnly}</T>
-        {extended && roleGuidance({ name, perms, bots: visible, projects, ...limits }).map((note) => <T key={note} variant="footnote" color="muted">{note}</T>)}
-        {!extended && <T variant="footnote" color="muted">Update the app on your computer for more permissions.</T>}
+        {extended && roleGuidance({ name, perms, bots: visible, projects, ...limits }).map((note) => <T key={note} variant="footnote" color="warning">{note}</T>)}
+        {/* Someone uses this role now, so what a smaller role stops is said before it is saved. */}
+        {fine && !!affected && edited && <T variant="footnote" color="muted">{reductionHelp}</T>}
       </View>
-      {fine && <View style={{ gap: space.sm }}>
-        <Label>Agent runtime</Label>
-        <Group><Row title="Isolated chats" toggled={!!limits.isolated} onToggle={on => { if (on) setPerms(isolate); setLimits(current => ({ ...current, isolated: on })); }} /></Group>
-        <T variant="footnote" color="muted">{isolationHelp}</T>
-        {!!affected && <T variant="footnote" color="muted">{reductionHelp}</T>}
-      </View>}
-      {scopes.map((scope) => (
-        <View key={scope.id}>
-          {/* The scope is still "today" on the wire. On a computer with spaces it governs every space, and is shown as Spaces. */}
-          <Label>{scope.id === "today" && spacesOn ? "Spaces" : scope.label}</Label>
-          {extended && <T variant="footnote" color="muted" style={{ marginBottom: space.sm }}>{scopeHelp[scope.id]}</T>}
-          <Group>
-            {scope.actions.map((action) => (
+
+      <View>
+        <Label>Visible bots</Label>
+        <Group>
+          <View style={{ padding: space.lg }}>
+            <Segmented options={[{ value: "all", label: "All bots" }, { value: "picked", label: "Choose bots" }]} value={visible === "all" ? "all" : "picked"} onChange={selectMode} />
+          </View>
+          {visible !== "all" &&
+            bots.map((bot) => (
               <Row
-                key={action}
-                title={actionLabel(scope.id, action)}
-                toggled={!!perms[scope.id]?.includes(action)}
-                disabled={!online || (!!limits.isolated && !isolatedActions[scope.id]?.includes(action))}
-                onToggle={(enabled) => setPerms((current) => toggleRoleAction(current, scope.id, action, enabled))}
+                key={bot.id}
+                leading={<BotAvatar bot={bot} size={32} />}
+                title={bot.name}
+                toggled={visible.includes(bot.id)}
+                onToggle={(on) => setVisible((current) => on ? [...(Array.isArray(current) ? current : []), bot.id] : (Array.isArray(current) ? current.filter((id) => id !== bot.id) : []))}
               />
             ))}
-          </Group>
-        </View>
-      ))}
+        </Group>
+      </View>
 
-      {fine && (["pages", "workflows"] as const).map(key => {
-        const wiki = key === "pages";
-        if (!perms[wiki ? "wiki" : "workflows"]?.includes("view")) return null;
-        const selected = limits[key];
-        const list = wiki ? pages?.map(p => ({ id: p.path, name: p.title + " · " + p.path })) : workflows;
-        return <View key={key} style={{ gap: space.sm }}>
-          <Label>{wiki ? "Shared wiki pages" : "Shared workflows"}</Label>
-          <Group>
-            <Row title={wiki ? "All pages" : "All eligible workflows"} toggled={!Array.isArray(selected)}
-              onToggle={on => setLimits(d => ({ ...d, [key]: on ? "all" : [] }))} />
-            {Array.isArray(selected) && <>
-              {!list?.length && <Row title={list ? "Nothing available to share." : "Loading pages…"} />}
-              {list?.map(item => <Row key={item.id} title={item.name} toggled={selected.includes(item.id)}
-                onToggle={on => setLimits(d => ({ ...d, [key]: changeSelection(d[key], item.id, on) }))} />)}
-            </>}
-          </Group>
-        </View>;
-      })}
+      <View>
+        <Label>Permissions</Label>
+        <Group>
+          {scopes.map((scope) => {
+            // The scope is still "today" on the wire. On a computer with spaces it governs every space, and is shown as Spaces.
+            const label = scope.id === "today" && spacesOn ? "Spaces" : scope.label;
+            const granted = scope.actions.filter((action) => perms[scope.id]?.includes(action));
+            const expanded = open === scope.id;
+            return (
+              <Fragment key={scope.id}>
+                <Row
+                  title={label}
+                  subtitle={expanded ? (extended ? scopeHelp[scope.id] : undefined) : granted.map((action) => actionLabel(scope.id, action)).join(", ") || "None"}
+                  subtitleLines={expanded ? 4 : 2}
+                  expanded={expanded}
+                  trailing={<ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={expanded ? { transform: [{ rotate: "180deg" }] } : undefined} />}
+                  onPress={() => setOpen(expanded ? undefined : scope.id)}
+                />
+                {expanded && scope.actions.map((action) => (
+                  <Row
+                    key={action}
+                    leading={<View style={{ width: space.sm }} />}
+                    title={actionLabel(scope.id, action)}
+                    toggled={!!perms[scope.id]?.includes(action)}
+                    disabled={!online || (!!limits.isolated && !isolatedActions[scope.id]?.includes(action))}
+                    onToggle={(enabled) => setPerms((current) => toggleRoleAction(current, scope.id, action, enabled))}
+                  />
+                ))}
+              </Fragment>
+            );
+          })}
+        </Group>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>{ownerOnly}{extended ? "" : " Update the app on your computer for more permissions."}</T>
+      </View>
+
       {extended && perms.projects?.includes("view") && (
         <View>
           <Label>Shared projects</Label>
@@ -141,29 +159,34 @@ function Editor({ ownerGroups, role, online, bots }: { ownerGroups: { id: string
           </Group>
         </View>
       )}
-      <View>
-        <Label>Visible agents</Label>
-        <Group>
-          <View style={{ padding: space.lg }}>
-            <Segmented options={[{ value: "all", label: "All" }, { value: "picked", label: "Pick bots" }]} value={visible === "all" ? "all" : "picked"} onChange={selectMode} />
-          </View>
-          {visible !== "all" &&
-            bots.map((bot) => (
-              <Row
-                key={bot.id}
-                leading={<BotAvatar bot={bot} size={40} />}
-                title={bot.name}
-                toggled={visible.includes(bot.id)}
-                onToggle={(on) => setVisible((current) => on ? [...(Array.isArray(current) ? current : []), bot.id] : (Array.isArray(current) ? current.filter((id) => id !== bot.id) : []))}
-              />
-            ))}
-        </Group>
-      </View>
+      {fine && (["pages", "workflows"] as const).map(key => {
+        const wiki = key === "pages";
+        if (!perms[wiki ? "wiki" : "workflows"]?.includes("view")) return null;
+        const selected = limits[key];
+        const list = wiki ? pages?.map(p => ({ id: p.path, name: p.title + " · " + p.path })) : workflows;
+        return <View key={key}>
+          <Label>{wiki ? "Shared wiki pages" : "Shared flows"}</Label>
+          <Group>
+            <Row title={wiki ? "All pages" : "All flows that can be shared"} toggled={!Array.isArray(selected)}
+              onToggle={on => setLimits(d => ({ ...d, [key]: on ? "all" : [] }))} />
+            {Array.isArray(selected) && <>
+              {!list?.length && <Row title={list ? "Nothing to share yet" : "Loading pages…"} />}
+              {list?.map(item => <Row key={item.id} title={item.name} toggled={selected.includes(item.id)}
+                onToggle={on => setLimits(d => ({ ...d, [key]: changeSelection(d[key], item.id, on) }))} />)}
+            </>}
+          </Group>
+        </View>;
+      })}
+
+      {fine && <View style={{ gap: space.sm }}>
+        <Group><Row title="Isolated chats" toggled={!!limits.isolated} onToggle={on => { if (on) setPerms(isolate); setLimits(current => ({ ...current, isolated: on })); }} /></Group>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>{isolationHelp}</T>
+      </View>}
 
       {!!role && (
         <View style={{ gap: space.sm }}>
-          <Button title="Delete role" variant="danger" wide disabled={used || !online} onPress={remove} />
-          {used && <T variant="footnote" color="muted" center>Groups using this role must move first.</T>}
+          <Button title="Delete role…" variant="danger" wide disabled={used || !online} onPress={remove} />
+          {used && <T variant="footnote" color="muted" center>Move the groups that use this role first.</T>}
         </View>
       )}
     </Sheet>

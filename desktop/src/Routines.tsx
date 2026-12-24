@@ -7,6 +7,7 @@ import { Choices } from "./Preferences";
 import { categories as goalCategories } from "./Board";
 import type { Bot, Cadence, ChannelNotifyTarget, Chat, ChatSchedule, ModelChoice, PhoneLink, Run, RoutineDelivery, State } from "./types";
 import ModelPicker, { ModelBadge } from "./ModelPicker";
+import { More } from "./SettingsRows";
 import { listHost } from "./providers";
 import { activeTargetsOnly, buildNotifyTargetView, countRemovedTargetIds, isDeviceChecked, normalizeTargets, toggleDeviceTarget, togglePersonTarget, type NotifyMode, type TargetPersonOption } from "./notifyTargets";
 import { canPickChannels, ChannelTargetsPicker, useChannelDestinations } from "./ChannelTargetsPicker";
@@ -223,7 +224,7 @@ export function ZoneInput({ value, onChange }: { value: string; onChange: (z: st
 
 type Destination = RoutineDelivery["to"];
 const DESTINATIONS: { id: Destination; name: string; note: string }[] = [
-  { id: "none", name: "No output", note: "Runs quietly. No reply, no alert." },
+  { id: "none", name: "No output", note: "With no output, it never publishes or notifies." },
   { id: "routine", name: "Its own chat", note: "Results stay in this flow's chat." },
   { id: "chat", name: "Chat with the bot", note: "Also sent as an unread message from the bot." },
   { id: "feed", name: "Feed", note: "Also posted to Feed on Today." },
@@ -340,6 +341,8 @@ export function RoutineEditor({
   const channelsChanged = JSON.stringify(channels) !== JSON.stringify(savedChannels);
   const scripted = runs === "script";
   const needsPrompt = !scripted || followUp;
+  // A flow that already uses one of the rarer settings shows them.
+  const [startsWithMore] = useState(!!(item && (item.entry.script || item.chat.model || item.entry.deleteAfterRun || item.entry.lightContext || item.entry.allowReadyTasks)));
   const selectedBot = state.bots.find((b) => b.id === bot);
   const botName = selectedBot?.name ?? "the bot";
   const routinesDefault = state.settings.routineModel ?? selectedBot?.model ?? state.settings.model;
@@ -375,7 +378,7 @@ export function RoutineEditor({
     const t = setTimeout(() => {
       api
         .previewCadence(cadence, zone)
-        .then((p) => live && setPreview({ text: "Next run " + whenLabel(p.nextAt) }))
+        .then((p) => live && setPreview({ text: "Next run " + whenLabel(p.nextAt).replace(/^To/, "to") }))
         .catch((e) => live && setPreview({ text: String(e.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), error: true }));
     }, 150);
     return () => {
@@ -428,10 +431,13 @@ export function RoutineEditor({
         }
       }}
     >
-      {/* The fields in the phone's groups: what it is, what it does, when, and where the result goes. */}
+      {/* Who does what, when, and where the result goes. The rest is under More options. */}
       <section className="page-section" aria-label="Flow">
-        <h2 className="group-label">What it is</h2>
         <div className="group padded routine-form">
+          <label>
+            Name
+            <input required maxLength={80} value={name} placeholder="Morning inbox check" onChange={(e) => setName(e.target.value)} />
+          </label>
           <label>
             Bot
             <select value={bot} disabled={!!item} onChange={(e) => setBot(e.target.value)}>
@@ -443,34 +449,6 @@ export function RoutineEditor({
             </select>
             {item && <small>To use another bot, copy the flow to it.</small>}
           </label>
-          <label>
-            Name
-            <input required maxLength={80} value={name} placeholder="Morning inbox check" onChange={(e) => setName(e.target.value)} />
-          </label>
-          {(scriptsAllowed || scripted) && (
-            <fieldset className="cadence routine-runs">
-              <legend>What runs</legend>
-              <Choices
-                label="What runs"
-                value={runs}
-                options={[
-                  { id: "instructions", name: "Instructions" },
-                  { id: "script", name: "Script" },
-                ]}
-                onChange={setRuns}
-              />
-              <small className="muted">
-                {scripted
-                  ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.'
-                  : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
-              </small>
-            </fieldset>
-          )}
-        </div>
-      </section>
-      <section className="page-section">
-        <h2 className="group-label">What it does</h2>
-        <div className="group padded routine-form">
           {scripted ? (
             <>
               <label>
@@ -513,7 +491,6 @@ export function RoutineEditor({
                     <small className="counter" aria-live="off">
                       {prompt.length.toLocaleString()} / 4,000
                     </small>
-                    {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} hostId={listHost(state, selectedBot?.hostId)} />}
                   </>
                 )}
               </div>
@@ -534,13 +511,12 @@ export function RoutineEditor({
               <small className="counter" aria-live="off">
                 {prompt.length.toLocaleString()} / 4,000
               </small>
-              {modelsAllowed && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} hostId={listHost(state, selectedBot?.hostId)} />}
             </>
           )}
         </div>
       </section>
       <section className="page-section" aria-label="Schedule">
-        <h2 className="group-label">Schedule</h2>
+        <h2 className="group-label">When</h2>
         <div className="group padded routine-form">
           <CadencePicker
             value={cadence}
@@ -550,8 +526,7 @@ export function RoutineEditor({
           <ZoneInput value={zone} onChange={setZone} />
           <p className={"routine-preview" + (preview.error ? " danger" : "")} role="status">
             <CalendarClock size={15} />
-            {cadenceSummary(cadence)}
-            {preview.text ? " · " + preview.text : ""}
+            {preview.text || cadenceSummary(cadence)}
           </p>
         </div>
       </section>
@@ -588,8 +563,8 @@ export function RoutineEditor({
             )}
             <small className="muted">{destinations.find((d) => d.id === to)?.note}</small>
           </fieldset>
-          {targetView.canTarget ? (
-            <fieldset className="cadence routine-notify-fieldset" disabled={to === "none"}>
+          {to === "none" ? null : targetView.canTarget ? (
+            <fieldset className="cadence routine-notify-fieldset">
               <legend>Notifications</legend>
               <Choices
                 label="Notifications"
@@ -602,15 +577,13 @@ export function RoutineEditor({
                 onChange={(mode) => setNotifyMode(mode)}
               />
               <small className="muted">
-                {to === "none"
-                  ? "With no output, it never publishes or notifies."
-                  : effectiveNotifyMode === "everyone"
-                    ? "Alerts everyone who can see this flow."
-                    : effectiveNotifyMode === "quiet"
-                      ? "No alerts. The result still goes where you chose."
-                      : "Choose who gets an alert when a run finishes."}
+                {effectiveNotifyMode === "everyone"
+                  ? "Alerts everyone who can see this flow."
+                  : effectiveNotifyMode === "quiet"
+                    ? "No alerts, unless the bot decides a run needs one." + (channels.length ? " Nothing goes to its channels." : "")
+                    : "Choose who gets an alert when a run finishes."}
               </small>
-              {to !== "none" && effectiveNotifyMode === "specific" && (
+              {effectiveNotifyMode === "specific" && (
                 <NotifyTargetPicker
                   people={targetView.people}
                   targets={targets}
@@ -627,32 +600,49 @@ export function RoutineEditor({
                 id={notifyId}
                 aria-label="Notify me when a run finishes"
                 checked={effectiveNotifyMode !== "quiet"}
-                disabled={to === "none"}
                 onCheckedChange={(on) => setNotifyMode(on ? "everyone" : "quiet")}
               />
               <label htmlFor={notifyId}>
                 Notify me when a run finishes
                 <small className="muted">
-                  {to === "none"
-                    ? "With no output, it never notifies."
-                    : effectiveNotifyMode !== "quiet"
-                      ? "Alerts on desktop and paired phone."
-                      : "Runs quietly without alerts."}
+                  {effectiveNotifyMode !== "quiet"
+                    ? "Alerts on desktop and paired phone."
+                    : "Runs quietly without alerts."}
                 </small>
               </label>
             </div>
           )}
-          {channelsAllowed && (
-            <fieldset className="cadence routine-notify-fieldset" disabled={to === "none" || effectiveNotifyMode === "quiet"}>
+          {channelsAllowed && effectiveNotifyMode !== "quiet" && (
+            <fieldset className="cadence routine-notify-fieldset">
               <legend>Channels</legend>
-              <small className="muted">
-                {to === "none" || effectiveNotifyMode === "quiet"
-                  ? "A quiet flow sends nothing to a channel."
-                  : "Also send the result to these conversations. Quiet hours apply."}
-              </small>
+              <small className="muted">Also send the result to these conversations. Quiet hours apply.</small>
               <ChannelTargetsPicker destinations={channelDestinations.list} loaded={channelDestinations.loaded} value={channels} onChange={setChannels} />
             </fieldset>
           )}
+        </div>
+      </section>
+      <More label="More options" open={startsWithMore}>
+        <div className="group padded routine-form">
+          {(scriptsAllowed || scripted) && (
+            <fieldset className="cadence routine-runs">
+              <legend>What runs</legend>
+              <Choices
+                label="What runs"
+                value={runs}
+                options={[
+                  { id: "instructions", name: "Instructions" },
+                  { id: "script", name: "Script" },
+                ]}
+                onChange={setRuns}
+              />
+              <small className="muted">
+                {scripted
+                  ? 'No model by default. Add a follow-up for changes and print {"wakeAgent":false} on the last line when nothing changed.'
+                  : "Each run uses a model. For status checks, use a script. To start on an event, make a flow with steps."}
+              </small>
+            </fieldset>
+          )}
+          {modelsAllowed && needsPrompt && <RoutineModel key={bot} bot={selectedBot} value={model} inherited={routinesDefault} change={setModel} hostId={listHost(state, selectedBot?.hostId)} />}
           {selfDestructAllowed && cadence.kind === "once" && (
             <div className="routine-notify">
               <GlassSwitch
@@ -702,7 +692,7 @@ export function RoutineEditor({
             </div>
           )}
         </div>
-      </section>
+      </More>
       <p className="group-foot routine-cost">
           {scripted ? (followUp ? "Script runs locally; follow-up uses one model turn." : "Script runs locally without a model.") : "Each run uses one model turn."}
         </p>
@@ -812,14 +802,7 @@ function RoutineModel({ bot, value, inherited, change, hostId }: { bot?: Bot; va
 export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open: (target: { id?: string; botId?: string; create?: boolean }) => void }) {
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   return (
-    <section className="profile-card bot-routines">
-      <div className="sectionhead">
-        <h2>Flows</h2>
-        <button className="textbutton" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
-          <Plus size={14} />
-          New flow
-        </button>
-      </div>
+    <section className="profile-card bot-routines" aria-label="Flows">
       {items.length ? (
         <>
           {items.slice(0, 4).map((i) => (
@@ -841,8 +824,12 @@ export function BotRoutines({ state, bot, open }: { state: State; bot: Bot; open
           )}
         </>
       ) : (
-        <p className="muted">No flows yet. Ask {bot.name} to do something on a schedule, or create one.</p>
+        <p className="muted">No flows yet.</p>
       )}
+      <button type="button" className="secondary" disabled={!teamCan(state, "routines", "create") || !teamCan(state, "chats")} onClick={() => open({ botId: bot.id, create: true })}>
+        <Plus size={14} />
+        New flow
+      </button>
     </section>
   );
 }

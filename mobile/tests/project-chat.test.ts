@@ -74,9 +74,9 @@ test("a project's own chat is never archived when left empty, and is not one of 
       settings: undefined,
       features: { jobs: true, projectChat, artifacts: false, spaces: false, changes: false },
     });
-  // With the project chat, jobs move to the end of Work as "Worktree jobs", as on the computer.
+  // With the project chat, jobs move to the end of Work, under the same name.
   assert.deepEqual(index(false).work.map((row) => row.title), ["Jobs", "To-dos", "Chats"]);
-  assert.deepEqual(index(true).work.map((row) => row.title), ["To-dos", "Chats", "Worktree jobs"]);
+  assert.deepEqual(index(true).work.map((row) => row.title), ["To-dos", "Chats", "Jobs"]);
   assert.equal(index(true).recentChat?.id, "thread");
 });
 

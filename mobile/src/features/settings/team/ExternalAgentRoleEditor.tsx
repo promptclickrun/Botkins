@@ -144,7 +144,7 @@ function RoleEditorBody({ id, online }: { id: string; online: boolean }) {
         <Group>
           <Row
             title="Include future bots"
-            subtitle="Explicit denials always win."
+            subtitle={includeFutureBots ? "New bots get the same access." : "New bots start with no access."}
             trailing={
               <Switch
                 accessibilityLabel="Include future bots"

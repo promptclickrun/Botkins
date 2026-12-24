@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   Bot,
@@ -11,7 +12,8 @@ import type {
   ChannelToolProfile,
   State,
 } from "./types";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { useAsk } from "./Pages";
 import { NavList, NavPage } from "./NavRows";
 import { ChannelIcon } from "./BrandIcon";
 import "./marketapps.css";
@@ -135,9 +137,9 @@ function statusLabel(state?: string): string {
 }
 
 function statusClass(state?: string): string {
-  if (state === "connected") return "set-badge set-badge-ok";
-  if (state === "auth_error" || state === "waiting_permission") return "set-badge set-badge-warn";
-  return "set-badge";
+  if (state === "connected") return "set-pill ok";
+  if (state === "auth_error" || state === "waiting_permission") return "set-pill warn";
+  return "set-pill";
 }
 
 function todayKey(now = new Date()): string {
@@ -148,6 +150,14 @@ function todayKey(now = new Date()): string {
 export function turnsToday(conn: Pick<ChannelConnection, "dailyUsage">, now = new Date()): number {
   return conn.dailyUsage?.date === todayKey(now) && Number.isFinite(conn.dailyUsage.turns) ? conn.dailyUsage.turns : 0;
 }
+
+/** What each choice does, in the phone's words (mobile: channels/logic.ts). */
+const DIRECT: Record<ChannelDmPolicy, { name: string; about: string }> = {
+  pairing: { name: "Pairing", about: "Strangers get a code. You approve before any bot runs." },
+  allowlist: { name: "Allowlist", about: "Only people on your allowlist can message this bot." },
+  open: { name: "Open", about: "Anyone who can reach this channel can start a turn." },
+  off: { name: "Off", about: "Direct messages are ignored." },
+};
 
 const ADD = "add";
 const PAIRINGS = "pairings";
@@ -166,6 +176,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   const bots = state.bots.filter((b) => !b.hidden);
   const defaultLocalBots = botsForHost(bots);
   const remoteHosts = (state.remote?.hosts ?? []).filter((h) => !h.member);
+  const dialogs = useAsk();
   const [connections, setConnections] = useState<ChannelConnection[]>(state.channels ?? []);
   const [remoteBotsByHost, setRemoteBotsByHost] = useState<Record<string, ChannelRemoteBotHost[]>>({});
   const [pairings, setPairings] = useState<ChannelPairing[]>([]);
@@ -195,6 +206,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   // Per-connection draft editors (for group channel lists & daily caps)
   const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
   const [capDrafts, setCapDrafts] = useState<Record<string, string>>({});
+  const [groupsSeen, setGroupsSeen] = useState<string[]>([]);
 
   useEffect(() => {
     if (Array.isArray(state.channels)) {
@@ -357,14 +369,24 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
   return (
     <div className="set-stack">
-      {error && <p className="set-error" role="alert">{error}</p>}
-      {note && <p className="set-note" role="status">{note}</p>}
+      {error && <p className="set-status error-text" role="alert">{error}</p>}
+      {note && <p className="set-status" role="status">{note}</p>}
 
       {view === null && (
         <>
-          <Group title="Connected" footer="Counts are turns answered today.">
+          {pairings.length > 0 && (
+            <Group>
+              <NavList
+                label="Waiting for you"
+                focusKey={openedFrom}
+                onOpen={openPage}
+                items={[{ key: PAIRINGS, title: pairings.length === 1 ? "1 person wants to talk" : `${pairings.length} people want to talk`, subtitle: "Approve or deny them before a bot answers" }]}
+              />
+            </Group>
+          )}
+          <Group footer={connections.length ? "Counts are turns answered today." : undefined}>
             {connections.length === 0 ? (
-              <ValueRow label="No channels connected" value="Add one below" />
+              <EmptyRow action={<button type="button" className="set-button" onClick={() => openPage(ADD)}>Add a channel</button>}>No channels connected</EmptyRow>
             ) : (
               <NavList
                 label="Connected channels"
@@ -384,39 +406,34 @@ export default function ChannelsSettings({ state }: { state: State }) {
               />
             )}
           </Group>
-          <Group title="Manage">
-            <NavList
-              label="Manage channels"
-              focusKey={openedFrom}
-              onOpen={openPage}
-              items={[
-                { key: ADD, title: "Add a channel", subtitle: "Slack, Telegram, Discord or iMessage" },
-                {
-                  key: PAIRINGS,
-                  title: "Pairing approvals",
-                  subtitle: "People who asked to talk to a bot",
-                  count: pairings.length,
-                  countLabel: "waiting",
-                },
-                { key: AUDIT, title: "Audit log", subtitle: "Metadata only, no message bodies", count: audit.length, countLabel: "recent events" },
-              ]}
-            />
-          </Group>
+          {(connections.length > 0 || audit.length > 0) && (
+            <Group>
+              <NavList
+                label="Manage channels"
+                focusKey={openedFrom}
+                onOpen={openPage}
+                items={[
+                  ...(connections.length ? [{ key: ADD, title: "Add a channel" }] : []),
+                  ...(connections.length && !pairings.length ? [{ key: PAIRINGS, title: "Pairing approvals" }] : []),
+                  { key: AUDIT, title: "Activity" },
+                ]}
+              />
+            </Group>
+          )}
         </>
       )}
 
       {view === ADD && (
       <NavPage back="Channels" title="Add a channel" onBack={backToIndex}>
       <Group
-        title="Publish a bot to a channel"
-        footer="Tokens are kept in your encrypted vault."
+        footer={guide.secrets.length ? "Tokens are kept in this computer's encrypted vault, never in settings files or logs." : undefined}
         actions={
           <button type="button" className="set-button primary" disabled={busy || (!defaultLocalBots.length && !(kind === "imessage" && defaultRemoteHosts.some((h) => h.bots.length > 0)))} onClick={() => void handleAdd()}>
             Add {guide.name} channel
           </button>
         }
       >
-        <Row label="Channel type" help={guide.transportLabel}>
+        <Row label="Channel type">
           {(id, describedBy) => (
             <select
               id={id}
@@ -434,15 +451,15 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 }
               }}
             >
-              <option value="slack">Slack (Socket Mode)</option>
-              <option value="telegram">Telegram (Long polling)</option>
-              <option value="discord">Discord (Gateway)</option>
-              <option value="imessage">iMessage (imsg CLI)</option>
+              <option value="slack">Slack</option>
+              <option value="telegram">Telegram</option>
+              <option value="discord">Discord</option>
+              <option value="imessage">iMessage</option>
             </select>
           )}
         </Row>
 
-        <Row label="Setup guide" help={guide.summary} stacked={showGuide}>
+        <Row label="Setup guide" help={showGuide ? `${guide.summary} ${guide.transportLabel}.` : guide.summary} stacked={showGuide}>
           {(id) => (
             <div>
               <button id={id} type="button" className="set-button" onClick={() => setShowGuide((v) => !v)}>
@@ -461,7 +478,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
           )}
         </Row>
 
-        <Row label="Label" help="Shown in Settings and Workflows">
+        <Row label="Name">
           {(id, describedBy) => (
             <input
               id={id}
@@ -477,12 +494,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
         </Row>
 
         <Row
-          label="Bound bot"
-          help={
-            kind === "imessage"
-              ? "Answers messages on this channel. It can be on this computer or a paired one."
-              : "Answers messages on this channel"
-          }
+          label="Answers as"
+          help={kind === "imessage" ? "The bot can be on this computer or a paired one." : undefined}
         >
           {(id, describedBy) => (
             <select
@@ -555,11 +568,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
         )}
 
         {guide.secrets.map((field) => (
-          <Row
-            key={field.key}
-            label={field.label}
-            help="Never written to settings files or logs."
-          >
+          <Row key={field.key} label={field.label}>
             {(id, describedBy) => (
               <input
                 id={id}
@@ -581,12 +590,9 @@ export default function ChannelsSettings({ state }: { state: State }) {
 
       {view === PAIRINGS && (
       <NavPage back="Channels" title="Pairing approvals" onBack={backToIndex}>
-      <Group
-        title={`Waiting (${pairings.length})`}
-        footer="Approve pairing codes here or on your phone."
-      >
+      <Group footer={pairings.length ? "You can also approve on your phone." : undefined}>
         {pairings.length === 0 ? (
-          <ValueRow label="No pending pairing codes" value="Quiet" />
+          <EmptyRow>No one is waiting</EmptyRow>
         ) : (
           pairings.map((p) => {
             const who = p.display || p.senderDisplay || p.senderId;
@@ -601,7 +607,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
                   <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"
-                      className="set-button primary"
+                      className={"set-button" + (pairings.length === 1 ? " primary" : "")}
                       disabled={busy}
                       onClick={() => void runAction(() => api.channelPairApprove(p.code, p.connectionId), `Approved ${who}.`)}
                     >
@@ -630,70 +636,134 @@ export default function ChannelsSettings({ state }: { state: State }) {
           const test = testResults[conn.id];
           const groupText = groupDrafts[conn.id] ?? (conn.policy.groups?.channels ?? []).join(", ");
           const capText = capDrafts[conn.id] ?? String(conn.policy.limits?.dailyTurnCap ?? 100);
+          // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
+          const groupsOut = Boolean(conn.policy.groups?.enabled) || groupsSeen.includes(conn.id);
+          if (groupsOut && !groupsSeen.includes(conn.id)) setGroupsSeen([...groupsSeen, conn.id]);
+          const groupRows = (
+            <>
+              <SwitchRow
+                label="Groups"
+                help="Answer in the groups you list."
+                checked={Boolean(conn.policy.groups?.enabled)}
+                disabled={busy}
+                onChange={(checked) =>
+                  void runAction(() =>
+                    api.channelSetPolicy(conn.id, {
+                      groups: { ...conn.policy.groups, enabled: checked },
+                    }),
+                  )
+                }
+              />
+
+              {conn.policy.groups?.enabled && (
+                <>
+                  <Row label="Group replies" help={conn.policy.groups.mode === "all" ? "Answers every message in listed groups." : "Answers when @mentioned or replied to."}>
+                    {(id, describedBy) => (
+                      <select
+                        id={id}
+                        aria-describedby={describedBy}
+                        className="set-select"
+                        value={conn.policy.groups.mode}
+                        disabled={busy}
+                        onChange={(e) =>
+                          void runAction(() =>
+                            api.channelSetPolicy(conn.id, {
+                              groups: { ...conn.policy.groups, mode: e.target.value as ChannelGroupMode },
+                            }),
+                          )
+                        }
+                      >
+                        <option value="mention">Mention only</option>
+                        <option value="all">All messages</option>
+                      </select>
+                    )}
+                  </Row>
+
+                  <Row label="Allowed group IDs" help="Separate them with commas.">
+                    {(id, describedBy) => (
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          id={id}
+                          aria-describedby={describedBy}
+                          type="text"
+                          className="set-input"
+                          value={groupText}
+                          placeholder="C12345, C67890"
+                          onChange={(e) => setGroupDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className="set-button"
+                          disabled={busy}
+                          onClick={() => {
+                            const channels = groupText
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            void runAction(
+                              () =>
+                                api.channelSetPolicy(conn.id, {
+                                  groups: { ...conn.policy.groups, channels },
+                                }),
+                              "Saved allowed groups.",
+                            );
+                          }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </Row>
+                </>
+              )}
+            </>
+          );
           return (
             <NavPage key={conn.id} back="Channels" title={conn.label} onBack={backToIndex}>
-            <Group
-              title={CHANNEL_GUIDES[conn.kind]?.name ?? conn.kind}
-              footer={
-                conn.status?.detail
-                  ? `Status: ${statusLabel(conn.status.state)} — ${conn.status.detail}`
-                  : `Transport: ${conn.transport}${conn.nodeHostId ? ` · Node: ${conn.nodeHostId}` : ""}`
-              }
-              actions={
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className={statusClass(conn.status?.state)}>{statusLabel(conn.status?.state)}</span>
+            <Group>
+              <div className="set-row">
+                <div className="set-label">
+                  <span className="int-title">
+                    <span className="set-name">{CHANNEL_GUIDES[conn.kind]?.name ?? conn.kind}</span>
+                    <span className={statusClass(conn.status?.state)}>{statusLabel(conn.status?.state)}</span>
+                  </span>
+                  {conn.status?.detail && <small>{conn.status.detail}</small>}
+                  {conn.kind === "imessage" && conn.nodeHostId && (
+                    <small>Messages on {remoteHosts.find((h) => h.id === conn.nodeHostId)?.name ?? conn.nodeHostId}</small>
+                  )}
+                </div>
+                <div className="set-control">
                   <button type="button" className="set-button" disabled={busy} onClick={() => void handleTest(conn)}>
                     Test
                   </button>
                   {conn.paused ? (
-                    <button
-                      type="button"
-                      className="set-button primary"
-                      disabled={busy}
-                      onClick={() => void runAction(() => api.channelResume(conn.id), `Resumed ${conn.label}.`)}
-                    >
+                    <button type="button" className="set-button primary" disabled={busy} onClick={() => void runAction(() => api.channelResume(conn.id), `Resumed ${conn.label}.`)}>
                       Resume
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      className="set-button"
-                      disabled={busy}
-                      onClick={() => void runAction(() => api.channelPause(conn.id), `Paused ${conn.label}.`)}
-                    >
+                    <button type="button" className="set-button" disabled={busy} onClick={() => void runAction(() => api.channelPause(conn.id), `Paused ${conn.label}.`)}>
                       Pause
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="set-button danger"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm(`Remove ${conn.label}? Its saved tokens are deleted from the vault.`)) return;
-                      void runAction(() => api.channelRemove(conn.id), `Removed ${conn.label}.`).then(backToIndex);
-                    }}
-                  >
-                    Remove
-                  </button>
                 </div>
-              }
-            >
+              </div>
               {test && (
                 <ValueRow
                   label="Last connection test"
                   help={test.detail}
-                  value={<span className={test.ok ? "set-badge set-badge-ok" : "set-badge set-badge-warn"}>{test.ok ? "OK" : "Failed"}</span>}
+                  value={<span className={test.ok ? "set-pill ok" : "set-pill warn"}>{test.ok ? "OK" : "Failed"}</span>}
                 />
               )}
-
+            </Group>
+            <Group>
               <Row
-                label="Bound bot"
+                label="Answers as"
                 help={
                   conn.botHostId
                     ? `Answers from ${conn.botHostName || conn.botHostId}`
                     : conn.kind === "imessage"
-                      ? "Answers messages on this channel. It can be on this computer or a paired one."
-                      : "Answers messages on this channel"
+                      ? "The bot can be on this computer or a paired one."
+                      : undefined
                 }
               >
                 {(id, describedBy) => {
@@ -721,10 +791,10 @@ export default function ChannelsSettings({ state }: { state: State }) {
                                 ...(meta.botName ? { botName: meta.botName } : {}),
                                 ...(meta.botHostName ? { botHostName: meta.botHostName } : {}),
                               }),
-                            "Updated bound remote bot.",
+                            `${conn.label} answers as ${meta.botName || "that bot"}.`,
                           );
                         } else {
-                          void runAction(() => api.channelBind(conn.id, chosen.botId), "Updated bound bot.");
+                          void runAction(() => api.channelBind(conn.id, chosen.botId), `${conn.label} answers as ${localBots.find((b) => b.id === chosen.botId)?.name ?? "that bot"}.`);
                         }
                       }}
                     >
@@ -773,7 +843,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 }}
               </Row>
 
-              <Row label="DM policy" help="Pairing: you approve each new person before the bot answers them.">
+              <Row label="Direct messages" help={DIRECT[conn.policy.dm]?.about}>
                 {(id, describedBy) => (
                   <select
                     id={id}
@@ -784,130 +854,32 @@ export default function ChannelsSettings({ state }: { state: State }) {
                     onChange={(e) =>
                       void runAction(
                         () => api.channelSetPolicy(conn.id, { dm: e.target.value as ChannelDmPolicy }),
-                        "Updated DM policy.",
+                        "Updated who can write directly.",
                       )
                     }
                   >
-                    <option value="pairing">Pairing (default)</option>
-                    <option value="allowlist">Allowlist only</option>
-                    <option value="open">Open</option>
-                    <option value="off">Off</option>
+                    {Object.entries(DIRECT).map(([value, choice]) => (
+                      <option key={value} value={value}>{choice.name}</option>
+                    ))}
                   </select>
                 )}
               </Row>
 
-              <SwitchRow
-                label="Phone notifications for replies"
-                help="Notify your phone when a reply on this channel finishes."
-                checked={Boolean(conn.policy.notifyPhone)}
-                disabled={busy}
-                onChange={(checked) =>
-                  void runAction(
-                    () => api.channelSetPolicy(conn.id, { notifyPhone: checked }),
-                    checked
-                      ? `Enabled phone notifications for ${conn.label}.`
-                      : `Disabled phone notifications for ${conn.label}.`,
-                  )
+              <ValueRow
+                label="Who can DM"
+                value={
+                  conn.policy.dm === "off" ? "No one"
+                  : conn.policy.dm === "open" ? "Anyone"
+                  : conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "No one yet"
                 }
               />
-
-              <SwitchRow
-                label="Interim messages"
-                help="Send the bot's short progress lines while it works. Off: only the final reply."
-                checked={conn.policy.interimMessages === true}
-                disabled={busy}
-                onChange={(checked) =>
-                  void runAction(
-                    () => api.channelSetPolicy(conn.id, { interimMessages: checked }),
-                    checked
-                      ? `${conn.label} sends interim messages as they happen.`
-                      : `${conn.label} sends only the final reply.`,
-                  )
-                }
-              />
-
-              <SwitchRow
-                label="Allow group channels"
-                help="Only the group IDs you list are accepted."
-                checked={Boolean(conn.policy.groups?.enabled)}
-                disabled={busy}
-                onChange={(checked) =>
-                  void runAction(() =>
-                    api.channelSetPolicy(conn.id, {
-                      groups: { ...conn.policy.groups, enabled: checked },
-                    }),
-                  )
-                }
-              />
-
-              {conn.policy.groups?.enabled && (
-                <>
-                  <Row label="Group trigger mode" help="Mention only: the bot answers when @mentioned or replied to.">
-                    {(id, describedBy) => (
-                      <select
-                        id={id}
-                        aria-describedby={describedBy}
-                        className="set-select"
-                        value={conn.policy.groups.mode}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void runAction(() =>
-                            api.channelSetPolicy(conn.id, {
-                              groups: { ...conn.policy.groups, mode: e.target.value as ChannelGroupMode },
-                            }),
-                          )
-                        }
-                      >
-                        <option value="mention">Mention only (recommended)</option>
-                        <option value="all">All messages in listed channels</option>
-                      </select>
-                    )}
-                  </Row>
-
-                  <Row label="Allowed group channel IDs" help="Comma-separated channel/chat IDs.">
-                    {(id, describedBy) => (
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <input
-                          id={id}
-                          aria-describedby={describedBy}
-                          type="text"
-                          className="set-input"
-                          value={groupText}
-                          placeholder="C12345, C67890"
-                          onChange={(e) => setGroupDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
-                        />
-                        <button
-                          type="button"
-                          className="set-button"
-                          disabled={busy}
-                          onClick={() => {
-                            const channels = groupText
-                              .split(",")
-                              .map((s) => s.trim())
-                              .filter(Boolean);
-                            void runAction(
-                              () =>
-                                api.channelSetPolicy(conn.id, {
-                                  groups: { ...conn.policy.groups, channels },
-                                }),
-                              "Saved allowed group channels.",
-                            );
-                          }}
-                        >
-                          Save
-                        </button>
-                      </div>
-                    )}
-                  </Row>
-                </>
-              )}
 
               <Row
                 label="Tool profile"
                 help={
                   conn.policy.toolProfile === "standard"
                     ? "People on this channel can reach more tools. Approvals still go to your desktop or phone."
-                    : "No shell, file writes, browser, outgoing mail or messages, purchases, vault, or edits to routines, tasks and plugins."
+                    : "No shell, file writes, browser, outgoing mail or messages, purchases, vault, or edits to flows, tasks and plugins."
                 }
               >
                 {(id, describedBy) => (
@@ -927,91 +899,144 @@ export default function ChannelsSettings({ state }: { state: State }) {
                       );
                     }}
                   >
-                    <option value="restricted">Restricted (read-only tools)</option>
-                    <option value="standard">Standard (more tools)</option>
+                    <option value="restricted">Restricted</option>
+                    <option value="standard">Standard</option>
                   </select>
                 )}
               </Row>
+              {groupsOut && groupRows}
+            </Group>
+            <More>
+              <Group>
+                {!groupsOut && groupRows}
 
-              <Row label="Daily turn cap" help="At the cap, replies pause for the day and you get a notice.">
-                {(id, describedBy) => (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      id={id}
-                      aria-describedby={describedBy}
-                      type="number"
-                      min={1}
-                      max={10000}
-                      className="set-input"
-                      value={capText}
-                      onChange={(e) => setCapDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
-                    />
-                    <button
-                      type="button"
-                      className="set-button"
-                      disabled={busy}
-                      onClick={() => {
-                        const dailyTurnCap = Math.max(1, Number(capText) || 100);
-                        void runAction(
-                          () =>
-                            api.channelSetPolicy(conn.id, {
-                              limits: { ...conn.policy.limits, dailyTurnCap },
-                            }),
-                          `Daily turn cap set to ${dailyTurnCap}.`,
-                        );
-                      }}
-                    >
-                      Save
-                    </button>
-                  </div>
-                )}
-              </Row>
+                <SwitchRow
+                  label="Phone alerts"
+                  help="Notify your phone when a reply on this channel finishes."
+                  checked={Boolean(conn.policy.notifyPhone)}
+                  disabled={busy}
+                  onChange={(checked) =>
+                    void runAction(
+                      () => api.channelSetPolicy(conn.id, { notifyPhone: checked }),
+                      checked
+                        ? `Phone alerts are on for ${conn.label}.`
+                        : `Phone alerts are off for ${conn.label}.`,
+                    )
+                  }
+                />
 
-              <ValueRow
-                label={`Allowlisted senders (${conn.policy.allowlist.length})`}
-                value={conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "None"}
-              />
+                <SwitchRow
+                  label="Interim messages"
+                  help="Short progress lines while the bot works. Off: only the final reply."
+                  checked={conn.policy.interimMessages === true}
+                  disabled={busy}
+                  onChange={(checked) =>
+                    void runAction(
+                      () => api.channelSetPolicy(conn.id, { interimMessages: checked }),
+                      checked
+                        ? `${conn.label} sends interim messages as they happen.`
+                        : `${conn.label} sends only the final reply.`,
+                    )
+                  }
+                />
+
+                <Row label="Daily limit" help="Turns a day. At the limit, replies pause until tomorrow and you get a notice.">
+                  {(id, describedBy) => (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id={id}
+                        aria-describedby={describedBy}
+                        type="number"
+                        min={1}
+                        max={10000}
+                        className="set-input"
+                        value={capText}
+                        onChange={(e) => setCapDrafts((prev) => ({ ...prev, [conn.id]: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="set-button"
+                        disabled={busy}
+                        onClick={() => {
+                          const dailyTurnCap = Math.max(1, Number(capText) || 100);
+                          void runAction(
+                            () =>
+                              api.channelSetPolicy(conn.id, {
+                                limits: { ...conn.policy.limits, dailyTurnCap },
+                              }),
+                            `Daily limit set to ${dailyTurnCap}.`,
+                          );
+                        }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                </Row>
+              </Group>
+            </More>
+            <Group>
+              <div className="set-row">
+                <button
+                  type="button"
+                  className="set-button danger"
+                  disabled={busy}
+                  onClick={async () => {
+                    const ok = await dialogs.ask({
+                      title: `Remove ${conn.label}?`,
+                      body: "This disconnects the channel and deletes its tokens from the vault.",
+                      confirm: "Remove channel",
+                      danger: true,
+                    });
+                    if (ok) void runAction(() => api.channelRemove(conn.id), `Removed ${conn.label}.`).then(backToIndex);
+                  }}
+                >
+                  Remove channel…
+                </button>
+              </div>
             </Group>
             </NavPage>
           );
         })}
 
       {view === AUDIT && (
-      <NavPage back="Channels" title="Audit log" onBack={backToIndex}>
+      <NavPage back="Channels" title="Activity" onBack={backToIndex}>
       <Group
-        title="Recent events"
         footer="Who wrote, where, and what the bot decided. Message text is never stored."
         actions={
-          <div style={{ display: "flex", gap: 6 }}>
-            <select className="set-select" value={auditConn} onChange={(e) => setAuditConn(e.target.value)}>
-              <option value="">All connections</option>
-              {connections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="set-button" disabled={busy} onClick={() => void refresh()}>
-              Refresh
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {connections.length > 1 && (
+              <select className="set-select" aria-label="Show activity for" value={auditConn} onChange={(e) => setAuditConn(e.target.value)}>
+                <option value="">All channels</option>
+                {connections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button type="button" className="int-icon" aria-label="Refresh" title="Refresh" disabled={busy} onClick={() => void refresh()}>
+              <RefreshCw size={14} aria-hidden="true" />
             </button>
           </div>
         }
       >
         {audit.length === 0 ? (
-          <ValueRow label="No audit events yet" value="—" />
+          <EmptyRow>Nothing yet</EmptyRow>
         ) : (
           audit.slice(0, 25).map((entry, idx) => (
             <ValueRow
               key={`${entry.at}-${idx}`}
               label={`${entry.decision}${entry.reason ? ` (${entry.reason})` : ""} · ${entry.channel}`}
               help={`${entry.senderId} · ${entry.conversationId} · ${formatTime(entry.at)}`}
-              value={entry.connectionId.slice(0, 12)}
+              value={connections.find((c) => c.id === entry.connectionId)?.label ?? entry.connectionId.slice(0, 12)}
             />
           ))
         )}
       </Group>
       </NavPage>
       )}
+      {dialogs.node}
     </div>
   );
 }

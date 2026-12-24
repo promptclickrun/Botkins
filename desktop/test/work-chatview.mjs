@@ -177,7 +177,7 @@ try {
   const pollers = () => page.evaluate(() => window.pollers());
   const baseline = await pollers();
   await column.locator('.work-jobs button').filter({hasText:'Glory'}).click();
-  await expect(page.getByRole('button', {name:'Stop worker', exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Stop helper', exact:true})).toBeVisible();
   await expect.poll(pollers).toBe(baseline + 1);
   const thread = page.locator('.cw-thread.compact');
   await thread.evaluate(el => el.style.display = 'none');

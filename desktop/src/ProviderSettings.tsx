@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type SyntheticEvent } from "react";
-import { ArrowDownCircle, ArrowLeft, ChartNoAxesCombined, LoaderCircle, RefreshCw, Search } from "lucide-react";
+import { ArrowDownCircle, ArrowLeft, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import type { AuthStatus, ProviderService, ProviderStatus } from "./types";
 import { ProviderToken } from "./ProviderSetup";
 import { ProviderTool } from "./ProviderCommand";
@@ -10,7 +10,7 @@ import { DetailBack, DetailRow, useDetail } from "./IntelligenceDetail";
 import { availableModels, cliStatus, hasProviderUpdate, modelCountLabel, pendingUpdates, providerCopyLabel, runtimeChannel, runtimeSourceLabel, type RuntimeChannel } from "./shared/providerSummary";
 import { LoadingGrid } from "./LoadingGrid";
 import { useAsk } from "./Pages";
-import { Group, SwitchRow, ValueRow } from "./SettingsRows";
+import { Group, More, SwitchRow, ValueRow } from "./SettingsRows";
 import { COPILOT_PLANS, GitHubMark, useProviderSignIn } from "./Welcome";
 import { describe, inSetupOrder, plainError, refreshModels, reloadProviders, signInLabel, toolName, updateProviderCli, useModelCatalog, useProviders } from "./providers";
 import "./settings.css";
@@ -49,7 +49,6 @@ function pill(p: ProviderStatus): { text: string; tone?: "ok" | "warn" } {
 
 /** Account details and provider actions are mounted only for the open provider. */
 export default function ProviderSettings({
-  general,
   setup,
   windows,
   canRedeemResetCredits = false,
@@ -63,7 +62,6 @@ export default function ProviderSettings({
   computerId = "local",
   olderHost,
 }: {
-  general?: () => void;
   setup: boolean;
   windows: boolean;
   canRedeemResetCredits?: boolean;
@@ -96,6 +94,8 @@ export default function ProviderSettings({
   const [focus, setFocus] = useState<{ id: string; to: "card" | "add" }>();
   const root = detail.pane.ref;
   const [copilotAuth, setCopilotAuth] = useState<AuthStatus>();
+  // Tools that were missing or didn't run. Each keeps its place in sight, so the result of an install stays too.
+  const [tended, setTended] = useState<Record<string, boolean>>({});
   // ChatGPT, Claude and GitHub Copilot come first, in that order, as on the welcome; then the rest.
   const on = inSetupOrder(providers?.filter((p) => p.enabled) ?? []);
   const off = inSetupOrder(providers?.filter((p) => !p.enabled) ?? []);
@@ -117,6 +117,10 @@ export default function ProviderSettings({
         .then(setCopilotAuth)
         .catch(() => setCopilotAuth(undefined));
   }, [copilot?.connected, copilot?.signOut, selected?.id]);
+  const failing = selected && (!selected.installed || selected.error) ? selected.id : "";
+  useEffect(() => {
+    if (failing) setTended((ids) => ({ ...ids, [failing]: true }));
+  }, [failing]);
   useEffect(() => {
     if (!focus || !providers) return;
     const el =
@@ -180,8 +184,16 @@ export default function ProviderSettings({
     setBusy("");
   }
 
+  /** Asks for the connections, versions and models again: one provider's models, or every provider's. */
+  async function refresh(provider?: ProviderStatus) {
+    setBusy(provider ? provider.id + ":refresh-models" : "models:all");
+    setRefreshAllNote("");
+    setRefreshAllError(false);
+    await reload(true);
+    if (canRefreshModels && (provider ? provider.connected : connectedCount > 0)) await handleRefreshModels(provider);
+    else setBusy("");
+  }
   async function handleRefreshModels(provider?: ProviderStatus) {
-    if (!canRefreshModels) return;
     if (provider) {
       setBusy(provider.id + ":refresh-models");
       note(provider.id);
@@ -216,12 +228,12 @@ export default function ProviderSettings({
     if (!canUpdateCli) return;
     setBusy(p.id + (channel ? ":channel" : ":cli-update"));
     note(p.id);
-    setRefreshNotes((prev) => ({ ...prev, [p.id]: "" }));
+    setRefreshNotes((prev) => ({ ...prev, [p.id + ":update"]: "" }));
     try {
       const result = await updateProviderCli(p.id, channel && p.cliUpdate?.runtime ? { channel } : undefined);
       if (result.state === "error") note(p.id, result.message || "Couldn't install the update. Check again.");
       else if (result.state === "idle" && result.runtime?.installedVersion)
-        setRefreshNotes((prev) => ({ ...prev, [p.id]: "Runtime " + result.runtime!.installedVersion + " is running" }));
+        setRefreshNotes((prev) => ({ ...prev, [p.id + ":update"]: "Runtime " + result.runtime!.installedVersion + " is running" }));
     } catch {
       note(p.id, "Couldn't start the update. Check again.");
     } finally {
@@ -255,7 +267,7 @@ export default function ProviderSettings({
       {!detail.page && providers && (
         <>
           {on.length ? (
-            <Group title="Your providers">
+            <Group title="Your providers" aside={refreshAll()}>
               {on.map((p) => (
                 <DetailRow
                   key={p.id}
@@ -277,63 +289,23 @@ export default function ProviderSettings({
           ) : (
             <p className="set-foot">No providers are on.</p>
           )}
-          <Group>
-            <DetailRow
-              id="limits"
-              title="Plans & limits"
-              leading={<ChartNoAxesCombined size={20} aria-hidden="true" />}
-              open={detail.open}
-              detail={!canViewLimits ? "Update Botkins on your computer" : undefined}
-            />
-          </Group>
         </>
       )}
       {!detail.page && providers && on.length > 0 && (
-        <div className="provider-toolbar">
-          <div className="provider-toolbar-status" role={refreshAllError ? "alert" : "status"} aria-live="polite">
-            {refreshAllNote || (lastCheck ? "Checked " + ago(lastCheck, now) : "")}
-          </div>
-          {canUpdateCli && (
-            <button
-              type="button"
-              className="set-button"
-              disabled={!!busy}
-              onClick={async () => {
-                setBusy("check");
-                setRefreshAllNote("");
-                setRefreshAllError(false);
-                await reload(true);
-                setBusy("");
-              }}
-            >
-              {busy === "check" ? "Checking…" : "Check for updates"}
-            </button>
-          )}
-          {canRefreshModels && connectedCount > 0 && (
-            <button type="button" className="set-button provider-refresh-btn" data-refresh-models="all" disabled={!!busy} onClick={() => void handleRefreshModels()}>
-              {busy === "models:all" ? (
-                <>
-                  <LoaderCircle size={13} className="spin" aria-hidden="true" />
-                  Refreshing…
-                </>
-              ) : (
-                <>
-                  <RefreshCw size={13} aria-hidden="true" />
-                  Refresh models
-                </>
-              )}
-            </button>
+        <>
+          {refreshAllNote && (
+            <p className={"set-foot" + (refreshAllError ? " error-text" : "")} role={refreshAllError ? "alert" : "status"}>
+              {refreshAllNote}
+            </p>
           )}
           {(!canRefreshModels || !canUpdateCli) && (
             <small className="set-foot">
               Update Botkins on your computer to {[!canRefreshModels && "refresh models", !canUpdateCli && "check for provider updates"].filter(Boolean).join(" and ")}.
             </small>
           )}
-        </div>
+        </>
       )}
-      {detail.page === "limits" ? (
-        <ProviderLimits supported={canViewLimits} canRedeemResetCredits={canRedeemResetCredits} hostId={hostId} />
-      ) : !providers ? (
+      {!providers ? (
         error ? (
           <p className="set-status error-text" role="alert">
             Botkins couldn't reach your model providers.{" "}
@@ -360,26 +332,134 @@ export default function ProviderSettings({
           hostId={hostId}
         />
       )}
-      {!detail.page && providers && general && (
-        <button type="button" className="set-link" onClick={general}>
-          Choose the default model
-        </button>
-      )}
+      {selected && providerMore(selected)}
       {!detail.page && off.length > 0 && offers()}
       {dialogs.node}
     </div>
   );
 
-  function providerDetail(p: ProviderStatus) {
-    const state = pill(p);
-    const waiting = signin.waiting === p.id;
+  function refreshAll() {
+    const title = lastCheck ? "Checked " + ago(lastCheck, now) : "Refresh providers";
+    return (
+      <button type="button" className="icon-btn" data-refresh-models="all" aria-label="Refresh providers" title={title} disabled={!!busy} onClick={() => void refresh()}>
+        <RefreshCw size={16} className={busy === "models:all" ? "spin" : undefined} aria-hidden="true" />
+      </button>
+    );
+  }
+
+  /** The command on the computer and its copies, for a provider that has one. */
+  function providerTool(p: ProviderStatus) {
+    return !p.keyed && p.id !== "copilot" && (
+      <ProviderTool
+        key={p.id}
+        hostId={computerId}
+        provider={p}
+        supported={cliSetup}
+        available={setup}
+        windows={windows}
+        computer={computer}
+        olderHost={olderHost}
+        onChanged={() => reloadProviders(true, hostId)}
+      />
+    );
+  }
+
+  /** What few people need once a provider works: its versions, its command, a refresh, and taking it off the list. */
+  function providerMore(p: ProviderStatus) {
     const cli = p.cliUpdate;
-    const cliBusy = cli?.state === "waiting-for-idle" || cli?.state === "updating" || cli?.state === "restarting";
-    const problem = problems[p.id] || (signin.problem?.provider === p.id ? "Couldn't sign in. Check your account and try again." : "");
     const versionText = cli?.installedVersion ?? p.version;
     const versionLabel = p.id === "copilot" ? "GitHub Copilot SDK" : toolName(p).replace(/^the /, "").replace(/^./, (c) => c.toUpperCase());
     const copyLabel = providerCopyLabel(p.id, cli);
     // A host with runtime updates reports the Copilot runtime beside the SDK; an older one never does.
+    const runtime = p.id === "copilot" ? cli?.runtime : undefined;
+    const checked = [cli && !needsUpdate(p) && cliStatus(cli, p.id), !!cli?.checkedAt && "Checked " + ago(cli.checkedAt, now)].filter(Boolean).join(" · ");
+    return (
+      <More>
+        <Group>
+          {(versionText || runtime) && (
+            <div className="set-row">
+              <div className="set-label">
+                <span className="set-name">
+                  {versionLabel} {versionText}
+                </span>
+                {copyLabel && (
+                  <small className="provider-cli-path" title={cli?.realPath || copyLabel}>
+                    {copyLabel}
+                  </small>
+                )}
+                {runtime && (
+                  <small data-runtime-version>
+                    Copilot runtime {runtime.installedVersion ?? "unknown"}
+                    {runtimeSourceLabel(runtime.source) && " · " + runtimeSourceLabel(runtime.source)}
+                    {runtime.channel === "prerelease" ? " · Prerelease channel" : " · Stable channel"}
+                  </small>
+                )}
+                {checked && !p.starting && <small>{checked}</small>}
+              </div>
+            </div>
+          )}
+          {runtime && canUpdateCli && !p.starting && (
+            <SwitchRow
+              label="Prerelease runtimes"
+              help="Get new Copilot runtimes before they're stable."
+              checked={runtimeChannel(cli) === "prerelease"}
+              disabled={!!busy || cliUpdating(p)}
+              onChange={(on) => void setRuntimeChannel(p, on)}
+            />
+          )}
+          {!failing && !tended[p.id] && providerTool(p)}
+          <div className="set-actions">
+            <button
+              type="button"
+              className="set-button quiet provider-remove"
+              aria-label={"Remove " + p.name + " from Botkins"}
+              disabled={!!busy}
+              onClick={() => void enable(p, false)}
+            >
+              {busy === p.id + ":remove" ? "Removing…" : "Remove from Botkins"}
+            </button>
+            {p.connected && !p.starting && !p.error && (
+              <>
+                {refreshNotes[p.id] && (
+                  <span className="provider-refresh-note" role="status">
+                    {refreshNotes[p.id]}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="set-button provider-refresh-btn"
+                  data-refresh-models={p.id}
+                  aria-label={"Refresh " + p.name}
+                  title="Checks the connection, version and models"
+                  disabled={!!busy}
+                  onClick={() => void refresh(p)}
+                >
+                  <RefreshCw size={13} className={busy === p.id + ":refresh-models" ? "spin" : undefined} aria-hidden="true" />
+                  {busy === p.id + ":refresh-models" ? "Refreshing…" : "Refresh"}
+                </button>
+              </>
+            )}
+          </div>
+        </Group>
+      </More>
+    );
+  }
+
+  function cliUpdating(p: ProviderStatus) {
+    return ["waiting-for-idle", "updating", "restarting"].includes(p.cliUpdate?.state ?? "");
+  }
+  /** Whether the provider's own tool has something to say: an update, one running, or one that failed. */
+  function needsUpdate(p: ProviderStatus) {
+    const cli = p.cliUpdate;
+    return !!cli && (cli.updateAvailable || !!cli.runtime?.updateAvailable || cliUpdating(p) || !!cli.error || cli.state === "error" || !!cli.runtime?.fallbackReason);
+  }
+
+  function providerDetail(p: ProviderStatus) {
+    const state = pill(p);
+    const waiting = signin.waiting === p.id;
+    const cli = p.cliUpdate;
+    const cliBusy = cliUpdating(p);
+    const problem = problems[p.id] || (signin.problem?.provider === p.id ? "Couldn't sign in. Check your account and try again." : "");
     const runtime = p.id === "copilot" ? cli?.runtime : undefined;
     const pending = runtime ? pendingUpdates(cli) : "";
     const canInstall = !!cli && hasProviderUpdate(cli) && (cli.canUpdate || !!runtime?.updateAvailable);
@@ -388,7 +468,44 @@ export default function ProviderSettings({
         ? "Signed in through " + (VIA[copilotAuth.type] ?? copilotAuth.type) + ". Sign out there."
         : "";
     // A Botkins or Copilot CLI sign-in can be signed out here, as before, even if the status doesn't say so.
-    const canSignOut = p.signOut || (p.id === "copilot" && copilotAuth?.connected && copilotAuth.type === "user");
+    const signsOut = p.signIn !== "key" && !p.starting && !p.error && (p.signOut || (p.id === "copilot" && copilotAuth?.connected && copilotAuth.type === "user"));
+    // At most one next step, and none once the provider works.
+    const step = waiting ? (
+      <>
+        <span className="set-wait" role="status">
+          Finish signing in in your browser…
+        </span>
+        <button type="button" className="set-button" onClick={() => signin.cancel(p)}>
+          Cancel
+        </button>
+      </>
+    ) : !p.installed && !p.starting ? cliSetup ? null : (
+      <>
+        <button type="button" className="set-button" onClick={() => void reload(true)}>
+          Check again
+        </button>
+        {p.install && (
+          <button type="button" className="set-button primary" onClick={() => void api.openLink(p.install!.url).catch(() => {})}>
+            Get {toolName(p)}
+          </button>
+        )}
+      </>
+    ) : p.error && !p.starting ? (
+      <button type="button" className="set-button" onClick={() => void reload(true)}>
+        Try again
+      </button>
+    ) : p.starting || p.connected ? null : p.signIn === "browser" ? (
+      <button
+        type="button"
+        data-signin
+        className="set-button primary provider-signin"
+        disabled={!!signin.waiting || !!busy}
+        onClick={() => void signin.signIn(p)}
+      >
+        {p.id === "copilot" ? <GitHubMark size={14} /> : <ProviderIcon provider={p.id} name={p.name} size={14} />}
+        {signInLabel(p)}
+      </button>
+    ) : null;
     return (
       <section className="set-group provider-card" data-provider-card={p.id} aria-labelledby={"provider-" + p.id}>
         <div className="set-card">
@@ -402,24 +519,6 @@ export default function ProviderSettings({
               </h3>
               <small>{p.connected ? counts(p) : p.description}</small>
               {p.keyed?.needs && <small className="provider-needs">{p.keyed.needs}</small>}
-              {versionText && (
-                <small className="provider-version">
-                  {versionLabel} {versionText}
-                  {copyLabel && (
-                    <span className="provider-cli-path" title={cli?.realPath || copyLabel}>
-                      {" · "}
-                      {copyLabel}
-                    </span>
-                  )}
-                </small>
-              )}
-              {runtime && (
-                <small className="provider-version" data-runtime-version>
-                  Copilot runtime {runtime.installedVersion ?? "unknown"}
-                  {runtimeSourceLabel(runtime.source) && " · " + runtimeSourceLabel(runtime.source)}
-                  {runtime.channel === "prerelease" ? " · Prerelease channel" : " · Stable channel"}
-                </small>
-              )}
             </div>
             <div className="set-control">
               <span className={"set-pill" + (state.tone ? " " + state.tone : "")}>{state.text}</span>
@@ -437,19 +536,9 @@ export default function ProviderSettings({
               <small>Botkins couldn't reach {p.name}. Check the connection and try again.</small>
             </div>
           )}
-          {!p.keyed && p.id !== "copilot" && <ProviderTool
-            key={p.id}
-            hostId={computerId}
-            provider={p}
-            supported={cliSetup}
-            available={setup}
-            windows={windows}
-            computer={computer}
-            olderHost={olderHost}
-            onChanged={() => reloadProviders(true, hostId)}
-          />}
+          {(failing || tended[p.id]) && providerTool(p)}
           {setup && p.installed && !p.connected && p.signInWays?.token && p.signIn !== "key" && !p.starting && !waiting && <ProviderToken provider={p} />}
-          {cli && !p.starting && (
+          {cli && !p.starting && needsUpdate(p) && (
             <div className="set-row provider-cli-update" data-cli-update={p.id}>
               <div className="set-label">
                 <span className="set-name">
@@ -460,7 +549,6 @@ export default function ProviderSettings({
                 {runtime?.fallbackReason && !cliBusy && <small role="status">{runtime.fallbackReason}</small>}
                 {runtime?.updateAvailable && !cliBusy && <small>Newer Copilot models can need a newer runtime. Install it to use them here.</small>}
                 {cliBusy && cli.message && <small role="status">{cli.message}</small>}
-                {!!cli.checkedAt && <small>Checked {ago(cli.checkedAt, now)}</small>}
                 {cli.updateAvailable && !canInstall && <small>{cli.binarySource === "bundled" ? "Updates with Botkins" : "Use the tool's installer to update it."}</small>}
               </div>
               {canUpdateCli && canInstall && !cliBusy && (
@@ -488,17 +576,26 @@ export default function ProviderSettings({
               )}
             </div>
           )}
-          {runtime && canUpdateCli && !p.starting && (
-            <SwitchRow
-              label="Prerelease runtimes"
-              help="Get new Copilot runtimes before they're stable. Off uses stable releases."
-              checked={runtimeChannel(cli) === "prerelease"}
-              disabled={!!busy || cliBusy}
-              onChange={(on) => void setRuntimeChannel(p, on)}
-            />
+          {refreshNotes[p.id + ":update"] && (
+            <p className="set-row" role="status">
+              {refreshNotes[p.id + ":update"]}
+            </p>
           )}
-          {p.connected && (p.account || p.plan || managed) && (
-            <ValueRow label="Account" help={[p.account || "Signed in", managed].filter(Boolean).join(" · ")} value={p.plan ?? ""} />
+          {p.connected && (p.account || p.plan || managed || signsOut) && (
+            <ValueRow
+              label="Account"
+              help={[p.account || "Signed in", managed].filter(Boolean).join(" · ")}
+              value={
+                <>
+                  {p.plan}
+                  {signsOut && (
+                    <button type="button" className="set-button danger" aria-label={"Sign out of " + p.name + "…"} disabled={!!busy} onClick={() => void signOut(p)}>
+                      {busy === p.id + ":signout" ? "Signing out…" : "Sign out…"}
+                    </button>
+                  )}
+                </>
+              }
+            />
           )}
           {p.signIn === "key" &&
             !p.starting &&
@@ -508,91 +605,7 @@ export default function ProviderSettings({
               <p className="set-foot">Update Botkins on your computer to set up this provider.</p>
             ))}
           {p.signIn === "services" && p.installed && !p.starting && !p.error && <Services provider={p} ask={dialogs.ask} />}
-          <div className="set-actions">
-            <button
-              type="button"
-              className="set-button quiet provider-remove"
-              aria-label={"Remove " + p.name + " from Botkins"}
-              disabled={!!busy}
-              onClick={() => void enable(p, false)}
-            >
-              {busy === p.id + ":remove" ? "Removing…" : "Remove from Botkins"}
-            </button>
-            {waiting ? (
-              <>
-                <span className="set-wait" role="status">
-                  Finish signing in in your browser…
-                </span>
-                <button type="button" className="set-button" onClick={() => signin.cancel(p)}>
-                  Cancel
-                </button>
-              </>
-            ) : !p.installed && !p.starting ? cliSetup ? null : (
-              <>
-                <button type="button" className="set-button" onClick={() => void reload(true)}>
-                  Check again
-                </button>
-                {p.install && (
-                  <button type="button" className="set-button primary" onClick={() => void api.openLink(p.install!.url).catch(() => {})}>
-                    Get {toolName(p)}
-                  </button>
-                )}
-              </>
-            ) : p.error && !p.starting ? (
-              <button type="button" className="set-button" onClick={() => void reload(true)}>
-                Try again
-              </button>
-            ) : p.starting ? null : p.connected ? (
-              <>
-                {refreshNotes[p.id] && (
-                  <span className="provider-refresh-note" role="status">
-                    {refreshNotes[p.id]}
-                  </span>
-                )}
-                {canRefreshModels && (
-                  <button
-                    type="button"
-                    className="set-button provider-refresh-btn"
-                    data-refresh-models={p.id}
-                    aria-label={"Refresh " + p.name + " models"}
-                    disabled={!!busy}
-                    onClick={() => void handleRefreshModels(p)}
-                  >
-                    {busy === p.id + ":refresh-models" ? (
-                      <>
-                        <LoaderCircle size={13} className="spin" aria-hidden="true" />
-                        Refreshing…
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw size={13} aria-hidden="true" />
-                        Refresh models
-                      </>
-                    )}
-                  </button>
-                )}
-                <button type="button" className="set-button" disabled={!!busy} onClick={() => void reload(true)}>
-                  Check connection
-                </button>
-                {canSignOut && p.signIn !== "key" && (
-                  <button type="button" className="set-button danger" aria-label={"Sign out of " + p.name + "…"} disabled={!!busy} onClick={() => void signOut(p)}>
-                    {busy === p.id + ":signout" ? "Signing out…" : "Sign out…"}
-                  </button>
-                )}
-              </>
-            ) : p.signIn === "browser" ? (
-              <button
-                type="button"
-                data-signin
-                className="set-button primary provider-signin"
-                disabled={!!signin.waiting || !!busy}
-                onClick={() => void signin.signIn(p)}
-              >
-                {p.id === "copilot" ? <GitHubMark size={14} /> : <ProviderIcon provider={p.id} name={p.name} size={14} />}
-                {signInLabel(p)}
-              </button>
-            ) : null}
-          </div>
+          {step && <div className="set-actions">{step}</div>}
         </div>
         {problem && (
           <p className="set-status error-text provider-problem" role="alert">

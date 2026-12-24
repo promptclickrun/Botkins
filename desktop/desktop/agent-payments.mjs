@@ -561,7 +561,7 @@ export class AgentPayments {
       const cards = state.store.list().filter(c => c.source === "vault" && c.kind === "payment-card" && /^\d{4}$/.test(c.card?.last4) &&
         c.card.expiryMonth && c.card.expiryYear && Date.UTC(Number(c.card.expiryYear), Number(c.card.expiryMonth)) > this.now())
         .map(c => ({ key: randomUUID(), entry: state.store.find(c.id), cvv: c.fields.includes("cvv") }));
-      if (!cards.length) throw new Error("Add a card with a current expiry date in Settings › Credentials › Wallet first.");
+      if (!cards.length) throw new Error("Add a card with a current expiry date in Settings › Credential Vault › Wallet first.");
       const review = randomUUID();
       const view = walletReview(state, review, cards);
       state.sheet = { review, cards, unavailable: new Map(view.cards.map(c => [c.key, c.unavailable])) };
@@ -740,10 +740,10 @@ export class AgentPayments {
     if (args.plan !== undefined && !localCard) throw new Error("One-order plans require a saved card in Wallet.");
     const store = localCard && this.ws.secureInputs?.getCredentials();
     if (localCard) {
-      if (!store || store.locked) throw new Error("Unlock Wallet in Settings › Credentials first.");
+      if (!store || store.locked) throw new Error("Unlock Wallet in Settings › Credential Vault first.");
       if (args.intent !== "purchase" || args.test || args.waitForApproval === false || args.browser !== "native" ||
           !checkoutOrigin(args.merchantUrl)?.startsWith("https://")) throw new Error("Wallet requires a protected HTTPS purchase in the built-in browser.");
-    } else if (!wallet?.isConnected()) throw new Error("Connect Link in Settings › Credentials first.");
+    } else if (!wallet?.isConnected()) throw new Error("Connect Link in Settings › Credential Vault first.");
     const api = args.credentialType === "shared_payment_token";
     if (args.networkId != null || args.network_id != null || args.credential_type === "shared_payment_token" ||
         api !== (args.merchant !== undefined) || (api && (args.intent !== "purchase" || args.tabId !== undefined || args.browser !== undefined ||

@@ -5,7 +5,7 @@
 import { Stack, useLocalSearchParams } from "expo-router";
 import { Plus, Search, X } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
-import { I18nManager, TextInput, useWindowDimensions, View } from "react-native";
+import { Alert, I18nManager, TextInput, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -238,6 +238,14 @@ export default function WhoCanDm() {
     }
   }
 
+  function confirmRemove(entry: ChannelAllowlistEntry) {
+    if (!conn) return;
+    Alert.alert(`Remove ${entry.display || entry.senderId}?`, `They are taken off the list of people who can message ${conn.label}.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => void handleRemove(entry.senderId) },
+    ]);
+  }
+
   async function handleRemove(senderId: string) {
     if (!conn) return;
     setBusyKey(`rm:${senderId}`);
@@ -278,7 +286,7 @@ export default function WhoCanDm() {
             ? () => (
                 <IconButton
                   icon={Plus}
-                  label="Add sender"
+                  label="Allow someone"
                   variant={hasBackdrop ? "glass" : "soft"}
                   onPress={() => setAddOpen(true)}
                 />
@@ -342,11 +350,11 @@ export default function WhoCanDm() {
             <Label>{`Allowed · ${policy.allowlist.length}`}</Label>
             {filtered.length === 0 ? (
               <EmptyState
-                title={query ? "No matches" : "No one allowlisted yet"}
+                title={query ? "No matches" : "No one yet"}
                 text={
                   query
                     ? `No allowed sender matches "${query}".`
-                    : "Approve a pairing request or tap + to add a sender ID."
+                    : "Approve someone who asks, or add a sender ID."
                 }
               />
             ) : (
@@ -365,7 +373,7 @@ export default function WhoCanDm() {
                       onToggleReveal={() =>
                         setRevealedId((cur) => (cur === entry.senderId ? null : entry.senderId))
                       }
-                      onRemove={() => void handleRemove(entry.senderId)}
+                      onRemove={() => confirmRemove(entry)}
                     />
                   );
                 })}
@@ -373,7 +381,7 @@ export default function WhoCanDm() {
             )}
             {filtered.length > 0 && (
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
-                Tap or swipe left on a person to remove them from this channel's allowlist.
+                Tap or swipe left on a person to remove them.
               </T>
             )}
           </View>
@@ -382,7 +390,7 @@ export default function WhoCanDm() {
 
       {!conn && pairings.length === 0 && (
         <EmptyState
-          title="No pending requests"
+          title="No one is waiting"
           text="People who message a Pairing channel show up here."
         />
       )}
@@ -395,7 +403,7 @@ export default function WhoCanDm() {
         onRequestClose={() => setAddOpen(false)}
       >
         <Sheet
-          title="Allow sender"
+          title="Allow someone"
           action="Add"
           actionDisabled={!senderIdDraft.trim()}
           actionLoading={busyKey === "add"}

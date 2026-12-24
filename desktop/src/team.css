@@ -1,8 +1,14 @@
 .team-settings {
   min-width: 0;
 }
+.team-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
 .team-views {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 0 0 20px;
   padding: 3px;
@@ -10,7 +16,8 @@
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .team-views button {
-  flex: 1;
+  flex: 1 1 auto;
+  white-space: nowrap;
   min-height: 31px;
   padding: 4px 9px;
   border-radius: 6px;
@@ -64,14 +71,17 @@
 .team-request {
   align-items: flex-start;
 }
+.team-request-actions {
+  flex-wrap: wrap;
+}
 .team-request-actions,
 .team-member-actions {
-  flex-wrap: wrap;
   justify-content: flex-end;
 }
 .team-request-actions select,
-.team-member-actions select {
-  min-width: 145px;
+.team-member-actions select,
+.team-group .set-control select {
+  width: 150px;
 }
 .team-invite-card {
   gap: 12px !important;
@@ -199,42 +209,64 @@ p.team-invite-note {
 .team-settings.work-page .set-control {
   flex-wrap: wrap;
 }
-.team-scope {
-  padding: 13px 16px;
-}
-.team-scope + .team-role-editor,
-.team-settings.work-page {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  min-width: 0;
-}
-.team-role-editor .team-role-back {
-  align-self: flex-start;
-}
-.team-settings.work-page .set-row {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-}
-.team-settings.work-page .set-label {
-  min-width: min(100%, 180px);
-}
-.team-settings.work-page .set-control {
-  flex-wrap: wrap;
-}
-.team-scope {
+/* One area of permissions: a row with what it grants, that opens in place to change it. */
+.team-scope + .team-scope {
   border-top: 1px solid var(--line);
 }
-.team-scope > strong {
-  display: block;
-  margin-bottom: 10px;
-  font-size: calc(13px * var(--text-scale));
+.team-scope > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+.team-scope > summary::-webkit-details-marker {
+  display: none;
+}
+.team-scope > summary > span {
+  flex: none;
+  font: 600 calc(14.5px * var(--text-scale))/1.3 var(--face-display);
+}
+.team-scope > summary > small {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: calc(12.75px * var(--text-scale));
+  text-align: right;
+}
+.team-scope > summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+.team-scope[open] > summary > .set-chevron {
+  transform: rotate(90deg);
 }
 .team-scope > small {
   display: block;
-  margin: -4px 0 12px;
+  margin: 0;
+  padding: 0 16px 10px;
+  font-size: calc(12.75px * var(--text-scale));
+}
+.team-role-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 0;
+  background: var(--canvas);
+}
+.team-role-foot > small {
+  flex: 1 1 260px;
+  color: var(--muted);
 }
 .team-scope > div {
+  padding: 0 16px 14px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
   gap: 9px 18px;

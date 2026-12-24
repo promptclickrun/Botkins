@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, ExternalLink, Mic, Play, RefreshCw, ShieldAlert, Square, Volume2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, ExternalLink, Play, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { Slider } from "glisse";
 import type { DeskVoiceSettings, HoldDictateStatus, LiveProvider, LocalVoiceModel, Preferences, SttProvider, State, TtsProvider, VoiceKeyProvider, VoiceOptions, VoicePatch } from "./types";
 import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
@@ -7,8 +7,9 @@ import { BotAvatar } from "./Avatar";
 import { settingsHostId } from "./settingsHost";
 import { stopCancel } from "./SkillsSettings";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
-import { VOICE_ENGINES, buildEnginePatch, describeCustomMix, engineReadiness, resolveVoiceEngine, type CuratedVoiceEngineId } from "./shared/voiceEngines";
-import { Choices } from "./Preferences";
+import { VOICE_ENGINES, buildEnginePatch, describeCustomMix, engineReadiness, resolveVoiceEngine, suggestVoicesByVibe, type CuratedVoiceEngineId } from "./shared/voiceEngines";
+import { Choices, ReadAloudRow } from "./Preferences";
+import { useAsk } from "./Pages";
 import { canPreviewLiveProvider, playClip, previewLiveVoice, previewSystemVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
 import { botVoiceSummary, providerLack } from "./botVoice";
 import { HoldKeyField, holdKeyName } from "./HoldKeyField";
@@ -147,6 +148,10 @@ function KeyRow({ provider, has, busy, save, optional, dropped }: { provider: Vo
   const name = provider === "custom" ? "Server key" : NAMES[provider] + " key";
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
+  const dialogs = useAsk();
+  const remove = async () => {
+    if (await dialogs.ask({ title: "Remove the " + (provider === "custom" ? "server" : NAMES[provider]) + " key?", body: "Voices that use it stop working until you add a key again.", confirm: "Remove", danger: true })) void save(null);
+  };
   const submit = async () => {
     if (!text.trim()) return;
     if (await save(text)) {
@@ -169,10 +174,11 @@ function KeyRow({ provider, has, busy, save, optional, dropped }: { provider: Vo
           <button type="button" className="set-button" disabled={busy} aria-label={"Replace " + name} onClick={() => setEditing(true)}>
             Replace
           </button>
-          <button type="button" className="set-button danger" disabled={busy} aria-label={"Remove " + name} onClick={() => void save(null)}>
-            Remove
+          <button type="button" className="set-button danger" disabled={busy} aria-label={"Remove " + name} onClick={() => void remove()}>
+            Remove…
           </button>
         </div>
+        {dialogs.node}
       </div>
     );
   return (
@@ -265,7 +271,7 @@ function WorkingRow({ level, change }: { level: WorkingLevel; change: (level: Wo
     <div className="set-row">
       <div className="set-label">
         <span className="set-name">Working sound</span>
-        <small>{level === "off" ? "Silence while the bot works." : "A soft chime, then a quiet tick, while the bot works on a spoken reply. A quick reply skips it."}</small>
+        <small>{level === "off" ? "Silence while the bot works." : "A soft chime, then a quiet tick, while a spoken reply takes time."}</small>
       </div>
       <div className="set-control">
         <Choices label="Working sound" value={level} options={WORKING_CHOICES} onChange={change} />
@@ -275,7 +281,6 @@ function WorkingRow({ level, change }: { level: WorkingLevel; change: (level: Wo
 }
 
 function permissionStateLabel(status: string): string {
-  if (status === "granted") return "Granted";
   if (status === "denied" || status === "restricted") return "Denied";
   return "Needed";
 }
@@ -290,6 +295,10 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
   const [s, setS] = useState<DeskVoiceSettings>();
   const [showLocalModels, setShowLocalModels] = useState(false);
   const [editingBotId, setEditingBotId] = useState<string | null>(null);
+  // Choosing a voice by vibe, and the bots with a voice of their own, are each one step in, like Local models.
+  const [view, setView] = useState<"" | "vibe" | "bots">("");
+  // The row that opened it has the keyboard again on the way back.
+  const [left, setLeft] = useState<"" | "vibe" | "bots">("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [keysFocus, setKeysFocus] = useState<VoiceKeyProvider | null>(null);
   const [engineNotice, setEngineNotice] = useState("");
@@ -303,7 +312,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
   const [holdError, setHoldError] = useState("");
   const reading = useReading();
 
-  useEffect(() => () => stopReading(), [showLocalModels, editingBotId]);
+  useEffect(() => () => stopReading(), [showLocalModels, editingBotId, view]);
 
   const [localModels, setLocalModels] = useState<LocalVoiceModel[]>();
   const refreshLocal = () => {
@@ -403,8 +412,8 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
     return (
       <div className="int-section voice-settings" {...stopCancel}>
         <div className="voice-detail-head">
-          <button type="button" className="set-link voice-back" onClick={() => setEditingBotId(null)}>
-            <ArrowLeft size={15} aria-hidden="true" /> Voice
+          <button type="button" className="set-link voice-back" autoFocus onClick={() => setEditingBotId(null)}>
+            <ArrowLeft size={15} aria-hidden="true" /> Bot voices
           </button>
           <h2>{editingBot.name}</h2>
         </div>
@@ -564,12 +573,62 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
       : keyNote(s, s.live.provider, "live") || "Your voice goes straight to " + (LIVE.find((p) => p.id === s.live.provider)?.name.replace(/ key$/, "") ?? "it") + " while live voice is on.";
   const azure = s.providers.azure;
   const activeVoiceList = s.tts.provider === "device" ? deviceVoices : tts.options.voices;
+  const hasVibes = suggestVoicesByVibe("", activeVoiceList, s.tts.provider, 1).length > 0;
+  const customBots = state.bots.filter((bot) => bot.voice);
   const sampleBot = state.bots.find((bot) => !bot.hidden);
   const sampling = reading.key === "voice-sample";
 
   const accPerm = holdStatus?.permissions.accessibility ?? "not-determined";
   const micPerm = holdStatus?.permissions.microphone ?? "not-determined";
   const missingMacPerms = mac && (accPerm !== "granted" || micPerm !== "granted");
+
+  if (view) {
+    return (
+      <div className="int-section voice-settings" {...stopCancel}>
+        <div className="voice-detail-head">
+          <button type="button" className="set-link voice-back" autoFocus onClick={() => { setLeft(view); setView(""); }}>
+            <ArrowLeft size={15} aria-hidden="true" /> Voice
+          </button>
+          <h2>{view === "vibe" ? "Find a voice by vibe" : "Bot voices"}</h2>
+        </div>
+        {error && <p className="set-status error-text" role="alert">{error}</p>}
+        {view === "vibe" ? (
+          <VibeShortlist
+            title=""
+            provider={s.tts.provider}
+            sampleHostId={sampleTarget.hostId}
+            activeVoice={s.tts.voice}
+            availableVoices={activeVoiceList}
+            settings={s}
+            onPick={(suggestion) => {
+              const patch: VoicePatch = {
+                tts: {
+                  ...(suggestion.provider !== s.tts.provider && !providerLack("tts", suggestion.provider, s)
+                    ? { provider: suggestion.provider as TtsProvider }
+                    : {}),
+                  voice: suggestion.id,
+                },
+              };
+              if (s.live.provider && s.live.provider === suggestion.provider) {
+                patch.live = { voice: suggestion.id };
+              }
+              void change(patch).catch(() => {});
+            }}
+          />
+        ) : (
+          <Group>
+            {[...customBots, ...state.bots.filter((bot) => !bot.voice)].map((bot) => (
+              <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => setEditingBotId(bot.id)}>
+                <BotAvatar bot={bot} size={30} />
+                <span className="set-label"><span>{bot.name}</span>{bot.voice && <small>{botVoiceSummary(bot.voice, s)}</small>}</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            ))}
+          </Group>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="int-section voice-settings" {...stopCancel}>
@@ -597,19 +656,45 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         {activeVoiceList.length > 0 && s.tts.provider !== "azure" ? (
           <Pick label="Voice" value={s.tts.voice ?? ""} options={activeVoiceList} change={(voice) => void change({ tts: { voice } }).catch(() => {})} />
         ) : <ValueRow label="Voice" value={s.tts.voice || TTS.find((item) => item.id === s.tts.provider)?.name} />}
+        {tts.error && !advancedOpen && <p className="set-status error-text voice-inline" role="alert">{tts.error}</p>}
+        <Row label="Speed" help={s.tts.provider === "gemini" ? "Gemini reads at its own speed." : undefined}>
+          {(id, describedBy) => (
+            <span className="voice-speed">
+              <Slider id={id} min={0.5} max={2} step={0.05} value={speed} aria-describedby={describedBy} aria-valuetext={speed.toFixed(2) + " times"} onValueChange={setSpeed} />
+              <output htmlFor={id}>{speed.toFixed(2).replace(/0$/, "")}×</output>
+            </span>
+          )}
+        </Row>
+        {hasVibes && (
+          <button type="button" className="set-row set-row-link" autoFocus={left === "vibe"} onClick={() => setView("vibe")}>
+            <span className="set-label"><span>Find a voice by vibe</span></span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
       </Group>
       <Group title="In chat">
-        <SwitchRow label="Read replies aloud" help="Reads each new reply in the open chat when it finishes."
-          checked={!!(preferences?.readAloud ?? state.settings.readAloud)}
-          onChange={(on) => void (changePreferences ? changePreferences({ readAloud: on }) : api.setPreferences({ readAloud: on })).catch((e) => setError(errorText(e)))} />
+        <ReadAloudRow
+          settings={{ ...state.settings, ...preferences, readAloud: preferences?.readAloud ?? state.settings.readAloud }}
+          change={changePreferences ?? ((patch) => api.setPreferences(patch).then(() => {}))}
+          fail={(e) => setError(errorText(e))}
+        />
         <WorkingRow level={s.working?.level ?? DEFAULT_WORKING_LEVEL} change={(level) => void change({ working: { level } }).catch(() => {})} />
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">How you talk in live voice</span>
+            <small>{liveInput === "ptt" ? "Hold the key while you talk. Let go and it answers." : "Talk freely. It listens while you speak and answers when you pause."}</small>
+          </div>
+          <div className="set-control">
+            <Choices label="How you talk" value={liveInput} options={LIVE_INPUTS} onChange={(next) => { setLiveInput(next); saveLiveInput(next); }} />
+          </div>
+        </div>
       </Group>
-      <Group title="Engine" footer="Pick one everyday voice engine for dictation, reading aloud, and live calls. Your keys stay on the selected computer.">
+      <Group title="Engine" footer="Cloud engines receive what you say and the text they read. Your keys stay on the selected computer.">
         {activeEngine === "custom" && (
           <div className="voice-custom-banner" role="status">
             <div className="voice-custom-copy">
-              <strong>Custom mix active</strong>
-              <small>{describeCustomMix(s)}. Your setup stays unchanged unless you pick an engine below.</small>
+              <strong>Custom mix</strong>
+              <small>{describeCustomMix(s)}. Picking an engine below replaces it.</small>
             </div>
             <button type="button" className="set-button" onClick={() => setAdvancedOpen(true)}>
               Edit in Advanced
@@ -628,31 +713,35 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
                 <div className="voice-engine-copy">
                   <div className="voice-engine-title">
                     <strong>{engine.name}</strong>
-                    <span className={"voice-badge" + (readiness.ready ? " ready" : " setup")}>{readiness.badge}</span>
+                    {/* A badge is for what is missing. Ready needs nothing from the person. */}
+                    {(!readiness.ready || readiness.setupHint) && <span className="voice-badge setup">{readiness.badge}</span>}
                   </div>
                   <small>{engine.tagline}</small>
                 </div>
                 <div className="voice-engine-actions">
                   <button
                     type="button"
-                    className="set-button"
+                    className="set-button voice-preview"
                     disabled={disabledLocal}
+                    title={playing ? "Stop" : "Preview"}
                     aria-label={playing ? `Stop ${engine.name} preview` : `Preview ${engine.name}`}
                     onClick={() => previewEngine(engine.id)}
                   >
                     {playing ? <Square size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
-                    {playing ? "Stop" : "Preview"}
                   </button>
-                  <button
-                    type="button"
-                    className={"set-button" + (selected ? " primary" : "")}
-                    disabled={busy || disabledLocal}
-                    aria-pressed={selected}
-                    onClick={() => void selectEngine(engine.id)}
-                  >
-                    {selected && <Check size={12} aria-hidden="true" />}
-                    {selected ? "Selected" : "Use"}
-                  </button>
+                  {selected ? (
+                    <span className="voice-in-use"><Check size={14} aria-hidden="true" />In use</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="set-button"
+                      disabled={busy || disabledLocal}
+                      aria-label={readiness.ready ? "Use " + engine.name : "Set up " + engine.name + " engine"}
+                      onClick={() => void selectEngine(engine.id)}
+                    >
+                      {readiness.ready ? "Use" : "Set up"}
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -675,161 +764,74 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
         )}
       </Group>
 
-      <Group
-        title="Hold to dictate"
-        footer={
-          mac
-            ? "Saved on this Mac only. Uses your active dictation engine from above and inserts the words into whichever app has focus."
-            : "Global hold-to-dictate into other apps is macOS only right now."
-        }
-      >
-        {mac ? (
-          <>
-            <SwitchRow
-              label="Hold key to dictate anywhere"
-              help="Off by default. Hold your chosen key in any app to speak, then release to transcribe and paste."
-              checked={holdPref.enabled}
-              onChange={(enabled) => void saveHoldDictate({ enabled, key: holdPref.key })}
-            />
-            <Row label="Hold key" help="Hold it to talk, let go to insert the words. Pick one, or set your own key or combination.">
+      {mac && (
+        <Group title="Hold to dictate">
+          <SwitchRow
+            label="Hold key to dictate anywhere"
+            help="Hold a key in any app, speak, then release. Your words are typed there. Saved on this Mac only."
+            checked={holdPref.enabled}
+            onChange={(enabled) => void saveHoldDictate({ enabled, key: holdPref.key })}
+          />
+          {holdPref.enabled && (
+            <Row label="Hold key">
               {(id, describedBy) => (
                 <HoldKeyField id={id} describedBy={describedBy} disabled={holdBusy} value={holdPref.key} label={holdStatus?.keyLabel} save={(key) => void saveHoldDictate({ enabled: holdPref.enabled, key })} />
               )}
             </Row>
-            {(holdPref.enabled || missingMacPerms) && holdStatus && (
-              <div className="voice-hold-permissions">
-                <div className="voice-hold-status-bar">
-                  <span className="voice-hold-status-text">
-                    {holdStatus.armed
-                      ? `Ready: hold ${holdKeyName(holdPref.key, holdStatus.keyLabel)} in any app.`
-                      : holdPref.enabled
-                        ? "Needs macOS permissions before the hold key can listen."
-                        : "Turn on the switch above when ready. macOS permissions are checked below."}
-                  </span>
-                  <button type="button" className="set-button" disabled={holdBusy} onClick={() => void refreshHoldStatus()}>
-                    <RefreshCw size={12} aria-hidden="true" />
-                    Refresh
-                  </button>
-                </div>
-
-                <div className="voice-perm-card">
-                  <div className="voice-perm-copy">
-                    <div className="voice-perm-head">
-                      <strong>{holdStatus.prompts.accessibility.title}</strong>
-                      <span className={"voice-badge " + (accPerm === "granted" ? "ready" : "setup")}>
-                        {permissionStateLabel(accPerm)}
-                      </span>
-                    </div>
-                    <small>{holdStatus.prompts.accessibility.body}</small>
-                  </div>
-                  <div className="voice-perm-actions">
-                    {accPerm !== "granted" && (
-                      <button type="button" className="set-button" disabled={holdBusy} onClick={() => void requestHoldPermission("accessibility")}>
-                        Prompt macOS
-                      </button>
-                    )}
-                    <button type="button" className="set-button" onClick={() => void openHoldPrivacy("accessibility")}>
-                      <ExternalLink size={12} aria-hidden="true" />
-                      {holdStatus.prompts.accessibility.settingsLabel}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="voice-perm-card">
-                  <div className="voice-perm-copy">
-                    <div className="voice-perm-head">
-                      <strong>{holdStatus.prompts.microphone.title}</strong>
-                      <span className={"voice-badge " + (micPerm === "granted" ? "ready" : "setup")}>
-                        {permissionStateLabel(micPerm)}
-                      </span>
-                    </div>
-                    <small>{holdStatus.prompts.microphone.body}</small>
-                  </div>
-                  <div className="voice-perm-actions">
-                    {micPerm !== "granted" && micPerm !== "denied" && micPerm !== "restricted" && (
-                      <button type="button" className="set-button" disabled={holdBusy} onClick={() => void requestHoldPermission("microphone")}>
-                        Allow microphone
-                      </button>
-                    )}
-                    <button type="button" className="set-button" onClick={() => void openHoldPrivacy("microphone")}>
-                      <ExternalLink size={12} aria-hidden="true" />
-                      {holdStatus.prompts.microphone.settingsLabel}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-            {(holdError || holdStatus?.error) && (
-              <p className="set-status error-text voice-inline" role="alert">
-                <ShieldAlert size={14} aria-hidden="true" /> {holdError || holdStatus?.error}
-              </p>
-            )}
-          </>
-        ) : (
-          <ValueRow
-            label="Hold key to dictate anywhere"
-            help="Global dictation into other apps is available on macOS first. You can still use the microphone button in any Botkins chat here."
-            value="macOS only"
-          />
-        )}
-      </Group>
-
-      <Group title="Voice and playback">
-        <div className="voice-vibe-wrap">
-          <VibeShortlist
-            provider={s.tts.provider}
-            sampleHostId={sampleTarget.hostId}
-            activeVoice={s.tts.voice}
-            availableVoices={activeVoiceList}
-            settings={s}
-            onPick={(suggestion) => {
-              const patch: VoicePatch = {
-                tts: {
-                  ...(suggestion.provider !== s.tts.provider && !providerLack("tts", suggestion.provider, s)
-                    ? { provider: suggestion.provider as TtsProvider }
-                    : {}),
-                  voice: suggestion.id,
-                },
-              };
-              if (s.live.provider && s.live.provider === suggestion.provider) {
-                patch.live = { voice: suggestion.id };
-              }
-              void change(patch).catch(() => {});
-            }}
-          />
-        </div>
-        <Row label="Speed" help={s.tts.provider === "gemini" ? "Gemini reads at its own speed." : undefined}>
-          {(id, describedBy) => (
-            <span className="voice-speed">
-              <Slider id={id} min={0.5} max={2} step={0.05} value={speed} aria-describedby={describedBy} aria-valuetext={speed.toFixed(2) + " times"} onValueChange={setSpeed} />
-              <output htmlFor={id}>{speed.toFixed(2).replace(/0$/, "")}×</output>
-            </span>
           )}
-        </Row>
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">How you talk in live voice</span>
-            <small>{liveInput === "ptt" ? "Hold the key while you talk. Let go and it answers." : "Talk freely. It listens while you speak and answers when you pause."}</small>
-          </div>
-          <div className="set-control">
-            <Choices label="How you talk" value={liveInput} options={LIVE_INPUTS} onChange={(next) => { setLiveInput(next); saveLiveInput(next); }} />
-          </div>
-        </div>
-      </Group>
+          {holdPref.enabled && holdStatus && (
+            <div className="voice-hold-permissions">
+              <div className="voice-hold-status-bar">
+                <span className="voice-hold-status-text" role="status">
+                  {holdStatus.armed
+                    ? `Ready. Hold ${holdKeyName(holdPref.key, holdStatus.keyLabel)} in any app.`
+                    : missingMacPerms ? "Needs permission from macOS." : "Not listening yet."}
+                </span>
+                {!holdStatus.armed && <button type="button" className="set-button voice-preview" aria-label="Check again" title="Check again" disabled={holdBusy} onClick={() => void refreshHoldStatus()}>
+                  <RefreshCw size={12} aria-hidden="true" />
+                </button>}
+              </div>
+              {/* Only what is still missing. Settings › Device access lists what macOS already allows. */}
+              {([["accessibility", accPerm], ["microphone", micPerm]] as const).filter(([, status]) => status !== "granted").map(([kind, status]) => (
+                <div key={kind} className="voice-perm-card">
+                  <div className="voice-perm-copy">
+                    <div className="voice-perm-head">
+                      <strong>{holdStatus.prompts[kind].title}</strong>
+                      <span className="voice-badge setup">{permissionStateLabel(status)}</span>
+                    </div>
+                    <small>{holdStatus.prompts[kind].body}</small>
+                  </div>
+                  <div className="voice-perm-actions">
+                    {(kind === "accessibility" || (status !== "denied" && status !== "restricted")) && (
+                      <button type="button" className="set-button" disabled={holdBusy} onClick={() => void requestHoldPermission(kind)}>
+                        Allow
+                      </button>
+                    )}
+                    <button type="button" className="set-button" onClick={() => void openHoldPrivacy(kind)}>
+                      <ExternalLink size={12} aria-hidden="true" />
+                      {holdStatus.prompts[kind].settingsLabel}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {(holdError || holdStatus?.error) && (
+            <p className="set-status error-text voice-inline" role="alert">
+              <ShieldAlert size={14} aria-hidden="true" /> {holdError || holdStatus?.error}
+            </p>
+          )}
+        </Group>
+      )}
 
-      {state.bots.length > 0 && (
-        <Group title="Per-bot voices" footer="Give any bot its own reading voice, live voice, or working sound.">
-          {state.bots.map((bot) => (
-            <button key={bot.id} type="button" className="voice-feature-row" onClick={() => setEditingBotId(bot.id)}>
-              <span className="voice-feature-icon" aria-hidden="true"><Volume2 size={17} /></span>
-              <span className="voice-feature-copy">
-                <strong>{bot.name}</strong>
-                <small>{botVoiceSummary(bot.voice, s)}</small>
-              </span>
-              <span className="voice-feature-value">{bot.voice ? "Custom" : "Default"}</span>
-              <span className="voice-feature-chevron" aria-hidden="true">›</span>
-            </button>
-          ))}
+      {(state.bots.length > 0 || !mac) && (
+        <Group>
+          {!mac && <ValueRow label="Hold key to dictate anywhere" value="Mac only" />}
+          {state.bots.length > 0 && <button type="button" className="set-row set-row-link" autoFocus={left === "bots"} onClick={() => setView("bots")}>
+            <span className="set-label"><span>Bot voices</span></span>
+            <span className="set-value">{customBots.length ? customBots.length + " custom" : "All the same"}</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>}
         </Group>
       )}
 
@@ -899,12 +901,8 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
                 <TypedPick label="Voice" value={s.tts.voice ?? ""} options={tts.options.voices} typing={OTHER_VOICE} change={(voice) => change({ tts: { voice } })} />
               </>
             ) : (
-              <>
-                {tts.options.models.length > 0 && <Pick label="Model" value={s.tts.model ?? ""} options={tts.options.models} change={(model) => void change({ tts: { model } }).catch(() => {})} />}
-                {activeVoiceList.length > 0 && (
-                  <Pick label="Voice" value={s.tts.voice ?? ""} options={activeVoiceList} change={(voice) => void change({ tts: { voice } }).catch(() => {})} />
-                )}
-              </>
+              // The voice itself is at the top of the page.
+              tts.options.models.length > 0 && <Pick label="Model" value={s.tts.model ?? ""} options={tts.options.models} change={(model) => void change({ tts: { model } }).catch(() => {})} />
             )}
             {tts.error && <p className="set-status error-text voice-inline">{tts.error}</p>}
           </Group>
@@ -980,7 +978,7 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
 
           {s.providers.local.available && (
             <Group title="Local models">
-              <button type="button" className="voice-feature-row" onClick={() => setShowLocalModels(true)}>
+              <button type="button" className="voice-feature-row" onClick={() => { setLeft(""); setShowLocalModels(true); }}>
                 <span className="voice-feature-icon" aria-hidden="true"><Cpu size={17} /></span>
                 <span className="voice-feature-copy">
                   <strong>Manage local voice models</strong>

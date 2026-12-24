@@ -156,7 +156,11 @@ function StepBody({ workflowId, triggerNodes, runs, isOwner = true, autoOpenCred
             analysis={analysis}
           />
         )}
-        {canRemove && <Button title={node.kind === "trigger" ? "Remove trigger" : "Remove step"} variant="danger" icon={Trash2} onPress={() => { onRemove(); onClose(); }} />}
+        {canRemove && <Button title={node.kind === "trigger" ? "Remove trigger" : "Remove step"} variant="danger" icon={Trash2} onPress={() => Alert.alert(`Remove “${node.label || title}”?`,
+          node.kind === "trigger" ? "Its settings go with it." : "Its settings go with it. The steps around it stay joined.", [
+            { text: "Cancel", style: "cancel" },
+            { text: node.kind === "trigger" ? "Remove trigger" : "Remove step", style: "destructive", onPress: () => { onRemove(); onClose(); } },
+          ])} />}
       </View>
     </Sheet>
   );
@@ -241,7 +245,7 @@ function TriggerEditor({
       )}
       {kind === "routine" && (
         <>
-          <Choice label="Routine" options={[{ value: "", label: "Any routine" }, ...routines.map((r) => ({ value: r.chat.id, label: r.entry.name || r.chat.title || "Routine" }))]} value={cfg.routineChatId ?? ""} onChange={(routineChatId: string) => setConfig({ routineChatId: routineChatId || undefined, routineName: routines.find((r) => r.chat.id === routineChatId)?.entry.name || undefined })} />
+          <Choice label="Flow" options={[{ value: "", label: "Any flow" }, ...routines.map((r) => ({ value: r.chat.id, label: r.entry.name || r.chat.title || "Flow" }))]} value={cfg.routineChatId ?? ""} onChange={(routineChatId: string) => setConfig({ routineChatId: routineChatId || undefined, routineName: routines.find((r) => r.chat.id === routineChatId)?.entry.name || undefined })} />
           <Choice label="When it" options={[{ value: "any", label: "Finishes" }, { value: "done", label: "Succeeds" }, { value: "failed", label: "Fails" }]} value={cfg.onlyOnStatus ?? "any"} onChange={(onlyOnStatus: string) => setConfig({ onlyOnStatus })} />
         </>
       )}
@@ -522,7 +526,7 @@ function useMobileGithubStatus(key: string) {
     const url = status?.signIn?.url || "https://github.com/login/device";
     if (code) {
       await Clipboard.setStringAsync(code);
-      showToast("Code copied — paste it on GitHub", "success");
+      showToast("Code copied. Paste it on GitHub.", "success");
     }
     void Linking.openURL(url).catch(() => showToast("Couldn't open GitHub.", "error"));
   };
@@ -1237,7 +1241,7 @@ function AskEditor({
       {node.kind === "agent" ? (
         <View style={{ gap: space.xs }}>
           <Choice
-            label="Teammate"
+            label="Bot"
             options={[
               ...bots.map((b) => ({ value: b.id, label: b.name })),
               ...(unavailableExternal ? [{ value: unavailableExternal.value, label: unavailableExternal.label }] : []),
@@ -1277,7 +1281,7 @@ function AskEditor({
         const shown = availableModels.slice(0, 24);
         if (matched && !shown.includes(matched)) shown.unshift(matched);
         const options = [
-          { value: "", label: "Default" },
+          { value: "", label: "Routines model from Settings" },
           ...(selectedValue && !matched ? [{ value: selectedValue, label: selectedValue }] : []),
           ...shown.map((m) => {
             const value = optionValue(m);
@@ -1309,9 +1313,9 @@ function AskEditor({
             onToggle={(quiet) => setConfig({ quiet: quiet ? true : undefined })}
           />
           <Row
-            title="Decision gate"
-            subtitle="Before the turn, the Decision model may skip this step when it's sure the inputs need nothing. Needs a Decision model in Settings."
-            subtitleLines={3}
+            title="Skip when nothing needs doing"
+            subtitle="A Decision model checks first. Choose one in Settings."
+            subtitleLines={2}
             toggled={!!cfg.gate}
             onToggle={(on) => setConfig({ gate: on ? {} : undefined })}
           />
@@ -1576,17 +1580,17 @@ function OutputEditor({
       {dest === "chat" && a2ui && (
         <View style={{ gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.sunken, borderWidth: 1, borderColor: colors.line }}>
           <Choice
-            label="Surface action routing"
+            label="When someone presses a button on it"
             options={[
-              { value: "bot", label: "Send to owning bot" },
-              { value: "resume", label: "Resume workflow approval" },
-              { value: "trigger", label: "Trigger workflow" },
+              { value: "bot", label: "Tell the bot in its chat" },
+              { value: "resume", label: "Answer a waiting approval, or start the flow" },
+              { value: "trigger", label: "Start this flow with the answer" },
             ]}
             value={a2uiOnAction}
             onChange={(nextAction: string) => updateA2ui(a2uiText, nextAction)}
           />
           <TemplateField
-            label="A2UI v1.0 messages JSON"
+            label="A2UI messages (JSON)"
             value={a2uiText}
             onChange={(val) => updateA2ui(val, a2uiOnAction)}
             fields={fields}

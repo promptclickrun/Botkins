@@ -121,6 +121,8 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
   const dispatchInfo = useMemo(() => buildTurnDispatches(run, { bots, tasks }), [run, bots, tasks]);
   const chips = useMemo(() => filterChips(chapters), [chapters]);
   const [filter, setFilter] = useState<Filter>("all");
+  // One kind of step needs no filter. A failure always has its own.
+  const showChips = chips.length > 2 || chips.some((chip) => chip.filter === "failed");
   const [picked, setPicked] = useState<string | undefined>(() => target?.select);
   // Narrow, the list and the detail take turns: a row opens the detail, Back returns.
   const [showing, setShowing] = useState<"list" | "detail">(() => (target?.select ? "detail" : "list"));
@@ -131,7 +133,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
     setFilter("all");
     if (target.select) setShowing("detail");
   }, [target?.seq, run.id]);
-  const rows = useMemo(() => storyRows(recent, filter), [recent, filter]);
+  const rows = useMemo(() => storyRows(recent, showChips ? filter : "all"), [recent, filter, showChips]);
   const selectable = useMemo(() => rows.filter((row) => !(row.kind === "item" && row.item.kind === "update")), [rows]);
   const chosen = picked ? pickSelection(chapters, picked) : undefined;
   const selected = rows.find((row) => row.key === chosen) ?? rows.find((row) => row.kind === "item" && row.item.kind === "step") ?? selectable[0] ?? rows[0];
@@ -184,7 +186,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
           {crew && (
             <button type="button" className="insp-link" onClick={() => onCrew()}>
               <Users size={13} aria-hidden="true" />
-              Crew
+              Agents
             </button>
           )}
         </div>
@@ -201,9 +203,9 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
             open={onCrew && (() => onCrew(member.id))} />)}
         </section>
       )}
-      <div className="insp-history">
-        <strong>Recent activity</strong>
-        {chips.length > 1 && (
+      {(live || showChips) && <div className="insp-history">
+        {live && <strong>Recent activity</strong>}
+        {showChips && (
           <div className="insp-chips" role="toolbar" aria-label="Show">
             {chips.map(({ filter: f, count }) => (
               <button key={f} type="button" className={"insp-chip" + (f === "failed" ? " bad" : "")} aria-pressed={filter === f} onClick={() => setFilter(f)}>
@@ -213,7 +215,7 @@ export function ActivityPanel({ run, updates, files, target, bots = [], tasks, o
             ))}
           </div>
         )}
-      </div>
+      </div>}
       {dispatchInfo && (
         <div className={"insp-dispatches" + (!rows.length ? " only" : "")}>
           <AgentMessageRail run={run} bots={bots} tasks={tasks} openChat={openChat} embedded defaultOpen={!rows.length} />
@@ -322,7 +324,7 @@ function Detail({ row, run, files, onCrew }: { row: Row; run: Run; files?: ChatF
       {onCrew && classifyStep(step) === "helper" && run.agents?.some((agent) => agent.id === step.id) && (
         <button type="button" className="secondary insp-open-crew" onClick={() => onCrew(step.id)}>
           <Users size={13} aria-hidden="true" />
-          Open in Crew
+          Open helper
         </button>
       )}
       {chapter.thought && (
@@ -644,12 +646,12 @@ type CrewCardProps = {
 /**
  * The crew in the chat. Folded, it is one still line ("2 helpers · 1 command · 2 working") with a
  * mark per member, and it draws again only when that line or a mark changes. Open, a row per
- * member: its name, what it is doing or came back with, its steps and time. A row opens the Crew tab.
+ * member: its name, what it is doing or came back with, its steps and time. A row opens it in the Agents tab.
  */
 export const CrewCard = memo(
   function CrewCard({ run, line, marks, open, toggle, openMember, botName, canStop }: CrewCardProps) {
     return (
-      <section className={"crew-card" + (open ? " open" : "")} aria-label="Crew">
+      <section className={"crew-card" + (open ? " open" : "")} aria-label="Agents">
         <button type="button" className="crew-card-head" aria-expanded={open} onClick={() => toggle(run.id)}>
           <Users size={14} aria-hidden="true" />
           <span className="crew-card-line">{line}</span>
@@ -684,7 +686,7 @@ function CrewRows({ run, openMember, botName, canStop }: { run: Run; openMember:
         const meta = member.kind === "helper" ? member.steps + (member.steps === 1 ? " step" : " steps") + " · " + elapsed : (running ? "running · " : statusWord(member.status).toLowerCase() + " · ") + elapsed;
         return (
           <div key={member.id} className={"crew-row" + (running ? " running" : "")}>
-            <button type="button" className="crew-row-main" onClick={() => openMember(run.id, member.id)} aria-label={member.name + ", " + statusWord(member.status) + ". Open in Crew"}>
+            <button type="button" className="crew-row-main" onClick={() => openMember(run.id, member.id)} aria-label={member.name + ", " + statusWord(member.status) + (member.kind === "command" ? ". Open command" : ". Open helper")}>
               <MemberFace member={member} index={i} />
               <span className="crew-row-body">
                 <span className={"crew-row-name" + (member.kind === "command" ? " mono" : "")}>

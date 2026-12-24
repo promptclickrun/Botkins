@@ -1,73 +1,21 @@
 /* Settings › Computers (src/FleetSettings.tsx). */
-.fleet-summary {
+/* Empty until an update is ready: it takes no room, and says so when one is. */
+.fleet-ready:empty {
+  position: absolute;
+}
+.fleet-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.fleet-metric {
-  display: grid;
-  gap: 2px;
-  min-width: 110px;
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  background: var(--sunken);
-}
-.fleet-metric b {
-  font-family: var(--font-display);
-  font-size: calc(19px * var(--text-scale));
-}
-.fleet-metric span {
+  gap: 4px 14px;
+  margin: -14px 2px 0;
   color: var(--muted);
-  font-size: calc(12px * var(--text-scale));
 }
-.fleet-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-left: auto;
-}
-.fleet-actions .set-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.fleet-row {
-  width: 100%;
-  border: 0;
-  background: none;
-  font: inherit;
+/* Quiet, or it reads as a heading with nothing under it. */
+.fleet-foot .set-link {
+  min-height: 32px;
   color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.fleet-row:hover {
-  background: var(--sunken);
-}
-.fleet-row .set-label {
-  flex: 1;
-  min-width: 0;
-}
-.fleet-version {
-  width: 72px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.fleet-badge {
-  width: 118px;
-}
-.fleet-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: 150px;
-  color: var(--muted);
-  font-size: calc(12.5px * var(--text-scale));
-}
-.fleet-chevron {
-  color: var(--faint);
-  flex: none;
+  font-weight: 500;
 }
 .fleet-dot {
   display: inline-block;
@@ -86,20 +34,17 @@
 .fleet-dot[data-state="revoked"] {
   background: var(--danger);
 }
-.fleet-loading {
-  justify-content: center;
-}
 .fleet-back {
+  justify-self: start;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 14px;
 }
 .fleet-host-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
 }
 .fleet-host-head h3 {
   margin: 0;
@@ -112,18 +57,8 @@
   gap: 5px;
   color: var(--muted);
 }
-.fleet-host-head > button {
-  margin-left: auto;
-}
 .set-value .badge {
   margin-left: 8px;
-}
-.fleet-pair-picker {
-  align-items: center;
-  gap: 12px;
-}
-.fleet-pair-picker .set-select {
-  min-width: 190px;
 }
 .fleet-pair-card {
   gap: 12px;
@@ -150,13 +85,4 @@
   align-items: center;
   gap: 8px;
   color: var(--success);
-}
-@media (max-width: 760px) {
-  .fleet-summary {
-    flex-wrap: wrap;
-  }
-  .fleet-version,
-  .fleet-state {
-    display: none;
-  }
 }

@@ -1,10 +1,10 @@
-// Settings › All defaults › Orchestration rules ("orchestration-rules-v1"): the owner's lasting guidance
+// Settings › Model defaults › Orchestration rules ("orchestration-rules-v1"): the owner's lasting guidance
 // for the model and thinking of delegated work, for every bot and provider. The list, the editor sheet
 // and the computer's own preview. The words and checks are src/shared/orchestrationRules.ts, which the
 // phone shares.
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
-import { Group, Row, Sheet, errorText } from "./SettingsRows";
+import { EmptyRow, Group, Row, Sheet, errorText } from "./SettingsRows";
 import { UpdateHost } from "./UpdateHost";
 import { ThinkingField } from "./ThinkingSlider";
 import {
@@ -39,15 +39,15 @@ const ruleOf = (draft: Draft) => {
 export function OrchestrationRules({ rules, models, bots, supported, hostName, hostId, save }: Props) {
   const [editing, setEditing] = useState<Draft>();
   const names = { models, bots };
-  const footer = "Subagents, teammate asks, tasks and pipeline stages follow these for every bot and provider. The main chat doesn't.";
+  const footer = "For delegated work only: subagents, teammate asks, tasks and pipeline stages.";
+  const add = <button type="button" className="set-link" onClick={() => setEditing(draftOf())}><Plus size={14} aria-hidden="true" /> Add rule</button>;
   if (!supported) return <Group title="Orchestration rules">
     <UpdateHost name={hostName ?? "this computer"} what="set orchestration rules" hostId={hostId} />
   </Group>;
-  return <>
-    <Group title="Orchestration rules" footer={footer} aside={
-      <button type="button" className="set-link" onClick={() => setEditing(draftOf())}><Plus size={14} aria-hidden="true" /> Add rule</button>
-    }>
-      {!rules.length && <div className="set-row"><span className="set-label"><span>No rules yet</span><small>Delegated work follows the model defaults above.</small></span></div>}
+  // The name stays with an empty list too, so Settings' search can open More and find it.
+  return <div role="group" aria-label="Orchestration rules">
+    <Group title={rules.length ? "Orchestration rules" : undefined} footer={footer} aside={add}>
+      {!rules.length && <EmptyRow action={add}>No orchestration rules</EmptyRow>}
       {rules.map((rule) => {
         const author = ruleAuthor(rule);
         return <button type="button" key={rule.id} className="set-row set-row-link" aria-label={"Edit rule: " + ruleScope(rule, names)} onClick={() => setEditing(draftOf(rule))}>
@@ -61,7 +61,7 @@ export function OrchestrationRules({ rules, models, bots, supported, hostName, h
       })}
     </Group>
     {editing && <RuleSheet key={editing.id} draft={editing} rules={rules} models={models} bots={bots} save={save} close={() => setEditing(undefined)} />}
-  </>;
+  </div>;
 }
 
 function RuleSheet({ draft: initial, rules, models, bots, save, close }: {

@@ -75,7 +75,7 @@ const RunRow = memo(function RunRow({ run, name, when, chip, pulse }: RunRowProp
   );
 });
 
-/** The latest 40 runs; a tap opens the run's chat. */
+/** The latest 40 runs; a tap opens the run's chat. On one bot's page its own rows don't repeat its name. */
 export function ActivityList({ botId: only }: { botId?: string }) {
   const inView = useAppActive(useOnShow());
   // Keep the rows in place for navigation. A covered list only needs the current runs when it comes back.
@@ -102,7 +102,7 @@ export function ActivityList({ botId: only }: { botId?: string }) {
       {runs.slice(0, 40).map((run) => {
         const botId = chatBot.get(run.chatId);
         const chip = run.notifyTargets ? runNotifyChip(run.notifyTargets, buildNotifyTargetView({ meta, team, phones, settings, botId: botId ?? null })) : null;
-        return <RunRow key={run.id} run={run} name={botId ? bots.get(botId)?.name : undefined} when={ago(run.time)} chip={chip} pulse={inView && run.status === "Working"} />;
+        return <RunRow key={run.id} run={run} name={botId && botId !== only ? bots.get(botId)?.name : undefined} when={ago(run.time)} chip={chip} pulse={inView && run.status === "Working"} />;
       })}
     </Group>
   );
@@ -184,7 +184,7 @@ export function BotActivity({ bot, item }: { bot: Bot; item?: string }) {
     <>
       {!!item && !!runs && !named && <T variant="callout" color="muted">This run isn’t here any more. The latest ones are below.</T>}
       {workers && (
-        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Workers · " + workingCount(workers) : "Workers" }]} value={view} onChange={setView} />
+        <Segmented options={[{ value: "runs", label: "Requests" }, { value: "workers", label: workingCount(workers) ? "Agents · " + workingCount(workers) : "Agents" }]} value={view} onChange={setView} />
       )}
       {workers && view === "workers" ? <WorkersList list={workers} /> : (
         <>

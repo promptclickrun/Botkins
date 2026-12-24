@@ -77,7 +77,7 @@ export default function Changes() {
 }
 
 /** The second page of a chat on a phone half folded like a book: the same view, without the sheet. */
-function PageFrame({ title, onAction, actionDisabled, children }: { title: string; action?: string; onAction?: () => void; actionDisabled?: boolean; actionLoading?: boolean; children: ReactNode }) {
+function PageFrame({ title, children }: { title: string; children: ReactNode }) {
   const { colors } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
@@ -85,7 +85,6 @@ function PageFrame({ title, onAction, actionDisabled, children }: { title: strin
         <T variant="title2" numberOfLines={1} style={{ flex: 1 }}>
           {title}
         </T>
-        {onAction && <IconButton icon={RefreshCw} label="Refresh" onPress={onAction} disabled={actionDisabled} />}
       </View>
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.xl }} showsVerticalScrollIndicator={false}>
         {children}
@@ -115,6 +114,7 @@ export function ChangesView(props: ChangesProps) {
 }
 function ChangesBody({ id, inline, folder, choice }: ChangesProps & { folder?: string; choice: ReactNode }) {
   const Frame = inline ? PageFrame : Sheet;
+  const { colors } = useTheme();
   const project = usePart("projects")?.find((p) => p.id === id);
   const [changes, setChanges] = useState<ProjectChanges>();
   const [file, setFile] = useState("");
@@ -179,7 +179,7 @@ function ChangesBody({ id, inline, folder, choice }: ChangesProps & { folder?: s
     );
 
   return (
-    <Frame title={file ? file.split("/").pop() || file : "Changes"} action={file ? undefined : "Refresh"} onAction={file ? undefined : () => void load()} actionDisabled={busy} actionLoading={busy && !!changes}>
+    <Frame title={file ? file.split("/").pop() || file : "Changes"}>
       {choice}
       {!!error && (
         <T variant="subhead" color="danger" accessibilityRole="alert">
@@ -192,7 +192,7 @@ function ChangesBody({ id, inline, folder, choice }: ChangesProps & { folder?: s
         </T>
       )}
       {!changes ? (
-        busy || !error ? <Loading /> : null
+        busy || !error ? <Loading /> : <Button title="Try again" variant="secondary" onPress={() => void load()} />
       ) : !changes.repo ? (
         <T variant="body" color="muted">
           {project.name + " isn't a git repository, so there are no changes to show."}
@@ -221,9 +221,10 @@ function ChangesBody({ id, inline, folder, choice }: ChangesProps & { folder?: s
           <View style={{ gap: 2 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <GitBranchIcon />
-              <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>
+              <T variant="headline" numberOfLines={1} style={{ flex: 1 }}>
                 {changes.branch || "detached"}
               </T>
+              <IconButton icon={RefreshCw} size={44} color={colors.muted} label="Refresh" onPress={() => void load()} disabled={busy} style={{ marginVertical: -space.sm }} />
             </View>
             {!!changes.upstream && (
               <T variant="footnote" color="muted">

@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Switch } from "glisse";
+import { ChevronRight } from "lucide-react";
 import type { State } from "./types";
 import "./settings.css";
 
@@ -163,4 +164,51 @@ export function SwitchRow({
       )}
     </Row>
   );
+}
+
+/**
+ * The settings few people change, one step away at the end of a page. Closed each time the page opens.
+ * A page has one at most. Search opens it when it holds the setting that was looked for (`showControl`).
+ */
+export function More({ label = "More", value, open, children }: { label?: string; /** What the folded setting is now. */ value?: string; /** Starts open, for when something in it is already set. */ open?: boolean; children: ReactNode }) {
+  const [start] = useState(!!open);
+  const fold = useRef<HTMLDetailsElement>(null);
+  const unfold = useCallback(() => { if (fold.current) fold.current.open = true; }, []);
+  return (
+    <details ref={fold} className="set-more" open={start}>
+      <summary><span>{label}</span>{value && <small>{value}</small>}<ChevronRight size={16} aria-hidden="true" /></summary>
+      <div className="set-more-body"><Unfold.Provider value={unfold}>{children}</Unfold.Provider></div>
+    </details>
+  );
+}
+const Unfold = createContext<() => void>(() => {});
+/** Opens the More this is drawn in when something in it goes wrong, so a fold never hides a failure. */
+export function useUnfold(problem: unknown) {
+  const unfold = useContext(Unfold);
+  const failed = !!problem;
+  useEffect(() => { if (failed) unfold(); }, [failed, unfold]);
+}
+
+/** A list with nothing in it yet: one quiet line, and the way to add the first thing. */
+export function EmptyRow({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return <div className="set-row set-empty"><span className="set-label">{children}</span>{action}</div>;
+}
+
+/**
+ * Brings the setting with this name into view and marks it for a moment, opening any More it is under.
+ * A page can still be loading when search opens it, so this looks again for two seconds, then gives up.
+ */
+export function showControl(pane: () => HTMLElement | null, name: string, tries = 20) {
+  const wanted = name.toLowerCase();
+  const found = [...(pane()?.querySelectorAll<HTMLElement>("label, legend, h3, summary, button, .set-name, .set-label > span, [aria-label]") ?? [])]
+    .find((node) => (node.getAttribute("aria-label") ?? node.textContent)?.trim().toLowerCase() === wanted);
+  if (!found) {
+    if (tries > 1) window.setTimeout(() => showControl(pane, name, tries - 1), 100);
+    return;
+  }
+  for (let fold = found.closest("details"); fold; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
+  const row = found.closest<HTMLElement>(".set-row, .set-group") ?? found;
+  row.scrollIntoView({ block: "center" });
+  row.dataset.found = "";
+  window.setTimeout(() => delete row.dataset.found, 1600);
 }

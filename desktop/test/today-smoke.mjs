@@ -103,10 +103,10 @@ try {
   // A bot's Capabilities are a row of Edit bot: "Capabilities" opens Almanac's page at them.
   const almanac = (await snapshot()).bots.find((b) => b.name === "Almanac");
   await page.evaluate((botId) => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Capabilities", botId } })), almanac.id);
-  await page.getByRole("region", { name: "Capabilities", exact: true }).getByText("What Almanac can use", { exact: true }).waitFor();
-  await button("Inspect capabilities").click();
+  await page.getByRole("region", { name: "Capabilities", exact: true }).getByText("What Almanac can use now", { exact: true }).waitFor();
+  await button("Show what Almanac can use now").click();
   await page
-    .getByRole("heading", { name: "Available to Almanac" })
+    .getByText(/^Plugins \(/)
     .waitFor({ timeout: 45000 });
   await page.getByText(/^MCP servers \(/).click();
   await page
@@ -234,8 +234,8 @@ try {
     );
     await app.evaluate(({ app }) => app.emit("activate"));
     await button("Manage Sample count").click();
-    await button("Pause routine").click();
-    await button("Resume routine").waitFor();
+    await button("Pause flow").click();
+    await button("Resume flow").waitFor();
     await button("Close dialog").click();
     const updated = (await snapshot()).panels[0];
     await app.close();

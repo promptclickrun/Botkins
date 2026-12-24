@@ -15,7 +15,7 @@ const icons = new Proxy({}, { get: (_, key) => String(key) });
 const ui = {
   useTheme: () => ({ colors: {}, type: {}, control: { field: 44 } }), space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, radius: { md: 14, lg: 20, pill: 99 },
   T: "T", Tap: "Tap", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge",
-  Label: "Label", EmptyState: "EmptyState", Segmented: "Segmented", Skeleton: "Skeleton", HoldMenu: "HoldMenu", useTextPrompt: () => ({ node: null, ask: () => {} }),
+  Label: "Label", More: "More", EmptyState: "EmptyState", Segmented: "Segmented", Skeleton: "Skeleton", HoldMenu: "HoldMenu", useTextPrompt: () => ({ node: null, ask: () => {} }),
 };
 
 function notebookScreen(pages: Record<string, { notes: NotebookNote[]; next?: string; pages?: { path: string; title: string; summary: string; updatedAt: number }[] }>) {
@@ -77,8 +77,8 @@ test("Notebook reads only while shown, opens on Overview, loads more by cursor, 
   assert.deepEqual(calls.at(-1), ["read", "p", { view: "overview" }]);
 
   // Search covers metadata: the query goes to the computer as typed, on submit.
-  await act(async () => root.findByProps({ accessibilityLabel: "Search notebook" }).props.onChangeText("map/east-start"));
-  await act(async () => root.findByProps({ accessibilityLabel: "Search notebook" }).props.onSubmitEditing());
+  await act(async () => root.findByProps({ accessibilityLabel: "Search notes" }).props.onChangeText("map/east-start"));
+  await act(async () => root.findByProps({ accessibilityLabel: "Search notes" }).props.onSubmitEditing());
   assert.deepEqual(calls.at(-1), ["read", "p", { view: "overview", query: "map/east-start" }]);
   const reads = calls.length;
   await new Promise((resolve) => setTimeout(resolve, 400));

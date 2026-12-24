@@ -168,7 +168,11 @@ try {
   assert.equal((await calls()).length, 1, "putting a request aside answers nothing");
 
   // The way to the exact thread. Opening it is what reads it.
-  await list.locator("[data-wait]", { hasText: "Island sources" }).locator(".face-wait-go").click();
+  // Its row says so once, inside: there is no second way on the row itself.
+  const sources = list.locator("[data-wait]", { hasText: "Island sources" });
+  await expect(sources.locator(".face-wait-go")).toHaveCount(0);
+  await sources.locator(".face-wait-head").click();
+  await sources.getByRole("button", { name: "Open chat", exact: true }).click();
   await expect(page.locator(".face-chat article", { hasText: "Klaksvík" })).toBeVisible();
   await expect.poll(unread).toEqual(["ferry"]);
 

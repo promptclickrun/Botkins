@@ -20,6 +20,13 @@
   --face-page-ground: var(--band-wash-dark);
   background: radial-gradient(130% 48% at 50% -8%, color-mix(in srgb, var(--band) 16%, transparent), transparent 72%), var(--face-page-ground);
 }
+/* Rows, fields and editors take the page's tint, so none of them sits gray on a colored page. */
+.face-page[data-accent] {
+  --paper: var(--surface);
+  --card: var(--surface);
+  --sunken: color-mix(in srgb, var(--ink) 6%, var(--face-page-ground));
+  --surface: color-mix(in srgb, var(--ink) 3%, var(--face-page-ground));
+}
 .face-page-bar {
   position: absolute;
   z-index: 5;

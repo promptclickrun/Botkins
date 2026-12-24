@@ -145,19 +145,21 @@ try {
   await defaults.waitFor();
   await defaults.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
   assert.ok(await defaults.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
-  const reasoning = defaults.getByRole("radiogroup", { name: "Reasoning" });
-  assert.deepEqual(await reasoning.getByRole("radio").allInnerTexts(), ["Minimal", "Low", "Medium", "High"]);
-  await reasoning.getByRole("radio", { name: "Medium" }).press("End");
-  assert.equal(await reasoning.getByRole("radio", { name: "High" }).getAttribute("aria-checked"), "true");
+  const reasoning = defaults.getByRole("slider", { name: "Reasoning" });
+  assert.equal(await reasoning.getAttribute("aria-valuemax"), "3");
+  await reasoning.press("Home");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "Minimal");
+  await reasoning.press("End");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "High");
   assert.equal(await page.evaluate(() => writes.length), beforeSheet);
   await sheetShot("global");
   await defaults.getByRole("button", { name: "Apply everywhere" }).click();
   await defaults.waitFor({ state: "detached" });
   assert.deepEqual(await page.evaluate(() => data.bots.map(b => b.model?.reasoningEffort ?? data.settings.model.reasoningEffort)), ["high", "high", "low", "high", "high"]);
-  await page.getByText("Manage overrides").click();
+  await go("Model defaults");
   await page.getByText("Fennel", { exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Fennel" });
-  await picker.getByRole("radio", { name: "High" }).click();
+  await picker.getByRole("slider", { name: "Reasoning" }).press("End");
   assert.equal(await page.evaluate(() => writes.length), beforeSheet + 1, "the override stays staged until Apply");
   await sheetShot("bot");
   await picker.getByRole("button", { name: "Apply to Fennel", exact: true }).click();
@@ -193,7 +195,7 @@ try {
       if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-Search.png`) });
       await search.press("Enter");
       await page.getByRole("heading", { name: "Thinking style", level: 2 }).waitFor();
-      const pages = ["Overview", "Models & thinking", "All defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
+      const pages = ["Overview", "Models & thinking", "Model defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Approvals", "Bot access", "Devices", "Advanced", "Tools and context", "Storage", "About", "Recent changes"];
       for (const name of pages) {
         await page.mouse.move(0, 0);
         await go(name);
@@ -214,12 +216,11 @@ try {
   const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
   await advanced.scrollIntoViewIfNeeded();
   await advanced.click();
-  await page.getByRole("button", { name: /^Runtime\b/ }).click();
-  const harness = page.getByRole("radiogroup", { name: "What runs your bots" });
-  assert.equal(await harness.getByRole("radio", { name: /^Botkins\b/ }).isChecked(), true);
-  await harness.getByText("Other harnesses").click();
-  await harness.getByRole("radio", { name: /^Provider default\b/ }).waitFor();
-  await harness.getByRole("radio", { name: /^Copilot\b/ }).waitFor();
+  await page.getByRole("button", { name: /^Tools and context\b/ }).click();
+  await page.getByRole("switch", { name: "Keep chats warm" }).waitFor();
+  await page.locator(".set-more > summary").click();
+  await page.getByRole("switch", { name: "Code Mode" }).waitFor();
+  assert.equal(await page.getByText(/harness|Provider default|Botkins legacy/i).count(), 0, "no harness choice is offered");
   await advanced.click();
   await page.getByRole("button", { name: /^Running\b/ }).click();
   await page.getByRole("switch", { name: "Keep running when the window is closed" }).waitFor();
@@ -252,19 +253,23 @@ try {
   await page.waitForFunction(() => window.planHosts.length > 0);
   assert.deepEqual(await page.evaluate(() => [...new Set(window.planHosts)]), ["r"], "direct Plans must query only the selected computer");
   await go("Notifications");
+  // With All bots chosen the bots are one row, and it opens to a switch for each.
+  await page.getByRole("button", { name: /^Muted bots/ }).click();
   await page.getByText("Other bot", { exact: true }).waitFor();
   assert.equal(await page.getByText("Violet").count(), 0);
   assert.equal(await page.getByRole("switch", { name: /^Replies/ }).isChecked(), false);
   await go("Overview");
   await page.getByText("Default for 1 bot", { exact: true }).waitFor();
   await page.locator(".set-default").click();
-  await reasoning.getByRole("radio", { name: "Low" }).click();
+  await reasoning.press("Home");
+  await reasoning.press("ArrowRight");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "Low");
   await defaults.getByRole("button", { name: "Apply everywhere" }).click();
   await defaults.waitFor({ state: "detached" });
   await page.waitForFunction(() => data.remote.settingsView.settings.model.reasoningEffort === "low");
   assert.deepEqual(await page.evaluate(() => writes.at(-1)[1]), { hostId: "r" });
   assert.equal(await page.evaluate(() => data.settings.model.reasoningEffort), "high");
-  for (const title of ["Team & people", "All defaults"]) {
+  for (const title of ["Team & people", "Model defaults"]) {
     await go(title);
     await page.getByText("Other bot", { exact: true }).waitFor();
     assert.equal(await page.getByText("Hidden bot").count(), 0);
@@ -276,9 +281,11 @@ try {
     window.render();
   });
   await page.getByRole("heading", { name: "Overview", exact: true, level: 2 }).waitFor();
-  assert.equal(await page.getByRole("tab", { name: /Models|Voice|Permissions|Notifications/ }).count(), 0);
-  await go("Appearance");
-  assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0);
+  assert.equal(await page.getByRole("tab", { name: /Models|Voice|Notifications/ }).count(), 0);
+  for (const title of ["Chat", "Appearance"]) {
+    await go(title);
+    assert.equal(await page.getByRole("switch", { name: /Show link previews|Read replies aloud/ }).count(), 0, title);
+  }
   // Settings for screens that are gone are gone from the page and from search.
   assert.equal(await page.getByText(/Side menu|Start screen/).count(), 0);
   await search.fill("side menu");
@@ -309,6 +316,7 @@ try {
   });
   await page.locator("#settings-target-host").waitFor({ state: "detached" });
   await go("Voice");
+  await page.getByRole("button", { name: /^Bot voices\b/ }).click();
   await page.getByRole("button", { name: /^Violet\b/ }).click();
   const card = page.locator(".bot-voice");
   const deployment = card.getByLabel("Deployment name");
@@ -319,11 +327,12 @@ try {
   const saved = ["b0", { voice: { live: { provider: "azure", model: "my-voice-prod" } } }];
   assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved]);
   await page.evaluate(() => { window.voiceProfile = true; window.render(); });
+  await page.locator(".bot-profile summary", { hasText: /knows in voice/ }).click();
   await page.locator(".bot-profile .bot-voice-digest-section").waitFor();
   assert.equal(await deployment.inputValue(), "my-voice-prod");
   await deployment.fill("");
   await deployment.blur();
-  await card.getByText("Same as Settings", { exact: true }).filter({ visible: true }).first().waitFor();
+  await page.waitForFunction(() => window.voiceWrites.length > 1);
   assert.deepEqual(await page.evaluate(() => window.voiceWrites), [saved, ["b0", { voice: null }]]);
   assert.deepEqual(errors, []);
 } finally {

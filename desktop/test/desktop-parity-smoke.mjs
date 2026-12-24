@@ -89,7 +89,8 @@ try {
   await expect.poll(names).toEqual(["Pip", "Patch", "Scout"]);
 
   // Pin one, and put the other in an empty section.
-  await bots.getByRole("button", { name: "Pin Scout", exact: true }).click();
+  await bots.getByRole("button", { name: "More for Scout", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
   await expect.poll(async () => (await snap(page)).bots.find((bot) => bot.id === "scout")?.pinned).toBe(true);
   await expect(bots.getByRole("region", { name: "Pinned" })).toContainText("Scout");
   const emptySection = await page.evaluate(() => window.botkins.addSection("Empty section"));

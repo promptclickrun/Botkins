@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
@@ -14,14 +14,13 @@ import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Pre
 import { canRedeemBankedResets } from "./providers";
 import { LearningSettings } from "./LearningSettings";
 import { LEARNING_POLICY_CAP } from "./shared/learningConsent";
-import { AppearanceSettings, AppearanceStudio, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, BackgroundSettings, HarnessSettings, QuickChatSettings, SelfImprovementSettings, ReplySettings, SummarySettings, TaskSettings } from "./Preferences";
-import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
+import { AppearanceSettings, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, ChatMoreSettings, BackgroundSettings, EarlierLearningSettings, LimitSettings, QuickChatSettings, ReviewSettings, SharingRow, ToolsAndContextSettings } from "./Preferences";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
 import DeviceAccessSettings from "./DeviceAccess";
 import AccessSettings from "./AccessSettings";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import ProviderSettings from "./ProviderSettings";
 import { PROVIDER_CLI_CAPABILITY } from "./shared/providerCli";
 import SkillsSettings from "./SkillsSettings";
@@ -32,7 +31,6 @@ import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
-import PiPackages from "./PiPackages";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -83,7 +81,7 @@ let recent: PreferenceChange[] = [];
 export default function Settings(props: SettingsProps) {
   const state = useMemo(() => settingsState(props.state), [props.state]);
   const [problem, setProblem] = useState("");
-  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : sectionFor(props.initialTab));
+  const [page, setPage] = useState<SectionId>(() => /^team:(requests|invite|members|groups|roles|external|audit)$/i.test(props.initialTab.trim()) ? "team" : /^phone:pair$/i.test(props.initialTab.trim()) ? "phone" : /^access:computer$/i.test(props.initialTab.trim()) ? "access" : sectionFor(props.initialTab));
   if (!state) return <div className="settings-page settings-study">
     <div className="set-page">
       <p role="alert">{problem || "The selected computer is offline."}</p>
@@ -147,7 +145,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
         quietHours: { ...p.notifications.quietHours, ...patch.notifications.quietHours } } }),
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
-      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
       await api.setPreferences(patch, undo ? { host, area: undo.area, key: undo.key, after: undo.after } : { host });
@@ -200,193 +197,133 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   });
   const roster = bots.filter((bot) => !bot.hidden);
   const previewBot = roster.find((b) => b.id === initialBot) ?? roster[0];
-  const links = (title: string, pages: SectionId[]) => {
+  const links = (title: string | undefined, pages: SectionId[]) => {
     const visible = pages.filter((id) => allowed.includes(id));
-    return visible.length ? <Group title={title}>{visible.map((id) => (
+    return visible.length ? <Group key={pages[0]} title={title}>{visible.map((id) => (
       <SettingsLink key={id} page={id} open={setSection} value={summary[id]} detail={summary[id] == null ? SECTION_TEXT[id].about : undefined} />
     ))}</Group> : null;
   };
   const summary: Partial<Record<SectionId, string | number | undefined>> = {
     profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
-    channels: state.channels?.length, mcp: state.mcpServers?.length, hooks: state.hooks?.count, computers: state.remote && state.remote.hosts.length + 1,
-    phone: state.remotePhones?.length, harness: preferences.harness, running: preferences.background?.keepRunning ? "Keep running" : undefined,
-    access: preferences.access?.allBots === false ? "By bot" : "All bots", history: !memberHost ? history.length : undefined,
+    channels: state.channels?.length || undefined, mcp: state.mcpServers?.length || undefined, hooks: state.hooks?.count || undefined, computers: state.remote && state.remote.hosts.length + 1,
+    phone: state.remotePhones?.length || undefined, access: preferences.access?.allBots === false ? "By bot" : "All bots",
   };
+  const chatMore = (learning: boolean | null) => (
+    <ChatMoreSettings settings={preferences} change={changePreferences} fail={fail} chatMode={state.proactive?.chatMode} learning={learning} owner={!memberHost} sharing={!supports("people-graph-v1")} />
+  );
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
             <h2>{SECTION_TEXT[section].label}</h2>
-            {section === "overview" && roster.length > 0 && <button className="set-roster" type="button" aria-label="Team and people" onClick={() => setSection("roster")}>
-              {roster.slice(0, 5).map((bot) => <BotAvatar key={bot.id} bot={bot} size={34} />)}
-              {roster.length > 5 && <small>+{roster.length - 5}</small>}<ChevronRight size={16} />
-            </button>}
           </header>
           {page !== section && <p role="status" className="set-foot">This page isn't available for your role or computer.</p>}
-          {!memberHost && preferences.ompMigrated ? (
-            <div className="set-notice" role="status">
-              <p>{OMP_MIGRATED_NOTICE}</p>
-              <div className="set-notice-actions">
-                {section !== "harness" && (
-                  <button type="button" className="set-button" onClick={() => setSection("harness")}>
-                    Harness
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="set-button"
-                  onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}
-                >
-                  Dismiss
-                </button>
-              </div>
+          {!memberHost && section === "overview" && preferences.ompMigrated && <div className="set-notice" role="status">
+            <p>{OMP_MIGRATED_NOTICE}</p>
+            <div className="set-notice-actions">
+              <button type="button" className="set-button" onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}>Dismiss</button>
             </div>
-          ) : !memberHost && hasHarnessMigrationNotice(preferences) && (
-            <div className="set-notice" role="status">
-              <p>{HARNESS_MIGRATION_NOTICE_TEXT}</p>
-              <div className="set-notice-actions">
-                {section !== "harness" && (
-                  <button type="button" className="set-button" onClick={() => setSection("harness")}>
-                    Harness
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="set-button"
-                  onClick={() => void changePreferences({ harnessMigrationNotice: null }).catch(fail)}
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
+          </div>}
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
             <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
-          {memberHost && section === "overview" && links("Quick settings", ["appearance", "chats", "roster", "this"])}
+          {memberHost && section === "overview" && links(undefined, ["appearance", "chats", "roster", "this"])}
           {(section === "history" || section === "overview") && (shownHistory.length ? (
-            <Group title={section === "overview" ? "Last change" : "This window"}>
+            <Group title={section === "overview" ? "Last change" : undefined}>
               {shownHistory.map((item, index) => <div className="set-row" key={index}>
                 <Clock3 size={17} aria-hidden="true" />
                 <span className="set-label"><span>{item.label}</span><small>{[item.before, item.after].map(preferenceLabel).join(" → ")}</small></span>
                 {undoPatch(item, host, settings) ? <button type="button" className="set-link" disabled={busy} onClick={() => void undo(item)}>Undo</button> : <small>Changed since</small>}
               </div>)}
             </Group>
-          ) : (section === "history" || !memberHost) && <p className="set-foot">{section === "history" ? "No changes yet. Reversible owner preferences appear here until you reload this window." : "Use the clock beside Settings to review or undo changes."}</p>)}
+          ) : section === "history" && <p className="set-foot">No changes yet. What you change in Settings can be undone here until this window reloads.</p>)}
           {section === "roster" && <>
-            {links("People", ["profile", "team", "people", "zones"])}
+            {links(undefined, ["team", "people", "teamwork", "personalities", "zones"])}
             <Group title="Bots">
               {roster.map((bot) => <button key={bot.id} type="button" className="set-row set-row-link" onClick={() => openBotPage(bot.id)}>
-                <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight size={16} />
+                <BotAvatar bot={bot} size={34} /><span className="set-label"><span>{bot.name}</span><small>{bot.role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
               </button>)}
               {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
             </Group>
-            {links("Teamwork", ["teamwork", "access"])}
           </>}
           {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
-          {section === "permissions" && links("Access and sharing", CHILDREN.permissions!)}
-          {section === "this" && <><ComputerSwitch state={windowState} connect={() => setSection("computers")} />{links("Connected devices", ["computers", "phone"])}{links(settingsRemote?.name ?? "This computer", ["storage"])}</>}
+          {section === "permissions" && links(undefined, CHILDREN.permissions!)}
+          {section === "this" && <><ComputerSwitch state={windowState} />{links(undefined, CHILDREN.this!)}</>}
           {section === "advanced" && <>
-            {links("System", ["harness", "storage", "running", "images", "node", "experimental"])}
-            {!memberHost && <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />}
-            {links("Botkins", ["history", "about", "feedback"])}
+            {links(undefined, ["harness", "running", "images", "node", "experimental"])}
+            {links("Botkins", ["about", "feedback"])}
           </>}
           {section === "zones" && <TimeZoneLocationSettings state={state} timezones={preferences.timezones} change={(timezones) => changePreferences({ timezones })} fail={fail} />}
-          {section === "router" && <RouterSettings key={host} state={state} fail={fail} />}
-          {section === "pool" && <RouterSettings key={host} state={state} fail={fail} poolOnly />}
-          {section === "decision" && <DecisionModelPage key={host} state={state} fail={fail} />}
+          {section === "router" && <RouterSettings key={host} state={state} open={setSection} fail={fail} />}
+          {section === "pool" && <RouterSettings key={host} state={state} open={setSection} fail={fail} poolOnly />}
+          {section === "decision" && <DecisionModelPage key={host} state={state} open={setSection} fail={fail} />}
           {section === "limits" && <ProviderLimits key={host} hostId={settingsTarget} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
-            <>
-              <HarnessSettings
-                hostId={host}
-                settings={preferences}
-                change={changePreferences}
-                fail={fail}
-                setup={supports("provider-signin-v1")}
-                cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
-                olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
-                computer={settingsRemote?.name ?? "This computer"}
-                windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
-              />
-              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
-              <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
-              <div className="access-settings set-advanced-browser">
-                <NativeBrowserSection
-                  remote={!!settingsRemote}
-                  enabled={state.settings.nativeBrowser === true}
-                  displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
-                  persist={state.settings.nativeBrowserPersist !== false}
-                />
-              </div>
-              {teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
-              {supports("claude-artifacts-v1") && (
-                <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
-              )}
-            </>
+              <ToolsAndContextSettings settings={preferences} change={changePreferences} fail={fail}>
+                <div className="access-settings set-advanced-browser">
+                  <NativeBrowserSection
+                    remote={!!settingsRemote}
+                    enabled={state.settings.nativeBrowser === true}
+                    displayMode={state.settings.nativeBrowserDisplay ?? "auto"}
+                    persist={state.settings.nativeBrowserPersist !== false}
+                  />
+                </div>
+                {supports("claude-artifacts-v1") && (
+                  <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
+                )}
+              </ToolsAndContextSettings>
           )}
           {section === "running" && (
             <>
-              <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
               <BackgroundSettings settings={preferences} change={changePreferences} fail={fail} />
-              <TaskSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
-              <ReplySettings settings={preferences} limits={state.replyLimits} change={changePreferences} fail={fail} />
+              <QuickChatSettings settings={preferences} change={changePreferences} fail={fail} />
+              <LimitSettings settings={preferences} replies={state.replyLimits} tasks={state.taskLimits} change={changePreferences} fail={fail} />
+              <ReviewSettings settings={preferences} limits={state.taskLimits} change={changePreferences} fail={fail} />
             </>
           )}
-          {section === "profile" && <>
-            <ProfileSettings state={state} />
-            {links("Preferences", ["zones", "appearance", "notifications"])}
-          </>}
+          {section === "profile" && <ProfileSettings state={state} />}
           {section === "people" && (
             <PeopleSettings
               state={state}
               bots={bots}
-              share={preferences.continuityShare ?? "off"}
-              onShareChange={(v) => void act(() => changePreferences({ continuityShare: v }))}
+              sharing={<SharingRow settings={preferences} change={changePreferences} fail={fail} />}
             />
           )}
           {section === "appearance" && (
-            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
+            <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} />
           )}
           {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} />}
           {section === "chats" && <>
-            {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings
               windowState={windowState}
-              settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay }}
+              settings={{ ...settings, showUpdates: preferences.showUpdates, showRoutineChats: preferences.showRoutineChats, chatDisplay: preferences.chatDisplay, linkPreviews: preferences.linkPreviews, readAloud: preferences.readAloud }}
               change={changePreferences}
-              chatMode={state.proactive?.chatMode}
-              mainChats={supports("main-chat-v1")}
+              linkPreviews={teamCan(state, "settings", "manage")}
+              readAloud={teamCan(state, "settings", "manage") && !allowed.includes("voice")}
               workSync={supports(WORK_IN_CHAT_CAP)}
               switchSync={supports(CHAT_DISPLAY_SWITCHES_CAP)}
               owner={!memberHost}
               fail={fail}
             />
-            {!memberHost && <>
-              <Group title="Messages">
-                <SwitchRow label="Bot replies in bubbles" checked={preferences.appearance.agentMessages === "bubbles"} onChange={(on) => void changePreferences({ appearance: { agentMessages: on ? "bubbles" : "canvas" } }).catch(fail)} />
-                <SettingsLink page="appearance" open={setSection} />
-              </Group>
-              <SummarySettings settings={preferences} change={changePreferences} fail={fail} />
-              {/* Learn as you go and the history where the computer has the learning policy, else the earlier switch. */}
-              {!memberHost && supports(LEARNING_POLICY_CAP) ? (
-                <LearningSettings
-                  host={host}
-                  marker={settings.learningRevision}
-                  bots={bots}
-                  fallback={<SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />}
-                  rest={(on) => <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} learning={{ on }} />}
-                />
-              ) : (
-                <SelfImprovementSettings settings={preferences} change={changePreferences} fail={fail} />
-              )}
-              <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />
+            {/* Learn as you go and the history where the computer has the learning policy, else the earlier switch. More ends the page. */}
+            {!memberHost && supports(LEARNING_POLICY_CAP) ? (
+              <LearningSettings
+                host={host}
+                marker={settings.learningRevision}
+                bots={bots}
+                fallback={<><EarlierLearningSettings settings={preferences} change={changePreferences} fail={fail} />{chatMore(preferences.selfImprovement !== false)}</>}
+                rest={chatMore}
+              />
+            ) : <>
+              {!memberHost && <EarlierLearningSettings settings={preferences} change={changePreferences} fail={fail} />}
+              {chatMore(preferences.selfImprovement !== false)}
             </>}
           </>}
           {section === "notifications" && (
             <NotificationPreferences
               value={preferences.notifications}
               bots={state.remote?.unified && settingsRemote ? bots.map((bot) => ({ ...bot, id: parseScopedBotId(bot.id)?.rawId ?? bot.id })) : bots}
+              computer={settingsRemote?.name}
               change={(notifications) => changePreferences({ notifications })}
               open={setSection}
               fail={fail}
@@ -420,7 +357,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             />
           )}
           {section === "team" && <TeamSettings state={state} initialView={teamView} />}
-          {section === "access" && <AccessSettings state={state} />}
+          {section === "approvals" && <BehaviorSettings settings={preferences} change={changePreferences} fail={fail} />}
+          {section === "access" && <AccessSettings state={state} computer={/^access:computer$/i.test(initialTab.trim())} />}
           {section === "device" && <DeviceAccessSettings state={windowState} />}
           {/* Phones and computers paired to this one. While another computer is in use its own devices are managed there. */}
           {section === "phone" &&
@@ -429,7 +367,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             ) : (
               <PhoneSettings state={state} pairNow={/^phone:pair$/i.test(initialTab.trim())} />
             ))}
-          {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} />}
+          {section === "computers" && <FleetSettings state={windowState} initialJoin={initialJoin} openPage={setSection} />}
           {section === "node" && <NodeHostSettings state={state} fail={fail} />}
           {section === "channels" && <ChannelsSettings state={state} />}
           {section === "github" && <GithubSettings state={state} />}
@@ -446,6 +384,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               views={preferences.usageViews ?? []}
               saveViews={(usageViews) => changePreferences({ usageViews })}
               openChat={openChat}
+              openPlans={allowed.includes("limits") ? () => setSection("limits") : undefined}
             />
           )}
           {section === "storage" && (
@@ -456,7 +395,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               busy={busy}
               onClearCache={() =>
                 act(async () => {
-                  if (!await dialogs.ask({ title: "Clear cache on " + (settingsRemote?.name ?? "this computer") + "?", body: "Your chats, bots, panels and routines will stay.", confirm: "Clear cache", danger: true })) return;
+                  if (!await dialogs.ask({ title: "Clear cache on " + (settingsRemote?.name ?? "this computer") + "?", body: "Your chats, bots, panels and flows will stay.", confirm: "Clear cache", danger: true })) return;
                   await api.clearCache({ host });
                   setCache(await api.cacheInfo());
                   setMessage("Cache cleared.");
@@ -482,18 +421,15 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
               olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
               computer={settingsRemote?.name ?? "This computer"}
-              general={() => setSection("general")}
             />
           )}
           {section === "experimental" && <ExperimentalSettings state={state} bots={bots} settings={preferences} change={changePreferences} />}
           {section === "feedback" && <Feedback />}
-          {section === "about" && <>
-            <About />
+          {section === "about" && <About>
             {!memberHost && (settingsRemote && !supports("host-resources-v1")
               ? <UpdateHost name={settingsRemote.name} hostId={settingsRemote.id} what="see computer resources" />
               : <ComputerResources key={settingsRemote?.id ?? "local"} />)}
-            <Group><SettingsLink page="feedback" open={setSection} /></Group>
-          </>}
+          </About>}
           {error && (
             <p className="set-status error-text" role="alert">
               {error}
@@ -548,14 +484,11 @@ function Feedback() {
   );
   return (
     <Group
-      footer={diagnostics ? "Opens a public GitHub issue with your text, app version, OS, Object ID and Device ID. Leave out anything private." : "Opens a public GitHub issue with your text only. Leave out anything private."}
+      footer={diagnostics ? "Opens a public GitHub issue with your app version, system, Object ID and Device ID. Leave out anything private." : "Opens a public GitHub issue. Leave out anything private."}
       actions={<button type="button" className="set-button primary" disabled={!ready} onClick={() => void send()}>{busy ? "Sending\u2026" : kind === "bug" ? "Report bug" : "Send request"}</button>}
     >
       <Row label="Kind">
-        {(id) => <select id={id} value={kind} onChange={(e) => setKind(e.target.value === "feature" ? "feature" : "bug")}>
-          <option value="bug">Bug report</option>
-          <option value="feature">Feature request</option>
-        </select>}
+        {(id) => <GlassTabBar id={id} aria-label="Kind" value={kind} items={[{ value: "bug", label: "Bug report" }, { value: "feature", label: "Feature request" }]} onValueChange={(next) => setKind(next === "feature" ? "feature" : "bug")} />}
       </Row>
       <Row label="Title" stacked>
         {(id) => <input id={id} value={title} maxLength={120} placeholder={kind === "bug" ? "What went wrong, in a few words" : "What you\u2019d like, in a few words"} onChange={(e) => setTitle(e.target.value)} />}
@@ -605,8 +538,8 @@ function ComputerResources() {
   </Group>;
 }
 
-/** Settings › About: the app mark and version. */
-function About() {
+/** Settings › About: the app mark and version, updates and privacy. `children` sit under Details. */
+function About({ children }: { children?: ReactNode }) {
   const [info, setInfo] = useState<AppInfo>();
   const [update, setUpdate] = useState<AppUpdate>();
   const [working, setWorking] = useState(false);
@@ -665,18 +598,16 @@ function About() {
         <img src="./icon.png" alt="" />
         <strong>Botkins</strong>
         <small>{info ? "Version " + info.version : "Version …"}</small>
-        <p>A workspace for your AI bots, on your computer.</p>
       </div>
       <Group>
-        <ValueRow label="Version" value={info?.version ?? "…"} />
-        <Row label="Updates" help={problem || update?.message || label || "Botkins checks GitHub Releases automatically."}>
+        <Row label="Updates" help={problem || update?.message || label || "Checked automatically."}>
           {(id) => <div className="set-buttons">
             <button id={id} type="button" className="set-button" disabled={working || status === "downloading" || status === "restarting"} onClick={() => void updateAction(!!update?.canInstall)}>{update?.canInstall ? "Update and restart" : "Check for updates"}</button>
             {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={openRelease}>Open release</button>}
           </div>}
         </Row>
         {typeof update?.auto === "boolean" && <SwitchRow label="Install updates automatically"
-          help="Restart to install a signed update when your bots are idle." checked={update.auto} disabled={working}
+          help="Restarts to install when your bots are idle." checked={update.auto} disabled={working}
           onChange={async (on) => {
             setWorking(true);
             setProblem("");
@@ -691,18 +622,15 @@ function About() {
           {(id) => <button id={id} type="button" className="set-button" disabled={busy} onClick={() => goBack(update.back!)}>{update.back!.canInstall ? "Go back to " + update.back!.version : "Open release"}</button>}
         </Row>}
         {update?.backup && <ValueRow label="Data copy" value="Saved" help={"Your data from before the preview is in " + update.backup} />}
-        <ValueRow label="Electron" value={info?.electron ?? "…"} />
-        <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
-        <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />
       </Group>
       {telemetry && (
         <Group
           title="Privacy"
-          footer="Botkins sends no personal data: never what you or your bots write, file names, names, emails or addresses. The IDs are random and not made from your account or this computer."
+          footer="Never what you or your bots write, or names, file names, emails or addresses."
         >
           <SwitchRow
             label="Share usage and diagnostics"
-            help={lockedWhy || "Which features are used, how long the app is open, timings, errors, crashes and hangs. Turning it off stops sending at once."}
+            help={lockedWhy || "Features used, time open, timings, errors, crashes and hangs. Off stops sending at once."}
             checked={telemetry.enabled}
             disabled={!!telemetry.locked}
             onChange={async (on) => {
@@ -710,15 +638,25 @@ function About() {
               catch (error) { setProblem(errorText(error)); }
             }}
           />
-          <IdRow label="Object ID" help="You, across your computers and phones." value={telemetry.objectId} copied={copied === "object"} onCopy={() => copy("object", telemetry.objectId)} />
-          <IdRow label="Device ID" help="This computer." value={telemetry.deviceId} copied={copied === "device"} onCopy={() => copy("device", telemetry.deviceId)} />
         </Group>
       )}
+      <More label="Details">
+        <Group footer={telemetry && "The IDs are random, not made from your account or this computer. They go with usage and diagnostics."}>
+          <ValueRow label="Electron" value={info?.electron ?? "…"} />
+          <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
+          <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />
+          {telemetry && <>
+            <IdRow label="Object ID" help="You, across your computers and phones." value={telemetry.objectId} copied={copied === "object"} onCopy={() => copy("object", telemetry.objectId)} />
+            <IdRow label="Device ID" help="This computer." value={telemetry.deviceId} copied={copied === "device"} onCopy={() => copy("device", telemetry.deviceId)} />
+          </>}
+        </Group>
+        {children}
+      </More>
     </>
   );
 }
 
-/** Settings › Notifications: what alerts, per-agent filters, quiet hours and a test. */
+/** Settings › Team & people › Time zones and location. */
 function TimeZoneLocationSettings({
   state,
   timezones,
@@ -739,28 +677,22 @@ function TimeZoneLocationSettings({
 
   if (!supported && remote) {
     return (
-      <Group title="Time zones and location">
+      <Group>
         <UpdateHost name={remote.name} hostId={remote.id} what="configure home and work time zones from here" />
       </Group>
     );
   }
 
   return (
-    <Group
-      title="Time zones and location"
-      footer="Turns from a device use that device's time zone first, then your home time zone, then this computer's time zone. Opt-in geofence places (Home, Work, Gym) are managed on your paired phone in Settings › Location; place coordinates stay on your phone."
-    >
-      <Row
-        label="Home time zone"
-        help={localTz ? `Defaults to this computer (${localTz}) when unset.` : "Used as fallback for turns, routines, and upkeep."}
-      >
+    <Group footer="Messages from a device use that device's time zone first. Places like Home and Gym are set on your phone, in Settings › Location, and stay there.">
+      <Row label="Home time zone">
         {(id) => (
           <select
             id={id}
             value={home}
             onChange={(e) => void change({ home: e.target.value || null }).catch(fail)}
           >
-            <option value="">{localTz ? `Computer default (${localTz})` : "Computer default"}</option>
+            <option value="">{localTz ? `Same as computer (${localTz})` : "Same as computer"}</option>
             {home && !zones.includes(home) && <option value={home}>{home}</option>}
             {zones.map((tz) => (
               <option key={tz} value={tz}>
@@ -770,17 +702,14 @@ function TimeZoneLocationSettings({
           </select>
         )}
       </Row>
-      <Row
-        label="Work time zone"
-        help="Optional separate time zone for work schedules and context."
-      >
+      <Row label="Work time zone">
         {(id) => (
           <select
             id={id}
             value={work}
             onChange={(e) => void change({ work: e.target.value || null }).catch(fail)}
           >
-            <option value="">Not set (optional)</option>
+            <option value="">Not set</option>
             {work && !zones.includes(work) && <option value={work}>{work}</option>}
             {zones.map((tz) => (
               <option key={tz} value={tz}>
@@ -790,36 +719,36 @@ function TimeZoneLocationSettings({
           </select>
         )}
       </Row>
-      <ValueRow
-        label="Phone geofences"
-        help="Opt-in low-power region monitoring is configured on your phone."
-        value="Managed on phone (Settings › Location)"
-      />
     </Group>
   );
 }
 
+/** Settings › Notifications: what alerts, which bots, quiet hours and a test. */
 function NotificationPreferences({
   value,
   bots,
+  computer,
   change,
   open,
   fail,
 }: {
   value: NotificationSettings;
   bots: Bot[];
+  /** The computer the test goes to, named when it isn't this one. */
+  computer?: string;
   change: (v: Partial<NotificationSettings>) => Promise<void>;
   open: (id: SectionId) => void;
   fail: (e: unknown) => void;
 }) {
   const [sent, setSent] = useState("");
+  const [showMuted, setShowMuted] = useState(false);
   const set = (patch: Partial<NotificationSettings>) => void change(patch).catch(fail);
   const botsFilter = value.bots ?? { mode: "all" as const, ids: [] as string[] };
   const mutedBots = value.mutedBots ?? [];
   const toggles: [keyof NotificationSettings, string, string][] = [
-    ["replies", "Replies", "When a bot finishes while Botkins is in the background."],
+    ["replies", "Replies", "When a bot finishes in the background."],
+    ["requests", "Questions and approvals", "When a bot needs your answer or approval."],
     ["routines", "Routines", "When a routine finishes or fails."],
-    ["requests", "Questions & approvals", "When a bot needs your answer or approval."],
   ];
   // One plain reminder for what is left waiting, for each person and their own phones too. No model. Missing on an older computer.
   const reminders = value.reminders;
@@ -831,6 +760,7 @@ function NotificationPreferences({
     else ids.delete(botId);
     set({ bots: { mode: "only", ids: [...ids] } });
   };
+  const muted = bots.filter((bot) => mutedBots.includes(bot.id));
   const toggleMuted = (botId: string, enabled: boolean) => {
     const next = new Set(mutedBots);
     if (enabled) next.delete(botId);
@@ -839,13 +769,12 @@ function NotificationPreferences({
   };
   return (
     <>
-      <Group title="Schedule"><SettingsLink page="quiet" tile="tide" open={open} value={quietLabel(value.quietHours)} /></Group>
       <Group title="Notify me about">
         {toggles.map(([key, label, hint]) => (
           <SwitchRow key={key} label={label} help={hint} checked={value[key] as boolean} onChange={(on) => set({ [key]: on })} />
         ))}
         {reminders !== undefined && <SwitchRow label="Reminders" help="Once, when a bot is left waiting on someone." checked={reminders} onChange={(on) => set({ reminders: on })} />}
-        {goalLetters !== undefined && <SwitchRow label="Goal Briefing Letters" help="When overnight study writes a new weekly Goal Briefing Letter." checked={goalLetters} onChange={(on) => set({ goalLetters: on })} />}
+        {goalLetters !== undefined && <SwitchRow label="Goal Briefing Letters" help="When a new weekly letter is ready." checked={goalLetters} onChange={(on) => set({ goalLetters: on })} />}
       </Group>
       {bots.length > 0 && (
         <Group
@@ -873,32 +802,37 @@ function NotificationPreferences({
               <SwitchRow
                 key={"allow-" + bot.id}
                 label={bot.name}
-                help={bot.role || undefined}
                 checked={botsFilter.ids.includes(bot.id)}
                 onChange={(on) => toggleAllowed(bot.id, on)}
               />
             ))}
-          {botsFilter.mode === "all" &&
+          {botsFilter.mode === "all" && (
+            <button type="button" className="set-row set-row-link set-row-fold" aria-expanded={showMuted} onClick={() => setShowMuted(!showMuted)}>
+              <span className="set-label"><span>Muted bots</span></span>
+              <span className="set-value">{muted.length ? muted.slice(0, 2).map((bot) => bot.name).join(", ") + (muted.length > 2 ? " +" + (muted.length - 2) : "") : "None"}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          )}
+          {botsFilter.mode === "all" && showMuted &&
             bots.map((bot) => (
               <SwitchRow
                 key={"mute-" + bot.id}
                 label={bot.name}
-                help={mutedBots.includes(bot.id) ? "Muted for replies and routines" : bot.role || undefined}
+                help={mutedBots.includes(bot.id) ? "Muted for replies and routines" : undefined}
                 checked={!mutedBots.includes(bot.id)}
                 onChange={(on) => toggleMuted(bot.id, on)}
               />
             ))}
         </Group>
       )}
-      <Group
-        title="Delivery"
-        actions={
-          <>
-            {sent && (
-              <span className="set-wait" role="status">
-                {sent}
-              </span>
-            )}
+      <Group>
+        <SettingsLink page="quiet" plain open={open} value={quietLabel(value.quietHours)} />
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Test notification</span>
+            {(sent || computer) && <small role="status">{sent || "Goes to " + computer + "."}</small>}
+          </div>
+          <div className="set-control">
             <button
               type="button"
               className="set-button"
@@ -911,10 +845,8 @@ function NotificationPreferences({
             >
               Send test
             </button>
-          </>
-        }
-      >
-        <div className="set-row">Test notifications on the selected computer.</div>
+          </div>
+        </div>
       </Group>
     </>
   );

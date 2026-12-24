@@ -4,7 +4,7 @@ import { Group } from "./SettingsRows";
 import { holdLine, holdTitle } from "./shared/modelHolds";
 
 /**
- * Settings › General › On hold: models that reached a usage limit and providers that signed out
+ * Settings › Model defaults › On hold: models that reached a usage limit and providers that signed out
  * ("model-failover-v1"). Botkins doesn't ask them again until the hold ends; Clear ends it early,
  * after a confirmation, so the next turn tries that model again.
  */
@@ -26,7 +26,7 @@ export default function ModelHolds({
   return (
     <Group
       title="On hold"
-      footer="Botkins doesn't ask these again until the time shown. A turn that would use one goes to the Backup model, when one is set and can do what the turn needs."
+      footer="Until then, turns go to the Backup model if you set one."
     >
       {holds.map((hold) => (
         <div className="set-row" key={hold.key}>

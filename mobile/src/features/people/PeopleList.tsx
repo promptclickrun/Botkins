@@ -1,19 +1,14 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
-import type { PeopleEntityKind, PeopleListView, PersonSummary, Preferences } from "@/link/types";
+import type { PeopleEntityKind, PeopleListView, PersonSummary } from "@/link/types";
 import { useCapability, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Badge, Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, space, T, useTheme } from "@/ui";
+import { Button, Chip, EmptyState, Field, Group, Label, Loading, Page, Row, Segmented, space, T } from "@/ui";
+import { ChoiceMenu } from "@/features/settings/Chat";
+import { SHARE_ITEMS, type ShareMode, SHARING_HELP } from "./sharing";
 
 const PEOPLE_CAP = "people-graph-v1";
-type ShareMode = NonNullable<Preferences["continuityShare"]>;
-
-const SHARE_ITEMS: { value: ShareMode; label: string }[] = [
-  { value: "off", label: "Off" },
-  { value: "people", label: "People" },
-  { value: "all", label: "All" },
-];
 
 const KIND_FILTERS: { value: "all" | PeopleEntityKind; label: string }[] = [
   { value: "all", label: "All" },
@@ -28,15 +23,14 @@ function groupItems(items: PersonSummary[]) {
   const close = people.filter((i) => i.closenessTier === "Close");
   const regular = people.filter((i) => i.closenessTier === "Regular");
   const occasional = people.filter((i) => i.closenessTier === "Occasional");
-  if (close.length) sections.push({ key: "close", title: `Close · ${close.length}`, items: close });
-  if (regular.length) sections.push({ key: "regular", title: `Regular · ${regular.length}`, items: regular });
-  if (occasional.length) sections.push({ key: "occasional", title: `Occasional · ${occasional.length}`, items: occasional });
-  if (groups.length) sections.push({ key: "groups", title: `Groups · ${groups.length}`, items: groups });
+  if (close.length) sections.push({ key: "close", title: "Close", items: close });
+  if (regular.length) sections.push({ key: "regular", title: "Regular", items: regular });
+  if (occasional.length) sections.push({ key: "occasional", title: "Occasional", items: occasional });
+  if (groups.length) sections.push({ key: "groups", title: "Groups", items: groups });
   return sections;
 }
 
 export default function PeopleList() {
-  const { colors } = useTheme();
   const meta = usePart("meta");
   const settings = useSettings();
   const hasPeopleGraph = useCapability(PEOPLE_CAP);
@@ -126,97 +120,72 @@ export default function PeopleList() {
     );
   }
 
+  // Nobody saved yet: there is nothing to search or filter.
+  const none = !!list && !list.total && !query.trim();
   return (
     <Page title="People">
-      <Label>Share across your bots</Label>
-      <Group>
-        <View style={{ padding: space.md, gap: space.sm }}>
-          <Segmented options={SHARE_ITEMS} value={shareMode} onChange={(v) => void onShareChange(v as ShareMode)} />
-          <T variant="caption" color="ink2">
-            Off by default. Sensitive facts and children's details stay private to the bot that learned them.
-          </T>
-        </View>
-      </Group>
-
-      <View style={{ gap: space.sm, marginTop: space.md }}>
-        <Field label="Search" value={query} onChangeText={setQuery} placeholder="Name, alias, relation, or fact" />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, alignItems: "center", justifyContent: "space-between" }}>
-          <View style={{ flexDirection: "row", gap: space.xs }}>
-            {KIND_FILTERS.map((opt) => (
-              <Chip
-                key={opt.value}
-                label={
-                  opt.value === "all"
-                    ? `All (${list?.total ?? 0})`
-                    : opt.value === "person"
-                      ? `People (${list?.peopleCount ?? 0})`
-                      : `Groups (${list?.groupsCount ?? 0})`
-                }
-                selected={kindFilter === opt.value}
-                onPress={() => setKindFilter(opt.value)}
-              />
-            ))}
-          </View>
-          <Button title={adding ? "Cancel" : "Add"} variant={adding ? "secondary" : "primary"} size="sm" onPress={() => setAdding((v) => !v)} />
+      <View style={{ gap: space.sm }}>
+        {!none && <Field value={query} onChangeText={setQuery} placeholder="Search people" accessibilityLabel="Search people" autoCorrect={false} />}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm, alignItems: "center", justifyContent: none ? "flex-end" : "space-between" }}>
+          {!none && (
+            <View style={{ flexDirection: "row", gap: space.xs }}>
+              {KIND_FILTERS.map((opt) => {
+                const count = opt.value === "all" ? list?.total : opt.value === "person" ? list?.peopleCount : list?.groupsCount;
+                return <Chip key={opt.value} label={count ? opt.label + " " + count : opt.label} selected={kindFilter === opt.value} onPress={() => setKindFilter(opt.value)} />;
+              })}
+            </View>
+          )}
+          <Button title={adding ? "Cancel" : "Add"} accessibilityLabel={adding ? "Cancel adding" : "Add a person or group"} variant="secondary" size="sm" onPress={() => setAdding((v) => !v)} />
         </View>
       </View>
 
       {adding && (
-        <View style={{ marginTop: space.md }}>
-          <Label>New person or group</Label>
-          <Group>
-            <View style={{ padding: space.md, gap: space.sm }}>
-              <Segmented
-                options={[
-                  { value: "person", label: "Person" },
-                  { value: "group", label: "Group" },
-                ]}
-                value={newKind}
-                onChange={(v) => setNewKind(v as PeopleEntityKind)}
-              />
-              <Field label="Name" value={newName} onChangeText={setNewName} placeholder={newKind === "group" ? "Group name" : "Person's name"} />
-              <Field label="Aliases" value={newAliases} onChangeText={setNewAliases} placeholder="Comma-separated nicknames" />
-              <Field label="Relation" value={newRelation} onChangeText={setNewRelation} placeholder={newKind === "group" ? "book club, team..." : "partner, coworker, friend..."} />
-              <Field label="First fact (optional)" value={newFact} onChangeText={setNewFact} placeholder="Something worth remembering" />
-              <Button title="Save" disabled={busy || !newName.trim()} onPress={() => void onCreate()} />
-            </View>
-          </Group>
-        </View>
+        <Group>
+          <View style={{ padding: space.md, gap: space.sm }}>
+            <Segmented
+              options={[
+                { value: "person", label: "Person" },
+                { value: "group", label: "Group" },
+              ]}
+              value={newKind}
+              onChange={(v) => setNewKind(v as PeopleEntityKind)}
+            />
+            <Field label="Name" value={newName} onChangeText={setNewName} />
+            <Field label="Other names" value={newAliases} onChangeText={setNewAliases} placeholder="Separate with commas" />
+            <Field label={newKind === "group" ? "What kind of group" : "How you know them"} value={newRelation} onChangeText={setNewRelation} placeholder={newKind === "group" ? "Book club, team" : "Partner, coworker, friend"} />
+            <Field label="First fact" value={newFact} onChangeText={setNewFact} placeholder="Optional" />
+            <Button title="Save" disabled={busy || !newName.trim()} onPress={() => void onCreate()} />
+          </View>
+        </Group>
       )}
 
       {loading && !list && <Loading />}
 
-      {!loading && sections.length === 0 && (
-        <EmptyState
-          title="No people or groups yet"
-          text="People and groups your bots learn from your own chats appear here, ranked by closeness."
-        />
-      )}
+      {!loading && sections.length === 0 && (none || !query.trim() ? <EmptyState title="No one yet" text="People your bots learn about show up here." /> : <EmptyState title="No matches" />)}
 
       {sections.map((sec) => (
-        <View key={sec.key} style={{ marginTop: space.md }}>
+        <View key={sec.key}>
           <Label>{sec.title}</Label>
           <Group>
-            {sec.items.map((item) => {
-              const subParts = [];
-              if (item.aliases.length) subParts.push(`aka ${item.aliases.join(", ")}`);
-              if (item.relation) subParts.push(item.relation);
-              subParts.push(`${item.factCount} ${item.factCount === 1 ? "fact" : "facts"}`);
-              return (
-                <Row
-                  key={`${item.kind}:${item.slug}`}
-                  title={item.name}
-                  subtitle={subParts.join(" · ")}
-                  trailing={<Badge label={item.closenessTier} tone={item.closenessTier === "Close" ? "accent" : "neutral"} />}
-                  chevron
-                  onPress={() => router.push({ pathname: "/people/[slug]", params: { slug: item.slug, kind: item.kind } })}
-                />
-              );
-            })}
+            {sec.items.map((item) => (
+              <Row
+                key={`${item.kind}:${item.slug}`}
+                title={item.name}
+                subtitle={[item.relation, `${item.factCount} ${item.factCount === 1 ? "fact" : "facts"}`].filter(Boolean).join(" · ")}
+                chevron
+                onPress={() => router.push({ pathname: "/people/[slug]", params: { slug: item.slug, kind: item.kind } })}
+              />
+            ))}
           </Group>
         </View>
       ))}
-      <View style={{ height: space.xxl, backgroundColor: colors.canvas }} />
+
+      <View style={{ gap: space.sm }}>
+        <Group>
+          <ChoiceMenu stacked title="Share across your bots" value={shareMode} options={SHARE_ITEMS} onChange={(next) => void onShareChange(next)} />
+        </Group>
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>{SHARING_HELP}</T>
+      </View>
     </Page>
   );
 }

@@ -43,7 +43,7 @@ function ProjectJobsContent({ project }: { project: Project }) {
     summary || (jobs.length === 0 ? "None yet" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`);
 
   return (
-    <ChannelFrame project={project} title={coordinated ? "Worktree threads" : "Jobs"} caption={caption}>
+    <ChannelFrame project={project} title="Jobs" caption={caption}>
       <Jobs project={project} standalone composer={!coordinated} />
     </ChannelFrame>
   );

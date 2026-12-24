@@ -4,7 +4,7 @@ import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
-import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
 import { AppLogo } from "./AppLogo";
@@ -643,7 +643,6 @@ function Hero({
           ))}
         </div>
         <strong className="app-hero-title">Connect your apps</strong>
-        <p>Sign in with your own Composio account.</p>
         {!hasServer && !waiting && (
           <div className="app-hero-bots">
             <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={waiting} what="connect Composio from here" />
@@ -981,12 +980,11 @@ function AppPage({
       {body}
       {canBgSync && (signedIn || app.noAuth) && (
         <Group
-          title="Background sync"
-          footer={composioDenied ? "Background sync is denied on the Composio MCP server, so all Composio apps stay interactive only." : undefined}
+          footer={composioDenied ? "Off for all of Composio. Turn it on in Settings › MCP servers." : undefined}
         >
           <SwitchRow
-            label={"Allow " + app.name + " in background"}
-            help="Proactive sweeps, unattended routines, and upkeep passes can read this app when enabled. Turn off to keep it interactive only."
+            label="Background sync"
+            help={BACKGROUND_SYNC_HELP}
             checked={bgAllowed}
             onChange={(on) => {
               setBgError("");

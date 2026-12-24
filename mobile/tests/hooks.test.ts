@@ -17,6 +17,7 @@ import {
   draftFromHook,
   draftProblem,
   type Hook,
+  HOOK_EVENT_INFO,
   HOOK_STARTERS,
   hookInput,
   hookListingBadge,
@@ -298,12 +299,19 @@ test("the editor hides conditions for other events, tests the saved hook and con
   assert.equal(field("Command")?.props.mono, true);
   assert.ok(field("Tools") && field("Files"), "a tool event shows tools and files");
   assert.equal(find("RunRow").length, 1, "History lists the runs");
-  // Each event is a choice with its about text.
+  // The event in use says what it is. Opening it lists the others, each with its about text.
+  const when = () => find("Row").find((row) => row.props.title === "When it runs");
+  assert.equal(when()?.props.value, "After a tool runs");
+  const about = HOOK_EVENT_INFO.find((info) => info.id === "postToolUse")!.about;
+  assert.ok(textOf(page.root.root as never).includes(about));
+  assert.equal(find("Row").some((row) => row.props.title === "Bot finishes"), false);
+  await act(async () => when()!.props.onPress());
   const finishes = find("Row").find((row) => row.props.title === "Bot finishes");
   assert.match(finishes?.props.subtitle ?? "", /\w/);
   await act(async () => finishes!.props.onPress());
+  assert.equal(when()?.props.value, "Bot finishes", "choosing one closes the list");
   assert.equal(field("Tools"), undefined, "a non-tool event has no conditions");
-  assert.match(textOf(page.root.root as never), /only apply to tool events/);
+  assert.equal(find("Label").some((label) => label.props.children === "Only when"), false, "and no empty section for them");
 
   const test = find("Button").find((button) => button.props.icon === "Icon" && /Test/.test(button.props.title));
   await act(async () => test!.props.onPress());

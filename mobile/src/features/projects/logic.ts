@@ -22,7 +22,7 @@ export function accessVia(settings: Pick<Preferences, "access"> | undefined, bot
 /** The desktop's words for each way. */
 export const ACCESS_REASON: Record<ReturnType<typeof accessVia>, string> = {
   everyone: "All bots have access",
-  all: "Has all channels",
+  all: "Has every channel",
   project: "Granted for this channel",
   "": "No access",
 };
@@ -263,7 +263,7 @@ export type ProjectIndexInput = {
   changedFiles?: number | null;
   features: {
     jobs: boolean;
-    /** The project has its own chat ("project-chat-v1"): jobs move to the end of Work as "Worktree jobs", as on the computer. */
+    /** The project has its own chat ("project-chat-v1"): jobs move to the end of Work. */
     projectChat?: boolean;
     /** The computer has the coordinator ("project-coordinator-v1"): a Brief row, a Coordinator row, and jobs become worktree threads. */
     coordinator?: boolean;
@@ -320,7 +320,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
     jobsRow = {
       key: "jobs",
       group: "work",
-      title: features.coordinator ? "Worktree threads" : features.projectChat ? "Worktree jobs" : "Jobs",
+      title: "Jobs",
       subtitle: newest ? newest.title || "Job" : "None yet",
       count: activeCount === 0 && jobs.length > 0 ? jobs.length : undefined,
       badge: activeCount > 0 ? { label: `${activeCount} running`, tone: needsYou > 0 && running === 0 ? "warning" : "accent" } : undefined,
@@ -405,7 +405,7 @@ export function buildProjectIndex(input: ProjectIndexInput): ProjectIndexModel {
     {
       key: "access",
       group: "settings",
-      title: "Who can use it",
+      title: "Access",
       subtitle: accessSubtitle(settings, bots, project),
     },
     {

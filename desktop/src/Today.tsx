@@ -22,6 +22,7 @@ import "./blocks.css";
 import "./board.css";
 import { BotAvatar } from "./Avatar";
 import type { Cadence, Panel, PanelBlock, State, ShownPanel } from "./types";
+import { useAsk } from "./Pages";
 import { CadencePicker, ZoneInput, cadenceFromCron, cadenceSummary, cronFromCadence } from "./Routines";
 const api = window.botkins;
 const stamp = (n: number) =>
@@ -82,7 +83,7 @@ function RoutineForm({ panel, done }: { panel: ShownPanel; done: () => void }) {
       <p className="muted">Each refresh uses one model turn, even with the window closed.</p>
       {error && <p role="alert">{error}</p>}
       <button disabled={saving} className="primary">
-        Save routine
+        Save flow
       </button>
     </form>
   );
@@ -164,7 +165,7 @@ export function PanelCard({
           <small>{busy ? "Refreshing…" : "Updated " + when(p.updatedAt)}</small>
           {p.routine && (
             <small>
-              <Clock3 size={12} /> {p.routine.enabled && p.routine.nextAt ? "Next " + when(p.routine.nextAt) : "Routine paused"}
+              <Clock3 size={12} /> {p.routine.enabled && p.routine.nextAt ? "Next " + when(p.routine.nextAt) : "Flow paused"}
             </small>
           )}
           {p.lastCheck && (
@@ -208,6 +209,11 @@ export function usePanelManager(
     if (view) dialog.current?.showModal();
     else dialog.current?.close();
   }, [view]);
+  const dialogs = useAsk();
+  async function removeRoutine(of: ShownPanel) {
+    const ok = await dialogs.ask({ title: "Remove the flow?", body: of.title + " stays, and stops refreshing by itself.", confirm: "Remove flow", danger: true });
+    if (ok !== null) await api.routine(of.id, { action: "remove" }).catch((e) => setErr(String(e)));
+  }
   async function change(action: string) {
     try {
       if (action === "delete" && app?.remove) await app.remove(selected);
@@ -220,7 +226,7 @@ export function usePanelManager(
   const node = (
     <dialog ref={dialog} onCancel={() => setView(null)}>
       <div className="sectionhead">
-        <h2>{view === "schedule" ? (app ? "Space routine" : "Panel routine") : view === "remove" ? (app ? "Remove space?" : "Remove panel?") : panel?.title || "Panel"}</h2>
+        <h2>{view === "schedule" ? (app ? "Space flow" : "Panel flow") : view === "remove" ? (app ? "Remove space?" : "Remove panel?") : panel?.title || "Panel"}</h2>
         <button aria-label="Close dialog" onClick={() => setView(null)}>
           <X size={18} />
         </button>
@@ -268,7 +274,7 @@ export function usePanelManager(
           {extra?.(panel, () => setView(null))}
           <button onClick={() => setView("schedule")}>
             <CalendarClock size={16} />
-            {panel.routine ? "Edit routine" : "Set a routine"}
+            {panel.routine ? "Edit flow" : "Set a flow"}
           </button>
           {panel.routine && (
             <>
@@ -280,10 +286,10 @@ export function usePanelManager(
                   api.routine(panel.id, { action: panel.routine!.enabled ? "pause" : "resume" }).catch((e) => setErr(String(e)))
                 }
               >
-                {panel.routine.enabled ? "Pause routine" : "Resume routine"}
+                {panel.routine.enabled ? "Pause flow" : "Resume flow"}
               </button>
-              <button onClick={() => api.routine(panel.id, { action: "remove" }).catch((e) => setErr(String(e)))}>
-                Remove routine
+              <button onClick={() => void removeRoutine(panel)}>
+                Remove flow
               </button>
             </>
           )}
@@ -299,13 +305,14 @@ export function usePanelManager(
       {view === "schedule" && panel && <RoutineForm panel={panel} done={() => setView(null)} />}
       {view === "remove" && panel && (
         <>
-          <p>Remove {panel.title} and its refresh routine?</p>
+          <p>Remove {panel.title}{panel.routine ? " and the flow that refreshes it" : ""}?</p>
           <button className="primary" onClick={() => change("delete")}>
-            {app ? "Remove space and routine" : "Remove panel and routine"}
+            {(app ? "Remove space" : "Remove panel") + (panel.routine ? " and flow" : "")}
           </button>
         </>
       )}
       {err && <p role="alert">{err}</p>}
+      {dialogs.node}
     </dialog>
   );
   return {

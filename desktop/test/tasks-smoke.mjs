@@ -43,6 +43,7 @@ try {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill("Write a haiku about lists");
   await dialog.getByLabel("Description").fill("Three lines. Reply with only the haiku.");
+  await dialog.getByText("More options", { exact: true }).click();
   await dialog.getByLabel("Priority").selectOption("high");
   await dialog.getByRole("button", { name: "Add task" }).click();
   await lane("Later").getByRole("button", { name: /Write a haiku about lists/ }).waitFor();

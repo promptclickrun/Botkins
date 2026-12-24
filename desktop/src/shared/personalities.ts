@@ -45,6 +45,11 @@ export function currentPersonality(library: PersonalityLibrary) {
   return library.items.find(p => p.id === library.activeId)?.name ?? (library.current.trim() ? "Custom" : "None");
 }
 
+/** The line beside a bot's name on both apps. */
+export function personalityInUse(library: PersonalityLibrary) {
+  return library.current.trim() || library.items.some(p => p.id === library.activeId) ? "Using " + currentPersonality(library) : "No personality";
+}
+
 export function assignmentPrompt(name: string, bot: string, install = false) {
   return {
     title: `Use ${name} for ${bot}?`,

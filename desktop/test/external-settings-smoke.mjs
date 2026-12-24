@@ -71,7 +71,13 @@ test("external agent directory opens an accessible per-bot matrix and confirms r
   await page.getByRole("tab", { name: "Setup" }).click();
   await expect(page.getByText("Connected", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/BOTKINS_EXTERNAL_PORT/).first()).toBeVisible();
-  await page.getByRole("tab", { name: "Access history" }).click();
+  // Rotating cuts the agent off until it has the new token, so it asks, and No leaves the token alone.
+  const before = api.externalAgentDetail(principalId).credentials.map((c) => c.id + c.status);
+  await page.getByRole("button", { name: "Rotate" }).first().click();
+  await expect(page.getByRole("dialog", { name: /^Rotate credential / })).toContainText("The old token stops working now.");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  expect(api.externalAgentDetail(principalId).credentials.map((c) => c.id + c.status)).toEqual(before);
+  await page.getByRole("tab", { name: "Bot access" }).click();
   await page.getByRole("button", { name: "Revoke access" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");

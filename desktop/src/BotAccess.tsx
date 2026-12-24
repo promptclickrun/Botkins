@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
-import { FolderKanban, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { Switch } from "glisse";
 import { globalAccess, grantOf } from "./access";
 import type { Bot, BotAccessGrant, State } from "./types";
 import "./records.css";
 import "./access.css";
 
-/** The bot page's Access card: all projects, or chosen ones. */
+const openAccess = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "access" }));
+
+/** Edit bot › Channel access: all projects, or chosen ones. */
 export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
   const allId = useId();
   const grant = grantOf(bot);
@@ -22,17 +24,17 @@ export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
   };
   const toggle = (id: string, on: boolean) => set({ projects: on ? [...new Set([...grant.projects, id])] : grant.projects.filter((x) => x !== id) });
   return (
-    <section className="profile-card bot-access" aria-labelledby="bot-access-title">
-      <h2 id="bot-access-title">Access</h2>
-      <p className="muted">
-        {everyone
-          ? "All bots can use every project. Changes here apply when that's off in Settings › Access."
-          : "Projects " + bot.name + " can access."}
-      </p>
+    <section className="profile-card bot-access" aria-label="Channel access">
+      {everyone && (
+        <p className="muted">
+          Every bot can use every project now. These choices apply when you turn that off in{" "}
+          <button type="button" className="set-link" onClick={openAccess}>Settings › Bot access</button>.
+        </p>
+      )}
       <div className="switch-row compact">
         <label htmlFor={allId}>
           <strong>All projects</strong>
-          <small>Includes ones you add later.</small>
+          <small>And ones you add later</small>
         </label>
         <Switch
           id={allId}
@@ -50,9 +52,7 @@ export default function BotAccess({ state, bot }: { state: State; bot: Bot }) {
             </label>
           )}
           <fieldset className="checklist">
-            <legend>
-              <FolderKanban size={14} /> Projects
-            </legend>
+            <legend className="visually-hidden">Projects {bot.name} can use</legend>
             {!projects.length && <small>No projects yet.</small>}
             {projects
               .filter((p) => !q || p.name.toLowerCase().includes(q))

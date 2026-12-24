@@ -33,6 +33,11 @@ dialog.palette[open] {
   font: inherit;
   font-size: calc(16px * var(--text-scale));
 }
+/* The field always has the focus here, and the caret and the marked row show it. */
+.palette-field input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
 .palette-field input::placeholder {
   color: var(--muted);
 }

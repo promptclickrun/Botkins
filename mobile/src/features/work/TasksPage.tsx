@@ -236,7 +236,7 @@ function NeedCard({
           <>
             {!!task.chatId && <Button title="Open chat" variant="secondary" size="sm" disabled={!!busy} onPress={() => openChat(task.chatId!)} />}
             {offerBypass && (
-              <Button title="Enable bypass & Retry" size="sm" loading={busy === "bypass"} disabled={!!busy} onPress={() => void enableBypassAndRetry()} />
+              <Button title="Bypass rules and retry" size="sm" loading={busy === "bypass"} disabled={!!busy} onPress={() => void enableBypassAndRetry()} />
             )}
             <Button title="Retry" variant={offerBypass ? "secondary" : "primary"} size="sm" loading={busy === "ready"} disabled={!!busy} onPress={() => void move("ready", "Sent back")} />
           </>
@@ -551,13 +551,13 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
         />
       ) : (
         <>
-          {/* Project, Filter and Swimlanes pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
+          {/* Project, Filter and Group by pickers ("task-factory-v1"): glass pills that open a menu, never a sideways scroll */}
           {mode !== "list" && (
             <TaskPickerRows
               project={projectPickerButton}
               rest={[
                 mode === "board" && filterPickerButton,
-                mode === "board" && <GlassPicker key="lanes" testID="tasks-lanes" name="Swimlanes" value={laneMenu.value} label={laneMenu.label} actions={laneMenu.actions} onPick={pickFilter} />,
+                mode === "board" && <GlassPicker key="lanes" testID="tasks-lanes" name="Group by" value={laneMenu.value} label={laneMenu.label} actions={laneMenu.actions} onPick={pickFilter} />,
               ]}
             />
           )}
@@ -576,7 +576,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                       {epicsExpanded && doneEpics.length > 0 && (
                         <Chip
-                          label={showDoneEpics ? "Hide done" : `Done (${doneEpics.length})`}
+                          label={showDoneEpics ? "Hide done" : `Show done (${doneEpics.length})`}
                           icon={Check}
                           selected={showDoneEpics}
                           onPress={() => setShowDoneEpics((v) => !v)}
@@ -646,7 +646,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                                 />
                               </View>
                               <T variant="caption" color="muted">
-                                {counts.done}/{counts.total} done{orch ? " · Orch: " + actorDisplayName(orch, allBots, people) : ""}
+                                {counts.done}/{counts.total} done{orch ? " · " + actorDisplayName(orch, allBots, people) : ""}
                               </T>
                             </Tap>
                             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.xs }}>
@@ -757,7 +757,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                 <Label style={{ marginBottom: 0 }}>{`Epics · ${openEpics.length}`}</Label>
                 {doneEpics.length > 0 && (
                   <Chip
-                    label={showDoneEpics ? "Hide completed" : `Completed (${doneEpics.length})`}
+                    label={showDoneEpics ? "Hide done" : `Show done (${doneEpics.length})`}
                     icon={Check}
                     selected={showDoneEpics}
                     onPress={() => setShowDoneEpics((v) => !v)}
@@ -818,7 +818,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                                 counts.working ? `${counts.working} working` : null,
                                 counts.review ? `${counts.review} review` : null,
                                 counts.blocked ? `${counts.blocked} blocked` : null,
-                                orch ? `Orch: ${actorDisplayName(orch, allBots, people)}` : null,
+                                orch ? `Orchestrator: ${actorDisplayName(orch, allBots, people)}` : null,
                                 epic.pipelineId ? (findPipeline(workflows, epic.pipelineId)?.name ?? "Pipeline") + " pipeline" : null,
                                 proj ? proj.name : null,
                               ]
@@ -848,7 +848,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                             )}
                             {children.length === 0 ? (
                               <T variant="footnote" color="muted" style={{ padding: space.lg }}>
-                                No child tasks yet.
+                                No tasks yet.
                               </T>
                             ) : (
                               children.map((child) => {
@@ -876,7 +876,7 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
                             {!member && (
                               <View style={{ padding: space.md, alignItems: "flex-end" }}>
                                 <Button
-                                  title="Add child task"
+                                  title="Add task"
                                   icon={Plus}
                                   variant="secondary"
                                   size="sm"
@@ -899,9 +899,9 @@ export function TaskBoard({ title, accent, botId, projectId, item, stuck, view }
           {/* INBOX VIEW */}
           {mode === "inbox" && (
             <>
-              <Label>{`Needs you · ${inboxItems.length}`}</Label>
+              {inboxItems.length > 0 && <Label>{`Needs you · ${inboxItems.length}`}</Label>}
               {inboxItems.length === 0 ? (
-                <EmptyState art={<Mascot size={96} state="happy" />} title="Inbox is clear" text="No reviews, blockers, or assignments waiting on you." />
+                <T variant="subhead" color="muted">Nothing is waiting on you.</T>
               ) : (
                 <Group inset={0}>
                   {inboxItems.map((item) => {

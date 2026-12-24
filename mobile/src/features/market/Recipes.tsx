@@ -164,10 +164,6 @@ export function RecipesPage() {
         </T>
       ) : (
         <>
-          {!member && <Group>
-            <Row title="Import recipe" subtitle={reason || "Choose a .recipe.json file"} subtitleLines={2} disabled={!!reason} onPress={importFile} />
-            <Row title="Open Card Studio" value="botkins.app" onPress={() => void Linking.openURL(STUDIO_URL).catch(() => showToast("Couldn't open Card Studio.", "error"))} />
-          </Group>}
           <SearchField value={query} onChange={(text) => setQuery(text.slice(0, 200))} label="Search recipes, authors, tags" />
           <View style={{ flexDirection: "row", gap: space.sm }}>
             <Button
@@ -208,6 +204,10 @@ export function RecipesPage() {
               ))}
             </Group>
           )}
+          {!member && <Group>
+            <Row title="Import recipe" subtitle={reason || "Choose a .recipe.json file"} subtitleLines={2} disabled={!!reason} onPress={importFile} />
+            <Row title="Open Card Studio" value="botkins.app" onPress={() => void Linking.openURL(STUDIO_URL).catch(() => showToast("Couldn't open Card Studio.", "error"))} />
+          </Group>}
         </>
       )}
     </Page>
@@ -295,10 +295,10 @@ function RecipeDetail() {
     try {
       await api["market.recipeUninstall"](preview.id);
       await loadRecipes(true);
-      setNotice("Removed. Existing cards can no longer request a linked workflow.");
+      setNotice("Removed. Cards already sent can no longer start its linked flow.");
       await fetchPreview();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Uninstall failed.");
+      setError(e instanceof Error ? e.message : "Couldn’t remove this recipe.");
     } finally {
       setBusy(false);
     }
@@ -388,7 +388,7 @@ function RecipeDetail() {
               <Button
                 title={
                   busy
-                    ? "Installing..."
+                    ? "Installing…"
                     : preview.installed
                       ? `Update to v${preview.version}`
                       : "Install"
@@ -401,12 +401,12 @@ function RecipeDetail() {
 
             {preview.installed && isOwner ? (
               <Button
-                title={busy ? "Working..." : "Uninstall"}
+                title={busy ? "Removing…" : "Remove recipe"}
                 variant="secondary"
                 disabled={busy}
                 wide
-                onPress={() => Alert.alert("Uninstall recipe?", `Uninstall ${preview.id}? This removes any linked workflow shortcut.`, [
-                  { text: "Cancel", style: "cancel" }, { text: "Uninstall", style: "destructive", onPress: handleUninstall },
+                onPress={() => Alert.alert(`Remove “${preview.title || preview.id}”?`, "Cards already sent can no longer start its linked flow.", [
+                  { text: "Cancel", style: "cancel" }, { text: "Remove recipe", style: "destructive", onPress: handleUninstall },
                 ])}
               />
             ) : null}
@@ -415,7 +415,7 @@ function RecipeDetail() {
           {isOwner && !preview.updateRequired && <StudioActions preview={preview} />}
           <Group>
             <Row title="Recipe ID" value={preview.id} />
-            <Row title="Verified digest" value={preview.sha256 ? `${preview.sha256.slice(0, 12)}...` : "Local"} />
+            <Row title="Checksum" value={preview.sha256 ? `${preview.sha256.slice(0, 12)}…` : "Local"} />
             <Row title="Size" value={`${preview.bytes} B`} />
           </Group>
         </>

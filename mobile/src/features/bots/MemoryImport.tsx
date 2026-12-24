@@ -691,18 +691,21 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
         </Group>
       )}
 
+      <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+        Text is cleaned on your computer, then goes to your model as data. Nothing is saved until you review it.
+      </T>
       <View style={{ gap: space.xs }}>
-        <Label>Paste a summary</Label>
+        <Label>Ask another AI</Label>
         <Group>
           <Row
-            title={copiedPrompt ? "Prompt copied" : "Copy prompt for another AI"}
-            subtitle="Paste into ChatGPT, Claude, or Gemini"
+            title={copiedPrompt ? "Copied" : "Copy the question"}
+            subtitle="For ChatGPT, Claude or Gemini"
             onPress={() => void copyPrompt()}
           />
         </Group>
         <Field
-          accessibilityLabel="Summary from another AI"
-          placeholder="Paste a Markdown summary from another AI"
+          accessibilityLabel="Reply from another AI"
+          placeholder="Paste the reply here"
           value={summaryText}
           onChangeText={(next) => {
             setError("");
@@ -712,9 +715,9 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
           scrollEnabled={false}
           style={{ minHeight: 140 }}
         />
-        <T variant="footnote" color={summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS ? "danger" : "muted"}>
+        {summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS * 0.8 && <T variant="footnote" color={summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS ? "danger" : "muted"}>
           {summaryText.length.toLocaleString()} of {MEMORY_IMPORT_MAX_SUMMARY_CHARS.toLocaleString()} characters
-        </T>
+        </T>}
         <Button
           title="Extract memories"
           disabled={!summaryText.trim() || summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS}
@@ -723,7 +726,7 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
       </View>
 
       <View style={{ gap: space.xs }}>
-        <Label>Upload an export ZIP</Label>
+        <Label>From an export</Label>
         <Segmented
           value={zipProvider}
           onChange={(val) => setZipProvider(val as MemoryImportZipProvider)}
@@ -731,38 +734,33 @@ export default function MemoryImport({ botId, botName, supported, onImported }: 
         />
         <Group>
           <Row
-            title="Choose ZIP file"
-            subtitle="ChatGPT, Claude, or Gemini export up to 100 MiB"
+            title="Choose a ZIP file"
+            subtitle="A ChatGPT, Claude or Gemini export, up to 100 MiB. It is deleted after your review."
+            subtitleLines={2}
             onPress={() => void pickAndUploadZip()}
           />
         </Group>
-        <T variant="footnote" color="muted">
-          ZIP files are unpacked and scrubbed on your computer, then extracted text is sent to your configured model for extraction and deleted after review.
-        </T>
       </View>
 
       <View style={{ gap: space.xs }}>
-        <Label>Optional: last 30 days (Mail & Calendar)</Label>
+        <Label>From mail and calendar</Label>
         <Group>
           {connectorsLoading ? (
-            <Row title="Checking connected mail and calendar tools…" />
+            <Row title="Looking for connected mail and calendar…" />
           ) : connectors?.available ? (
             <Row
-              title="Scan last 30 days"
-              subtitle={
-                connectors.modelLabel
-                  ? `${connectorNames.join(", ")} · Model: ${connectors.modelLabel}`
-                  : connectorNames.join(", ")
-              }
+              title="Scan the last 30 days"
+              subtitleLines={3}
+              subtitle={`Reads ${connectorNames.join(", ")} and changes nothing there. Cleaned summaries go to ${connectors.modelLabel || "your model"}.`}
               onPress={() => void runConnectorsScan()}
             />
           ) : (
             <Row
-              title="No mail or calendar connectors enabled"
+              title="No mail or calendar connected"
               subtitle={
                 connectors?.blockedByBackgroundSync?.length
                   ? `Turned off in Background Sync: ${connectors.blockedByBackgroundSync.join(", ")}`
-                  : `Enable a mail or calendar tool for ${botName} first`
+                  : `Connect a mail or calendar app for ${botName} first`
               }
             />
           )}

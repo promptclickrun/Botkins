@@ -300,8 +300,8 @@ try {
   await menuHome("Running turn, again");
   // The worker's own chat, from Activity. Back goes to its parent chat, then to Activity, then Home.
   await openBotPart(page, "Glory", "Activity");
-  await page.getByRole("tab", { name: "Workers" }).or(page.getByRole("button", { name: "Workers", exact: true })).first().click();
-  await page.getByRole("region", { name: "Workers" }).getByRole("row", { name: /Timetable reader/ }).getByRole("button", { name: /^Open/ }).click();
+  await page.getByRole("tab", { name: "Agents" }).or(page.getByRole("button", { name: "Agents", exact: true })).first().click();
+  await page.getByRole("region", { name: "Agents" }).getByRole("row", { name: /Timetable reader/ }).getByRole("button", { name: /^Open/ }).click();
   await expect(page.locator(".face-chat .worker-head h2")).toHaveText("Timetable reader");
   await sound("Worker");
   await shot("chat-worker");

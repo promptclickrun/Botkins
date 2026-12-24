@@ -247,6 +247,17 @@ try {
     await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "system" } }));
   }
 
+  // The editor saves by itself, so removing a step asks first, and Cancel keeps it.
+  const cards = page.locator(".wf-steps-shell .wf-step-card");
+  const bin = page.locator(".wf-steps-shell .wf-step-del").last();
+  await bin.click();
+  const asked = page.getByRole("dialog", { name: /^Remove “/ });
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await expect(cards).toHaveCount(6);
+  await bin.click();
+  await asked.getByRole("button", { name: /^Remove (step|trigger)$/ }).click();
+  await expect(cards).toHaveCount(5);
+
   // Switch back to Canvas and verify Pause/Resume banner works live
   await page.getByRole("radio", { name: "Canvas" }).click();
   await expect(page.locator(".wf-canvas-viewport")).toBeVisible();

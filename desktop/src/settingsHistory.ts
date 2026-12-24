@@ -5,12 +5,12 @@ type Patch = Parameters<typeof window.botkins.setPreferences>[0];
 // Never retain the original patch, a callback over a snapshot, or a user-entered string.
 const fields = {
   appearance: {
-    theme: "Mode", colorTheme: "Accent", darkColorTheme: "Dark accent", contrast: "Contrast",
+    theme: "Mode", colorTheme: "Theme", darkColorTheme: "Dark theme", contrast: "Contrast",
     textSize: "Text size", backdrop: "Backdrop", thinkingStyle: "Thinking style",
     avatarAnimations: "Avatar animations", agentMessages: "Bot replies", bubble: "Message color", agentBubble: "Bot message color",
   },
-  chatDisplay: { realtimeReactions: "Real-time emoji reactions", usageLine: "Usage under replies", usageLineShows: "Usage details" },
-  notifications: { replies: "Finished replies", routines: "Routine results", requests: "Questions & approvals", reminders: "Reminders", goalLetters: "Goal letters" },
+  chatDisplay: { realtimeReactions: "Real-time emoji reactions", usageLine: "Show usage under replies", usageLineShows: "Usage shows" },
+  notifications: { replies: "Finished replies", routines: "Routine results", requests: "Questions and approvals", reminders: "Reminders", goalLetters: "Goal Briefing Letters" },
   quietHours: { enabled: "Quiet hours", from: "Quiet hours start", to: "Quiet hours end" },
   general: { readAloud: "Read replies aloud", showRoutineChats: "Show routine chats" },
 };

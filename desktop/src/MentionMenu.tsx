@@ -184,6 +184,7 @@ export function MentionMenu({
     >
       {groups.map((g) => (
         <div role="group" aria-label={g.name} key={g.name}>
+          <div className="slash-heading" aria-hidden="true">{g.name}</div>
           {g.items.map(({ o, i }) => (
             <button
               type="button"
@@ -192,7 +193,7 @@ export function MentionMenu({
               aria-selected={i === selected}
               key={o.key}
               tabIndex={-1}
-              title={o.mention?.kind === "file" ? o.mention.path : undefined}
+              title={o.mention?.kind === "file" ? o.mention.path : o.hint}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(i)}
             >
@@ -201,7 +202,7 @@ export function MentionMenu({
                 <strong>{o.name.replace(/^@/, "")}</strong>
                 {o.hint && <small>{o.hint}</small>}
               </span>
-              <em>{o.tag || (g.name === "People" ? "Person" : g.name.replace(/s$/, ""))}</em>
+              {o.tag && o.tag !== g.name.replace(/s$/, "") && <em>{o.tag}</em>}
             </button>
           ))}
         </div>

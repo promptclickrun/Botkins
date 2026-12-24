@@ -62,7 +62,7 @@ export default function LocationPlaceEditor() {
       const coords = await readOneShotCoordinates();
       setLatitude(String(coords.latitude));
       setLongitude(String(coords.longitude));
-      showToast("Filled current coordinates on this phone");
+      showToast("Filled in where you are");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Couldn't read your current location.", "error");
     } finally {
@@ -100,7 +100,7 @@ export default function LocationPlaceEditor() {
     if (!existing) return;
     Alert.alert(
       `Delete "${existing.label}"?`,
-      "This removes the place from this phone and stops monitoring its region.",
+      "It is removed from this phone, and nothing starts when you arrive or leave.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -145,12 +145,11 @@ export default function LocationPlaceEditor() {
       </View>
 
       <View>
-        <Label>Coordinates (kept on this phone)</Label>
+        <Label>Where it is</Label>
         <Group>
           <Row
             leading={<IconTile icon={Crosshair} color={brand.tide} />}
             title={locating ? "Reading current location…" : "Use current location"}
-            subtitle="One-shot lookup while app is open"
             onPress={() => void fillCurrentLocation()}
           />
         </Group>
@@ -174,8 +173,8 @@ export default function LocationPlaceEditor() {
             />
           </View>
         </View>
-        <T variant="caption" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
-          Coordinates and radius stay strictly on this phone and are never synced to your computer or bots.
+        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.md, paddingTop: space.xs }}>
+          This stays on this phone. Your computer and bots never get it.
         </T>
       </View>
 
@@ -201,27 +200,27 @@ export default function LocationPlaceEditor() {
       </View>
 
       <View>
-        <Label>Events</Label>
+        <Label>Tell my computer</Label>
         <Group>
           <Row
-            title="When arriving (enter)"
+            title="When I arrive"
             trailing={
               <Switch
                 value={notifyOnEnter}
                 onValueChange={setNotifyOnEnter}
                 {...switchColors(colors, notifyOnEnter)}
-                accessibilityLabel="Notify on enter"
+                accessibilityLabel="When I arrive"
               />
             }
           />
           <Row
-            title="When leaving (exit)"
+            title="When I leave"
             trailing={
               <Switch
                 value={notifyOnExit}
                 onValueChange={setNotifyOnExit}
                 {...switchColors(colors, notifyOnExit)}
-                accessibilityLabel="Notify on exit"
+                accessibilityLabel="When I leave"
               />
             }
           />

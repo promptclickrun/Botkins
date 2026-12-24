@@ -197,7 +197,7 @@ try {
   await expect(related().getByRole("region", { name: "Linked from" }).getByRole("button")).toHaveText(["Q3 growth", "Round trip"]);
   await expect(related().getByRole("region", { name: "Links to" }).getByRole("button")).toHaveText(["Q3 growth"]);
   await expect(related().getByRole("region", { name: "Not created yet" }).getByRole("button")).toHaveText(["Dana Lee"]);
-  await expect(related().getByRole("region", { name: "Record" })).toContainText("Acme Corp");
+  await expect(related().getByRole("region", { name: "Channel" })).toContainText("Acme Corp");
   await shot("page");
   console.log("Acme Corp shows its breadcrumb, heading, table and Related: linked from Q3 growth and Round trip, links to Q3 growth, Dana Lee not created, the project record.");
 
@@ -552,7 +552,8 @@ try {
   console.log("Export as PDF: the file starts with %PDF.");
   // The whole wiki from Home, and One page with search.
   await wikiNav().getByRole("button", { name: "Home", exact: true }).click();
-  await button("Export…", page.locator(".wiki-home-head")).click();
+  await button("Wiki options", page.locator(".wiki-home-head")).click();
+  await page.getByRole("menuitem", { name: "Export…" }).click();
   await expect(exportDialog().getByRole("radio", { name: "Whole wiki" })).toHaveAttribute("aria-checked", "true");
   await exportDialog().getByRole("radio", { name: "One page" }).click();
   await exportDialog().getByRole("searchbox", { name: "Find a page" }).fill("round");

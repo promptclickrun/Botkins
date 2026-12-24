@@ -2,7 +2,10 @@
 // and the same reactions as the computer's drawer.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { act, createElement as el, type ReactElement } from "react";
+import { create } from "zustand";
+import { mount, phoneModule } from "./render-phone";
 import { messageMenuGroups, QUICK_REACTIONS, sentLine, type MessageMenuActions } from "../src/features/chat/messageMenu";
 import { buildMessageReminderInput, reminderPresets, validateReminderDateTime } from "../src/features/chat/messageReminder";
 
@@ -145,4 +148,55 @@ test("Track this sits after Remind me, only where the chat offers it", () => {
   assert.deepEqual(ids(actions), [["reply", "remind", "track", "fork"], ["copy"]]);
   assert.equal(label(actions, "track"), "Track this");
   assert.deepEqual(ids({ reply: nothing, copy: nothing }), [["reply"], ["copy"]]);
+});
+
+/** The drawer itself, on native views that only keep their props. */
+async function drawer(t: TestContext, actions: MessageMenuActions) {
+  let closed = 0;
+  const useMessageMenu = create(() => ({ target: { actions } }));
+  const { default: Sheet } = phoneModule("../src/features/chat/MessageSheet", {
+    expo: { requireNativeView: () => "Native", requireOptionalNativeModule: () => null },
+    "expo-router": { router: { back: () => { closed++; } } },
+    "lucide-react-native": new Proxy({}, { get: (_, name) => String(name) }),
+    "react-native": { Alert: {}, Platform: { OS: "ios" }, ScrollView: "ScrollView", TextInput: "TextInput", View: "View" },
+    "@/ui": { Button: "Button", Group: "Group", IconButton: "IconButton", Row: (props: { action?: ReactElement }) => el("Row" as never, props, props.action), T: "T", Tap: "Tap", haptic: { tap() {}, select() {} }, radius: {}, space: {}, useTheme: () => ({ colors: {} }) },
+    "@/features/work/bits": { dateToDay: () => "2026-12-02", dateToTime: () => "09:00", dayLabel: (day: string) => day, dayToDate: () => new Date(), timeToDate: () => new Date(), InlinePicker: "InlinePicker", openAndroidPicker: () => false },
+    "./messageExport": { COPY_FORMATS: [{ id: "markdown", label: "Markdown", description: "Keeps the formatting" }] },
+    "./messageMenuOpen": { useMessageMenu },
+  }) as { default: () => ReactElement };
+  const { root, unmount } = await mount(el(Sheet));
+  t.after(unmount);
+  const all = (type: string) => root.root.findAll((node) => (node.type as unknown) === type);
+  return { row: (title: string) => all("Row").find((node) => node.props.title === title)?.props, button: (title: string) => all("Button").find((node) => node.props.title === title)?.props,
+    icon: () => all("IconButton")[0]!.props, said: () => all("T").map((node) => [node.props.children].flat().join("")), closed: () => closed };
+}
+
+test("the copy formats open from a button beside Copy message, and from a hold", async (t) => {
+  const copied: string[] = [];
+  const sheet = await drawer(t, { copy: nothing, copyFormat: (format) => void copied.push(format) });
+  assert.equal(sheet.row("Copy message").subtitle, undefined);
+  assert.deepEqual([sheet.icon().label, sheet.icon().size, sheet.icon().accessibilityState], ["Copy formats", 44, { expanded: false }]);
+  await act(async () => sheet.icon().onPress());
+  assert.ok(sheet.row("Markdown"));
+  assert.equal(sheet.closed(), 0, "opening the formats leaves the drawer");
+  await act(async () => sheet.icon().onPress());
+  assert.equal(sheet.row("Markdown"), undefined);
+  await act(async () => sheet.row("Copy message").onLongPress());
+  assert.ok(sheet.row("Markdown"));
+});
+
+test("a reminder is one tap on a time, and Set reminder shows once a time of your own is picked", async (t) => {
+  for (const autoDelete of [true, false]) {
+    const set: unknown[] = [];
+    const sheet = await drawer(t, { copy: nothing, remind: { autoDelete, schedule: (when) => void set.push(when) } });
+    await act(async () => sheet.row("Remind me").onPress());
+    assert.ok(sheet.said().includes("Pick a time"));
+    assert.equal(sheet.said().includes("It stays in your flows."), !autoDelete, "said only where the reminder is not removed by itself");
+    assert.equal(sheet.button("Set reminder"), undefined);
+    await act(async () => sheet.row("Date").onPress());
+    assert.ok(sheet.button("Set reminder"));
+    await act(async () => sheet.row("1 hour").onPress());
+    assert.equal(set.length, 1);
+    assert.equal(sheet.closed(), 1);
+  }
 });

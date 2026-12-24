@@ -1,8 +1,8 @@
 // Search on the phone (route /search, a sheet): one field over bots, threads, messages, projects,
-// routines and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
+// flows and places, and "@bot prompt" starts a thread with that bot at once. The same rules as the
 // desktop app's command palette (shared/commandPalette.ts, re-exported as ./searchModel.ts).
 import { type Href, router } from "expo-router";
-import { CircleX, Bot as BotIcon, Clock, CornerDownLeft, FolderClosed, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon } from "lucide-react-native";
+import { CircleX, Bot as BotIcon, CornerDownLeft, Hash, MessageSquare, MessagesSquare, Search as SearchIcon, Settings2, type LucideIcon, Workflow } from "lucide-react-native";
 import { type ComponentRef, useMemo, useRef, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 import { PLACE_ICONS } from "@/features/all/placeIcons";
@@ -21,7 +21,10 @@ import { BotAvatar, Group, IconButton, IconTile, Label, radius, Row, Sheet, spac
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { KIND_TITLES, type PaletteItem, type PaletteKind, type PaletteSource, paletteResults, quickThread } from "./searchModel";
 
-const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: FolderClosed, routine: Clock, place: FolderClosed, setting: Settings2 };
+const ICONS: Record<PaletteKind, LucideIcon> = { bot: BotIcon, thread: MessagesSquare, message: MessageSquare, project: Hash, routine: Workflow, place: Hash, setting: Settings2 };
+
+/** Its own heading where a result has one ("Start", "Ask a bot"), else its kind's. */
+const headOf = (item: PaletteItem) => item.group ?? KIND_TITLES[item.kind];
 
 /** Settings' pages a search can find on the phone (the same words as the desktop app's sections). */
 const SETTINGS: PaletteSource["settings"] = [
@@ -32,7 +35,7 @@ const SETTINGS: PaletteSource["settings"] = [
   { tab: "/settings/voice", title: "Voice", words: "dictation reading aloud live voice speech" },
   { tab: "/settings/computers", title: "Computers", words: "pair switch computer desktop host" },
   { tab: "/models", title: "Model providers", words: "models sign in api key limits" },
-  { tab: "/tools", title: "Tools", words: "mcp servers apps" },
+  { tab: "/tools", title: "MCP servers", words: "tools apps" },
   { tab: "/skills", title: "Skills", words: "skill scripts commands" },
 ];
 
@@ -52,7 +55,7 @@ export default function Search() {
   const [query, setQuery] = useState("");
   const source = useMemo<PaletteSource>(() => ({
     bots: bots.filter(bot => access(bot.id)?.view),
-    chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat) })),
+    chats: chats.filter(chat => access(chat.id)?.viewChats).map((chat) => ({ id: chat.id, title: chat.title, botId: chat.botId, archived: chat.archived, time: chat.time, routine: isRoutineChat(chat), main: chat.main })),
     projects: projects?.filter(project => access(project.id)?.projects).map((project) => ({ id: project.id, name: project.name })),
     places: PLACES.filter((place) => places.includes(place.id)).map((place) => ({ id: place.id, title: place.title })),
     settings: SETTINGS.filter(({ tab }) => (!demo || (tab !== "/settings/notifications" && tab !== "/settings/computers")) &&
@@ -66,10 +69,11 @@ export default function Search() {
   const quick = useMemo(() => quickThread(query, startable), [query, startable]);
   const items = useMemo(() => paletteResults(query, canChat && query.trimStart().startsWith("@") ? { ...source, bots: startable } : source, canChat), [query, source, canChat, startable]);
   const sections = useMemo(() => {
-    const groups = new Map<PaletteKind, PaletteItem[]>();
+    const groups = new Map<string, PaletteItem[]>();
     for (const item of items) {
-      if (!groups.has(item.kind)) groups.set(item.kind, []);
-      groups.get(item.kind)!.push(item);
+      const head = headOf(item);
+      if (!groups.has(head)) groups.set(head, []);
+      groups.get(head)!.push(item);
     }
     return [...groups];
   }, [items]);
@@ -162,17 +166,18 @@ export default function Search() {
             {canChat && query.trimStart().startsWith("@") ? "No bot by that name" : "Nothing found"}
           </T>
         )}
-        {sections.map(([kind, rows]) => (
-          <View key={kind}>
-            <Label>{kind === "thread" && !query.trim() ? "Recent threads" : KIND_TITLES[kind]}</Label>
+        {sections.map(([head, rows]) => {
+          const { kind } = rows[0]!;
+          return <View key={head}>
+            <Label>{kind === "thread" && !query.trim() ? "Recent threads" : head}</Label>
             <Group flat={kind === "thread" || kind === "bot"} inset={space.lg + 32 + space.md}>
               {rows.map(item => (
                 <Row key={item.key} leading={leading(item)} title={item.title} subtitle={kind === "setting" ? undefined : item.detail}
                   chevron={kind === "place" || kind === "setting"} onPress={() => pick(item)} />
               ))}
             </Group>
-          </View>
-        ))}
+          </View>;
+        })}
       </ScrollView>
     </Sheet>
   );

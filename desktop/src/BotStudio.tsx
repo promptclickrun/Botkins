@@ -90,7 +90,7 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
         </button>
         <strong className="look-name">{name}</strong>
         <div className="studio-draw-actions">
-          {generator && <button type="button" className="set-button primary" onClick={() => setGenerating(true)}><Sparkles size={16} />Generate avatar</button>}
+          {generator && <button type="button" className="set-button" onClick={() => setGenerating(true)}><Sparkles size={16} />Generate avatar</button>}
           <button
             type="button"
             className="look-surprise"
@@ -102,7 +102,7 @@ export default function LookPicker({ value, onChange, previewSize = 132, charact
             }}
           >
             <Shuffle size={15} />
-            {generator ? "Shuffle" : "Surprise me"}
+            Shuffle
           </button>
         </div>
       </div>

@@ -6,7 +6,7 @@ import { Alert, View } from "react-native";
 import { proactiveBots, proactiveSummary, verificationWarning } from "@/features/bots/proactive";
 import { useBots, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Group, Label, Loading, Page, Row, T } from "@/ui";
+import { BotAvatar, Group, Label, Loading, Page, Row, space, T } from "@/ui";
 
 export default function Experimental() {
   const settings = useSettings();
@@ -30,23 +30,19 @@ export default function Experimental() {
   const listed = proactiveBots(part, bots);
   return (
     <Page title="Experimental">
-      <T variant="footnote" color="muted">
-        New and may change. They can use more of your model than you expect.
-      </T>
       <View>
-        <Label>Proactive agent</Label>
         <Group>
-          <Row title="Proactive agent" subtitle="Applies to this computer. Team members can't change it" toggled={on} onToggle={turnOn} />
+          <Row title="Proactive agent" subtitle="Bots you set up wake on their own and draft offers. They never send or delete without asking you." subtitleLines={0} toggled={on} onToggle={turnOn} />
         </Group>
-        <T variant="footnote" color="muted">
-          A bot that looks around, tells you what matters and offers to take care of it. It is on from the start, and a bot does nothing until you set it up on its page. Off pauses every bot's agent and keeps what each was set to. A check reads and drafts only: it never sends, posts, buys or deletes until you take its offer.
+        <T variant="footnote" color="muted" style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+          {"New, and can use more of your model than you expect. Only this computer's owner can change it." + (on && !listed.length ? " Set it up on a bot's page." : "")}
         </T>
       </View>
-      <View>
-        <Label>Bots with a Proactive agent</Label>
-        <Group>
-          {listed.length ? (
-            listed.map(({ bot, p }) => {
+      {listed.length > 0 && (
+        <View>
+          <Label>Bots</Label>
+          <Group>
+            {listed.map(({ bot, p }) => {
               const latest = p.log?.[0];
               const warning = verificationWarning(latest);
               const people = Object.keys(p.people ?? {}).length;
@@ -54,6 +50,7 @@ export default function Experimental() {
               return (
                 <Row
                   key={bot.id}
+                  leading={<BotAvatar bot={bot} size={36} still badge={false} />}
                   title={bot.name}
                   subtitle={warning ? warning + "\n" + summary : summary}
                   subtitleLines={warning ? 0 : 1}
@@ -62,12 +59,10 @@ export default function Experimental() {
                   onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
                 />
               );
-            })
-          ) : (
-            <Row title="No bot yet" subtitle="Set up Proactive on a bot's page" />
-          )}
-        </Group>
-      </View>
+            })}
+          </Group>
+        </View>
+      )}
     </Page>
   );
 }

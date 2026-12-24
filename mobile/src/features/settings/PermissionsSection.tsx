@@ -1,6 +1,6 @@
-// Drill-down screens for Settings › Safety › Permissions:
-// Bots (project access + tools), Routines, Spaces, Recipients (owner-gated), Codes (owner-gated, zero digits),
-// and This computer (Device simulators).
+// The pages under Settings › Permissions › Bot access:
+// Bots (project access + tools), Flows, Spaces, Recipients (owner-gated), Verification codes (owner-gated,
+// zero digits) and Device simulators.
 import { router, useLocalSearchParams } from "expo-router";
 import { CalendarClock, KeyRound, Layers, ShieldCheck, ShieldOff } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
@@ -14,6 +14,7 @@ import { useHostView } from "./useFleet";
 import { api, attempt } from "@/state/link";
 import { Badge, BotAvatar, brand, EmptyState, Group, IconTile, Label, Page, Row, Skeleton, space, switchColors, T, Tap, useTheme } from "@/ui";
 import {
+  auditOutcomeLabel,
   connectorShortLabel,
   formatOtpRemaining,
   hostOfOrigin,
@@ -28,13 +29,13 @@ import {
 
 type SectionKey = PermissionsSectionId | "computer";
 
-const TITLES: Record<SectionKey, string> = {
+export const TITLES: Record<SectionKey, string> = {
   bots: "Bots",
-  routines: "Routines",
+  routines: "Flows",
   spaces: "Spaces",
   recipients: "Recipients",
-  codes: "Codes",
-  computer: "This computer",
+  codes: "Verification codes",
+  computer: "Device simulators",
 };
 
 function isSection(value: string): value is SectionKey {
@@ -129,7 +130,7 @@ function SectionBody({ section }: { section: SectionKey }) {
     if (installingSim) return;
     setInstallingSim(true);
     try {
-      const res = await attempt(api["simulators.install"](), "Simulator toolchain installed");
+      const res = await attempt(api["simulators.install"](), "Simulator tools installed");
       if (res) setSimStatus(res);
     } finally {
       setInstallingSim(false);
@@ -138,7 +139,7 @@ function SectionBody({ section }: { section: SectionKey }) {
 
   const revokeRecipient = (grant: RecipientGrant) =>
     Alert.alert(
-      "Revoke standing approval?",
+      "Revoke this approval?",
       `${grant.botName || grant.botId} will ask before sending ${recipientChannelLabel(grant.channel)} messages to ${grant.recipient}.`,
       [
         { text: "Cancel", style: "cancel" },
@@ -168,14 +169,12 @@ function SectionBody({ section }: { section: SectionKey }) {
 
   if (section === "computer") {
     return (
-      <Page title="This computer" refreshing={refreshing} onRefresh={reload}>
+      <Page title={TITLES.computer} refreshing={refreshing} onRefresh={reload}>
         {supportsSim ? (
-          <View>
-            <Label>Device simulators (iOS &amp; Android)</Label>
             <Group>
               <Row
                 title="Device simulators"
-                subtitle="Stream iOS Simulator or Android Emulator screens inside chats."
+                subtitle="iOS Simulator and Android Emulator screens in chats"
                 trailing={
                   <Switch
                     value={simEnabled}
@@ -187,7 +186,8 @@ function SectionBody({ section }: { section: SectionKey }) {
               {simEnabled && (
                 <Row
                   title="Allow bots to control simulators"
-                  subtitle="When off, bots can open and screenshot simulators, while only you can tap, swipe, or type."
+                  subtitle="Bots can list, open, screenshot, tap, swipe, type and close, only in your own chats. Never in flows, background tasks or for team members."
+                  subtitleLines={5}
                   trailing={
                     <Switch
                       value={simAgent}
@@ -199,16 +199,15 @@ function SectionBody({ section }: { section: SectionKey }) {
               )}
               {simEnabled && simStatus && !simStatus.toolchain.installed && !simStatus.toolchain.nativeTouch && (simStatus.capabilities.ios || simStatus.capabilities.android) && (
                 <Row
-                  title={installingSim ? "Installing simulator toolchain…" : "Install simulator toolchain (MIT)"}
+                  title={installingSim ? "Installing simulator tools…" : "Install simulator tools"}
                   subtitle={simStatus.capabilities.ios ? "Adds touch input on this Mac" : "Optional streaming tools for this computer"}
                   onPress={installingSim ? undefined : () => void installSimToolchain()}
                   chevron={!installingSim}
                 />
               )}
             </Group>
-          </View>
         ) : (
-          <EmptyState title="Update your computer" text="Update the app on your computer to manage device simulator settings from your phone." />
+          <EmptyState title="Update your computer" text="Update the app on your computer to change this from your phone." />
         )}
       </Page>
     );
@@ -220,13 +219,13 @@ function SectionBody({ section }: { section: SectionKey }) {
         <Group>
           <Row
             title="All bots can use every project"
-            subtitle={everyone ? "Any bot can access any project." : "Managed per bot below."}
+            subtitle={everyone ? undefined : "Off: choose for each bot."}
             trailing={<Switch value={everyone} onValueChange={setEveryone} {...switchColors(colors, everyone)} />}
           />
         </Group>
         {!everyone && (
           <View>
-            <Label>Project access by bot</Label>
+            <Label>Projects</Label>
             <Group>
               {bots.map((bot) => (
                 <Row
@@ -242,14 +241,13 @@ function SectionBody({ section }: { section: SectionKey }) {
           </View>
         )}
         <View>
-          <Label>Tools &amp; policies by bot</Label>
+          <Label>Tools</Label>
           <Group>
             {bots.map((bot) => (
               <Row
                 key={bot.id}
                 leading={<BotAvatar bot={bot} size={32} />}
                 title={bot.name}
-                subtitle="Manage tools, connectors, and policies"
                 chevron
                 onPress={() => router.push({ pathname: "/bot/[id]/tools", params: { id: bot.id } })}
               />
@@ -263,18 +261,18 @@ function SectionBody({ section }: { section: SectionKey }) {
   if (!capable) {
     return (
       <Page title={TITLES[section]}>
-        <EmptyState title="Update your computer" text="Update the app on your computer to manage these permissions from your phone." />
+        <EmptyState title="Update your computer" text="Update the app on your computer to manage this from your phone." />
       </Page>
     );
   }
 
   if (section === "routines") {
     return (
-      <Page title="Routines" refreshing={refreshing} onRefresh={reload}>
+      <Page title={TITLES.routines} refreshing={refreshing} onRefresh={reload}>
         {routines === null ? (
           <Skeleton rows={4} />
         ) : !routines.length ? (
-          <EmptyState title="No routines yet" text="Create a routine to narrow which connectors it can use." />
+          <Group><Row title="No flows yet" /></Group>
         ) : (
           <Group>
             {routines.map((r) => (
@@ -282,7 +280,7 @@ function SectionBody({ section }: { section: SectionKey }) {
                 key={r.id}
                 leading={<IconTile icon={CalendarClock} color={brand.honey} />}
                 title={r.name}
-                subtitle={`${r.botName}${r.overrideCount ? ` · ${r.overrideCount} narrowed` : " · Inheriting bot access"}`}
+                subtitle={`${r.botName}${r.overrideCount ? ` · ${r.overrideCount} narrowed` : " · Same as the bot"}`}
                 chevron
                 onPress={() => router.push({ pathname: "/settings/permissions/scope", params: { kind: "routine", id: r.id } })}
               />
@@ -299,7 +297,7 @@ function SectionBody({ section }: { section: SectionKey }) {
         {spaces === null ? (
           <Skeleton rows={4} />
         ) : !spaces.length ? (
-          <EmptyState title="No Spaces found" text="Spaces appear here once created." />
+          <Group><Row title="No spaces yet" /></Group>
         ) : (
           <Group>
             {spaces.map((s) => (
@@ -307,7 +305,7 @@ function SectionBody({ section }: { section: SectionKey }) {
                 key={s.id}
                 leading={<IconTile icon={Layers} color={brand.honey} />}
                 title={s.name}
-                subtitle={s.overrideCount ? `${s.overrideCount} narrowed` : "Inheriting bot access"}
+                subtitle={s.overrideCount ? `${s.overrideCount} narrowed` : "Same as the bot"}
                 chevron
                 onPress={() => router.push({ pathname: "/settings/permissions/scope", params: { kind: "space", id: s.id } })}
               />
@@ -322,14 +320,12 @@ function SectionBody({ section }: { section: SectionKey }) {
     return (
       <Page title="Recipients" refreshing={refreshing} onRefresh={reload}>
         <View>
-          <Label>Standing recipient approvals</Label>
           {recipients === null ? (
             <Skeleton rows={3} />
           ) : !recipients.length ? (
-            <EmptyState
-              title="No standing recipient approvals"
-              text="Choose Always allow on an email or iMessage approval card to add one."
-            />
+            <Group>
+              <Row title="None" subtitle="Choose Always allow on an email or iMessage approval to add one." subtitleLines={3} />
+            </Group>
           ) : (
             <Group>
               {recipients.map((g) => (
@@ -354,10 +350,11 @@ function SectionBody({ section }: { section: SectionKey }) {
               ))}
             </Group>
           )}
+          <Note>Unknown recipients and group chats always ask.</Note>
         </View>
         {!!audit?.length && (
           <View>
-            <Label>Recent approvals</Label>
+            <Label>Activity</Label>
             <Group>
               {audit.slice(0, 12).map((a) => (
                 <Row
@@ -365,10 +362,11 @@ function SectionBody({ section }: { section: SectionKey }) {
                   leading={<IconTile icon={a.outcome === "denied" || a.outcome === "revoked" ? ShieldOff : ShieldCheck} color={colors.ink2} size={36} />}
                   title={`${a.botName || a.botId} · ${a.recipient}`}
                   subtitle={connectorShortLabel(a.connector)}
-                  trailing={<Badge label={a.outcome} tone={a.outcome === "denied" || a.outcome === "revoked" ? "warning" : "success"} />}
+                  trailing={<Badge label={auditOutcomeLabel(a.outcome)} tone={a.outcome === "denied" || a.outcome === "revoked" ? "warning" : "success"} />}
                 />
               ))}
             </Group>
+            <Note>Message content is never logged.</Note>
           </View>
         )}
       </Page>
@@ -376,16 +374,14 @@ function SectionBody({ section }: { section: SectionKey }) {
   }
 
   return (
-    <Page title="Codes" refreshing={refreshing} onRefresh={reload}>
+    <Page title={TITLES.codes} refreshing={refreshing} onRefresh={reload}>
       <View>
-        <Label>Active verification codes</Label>
         {codes === null ? (
           <Skeleton rows={2} />
         ) : !codes.length ? (
-          <EmptyState
-            title="No active verification codes"
-            text="Protected one-time code handles live in memory only and disappear after use or expiry."
-          />
+          <Group>
+            <Row title="None right now" />
+          </Group>
         ) : (
           <Group>
             {codes.map((c) => (
@@ -410,7 +406,17 @@ function SectionBody({ section }: { section: SectionKey }) {
             ))}
           </Group>
         )}
+        <Note>Kept in memory only and wiped after one use. The digits are never shown.</Note>
       </View>
     </Page>
+  );
+}
+
+/** One line under a group: what always holds, whatever is in it. */
+function Note({ children }: { children: string }) {
+  return (
+    <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
+      {children}
+    </T>
   );
 }

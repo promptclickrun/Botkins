@@ -370,12 +370,6 @@
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   font-weight: 600;
 }
-.task-new-epic-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .task-project-dot {
   width: 7px;
   height: 7px;
@@ -416,16 +410,6 @@
 .epic-chip.done {
   background: var(--success-soft);
   color: var(--success);
-}
-.task-orch-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--sunken);
-  color: var(--ink-2);
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 600;
 }
 
 .epic-strip-section {
@@ -567,23 +551,10 @@
 .epic-card-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 6px;
   border-top: 1px solid var(--line);
   padding-top: 7px;
-}
-.epic-orch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.epic-orch small {
-  font-size: calc(11.5px * var(--text-scale));
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .epic-card-actions {
   display: inline-flex;
@@ -750,6 +721,9 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.tasks-header-right {
+  margin-left: auto;
+}
 .tasks-project-select {
   min-width: 150px;
   max-width: min(100%, 230px);
@@ -821,13 +795,6 @@
   color: var(--ink);
   outline: none;
 }
-.task-quick-filters {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: space-between;
-}
 .task-active-epic-chip {
   display: inline-flex;
   align-items: center;
@@ -838,6 +805,12 @@
   color: var(--accent-text);
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
+}
+.task-active-epic-chip > span {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .task-active-epic-chip button {
   display: inline-flex;
@@ -1006,6 +979,15 @@
   color: var(--accent-text);
   text-decoration: underline;
 }
+.tasks-table-under {
+  display: block;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.tasks-table-under .tasks-table-link {
+  color: inherit;
+  font-size: inherit;
+}
 .tasks-table-link {
   color: var(--accent-text);
   font-size: calc(12.5px * var(--text-scale));
@@ -1023,7 +1005,6 @@
   font-size: calc(12px * var(--text-scale));
   max-width: 140px;
 }
-.tasks-reviewer-list,
 .tasks-table-links {
   display: flex;
   align-items: center;
@@ -1046,12 +1027,6 @@
 .tasks-epics-view {
   display: grid;
   gap: 10px;
-}
-.tasks-epics-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 .tasks-epics-table {
   display: grid;
@@ -1302,11 +1277,18 @@
 }
 .task-drawer-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
 }
 .task-drawer-grid.two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.task-drawer-grid.two > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.task-drawer .set-more-body {
+  gap: 12px;
+  padding-top: 12px;
 }
 .task-drawer-alert {
   margin: 0;
@@ -1334,11 +1316,6 @@
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
   color: var(--muted);
-}
-.task-ship-bypass-group {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
 }
 .task-ship-bypass-note {
   font-size: calc(12px * var(--text-scale));
@@ -1385,20 +1362,6 @@
 .task-decision-pill.changes_requested {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   color: var(--danger);
-}
-.task-roles-fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  margin: 0;
-  display: grid;
-  gap: 10px;
-}
-.task-roles-fieldset legend {
-  padding: 0 4px;
-  font-size: calc(12px * var(--text-scale));
-  font-weight: 700;
-  color: var(--muted);
 }
 .task-reviewers-editor {
   display: grid;
@@ -1600,7 +1563,8 @@
 .task-stage-outcome.sent_back,
 .task-stage-outcome.failed { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .task-stage-outcome.now { color: var(--warning); background: var(--warning-soft); }
-.task-pipeline-picker { display: grid; gap: 4px; }
+.task-pipeline-picker { display: grid; gap: 4px; min-width: 0; }
+.task-pipeline-picker select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 
 .pipeline-settings { display: grid; gap: 10px; }
 .pipeline-settings .actionrow { align-items: end; flex-wrap: wrap; }
@@ -1656,26 +1620,39 @@
 
 /* ── Saved filters and swimlanes ("task-factory-v1", TaskFactory.tsx) ─────────────────────── */
 .task-saved-filters {
+  display: grid;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.task-saved-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
 }
-.task-saved-pill {
-  display: inline-flex;
+.task-saved-pick {
+  display: flex;
+  flex: 1;
   align-items: center;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  text-align: left;
 }
-.task-saved-pill .task-filter-pill svg {
-  opacity: 0.75;
+.task-saved-pick[aria-pressed="true"] {
+  font-weight: 600;
+}
+.task-saved-pick:hover {
+  background: var(--hover);
 }
 .task-saved-act {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1691,15 +1668,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 4px;
-}
-.task-saved-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
+  padding: 2px 0;
 }
 .task-saved-name {
   display: inline-flex;
@@ -1722,16 +1691,19 @@
 .task-filter-popover-wrap {
   position: relative;
   display: inline-flex;
+  align-items: center;
 }
 .task-filter-popover {
   position: absolute;
   z-index: 30;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
   display: grid;
   gap: 12px;
-  width: 300px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 220px));
   padding: 14px;
+  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--card-radius, var(--radius));
   background: var(--surface);
@@ -1760,6 +1732,14 @@
   background: var(--card);
   color: var(--ink);
 }
+.task-filter-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.task-filter-field select {
+  width: 100%;
+}
 .task-filter-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1778,22 +1758,6 @@
 .task-filter-foot {
   display: flex;
   justify-content: space-between;
-}
-.task-swimlane-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  color: var(--muted);
-  font-size: calc(12.5px * var(--text-scale));
-}
-.task-swimlane-pick select {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--ink);
-  font-size: calc(12.5px * var(--text-scale));
 }
 .task-swimlane {
   margin-top: 10px;
@@ -1845,12 +1809,6 @@
 }
 .task-updates-card .task-drawer-card-head {
   flex-wrap: wrap;
-}
-.task-update-kind-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
 }
 .task-update-compose {
   display: grid;

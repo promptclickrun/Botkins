@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { act, createElement as el } from "react";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { REMOTE_METHODS } from "../link-host/methods.mjs";
@@ -31,6 +32,8 @@ import {
   resolveChannelBotName,
   submitAndClearSecrets,
 } from "../src/features/settings/channels/logic";
+import * as logic from "../src/features/settings/channels/logic";
+import { mount, phoneModule } from "./render-phone";
 
 const fetcher = async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; signal?: AbortSignal }) => {
   const response = await fetch(url, {
@@ -439,4 +442,37 @@ test("security: channelAdd and channelUpdate over encrypted LinkHost never leak 
   }
 
   assert.ok(!logs.join("\n").includes(sentinelErrSecret), "LinkHost logs leaked error secret");
+});
+
+test("taking someone off the list of people who can DM asks first", async () => {
+  const saved: unknown[][] = [];
+  const alerts: { title: string; buttons: { text: string; style?: string; onPress?: () => void }[] }[] = [];
+  const ui = new Proxy({}, { get: (_t, name: string) => (name === "useTheme" ? () => ({ colors: {}, type: {}, control: {} }) : ["space", "radius"].includes(name) ? {} : name === "EDGE_SWIPE" ? {} : name === "trailingDirection" ? () => -1 : name === "edgeSafeHitSlop" ? () => undefined : name) });
+  const conn = makeConn();
+  const { default: WhoCanDm } = phoneModule("../src/features/settings/channels/WhoCanDm", {
+    "react-native": { View: "View", TextInput: "TextInput", I18nManager: { isRTL: false }, useWindowDimensions: () => ({ width: 390 }), Alert: { alert: (title: string, _text: string, buttons: never) => alerts.push({ title, buttons }) } },
+    "lucide-react-native": new Proxy({}, { get: () => "Icon" }),
+    "expo-router": { Stack: { Screen: "StackScreen" }, useLocalSearchParams: () => ({ id: conn.id }) },
+    "react-native-gesture-handler": { GestureDetector: "GestureDetector", GestureStateManager: {}, usePanGesture: () => ({}) },
+    "react-native-reanimated": { __esModule: true, default: { View: "Animated" }, useAnimatedStyle: () => ({}), useReducedMotion: () => true, useSharedValue: (value: number) => ({ value }), withSpring: () => 0, withTiming: () => 0 },
+    "react-native-worklets": { scheduleOnRN: () => {} },
+    "@/ui": ui,
+    "@/ui/Modal": { Modal: "Modal" },
+    "@/state/hooks": { useOnline: () => true, usePart: () => [conn] },
+    "@/state/prefs": { usePrefs: () => false },
+    "@/state/link": { api: { channelSetPolicy: async (...args: unknown[]) => saved.push(args) }, attempt: async (work: Promise<unknown>) => work },
+    "./logic": logic,
+    "./ui": { OwnerOnlyPage: "OwnerOnlyPage", PillBadge: "PillBadge", SenderAvatar: "SenderAvatar", SurfaceCard: "SurfaceCard", useIsChannelsOwner: () => true },
+  });
+  const page = await mount(el(WhoCanDm));
+  const person = () => page.root.root.findAll((node) => node.type === "Row" && node.props.title === "Colt")[0];
+  await act(async () => person().props.onPress());
+  person().props.action.props.onPress();
+  assert.equal(alerts[0].title, "Remove Colt?");
+  assert.deepEqual(alerts[0].buttons.map((button) => button.text), ["Cancel", "Remove"]);
+  assert.equal(saved.length, 0, "no one is removed before the person agrees");
+  await act(async () => alerts[0].buttons[1].onPress!());
+  assert.equal(saved.length, 1);
+  assert.deepEqual((saved[0][1] as { allowlist: unknown[] }).allowlist, []);
+  await page.unmount();
 });

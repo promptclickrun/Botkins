@@ -419,10 +419,10 @@ const goTo = async (p, name) => {
   await search(p, name);
 };
 
-/** A worker's own chat, from Activity's Workers view. */
+/** A worker's own chat, from Activity's Agents view. */
 const openWorker = async (p, label) => {
   await goTo(p, "Activity");
-  await p.getByRole("tab", { name: /^Workers/ }).click();
+  await p.getByRole("tab", { name: /^Agents/ }).click();
   await p.locator("tr.cw-row", { hasText: label }).getByRole("button", { name: "Open", exact: true }).click();
 };
 
@@ -1314,7 +1314,7 @@ try {
       // A bot's own tasks have no Inbox: what waits is on the bot. A channel's tasks do.
       await openAtlas(p);
       await p.getByRole("tab", { name: "Work", exact: true }).click();
-      await p.getByRole("button", { name: "Open in Tasks board", exact: true }).click();
+      await p.getByRole("button", { name: "Open board", exact: true }).click();
 
       // Board tab: TaskReviewCard on t-board-1
       const boardCard = p.locator("article.task-tile").filter({ hasText: "Board review item" });
@@ -1363,7 +1363,7 @@ try {
       await dialog.getByRole("button", { name: "Approve", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await expect(revCard).toHaveCount(0);
-      await p.getByText(/Inbox is clear/).waitFor();
+      await p.getByText(/Nothing is waiting on you/).waitFor();
       r.cleared = true;
     },
   );
@@ -2196,7 +2196,7 @@ try {
         await expect(drawer.locator(".frost-launcher")).toContainText(item.spec.task.title);
         const header = drawer.locator(".task-updates-card .task-drawer-card-head");
         const title = await header.locator("span").first().boundingBox();
-        const controls = await header.locator(".task-update-kind-group").boundingBox();
+        const controls = await header.locator(".segmented").boundingBox();
         assert.ok(title && controls && title.y + title.height <= controls.y + 1, "compact update controls need their own line");
       }
       const trigger = compactPage.locator(item.triggerSel).first();

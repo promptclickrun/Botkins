@@ -195,7 +195,7 @@ export function buildBotActivity({
         id: "routine:" + routine.id,
         kind: "upcoming" as const,
         topic: "schedule" as const,
-        title: routine.entry.name || routine.chat.title || "Routine",
+        title: routine.entry.name || routine.chat.title || "Flow",
         subtitle: cadenceLabel(routine.entry.cadence),
         timestamp: upcoming(nextAt, now),
         time: nextAt,

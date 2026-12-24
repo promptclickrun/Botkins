@@ -214,7 +214,7 @@ function DeviceViewer({ panel, chatId, chatHostId, unified }: Props & { chatHost
   if (!enabled) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: space.xl, gap: space.md }}>
-        <EmptyState icon={Smartphone} title="Device simulators are off" text="Turn on Device simulators in Settings › Access." />
+        <EmptyState icon={Smartphone} title="Device simulators are off" text="Turn on Device simulators in Settings › Bot access." />
         <Button
           title="Enable simulators"
           onPress={() => {

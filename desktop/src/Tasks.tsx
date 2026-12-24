@@ -48,17 +48,17 @@ import {
 } from "./shared/taskViews";
 import { boardPipelineId, canOfferEnableBypassAndRetry, findPipeline, gateBadge, pipelineLanes, stageChip } from "./shared/taskPipelines";
 import { inSwimlane, matchesTaskFilter, NO_LANE, swimlanePatch, swimlanesOf, type TaskFilter } from "./shared/taskFactory";
-import { SavedFiltersBar, SwimlanePicker, useSwimlanes } from "./TaskFactory";
+import { TaskFilterMenu, useSwimlanes } from "./TaskFactory";
 import "./tasks.css";
 
 const api = window.botkins;
 
-const lanes: { status: TaskStatus; label: string; hint: string }[] = [
-  { status: "later", label: "Later", hint: "Nothing put off" },
-  { status: "ready", label: "Ready", hint: "Nothing waiting" },
-  { status: "working", label: "Working", hint: "No bot is on a task" },
-  { status: "review", label: "Review", hint: "Nothing in review" },
-  { status: "done", label: "Done", hint: "Nothing done yet" },
+const lanes: { status: TaskStatus; label: string }[] = [
+  { status: "later", label: "Later" },
+  { status: "ready", label: "Ready" },
+  { status: "working", label: "Working" },
+  { status: "review", label: "Review" },
+  { status: "done", label: "Done" },
 ];
 
 
@@ -375,7 +375,6 @@ export default function TasksPage({
     const project = t.projectId ? projectMap.get(t.projectId) : undefined;
     const parentEpic = t.parentId ? epicMap.get(t.parentId) : undefined;
     const rev = reviewProgress(t, parentEpic);
-    const orch = effectiveOrchestrator(t);
     const running = isRunning(t);
     return (
       <article
@@ -428,9 +427,6 @@ export default function TasksPage({
                   : `Review: ${actorDisplayName(rev.reviewers[0], state.bots, people)}`}
               </span>
             )}
-            {t.status !== "review" && orch && (
-              <span className="task-orch-badge">Orch: {actorDisplayName(orch, state.bots, people)}</span>
-            )}
             {!!t.attachments?.length && (
               <span className="task-attach-badge" title={t.attachments.map((a) => a.name).join(", ")}>
                 <Paperclip size={11} aria-hidden="true" />
@@ -462,8 +458,8 @@ export default function TasksPage({
           </div>
         ) : t.status === "blocked" && isOwner && canOfferEnableBypassAndRetry(t, project) ? (
           <div className="task-tile-actions">
-            <button type="button" className="btn primary small" aria-label={"Enable bypass and retry " + t.title} onClick={() => void enableBypassAndRetry(t)}>
-              Enable bypass &amp; Retry
+            <button type="button" className="btn primary small" aria-label={"Bypass rules and retry " + t.title} onClick={() => void enableBypassAndRetry(t)}>
+              Bypass rules and retry
             </button>
             <button type="button" className="btn soft small" aria-label={"Retry " + t.title} onClick={() => void act(() => api.moveTask(t.id, "ready"))}>
               Retry
@@ -486,6 +482,26 @@ export default function TasksPage({
     setEpicFilter(epic && epic !== NO_LANE ? epic : "");
     setConditions(rest);
   }
+  const filters = view === "board" || view === "list";
+  const filtered = Object.keys(currentFilter).length > 0 || !!queryLower;
+  /** What a view says when it has no task to show: there are none yet, or a filter or search hides them. */
+  const noTasks = (
+    <div className="tasks-empty-panel">
+      <p>{filtered ? "No tasks match." : "No tasks yet."}</p>
+      {filtered && (
+        <button
+          type="button"
+          className="btn quiet small"
+          onClick={() => {
+            applyFilter({});
+            setSearch("");
+          }}
+        >
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
   const filterStages = boardPipeline ? boardPipeline.stages.map((st) => ({ id: st.id, name: st.name })) : [];
 
   // Swimlanes ("task-factory-v1"): the Board's cards in rows by epic, assignee or priority, across every lane.
@@ -541,26 +557,28 @@ export default function TasksPage({
 
   return (
     <div className="page work-page tasks-page">
-      {/* Unified header: Project switcher, 4-view toggle, New epic */}
+      {/* One row: the project and view on the left; find, filter and add on the right */}
       <div className="tasks-unified-header" role="region" aria-label="Task controls">
         <div className="tasks-header-left">
-          <select
-            className="tasks-project-select"
-            aria-label="Project switcher"
-            value={projectFilter}
-            onChange={(e) => {
-              setProjectFilter(e.target.value);
-              setEpicFilter("");
-            }}
-          >
-            <option value="">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-            {allActive.some((t) => !t.projectId) && projects.length > 0 && <option value="__none">No project</option>}
-          </select>
+          {projects.length > 0 && (
+            <select
+              className="tasks-project-select"
+              aria-label="Project switcher"
+              value={projectFilter}
+              onChange={(e) => {
+                setProjectFilter(e.target.value);
+                setEpicFilter("");
+              }}
+            >
+              <option value="">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              {allActive.some((t) => !t.projectId) && <option value="__none">No project</option>}
+            </select>
+          )}
 
           <div className="tasks-view-toggle" role="tablist" aria-label="Tasks view">
             <button type="button" role="tab" aria-selected={view === "board"} onClick={() => setView("board")}>
@@ -585,61 +603,54 @@ export default function TasksPage({
         </div>
 
         <div className="tasks-header-right">
-          {view !== "inbox" && (
-            <label className="tasks-search-box">
-              <Search size={13} aria-hidden="true" />
-              <input
-                type="search"
-                placeholder="Filter tasks…"
-                aria-label="Filter tasks"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+          {filters && (
+            <>
+              {activeEpic && (
+                <span className="task-active-epic-chip">
+                  <Layers size={12} aria-hidden="true" />
+                  <span>{activeEpic.title}</span>
+                  <button type="button" aria-label="Clear epic filter" onClick={() => setEpicFilter("")}>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              )}
+              <label className="tasks-search-box">
+                <Search size={13} aria-hidden="true" />
+                <input type="search" placeholder="Search" aria-label="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </label>
+              <TaskFilterMenu
+                saved={state.settings.taskFilters}
+                value={currentFilter}
+                apply={applyFilter}
+                save={async (next) => {
+                  try {
+                    await api.setPreferences({ taskFilters: next });
+                  } catch (e) {
+                    fail(e);
+                  }
+                }}
+                bots={state.bots}
+                people={people}
+                stages={filterStages}
+                projectName={(id) => (id === NO_LANE ? "No project" : projectMap.get(id)?.name ?? "a project")}
+                epicTitle={(id) => (id === NO_LANE ? "No epic" : epicMap.get(id)?.title ?? "an epic")}
+                group={view === "board" ? { value: swimlanes, pick: setSwimlanes } : undefined}
               />
-            </label>
+            </>
           )}
-          <button type="button" className="btn soft small task-new-epic-btn" onClick={() => openNew({ status: "later", kind: "epic" })}>
-            <Layers size={14} aria-hidden="true" />
-            New epic
-          </button>
-          <button type="button" className="btn primary small" onClick={() => openNew({ status: "ready", kind: "task" })}>
-            <Plus size={14} aria-hidden="true" />
-            New task
-          </button>
+          {view === "epics" ? (
+            <button type="button" className="btn primary small" onClick={() => openNew({ status: "later", kind: "epic" })}>
+              <Plus size={14} aria-hidden="true" />
+              New epic
+            </button>
+          ) : (
+            <button type="button" className="btn primary small" onClick={() => openNew({ status: "ready", kind: "task" })}>
+              <Plus size={14} aria-hidden="true" />
+              New task
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Saved filters ("task-factory-v1"): All, built-in presets, the person's own, the conditions, Save */}
-      {view !== "inbox" && view !== "epics" && (
-        <div className="task-quick-filters">
-          <SavedFiltersBar
-            saved={state.settings.taskFilters}
-            value={currentFilter}
-            apply={applyFilter}
-            save={async (next) => {
-              try {
-                await api.setPreferences({ taskFilters: next });
-              } catch (e) {
-                fail(e);
-              }
-            }}
-            bots={state.bots}
-            people={people}
-            stages={filterStages}
-            projectName={(id) => (id === NO_LANE ? "No project" : projectMap.get(id)?.name ?? "a project")}
-            epicTitle={(id) => (id === NO_LANE ? "No epic" : epicMap.get(id)?.title ?? "an epic")}
-          />
-          {activeEpic && (
-            <span className="task-active-epic-chip">
-              <Layers size={12} aria-hidden="true" />
-              {activeEpic.title}
-              <button type="button" aria-label="Clear epic filter" onClick={() => setEpicFilter("")}>
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          )}
-          {view === "board" && <SwimlanePicker value={swimlanes} pick={setSwimlanes} />}
-        </div>
-      )}
 
       {/* BOARD VIEW */}
       {view === "board" && (
@@ -668,7 +679,7 @@ export default function TasksPage({
                       onClick={() => setShowDoneEpics((v) => !v)}
                     >
                       <Check size={12} aria-hidden="true" />
-                      {showDoneEpics ? "Hide completed" : `Completed (${doneEpics.length})`}
+                      {showDoneEpics ? "Hide done" : `Show done (${doneEpics.length})`}
                     </button>
                   )}
                 </div>
@@ -682,10 +693,7 @@ export default function TasksPage({
                       className="btn soft small"
                       onClick={() => openNew({ status: "ready", kind: "task", parentId: activeEpic.id, projectId: activeEpic.projectId })}
                     >
-                      <Plus size={13} aria-hidden="true" /> Add child task
-                    </button>
-                    <button type="button" className="btn quiet small" onClick={() => setEpicFilter("")}>
-                      <X size={13} aria-hidden="true" /> Clear
+                      <Plus size={13} aria-hidden="true" /> Add task
                     </button>
                   </div>
                 )}
@@ -693,7 +701,6 @@ export default function TasksPage({
               {epicsStripOpen && shownEpics.length > 0 && (
                 <div className="epic-strip" role="list">
                   {epicRollups.map(({ epic, counts, percent }) => {
-                    const orch = effectiveOrchestrator(epic);
                     const project = epic.projectId ? projectMap.get(epic.projectId) : undefined;
                     const selected = epicFilter === epic.id;
                     const isDone = epic.status === "done";
@@ -731,9 +738,6 @@ export default function TasksPage({
                           </div>
                         </button>
                         <div className="epic-card-foot">
-                          <span className="epic-orch">
-                            <small>{orch ? `Orch: ${actorDisplayName(orch, state.bots, people)}` : "No orchestrator"}</small>
-                          </span>
                           <div className="epic-card-actions">
                             {epic.orchestrationChatId && (
                               <button
@@ -795,7 +799,7 @@ export default function TasksPage({
                       </header>
                       <div className="task-col-cards">
                         <Folded rows={items.map(boardCard)} limit={lane.id === "done" ? 4 : 12} />
-                        {!items.length && <p className="task-col-empty">{dragged ? "Drop here" : lane.id === "done" ? "Finished work lands here." : lane.gateLabel + "."}</p>}
+                        {!items.length && dragged && <p className="task-col-empty">Drop here</p>}
                         {index === 0 && swimlanes === "none" && (
                           <button type="button" className="task-col-add" onClick={() => openNew({ status: "ready", kind: "task" })}>
                             <Plus size={14} aria-hidden="true" />
@@ -838,7 +842,7 @@ export default function TasksPage({
                       </header>
                       <div className="task-col-cards">
                         <Folded rows={items.map(boardCard)} limit={lane.status === "done" ? 4 : 12} />
-                        {!items.length && !adds && <p className="task-col-empty">{dragged && takes ? "Drop here" : swimlanes === "none" ? lane.hint : ""}</p>}
+                        {!items.length && !adds && dragged && takes && <p className="task-col-empty">Drop here</p>}
                         {adds && (
                           <button
                             type="button"
@@ -872,7 +876,7 @@ export default function TasksPage({
               </section>
             );
           })}
-          {swimlanes !== "none" && visibleTasks.length === 0 && <p className="task-col-empty">No tasks match the current filters.</p>}
+          {visibleTasks.length === 0 && (filtered || swimlanes !== "none") && noTasks}
         </>
       )}
 
@@ -964,12 +968,7 @@ export default function TasksPage({
           )}
 
           {sortedListTasks.length === 0 ? (
-            <div className="tasks-empty-panel">
-              <p>No tasks match the current filters.</p>
-              <button type="button" className="btn primary small" onClick={() => openNew({ status: "ready", kind: "task" })}>
-                <Plus size={14} aria-hidden="true" /> New task
-              </button>
-            </div>
+            noTasks
           ) : (
             <div className="tasks-table-wrap">
               <table className="tasks-table">
@@ -983,25 +982,19 @@ export default function TasksPage({
                         onChange={toggleAllVisible}
                       />
                     </th>
-                    <th>Key</th>
                     <th>Title</th>
-                    <th>Epic</th>
                     <th>Assignee</th>
-                    <th>Orchestrator</th>
-                    <th>Reviewers</th>
                     <th>Stage</th>
                     <th>Priority</th>
                     <th>Updated</th>
-                    <th>Links</th>
+                    <th><span className="visually-hidden">Links</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {sortedListTasks.map((t) => {
                     const running = isRunning(t);
                     const assignee = effectiveAssignee(t);
-                    const orch = effectiveOrchestrator(t);
                     const parentEpic = t.parentId ? epicMap.get(t.parentId) : undefined;
-                    const revs = effectiveReviewers(t, parentEpic);
                     const prUrl = extractPrUrl(t);
                     const checked = selectedIds.has(t.id);
                     return (
@@ -1015,22 +1008,21 @@ export default function TasksPage({
                             onChange={() => toggleSelect(t.id)}
                           />
                         </td>
-                        <td className="col-key">
-                          <span className="task-key-badge subtle">{taskShortKey(t)}</span>
-                        </td>
                         <td className="col-title">
                           <button type="button" className="tasks-table-title-btn" onClick={() => openTask(t)}>
                             {t.title}
                           </button>
-                        </td>
-                        <td className="col-epic">
-                          {parentEpic ? (
-                            <button type="button" className="tasks-table-link" onClick={() => openTask(parentEpic)}>
-                              {parentEpic.title}
-                            </button>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
+                          <small className="tasks-table-under">
+                            {taskShortKey(t)}
+                            {parentEpic && (
+                              <>
+                                {" · "}
+                                <button type="button" className="tasks-table-link" onClick={() => openTask(parentEpic)}>
+                                  {parentEpic.title}
+                                </button>
+                              </>
+                            )}
+                          </small>
                         </td>
                         <td className="col-assignee">
                           <select
@@ -1053,21 +1045,6 @@ export default function TasksPage({
                             </optgroup>
                           </select>
                         </td>
-                        <td className="col-orch">
-                          <ActorChip actor={orch} state={state} people={people} size={16} />
-                        </td>
-                        <td className="col-reviewers">
-                          {revs.length > 0 ? (
-                            <div className="tasks-reviewer-list">
-                              {revs.slice(0, 2).map((r) => (
-                                <ActorChip key={actorKey(r)} actor={r} state={state} people={people} size={15} />
-                              ))}
-                              {revs.length > 2 && <span className="task-actor-chip">+{revs.length - 2}</span>}
-                            </div>
-                          ) : (
-                            <span className="muted">Auto</span>
-                          )}
-                        </td>
                         <td className="col-stage">
                           {pipelineOfTask(t) && t.stageId ? (
                             // A task in a pipeline: its stage, picked from the pipeline's own stages.
@@ -1087,7 +1064,7 @@ export default function TasksPage({
                               </select>
                             )
                           ) : running ? (
-                            <span className="task-status-pill status-working">working</span>
+                            <span className="task-status-pill status-working">Working</span>
                           ) : (
                             <select
                               className={"tasks-inline-select status-" + t.status}
@@ -1123,8 +1100,8 @@ export default function TasksPage({
                               <button
                                 type="button"
                                 className="btn quiet small"
-                                title="Open thread"
-                                aria-label={"Open thread for " + t.title}
+                                title="Open chat"
+                                aria-label={"Open chat for " + t.title}
                                 onClick={() => openChat(t.chatId!)}
                               >
                                 <MessageCircle size={13} />
@@ -1156,26 +1133,9 @@ export default function TasksPage({
       {/* EPICS VIEW */}
       {view === "epics" && (
         <section className="tasks-epics-view" aria-label="Epics list">
-          <div className="tasks-epics-bar">
-            <strong>{openEpics.length} open epics</strong>
-            {doneEpics.length > 0 && (
-              <button
-                type="button"
-                className={"task-filter-pill" + (showDoneEpics ? " active" : "")}
-                aria-pressed={showDoneEpics}
-                onClick={() => setShowDoneEpics((v) => !v)}
-              >
-                <Check size={12} aria-hidden="true" />
-                {showDoneEpics ? "Hide completed" : `Show completed (${doneEpics.length})`}
-              </button>
-            )}
-          </div>
           {epicRollups.length === 0 ? (
             <div className="tasks-empty-panel">
-              <p>No epics yet. Group related tasks under an epic with shared orchestration and progress roll-up.</p>
-              <button type="button" className="btn primary small" onClick={() => openNew({ status: "later", kind: "epic" })}>
-                <Layers size={14} aria-hidden="true" /> New epic
-              </button>
+              <p>{doneEpics.length > 0 ? "No open epics." : "No epics yet. An epic groups related tasks."}</p>
             </div>
           ) : (
             <div className="tasks-epics-table">
@@ -1218,7 +1178,7 @@ export default function TasksPage({
                         {counts.blocked > 0 && <span className="stage-chip blocked">{counts.blocked} blocked</span>}
                       </div>
                       <div className="tasks-epic-row-meta">
-                        <ActorChip actor={orch} state={state} people={people} size={16} prefix="Orch" />
+                        {orch && <ActorChip actor={orch} state={state} people={people} size={16} prefix="Orchestrator" />}
                         {epic.targetDate && (
                           <span className="task-target-date">
                             <Calendar size={12} aria-hidden="true" />
@@ -1232,13 +1192,14 @@ export default function TasksPage({
                           className="btn soft small"
                           onClick={() => openNew({ status: "ready", kind: "task", parentId: epic.id, projectId: epic.projectId })}
                         >
-                          <Plus size={13} aria-hidden="true" /> Child
+                          <Plus size={13} aria-hidden="true" /> Add task
                         </button>
                         {epic.orchestrationChatId && (
                           <button
                             type="button"
                             className="btn quiet small"
                             title="Open orchestration chat"
+                            aria-label={"Open orchestration chat for " + epic.title}
                             onClick={() => openChat(epic.orchestrationChatId!)}
                           >
                             <MessageCircle size={14} />
@@ -1261,7 +1222,7 @@ export default function TasksPage({
                           </div>
                         )}
                         {children.length === 0 ? (
-                          <p className="epic-children-empty">No child tasks yet.</p>
+                          <p className="epic-children-empty">No tasks yet.</p>
                         ) : (
                           <ul className="tasks-epic-child-tree">
                             {children.map((child) => {
@@ -1276,7 +1237,7 @@ export default function TasksPage({
                                     <span className={"task-status-pill status-" + child.status}>{child.status}</span>
                                     {deps.length > 0 && (
                                       <small className="tasks-epic-deps">
-                                        depends on: {deps.map((d) => `${taskShortKey(d)} (${d.status})`).join(", ")}
+                                        Waits on {deps.map((d) => `${taskShortKey(d)} (${d.status})`).join(", ")}
                                       </small>
                                     )}
                                   </button>
@@ -1292,6 +1253,11 @@ export default function TasksPage({
               })}
             </div>
           )}
+          {doneEpics.length > 0 && (
+            <button type="button" className="task-filter-pill epic-done-toggle" aria-pressed={showDoneEpics} onClick={() => setShowDoneEpics((v) => !v)}>
+              {showDoneEpics ? "Hide done" : `Show done (${doneEpics.length})`}
+            </button>
+          )}
         </section>
       )}
 
@@ -1300,7 +1266,7 @@ export default function TasksPage({
         <section className="tasks-inbox-view" aria-label="Needs you inbox">
           {inboxItems.length === 0 ? (
             <div className="tasks-empty-panel">
-              <p>Inbox is clear. Nothing is waiting on your review, assignment, or approval.</p>
+              <p>Nothing is waiting on you.</p>
             </div>
           ) : (
             <div className="tasks-inbox-list">
@@ -1347,7 +1313,7 @@ export default function TasksPage({
                           )}
                           {isOwner && canOfferEnableBypassAndRetry(t, proj) && (
                             <button type="button" className="btn primary small" onClick={() => void enableBypassAndRetry(t)}>
-                              <RotateCcw size={13} aria-hidden="true" /> Enable bypass &amp; Retry
+                              <RotateCcw size={13} aria-hidden="true" /> Bypass rules and retry
                             </button>
                           )}
                           <button

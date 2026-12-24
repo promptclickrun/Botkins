@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, LayoutTemplate, Webhook, Workflow as WorkflowIcon, Wrench } from "lucide-react";
 import FacePage from "./face/FacePage";
 import type { Bot, MarketAgentTemplate, MarketRecipeSummary, State } from "./types";
 import PluginsSettings, { type MarketView } from "./PluginsSettings";
 import { AgentPage, BotArt, BotCard, supportsAgentTemplates, useInstall } from "./MarketAgents";
 import { supportsTemplateBundles } from "./TemplateBundle";
-import { hooksMarketAllowed } from "./MarketHooks";
 import { CatalogEntryPage, FeaturedCard, AppCard, useMcpCatalog } from "./McpCatalog";
 import { DESKTOP_A2UI_CATALOG_VERSION, RecipeCard, RecipeDetailView, supportsRecipeMarket } from "./MarketRecipes";
 import { useMarketAgents } from "./marketCache";
@@ -134,7 +132,7 @@ function Discover({
         id={recipeId}
         isOwner={!state.remote?.using?.member && !memberTeam(state)}
         remote={state.remote?.using}
-        hostLabel={state.remote?.using?.name || "this host"}
+        hostLabel={state.remote?.using?.name || "this computer"}
         back={() => setRecipeId(undefined)}
         onChanged={() => {
           if (typeof api["market.recipeList"] === "function") {
@@ -146,12 +144,6 @@ function Discover({
   }
 
   const hero = popular[0];
-  const more: { view: MarketView; title: string; sub: string; icon: typeof Wrench; tile: string }[] = [
-    { view: "plugins", title: "Plugins", sub: "Skills, tools, hooks and commands in one install.", icon: Wrench, tile: "clay" },
-    ...(teamCan(state, "workflows", "create") ? [{ view: "flows" as MarketView, title: "Flows", sub: "Ready-made routines that run on a schedule or an event.", icon: WorkflowIcon, tile: "tide" }] : []),
-    ...(hooksMarketAllowed(state) ? [{ view: "hooks" as MarketView, title: "Hooks", sub: "Commands that run at chat events, reviewed before install.", icon: Webhook, tile: "clay" }] : []),
-    ...(recipesAllowed ? [{ view: "recipes" as MarketView, title: "Recipes", sub: "Card layouts your bots can send.", icon: LayoutTemplate, tile: "tide" }] : []),
-  ];
   return (
     <div className="market-discover">
       {(error || install.error) && (
@@ -168,7 +160,7 @@ function Discover({
             <p>{jobLine(hero) || hero.summary || hero.role}</p>
             <div className="market-hero-actions">
               <button type="button" className="btn primary" disabled={!createBot || !!install.busy} onClick={() => install.add(hero.id)} aria-label={"Add " + hero.name}>
-                Add to my bots
+                Add
               </button>
               <button type="button" className="btn" onClick={() => setAgentId(hero.id)} aria-label={"About " + hero.name}>
                 About
@@ -207,23 +199,6 @@ function Discover({
           </div>
         </Shelf>
       )}
-      <section className="page-section">
-        <h3 className="group-label">More</h3>
-        <div className="group">
-          {more.map(({ view, title, sub, icon: Icon, tile }) => (
-              <button type="button" className="group-row" key={view} onClick={() => go(view)}>
-                <span className={"icon-tile " + tile} aria-hidden="true">
-                  <Icon size={15} />
-                </span>
-                <span className="row-main">
-                  <span className="row-title">{title}</span>
-                  <span className="row-sub">{sub}</span>
-                </span>
-                <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
-              </button>
-            ))}
-        </div>
-      </section>
     </div>
   );
 }

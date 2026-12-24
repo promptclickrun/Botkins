@@ -202,7 +202,7 @@ export default function AppSheet() {
             <Group>
               <Row
                 title="Background sync"
-                subtitle={"Allow proactive sweeps, unattended routines, and upkeep passes to read " + app.name + "."}
+                subtitle={"Bots can read " + app.name + " on their own, in flows and upkeep. Off: only in your chats."}
                 subtitleLines={3}
                 toggled={allowed}
                 onToggle={(on) => void toggleBg(on)}
@@ -210,7 +210,7 @@ export default function AppSheet() {
             </Group>
             {composioDenied && (
               <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-                The Composio MCP server currently has Background sync off, which blocks all Composio background reads until re-enabled in Tools.
+                Off for all of Composio. Turn it on in MCP servers.
               </T>
             )}
           </View>

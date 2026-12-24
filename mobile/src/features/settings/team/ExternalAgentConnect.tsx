@@ -259,7 +259,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
       {step === 2 && (
         <>
           <View style={{ gap: space.xs }}>
-            <Label>Bot access</Label>
+            <Label>Which bots</Label>
             <Segmented
               value={mode}
               onChange={(v) => setPolicy(applyBotSelectorMode(policy, v as ExternalUiSelectorMode, botIds))}
@@ -272,7 +272,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
             <Group>
               <Row
                 title="Include future bots"
-                subtitle="Explicit denials always win."
+                subtitle={includeFutureBots ? "New bots get the same access." : "New bots start with no access."}
                 trailing={
                   <Switch
                     accessibilityLabel="Include future bots"
@@ -284,7 +284,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
               />
             </Group>
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              From {labelName}’s perspective. Only checked permissions apply.
+              What {labelName} may do with each. A denied bot stays denied, whatever else is set.
             </T>
             <Group>
               {bots.length === 0 ? (
@@ -320,7 +320,7 @@ function ConnectBody({ online, hostName }: { online: boolean; hostName: string }
                           ))}
                           <Row
                             title={`Deny all access to ${bot.name}`}
-                            subtitle="Explicit denials always win."
+                            subtitle="Stays denied, whatever else is set."
                             trailing={
                               <Switch
                                 accessibilityLabel={`Deny all access to ${bot.name}`}
