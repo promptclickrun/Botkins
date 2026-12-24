@@ -46,6 +46,8 @@ export const REQUIRED_CHECKS = [
   ["rust.yml", "Rust (windows-latest)"],
   ["rust-packages.yml", "Linux packages (x64)"],
   ["rust-packages.yml", "Linux packages (arm64)"],
+  ["rust-packages.yml", "Linux update and desktop app (x64)"],
+  ["rust-packages.yml", "Linux update and desktop app (arm64)"],
   ["rust-packages.yml", "Docker image (x64)"],
   ["rust-packages.yml", "Docker image (arm64)"],
   ["rust-packages.yml", "Docker image for both processors in one, as release.yml builds it"],
@@ -63,6 +65,9 @@ export const OTHER_CHECKS = [
   ["terminal-macos.yml", "Install, use, restart and uninstall"],
   ["terminal-macos.yml", "Update from one Rust version to the next"],
   ["terminal-macos.yml", "Move from 0.18.2 and back"],
+  // The packages of the required checks are made of these, so a failure here leaves those without a result.
+  ["rust-packages.yml", "Build for Linux (x64)"],
+  ["rust-packages.yml", "Build for Linux (arm64)"],
   ...["Build the new version", "Terminal, system service", "Desktop app, old helper"].map((name) => ["move-from-0.18.2.yml", name + " (arm64)"]),
   ...["Terminal, one person's service", "Terminal, automatic update", "Terminal, power cuts", "Desktop app, checkout helper", "Desktop app, power cuts", "AppImage by hand"].flatMap((name) =>
     ["x64", "arm64"].map((arch) => ["move-from-0.18.2.yml", name + " (" + arch + ")"])),

@@ -28,10 +28,11 @@ env:
   DO_NOT_TRACK: "1"
 
 jobs:
-  linux:
-    name: Linux packages (${{ matrix.arch }})
+  programs:
+    # Built once for each processor. What is made of it is then tried side by side, each on a computer of its own.
+    name: Build for Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -59,28 +60,24 @@ jobs:
         run: |
           cargo zigbuild --release --locked -p bk-host -p bk-compute -p bk-cli --bins --target ${{ matrix.triple }}.2.28
           echo "BOTKINS_HOST_BIN=$PWD/target/${{ matrix.triple }}/release/botkins-host" >> "$GITHUB_ENV"
-      - name: Install the desktop app's packages
-        working-directory: desktop
-        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
-
-      - name: The terminal host, from its installer to a phone that chats
+      # In a tar file, which keeps that they can be run.
+      - name: Keep the programs
+        run: tar -czf "$RUNNER_TEMP/programs.tar.gz" -C "$(dirname "$BOTKINS_HOST_BIN")" botkins botkins-host bk-exec
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/programs.tar.gz
+          compression-level: 0
+          retention-days: 3
+      - name: Package the terminal host for the Docker image
         working-directory: desktop
         env:
           # The bundled driver's release is looked up at GitHub, which answers nobody for long without a token.
           GITHUB_TOKEN: ${{ github.token }}
-          # What is built for a release is left running for longer.
-          BOTKINS_E2E_MINUTES: ${{ startsWith(github.ref_name, 'rust-ci-') && '20' || '2' }}
-          BOTKINS_E2E_SAVE: ${{ runner.temp }}/terminal
-        run: bash test/terminal-e2e/run.sh --no-relay
-      - name: The terminal host updates itself, and a version that doesn't start is put back
-        if: ${{ !cancelled() }}
-        working-directory: desktop
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash test/terminal-e2e/update-rust.sh
-      - name: Keep the terminal package for the Docker image
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
+          node scripts/package-terminal.mjs --only linux-${{ matrix.arch }} --out "$RUNNER_TEMP/terminal"
+      - uses: actions/upload-artifact@v7
         with:
           name: terminal-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/terminal/*.tar.gz
@@ -88,6 +85,77 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+  linux:
+    name: Linux packages (${{ matrix.arch }})
+    needs: programs
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+      - name: Unpack the programs
+        run: |
+          mkdir "$RUNNER_TEMP/programs" && tar -xzf "$RUNNER_TEMP/programs.tar.gz" -C "$RUNNER_TEMP/programs"
+          echo "BOTKINS_HOST_BIN=$RUNNER_TEMP/programs/botkins-host" >> "$GITHUB_ENV"
+      - name: Install the desktop app's packages
+        working-directory: desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
+      - name: The terminal host, from its installer to a phone that chats
+        working-directory: desktop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # What is built for a release is left running for longer.
+          BOTKINS_E2E_MINUTES: ${{ startsWith(github.ref_name, 'rust-ci-') && '20' || '2' }}
+        run: bash test/terminal-e2e/run.sh --no-relay
+
+  linux-app:
+    name: Linux update and desktop app (${{ matrix.arch }})
+    needs: programs
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+      - name: Unpack the programs
+        run: |
+          mkdir "$RUNNER_TEMP/programs" && tar -xzf "$RUNNER_TEMP/programs.tar.gz" -C "$RUNNER_TEMP/programs"
+          echo "BOTKINS_HOST_BIN=$RUNNER_TEMP/programs/botkins-host" >> "$GITHUB_ENV"
+      - name: Install the desktop app's packages
+        working-directory: desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
+      - name: The terminal host updates itself, and a version that doesn't start is put back
+        working-directory: desktop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash test/terminal-e2e/update-rust.sh
       - name: Package the desktop app
         if: ${{ !cancelled() }}
         working-directory: desktop
@@ -121,9 +189,7 @@ jobs:
 
   image:
     name: Docker image (${{ matrix.arch }})
-    needs: linux
-    # A failure of the desktop app's tests must not hide what the image does.
-    if: ${{ !cancelled() }}
+    needs: programs
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -187,8 +253,7 @@ jobs:
 
   image-multiarch:
     name: Docker image for both processors in one, as release.yml builds it
-    needs: linux
-    if: ${{ !cancelled() }}
+    needs: programs
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
