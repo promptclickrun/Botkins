@@ -5,6 +5,7 @@
 use std::{fs::File, io::Read, path::Path};
 
 use bk_base::Value;
+use bk_relay::taken::{OF_A_RUN, OF_A_STEP};
 
 pub mod relay;
 use flate2::read::GzDecoder;
@@ -18,6 +19,35 @@ pub fn load(name: &str) -> Vec<Value> {
     match value {
         Value::Array(cases) => cases,
         other => vec![other],
+    }
+}
+
+/// The same as the host gives it: of a turn and of a step only what is read of them.
+pub fn taken(value: &Value) -> Value {
+    let only = |one: &Value, keys: &[&str]| match one {
+        Value::Object(map) => map.iter().filter(|(key, _)| keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect(),
+        other => other.clone(),
+    };
+    let run = |run: &Value| {
+        let mut shown: Value = only(run, &OF_A_RUN);
+        if let Some(steps) = run.get("steps").and_then(Value::as_array) {
+            shown["steps"] = steps.iter().map(|step| only(step, &OF_A_STEP)).collect();
+        }
+        shown
+    };
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| {
+                let value = match (key.as_str(), value) {
+                    ("run", value) => run(value),
+                    ("runs", Value::Array(runs)) => runs.iter().map(run).collect(),
+                    _ => value.clone(),
+                };
+                (key.clone(), value)
+            })
+            .collect(),
+        other => other.clone(),
     }
 }
 

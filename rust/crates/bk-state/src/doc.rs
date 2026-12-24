@@ -178,6 +178,15 @@ macro_rules! document {
                     _ => self.extra.get(key).cloned().unwrap_or_default(),
                 }
             }
+
+            /// These fields alone, as JSON. The others aren't copied first.
+            pub fn pick(&self, keys: &[&str]) -> bk_base::Map {
+                let there = |key: &str| match key {
+                    $($key if $crate::doc::Field::present(&self.$field) => true,)*
+                    _ => self.extra.contains_key(key),
+                };
+                keys.iter().filter(|key| there(key)).map(|key| ((*key).to_owned(), self.field(key))).collect()
+            }
         }
     };
 }

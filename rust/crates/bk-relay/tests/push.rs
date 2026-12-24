@@ -253,7 +253,7 @@ fn what_the_phones_are_told_matches_the_javascript() {
             let mut ret = Value::Null;
             let mut err: Option<String> = None;
             match step.text("op").unwrap_or("call") {
-                "state" => host.world().snapshot = step.at("state").clone(),
+                "state" => host.world().snapshot = common::taken(step.at("state")),
                 "attention" => {
                     let value = step.get("value").filter(|value| value.is_object());
                     host.world().attention = value.map(|value| Attention { focused: value.yes("focused"), chat_id: value.text("chatId").map(str::to_owned) });
