@@ -16,7 +16,7 @@ use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::{Marks, OWNER, Workspace};
 use bk_engine::{Beside, TurnEngine};
 use bk_linkextras::{ChatRow, ChatRows, Part};
-use bk_state::{Doc, Docs, Run, State};
+use bk_state::{Chat, Doc, Docs, Run, State};
 use bk_team::views;
 use indexmap::IndexMap;
 
@@ -76,6 +76,9 @@ pub struct Reasoning {
 
 /// How long the state may be held before the log says what for, as `bk_state` says at which place.
 const LONG: Duration = Duration::from_millis(250);
+
+/// How long the state is held at once while everything is made for the first time.
+pub const AT_ONCE: Duration = Duration::from_millis(20);
 
 /// What the time went into while the state was held.
 struct Spent {
@@ -257,6 +260,8 @@ pub struct Parts {
     requests: Value,
     runs: HashMap<String, Value>,
     first: bool,
+    /// [`AT_ONCE`], but for a test.
+    pub at_once: Duration,
 }
 
 impl Parts {
@@ -288,6 +293,7 @@ impl Parts {
             requests: json!([]),
             runs: HashMap::new(),
             first: true,
+            at_once: AT_ONCE,
         }
     }
 
@@ -330,6 +336,9 @@ impl Parts {
 
     /// Makes everything again that changed.
     pub fn build(&mut self, build: &Build<'_>) {
+        // What was marked until now is seen as the first look is taken.
+        let begun = self.first.then(|| self.begin(build));
+        let build = begun.as_ref().unwrap_or(build);
         // What the Link itself keeps is asked before the state is held.
         let side_rev = build.side.revision();
         let side_changed = self.side_rev != Some(side_rev);
@@ -354,7 +363,7 @@ impl Parts {
             if self.first || build.marks.has("asks") {
                 self.mark_requests(build.ws);
             }
-            let moved = self.turns.follow(build.ws, &state, &build.marks, self.first);
+            let moved = self.turns.follow(build.ws, &state, &build.marks, false);
             spent.on("turns");
             spent.chats = self.build_chats(build, &state, &moved);
             spent.on("chat rows");
@@ -393,15 +402,49 @@ impl Parts {
         self.watched = watched;
     }
 
+    /// The first time everything is looked at: all fields, all turns and the row of every chat. The state is free
+    /// again after each of them and in between the chats, so nobody waits for all of it. What changes meanwhile is
+    /// among the marks of the next build.
+    fn begin<'a>(&mut self, build: &Build<'a>) -> Build<'a> {
+        let ws = build.ws;
+        for field in ws.registry().shown().iter().filter(|field| !OF_LINK.contains(&field.name)) {
+            if let Some(ready) = &field.ready {
+                ready(ws);
+            }
+            let value = (field.make)(ws, &ws.read());
+            self.fields.put(field.name, value);
+        }
+        self.external = ws.tasks().external_requests(&ws.read()).into_iter().collect();
+        self.busy = ws.active.all().into_iter().map(|turn| turn.chat_id.clone()).collect();
+        self.turns.follow(ws, &ws.read(), &Marks::default(), true);
+        let mut next = 0;
+        loop {
+            let state = ws.read();
+            let held = Instant::now();
+            for chat in state.chats().iter().skip(next) {
+                self.build_chat(build, &state, chat);
+                next += 1;
+                if held.elapsed() >= self.at_once {
+                    break;
+                }
+            }
+            // One that came meanwhile, or moved past this place, has its row made with the list.
+            if next >= state.chats().len() {
+                break;
+            }
+        }
+        Build { marks: Marks::default(), watching: build.watching.clone(), reasoning: build.reasoning.clone(), pages: build.pages.clone(), ..*build }
+    }
+
     // ── chats and runs ──────────────────────────────────────────────────────────────────────────
 
     /// Answers how many rows it made.
     fn build_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> usize {
         let marks = &build.marks;
-        let all = self.first || marks.has("bots") || marks.has("settings");
+        let all = marks.has("bots") || marks.has("settings");
         let lists = marks.state.chat_list || self.first;
         let mut wanted: HashSet<String> = marks.state.chats.iter().chain(&moved.cards).cloned().collect();
-        if self.first || marks.has("tasks") {
+        if marks.has("tasks") {
             let external: HashMap<String, String> = build.ws.tasks().external_requests(state).into_iter().collect();
             let differs = |id: &&String| self.external.get(*id) != external.get(*id);
             wanted.extend(self.external.keys().chain(external.keys()).filter(differs).cloned());
@@ -429,17 +472,7 @@ impl Parts {
                 continue;
             }
             made += 1;
-            if self.first || marks.state.chats.contains(id) {
-                self.inbox.look(chat);
-            }
-            let mut shown = build.engine.chat_shown(build.ws, state, chat);
-            shown.set("externalTaskRequestId", self.external.get(id).cloned());
-            let row = chat_summary(chat, &shown, self.inbox.rows(state, chat, &self.turns));
-            if self.chats.get(id) != Some(&row) {
-                self.chats.insert(id.clone(), row);
-                self.touched.insert(id.clone());
-                self.chats_changed = true;
-            }
+            self.build_chat(build, state, chat);
         }
         if lists {
             let there: HashSet<&str> = state.chats().iter().map(|chat| &*chat.id).collect();
@@ -454,6 +487,21 @@ impl Parts {
             self.chats_changed = true;
         }
         made
+    }
+
+    fn build_chat(&mut self, build: &Build<'_>, state: &State, chat: &Chat) {
+        let id = &chat.id;
+        if self.first || build.marks.state.chats.contains(id) {
+            self.inbox.look(chat);
+        }
+        let mut shown = build.engine.chat_shown(build.ws, state, chat);
+        shown.set("externalTaskRequestId", self.external.get(id).cloned());
+        let row = chat_summary(chat, &shown, self.inbox.rows(state, chat, &self.turns));
+        if self.chats.get(id) != Some(&row) {
+            self.chats.insert(id.clone(), row);
+            self.touched.insert(id.clone());
+            self.chats_changed = true;
+        }
     }
 
     /// The runs of the list, newest first, when it changed: each with its row, or still without

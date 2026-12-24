@@ -282,6 +282,9 @@ pub(crate) struct Database {
     held_step_reads: AtomicU64,
     #[cfg(debug_assertions)]
     rests: AtomicU64,
+    /// How often the state was asked for, to read.
+    #[cfg(debug_assertions)]
+    holds: AtomicU64,
 }
 
 impl Store {
@@ -310,6 +313,8 @@ impl Store {
             held_step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             rests: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            holds: AtomicU64::new(0),
         });
         let (state, saved) = load(&connection, &database).map_err(broken)?;
         let outbox = Arc::new(Outbox::default());
@@ -320,6 +325,8 @@ impl Store {
     /// The state, to read. Never keep it across an `await`, and never ask for it twice in one thread.
     #[track_caller]
     pub fn read(&self) -> Reading<'_> {
+        #[cfg(debug_assertions)]
+        self.database.holds.fetch_add(1, Ordering::Relaxed);
         let holding = Holding::new();
         let held = Some(self.held.read());
         Reading { held, begun: Instant::now(), holding }
@@ -382,6 +389,12 @@ impl Store {
     #[cfg(debug_assertions)]
     pub fn step_page_reads_held(&self) -> u64 {
         self.database.held_step_reads.load(Ordering::Relaxed)
+    }
+
+    /// How often the state was asked for, to read.
+    #[cfg(debug_assertions)]
+    pub fn holds(&self) -> u64 {
+        self.database.holds.load(Ordering::Relaxed)
     }
 
     /// How often all histories were looked through for what can go.

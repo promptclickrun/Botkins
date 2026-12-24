@@ -3,10 +3,10 @@
 
 mod common;
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use bk_base::{Json, Value, json};
-use bk_core::Following;
+use bk_core::{Following, Marks};
 use bk_linksync::{
     inbox::Inbox,
     parts::Parts,
@@ -271,6 +271,32 @@ async fn a_bot_or_a_setting_that_changes_reads_no_messages() {
     build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &[]);
     assert_eq!(row(&kept, "b").at("modelKept"), &Value::Null, "the routines' own model is what the chat answers with now");
     assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &[])));
+}
+
+/// After a start everything is looked at. In a workspace with thousands of chats and turns that takes longer than anybody
+/// should wait, so the state is let go of again and again.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_state_is_free_in_between_the_first_time_everything_is_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..40).map(|at| format!("c{at}")).collect();
+    let host = start(folder.path(), &names.iter().map(String::as_str).collect::<Vec<_>>(), |_, _| says("Hello."));
+    let desk = Desk::default();
+    let whole = fresh(&host, &desk, &["c3"]);
+    let holds = |at_once: Duration| {
+        let mut parts = Parts::new("fresh".into(), Inbox::load(host.ws.store()).unwrap());
+        parts.at_once = at_once;
+        let before = host.ws.store().holds();
+        build(&mut parts, &host, &desk, Marks::default(), &["c3"]);
+        assert_eq!(shown(&parts), shown(&whole));
+        host.ws.store().holds() - before
+    };
+    // The rows of the chats in one go, and each after a hold of its own.
+    let (once, each) = (holds(Duration::from_secs(60)), holds(Duration::ZERO));
+    assert_eq!(each - once, 39, "{once} {each}");
+    // Every field and the turns are apart from them, too.
+    let fields = host.ws.registry().shown().len() as u64;
+    assert!(once > fields + 2, "{once} holds for {fields} fields");
 }
 
 /// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.
