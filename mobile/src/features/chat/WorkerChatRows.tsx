@@ -17,7 +17,7 @@ import { ChatMotion } from "@/ui/chatMotion";
 import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { useBots } from "@/state/hooks";
-import { LiveBubble, liveTools } from "./LiveBubble";
+import { LiveBubble, liveTools, useComposioKits } from "./LiveBubble";
 import { activeCalls } from "./liveMark";
 import { Ripple } from "./Ripple";
 
@@ -150,7 +150,7 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
     return { lines: foldStory(entries), steps: new Map(steps.map(step => [step.id, step])) };
   }, [open, item, thinking, tools]);
   const bots = useBots();
-  const now = liveTools(active, undefined, bots);
+  const now = liveTools(active, undefined, bots, useComposioKits(active));
   return (
     <ChatMotion active={!waiting} inView={inView}>
       <View>

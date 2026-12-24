@@ -10,7 +10,8 @@ export const liveBubble = phoneModule("../src/features/chat/LiveBubble", {
   "react-native": { View: "View" },
   "lucide-react-native": new Proxy({}, { get: (_target, key) => String(key) }),
   "@/features/market/art": { BrandIcon: "BrandIcon" },
-  "@/ui": { BotAvatar: "BotAvatar", Tap: "Tap", useTheme: () => ({ colors: {} }) },
+  "@/composio/store": { useComposio: () => undefined },
+  "@/ui": { AppLogo: "AppLogo", BotAvatar: "BotAvatar", Tap: "Tap", useTheme: () => ({ colors: {} }) },
   "./Ripple": { RippleMarks },
   "./WorkRows": { KIND_ICONS: { tool: "Wrench", read: "FileText", command: "Terminal", web: "Globe", helper: "Bot", "search-files": "Search" } },
 });
