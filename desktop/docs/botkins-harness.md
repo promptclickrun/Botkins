@@ -1,6 +1,6 @@
 # Botkins harness
 
-Every bot runs on the **Botkins harness**, on a customized OpenCode V2 engine. Since 0.18.3 the
+Every bot runs on the **Botkins harness**, on the Next engine. Since 0.18.3 the
 host is written in Rust (`rust/crates/bk-next`, see the [host guide](../../rust/README.md)), and there
 is no other harness or engine to choose.
 
@@ -182,7 +182,7 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
     user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
     This keeps Claude Code from reporting a missing command on both new and replayed turns.
   - *Keep chats warm.* Settings › Advanced › Tools and context offers this, independently of Code Mode.
-    Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
+    Both default to off. When enabled, the engine's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
     hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use
     tokens, count toward rate limits and can cost money. A five-minute cache can expire before a

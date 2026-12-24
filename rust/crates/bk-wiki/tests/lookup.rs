@@ -237,42 +237,85 @@ async fn the_help_is_fetched_kept_and_falls_back_to_what_shipped() {
     assert_eq!(shipped.list("results")[0].text("answer"), Some("Old answer."));
 }
 
-/// The page describes harnesses to choose from. Here is one, whichever copy of the page answers.
-#[tokio::test]
-async fn no_answer_offers_another_harness() {
-    let page = r#"{"botkinsVersion":"9.9.9","sections":[{"id":"models","title":"Models","items":[
-        {"id":"what-is-a-harness","question":"What is a harness?","answer":"Under Harness engine, choose Botkins or Botkins legacy. Other harnesses lists Copilot and Pi."},
-        {"id":"which-ai-providers-can-i-use","question":"Which AI providers can I use?","answer":"- Sign in with a plan.\n- More agents: Grok and fx.\n- With an API key."},
-        {"id":"limits","question":"Built-in limits","answer":"The Botkins harness and Pi send at most 8 images."},
-        {"id":"phone","question":"Phones","answer":"Scan the code."}]}]}"#;
-    let dir = tempfile::tempdir().expect("a folder");
-    let live = HowTo::new(dir.path(), "1.2.3").with(&serve(page).await, BUNDLED);
-    let ask = async |id: &str| {
-        let said = live.answer(&json!({"id": id})).await.expect("an answer");
-        (said.list("results")[0].text("answer").unwrap_or_default().to_owned(), said.text("here").is_some())
-    };
-    let (harness, note) = ask("what-is-a-harness").await;
-    assert!(harness.contains("There is no other harness or engine to choose.") && !harness.contains("legacy") && !note, "{harness}");
-    assert_eq!(ask("which-ai-providers-can-i-use").await, ("- Sign in with a plan.\n- More agents: Grok and fx.\n- With an API key.".to_owned(), false));
-    // An answer that compares them says what holds here; another needs no such note.
-    assert_eq!(ask("limits").await, ("The Botkins harness and Pi send at most 8 images.".to_owned(), true));
-    assert!(!ask("phone").await.1);
+/// The answers an older FAQ gets from the shipped copy.
+const CORRECTED: [&str; 4] = ["what-is-a-harness", "runtime-architecture", "languages-and-frameworks", "harness-and-tool-protocols"];
+const SHIPPED: &str = include_str!("../src/faq.json");
 
-    // The copy that ships has the same questions, so each correction finds its place in it.
+/// A FAQ of one version (none: it doesn't say) with the same `answer` to each corrected question.
+fn page(version: Option<&str>, answer: &str) -> String {
+    let mut items: Vec<Value> = CORRECTED.iter().map(|id| json!({"id": id, "question": id, "answer": answer})).collect();
+    items.push(json!({"id": "limits", "question": "Built-in limits", "answer": "The Botkins harness and Pi send at most 8 images."}));
+    items.push(json!({"id": "phone", "question": "Phones", "answer": "Scan the code."}));
+    json!({"botkinsVersion": version, "sections": [{"id": "models", "title": "Models", "items": items}]}).to_string()
+}
+
+/// An address where nobody answers.
+async fn nowhere() -> String {
     let silent = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-    let nowhere = format!("http://{}/faq.json", silent.local_addr().expect("an address"));
-    drop(silent);
-    let fresh = tempfile::tempdir().expect("a folder");
-    let shipped = HowTo::new(fresh.path(), "1.2.3").with(&nowhere, include_str!("../src/faq.json"));
-    for (id, ours) in [
-        ("what-is-a-harness", "Botkins has one, the Botkins harness"),
-        ("runtime-architecture", "a program written in Rust"),
-        ("harness-and-tool-protocols", "a program of its own"),
-        ("languages-and-frameworks", "- Host, CLI and headless server: Rust"),
-    ] {
-        let said = shipped.answer(&json!({"id": id})).await.expect("an answer");
-        assert!(said.list("results")[0].text("answer").is_some_and(|answer| answer.contains(ours) && !answer.contains("Node.js runtime")), "{id}");
+    format!("http://{}/faq.json", silent.local_addr().expect("an address"))
+}
+
+/// The same FAQ as the page, as the copy kept from it, and as the copy that shipped.
+async fn everywhere(text: &str, dir: &std::path::Path) -> [(&'static str, HowTo); 3] {
+    let live = HowTo::new(&dir.join("kept"), "1.2.3").with(&serve(text.to_owned().leak()).await, BUNDLED);
+    live.load().await.expect("a copy");
+    let nowhere = nowhere().await;
+    [
+        ("live", live),
+        ("cache", HowTo::new(&dir.join("kept"), "1.2.3").with(&nowhere, BUNDLED)),
+        ("bundled", HowTo::new(&dir.join("new"), "1.2.3").with(&nowhere, text)),
+    ]
+}
+
+/// The answer to one question, and whether the note about harnesses goes with it.
+async fn told(how: &HowTo, from: &str, id: &str) -> (String, bool) {
+    let said = how.answer(&json!({"id": id})).await.expect("an answer");
+    assert_eq!(said.text("from"), Some(from));
+    (said.list("results")[0].text("answer").unwrap_or_default().to_owned(), said.text("here").is_some())
+}
+
+/// Older pages describe harnesses to choose from and a JavaScript host. Here is one harness and none
+/// of that host, whichever copy of the page answers.
+#[tokio::test]
+async fn an_older_faq_offers_no_other_harness() {
+    let shipped = bk_wiki::howto::parse_faq(SHIPPED).expect("the shipped FAQ");
+    let ours = |id: &str| shipped.sections.iter().flat_map(|section| &section.items).find(|item| item.id == id).expect("an answer").answer.clone();
+    for version in [None, Some("0.17.68"), Some("0.18"), Some("0.18.2"), Some("0.18.3-preview.1"), Some("soon")] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let old = page(version, "Choose Botkins legacy or Pi.\n- Runtime core, CLI and headless server: Node.js.");
+        for (from, how) in everywhere(&old, dir.path()).await {
+            for id in CORRECTED {
+                assert_eq!(told(&how, from, id).await, (ours(id), false), "{version:?} {from} {id}");
+            }
+            // Another answer that compares them says what holds here; the rest need no such note.
+            assert_eq!(told(&how, from, "limits").await, ("The Botkins harness and Pi send at most 8 images.".to_owned(), true));
+            assert!(!told(&how, from, "phone").await.1);
+        }
     }
+}
+
+/// From 0.18.3 the page is about this host: an edit on the website reaches the bot as it is.
+#[tokio::test]
+async fn a_current_faq_is_passed_on_unaltered() {
+    let edited = "The harness, as edited on the website.\n- Runtime core, CLI and headless server: edited too.";
+    for version in ["0.18.3", "0.18.10", "0.19", "1.0.0"] {
+        let dir = tempfile::tempdir().expect("a folder");
+        for (from, how) in everywhere(&page(Some(version), edited), dir.path()).await {
+            for id in CORRECTED {
+                assert_eq!(told(&how, from, id).await, (edited.to_owned(), false), "{version} {from} {id}");
+            }
+        }
+    }
+}
+
+/// The two copies that ship are one FAQ, about this host, in Botkins' own names.
+#[test]
+fn the_shipped_copies_of_the_faq_are_the_same() {
+    assert!(SHIPPED == include_str!("../../../../desktop/desktop/skills/how-to-botkins/faq.json"), "copy one faq.json over the other");
+    assert!(!SHIPPED.to_lowercase().contains("opencode"), "say \"Next engine\" or \"the engine\"");
+    let shipped = bk_wiki::howto::parse_faq(SHIPPED).expect("the shipped FAQ");
+    let ids: Vec<&str> = shipped.sections.iter().flat_map(|section| &section.items).map(|item| item.id.as_str()).collect();
+    assert!(CORRECTED.iter().all(|id| ids.contains(id)), "an older FAQ takes these answers from this copy");
 }
 
 #[tokio::test]

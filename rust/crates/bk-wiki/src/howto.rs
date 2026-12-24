@@ -7,8 +7,8 @@
 //!
 //! The answer comes from, newest first: the copy fetched in the last 6 hours (kept in memory and
 //! in `<data>/cache/faq.json`), a fresh fetch, an older cached copy, and last the snapshot that
-//! ships with this version, so the tool works offline. What the page says that doesn't hold on this
-//! host is put right on the way (here.rs).
+//! ships with this version, so the tool works offline. What a page from before this host
+//! says that doesn't hold on it is put right on the way (here.rs).
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -276,7 +276,7 @@ impl HowTo {
         let cached = std::fs::read_to_string(&self.cache).ok().map(|text| (text, Origin::Cache));
         // A damaged file is skipped; the next one, or a fetch, answers instead.
         [cached, Some((self.bundled.clone(), Origin::Bundled))].into_iter().flatten().find_map(|(text, from)| {
-            let faq = here::corrected(parse_faq(&text).ok()?);
+            let faq = here::corrected(parse_faq(&text).ok()?, BUNDLED);
             let at = if from == Origin::Cache {
                 serde_json::from_str::<Value>(&text).ok().and_then(|data| data.text("fetchedAt").and_then(time::parse)).unwrap_or(0)
             } else {
@@ -297,7 +297,7 @@ impl HowTo {
         if js::len(&text) > MAX_CHARS {
             return Err(Error::new("too large"));
         }
-        let faq = here::corrected(parse_faq(&text)?);
+        let faq = here::corrected(parse_faq(&text)?, BUNDLED);
         let copy = Held { faq: Arc::new(faq), from: Origin::Live, at: now_ms() };
         // Not being able to keep a copy only means the next start fetches again.
         let _ = self.keep(&text);
@@ -338,7 +338,9 @@ impl HowTo {
         let with = |extra: Vec<(&str, Value)>| {
             let mut out = about.clone();
             let answers = extra.iter().filter(|(key, _)| *key == "results").flat_map(|(_, results)| results.as_array().into_iter().flatten());
-            if answers.into_iter().any(|item| here::compares(item.text("id").unwrap_or_default(), item.text("answer").unwrap_or_default())) {
+            if !here::current(faq)
+                && answers.into_iter().any(|item| here::compares(item.text("id").unwrap_or_default(), item.text("answer").unwrap_or_default()))
+            {
                 out.insert("here".into(), here::NOTE.into());
             }
             out.extend(extra.into_iter().map(|(key, value)| (key.to_owned(), value)));
